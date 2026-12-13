@@ -157,6 +157,7 @@ def source_from_wire(wire: SplitWire) -> USSplitStarterSource:
         cutoff_at=wire.cutoff,
         calendars=tuple(_calendar(c) for c in wire.calendars),
         captures=tuple(_capture(c, end_at=wire.end_at) for c in wire.captures),
+        raw_priced_symbols=wire.raw_priced_symbols,
         end_at=wire.end_at,
     )
 
@@ -193,7 +194,7 @@ def encode_source(source: USSplitStarterSource, *, raw: SavedAlpacaSIPDay) -> by
         raw_scope_sha256=raw.day.scope_sha256,
         raw_closed_at=raw.day.closed_at,
         raw_expected=raw.day.expected,
-        raw_priced_symbols=tuple(sorted({bar.symbol for bar in raw.day.bars})),
+        raw_priced_symbols=source.raw_priced_symbols,
         listing=source.listing_bytes.decode(),
         calendars=tuple(
             (

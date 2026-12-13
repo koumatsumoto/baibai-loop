@@ -73,6 +73,7 @@ class USSplitStarterSource:
     cutoff_at: datetime
     calendars: CalendarWires
     captures: tuple[BarsCapture, ...]
+    raw_priced_symbols: tuple[str, ...]
     end_at: datetime | None = None
 
 
@@ -123,6 +124,19 @@ def _usable_raw(day: AlpacaSIPDay, *, cutoff: datetime) -> bool:
         and day.closed_at <= cutoff
         and bool(day.bars)
         and all(row.received_at <= cutoff for row in (*day.bars, *day.zero_volume))
+    )
+
+
+def _raw_symbols_for_targets(
+    day: AlpacaSIPDay, targets: tuple[USPriceTarget, ...]
+) -> tuple[str, ...]:
+    identities = {target.listing_key: target.instrument_id for target in targets}
+    return tuple(
+        sorted(
+            row.symbol
+            for row in day.bars
+            if identities.get((row.mic, row.symbol)) == row.instrument_id
+        )
     )
 
 
@@ -270,6 +284,7 @@ def acquire_us_split_starter(
         cutoff,
         windows,
         tuple(captures),
+        raw_priced_symbols=_raw_symbols_for_targets(day, scope.targets),
         end_at=end_at,
     )
     return source if _timed_receipts_match(source, closed_at=day.closed_at) else None
@@ -278,7 +293,7 @@ def acquire_us_split_starter(
 def admit_us_split_starter(
     source: USSplitStarterSource, *, raw_day: SavedAlpacaSIPDay
 ) -> USTechnicalInput | None:
-    """Producer: bind the exact received raw day's positive observations by symbol."""
+    """Producer: bind positive raw observations to the exact current listings."""
     day = raw_day.day
     if (
         source.raw_sha256 != raw_day.sha256
@@ -290,7 +305,7 @@ def admit_us_split_starter(
         source,
         raw_closed_at=day.closed_at,
         raw_expected=day.expected,
-        raw_priced_symbols=tuple(row.symbol for row in day.bars),
+        raw_day=day,
     )
 
 
@@ -299,16 +314,12 @@ def replay_us_split_starter(
     *,
     raw_closed_at: datetime,
     raw_expected: int,
-    raw_priced_symbols: tuple[str, ...],
     read_archive: ReadUSSplitArchive | None = None,
+    raw_day: AlpacaSIPDay | None = None,
 ) -> USTechnicalInput | None:
     """Use producer-checked raw marks without reconstructing an older master."""
-    raw_priced = frozenset(raw_priced_symbols)
-    if (
-        not raw_priced
-        or len(raw_priced) != len(raw_priced_symbols)
-        or len(raw_priced) > raw_expected
-    ):
+    raw_priced = frozenset(source.raw_priced_symbols)
+    if len(raw_priced) != len(source.raw_priced_symbols) or len(raw_priced) > raw_expected:
         return None
     if not source.calendars or not _timed_receipts_match(source, closed_at=raw_closed_at):
         return None
@@ -341,7 +352,10 @@ def replay_us_split_starter(
             session=source.session,
             closed_at=raw_closed_at,
         )
-        if scope is None:
+        if scope is None or (
+            raw_day is not None
+            and _raw_symbols_for_targets(raw_day, scope.targets) != source.raw_priced_symbols
+        ):
             return None
         expected = _requests(
             scope, listing_sha, source.raw_sha256, source.calendars, end_at=source.end_at
@@ -374,7 +388,7 @@ def replay_us_split_starter(
         return None
     assert isinstance(result, USTechnicalInput)
     # The two series have distinct purposes. Do not erase split observations or
-    # let them substitute for the same symbol's unavailable raw close. L3 reads its own quote.
+    # let them substitute for a listing's unavailable raw close. L3 reads its own quote.
     return replace(
         result,
         rows=tuple(
