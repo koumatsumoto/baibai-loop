@@ -73,6 +73,21 @@ it('keeps the oldest quote day separate and only labels a verified missing view 
   expect(text).toContain('一覧公開 · 米国株取得できません')
 })
 
+it.each([
+  { days: ['2026-12-10', null], expected: '一部未評価' },
+  { days: [null, '2026-12-10'], expected: '一部未評価' },
+  { days: [null], expected: '未評価' },
+  { days: [], expected: '記録なし' },
+])('distinguishes missing quotes from no holdings without inventing a common date ($days)', async ({ days, expected }) => {
+  const holdings = days.map(day => ({ market_price_as_of: day, market_price_yen: day ? '1200' : null }))
+  const assets = { ...dashboard, valuation_as_of: null, holdings }
+  const { render, update } = start(Response.json(assets), Response.json(jp), Response.json(us))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  const text = render().replace(/<[^>]*>/g, '')
+  expect(text).toContain(`株価基準${expected}一覧公開 · 日本株`)
+  expect(text).not.toContain('2026-12-10')
+})
+
 it('does not infer an invalid clock, swap markets, or hide good dates when a ledger fails', async () => {
   const broken = { ...dashboard, ledger_error: 'private', ledger_as_of: null, valuation_as_of: null }
   const { dates, update, render } = start(Response.json(broken), Response.json(us), Response.json({ ...us, published_at: '0' }))

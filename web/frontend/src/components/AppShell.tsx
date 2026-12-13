@@ -9,7 +9,10 @@ import { readSystemDates, type DisplayedDates, type SystemDate, type SystemDates
 import { formatJstDateTime } from '../lib/format'
 import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
 
-const DATE_STATUS = { missing: '記録なし', unpublished: '未公開', error: '取得できません' }
+const DATE_STATUS = {
+  missing: '記録なし', unpublished: '未公開', error: '取得できません',
+  partial: '一部未評価', unvalued: '未評価',
+}
 
 function DateRow({ label, value }: { label: string, value?: SystemDate }) {
   return (
