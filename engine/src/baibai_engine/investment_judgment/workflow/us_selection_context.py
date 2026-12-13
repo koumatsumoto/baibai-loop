@@ -199,6 +199,7 @@ def _read_page(
                 "technical_state": row.technical_state,
                 # A retained split mark does not establish a traded close.
                 "price_ready": row.price_ready,
+                "missing_current": row.missing_current,
                 "technical_model": model.model_dump(mode="json") if model else None,
                 **(
                     {
