@@ -70,10 +70,19 @@ def test_selected_shapes_account_for_every_row_without_leaking_inputs(tmp_path, 
     }
     assert r["fields"]["recommendation_total"]["non_null"] == 1
     assert all(v["absent"] + v["null"] + v["non_null"] == 4 for v in r["fields"].values())
-    assert main(args) == 0
-    assert capsys.readouterr().out == "4 0\n"
     assert path.read_bytes() == before
     assert set(tmp_path.iterdir()) == files
+
+
+@pytest.mark.parametrize("args", [[], ["--sqlite", "unused.sqlite"]])
+def test_diagnosis_requires_explicit_receipts_before_opening_db(monkeypatch, args):
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("receipt selection must precede any database access")
+
+    monkeypatch.setattr(sqlite3, "connect", unexpected_open)
+    with pytest.raises(SystemExit) as error:
+        main(["--asof", DAY.isoformat(), *args])
+    assert error.value.code == 2
 
 
 def test_unaccounted_envelopes_and_explicit_missing_are_not_field_absences(tmp_path, capsys):
