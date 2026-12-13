@@ -41,8 +41,12 @@ export async function verifyRelease(args, password, request = fetch) {
     const [expectedGeneration, expectedAssessment] = hashes.slice(index * 2, index * 2 + 2)
     const response = await read(market, { Authorization: 'Bearer ' + password })
     if (response.status !== 200) throw new Error(market + ': expected published Worker JSON (HTTP ' + response.status + ')')
-    let view
-    try { view = await response.json() } catch { throw new Error(market + ': unreadable Worker JSON') }
+    let view, bodyHash
+    try {
+      const body = new Uint8Array(await response.arrayBuffer())
+      view = JSON.parse(new TextDecoder().decode(body))
+      bodyHash = createHash('sha256').update(body).digest('hex')
+    } catch { throw new Error(market + ': unreadable Worker JSON') }
     if (!view || view.schema_version !== 1 || view.market !== market || view.status !== 'ready'
       || !Array.isArray(view.items) || !view.items.length) {
       throw new Error(market + ': expected a nonempty reviewed market edition')
@@ -55,7 +59,7 @@ export async function verifyRelease(args, password, request = fetch) {
     const ids = view.items.map(item => item?.assessment_id)
     if (!ids.every(id => typeof id === 'string' && digest.test(id)) || new Set(ids).size !== ids.length
       || !ids.includes(expectedAssessment)) throw new Error(market + ': expected reviewed assessment not verified')
-    return { market, count: ids.length, generation, assessment_id: expectedAssessment }
+    return { market, count: ids.length, generation, assessment_id: expectedAssessment, body_sha256: bodyHash }
   }))
 }
 
