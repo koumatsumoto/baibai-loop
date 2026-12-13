@@ -425,33 +425,67 @@ def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepare
     assert read_prepared_us_pair(store, cutoff=late)[1:] == (newer.split_sha256, finance)
 
 
-@pytest.mark.parametrize("rotate_split", [False, True])
-def test_newer_current_partial_replaces_prior_full_and_can_recover(prepared, rotate_split):
+@pytest.mark.parametrize(
+    ("rotate_split", "partial_transport", "changed_recipe", "prior_after_cutoff"),
+    [
+        (False, False, False, False),
+        (True, False, False, False),
+        (False, True, False, False),
+        (True, True, False, False),
+        (False, True, True, False),
+        (False, True, False, True),
+    ],
+)
+def test_same_prepared_basis_survives_only_a_transport_partial_replay(
+    prepared, caplog, rotate_split, partial_transport, changed_recipe, prior_after_cutoff
+):
     store, pin, finance, stamp = prepared
     complete = _with_finance_reference(
         finance, "sec:fixed:v2:" + "7" * 64 + ":recipe:native-fiscal-v8"
     )
+    reference = (
+        complete.reference.replace("native-fiscal-v8", "native-fiscal-v9")
+        if changed_recipe
+        else complete.reference
+    )
     partial = replace(
         complete,
-        reference=complete.reference + ":incomplete:" + "8" * 64,
+        reference=reference + ":incomplete:" + "8" * 64,
         operands_by_instrument={},
     )
 
-    def save(value, now, fixed=pin):
+    def save(value, now, fixed=pin, *, transport=False, prepared_at=None):
         at = replace(value, sec=replace(value.sec, cutoff=now))
-        pair = prepare_us_financial(fixed, at, prepared_at=now)
-        return save_prepared_us_financial(store, pair, before_write=lambda: True)
+        pair = prepare_us_financial(fixed, at, prepared_at=prepared_at or now)
+        return save_prepared_us_financial(
+            store, pair, before_write=lambda: True, partial_transport=transport
+        )
 
-    assert save(complete, stamp) == "updated"
     later = stamp + timedelta(seconds=1)
+    prepared_at = stamp + timedelta(seconds=2)
+    old_prepared_at = prepared_at if prior_after_cutoff else stamp
+    assert save(complete, stamp, prepared_at=old_prepared_at) == "updated"
+    prior = store.values[CURRENT_PREPARED_US_FINANCIAL_KEY]
     successor = _advance_split(pin) if rotate_split else pin
-    assert save(partial, later, successor) == "partial"
-    _, actual_sha, actual = read_prepared_us_pair(store, cutoff=later)
-    assert actual_sha == successor.split_sha256
-    assert actual.reference == partial.reference
-    assert not actual.operands_by_instrument
-    assert save(complete, stamp) == "older"
-    assert save(complete, later + timedelta(seconds=1), successor) == "updated"
+    assert (
+        save(partial, later, successor, transport=partial_transport, prepared_at=prepared_at)
+        == "partial"
+    )
+    _, actual_sha, actual = read_prepared_us_pair(store, cutoff=prepared_at)
+    keep = partial_transport and not rotate_split and not changed_recipe and not prior_after_cutoff
+    if keep:
+        assert store.values[CURRENT_PREPARED_US_FINANCIAL_KEY] == prior
+        assert actual_sha == pin.split_sha256
+        assert actual.reference == complete.reference
+        assert actual.operands_by_instrument == complete.operands_by_instrument
+        assert actual.sec.cutoff == stamp
+        assert "exact prepared input retained" in caplog.text
+    else:
+        assert actual_sha == successor.split_sha256
+        assert actual.reference == partial.reference
+        assert not actual.operands_by_instrument
+        assert save(complete, stamp) == "older"
+        assert save(complete, later + timedelta(seconds=1), successor) == "updated"
 
 
 @pytest.mark.parametrize("same_bundle", [True, False])

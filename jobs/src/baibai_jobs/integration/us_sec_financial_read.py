@@ -76,7 +76,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
 from baibai_engine.storage.json import canonical_json
-from baibai_engine.storage.objects.r2 import LakePublishError, R2OperationStopped
+from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, latest_periodic_accession
 from baibai_jobs.integration.us_sec_source import (
     _WindowCheckedStore,
@@ -121,6 +121,7 @@ class _ReplayAdmission:
             else None
         )
         self.parallel = False
+        self.partial_transport = False
         self._stopped = False
         self._gate = Lock()
 
@@ -369,12 +370,14 @@ def read_fixed_us_sec_financial(
     previous_reference: str | None,
     within_budget: Callable[[], bool] | None = None,
     parallel_window: timedelta | None = None,
+    on_partial_transport: Callable[[], None] | None = None,
 ) -> USFinancialPublicationInput | None:
     """Reopen exact receipts; an optional runtime budget never alters the evidence cutoff.
 
     A budget stop returns no candidate, not a smaller, differently qualified
     publication. It does not cancel a checkpoint/original read already in flight.
     A bounded worker group is opt-in and only used with the native one-attempt R2 window.
+    The callback distinguishes a partial replay with only identified transport failures.
     """
     if cutoff.utcoffset() is None:
         raise ValueError("SEC evidence cutoff requires an offset")
@@ -400,6 +403,8 @@ def read_fixed_us_sec_financial(
                 admission=admission,
             )
             admission.check_budget()
+            if admission.partial_transport and on_partial_transport is not None:
+                on_partial_transport()
             return result
     except _ReplayBudgetExhausted:
         return None
@@ -415,6 +420,7 @@ def _read_fixed(
 ) -> USFinancialPublicationInput | None:
     unavailable: set[tuple[str, str]] = set()
     unavailable_lock = Lock()
+    transport_only = True
     width = _PARALLEL_READ_WIDTH if admission.parallel else 1
     check_budget = admission.check_budget
 
@@ -429,11 +435,13 @@ def _read_fixed(
         return result
 
     def reopen[T](stage: str, ref: SecRawReceipt, read: Callable[[], T]) -> T:
+        nonlocal transport_only
         try:
             return checked(read)
-        except (OSError, ValueError, LakePublishError):
+        except (OSError, ValueError, LakePublishError) as error:
             with unavailable_lock:
                 unavailable.add((stage, ref.url))
+                transport_only &= isinstance(error, R2Error) and error.transport_uncertain
             raise
 
     def read_json(ref: SecRawReceipt, query: SecEdgarQuery) -> SecEdgarReceipt:
@@ -690,5 +698,6 @@ def _read_fixed(
         reference += _INCOMPLETE_REPLAY + sha256(canonical_json(sorted(unavailable))).hexdigest()
         if reference == previous_reference:
             return None
+        admission.partial_transport = transport_only
         operands = {key: replace(value, reference=reference) for key, value in operands.items()}
     return USFinancialPublicationInput(reference, sec, operands)

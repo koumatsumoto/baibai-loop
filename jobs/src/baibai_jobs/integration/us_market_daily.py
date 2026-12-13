@@ -526,6 +526,12 @@ def _prepare_sec_financial(
     cutoff = clock()
     if cutoff >= deadline:
         return "budget_exhausted"
+    partial_transport = False
+
+    def note_partial_transport() -> None:
+        nonlocal partial_transport
+        partial_transport = True
+
     # Fresh runs and resumes replay the same pinned originals. Only verified R2
     # reads may overlap; EDGAR acquisition and the evidence cutoff stay fixed.
     with _time_sec_phase(elapsed_ms, "original_replay"):
@@ -536,6 +542,7 @@ def _prepare_sec_financial(
             previous_reference=None,
             within_budget=within_budget,
             parallel_window=deadline - cutoff,
+            on_partial_transport=note_partial_transport,
         )
     prepared_at = clock()
     if prepared_at >= deadline:
@@ -544,7 +551,9 @@ def _prepare_sec_financial(
         return "source_unavailable"
     with _time_sec_phase(elapsed_ms, "prepare_save"):
         packet = prepare_us_financial(pin, data, prepared_at=prepared_at)
-        status = save_prepared_us_financial(store, packet, before_write=within_budget)
+        status = save_prepared_us_financial(
+            store, packet, before_write=within_budget, partial_transport=partial_transport
+        )
     return "budget_exhausted" if status == "cutoff" else status
 
 

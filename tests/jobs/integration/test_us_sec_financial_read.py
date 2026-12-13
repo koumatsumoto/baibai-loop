@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_sec_filing_cover as cover
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec
@@ -46,7 +47,7 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
 )
-from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
 from baibai_jobs.integration import us_sec_financial_read as reader
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
@@ -425,22 +426,43 @@ def test_first_financial_replay_reuses_only_the_exact_submissions_receipt(
     assert stock.annual.amount_usd == 140
 
 
-def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
-    target, originals, monkeypatch
+@pytest.mark.parametrize(
+    "failure", ["read_timeout", "missing", "changed", "other_io", 401, 403, 429]
+)
+def test_failed_cover_read_keeps_its_partial_reference_and_transport_disposition(
+    target, originals, monkeypatch, failure
 ):
     store, period, cover, cutoff = originals
     read = store.get_verified_object
     expiry = []
+    transient = []
 
     def flaky(key, **kwargs):
         if key.endswith(cover.body_sha256) and not expiry:
             expiry.append(key)
-            raise OSError("temporary original read failure")
+            if failure == "read_timeout":
+                raise R2Error("fixture original timed out") from ReadTimeoutError(
+                    endpoint_url="https://fixture.invalid"
+                )
+            if failure == "missing":
+                return None
+            if failure == "changed":
+                raise LakePublishError("fixed original failed integrity")
+            if isinstance(failure, int):
+                raise R2Error("fixture refusal", http_status=failure)
+            raise OSError("unclassified original read failure")
         return read(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", flaky)
-    partial = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    partial = read_fixed_us_sec_financial(
+        store,
+        target,
+        cutoff=cutoff,
+        previous_reference=None,
+        on_partial_transport=lambda: transient.append(True),
+    )
     assert expiry
+    assert transient == ([True] if failure == "read_timeout" else [])
     assert partial is not None
     assert reader.incomplete_sec_replay_base(partial.reference) is not None
     assert partial.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
@@ -798,6 +820,7 @@ def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
     raw = store.get_verified_object
     started = []
     elapsed = [0]
+    transported = []
 
     def expire(key, **kwargs):
         assert elapsed[0] == 0, "no additional original may start after expiry"
@@ -814,6 +837,7 @@ def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
             cutoff=cutoff,
             previous_reference=None,
             within_budget=lambda: elapsed[0] < 20,
+            on_partial_transport=lambda: transported.append(True),
         )
 
     monkeypatch.setattr(store, "get_verified_object", expire)
@@ -823,6 +847,7 @@ def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
     else:
         assert replay() is None
     assert len(started) == 1
+    assert not transported
     monkeypatch.setattr(store, "get_verified_object", raw)
     assert (
         read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)

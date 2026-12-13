@@ -132,6 +132,8 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。無調整足の照会が拒否や待機上限で止まった場合は、保存済みの調整済み足を利用できるが、同じrunで同じSIPへの照会を再開しない（`not_attempted:sip_paused`）。SECは発行体（`sec_identity`）・開示（`sec_filings`）・保存済み原本からの財務準備（`sec_prepared`）を別々に確認する。価格取得が成功しても、`not_attempted:r2_rejected` のSEC工程は未実行。これはR2の拒否で[残りのSEC処理を止めた結果](src/baibai_jobs/integration/us_market_daily.py)で、SECに開示がないという意味ではない。SEC照会は連絡先付きの `User-Agent` を使う。価格に依存する比較には引けまでの公表値を、それ以外の評価には調査締切までの公表値を使う。
 3. **Runsへの採用**：米国専用の `acquire` は入力を保存するだけで、Runsを公開しない。保存済み入力は[共通日次の `saved-inputs`](#daily)で統合する。米国の取得を待たず、統合時点の入力を使う。採用結果は `daily` ジョブのモデル生成ステップの出力で確認する。`us_technical_publication` が `published` なら新規採用、`retained` なら前回の組と時刻を維持、`absent` なら米国の組はない。同じ出力の `screening_publications.JP` と `.US` が各市場のGeneration・Selection・基準日・評価時刻を示す。`published_at` はRuns内の選抜保存時刻であり、本番ポインタの切替時刻ではない。通知の `[OK]` や日本株の基準日だけで米国の更新を判断しない。
 
+`sec_prepared=partial` は今回の原本再読が不完全。通信障害だけで同じ根拠を再読できず、直前の完全な組を維持した場合は、その旨をログに残す。
+
 取得と統合が別runなら、それぞれの対象attemptを確認する。取得側では立会日と受領件数、統合側では実際に採用した組を照合する。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 
 ### 本番の米国株調査に必要な原本だけを取得する
