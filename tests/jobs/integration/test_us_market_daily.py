@@ -1422,13 +1422,16 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
     assert "/v2/stocks/bars" in calls
     assert "NEW" in seen
     current = read_alpaca_sip_day(store, session=_FRI)
-    assert report["sip_prices"]["current_target_observations"] == {
-        "denied": 0,
-        "all_missing": 0,
-        "sparse": 3,
-        "later_denied": 3,
-        "complete": 41,
-    }[answer]
+    assert (
+        report["sip_prices"]["current_target_observations"]
+        == {
+            "denied": 0,
+            "all_missing": 0,
+            "sparse": 3,
+            "later_denied": 3,
+            "complete": 41,
+        }[answer]
+    )
     if answer in {"denied", "all_missing"}:
         assert report["sip_prices"]["status"] == "partial"
         assert (
