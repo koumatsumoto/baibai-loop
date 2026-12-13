@@ -26,7 +26,7 @@ export function InfoHint({ label, children, className }: InfoHintProps) {
         aria-label={name}
         aria-describedby={open ? descriptionId : undefined}
         className={cn(
-          'inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+          'inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
           className,
         )}
         onClick={(event) => {
