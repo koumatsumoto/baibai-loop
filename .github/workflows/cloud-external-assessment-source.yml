@@ -71,6 +71,8 @@ jobs:
           timeout --signal=TERM --kill-after=30s 270m uv run python -m baibai_jobs.acquisition.external_assessments.sources acquire "${args[@]}"
 
   handoff:
+    outputs:
+      receipt: ${{ steps.ready.outputs.receipt }}
     env:
       UV_NO_DEV: "true"
     needs: acquire
@@ -118,4 +120,5 @@ jobs:
           ASOF: ${{ needs.acquire.outputs.observation_date || inputs.observation_date }}
           ACQUIRE_RESULT: ${{ needs.acquire.result }}
           STAGE_RESULT: ${{ needs.handoff.result }}
+          EXTERNAL_RECEIPT: ${{ needs.handoff.outputs.receipt }}
         run: python3 -m baibai_jobs.observability.source_discord

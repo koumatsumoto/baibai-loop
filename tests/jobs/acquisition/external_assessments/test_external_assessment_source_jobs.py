@@ -262,6 +262,23 @@ def test_source_cli_keeps_failed_acquisition_visible(monkeypatch, tmp_path, stat
     )
 
 
+def test_ready_outputs_only_one_selected_source_receipt(independent_plans, monkeypatch, tmp_path):
+    store, selected, *_ = independent_plans
+    monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    assert sources.main(["ready", "--selection-json", json.dumps(selected[1:])]) == 0
+    ready, receipt = outputs.read_text().splitlines()
+    assert ready == "ready=true"
+    assert json.loads(receipt.removeprefix("receipt=")) == {
+        "source": "kabumap",
+        "status": "ready_for_integration",
+        "state_counts": {"success": 2, "normal_null": 0, "failure": 0, "unattempted": 0},
+    }
+    assert sources.main(["ready", "--selection-json", json.dumps(selected)]) == 0
+    assert outputs.read_text().splitlines() == [ready, receipt, "ready=true"]
+
+
 @pytest.mark.parametrize("partial", [False, True])
 @pytest.mark.parametrize("old_binding", [False, True])
 def test_sealed_source_inspection_and_acquire_read_no_stage_http_lease_or_db(
@@ -330,6 +347,11 @@ def test_sealed_source_inspection_and_acquire_read_no_stage_http_lease_or_db(
         == 0
     )
     assert outputs.read_text() == "ready=false\n"
+    assert sources.main(["ready", "--selection-json", json.dumps(selected)]) == 0
+    assert json.loads(outputs.read_text().splitlines()[-1].removeprefix("receipt=")) == {
+        "source": "monex",
+        "status": expected,
+    }
     assert json.loads(result_path.read_text())["sources"][0]["status"] == expected
     assert store.values[terminal_key].body == sealed_bytes
     assert store.put_keys == []
@@ -377,6 +399,9 @@ def test_workflow_stages_each_source_without_waiting_for_its_siblings():
     assert "needs.acquire.outputs.observation_date" in notification["env"]["ASOF"]
     handoff = child["jobs"]["handoff"]
     assert handoff["needs"] == "acquire"
+    assert handoff["outputs"]["receipt"] == "${{ steps.ready.outputs.receipt }}"
+    assert notification["env"]["EXTERNAL_RECEIPT"] == "${{ needs.handoff.outputs.receipt }}"
+    assert notification["env"]["STAGE_RESULT"] == "${{ needs.handoff.result }}"
     assert "always()" in handoff["if"]
     assert "needs.acquire.result" not in handoff["if"]
     ready = next(step for step in handoff["steps"] if step.get("id") == "ready")

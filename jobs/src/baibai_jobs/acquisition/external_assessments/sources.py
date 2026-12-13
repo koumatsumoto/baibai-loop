@@ -342,6 +342,13 @@ def main(argv: list[str] | None = None) -> int:
                 if output := os.environ.get("GITHUB_OUTPUT"):
                     with Path(output).open("a", encoding="utf-8") as stream:
                         print(f"ready={str(bool(ready)).lower()}", file=stream)
+                        if args.command == "ready" and len(selected) == 1:
+                            source_name = selected[0]["source"]
+                            state = states[source_name]
+                            receipt = {"source": source_name, "status": state["status"]}
+                            if ready:
+                                receipt["state_counts"] = state["state_counts"]
+                            print(f"receipt={json.dumps(receipt)}", file=stream)
                 success = bool(ready) or all(
                     row["status"] in {"already_published", "already_partially_published"}
                     for row in states.values()
