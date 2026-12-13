@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from unittest.mock import call, patch
 
 import pytest
 from tests.helpers import margin_alerts_native as alerts
@@ -10,6 +11,7 @@ from tests.helpers import short_sale_reports_native as reports
 from tests.helpers.jquants_receipts import body
 from tests.helpers.r2_store import MemoryR2Store
 
+from baibai_engine.data_collection.providers.jquants import contracts
 from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
     PREFIX as ALERTS_PREFIX,
 )
@@ -115,7 +117,9 @@ def test_equal_pagination_no_body_copy_and_corrected_empty_replaces_day(
             replace(page, query={**page.query, "pagination_key": "next"}),
         ),
     )
-    assert owner.commit([equal])["equal"] == ["equal"]
+    with patch.object(contracts, "page_envelope", wraps=contracts.page_envelope) as decode:
+        assert owner.commit([equal])["equal"] == ["equal"]
+    assert decode.call_args_list == [call(page) for page in equal.pages]
     assert len([key for key in store.values if key.startswith(prefix + "packs/")]) == 1
     changed = sample.attempt(
         "unknown-field",

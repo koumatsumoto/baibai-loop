@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from tests.helpers.r2_store import MemoryR2Store
 
-from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage, complete_request
+from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.financial_native import (
     FinancialAttempt,
     FinancialL1,
@@ -69,28 +69,30 @@ def test_prices_and_financials_keep_independent_namespaces_and_source_validation
 
 def test_price_native_preserves_unknown_fields_and_pagination_equivalence():
     contract = FixedPriceL1.contract
-    original = attempt("a").pages[0]
+    item = attempt("a")
+    original = item.pages[0]
     rows = json.loads(original.body)["data"]
-    paged = complete_request(
-        (
+    paged = replace(
+        item,
+        pages=(
             replace(original, body=b'{"data": [], "pagination_key": "x"}'),
             replace(
                 original,
                 query={**original.query, "pagination_key": "x"},
                 body=json.dumps({"data": rows}).encode(),
             ),
-        )
+        ),
     )
     digest, row_count = full_day_content_facts(paged, contract)
     assert row_count == len(rows)
-    assert full_day_content_facts(complete_request((original,)), contract) == (digest, row_count)
+    assert full_day_content_facts(item, contract) == (digest, row_count)
     with_note = replace(original, body=json.dumps({"data": rows, "note": "revised"}).encode())
-    assert full_day_content_facts(complete_request((with_note,)), contract)[0] != digest
+    assert full_day_content_facts(replace(item, pages=(with_note,)), contract)[0] != digest
     for value in (None, 0, False, ""):
         changed = replace(
             original, body=json.dumps({"data": [{**rows[0], "Unknown": value}]}).encode()
         )
-        assert full_day_content_facts(complete_request((changed,)), contract)[0] != digest
+        assert full_day_content_facts(replace(item, pages=(changed,)), contract)[0] != digest
 
 
 def test_price_partial_is_retained_and_replanned_without_a_projection(tmp_path):

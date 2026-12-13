@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from tests.helpers.calendar_native import AT, DAY, attempt, owner
 
+from baibai_engine.data_collection.providers.jquants import contracts
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     HEAD_KEY,
     PREFIX,
@@ -18,7 +20,9 @@ def test_overlap_and_equal_reconfirmation_use_real_order_without_retiming_pages(
     store, source = owner(tmp_path)
     d2, d3 = DAY + timedelta(days=1), DAY + timedelta(days=2)
     first = attempt("A1", end=d2)
-    source.commit([first])
+    with patch.object(contracts, "page_envelope", wraps=contracts.page_envelope) as decode:
+        source.commit([first])
+    decode.assert_called_once_with(first.pages[0])
     frozen = source.fixed()
     source.commit(
         [

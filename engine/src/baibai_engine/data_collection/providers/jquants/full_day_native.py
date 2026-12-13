@@ -24,10 +24,12 @@ from typing import Any, ClassVar, Literal, Protocol, Self
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsAcquisitionError,
+    JQuantsContent,
     JQuantsPage,
     JQuantsRequest,
     RetainedRequest,
     complete_request,
+    complete_request_with_content,
     complete_request_with_records,
 )
 from baibai_engine.data_collection.providers.jquants.native_objects import (
@@ -85,15 +87,12 @@ def _declares_other_day(value: object, requested: str) -> bool:
         return False
 
 
-def full_day_content_facts(request: JQuantsRequest, contract: FullDayContract) -> tuple[str, int]:
-    """Check the declared scope and derive a digest and count from the same rows.
-
-    Row reordering is conservatively a change. Page boundaries without extra
-    envelope fields do not change content; non-pagination envelope fields remain.
-    Exact page bytes, queries and timestamps are retained for changed requests.
-    """
-    rows, extras = request.content_parts()
+def full_day_content_facts(item: FullDayAttempt, contract: FullDayContract) -> tuple[str, int]:
+    """Count and hash only complete, unfiltered receipts for the attempted day."""
+    request, rows, extras = item.complete()
     day = _day(request, contract)
+    if day != item.day.isoformat():
+        raise ValueError("full-day request differs from its attempted day")
     if (key := contract.response_day_key) is not None and any(
         _declares_other_day(row.get(key), day) for row in rows
     ):
@@ -141,8 +140,8 @@ class FullDayAttempt:
             raise ValueError("attempt time is unavailable")
         return self.attempted_at
 
-    def complete(self) -> JQuantsRequest:
-        return complete_request(self.pages)
+    def complete(self) -> JQuantsContent:
+        return complete_request_with_content(self.pages)
 
     def value(self) -> dict[str, Any]:
         return {
@@ -512,24 +511,20 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
                 report["retried"].append(identity)
                 continue
             try:
-                request = item.complete()
-                if _day(request, self.contract) != day:
-                    raise ValueError("full-day request differs from its attempted day")
-                content_id, raw_count = full_day_content_facts(request, self.contract)
+                content_id, raw_count = full_day_content_facts(item, self.contract)
             except JQuantsAcquisitionError:
-                request = None
                 content_id, raw_count = None, 0
             stamp = item.order_time
             previous_at = scope.get("last_attempt_at")
             held = previous_at is not None and stamp <= datetime.fromisoformat(previous_at)
-            equal = request is not None and content_id == scope.get("content_id")
+            equal = content_id is not None and content_id == scope.get("content_id")
             if equal and not held:
                 equal = self._reuse_adopted(
                     item, scope, value["receipts"], adopted_attempts.get(scope["adopted"])
                 )
             if held:
                 kind = "held"
-            elif request is None:
+            elif content_id is None:
                 kind = "failed"
             elif equal:
                 kind = "equal"
@@ -553,7 +548,7 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
                     value["scopes"][day] = {**scope, "held": identity}
                 continue
             scope = {**scope, "last_attempt_at": stamp.isoformat()}
-            if request is None:
+            if content_id is None:
                 scope["failure"] = identity
             else:
                 scope.update(
