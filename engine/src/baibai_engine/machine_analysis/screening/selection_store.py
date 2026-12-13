@@ -52,14 +52,9 @@ def _require_us_model_evidence(
         raise ValueError("US selection differs from saved technical models")
     if result.includes_financial_screening:
         financial_subjects = subjects("company_financials")
-        if (
-            any(
-                row.financial
-                and row.financial.admits_research
-                and row.instrument_id not in financial_subjects
-                for row in result.rows
-            )
-            or "financial" not in metadata.inputs
+        if "financial" not in metadata.inputs or any(
+            row.financial_candidate and row.instrument_id not in financial_subjects
+            for row in result.rows
         ):
             raise ValueError("US financial selection lacks its fixed model evidence")
 

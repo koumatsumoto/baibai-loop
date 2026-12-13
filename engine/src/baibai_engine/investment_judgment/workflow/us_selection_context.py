@@ -220,9 +220,7 @@ def _read_page(
                 "technical_matched_count": sum(
                     r.technical_state == "matched" for r in saved.result.rows
                 ),
-                "financial_candidate_count": sum(
-                    bool(r.financial and r.financial.admits_research) for r in saved.result.rows
-                ),
+                "financial_candidate_count": sum(r.financial_candidate for r in saved.result.rows),
                 "financial_input_unresolved_count": sum(
                     r.financial_input_unresolved for r in saved.result.rows
                 ),
