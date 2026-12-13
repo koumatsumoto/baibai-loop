@@ -60,9 +60,13 @@ from baibai_jobs.integration.us_daily_plan import (
     plan_us_technical_scope,
     starter_history_first,
 )
-from baibai_jobs.integration.us_history_projection import ArchiveActivity, ArchiveMark
+from baibai_jobs.integration.us_history_projection import (
+    ArchiveActivity,
+    ArchiveMark,
+    split_basis_aligned,
+)
 
-US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v4"
+US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v5"
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 _NY = ZoneInfo("America/New_York")
@@ -255,7 +259,7 @@ def _extend_with_archive(
     older: list[PriceBar] = []
     no_trade: set[date] = set()
     seen: set[date] = set()
-    aligned = False
+    common: list[bool] = []
     for row in archive:
         day = row.session
         if day not in sessions:
@@ -267,9 +271,10 @@ def _extend_with_archive(
             # The complete daily request owns that interval, even on omitted days.
             witness = daily.daily_traded_closes.get(day)
             if witness is not None and row.activity is ArchiveActivity.POSITIVE_VOLUME:
-                if witness != row.close:
-                    return daily  # Different split vintage or corrected price; do not splice.
-                aligned = True
+                if day != daily.bars[-1].traded_at:
+                    common.append(witness == row.close)
+                elif witness != row.close:
+                    return daily  # The current session is not a settled correction.
             continue
         price = float(row.close)
         if not isfinite(price) or price <= 0:
@@ -277,7 +282,7 @@ def _extend_with_archive(
         older.append(PriceBar(day, price, None))
         if row.activity is ArchiveActivity.NO_TRADE:
             no_trade.add(day)
-    if not aligned or not older:
+    if not older or not split_basis_aligned(common):
         return daily
     return _SplitSeries(
         older + daily.bars,

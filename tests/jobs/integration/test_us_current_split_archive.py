@@ -119,10 +119,55 @@ def test_uses_archive_only_for_current_model_longer_windows(capture, project, si
     assert capture[-1] == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _DAYS[-1], True)]
 
 
+def _rising_series(capture):
+    fields = {
+        day: dict.fromkeys(("o", "h", "l", "c"), 100 + offset) for offset, day in enumerate(_DAYS)
+    }
+    split = _capture(
+        days=_DAYS[-21:],
+        symbols=("AAPL", "BRK.B", "EXT"),
+        daily_fields=fields,
+        request_id=capture[2].captures[0].request_id,
+    )
+    return fields, split
+
+
+@pytest.mark.parametrize(
+    ("until", "changed", "extended"),
+    [
+        (-20, (), True),  # A single shared close still suffices if there is no change.
+        (-18, (-20,), True),  # Three settled witnesses: equal, corrected, equal.
+        (-2, (-3,), True),  # The isolated correction can be the last settled close.
+        (-19, (-20,), False),  # One agreement and one mismatch do not prove continuity.
+        (-18, (-21,), False),  # The earliest shared price must still match.
+        (-2, (-18, -5), False),  # More than one change may be a different split basis.
+        (len(_DAYS), (-1,), False),  # A conflicting current close is not a correction.
+    ],
+)
+def test_split_overlap_keeps_the_same_long_signal_before_the_archive_roll(
+    capture, project, until, changed, extended
+):
+    fields, split = _rising_series(capture)
+    prior = fields.copy()
+    for index in changed:
+        day = _DAYS[index]
+        prior[day] = dict.fromkeys(fields[day], fields[day]["c"] + 1)
+    result, _ = _read(
+        capture, project, _previous_prices(until=until, fields=prior), override_captures=(split,)
+    )
+    model = next(model.payload for model in result.models if model.payload["ticker"] == "AAPL")
+    row = next(row for row in result.rows if row.target.listing_key[1] == "AAPL")
+    assert row.technical.price_ready
+    assert model["price_path"]["current_price"] == 352
+    assert model["moving_averages"]["sma_20bar"]["value"] == 342.5
+    assert model["bar_count"] == (253 if extended else 21)
+    assert row.technical.state == ("matched" if extended else "unavailable")
+
+
 @pytest.mark.parametrize("reason", ["nominal_split_vintage_changed", "no_overlap", "absent"])
 def test_disagreement_or_missing_overlap_keeps_the_real_daily_model(capture, project, reason):
     if reason == "nominal_split_vintage_changed":
-        rows = _previous_prices(fields={_DAYS[-3]: {"c": 149}})
+        rows = _previous_prices(fields={day: {"c": 149} for day in _DAYS[-21:-2]})
     elif reason == "no_overlap":
         rows = _previous_prices(until=-21)
     else:
@@ -177,15 +222,7 @@ def test_rounded_shares_do_not_create_no_trade_evidence_in_archive(capture, proj
 @pytest.mark.parametrize("index", [0, -22], ids=["start", "end"])
 def test_momentum_requires_traded_archive_endpoints_but_keeps_indicators(capture, project, index):
     endpoint = _DAYS[index]
-    fields = {
-        day: dict.fromkeys(("o", "h", "l", "c"), 100 + offset) for offset, day in enumerate(_DAYS)
-    }
-    split = _capture(
-        days=_DAYS[-21:],
-        symbols=("AAPL", "BRK.B", "EXT"),
-        daily_fields=fields,
-        request_id=capture[2].captures[0].request_id,
-    )
+    fields, split = _rising_series(capture)
 
     def projected(quotes):
         result, _ = _read(
