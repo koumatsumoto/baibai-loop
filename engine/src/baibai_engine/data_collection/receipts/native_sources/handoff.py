@@ -81,6 +81,7 @@ def _export_receipts(
         raise FileExistsError(output)
     if since.tzinfo is None:
         raise ValueError("handoff cutoff requires a timezone")
+    cutoff = since.astimezone(UTC).isoformat(timespec="microseconds")
     with closing(store.open_read_only_connection(source)) as received:
         store.validate_current_schema(received)
         with closing(store.initialize_database(output)) as target, target:
@@ -91,7 +92,7 @@ def _export_receipts(
                     # Table/clock are fixed identifiers in this module, values are bound.
                     rows = received.execute(
                         f"SELECT * FROM {table} WHERE source_id = ? AND {clock} >= ?",  # nosec B608
-                        (source_id, since.astimezone(UTC).isoformat(timespec="microseconds")),
+                        (source_id, cutoff),
                     )
                     placeholders = ",".join("?" for _ in rows.description or ())
                     target.executemany(
@@ -99,28 +100,28 @@ def _export_receipts(
                         rows,
                     )
             for source_id in dict.fromkeys(source_ids):
+                # Fresh receipts were copied above. Only an unchanged recheck can
+                # need a body from before the cutoff; save_confirmation checks both.
+                anchors = received.execute(
+                    "SELECT r.* FROM economic_source_record_confirmations c "
+                    "JOIN economic_source_records r ON r.source_id=c.source_id "
+                    "AND r.observed_at=c.observed_at AND r.fetched_at=c.adopted_fetched_at "
+                    "WHERE c.source_id=? AND c.checked_at>=? AND c.adopted_fetched_at<?",
+                    (source_id, cutoff, cutoff),
+                )
+                target.executemany(
+                    "INSERT INTO economic_source_records VALUES (?,?,?,?,?)", anchors
+                )
                 for row in received.execute(
                     "SELECT * FROM economic_source_record_confirmations "
                     "WHERE source_id=? AND checked_at>=?",
-                    (source_id, since.astimezone(UTC).isoformat(timespec="microseconds")),
+                    (source_id, cutoff),
                 ):
-                    # A no-change confirmation references an older change receipt.
-                    # Carry that exact content, without inventing an earlier HTTP request.
-                    anchor = received.execute(
-                        "SELECT * FROM economic_source_records "
-                        "WHERE source_id=? AND observed_at=? AND fetched_at=?",
-                        (*row[:2], row[3]),
-                    ).fetchone()
-                    if anchor is None:
-                        raise ValueError("native confirmation has no adopted source receipt")
-                    target.execute(
-                        "INSERT OR IGNORE INTO economic_source_records VALUES (?,?,?,?,?)", anchor
-                    )
                     save_confirmation(target, tuple(row))
                 for row in received.execute(
                     "SELECT * FROM economic_source_collection_confirmations "
                     "WHERE source_id=? AND checked_at>=?",
-                    (source_id, since.astimezone(UTC).isoformat(timespec="microseconds")),
+                    (source_id, cutoff),
                 ):
                     save_collection_confirmation(target, tuple(row))
 
