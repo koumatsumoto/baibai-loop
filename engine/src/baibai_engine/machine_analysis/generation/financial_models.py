@@ -160,13 +160,12 @@ def generate_financial_and_price_models(
             calculation_revision=(
                 f"{VALUATION_CALCULATION_REVISION}-observations-v19-pdf-native-cohort"
                 if pdf_supplement is not None
-                else f"{VALUATION_CALCULATION_REVISION}-observations-v9-edinet-comparisons"
-                if reported
                 else f"{VALUATION_CALCULATION_REVISION}-observations-v8-reported-flow-periods"
             )
             + "-accounting-flags-v2-provider-capital-v1"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
+            + ("-edinet-comparisons-v2" if reported else "")
             + ("-edinet-cash-bridge-sources-v1" if cash_bridge_sources else ""),
             payload=normalize_json_object(
                 {

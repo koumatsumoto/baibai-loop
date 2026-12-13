@@ -38,6 +38,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparisons i
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     normalize_financial_summary,
 )
+from baibai_engine.machine_analysis.observations.financials.pdf_statements import PdfStatement
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 RELEASE = InputRelease(release_id="synthetic-comparisons", manifest_sha256="a" * 64)
@@ -407,10 +408,32 @@ def test_filing_only_evidence_is_not_a_growth_series_or_available_before_submiss
     )
     early = generate_financial_and_price_models(**kwargs, as_of=date(2026, 7, 23))
     assert "reported_comparisons" not in early[0].payload["financial"]
+    assert "edinet-comparisons" not in early[0].calculation_revision
     after = generate_financial_and_price_models(**kwargs, as_of=ASOF)
+    assert "edinet-comparisons-v2" in after[0].calculation_revision
     saved = after[0].payload["financial"]["reported_comparisons"]
     assert [filing["observation"] for filing in saved] == [native.model_dump(mode="json")]
     assert saved[0]["changes"]
+
+    # 同じ発行体のPDFが数値を補わない場合も、二つの出典と版を同時に残す。
+    pdf = PdfStatement(
+        ticker=native.ticker,
+        disclosure_number="synthetic",
+        source_url="synthetic:pdf",
+        source_sha256=hashlib.sha256(b"synthetic-pdf").hexdigest(),
+        bundle_id="synthetic",
+        resource_name="pdf:synthetic",
+        received_at=datetime(2026, 7, 22, tzinfo=UTC),
+        published_on=date(2026, 7, 22),
+        reason="pdf_accounting_basis_unsupported",
+    )
+    combined = generate_financial_and_price_models(**kwargs, as_of=ASOF, pdf_statements=(pdf,))[0]
+    assert "v19-pdf-native-cohort" in combined.calculation_revision
+    assert "edinet-comparisons-v2" in combined.calculation_revision
+    financial = combined.payload["financial"]
+    assert financial["pdf_supplement"]["statements"] == [pdf.model_dump(mode="json")]
+    assert financial["reported_comparisons"] == saved
+
     for _, growth, _ in (early, after):
         assert growth.payload["status"] == "unavailable"
         assert growth.payload["periods"] == []
@@ -460,8 +483,6 @@ def test_reported_filing_change_keeps_native_amounts_and_exact_wire_fields(
                 "to_value": float(current),
                 "difference": difference,
                 "rate": rate,
-                "margin_points": None,
-                "sign_change": None,
                 "reason": reason,
             }
         ],
