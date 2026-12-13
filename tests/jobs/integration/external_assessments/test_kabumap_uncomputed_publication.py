@@ -1,6 +1,6 @@
 """未計算も原本・最新null・readbackまで保持し、旧成功stageも反映できる。"""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import kabumap_html, kabumap_not_computed_html
@@ -72,12 +72,14 @@ def test_old_success_and_new_not_computed_survive_integration_and_readback(
     assert history.previous == earlier
     assert history.latest.availability == ("not_computed" if not_computed else "available")
     assert history.latest.composite_score == (None if not_computed else 42)
+    assert history.latest.score_as_of_date == (None if not_computed else date(2026, 10, 9))
     publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
     verify_and_seal(store, state, handle=handle, directory=directory / "kabumap")
     saved = load_ready(store, reference)
     ack = read_acknowledgement(store, saved, reference)
     assert ack["readback"] == "verified"
     assert ack["observations"] == 1
+    assert ack["receipt_date_coverage"] == {"2026-10-12": {"kabumap": 1}}
     assert ack["state_counts"] == {
         "success": 0 if not_computed else 1,
         "normal_null": 1 if not_computed else 0,
