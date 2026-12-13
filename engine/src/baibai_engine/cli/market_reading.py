@@ -28,6 +28,7 @@ from baibai_engine.machine_analysis.models.market_context.reading.models import 
 )
 from baibai_engine.machine_analysis.models.market_context.reading.rules import (
     ReadingRulesError,
+    shift_reading_month,
 )
 
 
@@ -112,7 +113,11 @@ def _direction_cell(reading: SeriesReading, attribute: str) -> str:
     trend = getattr(reading, attribute)
     if trend is None:
         return "-"
-    return f"{trend.months}m:{trend.direction}({trend.change:+g})"
+    window = f"{trend.months}m"
+    end = reading.observed_at
+    if end is not None and trend.anchor_observed_at != shift_reading_month(end, -trend.months):
+        window += f"[from={trend.anchor_observed_at}]"
+    return f"{window}:{trend.direction}({trend.change:+g})"
 
 
 def _number(value: float | None, *, digits: int = 4) -> str:
