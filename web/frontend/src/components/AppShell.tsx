@@ -79,24 +79,24 @@ export function AppShell({ displayed }: SettingsProps) {
   const { pathname } = useLocation()
 
   return (
-    <header className="sticky top-0 z-40 border-b bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/88">
+    <header className="border-b bg-surface md:sticky md:top-0 md:z-40 md:bg-surface/95 md:backdrop-blur md:supports-[backdrop-filter]:bg-surface/88">
       <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-2 px-4 sm:gap-6 sm:px-6 lg:px-8">
         <Link aria-label="Baibai Loop ホーム" className="flex shrink-0 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to="/">
           <BrandMark />
           <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
-        <nav className="grid min-w-0 flex-1 grid-cols-2 gap-1 sm:w-60 sm:flex-none" aria-label="メインナビゲーション">
+        <nav className="primary-nav grid min-w-0 grid-cols-2 gap-1 md:w-60 md:flex-none" aria-label="メインナビゲーション">
           {NAV_TABS.map((item) => {
             const activeHref = item.activeHref(pathname)
             const active = activeHref !== undefined
             return (
               <Link
                 aria-current={active ? 'page' : undefined}
-                className="route-choice flex min-h-10 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4"
+                className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
                 to={activeHref ?? item.to}
               >
-                {item.to === '/portfolio' ? <LayoutDashboard aria-hidden="true" className="hidden size-4 shrink-0 sm:block" /> : <FileText aria-hidden="true" className="hidden size-4 shrink-0 sm:block" />}
+                {item.to === '/portfolio' ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
                 {item.label}
               </Link>
             )

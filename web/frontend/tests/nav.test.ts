@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createElement, isValidElement } from 'react'
 import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, matchRoutes, MemoryRouter, Navigate, NavigationType, RouterProvider } from 'react-router'
@@ -10,6 +11,21 @@ import { ACTIONS_URL, shouldStartAtTop } from '../src/lib/nav'
 import { applicationRoutes } from '../src/routes'
 
 describe('shared primary navigation', () => {
+  it('pins only the two main links on mobile and reserves their space below the content', () => {
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(AppShell)))
+    const header = html.match(/<header class="([^"]+)"/)?.[1].split(' ') ?? []
+    expect(header).toContain('md:sticky')
+    expect(header).not.toContain('sticky')
+    expect(header).not.toContain('backdrop-blur')
+    expect(html).toMatch(/<nav class="primary-nav [\s\S]*?<\/nav>[\s\S]*?aria-label="設定"[\s\S]*?<\/header>/)
+
+    const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/@media \(width < 48rem\)[\s\S]*?\.primary-nav \{[^}]*fixed inset-x-0 bottom-0/)
+    expect(css).toContain('env(safe-area-inset-bottom')
+    expect(css).toContain('scroll-padding-bottom: calc(var(--nav-height)')
+    expect(css).toContain('padding-bottom: var(--nav-height, 0px)')
+  })
+
   it.each([
     [NavigationType.Push, '/portfolio', true],
     [NavigationType.Push, '/opportunities/us?assessment=123', false],
@@ -63,7 +79,8 @@ describe('shared primary navigation', () => {
     expect(html).toContain('aria-label="設定"')
     expect(html).not.toMatch(/システム情報|一覧公開|資産・保有・注文の集計/)
     for (const [, attributes, contents] of links) {
-      expect(attributes).toContain('min-h-10')
+      expect(attributes).toContain('min-h-12')
+      expect(attributes).toContain('md:min-h-10')
       expect(attributes).toContain('justify-center')
       expect(attributes).toContain('whitespace-nowrap')
       expect(attributes).toContain('focus-visible:outline-2')
@@ -72,6 +89,8 @@ describe('shared primary navigation', () => {
       expect(attributes).toContain('route-choice')
       expect(attributes).not.toMatch(/underline|bg-primary|before:/)
       expect(contents).toContain('aria-hidden="true"')
+      expect(contents).toContain('size-4')
+      expect(contents).not.toMatch(/class="[^"]*\bhidden\b/)
     }
   })
 })

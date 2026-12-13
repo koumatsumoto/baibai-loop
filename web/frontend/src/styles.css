@@ -156,3 +156,21 @@
     @apply min-h-screen;
   }
 }
+
+/* Keep the last row and focused links clear of the fixed navigation. */
+@media (width < 48rem) {
+  html:has(.primary-nav) {
+    --nav-inset: env(safe-area-inset-bottom, 0px);
+    --nav-height: calc(3.5rem + var(--nav-inset));
+    scroll-padding-bottom: calc(var(--nav-height) + 0.5rem);
+  }
+  #root {
+    padding-bottom: var(--nav-height, 0px);
+  }
+  .primary-nav {
+    @apply fixed inset-x-0 bottom-0 z-40 bg-surface px-4 pt-1;
+    height: var(--nav-height);
+    padding-bottom: calc(0.25rem + var(--nav-inset));
+    box-shadow: 0 -1px var(--border);
+  }
+}
