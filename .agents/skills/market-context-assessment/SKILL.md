@@ -34,7 +34,7 @@ uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publi
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --expected-head "${PREVIOUS_CONTEXT_ID:?}"
 ```
 
-初回（headが `null`）だけは `--expected-head` とその値を省く。発行の成否が不明なら、`show` で新しいIDを読んで原稿と照合する。競合時にheadだけを差し替えない。再送する場合も同じID・本文・発行時刻を保つ。
+取得済みのAppで `head` が `{"context_id": null}` を返す初回だけ、`--expected-head` を省く。指定先にDBがなくても同じ結果になるため、作業コピーを確認できなければ発行しない。発行の成否が不明なら、`show` で新しいIDを読んで原稿と照合する。競合時にheadだけを差し替えない。再送する場合も同じID・本文・発行時刻を保つ。
 
 ```bash
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show --context-id "${NEW_CONTEXT_ID:?}"
@@ -48,7 +48,7 @@ uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show 
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" latest --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"
 ```
 
-`latest` は対象日が `--asof` 以前で、`--known-at` までに受け付けた最新の一件を選ぶ。例えば本文の `published_at` が17:59でも、受付が18:02なら、18:00の調査ではその前の判断を使う。該当なしは `null`。選んだ本文に不整合があっても古い判断で代用しない。
+`latest` は対象日が `--asof` 以前で、`--known-at` までに受け付けた最新の一件を選ぶ。例えば本文の `published_at` が17:59でも、受付が18:02なら、18:00の調査ではその前の判断を使う。該当する判断がない場合も、指定先にDBがない場合も `null` を返す。選んだ本文に不整合があっても古い判断で代用しない。
 
 `show` は指定した一件、`history` は全件の保存本文を返す。履歴の先頭が調査時点で使えたとは限らず、本文からは受付時刻や差し替え関係を確認できない。受付時刻のない旧形式では申告時刻で選ぶため、当時の利用可否は断定しない。
 
