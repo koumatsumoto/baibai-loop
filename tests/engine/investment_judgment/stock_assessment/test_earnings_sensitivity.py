@@ -84,7 +84,10 @@ def test_standalone_gain_does_not_change_a_consolidated_pretax_base(tmp_path, ca
     assert output["pretax_without_specified_effects"] == "1234000000"
 
 
-@pytest.mark.parametrize("changes", [{"period_start": "2026-07-01"}, {"currency": "JPY"}])
+@pytest.mark.parametrize(
+    "changes",
+    [{"period_start": "2026-07-01"}, {"period_end": "2026-06-30"}, {"currency": "JPY"}],
+)
 def test_included_item_from_wrong_period_or_currency_cannot_enter_calculation(
     tmp_path, capsys, changes
 ):
