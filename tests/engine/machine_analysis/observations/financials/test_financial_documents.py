@@ -356,22 +356,23 @@ def actual_document(number: str, **fields: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_conflicting_actual_dps_does_not_hide_agreed_profit_and_sales(reverse: bool) -> None:
-    from baibai_engine.machine_analysis.models.company_financials.metrics.dividends import (
-        _reported_dividend,
-    )
     from baibai_engine.machine_analysis.models.company_financials.metrics.periods import _ttm_value
 
     rows = decode([actual_document("paid", DivAnn="7"), actual_document("zero", DivAnn="0")])
     if reverse:
         rows.reverse()
-    reported = _reported_dividend(rows, (), ASOF)
-    assert reported.amount is None
-    assert reported.basis == "unresolved_actual_dividend"
+    result = snapshot(rows)
+    assert result.dps_actual_annual is None
+    assert result.dividend_actual_basis == "unresolved_actual_dividend"
+    assert result.dividend_actual_source
+    assert [doc["disclosure_number"] for doc in result.dividend_actual_source["documents"]] == [
+        "paid",
+        "zero",
+    ]
     rules = DEFAULT_TTM_RULES
     assert _ttm_value(rows, "profit", rules)[0] == 100
     assert _ttm_value(rows, "sales", rules)[0] == 1000
-    assert snapshot(rows).sales_ttm == 1000
-    assert snapshot(rows).dps_actual_annual is None
+    assert result.sales_ttm == 1000
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -489,15 +490,13 @@ def test_unknown_time_agreed_raw_guidance_is_order_invariant() -> None:
 
 
 def test_later_partial_actual_does_not_revive_conflicting_old_dps() -> None:
-    from baibai_engine.machine_analysis.models.company_financials.metrics.dividends import (
-        _reported_dividend,
-    )
-
     rows = decode([actual_document("paid", DivAnn="7"), actual_document("zero", DivAnn="0")])
     rows = [replace(row, disclosed_at=date(2026, 7, 10)) for row in rows]
     rows.extend(decode([actual_document("later-earnings-only")]))
-    assert _reported_dividend(rows, (), ASOF).amount is None
-    assert snapshot(rows).sales_ttm == 1000
+    result = snapshot(rows)
+    assert result.dps_actual_annual is None
+    assert result.dividend_actual_basis == "unresolved_actual_dividend"
+    assert result.sales_ttm == 1000
 
 
 def test_latest_actual_missing_fields_do_not_revive_older_revision() -> None:
