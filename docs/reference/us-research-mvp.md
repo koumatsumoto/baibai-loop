@@ -4,7 +4,7 @@
 
 [日次の取得・再開とRunsへの採用](../../jobs/OPERATIONS.md#米国株の日次入力)は運用手順、[価格・履歴の採用基準](model-observations.md#us-current-price-policy)はモデル仕様を参照する。価格が未確定でも、発行体・対象期・公表時点を確かめたSEC原本から調査を始められる。
 
-米国個別の調査メモは手元で価格・原典を比較する資料で、保存しても公開されない。新しい日米共通のレポートには [査読済みの銘柄評価](../../jobs/OPERATIONS.md#reviewed-opportunities) を使う。私有メモを先に作る必要はない。
+個別の調査メモは価格と原典を比較する私有資料で、レポート作成の前提でも配信の対象でもない。
 
 まず保存済みの原本を読み、不足する資料だけを[手動で取得する](#手動で原本を用意するとき)。`retained-close` と `sec-filing` は提供元に再照会せず、[認可済みの設定](../../jobs/OPERATIONS.md#actions-write-boundary)で非公開のR2（`baibai-stores`）に接続する。`uv --offline` が止めるのは依存の取得だけ。R2に接続できなければ、原本の有無は分からない。
 
@@ -29,8 +29,8 @@ SECのCIKと最新の提出表紙で発行体・上場市場・普通株クラ�
 
 宣言済みで新規買い手が受け取れる分配と、未宣言の仮定分を分ける。未宣言分を含めると結論が変わる場合は、それだけを除いた場合も比較する。[条件付き価値](stock-assessment.md#scenario-arithmetic)を参照。
 [同業比較](stock-assessment.md#peer-valuation)と[一時損益の検証](stock-assessment.md#earnings-sensitivity)では、対象と原典、期間・定義の一致を確認する。
-倍率が結論を左右する場合は、[評価モデルと期間](stock-assessment.md#valuation-model-choice)に従い、期末の利益や簿価、分配とその取得権、評価期間末をそろえ、倍率だけを変えて同額の米ドル現金との差を比べる。起点の倍率を据え置くなら、分母の定義、実績・予想の別、対象期間の取り方と長さをそろえる。そろわない場合は、起点の倍率とは呼ばず、基本ケースなどで仮定した倍率を固定した試算と明記する。公開評価では比較結果を `rationale` に示す。最も強い反証なら `countercase` に記す。
-買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。公開評価では出典を `evidence` に、現金と株数を終価にどう反映したかを `rationale` に記す。保有を続ける株主への分配に買戻し額を加えない。
+倍率が結論を左右する場合は、[評価モデルと期間](stock-assessment.md#valuation-model-choice)に従い、期末の利益や簿価、分配とその取得権、評価期間末をそろえ、倍率だけを変えて同額の米ドル現金との差を比べる。起点の倍率を据え置くなら、分母の定義、実績・予想の別、対象期間の取り方と長さをそろえる。そろわない場合は、起点の倍率とは呼ばず、基本ケースなどで仮定した倍率を固定した試算と明記する。
+買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。現金と株数の変化を終価にどう反映したかを示す。保有を続ける株主への分配に買戻し額を加えない。
 集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
 
 CompanyFactsの反映を待たず、受領済みの10-Q・10-Kとその訂正のうち、指定した1件の本文を新しい私有ファイルに取り出す。
@@ -45,9 +45,7 @@ CompanyFactsの反映を待たず、受領済みの10-Q・10-Kとその訂正の
 
 [個別SEC取得](../../jobs/OPERATIONS.md#米国株の日次入力)は、XNAS・XNYSの銘柄で最新決算期の対象書類が未保存のときに使う。提出番号は指定できない。過去の決算期の報告書、8-Kの添付資料、年次報告書の訂正（10-K/A）など対象外の資料が不足していれば、SECや発行体の原典を直接調べる。未取得を未公表とみなさない。
 
-財務から調べるときは、`selection-context --market US` で[増益・営業回復の候補と入力不足を読み分ける](screening-runtime.md#入力不足と品質)。問いを省いた一覧は保存順で、割安順ではない。
-
-当日価格のある普通株が成長条件を満たさなくても、引けまでの開示で前年同期より営業利益と利益率がともに改善していれば、回復の手がかりになる。発行体全体の同日株式時価が不明で改善幅を時価で測れなくても、持続性を調べる価値があれば銘柄を指定して調査する。点検結果自体は選抜や割安の根拠にならない。引け後の開示も、評価時刻までに確認できれば価格に依存しない成長判定には使える。
+`selection-context --market US` で[増益・営業回復の候補と、時価総額がなく改善幅を測れない場合](screening-runtime.md#入力不足と品質)を読み分ける。問いを省いた一覧は保存順で、割安順ではない。引け後の開示も、評価時刻までに確認できれば価格に依存しない成長判定には使える。
 
 ## 手動で原本を用意するとき
 
@@ -116,7 +114,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 直近のNY立会終了時点まで、最大253立会の分割調整済みSIP日足を使う。全ページの受領が前提となる。最新足が一部欠けた場合は `missing_current` に件数を示し、該当銘柄のテクニカルだけを保留する。最新足が一つもなければ、全件取得は `no_current_prices`、1銘柄の試行は `incomplete` を返し、どちらもpacketを残さない。
 
-1銘柄の試行は一覧を変えず、取得で `trial_complete`、再読で `trial_admitted` を確認する。通常の日次入力には昇格させない。別の記号・分割基準の足はつながず、履歴が足りない指標は未算出とする。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
+1銘柄の試行は一覧を変えず、取得で `trial_complete`、再読で `trial_admitted` を確認する。通常の日次入力には昇格させない。別の記号・分割基準の足はつながず、履歴が足りない指標は未算出とする。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
 
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する
@@ -147,7 +145,7 @@ uv run --offline python -m tools.experiments.us_research_mvp --bundle "$MANIFEST
 
 ## 許可済みの実受領を束ねる
 
-IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。どちらも調査を続けるための状態で、割安かどうかの結論ではない。査読済みの評価は[日米共通の手順](../../jobs/OPERATIONS.md#reviewed-opportunities)で公開する。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
+IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。どちらも調査を続けるための状態で、割安かどうかの結論ではない。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
 
 - [Alpaca v2の日足](https://docs.alpaca.markets/us/reference/stockbars)は `DailyBarsQuery` の固定IEX要求と対応する全ページを整形せず保存する。実要求・応答URL、実際の全文受領・日時・SHAを記録し、終端欠落、部分応答、再保存時刻で補った束を使わない。
 - [SEC Submissions / CompanyFacts](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)と提出証拠を別受領。CIK・symbolの対応、提出書表紙の市場・株式クラス、実際に使用した提出の対象列を照合する。公表時刻不明なら受付時刻で埋めず、締切までに実受領した正規提出索引で確認できた事実だけを使う。索引のcontent系ヘッダーは実応答にある値をそのまま保存し、本文や長さの後付けはしない。

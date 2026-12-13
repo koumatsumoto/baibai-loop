@@ -1,12 +1,12 @@
 # Baibai Loop
 
-日米の上場普通株から割安候補を探し、企業の一次資料と市場環境を照らし合わせ、現在価格から利益を得る確からしさ、リスクリワード、期待する見返りを評価する。
+日米の上場普通株から、今の株価で割安な銘柄を探す。企業の一次資料と市場環境をもとに、どんな条件で一株当たりいくらの利益や損失が見込めるかを示す。
 
 | やりたいこと | 入口 |
 | --- | --- |
 | 設計を理解し、変更先を決める | [投資方針](docs/doctrine.md) → [アーキテクチャ：データの流れ、各層の責務と変更先](docs/architecture.md) |
 | Linux / WSLでセットアップ・検証 | [開発手順](docs/development.md) |
-| 日次・データ取得・公開・失敗からの再開 | [運用手順](jobs/OPERATIONS.md)／[日米の候補と終値の日付を確かめる](jobs/OPERATIONS.md#fixed-release-read) |
+| 日次・データ取得・公開・失敗からの再開 | [運用手順](jobs/OPERATIONS.md)／[日米の候補と終値の日付を確かめる](jobs/OPERATIONS.md#reviewed-opportunities) |
 | 日米の査読済み評価を見る・保存する | [割安評価の画面](web/README.md#表示の意味)／[銘柄評価の保存と配信](jobs/OPERATIONS.md#reviewed-opportunities) |
 | 日米の候補や指定銘柄の割安度を調べる | [判断の基準](docs/doctrine.md) → [原典・市場環境・反証の調べ方](.agents/skills/investment-judgment/SKILL.md) |
 | 米国株の一次資料・USD建ての調査方法を確かめる | [終値・企業開示・独立査読](docs/reference/us-research-mvp.md) |

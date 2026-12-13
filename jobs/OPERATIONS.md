@@ -255,20 +255,25 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
-日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
+日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で選抜は変えない。
+
+<a id="shared-observations"></a>
+**共有観測を調べる。** `MARKET` に対象市場（JPまたはUS）を指定し、`uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` で同じ世代の一覧を読む。続きがあれば `next_after_subject` を `--after-subject` に渡す。本文を読むときは `--after-subject` を外し、一覧の `subjects[].subject` を `--subject` に渡す。
+
+初回の一覧が空でも、`scope_status` の `recorded`（共有対象なし）と `not_recorded`（対象範囲が不明）は区別する。本文の `not_generated` は対象だが未生成のモデルを示す。
 
 <a id="company-research"></a>
 
 **日本株の調査を途中で保存する場合**は、[Appの作業コピー](#application-db-を反映する)を用意し、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
-**日米共通の評価を書く。** 評価時点で入手できた原典から、株式クラス・権利・無調整価格を確かめる。`quote_date` はその価格の現地立会日、`as_of` は評価日。休場日に評価しても価格の日付は変えない。口座情報は判断に使わない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。`draft` は作成済みの原稿を検証して表示する。
+**日米共通の評価を書く。** 株式クラスと権利を確かめ、`quote_date` は無調整価格の現地立会日、`as_of` は評価日とする。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。`draft` は作成済みの原稿を検証して表示する。
 
 ```bash
 uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
 uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 ```
 
-**独立に査読して保存する。** 別の担当が原典と原稿を照合し、[結論を覆す仮説を独立に検証](../docs/reference/stock-assessment.md#independent-second-pass)する。査読を通った原稿について、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
+**独立に査読して保存する。** 別の担当が[独立に検証した原稿](../docs/reference/stock-assessment.md#independent-second-pass)について、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
 
 ```bash
 (
@@ -278,7 +283,7 @@ uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 )
 ```
 
-**正本に反映する範囲を確認する。** `save` が返したIDを `ASSESSMENT_ID` に控える。このIDは照合用で、更新対象を絞る引数ではない。`--stage-reviewed` は作業ファイルにある指定市場の全評価を非公開の正本に統合する。`list` で対象IDが揃い、依頼外の評価がないことを確かめる。他の銘柄・株式クラスは正本に残る。
+**正本に反映する範囲を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。このIDは照合用で、更新対象を絞る引数ではない。`--stage-reviewed` は作業ファイルにある指定市場の全評価を非公開の正本に統合する。`list` で対象IDが揃い、依頼外の評価がないことを確かめる。他の銘柄・株式クラスは正本に残る。
 
 **正本に保存する。** 配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。以下の予行で見えるのは手元の評価だけ。成功したら同じ市場の正本に保存し、そのSHAを受け取る。
 
