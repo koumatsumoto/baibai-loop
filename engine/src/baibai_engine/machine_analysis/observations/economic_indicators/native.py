@@ -50,6 +50,12 @@ def read_native_series(
         if series.provider == "mof_jgb"
         else None
     )
+    # Original CSV rows predate the XML feed and must keep their published source.
+    csv_source = (
+        replace(series, source_url="https://www.federalreserve.gov/datadownload/Output.aspx")
+        if series.provider == "frb_h15"
+        else None
+    )
     for snapshot in read_snapshots(connection, start, end, source_id=series.source_id):
         records = snapshot.records
         # An explicit missing cell in a dated MOF row is not an undated print gap.
@@ -58,6 +64,8 @@ def read_native_series(
             day = snapshot.observed_at
             dated_tails[day.replace(day=1)] = day
         source = series
+        if csv_source is not None and records and "xml_series" not in records[0]:
+            source = csv_source
         if current_month is not None:
             # 当月の訂正は欠測も含めて履歴より優先し、採用値の出典も同じ表にする。
             current = tuple(
@@ -227,7 +235,7 @@ def _record_value(series: SeriesDefinition, row: Mapping[str, object]) -> float 
             raise ValueError("FRB H.15 source row must be a mapping")
         column = series.reading_key
         if column not in source_row:
-            raise ValueError(f"FRB H.15 CSV missing column {column}")
+            raise ValueError(f"FRB H.15 missing column {column}")
         raw = source_row[column]
         if raw is None:
             return None

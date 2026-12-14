@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from tests.helpers.http_doubles import BodyTimeout
+from tests.helpers.provider_fixtures import h15_zip
 from urllib3.connectionpool import HTTPConnectionPool
 from urllib3.exceptions import ProtocolError
 from urllib3.response import HTTPResponse
@@ -218,14 +219,14 @@ def test_retry_success_can_supersede_prior_day_with_an_empty_native_snapshot(wir
     ("failed", "reason", "status"),
     [
         ((503, {}, b"unavailable"), "503", 503),
-        ((200, {}, b"<html>not CSV</html>"), "missing Time Period header", None),
+        ((200, {}, b"<html>not ZIP</html>"), "not a valid ZIP", None),
     ],
 )
 def test_h15_bad_package_stops_after_one_get_and_keeps_the_last_receipt(
     wire, tmp_path, monkeypatch, failed, reason, status
 ):
     path = tmp_path / "native.sqlite"
-    valid = (200, {}, b'"Time Period","RIFLGFCY10_N.B"\n2026-02-01,ND\n')
+    valid = (200, {}, h15_zip({"RIFLGFCY10_N.B": {END: "ND"}}))
     wire.second = lambda _attempt: valid
     assert isinstance(
         refresh_sources(["fed-h15"], db_path=path, start=END, end=END)[0], SourceRefreshSuccess

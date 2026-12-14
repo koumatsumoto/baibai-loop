@@ -1,4 +1,4 @@
-"""H.15 planning inputs retain range receipts using the published automated package."""
+"""H.15 planning inputs retain range receipts using the published XML package."""
 
 import json
 import tempfile
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from tests.helpers.native_handoff import accept_and_merge, prepare_acquisition_input, receipt_state
-from tests.helpers.provider_fixtures import _FakeResponse
+from tests.helpers.provider_fixtures import _FakeResponse, h15_zip
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_jobs.acquisition.source_inputs as inputs
@@ -27,8 +27,6 @@ SOURCE = require_source("fed-h15")
 GROUP = "economic-frb_h15"
 DAY = date(2026, 11, 6)
 WHEN = datetime(2026, 11, 6, 1, tzinfo=UTC)
-PREAMBLE = ['"Release","Synthetic H.15 fixture"', "  Units: percent  "]
-HEADER = "\n".join([*PREAMBLE, '"Time Period",RIFLGFCY10_N.B,RIFLGFCY02_N.B,OTHER']) + "\n"
 HEADER_ONLY = object()
 
 
@@ -45,9 +43,13 @@ def source(monkeypatch):
         if isinstance(control.value, Exception):
             raise control.value
         if control.value is HEADER_ONLY:
-            return HEADER.encode()
-        row = "" if control.value is None else f'{DAY},{control.value},.,"literal, note"\n'
-        return (HEADER + "2000-01-03,1.23,.,outside\n" + row).encode()
+            return h15_zip({"RIFLGFCY10_N.B": {}})
+        rows = {date(2000, 1, 3): "1.23"}
+        if control.value is not None:
+            rows[DAY] = control.value
+        return h15_zip(
+            {"RIFLGFCY10_N.B": rows, "RIFLGFCY02_N.B": {}}, prepared=control.clock.isoformat()
+        )
 
     class Session:
         def get(self, url, **kwargs):
@@ -93,7 +95,7 @@ def acquire(directory, canonical, mode, source):
     packet = directory / "packet"
     status = handoff.acquire("frb_h15", SOURCE.source_id, DAY, packet, database)
     assert len(source.requests) == 1
-    assert source.requests[0]["from"] == source.requests[0]["to"] == ""
+    assert source.requests[0] is None
     handoff.validate_handoff(packet, "frb_h15", SOURCE.source_id)
     raw = packet / "receipts.sqlite"
     with closing(store.open_read_only_connection(raw)) as connection:
@@ -123,7 +125,15 @@ def test_package_rechecks_keep_changes_empty_failure_and_next_input(tmp_path, so
         canonical.write_bytes(original_bytes)
         phases = []
         for hour, value in enumerate(
-            ("1.5", "1.0", None, ProviderFetchStoppedError("synthetic cutoff"), "ND", HEADER_ONLY),
+            (
+                "1.5",
+                "1.0",
+                "1.0",
+                None,
+                ProviderFetchStoppedError("synthetic cutoff"),
+                "ND",
+                HEADER_ONLY,
+            ),
             1,
         ):
             source.clock, source.value = WHEN + timedelta(hours=hour), value
@@ -148,21 +158,22 @@ def test_package_rechecks_keep_changes_empty_failure_and_next_input(tmp_path, so
                     received = next(
                         read_snapshots(connection, DAY, DAY, source_id=SOURCE.source_id)
                     )
-                assert received.records == (
-                    ()
-                    if value is None
-                    else (
-                        {
-                            "row": {
-                                "Time Period": str(DAY),
-                                "RIFLGFCY10_N.B": value,
-                                "RIFLGFCY02_N.B": ".",
-                                "OTHER": "literal, note",
-                            },
-                            "preamble": PREAMBLE,
-                        },
+                if hour == 3:
+                    assert received.fetched_at == WHEN + timedelta(hours=2)
+                    assert result["unchanged_rechecks"] > 0
+                if value is None:
+                    assert received.records == ()
+                else:
+                    (record,) = received.records
+                    assert record["row"] == {
+                        "Time Period": str(DAY),
+                        "RIFLGFCY10_N.B": value,
+                        "RIFLGFCY02_N.B": "",
+                    }
+                    assert record["nd_values"] == (
+                        {"RIFLGFCY10_N.B": "-9999"} if value == "ND" else {}
                     )
-                )
+                    assert record["xml_series"]["RIFLGFCY10_N.B"]["attributes"]["UNIT_MULT"] == "1"
         results.append(phases)
     assert results[0] == results[1]
     assert original.read_bytes() == original_bytes
@@ -171,7 +182,7 @@ def test_package_rechecks_keep_changes_empty_failure_and_next_input(tmp_path, so
     ]
     assert [row[2] for row in changes] == [
         (WHEN + timedelta(hours=hour)).isoformat(timespec="microseconds")
-        for hour in (0, 1, 2, 3, 5)
+        for hour in (0, 1, 2, 4, 6)
     ]
 
 

@@ -8,7 +8,7 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from tests.helpers.provider_fixtures import _FakeResponse, _StaticSession
+from tests.helpers.provider_fixtures import _FakeResponse, _StaticSession, h15_zip
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_engine.machine_analysis.observations.economic_indicators.service as indicator_service
@@ -16,6 +16,7 @@ from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.providers.cftc import CftcSource
 from baibai_engine.data_collection.providers.ecb.fx import EcbFxSource, parse_ecb_reference_csv
 from baibai_engine.data_collection.providers.estat.dashboard import EStatDashboardSource
+from baibai_engine.data_collection.providers.federal_reserve.h15 import parse_h15_package
 from baibai_engine.data_collection.providers.multpl import parse_multpl_table
 from baibai_engine.data_collection.receipts.native_sources.records import (
     read_snapshots,
@@ -405,6 +406,53 @@ def test_estat_missing_cell_replaces_prior_numeric_reading_without_erasing_nativ
         assert read(series.series_id, day, day) == ()
 
 
+def test_h15_retained_csv_and_xml_keep_their_own_source(tmp_path):
+    start, end = date(2026, 12, 9), date(2026, 12, 10)
+    series = load_definitions().by_id()["us.10y"]
+    old = {
+        "row": {"Time Period": str(start), "RIFLGFCY10_N.B": "4.90", "RIFLGFCY02_N.B": "4.71"},
+        "preamble": ["old"],
+    }
+    new = parse_h15_package(
+        h15_zip({"RIFLGFCY10_N.B": {end: "4.93"}, "RIFLGFCY02_N.B": {end: "4.78"}}),
+        start=start,
+        end=end,
+    )
+    old_url = "https://www.federalreserve.gov/datadownload/Output.aspx"
+    new_url = "https://www.federalreserve.gov/releases/h15/data/FRB_h15_xml.zip"
+    when = datetime(2026, 12, 12, 0, 51, tzinfo=UTC)
+    db = tmp_path / "market.sqlite"
+    with closing(initialize_database(db)) as conn:
+        read = build_store_observation_reader(conn, series=load_definitions().series)
+        store_snapshot(
+            conn,
+            source_id=series.source_id,
+            observed_at=start,
+            fetched_at=when - timedelta(days=1),
+            records=[old],
+        )
+        csv_only = read(series.series_id, start, start)
+        assert csv_only[0].source_url == old_url
+        store_snapshot(
+            conn, source_id=series.source_id, observed_at=end, fetched_at=when, records=new[end]
+        )
+        xml_only = read(series.series_id, end, end)
+        assert xml_only[0].source_url == new_url
+        mixed = read(series.series_id, start, end)
+        assert mixed == (*csv_only, *xml_only)
+        assert [(r.observed_at, r.value, r.vintage_at) for r in mixed] == [
+            (start, 4.90, when - timedelta(days=1)),
+            (end, 4.93, when),
+        ]
+        spreads = read("us.10y_2y_spread", start, end)
+        assert [r.value for r in spreads] == pytest.approx([19, 15])
+        for spread, url in zip(spreads, (old_url, new_url), strict=True):
+            assert sum(note.endswith(f"source_url={url}") for note in spread.notes) == 2
+        assert next(read_snapshots(conn, start, start, source_id=series.source_id)).records == (
+            old,
+        )
+
+
 def test_h15_one_native_package_drives_all_maturities_and_spread(tmp_path, monkeypatch):
     database = tmp_path / "indicators.sqlite"
     definitions = load_definitions().by_id()
@@ -454,7 +502,7 @@ def test_h15_missing_requested_column_fails_only_after_native_rows_are_saved(tmp
         0
     ]
     assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    with pytest.raises(ValueError, match=r"FRB H\.15 CSV missing column RIFLGFCY10_N\.B"):
+    with pytest.raises(ValueError, match=r"FRB H\.15 missing column RIFLGFCY10_N\.B"):
         IndicatorsService(database).get_range("us.10y", start=DAY, end=DAY)
     with closing(sqlite3.connect(database)) as connection:
         assert next(read_snapshots(connection, DAY, DAY, source_id=series.source_id)).records == (

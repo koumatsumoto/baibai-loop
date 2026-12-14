@@ -210,7 +210,7 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 
 | 原典/観測 | 固有の意味 |
 | --- | --- |
-| FRED/H.15 | rolling/開始日の限界があり、CSV先頭≠全歴史。変更受領/同値確認の時計は[運用](../../jobs/OPERATIONS.md#経済原本)へ。 |
+| FRED/H.15 | rolling/開始日の限界があり、配布データの先頭≠全歴史。変更受領/同値確認の時計は[運用](../../jobs/OPERATIONS.md#経済原本)へ。 |
 | CFTC/ECB | long/short・通貨両脚を保ち、net/crossから原値を復元しない。 |
 | e-Stat | 季調/頻度/地域を揃え、確報を速報で埋めず、単位codeから基準年を決めない。 |
 | BOJ/財務省/投資部門別 | 期間代表日/集計末≠公表/訂正cutoff。 |
