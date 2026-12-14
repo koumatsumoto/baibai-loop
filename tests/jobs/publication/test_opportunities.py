@@ -102,7 +102,9 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     assert draft["scenarios"][0]["return_fraction"] == "0.2"
     draft_args = ["publish-opportunities", "--store", str(unfinished), "--market", "JP"]
     assert main(draft_args) == 0
-    assert json.loads(capsys.readouterr().out)["items"] == [draft]
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["status"] == "empty"
+    assert preview["items"] == []
     assert main([*draft_args, "--stage-reviewed"]) == 1
     failed = capsys.readouterr()
     assert not failed.out
@@ -187,8 +189,8 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path,
     db = tmp_path / "mixed.sqlite"
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     source_key, serving_key = "opportunities/current/us.json", "opportunities/us.json"
-    old = _save_finding(db, market="US", ticker="OLD", current_value_per_share=None)
-    # A snapshot accepted before today's admission rule stays readable and releasable.
+    _save_finding(db, market="US", ticker="OLD", current_value_per_share=None)
+    # Older source rows remain readable without republishing an unvalued finding.
     old_payload = encode_json(
         {
             "schema_version": 1,
@@ -199,6 +201,8 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path,
     put_private(private, source_key, old_payload, previous_etag=None)
     old_digest = sha256(old_payload).hexdigest()
     publish_staged("US", old_digest, private=private, serving=serving, now=NOW)
+    assert json.loads(serving.values[serving_key].body)["status"] == "empty"
+    assert json.loads(serving.values[serving_key].body)["items"] == []
     assert stage_reviewed(db, "US", private=private, now=NOW) == old_digest
     publish_staged("US", old_digest, private=private, serving=serving, now=NOW)
     assert private.put_keys == [source_key]
@@ -209,7 +213,11 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path,
     digest = stage_reviewed(db, "US", private=private, now=later)
     publish_staged("US", digest, private=private, serving=serving, now=later)
     staged, served = private.values[source_key].body, serving.values[serving_key].body
-    assert json.loads(served)["items"] == [valued, old]
+    assert json.loads(served)["items"] == [valued]
+    assert [row["assessment"]["ticker"] for row in json.loads(staged)["records"]] == [
+        "AAA",
+        "OLD",
+    ]
     assert valued["value_discount"] == "-0.25"
 
     follow_up = later + timedelta(days=1)

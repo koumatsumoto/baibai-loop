@@ -73,7 +73,11 @@ def _project(
     if market not in ("JP", "US"):
         raise ValueError("a supported market is required")
     _require_reviewed_by(records, published_at)
-    items = [record.public_view() for record in records]
+    items = [
+        record.public_view()
+        for record in records
+        if record.assessment.current_value_per_share is not None
+    ]
     status: Literal["ready", "empty"] = "ready" if items else "empty"
     generation = _version({"schema_version": 1, "market": market, "status": status, "items": items})
     return {
