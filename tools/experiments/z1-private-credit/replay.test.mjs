@@ -22,7 +22,7 @@ function doc(kind, releaseDate, edit = html => html) {
     <thead><tr>${header.map(x => `<th>${x}</th>`).join('')}</tr></thead>
     <tbody>${series[kind].map((code, index) => cells([code, rows[releaseDate][kind][index]])).join('')}</tbody>
   </table><div class="lastUpdate" id="lastUpdate">Last Update: ${releaseDate === dec ? 'December 10' : 'September 11'}, 2026 </div>`;
-  return { url: `https://example.test/${kind}`, bytes: Buffer.from(edit(html)) };
+  return { referenceUrl: `https://example.test/${kind}`, bytes: Buffer.from(edit(html)) };
 }
 
 test('keeps official-series acceptance values distinct across two synthetic release bodies', () => {
@@ -35,6 +35,9 @@ test('keeps official-series acceptance values distinct across two synthetic rele
   const [stock, flow] = after.tables;
   assert.equal(stock.basis, 'quarter_end_not_seasonally_adjusted');
   assert.equal(flow.basis, 'seasonally_adjusted_annual_rate');
+  assert.equal(flow.referenceUrl, 'https://example.test/t');
+  assert.equal(Object.hasOwn(flow, 'url'), false);
+  assert.equal(Object.hasOwn(flow, 'fetchedAt'), false);
   assert.equal(stock.sha256, createHash('sha256').update(doc('s', dec).bytes).digest('hex'));
   assert.deepEqual(stock.series[0].observations.map(x => x.period), ['2026-Q2', '2026-Q3']);
 });

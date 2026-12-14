@@ -29,7 +29,7 @@ function embeddedRelease(html) {
   return `${year}-${String(monthIndex).padStart(2, '0')}-${day.padStart(2, '0')}`;
 }
 
-function readTable({ bytes, url }, releaseDate, kind) {
+function readTable({ bytes, referenceUrl }, releaseDate, kind) {
   const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const spec = tables[kind];
   if (embeddedRelease(html) !== releaseDate) throw new Error(`F4.4.${kind}: embedded Fed release does not match ${releaseDate}`);
@@ -71,7 +71,7 @@ function readTable({ bytes, url }, releaseDate, kind) {
   });
   return {
     table: `F4.4.${kind}`,
-    url,
+    referenceUrl,
     sha256: createHash('sha256').update(bytes).digest('hex'),
     unit: 'USD_billion',
     basis: spec.basis,
@@ -101,7 +101,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!releaseDate || !stockPath || !flowPath || extra.length) throw new Error('Usage: node replay.mjs RELEASE_DATE STOCK_HTML FLOW_HTML');
     const [stockUrl, flowUrl] = sources(releaseDate);
     const [stock, flow] = await Promise.all([readFile(stockPath), readFile(flowPath)]);
-    console.log(JSON.stringify(readRelease(releaseDate, { bytes: stock, url: stockUrl }, { bytes: flow, url: flowUrl }), null, 2));
+    console.log(JSON.stringify(readRelease(releaseDate, { bytes: stock, referenceUrl: stockUrl }, { bytes: flow, referenceUrl: flowUrl }), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
