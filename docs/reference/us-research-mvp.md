@@ -10,10 +10,9 @@
 
 ## Alpaca SIPの日足終値で比較する
 
-通常の比較基準は引け後に受領した **Alpaca SIPの無調整日足終値（USD/株）**。まず[取引暦](#暦だけが足りない場合)から、評価の締切時点に最後に引けたNY立会を決める。短縮日も実際の引けに従い、対象の株式クラスと受領の完了を確認する。取得に使った一覧の版は終値の証拠にしない。出来高ゼロの足は採用しない。[取引所の公式終値](#nasdaqの公式終値を固定受領から読む)・最終約定・注文値・分割調整済み日足とは別。別日、別の株式クラス、IEXで補完しない。IEX診断の翌日受領条件は適用しない。
+[米国株の価格採用基準](model-observations.md#us-current-price-policy)に従う。まず[取引暦](#暦だけが足りない場合)で、評価締切までに最後に引けたNY立会を決める。取引所固有の終値が必要な調査では、[Nasdaqの公式終値](#nasdaqの公式終値を固定受領から読む)を別の観測として読む。
 
-**通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。このコマンドは指定日が最新かを判定しない。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
-出来高ゼロや原稿締切後に受領した足は比較に使わない。
+**通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。このコマンドは指定日が最新かを判定しない。`--cutoff` には評価締切を指定する。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
 
 ## SECの原本と市場の材料を照合する
 
