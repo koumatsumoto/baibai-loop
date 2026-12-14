@@ -668,7 +668,7 @@ uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新
 
 <a id="master-native-l1"></a>
 <a id="calendar-native-l1"></a>
-**取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。定期取得では、原本で当日の現物休場を確認できたら一覧を照会せず、直近の一覧を保つ。暦が不明・一部受領なら休場とはみなさない。明示した日付の手動取得は従来どおり行う。
+**取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。定期取得では、原本で当日の現物休場を確認できたら一覧を照会せず、直近の一覧を保つ。暦が不明・一部受領なら休場とはみなさない。日付を指定した手動実行で過去日を処理しても、現行一覧は更新しない。定期枠が日付をまたいで遅れた場合は、対象日が直近の現物立会日で、その後の休場を暦原本で確認できるときに限り一覧を更新する。`listing_master_current.status` は取得側の結果であり、実際の現行一覧は[取扱銘柄一覧の固定読取](src/baibai_jobs/integration/listing_master_current.py)で対象日・取得元・対象銘柄を確認する。
 
 masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。取引暦の日次取得は対象日の7日前から45日後までの未受領日だけを照会する。窓外の過去日に欠けがあっても当日分を止めない。過去の暦が必要な場合は `jquants-calendar-native acquire --directory <NEW_WORK> --start <DATE> --end <DATE>` で新しい作業先と期間を指定する。いずれも空応答や一部受領を完了とは扱わない。
 
