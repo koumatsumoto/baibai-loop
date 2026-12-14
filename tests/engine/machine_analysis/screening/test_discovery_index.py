@@ -43,6 +43,7 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
     path = tmp_path / "runs"
     assert discovery_index.read_discovery_index(path=path).status == "no_publication"
     meta, compact, identity = fixed(path)
+    store = ScreeningSelectionStore(path)
     seed_retired_header(path, meta.generation_id, "historic", meta.evaluation_time)
     with monkeypatch.context() as m:
         m.setattr(gzip, "decompress", lambda *_: pytest.fail("legacy lookup opened the full body"))
