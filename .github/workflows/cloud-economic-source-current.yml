@@ -76,7 +76,7 @@ jobs:
           args=(--group "$GROUP" --source-id "$SOURCE_ID" --asof "$ASOF" --directory "$RUNNER_TEMP/economic-handoff")
           if [ "$CURRENT_ONLY_NOW" = true ]; then args+=(--current-only-now); fi
           uv run python -m baibai_jobs.integration.economic_handoff acquire "${args[@]}"
-      - name: Save confirmed receipts in private R2 staging
+      - name: Stage the provider result and any receipts in private R2
         id: stage
         if: ${{ always() && steps.acquire.outputs.stage_ready == 'true' }}
         env:
@@ -94,7 +94,7 @@ jobs:
           fi
       - name: Economic result for ${{ inputs.asof }}
         if: ${{ always() && steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '' }}
-        run: echo 'Economic private receipts saved; canonical and serving integration are separate'
+        run: echo 'Provider handoff staged. Check the acquisition result for receipt status; canonical and serving integration are separate.'
 
   notify:
     needs: acquire
