@@ -159,10 +159,8 @@ def test_technical_only_crosses_saved_lanes_without_reclassifying_financial_evid
     menu = _explore(rows, universe, question=None, page=0)
     technical = next(q for q in menu["questions"] if q["key"] == "technical_only")
     assert technical["company_count"] == 25
-    pages = [
-        _explore(tuple(reversed(rows)), universe, question="technical_only", page=n)
-        for n in (0, 1)
-    ]
+    reversed_rows = tuple(reversed(rows))
+    pages = [_explore(reversed_rows, universe, question="technical_only", page=n) for n in (0, 1)]
     assert pages[0]["next_args"] == [
         "--discovery-question",
         "technical_only",
