@@ -76,6 +76,7 @@ def test_observed_zero_missing_price_and_non_neutral_coverage_remain_separate():
         "reported_assets": 2,
         "capital_change": 1,
         "input_gap": 5,
+        "technical_only": 0,
         "outside_display": 5,
         "no_coordinate": 5,
         "universe": 6,
@@ -123,6 +124,54 @@ def test_input_gap_distinguishes_missing_technical_inputs_from_an_observed_negat
 
     assert members("input_gap") == ["1001", "1003"]
     assert members("universe") == members("earning_power") == universe
+
+
+def test_technical_only_crosses_saved_lanes_without_reclassifying_financial_evidence():
+    rows = [
+        observation(
+            str(2000 + i),
+            technical_state="matched",
+            screening_lane="input_review" if i % 2 else "no_current_hypothesis",
+            financial_state="input_unresolved" if i % 2 else "not_selected",
+            price=24,
+            price_ready=True,
+        )
+        for i in range(25)
+    ]
+    technical_only = [row["ticker"] for row in rows]
+    rows.extend(
+        [
+            observation(
+                "3001",
+                technical_state="matched",
+                matched_paths={"growth": ["profit_growth"], "financial": []},
+            ),
+            observation(
+                "3002",
+                technical_state="matched",
+                matched_paths={"growth": [], "financial": ["operating_recovery"]},
+            ),
+            observation("3003", technical_state="unavailable"),
+            observation("3004", technical_state="not_matched"),
+        ]
+    )
+    universe = [row["ticker"] for row in rows]
+    menu = _explore(rows, universe, question=None, page=0)
+    technical = next(q for q in menu["questions"] if q["key"] == "technical_only")
+    assert technical["company_count"] == 25
+    pages = [
+        _explore(tuple(reversed(rows)), universe, question="technical_only", page=n)
+        for n in (0, 1)
+    ]
+    assert pages[0]["next_args"] == [
+        "--discovery-question",
+        "technical_only",
+        "--screening-page",
+        "1",
+    ]
+    assert pages[1]["next_args"] is None
+    assert [r["ticker"] for page in pages for r in page["rows"]] == technical_only
+    assert [r["observations"] for page in pages for r in page["rows"]] == rows[:25]
 
 
 def test_existing_capital_and_new_investment_answer_different_questions():
@@ -237,7 +286,11 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     runs = tmp_path / "runs"
     gen, source, _ = seed_archived_context(runs)
     rows = tuple(
-        observation(ticker, book_equity={"amount_yen": 0} if ticker == "2345" else None)
+        observation(
+            ticker,
+            book_equity={"amount_yen": 0} if ticker == "2345" else None,
+            technical_state="matched" if ticker == "2345" else "not_matched",
+        )
         for ticker in source.universe_tickers
     )
     identity = discovery_publication_id(gen.generation_id)
@@ -299,6 +352,9 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
         ]
     )
     assert listed["discovery"]["total"] == 1
+    technical = cli([*fixed, "--discovery-question", "technical_only"])
+    assert technical["screening_selection_id"] == identity
+    assert [r["ticker"] for r in technical["discovery"]["rows"]] == ["2345"]
     assert not captured
     (row,) = listed["discovery"]["rows"]
     assert row["observations"]["book_equity"] == {"amount_yen": 0}
