@@ -88,7 +88,7 @@ describe('published opportunities', () => {
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items, selected: null })))
       const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
-      expect(list).toContain(`text-base font-semibold text-foreground">${label}</span>`)
+      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（価値比）${label}`)
       expect(detail).toContain(`割安度（価値比）</dt><dd>${label}</dd>`)
       expect(detail).toContain(`推定価値までの差（価格比）</dt><dd>${label}</dd>`)
     })
