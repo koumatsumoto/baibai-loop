@@ -288,7 +288,7 @@ uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 )
 ```
 
-**市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。予行に出るのは手元の評価だけ。`market` が対象市場で、`items` の件数と各 `assessment_id` が今回の依頼と一致することを確かめる。
+**市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。予行には、手元の評価のうち推定一株価値が算出済みのものだけが出る。`market` が対象市場で、`items` の件数と各 `assessment_id` が今回の算出済み評価と一致することを確かめる。
 
 **正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。
 
@@ -297,7 +297,7 @@ unset SOURCE_SHA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
 ```
 
-**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。未配信の評価も含むため、`records[].review.assessment_sha256` で対象を確かめ、全件を配信してよい場合だけ進む。もう一方の市場を再公開する必要はない。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、算出済み全件の `review.assessment_sha256` を確認し、対象をすべて配信してよい場合だけ進む。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
@@ -313,7 +313,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定した
 
 **公開受入**：未公開、公開済み0件、読取失敗を区別する。空の配信や合成例は実銘柄の受入には使えない。
 
-- **市場全体**：R2の表示専用ファイル `opportunities/{jp,us}.json` を直接読む。`generation` は公開ジョブの出力、全評価IDの集合は固定した正本と一致すること。公開時刻を含む認証済み `/api/opportunities/{jp,us}` の本文は、配信検証CLIが返す `body_sha256` と、別に取得したR2ファイルのSHA-256を照合し、APIを読み直さない。表示用のデータを正本に書き戻さない。
+- **市場全体**：R2の表示専用ファイル `opportunities/{jp,us}.json` を直接読む。`generation` は公開ジョブの出力、全評価IDの集合は固定した正本の算出済み評価だけと一致すること。算出済みが0件なら `status` は `empty`、`items` は空とする。公開時刻を含む認証済み `/api/opportunities/{jp,us}` の本文は、配信検証CLIが返す `body_sha256` と、別に取得したR2ファイルのSHA-256を照合し、APIを読み直さない。表示用のデータを正本に書き戻さない。
 - **更新した銘柄**：次の内容を査読済み原稿と照合する。[画面表示](../web/README.md#表示の意味)の確認とは分ける。
   - 銘柄コード・ティッカー、株式クラス、通貨、基準価格と現地立会日、評価期間。社名と業種は原稿に記載がなければ省略する。米国の業種は図柄ではなくSICコードと原分類名で確かめる。
   - 推定一株価値、結論、最も強い反証、見直し条件、七モデルの強弱と信頼度。金額を見積もれない上振れ・下振れも、原稿にある成立条件が残っているかを確かめる。
