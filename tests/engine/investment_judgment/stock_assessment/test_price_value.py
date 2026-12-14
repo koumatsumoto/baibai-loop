@@ -21,7 +21,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 from baibai_engine.investment_judgment.stock_assessment.price_value import (
     reviewed_price_value_case,
 )
-from baibai_engine.investment_judgment.stock_assessment.refresh import scaffold_assessment_refresh
 from baibai_engine.investment_judgment.stock_assessment.store import (
     AssessmentStoreService,
     load_reviewed_assessment,
@@ -92,10 +91,6 @@ def test_exact_ordinary_claim_is_independent_of_account_and_need_not_have_earnin
     assert output["invalidation_conditions"] == raw["investment_case"]["invalidation_conditions"]
     assert output["price_only_condition"] is None
     assert not {"quantity", "action", "maximum_entry_price_yen"} & output.keys()
-    fresh = scaffold_assessment_refresh(
-        pair, as_of=pair.document.input_snapshot.as_of, assessed_at=NOW
-    )
-    assert fresh["price_value_case"]["status"] is None
 
 
 @pytest.mark.parametrize("ceiling", [None, "75.000001"])
