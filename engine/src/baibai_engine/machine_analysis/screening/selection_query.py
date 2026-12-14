@@ -102,19 +102,6 @@ def read_latest_publication_input(
     return InputSnapshot.model_validate_json(row[0]) if row is not None else None
 
 
-def read_selection(
-    selection_id: str,
-    *,
-    path: Path | None = None,
-    market: GenerationMarket = "JP",
-) -> ScreeningSelection | None:
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
-        header = find_publication_header(connection, selection_id=selection_id, market=market)
-        row = _publication_data(connection, header, market=market)
-    return _decode_publication(row).selection if row is not None else None
-
-
 @dataclass(frozen=True, slots=True)
 class ScreeningPublication:
     selection_id: str

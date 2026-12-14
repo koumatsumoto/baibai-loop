@@ -161,7 +161,7 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
         store.publish(
             us_publication_id, replace(us_selection, result=replace(us_result, rows=wrong_rows))
         )
-    assert store.read(us_publication_id, market="US") is None
+    assert read_publication(path=runs, selection_id=us_publication_id, market="US") is None
     # 保存は採用候補を再計算せず、全行をそのまま市場の母集団と照合する。
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -191,9 +191,8 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     assert (
         read_discovery_index(path=copy, selection_id=us_publication_id).status == "no_publication"
     )
-    assert read_publication(path=copy, selection_id=us_publication_id) is None
     assert read_publication(path=copy, selection_id=jp_publication_id, market="US") is None
-    assert ScreeningSelectionStore(copy).read(us_publication_id) is None
+    assert read_publication(path=copy, selection_id=us_publication_id, market="JP") is None
 
     # A pinned US publication never validates all listing rows against unrelated JP policies.
     with monkeypatch.context() as patch:

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.sqlite.snapshot import (
     backup_to_new_file,
     create_snapshot,
@@ -319,10 +320,11 @@ def test_compact_transfer_copy_keeps_runs_readers_payloads_and_wal(tmp_path):
                 captured.execute(f"UPDATE {table} SET rowid=42")
             captured.commit()
         assert read_generation(original.generation_id, path=output) == original
-        assert (
-            ScreeningSelectionStore(output).read(discovery_publication_id(original.generation_id))
-            == selection
+        publication = read_publication(
+            path=output, selection_id=discovery_publication_id(original.generation_id), market="JP"
         )
+        assert publication is not None
+        assert publication.selection == selection
         assert database_schema_version(output) == database_schema_version(source)
         assert not publish_generation(original, path=output)
         assert not ScreeningSelectionStore(output).publish(
