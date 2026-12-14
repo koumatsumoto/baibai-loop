@@ -144,7 +144,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 `baibai-stores` の非公開領域には、既存の [`put_private`](../engine/src/baibai_engine/storage/objects/json.py) を `put_private(store, request_key(digest), body, previous_etag=None)` として一度だけ呼ぶ。これで新規作成時にR2のユーザーメタデータ `sha256=digest` も付く。[読取側](src/baibai_jobs/integration/us_research_request.py)はメタデータと本文の両方を照合するため、ファイル本体だけのアップロードでは受理されない。Actionsに渡すのは `research_request` のダイジェストだけ。終値の確認に限り `feed=sip-close-proof` を併記し、銘柄・価格・依頼本文は入力、ログ、artifactに載せない。
 
-`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` にある現行形式（`alpaca-sip-close-proof-v2`）の `members` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は評価の公開や売買を意味しない。
+`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。確認できる価格はAlpacaのSIP日足終値であり、[取引所の公式終値](../docs/reference/us-research-mvp.md#nasdaqの公式終値を固定受領から読む)ではない。非公開の `proof_key` にある現行形式（`alpaca-sip-close-proof-v2`）の `members` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は評価の公開や売買を意味しない。
 
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する
