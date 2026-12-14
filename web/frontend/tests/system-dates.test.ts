@@ -10,8 +10,15 @@ const dashboard = {
   generated_at: '2026-12-11T15:44:00Z', ledger_as_of: '2026-12-02T00:00:00+09:00',
   valuation_as_of: '2026-12-10', holdings: [{ market_price_as_of: '2026-12-10' }],
 }
-const jp = { market: 'JP', published_at: '2026-12-12T04:06:00Z', status: 'empty', items: [] }
-const us = { market: 'US', published_at: '2026-12-11T16:10:00-05:00', status: 'ready', items: [{ quote_date: '2026-12-10' }] }
+const publication = { schema_version: 1, generation: 'd'.repeat(64) }
+const jp = { ...publication, market: 'JP', published_at: '2026-12-12T04:06:00Z', status: 'empty', items: [] }
+const assessment = {
+  assessment_id: 'synthetic', ticker: 'XXXX', share_class: 'common', market: 'US', currency: 'USD',
+  as_of: '2026-12-11', quote_date: '2026-12-10', horizon_end: '2027-12-11', quote_price: '100',
+  conclusion: 'undetermined', rationale: '立論', countercase: '反証', revisit_when: '次回開示',
+  evidence: [], scenarios: [], value_upside: null,
+}
+const us = { ...publication, market: 'US', published_at: '2026-12-11T16:10:00-05:00', status: 'ready', items: [assessment] }
 
 function start(assets: Response, japan: Response, america: Response) {
   const fetch = vi.fn().mockResolvedValueOnce(assets).mockResolvedValueOnce(japan).mockResolvedValueOnce(america)
@@ -116,6 +123,18 @@ it.each(['ledger_error', 'valuation_error'])('treats a %s without a message as a
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   expect(dates.ledger).toEqual(field === 'ledger_error' ? 'error' : { dateTime: dashboard.ledger_as_of })
   expect(dates.valuation).toBe('error')
+})
+
+it.each([
+  { ...us, generation: 'wrong-generation' },
+  { ...us, items: [] },
+  { ...us, items: [{ ...assessment, quote_date: '2026-12-12' }] },
+])('does not claim publication for an HTTP 200 assessment view the report cannot read', async invalid => {
+  const { dates, update } = start(Response.json(dashboard), Response.json(jp), Response.json(invalid))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates).toMatchObject({
+    generated: { dateTime: dashboard.generated_at }, JP: { dateTime: jp.published_at }, US: 'error',
+  })
 })
 
 it('keeps the published markets available when the dashboard read fails', async () => {

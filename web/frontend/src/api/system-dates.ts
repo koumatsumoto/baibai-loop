@@ -1,6 +1,6 @@
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { UnpublishedViewError } from './client'
-import { OPPORTUNITY_MARKETS } from './opportunities'
+import { OPPORTUNITY_MARKETS, parseOpportunityView, type OpportunityMarket } from './opportunities'
 import { pageReads } from './page-reads'
 import type { DashboardView, OpportunityView } from './types'
 
@@ -67,10 +67,11 @@ export function readSystemDates(update: (patch: SystemDates) => void, active?: D
   if (active !== 'dashboard') {
     read<DashboardView>('/api/dashboard', view => update(dashboardDates(view)), reason => update(dashboardDateFailure(reason)))
   }
-  for (const { market, path } of Object.values(OPPORTUNITY_MARKETS)) {
+  for (const route of Object.keys(OPPORTUNITY_MARKETS) as OpportunityMarket[]) {
+    const { market, path } = OPPORTUNITY_MARKETS[route]
     if (market === active) continue
-    read<OpportunityView>(path,
-      view => update(marketDates(market, view)),
+    read<unknown>(path,
+      value => update(marketDates(market, parseOpportunityView(value, route))),
       reason => update({ [market]: failedDate(reason) }),
     )
   }
