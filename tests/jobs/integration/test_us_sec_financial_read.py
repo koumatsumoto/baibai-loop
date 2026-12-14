@@ -72,7 +72,12 @@ def annual_columns():
 
 
 @pytest.fixture
-def originals(target, annual_columns):
+def quarter_cover_title():
+    return "Common Stock"
+
+
+@pytest.fixture
+def originals(target, annual_columns, quarter_cover_title):
     annual_prior_start, parent_equity = annual_columns
     store = _Store()
     source, _ = _source(store, target)
@@ -178,7 +183,7 @@ def originals(target, annual_columns):
         f'<a href="{accession}.txt">Complete submission text file</a></body></html>'
     ).encode()
     cover_body = cover._capture(
-        cover._row("Common Stock", symbol="GOOG", venue="Nasdaq"),
+        cover._row(quarter_cover_title, symbol="GOOG", venue="Nasdaq"),
         contexts=cover._context(cik=cik),
     ).body
 
@@ -653,6 +658,11 @@ def test_empty_current_price_scope_does_not_read_issuer_originals(target, origin
     assert reads == [proof.directory.body_sha256]
 
 
+@pytest.mark.parametrize(
+    "quarter_cover_title",
+    ["Common Stock", "Class A Subordinate Voting Shares"],
+    ids=["common-stock", "subordinate-voting"],
+)
 def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical_universe(
     target, originals, monkeypatch, tmp_path
 ):

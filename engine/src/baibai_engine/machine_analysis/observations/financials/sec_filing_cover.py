@@ -216,6 +216,9 @@ def _venue(label: str) -> PrimaryUSVenue | None:
 
 def _common_stock(title: str) -> bool | None:
     label = title.casefold()
+    # A subordinate voting class remains an equity class; this is not evidence of equal rights.
+    if re.fullmatch(r"class [a-z0-9]+(?:-[a-z0-9]+)? subordinate voting shares", label):
+        return True
     if _PAR_FIRST_COMMON.fullmatch(label):
         return True
     if match := _COMMON.match(label):
