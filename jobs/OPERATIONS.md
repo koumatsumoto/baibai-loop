@@ -226,7 +226,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 **選抜がどの立会の終値を使ったか**は、上のコマンドに `--discovery-question universe` を加えて調べる。調査日や発行日を[終値の観測日](../docs/reference/model-observations.md#daily-price-bases)とみなさない。
 
-- **日本株**：`discovery.rows[].observations` で観測日（`price_date`）と対象立会（`expected_price_date`）を比べ、`price_ready` で調整済み終値が使えるかを確認する。
+- **日本株**：`discovery.rows[].observations` で観測日（`price_date`）と対象立会（`expected_price_date`）を比べ、`price_ready` で調整済み終値が使えるかを確認する。 件数差を銘柄別に調べるときは、同じ公開世代の `universe` を最終ページまで読み、観測日なし・対象日と不一致・日付は一致するが価格を使えない場合を分ける。同じ銘柄・立会の日足原本と照合し、原本に有効価格がないのか、あるのに投影・結合に届かなかったのかを切り分ける。原本集計と選抜の母数は別で、入力点検対象は割安候補数に含めない。
 - **米国株**：財務だけの更新でも[新規採用](#米国株の日次入力)になる。対象立会は `price_session`。[無調整・調整済みの両方](../docs/reference/screening-runtime.md#発行物を固定して読む)が使えるかは `subjects[].price_ready` で確認する。価格が欠けても、SECの開示があれば財務から調査できる。
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
