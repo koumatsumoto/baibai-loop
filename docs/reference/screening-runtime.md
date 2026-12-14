@@ -55,6 +55,7 @@ Runsで世代・選抜を読むときは市場を固定する（省略時JP）�
 価格座標が一つもない銘柄は `--discovery-question no_coordinate` で探し、`--price-coordinate-min` は付けない。自己株控除後の株数が不明なら[開示で株数を確かめ](model-observations.md#capital-basis)、参考時価総額で座標を補わない。
 
 - `input_gap` は、入力や価格の基準が未確定の会社を調べる問い。たとえば金融業で営業利益率が非該当なら、減収で増益成長の条件も満たさない会社を「営業利益率の取得漏れ」とは扱わない。一方、増収でも営業利益が未取得なら成長の判断は保留する。成長条件に合わなくても、比較できる同じ期間で営業利益と利益率の改善を確認でき、株数基準または価格日の確認だけで財務座標が成立しない場合は、不足理由を残す。財務座標・経路合致は作らず、過去の発行物も補い直さない。
-- `outside_display` は過去の表示履歴ではなく、発行時に財務・成長から仮説が立たなかった銘柄（`screening_lane` が `no_current_hypothesis`）を返す。値動きだけで該当する銘柄は `input_review` にもあるため、`universe` の各行で `observations` を確認し、`technical_state` が `matched` で `matched_paths` の `financial` と `growth` がともに空の銘柄を拾う。
+- `technical_only` は、値動きに合致し、財務・成長の該当経路がともに空だった銘柄を返す。財務調査が未判定の銘柄も含むため、財務が悪いとは限らない。発行済みの索引から読むだけで、選抜を発行し直さない。
+- `outside_display` は過去の表示履歴ではなく、発行時に財務・成長から仮説が立たなかった銘柄（`screening_lane` が `no_current_hypothesis`）を返す。値動きだけに該当する銘柄は `input_review` にもあるため、この問いで代用しない。
 
-同じ会社が両方に該当することがある。いずれも棄却や割安の判定ではない。[原典・時点・不足の規則](model-observations.md#source-owners)
+同じ会社が複数の問いに該当し得る。どの問いへの該当も、棄却や割安の判定ではない。[原典・時点・不足の規則](model-observations.md#source-owners)

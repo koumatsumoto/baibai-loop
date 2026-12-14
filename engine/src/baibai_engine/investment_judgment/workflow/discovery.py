@@ -51,6 +51,10 @@ DISCOVERY_QUESTIONS = {
         "入力・価格基準の未確定を一次資料で解けば、価値差を調べられるか。",
         "不足の解消自体に価値はない。経路がなければ調査を打ち切ってよい。",
     ),
+    "technical_only": _Question(
+        "値動きからだけ見つかった銘柄に、価格と事業の差を調べる根拠はあるか。",
+        "財務・成長経路が未判定の場合も含む。反発だけで割安と判断しない。",
+    ),
     "outside_display": _Question(
         "発行時の索引で経済仮説が立っていない会社に、割安と考える別の根拠はあるか。",
         "入力不足の会社も含み得る。仮説が立っていないだけでは、割安とも投資対象外とも判断できない。",
@@ -195,6 +199,8 @@ def _members(row: DiscoveryRow) -> set[str]:
         result.add("earning_power")
     if "operating_recovery" in financial or "operating_recovery" in growth:
         result.add("operating_recovery")
+    if row["technical_state"] == "matched" and not (financial or growth):
+        result.add("technical_only")
     if "business_expansion" in financial:
         result.add("reinvestment")
     book = row["book_equity"]
