@@ -94,7 +94,7 @@ jobs:
           fi
       - name: Economic result for ${{ inputs.asof }}
         if: ${{ always() && steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '' }}
-        run: echo 'Provider handoff staged. Check the acquisition result for receipt status; canonical and serving integration are separate.'
+        run: echo 'Provider handoff staged. See the acquisition result for any private receipts saved. Canonical and serving integration are separate.'
 
   notify:
     needs: acquire
