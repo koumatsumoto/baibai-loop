@@ -146,6 +146,8 @@ class _SerialRequests:
         self.lock = Lock()
         self.next_start = 0.0
         self.stopped = False
+        self.request_count = 0
+        self.occupied_seconds = 0.0
 
     def check(self) -> None:
         if self.stopped:
@@ -155,9 +157,11 @@ class _SerialRequests:
     def request(self, operation: str) -> Iterator[None]:
         with self.lock:
             self.check()
-            delay = self.next_start - time.monotonic()
+            started = time.monotonic()
+            delay = self.next_start - started
             if delay > 0:
                 time.sleep(delay)
+            self.request_count += 1
             try:
                 yield
             except ClientError as error:
@@ -173,7 +177,9 @@ class _SerialRequests:
                 raise
             finally:
                 # Completion-based spacing also covers client setup and streamed bodies.
-                self.next_start = time.monotonic() + self.interval
+                completed = time.monotonic()
+                self.occupied_seconds += completed - started
+                self.next_start = completed + self.interval
 
 
 @dataclass(frozen=True)
@@ -356,7 +362,7 @@ class Boto3R2Store:
             self._fixed_worker_admit()
 
     @contextmanager
-    def serial_requests(self, *, min_interval_seconds: float) -> Iterator[None]:
+    def serial_requests(self, *, min_interval_seconds: float) -> Iterator[_SerialRequests]:
         """Pace one joined group of small-object requests; never retry a 429.
 
         The caller must join its workers before leaving this store-wide scope.
@@ -370,7 +376,7 @@ class Boto3R2Store:
                 raise ValueError("serial request scopes cannot overlap")
             self._serial = state
         try:
-            yield
+            yield state
             state.check()
         finally:
             with self._scope_lock:
