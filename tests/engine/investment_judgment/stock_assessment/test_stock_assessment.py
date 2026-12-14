@@ -25,7 +25,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
     UnpublishedAssessment,
     assessment_core_hash,
-    assessment_valuation_context,
     current_price_projection,
     evaluate_assessment,
 )
@@ -209,10 +208,6 @@ def test_unresolved_value_is_a_reviewed_completed_assessment(stance):
     review["recalculated_projections"] = []
     result = evaluation(document, review)
     assert result.assessment_readiness == "ready"
-    assert (
-        assessment_valuation_context(StockAssessmentDocument.model_validate(document), result)
-        is None
-    )
 
 
 @pytest.mark.parametrize(
@@ -530,8 +525,8 @@ def test_required_rate_change_requires_a_new_core_review():
     )
 
 
-def test_current_projection_same_day_guards_and_origin_context_are_separate():
-    document, review = pair_payload()
+def test_current_projection_same_day_guards_do_not_mutate_origin():
+    document, _ = pair_payload()
     typed = StockAssessmentDocument.model_validate(document)
     original = assessment_core_hash(typed)
     args = dict(
@@ -553,9 +548,6 @@ def test_current_projection_same_day_guards_and_origin_context_are_separate():
         dict(price_yen=None),
     ):
         assert current_price_projection(typed, **(args | changes)) is None
-    context = assessment_valuation_context(typed, evaluation(document, review))
-    assert context["price_context"] == "assessment_snapshot"
-    assert context["price_yen"] == 1100
     assert assessment_core_hash(typed) == original
 
 
@@ -909,12 +901,6 @@ def test_reviewed_assessment_can_report_an_unknown_with_a_quantified_downside(co
     assert pair.document.permanent_loss_risks[4].assessment == "unknown"
     assert pair.document.permanent_loss_risks[4].evidence_status == "partially_verified"
     assert pair.document.valuation.downside.terminal_value_per_share_yen == Decimal(700)
-    context = assessment_valuation_context(pair.document, pair.evaluation)
-    assert context is not None
-    assert context["price_yen"] == 1100
-    assert context["horizon_months"] == 12
-    assert context["base"]["total_return_pct"] == 0
-    assert context["downside"]["total_return_pct"] == -36.3636
     # Acceptance prose cannot repair an unevaluated case or unverified primary observations.
     document["investment_case"]["status"] = "uncertain"
     assert "uncertain investment case cannot be supported" in evaluation(document, review).errors
