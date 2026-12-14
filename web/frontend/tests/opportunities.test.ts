@@ -80,6 +80,19 @@ describe('published opportunities', () => {
       expect(unknown).not.toContain('推定1株価値')
     })
 
+    it.each([
+      ['0.00000049', '0%超'], ['-0.00000049', '0%未満'], ['0', '0%'],
+    ])('distinguishes valuation near parity from exact parity in both views (%s)', (fraction, label) => {
+      const adjusted = { ...item, market, currency, value_discount: fraction, value_upside: fraction }
+      const { items } = parseOpportunityView({ ...frame, market, items: [adjusted] }, route)
+      const list = renderToStaticMarkup(createElement(MemoryRouter, null,
+        createElement(OpportunityList, { items, selected: null })))
+      const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
+      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（価値比）${label}`)
+      expect(detail).toContain(`割安度（価値比）</dt><dd>${label}</dd>`)
+      expect(detail).toContain(`推定価値までの差（価格比）</dt><dd>${label}</dd>`)
+    })
+
     it('pairs each return with its own probability, separate from the chance of a gain and model confidence', () => {
       const entry = {
         ...item, market, currency, probability_kind: 'subjective', probability_basis: '需要の仮定',

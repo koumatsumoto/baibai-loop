@@ -16,7 +16,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatFraction, formatLocalAmount } from '../lib/format'
+import { formatFraction, formatLocalAmount, formatValuationFraction } from '../lib/format'
 import { reportFocusTarget } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -93,7 +93,7 @@ function candidateList(items: OpportunityItem[]) {
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = item.value_discount == null ? item.current_value_per_share : null
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
-      : item.value_discount != null ? formatFraction(item.value_discount) : null
+      : item.value_discount != null ? formatValuationFraction(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
