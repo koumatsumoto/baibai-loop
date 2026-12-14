@@ -85,11 +85,15 @@ jobs:
           && steps.stage.outcome == 'skipped')) }}
         env:
           RESULT: ${{ steps.stage.outcome == 'success' && 'handoff' || 'native' }}
+          SOURCE: ${{ inputs.source }}
         run: |
           if [[ "$RESULT" == handoff ]]; then
             echo 'Market source private receipts saved; common integration is separate'
           else
             echo 'Market source native L1 step completed; common integration is separate'
+            if [[ "$SOURCE" == jquants-market ]]; then
+              jq -c '{asof, listing_master_current}' "$RUNNER_TEMP/source-handoff/result.json"
+            fi
           fi
 
   notify:

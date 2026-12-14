@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
@@ -74,6 +74,32 @@ def verified_jp_listing_session(
         evaluated_at=evaluated_at,
     )
     return calendar_day_session(scopes[day])
+
+
+def is_latest_open_jp_listing_session(
+    store: ListingMasterStore, session: date, evaluated_at: datetime, calendar: FixedCalendarL1
+) -> bool:
+    """Keep a delayed scheduled roster eligible only through verified closed dates."""
+    today = evaluated_at.astimezone(JST).date()
+    if session >= today:
+        return False
+    dates = [
+        (session + timedelta(days=offset)).isoformat()
+        for offset in range((today - session).days + 1)
+    ]
+    calendar_head = calendar.value()
+    indexed = calendar_head["days"]
+    if any(day not in indexed for day in dates):
+        return False
+    scopes = verify_calendar_selection(
+        store,
+        scopes={day: indexed[day] for day in dates},
+        receipts=calendar_head["receipts"],
+        evaluated_at=evaluated_at,
+    )
+    return calendar_day_session(scopes[dates[0]]) is True and all(
+        calendar_day_session(scopes[day]) is False for day in dates[1:]
+    )
 
 
 def _exact_master_request(

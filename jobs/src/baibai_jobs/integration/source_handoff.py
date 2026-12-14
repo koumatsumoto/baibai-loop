@@ -269,23 +269,28 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
     from baibai_engine.data_collection.providers.jquants.native_index import calendar_sessions
     from baibai_jobs.acquisition.jquants_master_native import acquire_master_native
     from baibai_jobs.integration.jp_listing_refresh import (
+        is_latest_open_jp_listing_session,
         refresh_current_jp_listings,
         verified_jp_listing_session,
     )
 
     def refresh_current() -> _JPCurrentL1:
         listing_result: dict[str, object] = {"status": "not_current_session"}
-        # Replaying prices and disclosures does not require a historical roster.
+        # Historical replays must not change the current roster. A delayed
+        # schedule may still supply the latest open session after midnight.
         now = datetime.now(UTC)
-        if asof < now.astimezone(JST).date():
+        today = now.astimezone(JST).date()
+        scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+        if asof < today and not scheduled:
             return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
         halted = False
         try:
             with closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as master_store:
-                if (
-                    os.environ.get("GITHUB_EVENT_NAME") == "schedule"
-                    and asof == now.astimezone(JST).date()
+                if asof < today and not is_latest_open_jp_listing_session(
+                    master_store, asof, now, calendar_fixed
                 ):
+                    return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
+                if scheduled and asof == today:
                     sessions, unknown = calendar_sessions(
                         calendar_fixed.index(), start=asof, end=asof
                     )
@@ -315,9 +320,18 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                     master_result["failed"] or master_result["held"] or master_result["incomplete"]
                 )
                 evaluated_at = datetime.now(UTC)
+                evaluated_day = evaluated_at.astimezone(JST).date()
                 if halted:
                     listing_result = {"status": "provider_halted"}
-                elif asof == evaluated_at.astimezone(JST).date():
+                elif asof == evaluated_day or (
+                    scheduled
+                    and (
+                        evaluated_day == today
+                        or is_latest_open_jp_listing_session(
+                            master_store, asof, evaluated_at, calendar_fixed
+                        )
+                    )
+                ):
                     try:
                         listing_result = {
                             "status": refresh_current_jp_listings(
@@ -334,8 +348,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             raise
         except Exception as error:
             master_result = {"error": type(error).__name__}
-            if asof == datetime.now(JST).date():
-                listing_result = {"status": "unavailable", "error": type(error).__name__}
+            listing_result = {"status": "unavailable", "error": type(error).__name__}
         return _JPCurrentL1(master_result, listing_result, halted)
 
     # JP's native day and request status survive a master refresh without a separate pin.
