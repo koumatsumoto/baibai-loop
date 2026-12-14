@@ -147,9 +147,14 @@ def _industry_applies_to_jp(market: Path, *, us_session: date, as_of: date) -> b
     return days is not None and not any(day.is_business_day for day in days)
 
 
-def _phase_progress(phase: str, started: float | None = None) -> float:
+def _phase_progress(
+    phase: str, started: float | None = None, *, serial_r2: tuple[int, float] | None = None
+) -> float:
     now = time.perf_counter()
     state = "start" if started is None else f"done elapsed_seconds={now - started:.3f}"
+    if serial_r2 is not None:
+        count, occupied = serial_r2
+        state += f" serial_r2_requests={count} serial_r2_occupied_seconds={occupied:.3f}"
     print(f"model integration: phase={phase} state={state}", file=sys.stderr, flush=True)
     return now
 
@@ -405,16 +410,29 @@ def integrate_models(
             if isinstance(store, Boto3R2Store)
             else nullcontext()
         )
-        with economic_requests:
+        with economic_requests as serial_r2:
             economic_session = EconomicInputSession(store)
             step_started = _phase_progress("economic_input_retain")
             saved_economic = economic_session.retain(
                 economic, as_of=as_of, evaluation_time=evaluation_time
             )
-            _phase_progress("economic_input_retain", step_started)
+            retained_r2 = (
+                (serial_r2.request_count, serial_r2.occupied_seconds)
+                if serial_r2 is not None
+                else None
+            )
+            _phase_progress("economic_input_retain", step_started, serial_r2=retained_r2)
             step_started = _phase_progress("economic_input_rebuild")
             economic_input = economic_session.rebuild(economic, saved_economic)
-            _phase_progress("economic_input_rebuild", step_started)
+            rebuilt_r2 = (
+                (
+                    serial_r2.request_count - retained_r2[0],
+                    serial_r2.occupied_seconds - retained_r2[1],
+                )
+                if serial_r2 is not None and retained_r2 is not None
+                else None
+            )
+            _phase_progress("economic_input_rebuild", step_started, serial_r2=rebuilt_r2)
         _phase_progress("economic_input", phase_started)
         phase_started = _phase_progress("model_inputs")
         generation = read_and_generate_models(
