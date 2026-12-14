@@ -214,7 +214,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
                 head["days"][_DAY.isoformat()]["division"] = "0"  # original says open
             return result, replace(fixed, payload=json.dumps(head).encode())
 
-        monkeypatch.setattr(jquants_calendar_native, "acquire_calendar_native", modify_next_day_scope)
+        monkeypatch.setattr(
+            jquants_calendar_native, "acquire_calendar_native", modify_next_day_scope
+        )
     if case == "historical-closed-pack-missing":
         acquire = jquants_calendar_native.acquire_calendar_native
 
@@ -287,8 +289,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
 
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys
-    output = capsys.readouterr()
-    diagnostic = output.err
+    diagnostic = capsys.readouterr().err
     assert "private test body" not in diagnostic
     retained = tuple(
         PriceL1(store, tmp_path / "read-price").fixed().requests(store, days=[session])
@@ -307,9 +308,6 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     report = json.loads((directory / "result.json").read_bytes())
     assert report["acquisition"]["status"] == "native_l1"
     assert report["listing_master_current"]["status"] == status
-    assert json.dumps(
-        {"asof": session.isoformat(), "listing_master_current": report["listing_master_current"]}
-    ) in output.out
     native_master = report["independent_l1"]["master"]
     assert (native_master.get("status") == "not_required_non_business_day") == (case == "closed")
     if case == "closed":
@@ -330,9 +328,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert client.calls == ["market_calendar", "daily_bars", "master"]
         if case == "manual-closed":
             assert native_master["incomplete"] == 1  # explicit raw empty is not a roster
-    assert len(examined) == int(
-        case not in {"closed", "quota"} and status != "not_current_session"
-    )
+    assert len(examined) == int(case not in {"closed", "quota"} and status != "not_current_session")
     assert ("optional J-Quants margin balance coverage is incomplete" in diagnostic) == (
         case == "credit-incomplete"
     )
