@@ -64,15 +64,15 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 ### 現行対象の日足を作業用に取得する
 
-同じ銘柄・直近完了立会の保存済みL1か `result.json` 付き原本を優先する。`retained-close` の未返却（`not_returned`）と出来高ゼロ（`zero_volume`）は再照会せず、未確認（`capture_unverified`）は[日次の手順](../../jobs/OPERATIONS.md#米国株の日次入力)に従う。作業環境から取得元に接続できず、XNAS・XNYSの一銘柄を指定された場合は[個別依頼の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)で受領した暦・日足を使う。[暦の不足](#暦だけが足りない場合)で日足を取り直さない。一銘柄の欠測で全件を取り直さない。
+同じ銘柄・直近完了立会の保存済みL1か `result.json` 付き原本を優先する。`retained-close` の未返却（`not_returned`）と出来高ゼロ（`zero_volume`）は再照会せず、未確認（`capture_unverified`）は[日次の手順](../../jobs/OPERATIONS.md#米国株の日次入力)に従う。作業環境から取得元に接続できず、XNAS・XNYSの一銘柄を指定された場合は[個別依頼の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)で受領した暦・日足を使う。[暦の不足](#暦だけが足りない場合)で日足を取り直さない。一銘柄の欠測で全件を取り直さない。下記は保存済み原本では足りず、現行対象全件の取得が必要な場合の例。
 
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
   --source alpaca-us-daily --current-listing-master "$CURRENT_LISTING_MASTER" \
-  --asof "$NY_PRICE_SESSION" --directory "$PRIVATE_DAILY"
+  --directory "$PRIVATE_DAILY"
 ```
 
-`--asof` は銘柄一覧の版の日付ではなく、暦で確かめた価格の立会日。現在の比較では直近完了立会を使う。受領した `result.json`・`calendar.json`・元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
+この処理が取得する暦から直近完了立会を選ぶため、暦を別に先取りしない。価格のNY立会日を照合する場合は `--asof "$NY_PRICE_SESSION"` を加える（銘柄一覧の版の日付ではなく、直近完了立会と違えば日足を取得しない）。対象日は `result.json` の `asof` で確認し、同じ取得の `calendar.json` を使う。これらと元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
 
 取得したresultと、その銘柄を含む捕捉済みの応答から、同じ株式・立会の無調整終値を確認する。銘柄一覧やIEXをSIP終値の代用にしない。
 
