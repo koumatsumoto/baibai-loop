@@ -72,16 +72,21 @@ class _Client:
         session = self.session.isoformat()
         query = f"{self.session:%Y%m%d}"
         if source == "market_calendar":
-            assert params == {"from": query, "to": query}
+            delayed = self.case.startswith("delayed-")
+            next_day = self.session + timedelta(days=1)
+            assert params == {"from": query, "to": f"{next_day:%Y%m%d}" if delayed else query}
             division = {"closed": "0", "half": "2", "ambiguous-calendar": "unused"}.get(
                 self.case, "1"
             )
-            yield JQuantsPage(
-                source,
-                params,
-                _RECEIVED,
-                json.dumps({"data": [{"Date": session, "HolDiv": division}]}).encode(),
-            )
+            rows = [{"Date": session, "HolDiv": division}]
+            if delayed:
+                rows.append(
+                    {
+                        "Date": next_day.isoformat(),
+                        "HolDiv": "1" if self.case == "delayed-newer-open" else "0",
+                    }
+                )
+            yield JQuantsPage(source, params, _RECEIVED, json.dumps({"data": rows}).encode())
             return
         if source == "daily_bars":
             assert params == {"date": query}
@@ -129,6 +134,9 @@ class _Client:
         ("authorization", "unavailable", 0),
         ("quota", "provider_halted", 0),
         ("historical", "not_current_session", 0),
+        ("delayed-closed-today", "updated", 0),
+        ("delayed-newer-open", "not_current_session", 0),
+        ("delayed-manual", "not_current_session", 0),
         ("historical-closed-pack-missing", "not_current_session", 0),
         ("credit-incomplete", "updated", 0),
         ("credit-failed", "updated", 1),
@@ -145,7 +153,8 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     status,
     code,
 ):
-    session = _DAY - timedelta(days=1) if case.startswith("historical") else _DAY
+    delayed = case.startswith("delayed-")
+    session = _DAY - timedelta(days=1) if delayed or case.startswith("historical") else _DAY
     store = _Store()
     CalendarL1(store, tmp_path / "init-calendar").initialize()
     MasterL1(store, tmp_path / "init-master").initialize()
@@ -159,7 +168,8 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         session, "closed" if case in {"manual-closed", "historical-closed-pack-missing"} else case
     )
     monkeypatch.setenv(
-        "GITHUB_EVENT_NAME", "workflow_dispatch" if case == "manual-closed" else "schedule"
+        "GITHUB_EVENT_NAME",
+        "workflow_dispatch" if case in {"manual-closed", "delayed-manual"} else "schedule",
     )
     monkeypatch.setattr(source_handoff, "FINANCIAL_HISTORY_DAYS", 0)
     monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
@@ -167,7 +177,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     monkeypatch.setattr(source_handoff, "datetime", _Clock)
     for module in (jquants_master_native, jquants_calendar_native, jquants_price_native):
         monkeypatch.setattr(module, "datetime", _StartClock)
-    monkeypatch.setattr(jquants_calendar_native, "calendar_window", lambda *_: (session, session))
+    monkeypatch.setattr(
+        jquants_calendar_native, "calendar_window", lambda *_: (session, _DAY if delayed else session)
+    )
     monkeypatch.setattr(objects, "open_lake", lambda **_: pytest.fail("attempted Lake restore"))
     if case == "unproved-closure":
         acquire = jquants_calendar_native.acquire_calendar_native
@@ -277,7 +289,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert report["independent_l1"]["daily_bars"]["changed"] == 1
         assert client.calls == ["market_calendar", "daily_bars"]
         assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
-    elif case.startswith("historical"):
+    elif status == "not_current_session":
         if case == "historical-closed-pack-missing":
             assert not any("/market-calendar/v1/packs/" in key for key in store.get_keys)
         assert client.calls == ["market_calendar", "daily_bars"]
@@ -288,7 +300,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         if case == "manual-closed":
             assert native_master["incomplete"] == 1  # explicit raw empty is not a roster
     assert len(examined) == int(
-        case not in {"closed", "quota"} and not case.startswith("historical")
+        case not in {"closed", "quota"} and status != "not_current_session"
     )
     assert ("optional J-Quants margin balance coverage is incomplete" in diagnostic) == (
         case == "credit-incomplete"
@@ -301,7 +313,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert report["independent_l1"]["margin_alerts"]["status"] == "provider_halted"
     if status == "updated":
         result = read_current_listing_master(store)["JP"]
-        assert result.slice.session == _DAY
+        assert result.slice.session == session
         assert result.received_at == _RECEIVED
         assert result.received_count == 2500
         assert store.put_keys.count(LISTING_MASTER_CURRENT_KEY) == 1
