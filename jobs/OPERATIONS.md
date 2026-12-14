@@ -469,6 +469,30 @@ stage指定は必要分を繰り返す。終了0は固定copyの診断完了だ�
 
 current-onlyは実取得日を使い、他handoffの日付は動かさない。松井の過去asofを現在pageで埋めず、optionsの古い訂正は明示期間で取得する。
 
+<a id="frb-z1-private-credit"></a>
+#### FRB Z.1の私募融資（公表版）
+
+[FRBの四半期公表](https://www.federalreserve.gov/releases/z1/)から、私募融資の残高（F4.4.s、期末・非季調）と純取引フロー（F4.4.t、季調年率）を取得する。いずれも原単位は10億ドル。総計・BDC・私募融資ファンドの3区分だけを調査用L1に保存し、既存の日次FRED取得、L2選抜・指標スコア、L3個別評価、配信には接続しない。四半期表示、FRBの公表日、実際の取得時刻（UTC）を別扱いとし、当時未公表の値を利用可能だった値にしない。
+
+初回は2026-09-11版と2026-12-10版を別々に照合する。対象公表日が両表で一致した正規の応答原本を保持し、両原本の実取得URL・取得時刻・SHA-256を記録する。公表版が違う2表を組にしない。公表日の推測で日付付きURLを作ったり、`current` の後続版で旧版を埋めたりしない。取得・照合が失敗した場合は正本と過去版を変えずに原因を確認する。
+
+受入はworkflow成功だけでなく、保管先から2原本を読み戻してSHAを照合し、両表からその公表版の値を再現できること。総フローの2026年Q2は9月版105.7、12月版91.1、Q3は12月版104.5。Q2の2版は同一値に上書きせず、前期差は同じ12月版同士で計算する。この統計は借り手別の満期や資金調達の成否、実現損失を示さない。
+
+初回は[取得workflow](../.github/workflows/cloud-frb-z1.yml)を公表日の確認後に手動で実行する（定期起動なし）。対象版の最新観測四半期を `expected_quarter` で指定する。9月版は確認済みの公式アーカイブ (`source=archive`)、12月版はFRBが同版を掲載している間だけ `source=current` を使う。公表版が更新された後は公式アーカイブを確認してから取得する。
+
+```bash
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-frb-z1.yml --ref main \
+  -f release_date=2026-09-11 -f expected_quarter=2026-Q2 -f source=archive
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-frb-z1.yml --ref main \
+  -f release_date=2026-12-10 -f expected_quarter=2026-Q3 -f source=current
+```
+
+保存済みの版を確認するときは既存の私有ストアから `economic-native/frb-z1/v1/releases/<公表日>/<原本ペアのSHA-256>/release.json` を読む。ペアのSHA-256は、残高のSHA-256、LF、フローのSHA-256、LFを連結したバイト列から計算する（各原本のSHA-256は小文字16進）。マニフェストは2原本（`stock.html`、`flow.html`）の書込みと読戻しが成功した後にだけ確定する。マニフェストの取得情報と同じパスの原本を照合し、成功runとattemptは別に記録する。書込みは既存キーを上書きしない。同一バイトの再取得は最初の取得時刻と出所を保持したマニフェストを再利用し、同じ公表日でも訂正で元のバイトが異なれば別のペアとして保存する。前の受領を読むためにFRBへ再取り込みしない。手元で取得・照合だけを行う場合は次を使う（出力先は存在していないディレクトリ）。本番保存は行わない。
+
+```bash
+node tools/experiments/z1-private-credit/acquire.mjs 2026-09-11 "${LOCAL_Z1_COPY:?}" archive 2026-Q2
+```
+
 <a id="pmi-public-articles"></a>
 PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activity Index。ISM/Output/Composite、旧値/snippet、拒否後fallbackで代用しない。原文/抽出・速報/確報・対象月・公表/配信時計を分け、完全PITとしない。
 

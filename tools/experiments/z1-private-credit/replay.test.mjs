@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { readRelease } from './replay.mjs';
+import { acquireRelease } from './acquire.mjs';
 
 const sep = '2026-09-11';
 const dec = '2026-12-10';
@@ -57,4 +58,43 @@ test('preserves zero and blank distinctly; rejects malformed data and units', ()
   assert.throws(() => readFlow(html => html.replace('annual rates', 'annual levels')), /unexpected unit/);
   assert.throws(() => readFlow(html => html.replace('FA443067205', 'FA453067203')), /duplicate series/);
   assert.throws(() => readFlow(html => html.replace('2026:Q3', '2026:Q4')), /does not precede release/);
+});
+
+function acquisitionStub({ flowEdition = dec, status = 200, truncate = false } = {}) {
+  return async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    const kind = url.includes('_s.htm') ? 's' : 't';
+    const release = kind === 's' ? dec : flowEdition;
+    const edit = html => truncate
+      ? html.replace('<th>2026:Q3</th>', '').replace(/<td>[^<]+<\/td><\/tr>/g, '</tr>')
+      : html;
+    return new Response(doc(kind, release, edit).bytes, {status, headers:{'content-type':'text/html; charset=utf-8'}});
+  };
+}
+
+test('acquisition records exact bodies, independent receipts, and explicit latest quarter', async () => {
+  let tick = 0;
+  const { data, parts } = await acquireRelease(dec, 'current', {
+    fetchBody: acquisitionStub(),
+    clock: () => new Date(Date.UTC(2026, 11, 14, 6, 0, ++tick)),
+  });
+  assert.equal(data.latestQuarter, '2026-Q3');
+  assert.deepEqual(data.originals.map(x => x.file), ['stock.html', 'flow.html']);
+  assert.equal(new Set(data.originals.map(x => x.retrievedAt)).size, 2);
+  for (const [i, receipt] of data.originals.entries()) {
+    assert.match(receipt.url, /^https:\/\/www\.federalreserve\.gov\/releases\/z1\/current\/html\/f4_4_[st]\.htm$/);
+    assert.equal(receipt.sizeBytes, parts[i].bytes.length);
+    assert.equal(receipt.sha256, createHash('sha256').update(parts[i].bytes).digest('hex'));
+  }
+});
+
+test('acquisition rejects same-scope truncation, mixed revisions, bad envelopes and wrong plan dates', async () => {
+  const take = (stub, more = {}) => acquireRelease(dec, 'current', {
+    fetchBody: acquisitionStub(stub), clock: () => new Date('2026-12-14T06:00:00Z'), ...more,
+  });
+  await assert.rejects(take({ truncate: true }), /coverage ends at 2026-Q2/);
+  await assert.rejects(take({ flowEdition: sep }), /embedded Fed release/);
+  await assert.rejects(take({ status: 206 }), /HTTP 206/);
+  await assert.rejects(take({}, { expectedQuarter: '2026-Q2' }), /release plan quarter/);
+  await assert.rejects(acquireRelease('2026-02-30', 'current'), /valid ISO release date/);
 });
