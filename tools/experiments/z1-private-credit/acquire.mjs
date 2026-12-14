@@ -38,7 +38,12 @@ export async function acquireRelease(date, mode, { fetchBody = fetch, clock = ()
     return { file: i === 0 ? 'stock.html' : 'flow.html', url, retrievedAt, sizeBytes, bytes: Buffer.concat(chunks, sizeBytes) };
   }));
   const data = readRelease(date, ...parts.map(({bytes, url}) => ({bytes, referenceUrl: url})));
-  const latestQuarter = data.tables[0].series[0].observations.map(({period}) => period).sort().at(-1);
+  const quarters = data.tables[0].series[0].observations.map(({period}) => period).sort();
+  const ordinal = period => Number(period.slice(0, 4)) * 4 + Number(period.at(-1));
+  if (quarters.some((period, i) => i > 0 && ordinal(period) - ordinal(quarters[i - 1]) !== 1)) {
+    throw new Error('Published coverage is missing an interior quarter');
+  }
+  const latestQuarter = quarters.at(-1);
   if (latestQuarter !== expectedQuarter) throw new Error(`Published coverage ends at ${latestQuarter}, expected ${expectedQuarter}`);
   const originals = parts.map(({bytes, ...entry}, i) => ({...entry, sha256: data.tables[i].sha256}));
   return { data: { ...data, latestQuarter, originals }, parts };

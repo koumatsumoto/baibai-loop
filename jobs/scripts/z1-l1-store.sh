@@ -47,3 +47,5 @@ store flow.html
 # originals have passed readback. Partial historical outputs are not receipts.
 store release.json
 printf 'FRB Z.1 receipt verified: %s (SHA256 %s)\n' "$prefix" "$(sha256sum "$work/release.json" | cut -d' ' -f1)"
+# Only these public Fed observations are surfaced; never echo fetched HTML or credential material.
+jq -c '{releaseDate,latestQuarter,originalSha256:[.originals[]|{file,sha256}],totalFlow: [.tables[] | select(.table == "F4.4.t") | .series[] | select(.code == "FA893067205") | .observations[]]}' "$work/release.json"

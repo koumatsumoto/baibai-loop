@@ -42,6 +42,13 @@ jobs:
           EXPECTED_QUARTER: ${{ inputs.expected_quarter }}
           SOURCE: ${{ inputs.source }}
         run: node tools/experiments/z1-private-credit/acquire.mjs "$RELEASE_DATE" "$RUNNER_TEMP/z1-release" "$SOURCE" "$EXPECTED_QUARTER"
+      - name: Confirm the checkout is still current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq ".object.sha")
+          test "$current_sha" = "$(git rev-parse HEAD)"
+
       - name: Store and verify the private L1 receipt
         env:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}

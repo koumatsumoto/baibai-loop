@@ -98,3 +98,19 @@ test('acquisition rejects same-scope truncation, mixed revisions, bad envelopes 
   await assert.rejects(take({}, { expectedQuarter: '2026-Q2' }), /release plan quarter/);
   await assert.rejects(acquireRelease('2026-02-30', 'current'), /valid ISO release date/);
 });
+
+test('acquisition rejects a shared interior hole without treating an explicit null as absent', async () => {
+  const take = insertPeriod => acquireRelease(dec, 'current', {
+    fetchBody: async url => {
+      const kind = url.includes('_s.htm') ? 's' : 't';
+      const body = doc(kind, dec, html => html
+        .replace('<th>2026:Q2</th>', `<th>${insertPeriod}</th><th>2026:Q2</th>`)
+        .replace(/<td>999\.9<\/td>/g, '<td>999.9</td><td>ND</td>'));
+      return new Response(body.bytes, { headers: { 'content-type': 'text/html' } });
+    },
+    clock: () => new Date('2026-12-14T06:00:00Z'),
+  });
+  await assert.rejects(take('2025:Q4'), /missing an interior quarter/);
+  const { data } = await take('2026:Q1');
+  assert.deepEqual(data.tables[0].series[0].observations[0], {period:'2026-Q1', value:null});
+});
