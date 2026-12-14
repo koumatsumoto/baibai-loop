@@ -5,6 +5,7 @@ import {
   formatJstDateTime,
   formatPct,
   formatUnitPriceYen,
+  formatValuationFraction,
   formatYen,
 } from '../src/lib/format'
 
@@ -37,6 +38,15 @@ describe('formatYen', () => {
 
   it('rounds to whole yen', () => {
     expect(formatYen(1234.6)).toBe('￥1,235')
+  })
+})
+
+describe('formatValuationFraction', () => {
+  it.each([
+    ['0', '0%'], ['-0', '0%'], ['0.00000049', '0%超'], ['-0.00000049', '0%未満'],
+    ['0.0000005', '0.0001%'], ['-0.0000005', '-0.0001%'], ['0.008', '0.8%'],
+  ])('retains the sign at the displayed precision (%s)', (fraction, expected) => {
+    expect(formatValuationFraction(fraction)).toBe(expected)
   })
 })
 

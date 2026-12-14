@@ -77,6 +77,15 @@ export function formatFraction(value: string): string {
   return fractionPercentStyle.format(Number(value))
 }
 
+/** Valuation comparisons distinguish a rounded zero from genuine parity. */
+export function formatValuationFraction(value: string): string {
+  const number = Number(value)
+  if (number === 0) return '0%'
+  const formatted = formatFraction(value)
+  if (formatted === '-0%') return '0%未満'
+  return formatted === '0%' ? '0%超' : formatted
+}
+
 interface PctOptions {
   readonly digits?: number
   readonly sign?: boolean
