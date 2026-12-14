@@ -432,7 +432,7 @@ describe('published opportunities', () => {
     expect([...html.matchAll(/<line [^>]*x1="(\d+)" x2="(\d+)"/g)].map(m => m.slice(1)))
       .toEqual([['25', '75'], ['60', '100'], ['0', '40']])
     expect(html.match(/d="M50 0v12"/g)).toHaveLength(3)
-    expect(html).toContain('シナリオ（累計） 0%')
+    expect(html.replace(/<!--.*?-->/g, '')).toContain('全2条件で同じ累計収益率 0%')
     expect(html).not.toMatch(/期待収益率|勝率|NaN|Infinity/)
   })
 
@@ -466,6 +466,9 @@ describe('published opportunities', () => {
     ] })
     expect(unweighted).toContain('シナリオ別の1株損益（期間累計） 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
     expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
+    const tied = render({ ...item, expected_return: null, scenarios: [ordinary, { ...ordinary, label: '別の仮定', terminal_value: '108', distributions: '2' }] })
+    expect(tied.replace(/<!--.*?-->/g, '')).toContain('全2条件で同じ累計収益率 10%')
+    expect(tied).not.toMatch(/シナリオ別の1株損益|期待収益率|共通軸/)
     const noCases = render({ ...item, scenarios: [] })
     expect(noCases).not.toMatch(/シナリオ別の1株損益|期待収益率/)
     expect(noCases).not.toContain('次の定期開示')
