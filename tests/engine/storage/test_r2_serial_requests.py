@@ -62,7 +62,7 @@ def test_each_http_paced_including_put_verification_and_download(store, monkeypa
     monkeypatch.setattr(store, "_client", lambda *_: Client())
     payload = tmp_path / "payload"
     payload.write_bytes(b"abc")
-    with store.serial_requests(min_interval_seconds=0.5):
+    with store.serial_requests(min_interval_seconds=0.5) as serial:
         store.put_file(
             "key",
             payload,
@@ -74,6 +74,8 @@ def test_each_http_paced_including_put_verification_and_download(store, monkeypa
         assert store.get_bytes("key") == b"abc"
         assert store.get_bytes_with_metadata("key")[0] == b"abc"
         store.download_file("key", tmp_path / "download", expect_bytes=3)
+        assert serial.request_count == 5
+        assert serial.occupied_seconds == 2.0
     assert calls == [("put", 10.0), ("head", 10.5), ("get", 11.0), ("get", 11.5), ("get", 12.0)]
     assert (tmp_path / "download").read_bytes() == b"abc"
 
