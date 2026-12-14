@@ -365,6 +365,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
     provider_halted = current.provider_halted
     directory.mkdir(parents=True, exist_ok=True)
     write_json_atomic(directory / "master-native-result.json", master_result)
+    print(json.dumps({"asof": asof.isoformat(), "listing_master_current": listing_result}))
     from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
         MarginAlertsL1,
     )
