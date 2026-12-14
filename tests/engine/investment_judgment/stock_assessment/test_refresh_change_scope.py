@@ -201,3 +201,48 @@ def test_old_exact_and_same_id_retry_preserve_historical_omission(case):
     review["review_id"] = review_id(6)
     with pytest.raises(ResearchValidationError, match="changed_sections omits: valuation"):
         _publish(connection, exact, copied, review, number=5)
+
+
+@pytest.mark.parametrize(
+    ("checked_at", "accepted"),
+    [("2026-10-14T16:05:59+09:00", False), ("2026-10-14T07:06:00Z", True)],
+)
+def test_same_day_refresh_uses_exact_prior_publication_instant(case, checked_at, accepted):
+    connection, prior, draft, review = case
+    draft["refresh"]["checked_at"] = checked_at
+    if not accepted:
+        with pytest.raises(ResearchValidationError, match="prior publication"):
+            _publish(connection, prior, draft, review)
+        assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 1
+        return
+    pair = _publish(connection, prior, draft, review)
+    assert pair.document.refresh.checked_at == NOW
+    assert pair.document.refresh.checked_at.isoformat() == "2026-10-14T07:06:00+00:00"
+    assert load_reviewed_assessment(connection, pair.assessment_id) == pair
+
+
+@pytest.mark.parametrize(
+    ("field", "wrong"),
+    [("core_sha256", "0" * 64), ("review_id", review_id(99)), ("assessment_id", assessment_id(99))],
+)
+def test_refresh_rejects_the_wrong_prior_reference_before_insert(case, field, wrong):
+    connection, prior, draft, review = case
+    draft["refresh"]["prior_assessment_ref"][field] = wrong
+    with pytest.raises(ResearchValidationError, match=r"reference|unknown"):
+        _publish(connection, prior, draft, review)
+    assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 1
+
+
+def test_refresh_does_not_accept_the_prior_review_hash(case):
+    connection, prior, draft, review = case
+    review["reviewed_assessment_sha256"] = prior.core_sha256
+    with pytest.raises(ResearchValidationError, match="Assessment Review hash does not match"):
+        publish_reviewed_assessment(
+            connection,
+            assessment_id(3),
+            draft,
+            review,
+            published_at=LATER,
+            supersedes_id=prior.assessment_id,
+        )
+    assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 1
