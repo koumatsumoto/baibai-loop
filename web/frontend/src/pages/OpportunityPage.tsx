@@ -41,16 +41,17 @@ function scenarioRange(item: OpportunityItem) {
     if (Number(sample.return_fraction) > Number(high.return_fraction)) high = sample
   }
   if (low === high && item.expected_return != null) return null
-  return { low, high }
+  return { low, high, count: item.scenarios.length }
 }
 
 function ScenarioOutcomes({ range, currency, scale }: {
-  range: { low: OpportunityScenario; high: OpportunityScenario }
+  range: { low: OpportunityScenario; high: OpportunityScenario; count: number }
   currency: OpportunityItem['currency']
   scale: number
 }) {
-  const { low, high } = range
+  const { low, high, count } = range
   const lowRate = formatFraction(low.return_fraction)
+  if (low === high && count > 1) return <span>全{count}条件で同じ累計収益率 {lowRate}</span>
   const highRate = high === low ? lowRate : formatFraction(high.return_fraction)
   const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, currency)}（${rate}）`
   const x = (scenario: OpportunityScenario) => 50 + 50 * (Number(scenario.return_fraction) / scale)
