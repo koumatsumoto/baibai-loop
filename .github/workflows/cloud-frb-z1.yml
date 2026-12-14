@@ -1,0 +1,57 @@
+name: cloud-frb-z1
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_date:
+        description: "FRB release date (YYYY-MM-DD)"
+        required: true
+        type: string
+      expected_quarter:
+        description: "Last expected period (YYYY-Qn)"
+        required: true
+        type: string
+      source:
+        description: "Official FRB current or dated archive"
+        type: choice
+        options:
+          - current
+          - archive
+        default: current
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-frb-z1
+  cancel-in-progress: false
+
+jobs:
+  acquire:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Validate release and its two official originals
+        env:
+          RELEASE_DATE: ${{ inputs.release_date }}
+          EXPECTED_QUARTER: ${{ inputs.expected_quarter }}
+          SOURCE: ${{ inputs.source }}
+        run: node tools/experiments/z1-private-credit/acquire.mjs "$RELEASE_DATE" "$RUNNER_TEMP/z1-release" "$SOURCE" "$EXPECTED_QUARTER"
+      - name: Confirm the checkout is still current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq ".object.sha")
+          test "$current_sha" = "$(git rev-parse HEAD)"
+
+      - name: Store and verify the private L1 receipt
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: bash jobs/scripts/z1-l1-store.sh "$RUNNER_TEMP/z1-release"

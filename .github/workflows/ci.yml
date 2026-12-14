@@ -28,6 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      # Keep the small dependency-free FRB fixture test in the main CI gate.
+      - name: Test the FRB Z.1 source and private receipt boundary
+        run: |
+          node --test tools/experiments/z1-private-credit/*.test.mjs
+          bash jobs/scripts/test-z1-l1-store.sh
+
       # The notification script runs on the runner's system python3, before
       # setup-python and uv sync. This preserves failure reporting during setup
       # while enforcing its stdlib-only import contract before merge.
