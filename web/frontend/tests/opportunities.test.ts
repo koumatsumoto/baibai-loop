@@ -419,6 +419,29 @@ describe('published opportunities', () => {
     }
   })
 
+  it('does not round distinct gains and losses to zero in report or list labels', () => {
+    const entry = {
+      ...item, quote_price: '100', expected_return: '0.00000001',
+      expected_profit_per_share: '0.000001', probability_of_gain: '1',
+      probability_kind: 'subjective', probability_basis: '比較用の仮定',
+      scenarios: [
+        { label: '僅かな損失', terminal_value: '99.999999', distributions: '0',
+          profit_per_share: '-0.000001', return_fraction: '-0.00000001', probability: '0' },
+        { label: '僅かな利益', terminal_value: '100.000001', distributions: '0',
+          profit_per_share: '0.000001', return_fraction: '0.00000001', probability: '1' },
+      ],
+    }
+    const { items } = parseOpportunityView({ ...frame, items: [entry] }, 'us')
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
+    expect(list).toContain('僅かな損失：-0.000001 USD（0%未満）')
+    expect(list).toContain('僅かな利益：0.000001 USD（0%超）')
+    expect(list).toContain('期待収益率（期間累計） 0%超')
+    expect(report).toContain('-0.000001 USD（0%未満）')
+    expect(report).toContain('0.000001 USD（0%超）')
+    expect(report).toContain('期待収益率（期間累計）</dt><dd>0%超</dd>')
+  })
+
   it('plots only authored return ranges, on a common scale centered at zero', () => {
     const inputs = [[-25, 25], [10, 50], [-50, -10], [0, 0], [], [100]]
     const items = inputs.map((returns, i) => ({
