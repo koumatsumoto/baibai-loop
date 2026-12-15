@@ -77,8 +77,8 @@ export function formatFraction(value: string): string {
   return fractionPercentStyle.format(Number(value))
 }
 
-/** Valuation comparisons distinguish a rounded zero from genuine parity. */
-export function formatValuationFraction(value: string): string {
+/** Signed comparisons distinguish a rounded zero from genuine parity. */
+export function formatComparisonFraction(value: string): string {
   const number = Number(value)
   if (number === 0) return '0%'
   const formatted = formatFraction(value)

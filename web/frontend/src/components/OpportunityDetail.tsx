@@ -1,6 +1,6 @@
 import { OPPORTUNITY_CONCLUSIONS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatFraction, formatLocalAmount, formatValuationFraction } from '../lib/format'
+import { formatComparisonFraction, formatFraction, formatLocalAmount } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
@@ -28,7 +28,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
                 <span>{s.label}</span>
                 {s.probability != null && <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">発生確率 {formatFraction(s.probability)}</span>}
               </span>
-              <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatFraction(s.return_fraction)}）</span>
+              <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatComparisonFraction(s.return_fraction)}）</span>
             </div>
             <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
           </li>
@@ -80,10 +80,10 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                 ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
                 : formatLocalAmount(item.current_value_per_share, currency)}</dd>
             </div>
-            {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatValuationFraction(item.value_discount)}</dd></div>}
-            {item.value_upside != null && <div><dt>推定価値までの差（価格比）</dt><dd>{formatValuationFraction(item.value_upside)}</dd></div>}
+            {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatComparisonFraction(item.value_discount)}</dd></div>}
+            {item.value_upside != null && <div><dt>推定価値までの差（価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
             {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>}
-            {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatFraction(item.expected_return)}</dd></div>}
+            {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatComparisonFraction(item.expected_return)}</dd></div>}
             {item.probability_of_gain != null && (
               <div>
                 <dt>利益となる確率{item.probability_kind && `（${PROBABILITY_KINDS[item.probability_kind]}）`}</dt>

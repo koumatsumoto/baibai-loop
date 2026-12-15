@@ -16,7 +16,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatFraction, formatLocalAmount, formatValuationFraction } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount } from '../lib/format'
 import { reportFocusTarget } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -50,9 +50,9 @@ function ScenarioOutcomes({ range, currency, scale }: {
   scale: number
 }) {
   const { low, high, count } = range
-  const lowRate = formatFraction(low.return_fraction)
+  const lowRate = formatComparisonFraction(low.return_fraction)
   if (low === high && count > 1) return <span>全{count}条件で同じ累計収益率 {lowRate}</span>
-  const highRate = high === low ? lowRate : formatFraction(high.return_fraction)
+  const highRate = high === low ? lowRate : formatComparisonFraction(high.return_fraction)
   const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, currency)}（${rate}）`
   const x = (scenario: OpportunityScenario) => 50 + 50 * (Number(scenario.return_fraction) / scale)
   return (
@@ -94,7 +94,7 @@ function candidateList(items: OpportunityItem[]) {
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = item.value_discount == null ? item.current_value_per_share : null
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
-      : item.value_discount != null ? formatValuationFraction(item.value_discount) : null
+      : item.value_discount != null ? formatComparisonFraction(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
@@ -121,7 +121,7 @@ function candidateList(items: OpportunityItem[]) {
           </span>
           {item.expected_return != null && (
             <span>
-              期待収益率（期間累計） {formatFraction(item.expected_return)}
+              期待収益率（期間累計） {formatComparisonFraction(item.expected_return)}
               {item.probability_kind && ` · 確率：${PROBABILITY_KINDS[item.probability_kind]}`}
             </span>
           )}

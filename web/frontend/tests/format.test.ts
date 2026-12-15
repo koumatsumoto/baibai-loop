@@ -5,7 +5,7 @@ import {
   formatJstDateTime,
   formatPct,
   formatUnitPriceYen,
-  formatValuationFraction,
+  formatComparisonFraction,
   formatYen,
 } from '../src/lib/format'
 
@@ -41,12 +41,12 @@ describe('formatYen', () => {
   })
 })
 
-describe('formatValuationFraction', () => {
+describe('formatComparisonFraction', () => {
   it.each([
     ['0', '0%'], ['-0', '0%'], ['0.00000049', '0%超'], ['-0.00000049', '0%未満'],
     ['0.0000005', '0.0001%'], ['-0.0000005', '-0.0001%'], ['0.008', '0.8%'],
   ])('retains the sign at the displayed precision (%s)', (fraction, expected) => {
-    expect(formatValuationFraction(fraction)).toBe(expected)
+    expect(formatComparisonFraction(fraction)).toBe(expected)
   })
 })
 
