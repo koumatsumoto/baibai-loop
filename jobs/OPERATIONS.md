@@ -76,7 +76,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 - ジョブの実行は `started_at` から `completed_at` まで。並列ジョブは合算せず、スキップを除く最後の終了までを見る。
 - `timings` は完了した工程を所要秒数の長い順に示す。統合ログの `elapsed_seconds` は親工程に足さない。銘柄評価の公開・読み戻しは別runで測る。比較には `html_url` と対象日・取得範囲を添え、同条件の成功例を使う。
 
-`failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。 `completed_with_deferred_inputs` の場合は `deferred_inputs` の理由と基準日を確認する。EDINET の `latest_document_list_delayed` は保存済み一覧での処理完了であり、最新一覧の受入完了ではない。遅延中は日次を再送せず、次の取得・統合を確認する。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
+`failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。 `completed_with_deferred_inputs` の場合は `deferred_inputs` の理由と基準日を確認する。EDINET の `latest_document_list_delayed` は最新一覧が未受領という意味で、処理の成否は `status` と `exit_code`、使用した入力の基準日は `input_asof` と、出力にあれば `snapshot_asof` で別々に確認する。遅延だけを理由に日次を再送せず、次の取得・統合を確認する。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
 通常の手動実行と `saved-inputs` の日本株[モデル基準日](src/baibai_jobs/schedule.py)は、元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。米国の立会日は別に決まる。
 
