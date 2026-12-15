@@ -77,16 +77,6 @@ class PriceValueCase(BaseModel):
         return self
 
 
-def blank_price_value_case() -> dict[str, JsonValue]:
-    # An author must choose even an undetermined outcome. Do not pre-adopt a finding on refresh.
-    return {
-        "status": None,
-        "price_compatible_conditions": None,
-        "value_fact_ids": [],
-        "price_only_condition": None,
-    }
-
-
 def price_value_errors(
     case: PriceValueCase,
     *,
