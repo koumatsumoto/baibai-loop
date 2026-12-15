@@ -76,9 +76,7 @@ def run(path, identity, *, status="failed", at=CLOCK):
 
 
 def freeze(store, path, **kwargs):
-    return EconomicInputSession(store).retain(
-        path, as_of=ASOF, evaluation_time=EVALUATED, **kwargs
-    )
+    return EconomicInputSession(store).retain(path, as_of=ASOF, evaluation_time=EVALUATED, **kwargs)
 
 
 def current(path):
