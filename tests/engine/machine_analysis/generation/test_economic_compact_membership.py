@@ -73,7 +73,7 @@ def legacy(store, path, moment=EVALUATED):
 
 
 def retain(store, path, moment=EVALUATED):
-    return inputs.retain_economic_input(store, path, as_of=ASOF, evaluation_time=moment)
+    return inputs.EconomicInputSession(store).retain(path, as_of=ASOF, evaluation_time=moment)
 
 
 def reset_counts(store):

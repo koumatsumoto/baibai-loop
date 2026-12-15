@@ -283,30 +283,6 @@ def _row(connection: sqlite3.Connection, kind: str, key: tuple[str, ...]) -> tup
     return tuple(row)
 
 
-def retain_economic_input(
-    store: ObjectStore,
-    source: Path,
-    *,
-    as_of: date,
-    evaluation_time: datetime,
-    rules_path: Path = DEFAULT_RULES_PATH,
-) -> InputSnapshot:
-    """Save native membership and acquisition state, never a daily SQLite/body copy.
-
-    Regular and cold calculation share the same reconstruction of these receipts.
-    The canonical native originals remain the owner.
-    """
-    objects = _RetainedObjects(store, max_bytes=0)
-    return _retain_economic_input(
-        objects.retain,
-        source,
-        as_of=as_of,
-        evaluation_time=evaluation_time,
-        rules_path=rules_path,
-        objects=objects,
-    )
-
-
 def _retain_economic_input(
     retain: Callable[[Any], str],
     source: Path,
