@@ -445,13 +445,13 @@ describe('published opportunities', () => {
   it('plots only authored return ranges, on a common scale centered at zero', () => {
     const inputs = [[-25, 25], [10, 50], [-50, -10], [0, 0], [], [100]]
     const items = inputs.map((returns, i) => ({
-      ...item, assessment_id: String(i), scenarios: returns.map(percent => ({
+      ...item, assessment_id: String(i), horizon_end: i === 1 ? '2027-03-09' : item.horizon_end, scenarios: returns.map(percent => ({
         ...item.scenarios[0], terminal_value: String(100 + percent), profit_per_share: String(percent),
         return_fraction: String(percent / 100),
       })),
     }))
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
-    expect(html.match(/条件別累計収益率 最小〜最大 共通軸 中央0%/g)).toHaveLength(1)
+    expect(html.match(/条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%/g)).toHaveLength(1)
     expect([...html.matchAll(/<line [^>]*x1="(\d+)" x2="(\d+)"/g)].map(m => m.slice(1)))
       .toEqual([['25', '75'], ['60', '100'], ['0', '40']])
     expect(html.match(/d="M50 0v12"/g)).toHaveLength(3)
@@ -470,7 +470,7 @@ describe('published opportunities', () => {
     })
     expect(html).toContain('基準価格 100.00 USD（<time dateTime="2026-12-08">2026-12-08</time>）')
     expect(html).toContain('評価 <time dateTime="2026-12-09">2026-12-09</time>')
-    expect(html).toContain('→ <time dateTime="2027-12-09">2027-12-09</time>')
+    expect(html).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
     expect(html).toContain('割安の判断は未確定')
     expect(html).not.toContain('原典の留保')
     expect(html).toMatch(/割安度[\s\S]*>20%</)
