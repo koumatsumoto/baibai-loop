@@ -563,9 +563,11 @@ def test_next_runs_keeps_only_new_publication_after_success(integration, monkeyp
     result = job.integrate_models(**arguments)
     assert result["models_ready"] is True
     assert read_generation(result["generation_id"], path=path).as_of == arguments["as_of"]
-    assert policies.read(result["selection_id"]) is not None
-    assert policies.read("selection-prior") is None
-    assert policies.read("selection-same-date-retry") is None
+    assert read_publication(path=path, selection_id=result["selection_id"], market="JP") is not None
+    assert read_publication(path=path, selection_id="selection-prior", market="JP") is None
+    assert (
+        read_publication(path=path, selection_id="selection-same-date-retry", market="JP") is None
+    )
 
 
 @pytest.mark.parametrize("suffix", ["-wal", "-journal", "-shm"])

@@ -20,6 +20,7 @@ from baibai_engine.machine_analysis.screening.policies.discovery import (
     evaluate_discovery_rows,
     project_discovery_row,
 )
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import encode_json
 
@@ -89,7 +90,7 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
         discovery_index.read_discovery_index(
             path=path, known_at=meta.evaluation_time.replace(tzinfo=None)
         )
-    assert store.read("historic") is None
+    assert read_publication(path=path, selection_id="historic", market="JP") is None
 
 
 @pytest.mark.parametrize("alteration", ["omit", "extra", "replace"])
@@ -115,7 +116,9 @@ def test_first_discovery_publication_must_cover_the_saved_stock_plan(tmp_path, a
     assert runs.read_bytes() == before
     assert discovery_index.read_discovery_index(path=runs).status == "no_publication"
     assert store.publish(identity, compact)
-    assert store.read(identity) == compact
+    publication = read_publication(path=runs, selection_id=identity, market="JP")
+    assert publication is not None
+    assert publication.selection == compact
 
 
 def test_missing_source_is_an_explicit_member_not_an_absent_or_duplicate_row(tmp_path):
@@ -253,7 +256,9 @@ def test_noncurrent_jp_selection_is_not_read_or_republished(
             path=path, selection_id=old_id if pinned else None
         )
         assert (result.status, result.rows) == ("noncurrent_index", ())
-        assert store.read(old_id) is None
+        assert read_publication(path=path, selection_id=old_id, market="JP") is None
     assert path.read_bytes() == before
     assert store.publish(current_id, current)
-    assert store.read(current_id) == current
+    publication = read_publication(path=path, selection_id=current_id, market="JP")
+    assert publication is not None
+    assert publication.selection == current

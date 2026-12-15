@@ -14,6 +14,7 @@ from tests.helpers.model_generation import empty_selection, generation, publish_
 
 from baibai_engine.machine_analysis.screening.contracts import SELECTION_CODECS, ScreeningSelection
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 
@@ -36,15 +37,14 @@ def test_invalid_policy_copy_is_rejected_before_any_store_write(tmp_path):
 
 def test_selection_cannot_reference_an_unpublished_generation(tmp_path):
     selected = empty_selection(generation().generation_id)
-    store = ScreeningSelectionStore(tmp_path / "runs.sqlite")
+    path = tmp_path / "runs.sqlite"
+    store = ScreeningSelectionStore(path)
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
         store.publish(FIXED_ID, selected)
-    assert store.read(FIXED_ID) is None
+    assert read_publication(path=path, selection_id=FIXED_ID, market="JP") is None
 
 
 def test_publication_order_prefers_asof_then_real_publication_and_preserves_retry(tmp_path):
-    from baibai_engine.machine_analysis.screening.selection_query import read_publication
-
     path = tmp_path / "runs"
     store = ScreeningSelectionStore(path)
     current = generation()
@@ -108,7 +108,6 @@ def test_reader_separates_json_decode_from_schema_validation_without_changing_by
         pytest.fail("full candidate result must not use the high-peak JSON validation path")
 
     monkeypatch.setattr(SELECTION_CODECS["JP"], "validate_json", forbidden)
-    assert store.read(FIXED_ID) == selected
     publication = query.read_publication(path=path, selection_id=FIXED_ID)
     assert publication.selection == selected
     assert query.read_case_publication(
@@ -118,8 +117,6 @@ def test_reader_separates_json_decode_from_schema_validation_without_changing_by
 
 
 def test_decoded_selection_still_rejects_invalid_policy(tmp_path):
-    from baibai_engine.machine_analysis.screening.selection_query import read_publication
-
     path = tmp_path / "runs"
     source = generation()
     publish_generation(source, path=path)
@@ -133,8 +130,6 @@ def test_decoded_selection_still_rejects_invalid_policy(tmp_path):
             "UPDATE screening_selection SET payload_gzip=?",
             (gzip.compress(canonical_json(raw).encode(), mtime=0),),
         )
-    with pytest.raises(ValidationError):
-        store.read(FIXED_ID)
     with pytest.raises(ValidationError):
         read_publication(path=path, selection_id=FIXED_ID)
 
@@ -151,10 +146,7 @@ def test_decoded_selection_still_rejects_invalid_policy(tmp_path):
     ],
 )
 def test_decoded_selection_fails_closed_on_malformed_saved_json(tmp_path, payload, error):
-    from baibai_engine.machine_analysis.screening.selection_query import (
-        read_case_publication,
-        read_publication,
-    )
+    from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
 
     path = tmp_path / "runs"
     source = generation()
@@ -171,8 +163,6 @@ def test_decoded_selection_fails_closed_on_malformed_saved_json(tmp_path, payloa
         connection.execute(
             "UPDATE screening_selection SET payload_gzip=?", (gzip.compress(payload, mtime=0),)
         )
-    with pytest.raises(error):
-        store.read(FIXED_ID)
     with pytest.raises(error):
         read_publication(path=path, selection_id=FIXED_ID)
     with pytest.raises(error):

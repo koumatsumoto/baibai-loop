@@ -29,7 +29,7 @@ from baibai_engine.storage.sqlite.machine_analysis import (
     initialize_run_store,
 )
 
-from .selection_query import find_publication_header, parse_publication_header, read_selection
+from .selection_query import find_publication_header, parse_publication_header
 
 
 def _require_us_model_evidence(
@@ -167,8 +167,3 @@ class ScreeningSelectionStore:
                         target.rollback()
                         return False
             return True
-
-    def read(
-        self, selection_id: str, *, market: GenerationMarket = "JP"
-    ) -> ScreeningSelection | None:
-        return read_selection(selection_id, path=self._path, market=market)

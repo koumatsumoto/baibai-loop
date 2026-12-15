@@ -20,6 +20,7 @@ from baibai_engine.machine_analysis.screening.policies.discovery import (
     evaluate_discovery_rows,
     project_discovery_row,
 )
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 
@@ -61,14 +62,16 @@ def test_price_summary_and_research_index_use_the_same_market_session(
     identity, screening = price_selection(runs, price_day, empty=not count)
     store = ScreeningSelectionStore(runs)
     assert store.publish(identity, screening)
-    assert store.read(identity) == screening
+    publication = read_publication(path=runs, selection_id=identity, market="JP")
+    assert publication is not None
+    assert publication.selection == screening
     assert not store.publish(identity, screening)
     with pytest.raises(ValueError, match="identity has different content"):
         store.publish(identity, replace(screening, price_inputs=None))
     index = read_discovery_index(path=runs, selection_id=identity)
     assert index.status == "indexed"
     assert index.rows == screening.result.rows
-    assert store.read(identity).price_inputs == {
+    assert publication.selection.price_inputs == {
         "basis": "saved_market_adjusted_close_not_an_order_quote",
         "universe_count": count,
         "valid_count": valid,
@@ -86,7 +89,9 @@ def test_published_price_summary_absence_is_not_reconstructed(tmp_path):
     screening = replace(selection, price_inputs=None)
     store = ScreeningSelectionStore(runs)
     store.publish(identity, screening)
-    saved = store.read(identity)
+    publication = read_publication(path=runs, selection_id=identity, market="JP")
+    assert publication is not None
+    saved = publication.selection
     assert saved.price_inputs is None
     with closing(sqlite3.connect(runs)) as connection:
         before = connection.execute("SELECT * FROM screening_selection").fetchall()
