@@ -130,7 +130,7 @@ function candidateList(items: OpportunityItem[]) {
             <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
             <span className="flex flex-wrap gap-x-1">
               <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
-              <span>→ <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
+              <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
             </span>
           </span>
         </>
@@ -150,7 +150,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
             <span className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
           ))}
-          {scale > 0 && <span>条件別累計収益率 最小〜最大 共通軸 中央0%</span>}
+          {scale > 0 && <span>条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
         </span>
       )}
     >
