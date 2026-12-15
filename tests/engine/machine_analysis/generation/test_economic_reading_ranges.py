@@ -148,7 +148,7 @@ def test_native_scope_skips_old_and_future_bodies_and_reduces_projection(tmp_pat
 
     monkeypatch.setattr(fixed, "read_snapshot_rows", selected_rows)
     monkeypatch.setattr(fixed, "_row", row)
-    saved = fixed.retain_economic_input(store, source, as_of=DAY, evaluation_time=AT)
+    saved = fixed.EconomicInputSession(store).retain(source, as_of=DAY, evaluation_time=AT)
     assert saved.descriptor["format"] == "economic-input-v2"
     assert [item[1] for item in retained] == ["2026-01-01"]
     assert len(statements) == 1  # The adopted receipt and its check time share one query.
@@ -184,8 +184,8 @@ def test_custom_rule_window_and_yoy_lookback_are_saved_from_same_owner(tmp_path)
     plan = reader.source_record_ranges(series=definitions, requested=requested)
     assert requested["us.nonfarm_payrolls"][0] < date(2024, 1, 5)
     store = MemoryR2Store()
-    saved = fixed.retain_economic_input(
-        store, source, as_of=DAY, evaluation_time=AT, rules_path=rules_path
+    saved = fixed.EconomicInputSession(store).retain(
+        source, as_of=DAY, evaluation_time=AT, rules_path=rules_path
     )
     actual = selection(store, saved)["record_ranges"]
     assert actual == {
@@ -215,7 +215,7 @@ def test_fred_subset_keeps_global_provenance_without_claiming_complete_projectio
             },
         )
     store = MemoryR2Store()
-    saved = fixed.retain_economic_input(store, source, as_of=DAY, evaluation_time=AT)
+    saved = fixed.EconomicInputSession(store).retain(source, as_of=DAY, evaluation_time=AT)
     root = selection(store, saved)
     assert root["confirmations"]["fred-payems"] is not None
     assert set(root["months"]) == {"fred-payems/2026"}

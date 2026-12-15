@@ -26,8 +26,8 @@ from baibai_engine.data_collection.receipts.native_sources.confirmations import 
 )
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation.economic_inputs import (
+    EconomicInputSession,
     rebuild_economic_input,
-    retain_economic_input,
 )
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.screening.discovery_contract import DiscoverySelection
@@ -253,8 +253,8 @@ def test_daily_cli_generates_without_articles_and_retains_economic_input(
             connection,
             capture(receipt_id="failed-later", error=True, received=CLOCK + timedelta(minutes=3)),
         )
-    later = retain_economic_input(
-        args["store"], args["economic"], as_of=saved.as_of, evaluation_time=saved.evaluation_time
+    later = EconomicInputSession(args["store"]).retain(
+        args["economic"], as_of=saved.as_of, evaluation_time=saved.evaluation_time
     )
     assert rebuild_economic_input(args["store"], args["economic"], later).context != expected
     args["runs"].unlink()  # L2 results are not an input to the cold calculation.

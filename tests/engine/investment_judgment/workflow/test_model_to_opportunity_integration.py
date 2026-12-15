@@ -25,8 +25,8 @@ from baibai_engine.data_collection.receipts.native_sources.confirmations import 
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
 from baibai_engine.machine_analysis.generation.economic_inputs import (
+    EconomicInputSession,
     rebuild_economic_input,
-    retain_economic_input,
 )
 from baibai_engine.machine_analysis.generation.inputs import read_and_generate_models
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
@@ -153,7 +153,9 @@ def _daily_observations(tmp_path, capsys):
             },
         )
     econ_store = MemoryR2Store()
-    economic = retain_economic_input(econ_store, source, as_of=START.date(), evaluation_time=START)
+    economic = EconomicInputSession(econ_store).retain(
+        source, as_of=START.date(), evaluation_time=START
+    )
     generation_id = "synthetic-jp-daily"
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "sealed") as snapshot:
         generated = read_and_generate_models(

@@ -412,8 +412,8 @@ def test_shared_market_model_contains_retained_tradingview_observations(tmp_path
     )
     from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
     from baibai_engine.machine_analysis.generation.economic_inputs import (
+        EconomicInputSession,
         rebuild_economic_input,
-        retain_economic_input,
     )
 
     market = market_store(
@@ -426,8 +426,8 @@ def test_shared_market_model_contains_retained_tradingview_observations(tmp_path
             c, capture(receipt_id="bar", bars=True, received=CLOCK + timedelta(minutes=1))
         )
     store = MemoryR2Store()
-    identity = retain_economic_input(
-        store, economic, as_of=date(2026, 1, 5), evaluation_time=CLOCK + timedelta(hours=1)
+    identity = EconomicInputSession(store).retain(
+        economic, as_of=date(2026, 1, 5), evaluation_time=CLOCK + timedelta(hours=1)
     )
     seed_listing_session(market, date(2026, 1, 5))
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as snapshot:
@@ -458,8 +458,8 @@ def test_saved_economic_clocks_must_match_generation(tmp_path, changed):
 
     from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
     from baibai_engine.machine_analysis.generation.economic_inputs import (
+        EconomicInputSession,
         rebuild_economic_input,
-        retain_economic_input,
     )
 
     economic = tmp_path / "economic.sqlite"
@@ -467,7 +467,7 @@ def test_saved_economic_clocks_must_match_generation(tmp_path, changed):
     store = MemoryR2Store()
     day = date(2026, 1, 5)
     evaluated = datetime(2026, 1, 6, tzinfo=UTC)
-    identity = retain_economic_input(store, economic, as_of=day, evaluation_time=evaluated)
+    identity = EconomicInputSession(store).retain(economic, as_of=day, evaluation_time=evaluated)
     fixed = rebuild_economic_input(store, economic, identity)
     market = market_store(tmp_path / "market.sqlite")
     with (

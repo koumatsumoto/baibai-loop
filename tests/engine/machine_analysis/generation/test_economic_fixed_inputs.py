@@ -32,7 +32,6 @@ from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.economic_inputs import (
     EconomicInputSession,
     rebuild_economic_input,
-    retain_economic_input,
 )
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.generation.runners.market_reading import reading_snapshot
@@ -77,7 +76,7 @@ def run(path, identity, *, status="failed", at=CLOCK):
 
 
 def freeze(store, path, **kwargs):
-    return retain_economic_input(store, path, as_of=ASOF, evaluation_time=EVALUATED, **kwargs)
+    return EconomicInputSession(store).retain(path, as_of=ASOF, evaluation_time=EVALUATED, **kwargs)
 
 
 def current(path):
