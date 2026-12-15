@@ -229,11 +229,11 @@ uv run baibai-engine investment-judgment selection-context \
 - **日本株**：`discovery.rows[].observations` で観測日（`price_date`）と対象立会（`expected_price_date`）を比べ、`price_ready` で調整済み終値が使えるかを確認する。 件数差を銘柄別に調べるときは、同じ公開世代の `universe` を最終ページまで読み、観測日なし・対象日と不一致・日付は一致するが価格を使えない場合を分ける。同じ銘柄・立会の日足原本と照合し、原本に有効価格がないのか、あるのに投影・結合に届かなかったのかを切り分ける。原本集計と選抜の母数は別で、入力点検に載っただけでは割安候補に数えない。
 - **米国株**：財務だけの更新でも[新規採用](#米国株の日次入力)になる。対象立会は `price_session`。[無調整・調整済みの両方](../docs/reference/screening-runtime.md#発行物を固定して読む)が使えるかは `subjects[].price_ready` で確認する。価格が欠けても、SECの開示があれば財務から調査できる。
 
-日米とも1ページ最大24件は表示単位で、割安順でも調査上限でもない。問いに該当する候補を比べるときは、同じ発行分の最終ページまで候補を確認してから、原典を読む銘柄を選ぶ。
+日米とも1ページ最大24件は表示単位で、割安順でも調査上限でもない。問いに該当する候補を比べるときは、同じ発行分の最終ページまで候補を確認してから、原典を読む銘柄を選ぶ。複数の問いに出た同じ銘柄（日本株は銘柄コード、米国株は `candidates[].instrument_id`）は一度だけ調べ、該当した理由はまとめて残す。調査枠は延べ件数ではなく、重複を除いた銘柄数で数える。
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。**増益・営業回復に絞る**場合は、`purpose` が `multi_path_discovery_only`（[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)）なら、`--discovery-question earning_power`（増益）または `--discovery-question operating_recovery`（営業回復）を使う。問いを替える場合も下記と同じRuns・初回応答の4項目を固定する。同じ `candidates[].instrument_id` は一度だけ調べ、該当理由はすべて残す。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。**増益・営業回復に絞る**場合は、`purpose` が `multi_path_discovery_only`（[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)）なら、`--discovery-question earning_power`（増益）または `--discovery-question operating_recovery`（営業回復）を使う。問いを替える場合も下記と同じRuns・初回応答の4項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
 
