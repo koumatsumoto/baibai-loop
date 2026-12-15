@@ -54,11 +54,6 @@ def _version(content: dict[str, object]) -> str:
     return sha256(encode_json(content).encode()).hexdigest()
 
 
-def project_current(path: Path, market: Market, *, published_at: datetime) -> MarketView:
-    """Only reviewed public views enter the projection. A missing source is not empty."""
-    return _project(read_current(path, market), market, published_at=published_at)
-
-
 def _require_reviewed_by(records: Iterable[ReviewedOpportunity], instant: datetime) -> None:
     if instant.utcoffset() is None:
         raise ValueError("publication time must be timezone-aware")
