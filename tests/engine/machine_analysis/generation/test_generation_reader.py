@@ -467,9 +467,7 @@ def test_saved_economic_clocks_must_match_generation(tmp_path, changed):
     store = MemoryR2Store()
     day = date(2026, 1, 5)
     evaluated = datetime(2026, 1, 6, tzinfo=UTC)
-    identity = EconomicInputSession(store).retain(
-        economic, as_of=day, evaluation_time=evaluated
-    )
+    identity = EconomicInputSession(store).retain(economic, as_of=day, evaluation_time=evaluated)
     fixed = rebuild_economic_input(store, economic, identity)
     market = market_store(tmp_path / "market.sqlite")
     with (
