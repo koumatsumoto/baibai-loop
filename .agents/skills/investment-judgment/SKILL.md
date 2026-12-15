@@ -14,7 +14,7 @@ description: 日本株・米国株の割安候補を一次資料と地合いか�
 1. 新規発見では[同じ世代の候補と観測](../../../jobs/OPERATIONS.md#reviewed-opportunities)を読む。銘柄指定なら選抜を待たない。企業の開示・株式クラス・現地通貨の基準価格を確認し、原典で答えが分かれば判断が変わる問いから調べる。例えば、利益の回復は一時的か。続くなら今の株価はどこまで織り込んでいるか。
 2. [企業調査の観点](../../../docs/reference/stock-assessment.md#観測と根拠)で資料の対象期間と株主への帰属を確かめる。会社計画と自分の仮定、無調整の価格と分割調整済みの観測を混ぜない。[米国株の原典と価格](../../../docs/reference/us-research-mvp.md)も同じ考え方で扱う。
 3. 今の株価に見合う条件を逆算する。例えば、PERを仮定して必要な一株利益を求める。これとは独立に、開示から通常の利益と現金回収を見積もり、[事業に適した方法](../../../docs/reference/stock-assessment.md#valuation-model-choice)で中心ケースを置く。
-4. 同じ株式・通貨・期末で、買い手が受け取れる分配を含めて一株の損益を比べる。地合いが利益や資金調達、倍率にどう効くかを確かめ、[主要な前提を一つずつ、改善と悪化の両方向に動かす](../../../docs/reference/stock-assessment.md#uncertainty-and-decision)。何がどこまで変われば見立てが逆転するか、何がまだ分からないかを切り分ける。重みを裏付けられなければ確率は付けない。
+4. 同じ株式・通貨・期末で、買い手が受け取れる分配を含めて一株の損益を比べる。地合いが利益や資金調達、倍率にどう効くかを確かめ、[結論を左右する前提を改善・悪化の両方向で試す](../../../docs/reference/stock-assessment.md#uncertainty-and-decision)。[連動する前提は同じシナリオで扱う](../../../docs/reference/stock-assessment.md#analysis-domain-integration)。何がどこまで変われば見立てが逆転するか、何がまだ分からないかを切り分ける。重みを裏付けられなければ確率は付けない。
 5. **結論は最後に決め、[原稿](../../../docs/reference/stock-assessment.md#opportunity-report)では冒頭に置く。** 七観点の多数決ではなく、結論を左右した事実、最も強い反証、次に見直す条件を示す。
 6. 調査だけなら評価を返す。公開も依頼された場合は、別の担当が[反対仮説を独立に検証](../../../docs/reference/stock-assessment.md#independent-second-pass)し、査読を通った原稿を[保存・公開して同じ版を読み戻す](../../../jobs/OPERATIONS.md#reviewed-opportunities)。
 
