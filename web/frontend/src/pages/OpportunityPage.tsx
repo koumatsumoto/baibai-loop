@@ -131,7 +131,7 @@ function candidateList(items: OpportunityItem[]) {
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
           <span className={cn('grid min-h-10 content-center gap-1', chart && 'pr-10')}>
-            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
+            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（{item.quote_date !== item.as_of && '価格日 '}<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
             <span className="flex flex-wrap gap-x-1">
               <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
               <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
