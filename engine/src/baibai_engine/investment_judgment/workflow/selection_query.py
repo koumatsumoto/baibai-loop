@@ -302,8 +302,8 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
 
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import (
+        evidence_notes,
         project_generated_inputs,
-        valuation_warnings,
     )
 
     model_inputs = cast(
@@ -336,7 +336,14 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            security.update(valuation_warnings(model.payload))
+            notes = evidence_notes(models, model)
+            for field in (
+                "valuation_price_warning",
+                "valuation_scope_warning",
+                "reported_cash_after_ppe",
+            ):
+                if field in notes:
+                    security[field] = notes[field]
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)
         if projected:
