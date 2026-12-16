@@ -80,28 +80,23 @@ function readTable({ bytes, referenceUrl }, releaseDate, kind) {
 }
 
 export function readRelease(releaseDate, stock, flow) {
+  const date = new Date(releaseDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(releaseDate) || !Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== releaseDate) {
+    throw new Error('Expected a valid ISO release date');
+  }
   const tables = [readTable(stock, releaseDate, 's'), readTable(flow, releaseDate, 't')];
   const scope = ({ series }) => series[0].observations.map(({ period }) => period).sort().join(',');
   if (scope(tables[0]) !== scope(tables[1])) throw new Error('Released stock and flow have different quarter coverage');
   return { releaseDate, tables };
 }
 
-function sources(releaseDate) {
-  const dir = {
-    '2026-09-11': '20260911/html/F4_4_',
-    '2026-12-10': 'current/html/f4_4_',
-  }[releaseDate];
-  if (!dir) throw new Error('This pilot supports only the 2026-09-11 and 2026-12-10 publications');
-  return ['s', 't'].map(kind => `https://www.federalreserve.gov/releases/z1/${dir}${kind}.htm`);
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [releaseDate, stockPath, flowPath, ...extra] = process.argv.slice(2);
     if (!releaseDate || !stockPath || !flowPath || extra.length) throw new Error('Usage: node replay.mjs RELEASE_DATE STOCK_HTML FLOW_HTML');
-    const [stockUrl, flowUrl] = sources(releaseDate);
     const [stock, flow] = await Promise.all([readFile(stockPath), readFile(flowPath)]);
-    console.log(JSON.stringify(readRelease(releaseDate, { bytes: stock, referenceUrl: stockUrl }, { bytes: flow, referenceUrl: flowUrl }), null, 2));
+    console.log(JSON.stringify(readRelease(releaseDate, { bytes: stock }, { bytes: flow }), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
