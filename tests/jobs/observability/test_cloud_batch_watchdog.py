@@ -901,6 +901,58 @@ def test_the_alert_lists_the_runs_that_did_happen_but_did_not_succeed() -> None:
     assert "#91 schedule failure" in message
 
 
+@pytest.mark.parametrize("include_target", [True, False])
+def test_economic_alert_links_an_observed_incomplete_run_for_its_own_day(include_target) -> None:
+    from baibai_jobs.schedule import acquisition_target_date
+
+    # Original economic run #49708119961: 13/15 providers succeeded, so the
+    # overall red workflow is evidence of an incomplete run, not no acquisition.
+    relevant = {
+        **_run(
+            number=25,
+            created_at=datetime(2026, 12, 16, 3, 13, 9, tzinfo=UTC),
+            updated_at=datetime(2026, 12, 16, 3, 22, 6, tzinfo=UTC),
+            display_title="economic all all ",
+            batch_asof=None,
+            conclusion="failure",
+        ),
+        "id": 49708119961,
+    }
+    other_day = _run(
+        number=26,
+        created_at=datetime(2026, 12, 16, 4, 0, tzinfo=UTC),
+        display_title="economic all all 2026-12-14",
+        event="workflow_dispatch",
+        batch_asof=None,
+        conclusion="failure",
+    )
+    instant = datetime(2026, 12, 16, 5, 47, 39, tzinfo=UTC)
+    target = acquisition_target_date(instant)
+    assert target == date(2026, 12, 15)
+    listing = _listing(other_day, relevant) if include_target else _listing(other_day)
+    verdict = evaluate(
+        parse_runs(listing, jp_daily=False),
+        window_end=instant,
+        window_hours=20,
+        target_date=target,
+    )
+    assert verdict.state == STATE_MISSING
+    message = render_alert(
+        verdict,
+        repository="owner/repo",
+        watchdog_run_url="https://run",
+        workflow="cloud-economic-sources-current.yml",
+    )
+    assert "[MISSING]" in message
+    assert "対象日の成功runなし" in message
+    link = "<https://github.com/owner/repo/actions/runs/49708119961>"
+    if include_target:
+        assert f"対象日に対応する不成功run: {link} (failure)" in message
+    else:
+        assert "対象日に対応する不成功run" not in message
+    assert "<https://github.com/owner/repo/actions/runs/26>" not in message
+
+
 # --- CLI -------------------------------------------------------------------
 
 

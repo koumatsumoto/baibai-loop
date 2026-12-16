@@ -440,6 +440,24 @@ def render_alert(
                 f"#{run.run_number} queued age={minutes}min: "
                 f"https://github.com/{repo}/actions/runs/{run.run_id}"
             )
+    if verdict.state == STATE_MISSING and not missing_market_slots:
+        # Point to the launch that did happen, without inferring source freshness.
+        terminal = next(
+            (
+                run
+                for run in reversed(verdict.runs_in_window)
+                if run.target_date == verdict.check_date
+                and run.status == "completed"
+                and run.conclusion in {"failure", "cancelled", "timed_out"}
+            ),
+            None,
+        )
+        if terminal is not None:
+            lines.append(
+                "対象日に対応する不成功run: "
+                f"<https://github.com/{repo}/actions/runs/{terminal.run_id}> "
+                f"({terminal.conclusion})"
+            )
     if verdict.runs_in_window:
         lines.append("runs in window:")
         lines.extend(run.describe() for run in verdict.runs_in_window[:RUNS_SHOWN])
