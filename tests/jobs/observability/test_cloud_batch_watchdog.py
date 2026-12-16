@@ -930,8 +930,11 @@ def test_economic_alert_links_an_observed_incomplete_run_for_its_own_day(include
     target = acquisition_target_date(instant)
     assert target == date(2026, 12, 15)
     listing = _listing(other_day, relevant) if include_target else _listing(other_day)
+    runs = parse_runs(listing, jp_daily=False)
+    # Expected-date inference for display must not become a verified as-of.
+    assert all(run.target_date is None for run in runs)
     verdict = evaluate(
-        parse_runs(listing, jp_daily=False),
+        runs,
         window_end=instant,
         window_hours=20,
         target_date=target,
@@ -947,9 +950,9 @@ def test_economic_alert_links_an_observed_incomplete_run_for_its_own_day(include
     assert "対象日の成功runなし" in message
     link = "<https://github.com/owner/repo/actions/runs/49708119961>"
     if include_target:
-        assert f"対象日に対応する不成功run: {link} (failure)" in message
+        assert f"対象日向けの不成功run: {link} (failure)" in message
     else:
-        assert "対象日に対応する不成功run" not in message
+        assert "対象日向けの不成功run" not in message
     assert "<https://github.com/owner/repo/actions/runs/26>" not in message
 
 

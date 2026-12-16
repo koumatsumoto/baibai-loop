@@ -67,7 +67,7 @@ class WatchdogInputError(ValueError):
 
 
 def run_target_date(*, event: str, display_title: str, created_at: datetime) -> date | None:
-    """Resolve known in-flight runs without advancing an old run on rerun."""
+    """Infer the intended date from the title and original run clock, not the result."""
 
     if event == "workflow_dispatch":
         match display_title.split():
@@ -92,7 +92,7 @@ def run_target_date(*, event: str, display_title: str, created_at: datetime) -> 
 
 @dataclass(frozen=True, slots=True)
 class WorkflowRun:
-    """One run of the watched workflow, reduced to the fields the verdict uses."""
+    """One watched workflow run, with its reported target separate from its title."""
 
     run_number: int
     event: str
@@ -103,6 +103,7 @@ class WorkflowRun:
     target_date: date | None
     run_id: int
     run_attempt: int
+    display_title: str = ""
 
     @property
     def succeeded(self) -> bool:
@@ -111,6 +112,13 @@ class WorkflowRun:
     @property
     def in_flight(self) -> bool:
         return self.status != "completed"
+
+    @property
+    def notice_target_date(self) -> date | None:
+        # The intended date may identify a failed launch but is not a verified as-of.
+        return self.target_date or run_target_date(
+            event=self.event, display_title=self.display_title, created_at=self.created_at
+        )
 
     def describe(self) -> str:
         state = self.conclusion or self.status
@@ -222,6 +230,7 @@ def parse_runs(payload: object, *, jp_daily: bool = False) -> tuple[WorkflowRun,
                 target_date=target,
                 run_id=run_id,
                 run_attempt=attempt,
+                display_title=display_title,
             )
         )
     return tuple(runs)
@@ -446,15 +455,15 @@ def render_alert(
             (
                 run
                 for run in reversed(verdict.runs_in_window)
-                if run.target_date == verdict.check_date
-                and run.status == "completed"
+                if run.status == "completed"
                 and run.conclusion in {"failure", "cancelled", "timed_out"}
+                and run.notice_target_date == verdict.check_date
             ),
             None,
         )
         if terminal is not None:
             lines.append(
-                "対象日に対応する不成功run: "
+                "対象日向けの不成功run: "
                 f"<https://github.com/{repo}/actions/runs/{terminal.run_id}> "
                 f"({terminal.conclusion})"
             )
