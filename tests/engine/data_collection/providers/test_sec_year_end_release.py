@@ -45,17 +45,17 @@ _INDEX = (
     "</td><td>EX-99.1</td><td>462476</td></tr></table></body></html>"
 ).encode()
 _EXHIBIT = (
-    "<html><body><p>ANALOG DEVICES, INC.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>"
-    "<p>(Unaudited)</p><p>(In thousands, except per share amounts)</p>"
-    "<table><tr><td></td><td colspan='6'>Three Months Ended</td>"
-    "<td colspan='6'>Twelve Months Ended</td></tr>"
-    "<tr><td></td><td>Oct. 31, 2026</td><td>Nov. 1, 2025</td>"
-    "<td>Oct. 31, 2026</td><td>Nov. 1, 2025</td></tr>"
-    "<tr><td>Revenue</td><td>$</td><td>4,373,420</td><td>$</td><td>3,076,117</td>"
-    "<td>15,179,047</td><td>11,019,707</td></tr>"
-    "<tr><td>Operating income</td><td>1,868,514</td><td>945,212</td>"
-    "<td>5,858,189</td><td>2,932,496</td></tr></table></body></html>"
-).encode()
+    b"<html><body><p>ANALOG DEVICES, INC.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>"
+    b"<p>(Unaudited)</p><p>(In thousands, except per share amounts)</p>"
+    b"<table><tr><td></td><td colspan='6'>Three Months Ended</td>"
+    b"<td colspan='6'>Twelve Months Ended</td></tr>"
+    b"<tr><td></td><td>Oct. 31, 2026</td><td>Nov. 1, 2025</td>"
+    b"<td>Oct. 31, 2026</td><td>Nov. 1, 2025</td></tr>"
+    b"<tr><td>Revenue</td><td>$</td><td>4,373,420</td><td>$</td><td>3,076,117</td>"
+    b"<td>15,179,047</td><td>11,019,707</td></tr>"
+    b"<tr><td>Operating income</td><td>1,868,514</td><td>945,212</td>"
+    b"<td>5,858,189</td><td>2,932,496</td></tr></table></body></html>"
+)
 
 
 def _submissions(*extra, recorded=_RECORDED_AT):
@@ -81,7 +81,13 @@ def _submissions(*extra, recorded=_RECORDED_AT):
         "items",
     )
     body = json.dumps(
-        {"cik": 6281, "filings": {"recent": dict(zip(keys, zip(*rows), strict=True)), "files": []}}
+        {
+            "cik": 6281,
+            "filings": {
+                "recent": dict(zip(keys, zip(*rows, strict=True), strict=True)),
+                "files": [],
+            },
+        }
     ).encode()
     return SecEdgarReceipt(
         SecEdgarQuery("submissions", _CIK), _ATTEMPT, recorded, 200, body, "received", False, None
@@ -155,6 +161,11 @@ def test_adi_same_filing_gaap_quarterly_rows_not_the_annual_rows():
     ("before", "after"),
     [
         (b"CONSOLIDATED STATEMENTS OF INCOME", b"NON-GAAP CONSOLIDATED STATEMENTS OF INCOME"),
+        (b"CONSOLIDATED STATEMENTS OF INCOME", b"(NON-GAAP) CONSOLIDATED STATEMENTS OF INCOME"),
+        (
+            b"CONSOLIDATED STATEMENTS OF INCOME",
+            b"NON-GAAP CONDENSED CONSOLIDATED STATEMENTS OF INCOME",
+        ),
         (b"In thousands, except", b"In thousands of CAD, except"),
         (b"Three Months Ended", b"Twelve Months Ended"),
         (b"Nov. 1, 2025", b"Oct. 31, 2025"),

@@ -250,7 +250,10 @@ def _reported_comparison(
     title = " ".join((table.prelude, *(_text([c.text for c in row]) for row in rows[:i])))
     prefix, income_title, title = title.lower().rpartition(_INCOME_TITLE)
     excluded = ("non-gaap", "non gaap", "adjusted", "segment")
-    if not income_title or prefix.rstrip().endswith(excluded):
+    if not income_title:
+        return None
+    # Only inspect the adjacent heading qualifier, not earlier news-release prose.
+    if search(r"\b(?:non[- ]gaap|adjusted|segment)[\s)\]:-]*(?:condensed\s*)?$", prefix):
         return None
     if any(word in title for word in excluded):
         return None

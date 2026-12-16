@@ -1373,10 +1373,8 @@ def test_named_research_rejects_an_ambiguous_listing_without_a_provider_request(
     assert len(wire.starts) == start
 
 
-@pytest.mark.parametrize("has_newer_quarter", [False, True])
-def test_annual_q4_release_uses_one_existing_slot_and_retains_same_receipt_pair(
-    target, has_newer_quarter
-):
+@pytest.mark.parametrize("mode", ["annual", "newer_quarter", "lost_read", "denied"])
+def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target, monkeypatch, mode):
     store = _Store()
     # ADI values from the exact official table, with the issuer identity of this mock roster.
     annual, release, older = _ACC_A, _ACC_B, _OLDER_FY
@@ -1391,7 +1389,7 @@ def test_annual_q4_release_uses_one_existing_slot_and_retains_same_receipt_pair(
         release: ("8-K", "2026-11-24T12:03:22Z", "2026-11-24", "current.htm"),
         older: ("10-K", "2025-11-25T21:00:00Z", "2025-11-01", "older.htm"),
     }
-    if has_newer_quarter:
+    if mode == "newer_quarter":
         rows[_FY] = ("10-Q", _ACCEPTED_2, "2026-11-22", "newer.htm")
 
     class ReleaseArchive(_ExpectedArchive):
@@ -1415,17 +1413,57 @@ def test_annual_q4_release_uses_one_existing_slot_and_retains_same_receipt_pair(
 
     wire = ReleaseArchive(store, target, rows=rows, indexed={annual}, preclose_recent=True)
     assert wire.source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    previous = read_sec_intake_current(store)
+    if mode in ("lost_read", "denied"):
+        save = us_sec_source._save_sec_original
+        failure = R2Error(
+            "optional exhibit storage fault", http_status=403 if mode == "denied" else None
+        )
+        attempts = []
+
+        def fail_optional_exhibit(store, receipt, **kwargs):
+            query = getattr(receipt, "query", None)
+            if query == exhibit_query:
+                attempts.append(query)
+                if mode == "lost_read":
+                    raise failure from ReadTimeoutError(endpoint_url="https://r2.test")
+                raise failure
+            return save(store, receipt, **kwargs)
+
+        monkeypatch.setattr(us_sec_source, "_save_sec_original", fail_optional_exhibit)
+        puts = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+        with pytest.raises(R2Error) as caught:
+            wire.source.advance_periodic_filings(
+                target, deadline=target.price_close_at, max_filings=1
+            )
+        assert caught.value is failure
+        assert attempts == [exhibit_query]
+        saved = read_sec_intake_current(store)
+        if mode == "denied":
+            assert saved == previous
+            assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == puts
+        else:
+            assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == puts + 1
+            assert saved.checkpoint.scanned_through == previous.checkpoint.scanned_through
+            assert saved.checkpoint.pending == previous.checkpoint.pending
+            confirmed = saved.checkpoint.issuers[_CIK].filings[annual]
+            assert confirmed.acquisition == "ready"
+            assert confirmed.year_end_release is None
+        return
     result = wire.source.advance_periodic_filings(
         target, deadline=target.price_close_at, max_filings=1
     )
     assert result.outcomes == {(_CIK, annual): "ready"}
     issuer = read_sec_intake_current(store).checkpoint.issuers[_CIK]
     refs = issuer.filings[annual].year_end_release
-    if has_newer_quarter:
+    if mode == "newer_quarter":
         assert refs is None
-        assert index_query.url not in wire.starts and exhibit_query.url not in wire.starts
+        assert "year_end_release" not in issuer.filings[annual].model_dump()
+        assert index_query.url not in wire.starts
+        assert exhibit_query.url not in wire.starts
         return
-    assert refs is not None and issuer.submissions is not None
+    assert refs is not None
+    assert issuer.submissions is not None
     assert tuple(wire.starts[-2:]) == (index_query.url, exhibit_query.url)
     assert wire.starts.count(_FACTS) == 1
     assert wire.starts.count(index_query.url) == wire.starts.count(exhibit_query.url) == 1
