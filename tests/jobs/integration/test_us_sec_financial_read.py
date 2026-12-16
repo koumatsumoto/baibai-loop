@@ -312,7 +312,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v27"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v28"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -330,7 +330,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v28"
+    assert result.reference == bundle + ":recipe:native-fiscal-v29"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -489,13 +489,16 @@ def test_failed_cover_read_keeps_its_partial_reference_and_transport_disposition
 @pytest.mark.parametrize(
     ("sic", "has_gross_basis", "expected"),
     [
+        ("1000", False, True),
         ("2080", False, True),
+        ("3578", False, True),
         ("7370", False, True),
         ("4011", False, True),
         ("4210", False, True),
         ("4213", False, True),
         ("4700", False, None),
         ("4512", False, True),
+        ("6552", False, None),
         ("6770", False, None),
         ("5065", True, True),
         ("6021", True, False),
