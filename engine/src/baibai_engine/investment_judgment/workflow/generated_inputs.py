@@ -145,8 +145,15 @@ def _reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] 
 
 def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> dict[str, object]:
     """財務の原数値を保ち、報告期間の試算と比較上の注意を添える。"""
-    if scope.market != "JP" or model is None or model.model_id != "company_financials":
+    if model is None or model.model_id != "company_financials":
         return {}
+    if scope.market == "US":
+        from baibai_engine.investment_judgment.workflow.us_selection_context import (
+            reported_issuer_cash_after_ppe,
+        )
+
+        cash = reported_issuer_cash_after_ppe(model.payload)
+        return {"reported_cash_after_ppe": cash} if cash is not None else {}
     warnings = valuation_warnings(model.payload)
     values = model.payload.get("financial")
     if not isinstance(values, dict):
