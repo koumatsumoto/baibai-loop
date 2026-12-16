@@ -137,6 +137,27 @@ describe('published opportunities', () => {
       expect(html.match(/発生確率/g)).toHaveLength(3)
     })
 
+    it.each([
+      ['0.00000049', '0.99999951', '-29.99998285', '-0.2999998285', '0.0001%未満', '99.9999%超'],
+      ['0.99999951', '0.00000049', '4.99998285', '0.0499998285', '99.9999%超', '0.0001%未満'],
+    ])('does not show rounded probabilities as impossible or certain (%s)', (
+      gain, loss, expectedProfit, expectedReturn, gainLabel, lossLabel,
+    ) => {
+      const entry = {
+        ...item, market, currency, probability_kind: 'subjective', probability_basis: '需要の仮定',
+        expected_profit_per_share: expectedProfit, expected_return: expectedReturn, probability_of_gain: gain,
+        scenarios: [
+          { label: '好転', terminal_value: '105', distributions: '0', profit_per_share: '5', return_fraction: '0.05', probability: gain },
+          { label: '低迷', terminal_value: '70', distributions: '0', profit_per_share: '-30', return_fraction: '-0.3', probability: loss },
+        ],
+      }
+      const view = parseOpportunityView({ ...frame, market, items: [entry] }, route)
+      const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
+      expect(html).toContain(`利益となる確率（主観推定）</dt><dd>${gainLabel}</dd>`)
+      expect(html).toContain(`発生確率 ${gainLabel}</span>`)
+      expect(html).toContain(`発生確率 ${lossLabel}</span>`)
+    })
+
     it('does not project a trade instruction as a valuation', () => {
       expect(() => parseOpportunityView({
         ...frame, market, items: [{ ...item, market, currency, conclusion: 'buy' }],

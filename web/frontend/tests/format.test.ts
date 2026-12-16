@@ -4,6 +4,7 @@ import {
   EMPTY,
   formatJstDateTime,
   formatPct,
+  formatProbability,
   formatUnitPriceYen,
   formatComparisonFraction,
   formatYen,
@@ -47,6 +48,17 @@ describe('formatComparisonFraction', () => {
     ['0.0000005', '0.0001%'], ['-0.0000005', '-0.0001%'], ['0.008', '0.8%'],
   ])('retains the sign at the displayed precision (%s)', (fraction, expected) => {
     expect(formatComparisonFraction(fraction)).toBe(expected)
+  })
+})
+
+describe('formatProbability', () => {
+  it.each([
+    ['0', '0%'], ['-0.000', '0%'], ['1', '100%'], ['1.000', '100%'],
+    ['0.00000049', '0.0001%未満'], ['0.99999951', '99.9999%超'],
+    ['0.000000000000000001', '0.0001%未満'], ['0.999999999999999999', '99.9999%超'],
+    ['0.000001', '0.0001%'], ['0.999999', '99.9999%'], ['0.004', '0.4%'], ['0.996', '99.6%'],
+  ])('distinguishes a rounded endpoint from exact 0 or 1 (%s)', (fraction, expected) => {
+    expect(formatProbability(fraction)).toBe(expected)
   })
 })
 

@@ -1,6 +1,6 @@
 import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatFraction, formatLocalAmount } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
@@ -26,7 +26,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span>{s.label}</span>
-                {s.probability != null && <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">発生確率 {formatFraction(s.probability)}</span>}
+                {s.probability != null && <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">発生確率 {formatProbability(s.probability)}</span>}
               </span>
               <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatComparisonFraction(s.return_fraction)}）</span>
             </div>
@@ -87,7 +87,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             {item.probability_of_gain != null && (
               <div>
                 <dt>利益となる確率{item.probability_kind && `（${PROBABILITY_KINDS[item.probability_kind]}）`}</dt>
-                <dd>{formatFraction(item.probability_of_gain)}</dd>
+                <dd>{formatProbability(item.probability_of_gain)}</dd>
               </div>
             )}
           </dl>

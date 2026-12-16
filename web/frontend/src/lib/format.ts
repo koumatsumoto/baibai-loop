@@ -86,6 +86,15 @@ export function formatComparisonFraction(value: string): string {
   return formatted === '0%' ? '0%超' : formatted
 }
 
+/** A rounded probability is not the same as an impossible or certain outcome. */
+export function formatProbability(value: string): string {
+  if (/^-?0+(?:\.0+)?$/.test(value)) return '0%'
+  const formatted = formatFraction(value)
+  // The published value is a fixed decimal string; Number can round it to 1.
+  if (formatted === '0%') return '0.0001%未満'
+  return formatted === '100%' && !/^0*1(?:\.0+)?$/.test(value) ? '99.9999%超' : formatted
+}
+
 interface PctOptions {
   readonly digits?: number
   readonly sign?: boolean
