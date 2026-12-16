@@ -681,7 +681,7 @@ def run_us_market_daily(
     )
     listing_bytes = (
         encode_current_listing_master({"US": current_targets})
-        if current_targets is not None
+        if current_targets is not None and prices.get("retry_status") != "request_scope_changed"
         else None
     )
     try:
@@ -690,10 +690,7 @@ def run_us_market_daily(
             listing_bytes=listing_bytes,
             raw=raw,
             master_stopped=master_stopped,
-            sip_stopped=(
-                prices.get("requests_stopped") is True
-                or prices.get("retry_status") == "request_scope_changed"
-            ),
+            sip_stopped=prices.get("requests_stopped") is True,
             run_created_at=run_created_at,
             credentials=credentials,
             transport=transport,
