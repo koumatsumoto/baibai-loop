@@ -1,12 +1,19 @@
 """L3 reads one issuer and its L2 industry/macro context from the same Runs snapshot."""
 
 import json
+from hashlib import sha256
 
 import pytest
 from tests.helpers.model_generation import generation, publish_generation
 
 from baibai_engine.cli.app import main
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
+from baibai_engine.machine_analysis.generation.contracts import (
+    GeneratedModel,
+    GenerationSubject,
+    InputSnapshot,
+)
+from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.objects import r2
 
 
 @pytest.mark.parametrize(
@@ -245,3 +252,71 @@ def test_interim_cash_uses_only_the_same_filing_even_without_a_yield(
     assert "別掲の取得支出は加味していない" in cash["interpretation"]
     assert "filing_fiscal_period" not in cash
     assert result["cash_flow_warning"]["affected_amounts"] == ["operating_cash_flow_after_ppe"]
+
+
+@pytest.mark.parametrize("model_args", [[], ["--model", "company_financials"]])
+@pytest.mark.parametrize("http_status", [403, 429])
+def test_optional_edinet_storage_stop_preserves_saved_issuer_context(
+    tmp_path, capsys, monkeypatch, model_args, http_status
+):
+    fixed = generation()
+    financial = fixed.result("company_financials", "1234")
+    financial.payload["financial"] = {
+        "cash_bridge_sources": {
+            "annual": {
+                "doc_id": "S1000001",
+                "sha256": "a" * 64,
+                "submitted_at": "2026-06-18T00:00:00Z",
+            },
+            "interim": {
+                "doc_id": "S1000002",
+                "sha256": "b" * 64,
+                "submitted_at": "2026-10-22T00:00:00Z",
+            },
+        }
+    }
+    selection = "c" * 64
+    descriptor = {"format": "edinet-input-v1", "selection_sha256": selection}
+    digest = sha256(canonical_json(descriptor).encode()).hexdigest()
+    fixed.inputs["edinet"] = InputSnapshot(
+        kind="native_l1", reference=f"edinet-{digest}", sha256=digest, descriptor=descriptor
+    )
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    calls = []
+
+    class StoppedStorage:
+        def get_bytes_with_metadata(self, key):
+            calls.append(key)
+            raise r2.R2OperationStopped("private test sentinel", http_status=http_status)
+
+        def close(self):
+            calls.append("closed")
+
+    monkeypatch.setattr(r2, "Boto3R2Store", lambda **_: StoppedStorage())
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        "JP",
+        "--generation-id",
+        fixed.generation_id,
+        "--subject",
+        "1234",
+        *model_args,
+    ]
+    assert main(args) == 0
+    core = json.loads(capsys.readouterr().out)
+    assert calls == []
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        **core,
+        "supplemental_edinet_cash_flow": None,
+        "edinet_cash_flow_unavailable": "retained_source_read_failed",
+    }
+    assert calls == [f"fixed-inputs/edinet/v1/selections/{selection}.json", "closed"]
+    assert "R2OperationStopped" in captured.err
+    assert "private test sentinel" not in captured.err

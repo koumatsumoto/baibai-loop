@@ -98,9 +98,14 @@ jobs:
             *) exit "$status" ;;
           esac
 
+      # Market hydration can fall back to App-only. After verified hydration,
+      # a failed pin is not the optional absence already handled by exit 3.
       - name: Materialize read models
         id: materialize
-        if: ${{ !cancelled() && steps.lease-acquire.outputs.acquired == 'true' && steps.pull-app.outcome == 'success' }}
+        if: >-
+          ${{ !cancelled() && steps.lease-acquire.outputs.acquired == 'true'
+          && steps.pull-app.outcome == 'success'
+          && (steps.market.outcome != 'success' || steps.listing-master.outcome == 'success') }}
         env:
           MARKET_OUTCOME: ${{ steps.market.outcome }}
           LISTING_MASTER_AVAILABLE: ${{ steps.listing-master.outputs.available }}

@@ -95,6 +95,8 @@ def _check_target(runner: Path, target: str, output: Path) -> subprocess.Complet
     [
         (None, True),
         ("README.md", True),
+        ("jobs/scripts/verify-opportunity-release.mjs", True),
+        ("jobs/scripts/verify-opportunity-release.test.mjs", True),
         ("web/frontend/src/App.tsx", False),
         ("web/edge/src/index.ts", False),
         ("web/contracts/read-models.schema.json", False),

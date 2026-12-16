@@ -74,7 +74,11 @@ def _cash_flow_evidence(
         CashBridgeSources,
         read_cash_bridge,
     )
-    from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError
+    from baibai_engine.storage.objects.r2 import (
+        Boto3R2Store,
+        LakePublishError,
+        R2OperationStopped,
+    )
 
     financial = model.payload.get("financial") if model else None
     pair = financial.get("cash_bridge_sources") if isinstance(financial, dict) else None
@@ -95,7 +99,14 @@ def _cash_flow_evidence(
                         fixed.archives,
                         cutoff=scope.evaluation_time,
                     )
-        except (EDINETProviderError, LakePublishError, OSError, ValueError) as exc:
+        except (
+            EDINETProviderError,
+            LakePublishError,
+            OSError,
+            R2OperationStopped,
+            ValueError,
+        ) as exc:
+            # Stop the optional R2 read, retaining the issuer and its locally read context.
             reason = "retained_source_read_failed"
             print(
                 f"optional EDINET cash-flow evidence unavailable: {type(exc).__name__}",
