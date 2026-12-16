@@ -325,17 +325,27 @@ def _check_selected_filing_clock(
     raw: JsonValue,
     citations: tuple[tuple[str, datetime], ...],
 ) -> None:
-    # Only this exact SEC archive document has a known lower time bound.
+    # Only the exact selected SEC archive documents have a known lower time bound.
     if not isinstance(raw, dict) or raw.get("issuer_cik") != issuer_cik:
         return
     accession = raw.get("periodic_accession")
     if not isinstance(accession, str):
         return
+    observations = _ISSUER.validate_python(raw) if raw.get("year_end_release") is not None else None
+    if observations is not None and (release := observations.year_end_release) is not None:
+        release_sources = (
+            sec_filing_index_url(issuer_cik, release.release_accession),
+            release.exhibit_url,
+        )
+        if any(source in release_sources and at < release.accepted_at for source, at in citations):
+            raise ValueError("SEC filing citation precedes EDGAR acceptance")
     url = sec_filing_index_url(issuer_cik, accession)
     observed = min((at for source, at in citations if source == url), default=None)
     if observed is None:
         return
-    periodic = _ISSUER.validate_python(raw).periodic
+    if observations is None:
+        observations = _ISSUER.validate_python(raw)
+    periodic = observations.periodic
     if not isinstance(periodic, tuple):
         return
     columns = (column for pair in periodic for column in (pair.current, pair.prior))
