@@ -10,8 +10,6 @@ _JST = timezone(timedelta(hours=9))
 # `cloud-daily-batch`'s cron in UTC (22:43 JST). A contract test pins this
 # constant against the workflow so both execution and observation use one clock.
 BATCH_SCHEDULED_FIRE_TIME = time(13, 43, tzinfo=UTC)
-# The US job shares the workflow slot but uses the New York trading clock.
-US_MASTER_SCHEDULED_FIRE_TIME = BATCH_SCHEDULED_FIRE_TIME
 ECONOMIC_SCHEDULED_FIRE_TIME = time(7, 43, tzinfo=UTC)
 EXTERNAL_ASSESSMENT_SCHEDULED_FIRE_TIME = time(10, 13, tzinfo=UTC)
 # The producer and its watchdog use the same named UTC slots. GitHub sends the cron string.
@@ -81,10 +79,9 @@ def us_market_run_origin(
     created_at: datetime,
     now: datetime,
     *,
-    scheduled: bool,
     allow_next_ny_day: bool = False,
 ) -> datetime:
-    """Freeze the scheduled or manual run clock, not the attempt clock.
+    """Freeze the actual original run creation, not the cron slot or attempt clock.
 
     One NY rollover is allowed only for prior-close acquisition, never to refresh today's roster.
     """
@@ -93,15 +90,11 @@ def us_market_run_origin(
     created = created_at.astimezone(UTC)
     if now.astimezone(UTC) < created:
         raise ValueError("US master run creation clock is in the future")
-    pinned = _latest_slot(created, US_MASTER_SCHEDULED_FIRE_TIME) if scheduled else created
     new_york = ZoneInfo("America/New_York")
-    pinned_day = pinned.astimezone(new_york).date()
-    lag = (now.astimezone(new_york).date() - pinned_day).days
-    if lag != 0 and not (
-        allow_next_ny_day and lag == 1 and created.astimezone(new_york).date() == pinned_day
-    ):
+    lag = (now.astimezone(new_york).date() - created.astimezone(new_york).date()).days
+    if lag != 0 and not (allow_next_ny_day and lag == 1):
         raise USMarketRunOriginExpired("US master run is no longer for the current New York date")
-    return pinned
+    return created
 
 
 def external_assessment_target_date(created_at: datetime, now: datetime) -> date:

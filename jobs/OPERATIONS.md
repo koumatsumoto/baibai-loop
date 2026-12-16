@@ -40,7 +40,7 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 <a id="日次実行と結果確認"></a>
 ## 日次と到達点
 
-[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期枠は毎日22:43 JST（13:43 UTC）。実際の起動は遅れることがある。`daily` は到着済みの入力から[Machineを公開](#machine-publication)し、`us-market` は米国の入力を取得する。両ジョブと各[取得枠](#sources)は互いを待たない。公開に間に合わなかった入力は次の統合で使う。
+[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期枠は毎日22:43 JST（13:43 UTC）。実際の起動は遅れることがある。`daily` は到着済みの入力から[Machineを公開](#machine-publication)する。[米国株の定期取得](#米国株の日次入力)は別の枠で動き、共通日次と互いを待たない。手動の `scope=daily` だけは、同じ実行内で `us-market` も動かす。公開に間に合わなかった入力は次の統合で使う。
 
 **手動で動かすときは目的に合う一行だけを選ぶ。** 新規起動は現行 `main` を対象とし、先に[同じ対象日の実行](#check-action-run)を確認する。日本株の候補を更新する場合は基準日と[日足の受領](#price-native-l1)も確認する。
 
@@ -53,14 +53,14 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 `edinet_metrics_acceptance` は後述のEDINET抽出切替時だけ指定し、通常は空欄にする。日次は[Runsの候補と観測](#fixed-release-read)を作り、Machine公開後に[保有・運用Webの表示更新](#web-serving)を行う。個別銘柄の割安度は日次で評価せず、[別の手順で分析・査読・公開する](#reviewed-opportunities)。修正後の受入は、旧SHAで動く `Re-run jobs` や古いローカルcheckoutではなく、現行 `main` で起動する。
 
 <a id="check-action-run"></a>
-**起動済みのrunを確認する。** 対象workflowへの手動起動が実行URL（`.../actions/runs/<ID>`）を返したら、末尾のIDを `RUN_ID` に指定する。共通日次の起動前の確認・定期実行・手動起動でURLが返らない場合は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --limit 10 --json databaseId,event,headSha,createdAt,status,conclusion` で候補を探し、対象runの `databaseId` を使う。現行SHAや結論では絞らない。どちらも下のattempt情報とログで対象日・ジョブを照合する。対象枠のrunが未登録なのと、登録済みrunのジョブが `skipped` なのは別。実行中の同じ処理は重ねて起動しない。
+**起動済みのrunを確認する。** 対象workflowへの手動起動が実行URL（`.../actions/runs/<ID>`）を返したら、末尾のIDを `RUN_ID` に指定する。共通日次の起動前の確認・定期実行・手動起動でURLが返らない場合は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --limit 10 --json databaseId,event,headSha,createdAt,status,conclusion` で候補を探し、対象runの `databaseId` を使う。米国単独取得を確認する場合は `--workflow cloud-us-market-inputs.yml` に替え、ジョブ `acquire` を読む。現行SHAや結論では絞らず、下のattempt情報とログで対象日・ジョブを照合する。対象枠のrunが未登録なのと、登録済みrunのジョブが `skipped` なのは別。実行中の同じ処理は重ねて起動しない。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}" \
   --jq '{id, html_url, event, head_sha, run_attempt, status, conclusion, created_at}'
 ```
 
-GETが成功しても実行が完了したとは限らない。`status: completed` と `conclusion` を読み、表示された `run_attempt` を `ATTEMPT` に指定して上表のジョブを確認する。`scope=saved-inputs` で `us-market` がスキップされるのは正常。
+GETが成功しても実行が完了したとは限らない。`status: completed` と `conclusion` を読み、表示された `run_attempt` を `ATTEMPT` に指定して上表のジョブを確認する。定期実行と `scope=saved-inputs` で共通日次の `us-market` がスキップされるのは正常。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
@@ -97,7 +97,7 @@ Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採
 
 EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。JSONの検証済み `as_of` を日本株のモデル基準日として一度だけ指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
-切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
+切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。手動の `scope=daily` で全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
 [watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。[Actions履歴](src/baibai_jobs/observability/watchdog.py)から判定・通知するだけで、再実行や取消は行わない。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。経済の監視対象は全件取得（`economic all all`）だけ。[必要な系列だけを取り直して](#economic-acquisition)成功しても `MISSING` は解消しない。通知を消すために全件を再取得しない。
 
@@ -114,9 +114,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 ### 米国株の日次入力
 
-共通日次の定期枠は22:43 JST（ニューヨークは冬08:43、夏09:43）。米国の通常立会の引け前なので、日本株と同じ日付の米国終値はまだ取得しない。立会は元runの時刻とAlpaca PaperのNY立会暦で決まり、起動が遅れても別の立会には切り替えない。
+[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)の定期枠は翌06:43 JST（21:43 UTC、ニューヨークは冬16:43・夏17:43）。定期枠は起動の合図。対象は初回run作成時刻 `created_at` までにAlpaca PaperのNY立会暦上で引けた直近立会とし、ジョブ開始の待ちや再実行では変更しない。SIP受領の可否は実際の引けから16分以降に判定する。
 
-米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。復旧時は、対象NY立会に必要な入力が未保存なら単独取得、保存済みで現行Runsがまだ同じ入力を採用していなければ下記3の `saved-inputs`、採用済みなら[現行公開版の読戻し](#fixed-release-read)だけを行う。日本株用の `asof` で米国立会は指定しない。
+米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。日付をまたいだ実行や後日の一覧で対象が変わった場合は、先の部分受領を保持する。復旧時は、対象NY立会に必要な入力が未保存なら単独取得、保存済みで現行Runsがまだ同じ入力を採用していなければ下記3の `saved-inputs`、採用済みなら[現行公開版の読戻し](#fixed-release-read)だけを行う。日本株用の `asof` で米国立会は指定しない。
 
 米国企業の最新の定期報告書だけが欠けた場合は、[終値確認](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。`expected_date` は終値の対象日で、SECの取得では依頼の鮮度（ニューヨークの当日から7日前まで）の確認にだけ使う。提出番号や過去の決算期は指定できない。取扱一覧とSECディレクトリで発行体を確かめ、Submissionsの最新決算期から対象の定期提出を1件選ぶ。年次報告書の訂正（10-K/A）はこの手動経路の選択対象外。
 
@@ -124,7 +124,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 `companyfacts_unavailable`（当期のCompanyFacts未確認）や `preceding_10k_unavailable`（直前の10-Kの索引・対応する数値などが未確認）でも、当期の本文は保存できていることがある。再実行の前に[保存済みの提出原本](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)を確認する。調査締切までに受領した同じ提出番号・期末の本文を読めれば、それだけを目的に再取得しない。機械比較用の不足は取得待ちのまま残る。
 
-定期枠の翌日（ニューヨーク時間）に初めてrunが作成されると、すぐに実行を始めても `run_origin_expired` で取得前に止まる。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
+定時が遅れても初回の実際の作成時刻を使い、過去の定期枠の取り逃しは補ったとみなさない。作成からNY日付が1日変わった場合も価格対象は元の立会のまま。次の立会の銘柄一覧・SEC発行体情報は新規取得しない。2日以上過ぎた実行は取得前に `run_origin_expired` で停止する。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
 取得結果は次の順に読む。[認証情報と提供元の応答本文は公開しない](#actions-write-boundary)。[価格と履歴の採用基準](../docs/reference/model-observations.md#us-current-price-policy)は日足の比較とテクニカルに共通で、銘柄一覧は照会する記号を選ぶためだけに使う。
 

@@ -135,6 +135,7 @@ def _save_previous_prices(
     transport: BaseTransport,
     clock: Callable[[], datetime],
     session: USRegularSession | None,
+    price_only: bool,
 ) -> _PriorPriceReceipt:
     if session is None:
         return {"status": "no_closed_session"}, None
@@ -165,13 +166,18 @@ def _save_previous_prices(
     basis["listing_received_at"] = listing.received_at.isoformat()
     if listing.slice.session < cutoff.astimezone(_NY).date():
         basis["listing_warning"] = "older_master"
-    # An unchanged query can resume missing groups. Changed targets are an independent
-    # capture: never relabel old observations or let a past roster veto the new GET.
+    # A matching scope can resume missing groups. An independent capture may replace
+    # a partial only in the ordinary path, not with a later roster for an earlier close.
     fresh = False
     retry_symbols = None
     if saved is not None:
         scope = native_sip_scope(plan)
         fresh = scope[1] != saved.day.scope_sha256
+        if fresh and (price_only or listing.slice.session > day):
+            return {
+                **_receipts("partial", saved.day),
+                "retry_status": "request_scope_changed",
+            }, saved
         if not fresh:
             try:
                 retry_symbols = unverified_sip_symbols(
@@ -569,9 +575,7 @@ def run_us_market_daily(
     sec_source: USSecDailySource | None = None,
     research_listing: tuple[str, str] | None = None,
 ) -> tuple[int, dict[str, object]]:
-    origin = us_market_run_origin(
-        run_created_at, clock(), scheduled=scheduled, allow_next_ny_day=True
-    )
+    origin = us_market_run_origin(run_created_at, clock(), allow_next_ny_day=True)
     today = origin.astimezone(_NY).date()
     calendar, wire = receive_us_daily_calendar(
         credentials=credentials, transport=transport, clock=clock
@@ -629,6 +633,7 @@ def run_us_market_daily(
                 transport=transport,
                 clock=clock,
                 session=closed_session,
+                price_only=price_only,
             )
         except R2OperationStopped:
             return L1PriceStage(
@@ -676,7 +681,7 @@ def run_us_market_daily(
     )
     listing_bytes = (
         encode_current_listing_master({"US": current_targets})
-        if current_targets is not None
+        if current_targets is not None and prices.get("retry_status") != "request_scope_changed"
         else None
     )
     try:

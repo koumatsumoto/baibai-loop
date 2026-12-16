@@ -415,7 +415,7 @@ def _admits(condition, *, event, ref, scope="", repository="koumatsumoto/baibai-
 @pytest.mark.parametrize(
     ("event", "scope", "ref", "integration", "us"),
     [
-        ("schedule", "", "refs/heads/main", True, True),
+        ("schedule", "", "refs/heads/main", True, False),
         ("workflow_dispatch", None, "refs/heads/main", True, True),
         ("workflow_dispatch", "saved-inputs", "refs/heads/main", True, False),
         ("workflow_dispatch", "unknown", "refs/heads/main", False, False),
@@ -469,6 +469,11 @@ def test_only_standalone_us_recovery_accepts_a_private_research_reference(us_wor
     assert "research_request" not in workflow["on"]["workflow_dispatch"]["inputs"]
     assert set(us_workflow["jobs"]) == {"acquire"}
     guard = us_workflow["jobs"]["acquire"]["if"]
+    assert workflow["on"]["schedule"] == [{"cron": "43 13 * * *"}]
+    assert us_workflow["on"]["schedule"] == [{"cron": "43 21 * * *"}]
+    assert _admits(guard, event="schedule", ref="refs/heads/main")
+    assert not _admits(guard, event="schedule", ref="refs/heads/topic")
+    assert not _admits(guard, event="schedule", ref="refs/heads/main", repository="fork/example")
     assert _admits(guard, event="workflow_dispatch", ref="refs/heads/main")
     assert not _admits(guard, event="workflow_dispatch", ref="refs/heads/topic")
     assert not _admits(
@@ -509,7 +514,11 @@ def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_wor
 @pytest.mark.parametrize("exit_code", [0, 1])
 @pytest.mark.parametrize(
     ("entry", "event"),
-    [("daily", "schedule"), ("daily", "workflow_dispatch"), ("standalone", "workflow_dispatch")],
+    [
+        ("standalone", "schedule"),
+        ("daily", "workflow_dispatch"),
+        ("standalone", "workflow_dispatch"),
+    ],
 )
 def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
     tmp_path, workflow, us_workflow, entry, exit_code, event
