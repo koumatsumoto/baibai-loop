@@ -262,7 +262,7 @@ describe('published opportunities', () => {
       expect(anchors[0]).toContain('href="' + path + '?assessment=' + entry.assessment_id + '"')
       expect(anchors[1]).toContain('href="https://www.tradingview.com/symbols/' + exchange + '-' + ticker + '/"')
       expect(anchors[1]).toContain('aria-label="' + ticker + ' の TradingView 銘柄ページを開く"')
-      expect(anchors[0]).toMatch(/シナリオ（累計）[\s\S]*?pr-10"><span>基準価格/)
+      expect(anchors[0]).toMatch(/試算（累計） 基本：10%[\s\S]*?pr-10"><span>基準価格/)
       expect(anchors[1]).toContain('bottom-2 size-11')
       expect(anchors[1]).toContain('<svg')
       expect(anchors[1]).toContain('target="_blank"')
@@ -534,7 +534,7 @@ describe('published opportunities', () => {
     expect(html).toMatch(/割安度[\s\S]*>20%</)
     expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).toContain('利益確率 0%（主観推定）')
-    expect(html).not.toContain('シナリオ別の1株損益')
+    expect(html).not.toMatch(/シナリオ別の1株損益|試算（累計）/)
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, current_value_per_share: null, value_discount: null, value_upside: null })
     expect(unknown).toContain('シナリオ別の1株損益（期間累計） 基本：10 USD（10%）')
@@ -542,9 +542,14 @@ describe('published opportunities', () => {
     expect(unknown).not.toContain('期待収益率')
     expect(unknown).toContain('未算出')
     const ordinary = item.scenarios[0]
+    const downside = { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' }
+    const single = render({ ...item, expected_return: null, scenarios: [downside] })
+    expect(single).toContain('<span aria-hidden="true">試算（累計） 減益継続：-12.5%</span>')
+    expect(single).toContain('シナリオ別の1株損益（期間累計） 減益継続：-12.50 USD（-12.5%）')
+    expect(single).not.toMatch(/期待収益率|共通軸/)
     const unweighted = render({ ...item, expected_return: null, scenarios: [
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
-      { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' },
+      downside,
     ] })
     expect(unweighted).toContain('シナリオ別の1株損益（期間累計） 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
     expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)

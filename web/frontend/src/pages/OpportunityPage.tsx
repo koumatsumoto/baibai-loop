@@ -60,7 +60,7 @@ function ScenarioOutcomes({ range, currency, scale }: {
     <span>
       <span className="sr-only">シナリオ別の1株損益（期間累計） {describe(low, lowRate)}{high !== low && ` ／ ${describe(high, highRate)}`}</span>
       {low === high ? (
-        <span aria-hidden="true">シナリオ（累計） {lowRate}</span>
+        <span aria-hidden="true">試算（累計） {low.label}：{lowRate}</span>
       ) : (
         <span aria-hidden="true" className="grid grid-cols-[4rem_minmax(0,1fr)_4rem] items-center gap-x-1">
           <span>{lowRate}</span>
