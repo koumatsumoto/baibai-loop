@@ -247,6 +247,9 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
                 day = _notice_date(session)
                 if day and type(count) is int and count == universe:
                     price_line += f" / 価格照合基準日: {day}"
+            mismatched = coverage.get("date_mismatch_count")
+            if type(mismatched) is int and 0 < mismatched <= universe - valid:
+                price_line += f" / 価格日不一致: {mismatched}社"
             lines.append(price_line)
     return [*lines, *us_lines]
 

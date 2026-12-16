@@ -971,6 +971,37 @@ def test_price_observations_do_not_decide_the_discovery_population(valid, expect
     assert len(lines) == 2
 
 
+@pytest.mark.parametrize(
+    ("valid", "mismatched", "suffix"),
+    [
+        (3672, 16, " / 価格日不一致: 16社"),
+        (3671, 16, " / 価格日不一致: 16社"),
+        (3672, 17, ""),
+        (3672, 0, ""),
+        (3672, -1, ""),
+        (3672, True, ""),
+        (3672, 16.0, ""),
+        (3672, "16", ""),
+    ],
+)
+def test_price_notice_reports_known_date_mismatches_separately(valid, mismatched, suffix):
+    notice = {
+        "models_ready": True,
+        "company_count": 3688,
+        "model_count": 10000,
+        "screening_summary": {"planned_stocks": 3688},
+        "screening_price_inputs": {
+            "valid_count": valid,
+            "universe_count": 3688,
+            "expected_price_dates": {"2026-12-15": 3688},
+            "date_mismatch_count": mismatched,
+        },
+    }
+    assert discord.render_generation(notice)[1] == (
+        f"日本株の価格観測: 適格{valid}/3688社 / 価格照合基準日: 2026-12-15{suffix}"
+    )
+
+
 @pytest.mark.parametrize(("valid", "universe"), [(True, 2), (3, 2), (-1, 2), (0, "2")])
 def test_invalid_price_diagnostics_are_not_reported_as_verified(valid, universe):
     notice = {
