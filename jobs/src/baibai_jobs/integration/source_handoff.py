@@ -276,8 +276,8 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
 
     def refresh_current() -> _JPCurrentL1:
         listing_result: dict[str, object] = {"status": "not_current_session"}
-        # Historical replays must not change the current roster. A delayed
-        # schedule may still supply the latest open session after midnight.
+        # A delayed schedule can refresh today's roster without changing the
+        # frozen price date. Manual historical runs never refresh the roster.
         now = datetime.now(UTC)
         today = now.astimezone(JST).date()
         scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
@@ -286,10 +286,19 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
         halted = False
         try:
             with closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as master_store:
-                if asof < today and not is_latest_open_jp_listing_session(
-                    master_store, asof, now, calendar_fixed
-                ):
-                    return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
+                roster_session = asof
+                if asof < today:
+                    today_is_open = verified_jp_listing_session(
+                        master_store, today, now, calendar_fixed
+                    )
+                    if today_is_open is True:
+                        roster_session = today
+                    elif today_is_open is None or not is_latest_open_jp_listing_session(
+                        master_store, asof, now, calendar_fixed
+                    ):
+                        return _JPCurrentL1(
+                            {"status": "not_current_session"}, listing_result, False
+                        )
                 if scheduled and asof == today:
                     sessions, unknown = calendar_sessions(
                         calendar_fixed.index(), start=asof, end=asof
@@ -310,8 +319,8 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                 with closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as master_client:
                     acquired_master = acquire_master_native(
                         master_owner,
-                        start=asof,
-                        end=asof,
+                        start=roster_session,
+                        end=roster_session,
                         client=master_client,
                     )
                 master_result: dict[str, object] = dict(acquired_master.report)
@@ -323,25 +332,26 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                 evaluated_day = evaluated_at.astimezone(JST).date()
                 if halted:
                     listing_result = {"status": "provider_halted"}
-                elif asof == evaluated_day or (
+                elif roster_session == evaluated_day or (
                     scheduled
                     and (
                         evaluated_day == today
                         or is_latest_open_jp_listing_session(
-                            master_store, asof, evaluated_at, calendar_fixed
+                            master_store, roster_session, evaluated_at, calendar_fixed
                         )
                     )
                 ):
                     try:
-                        listing_result = {
-                            "status": refresh_current_jp_listings(
-                                master_store,
-                                session=asof,
-                                evaluated_at=evaluated_at,
-                                calendar=calendar_fixed,
-                                master=acquired_master.exact_receipt if master_ok else None,
-                            ),
-                        }
+                        status = refresh_current_jp_listings(
+                            master_store,
+                            session=roster_session,
+                            evaluated_at=evaluated_at,
+                            calendar=calendar_fixed,
+                            master=acquired_master.exact_receipt if master_ok else None,
+                        )
+                        listing_result = {"status": status}
+                        if status in {"updated", "unchanged"}:
+                            listing_result["session"] = roster_session.isoformat()
                     except (ValueError, JQuantsProviderError) as error:
                         listing_result = {"status": "unavailable", "error": type(error).__name__}
         except LakePublishError:

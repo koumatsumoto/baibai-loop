@@ -92,7 +92,8 @@ class _Client:
             yield JQuantsPage(source, params, received, json.dumps({"data": rows}).encode())
             return
         assert source == "master"
-        assert params == {"date": query}
+        roster_day = self.session + timedelta(days=int(self.case == "delayed-newer-open"))
+        assert params == {"date": f"{roster_day:%Y%m%d}"}
         if self.case == "authorization":
             raise JQuantsAcquisitionError("J-Quants HTTP status 403: private test body")
         if self.case == "quota":
@@ -100,7 +101,7 @@ class _Client:
         if self.case == "closed":
             yield JQuantsPage(source, params, _RECEIVED, b'{"data":[]}')
             return
-        day = self.session + timedelta(days=1) if self.case == "wrong-day" else self.session
+        day = roster_day + timedelta(days=int(self.case == "wrong-day"))
         rows = make_master_records(day)
         yield JQuantsPage(
             source,
@@ -132,7 +133,7 @@ class _Client:
         ("quota", "provider_halted", 0),
         ("historical", "not_current_session", 0),
         ("delayed-closed-today", "updated", 0),
-        ("delayed-newer-open", "not_current_session", 0),
+        ("delayed-newer-open", "updated", 0),
         ("delayed-manual", "not_current_session", 0),
         ("delayed-missing", "not_current_session", 0),
         ("delayed-unproved", "not_current_session", 0),
@@ -296,6 +297,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     )
     assert len(retained) == 1
     assert retained[0].request is not None
+    assert retained[0].first_query == {"date": session.isoformat()}
     assert retained[0].request.records() == (
         []
         if client.case == "closed"
@@ -307,7 +309,12 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
 
     report = json.loads((directory / "result.json").read_bytes())
     assert report["acquisition"]["status"] == "native_l1"
+    assert report["asof"] == session.isoformat()
     assert report["listing_master_current"]["status"] == status
+    roster_session = _DAY if case == "delayed-newer-open" else session
+    assert report["listing_master_current"].get("session") == (
+        roster_session.isoformat() if status == "updated" else None
+    )
     native_master = report["independent_l1"]["master"]
     assert (native_master.get("status") == "not_required_non_business_day") == (case == "closed")
     if case == "closed":
@@ -340,7 +347,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert report["independent_l1"]["margin_alerts"]["status"] == "provider_halted"
     if status == "updated":
         result = read_current_listing_master(store)["JP"]
-        assert result.slice.session == session
+        assert result.slice.session == roster_session
         assert result.received_at == _RECEIVED
         assert result.received_count == 2500
         assert store.put_keys.count(LISTING_MASTER_CURRENT_KEY) == 1
@@ -358,7 +365,8 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert run(second) == code
         assert len([key for key in store.get_keys if key.startswith(PREFIX + "packs/")]) == 1
         assert json.loads((second / "result.json").read_bytes())["listing_master_current"] == {
-            "status": "unchanged"
+            "status": "unchanged",
+            "session": roster_session.isoformat(),
         }
         assert client.calls == ["market_calendar", "daily_bars", "master", "daily_bars"]
         assert store.put_keys.count(LISTING_MASTER_CURRENT_KEY) == 1
