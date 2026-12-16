@@ -247,6 +247,9 @@ def test_interim_cash_uses_only_the_same_filing_even_without_a_yield(
     assert cash["source_doc_id"] == "interim"
     assert cash["period_kind"] == "interim"
     assert cash["operating_cash_flow_after_ppe"] == expected
+    assert cash["capex_ppe_reported"] == ppe
+    assert "取得科目だけを差し引いた額" in cash["interpretation"]
+    assert "別掲の取得支出は加味していない" in cash["interpretation"]
     assert "filing_fiscal_period" not in cash
     assert result["cash_flow_warning"]["affected_amounts"] == ["operating_cash_flow_after_ppe"]
 
