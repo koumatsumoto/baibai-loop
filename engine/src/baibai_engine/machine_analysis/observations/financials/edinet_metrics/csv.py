@@ -341,14 +341,14 @@ def _ifrs_cash_details(
     )
     suffix = "_NonConsolidatedMember" if standalone else ""
 
-    def core(context: str, metric: str) -> bool:
+    def core_amount(context: str, metric: str) -> float | None:
         value = _single_metric(
             [row for row in core_rows if _row_context(row) == context + suffix], _TAGS[metric]
         )
-        return value is not None and isfinite(value)
+        return value if value is not None and isfinite(value) else None
 
-    has_ocf = core(duration, "ocf")
-    if not has_ocf and not core(instant, "total_assets"):
+    has_ocf = core_amount(duration, "ocf") is not None
+    if not has_ocf and core_amount(instant, "total_assets") is None:
         return {}
     current = [row for row in native_rows if _row_context(row) == duration + suffix]
     tags = _IFRS_FINANCING_CASH_TAGS if annual else _IFRS_INTERIM_CASH_TAGS
@@ -361,6 +361,10 @@ def _ifrs_cash_details(
             continue
         value = amounts.get(tag)
         result[name] = value if value is not None and isfinite(value) else None
+    if has_ocf and not annual and not standalone:
+        # Only the IFRS core has resolved the inventory alias without domestic reference figures.
+        inventory = "ocf_inventories_cash_effect"
+        result[inventory] = core_amount(duration, inventory)
     return result
 
 

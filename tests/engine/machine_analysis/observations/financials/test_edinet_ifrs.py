@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
 
+from baibai_engine.machine_analysis.models.company_financials.reported_flows import _reported_flows
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
 )
@@ -191,13 +192,14 @@ def test_ifrs_aliases_do_not_guess_issuer_or_other_namespace(namespace, concept,
         ("S100YG7Z", "6803", "120", date(2025, 4, 1), date(2026, 3, 31), 562_000_000),
         ("S100YRX1", "9268", "130", date(2025, 4, 1), date(2026, 3, 31), -10_059_000_000),
         ("S100Z3FV", "6030", "120", date(2025, 7, 1), date(2026, 6, 30), 11_812_000),
+        ("S100YV6Y", "1605", "160", date(2026, 1, 1), date(2026, 12, 31), -20_740_000_000),
+        ("S100ZCHE", "285A", "160", date(2026, 4, 1), date(2027, 3, 31), -33_941_000_000),
     ],
 )
 def test_native_ifrs_inventory_cash_effect_only_adds_reported_detail(
     doc_id, ticker, kind, period_start, period_end, effect
 ):
-    # Fixed-input CSV/XBRL checked on 2026-11-12; these are OCF contributions,
-    # not balance-sheet changes or a normalized/free-cash-flow adjustment.
+    # This is already in operating cash, not a second deduction from free cash flow.
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc_id}.tsv"
     text = fixture.read_text(encoding="utf-8")
 
@@ -220,6 +222,7 @@ def test_native_ifrs_inventory_cash_effect_only_adds_reported_detail(
         )
     )
     assert record.ocf_inventories_cash_effect == effect
+    assert _reported_flows(record)["amounts"]["ocf_inventories_cash_effect"] == effect
     assert replace(record, ocf_inventories_cash_effect=None) == without_detail
 
 
@@ -263,7 +266,7 @@ def test_ifrs_inventory_cash_effect_keeps_sign_missingness_and_scope(rows, expec
 
 
 @pytest.mark.parametrize("kind", ["160", "170"])
-def test_ifrs_inventory_alias_does_not_expand_interim_details(kind):
+def test_ifrs_interim_inventory_requires_explicit_statement_scope(kind):
     text = (
         "要素ID\tコンテキストID\tユニットID\t値\n"
         "jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS\tInterimDuration\tJPY\t100\n"
@@ -277,3 +280,37 @@ def test_ifrs_inventory_alias_does_not_expand_interim_details(kind):
     )
     assert record.ocf_ttm == 100
     assert record.ocf_inventories_cash_effect is None
+
+
+@pytest.mark.parametrize(
+    ("basis", "suffix", "ocf", "effect", "expected"),
+    [
+        ("true", "", "0", "50", 50),
+        ("true", "", "100", "0", 0),
+        ("true", "", "100", "－", None),
+        ("true", "", "100", "NaN", None),
+        ("true", "", "－", "50", None),
+        ("false", "_NonConsolidatedMember", "100", "50", None),
+    ],
+)
+def test_ifrs_interim_inventory_needs_matching_consolidated_cash(
+    basis, suffix, ocf, effect, expected
+):
+    text = (
+        "要素ID\tコンテキストID\tユニットID\t値\n"
+        "jpdei_cor:AccountingStandardsDEI\tFilingDateInstant\t－\tIFRS\n"
+        f"jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI\tFilingDateInstant\t－\t{basis}\n"
+        f"jpigp_cor:AssetsIFRS\tInterimInstant{suffix}\tJPY\t120\n"
+        f"jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS\tInterimDuration{suffix}\tJPY\t{ocf}\n"
+        f"{_INVENTORY}\tInterimDuration{suffix}\tJPY\t{effect}\n"
+        f"{_INVENTORY}\tInterimDuration{suffix}\tUSD\t999\n"
+        f"{_INVENTORY}\tInterimInstant{suffix}\tJPY\t999\n"
+        "jppfs_cor:DecreaseIncreaseInInventoriesOpeCF\tInterimDuration\tJPY\t999\n"
+    )
+    record = parse_csv_zip_metric_record(
+        ticker="0000",
+        doc_id="S100TEST",
+        doc_type_code="170",
+        content=csv_archive(text, encoding="utf-16-le"),
+    )
+    assert record.ocf_inventories_cash_effect == expected
