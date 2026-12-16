@@ -514,7 +514,11 @@ def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_wor
 @pytest.mark.parametrize("exit_code", [0, 1])
 @pytest.mark.parametrize(
     ("entry", "event"),
-    [("standalone", "schedule"), ("daily", "workflow_dispatch"), ("standalone", "workflow_dispatch")],
+    [
+        ("standalone", "schedule"),
+        ("daily", "workflow_dispatch"),
+        ("standalone", "workflow_dispatch"),
+    ],
 )
 def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
     tmp_path, workflow, us_workflow, entry, exit_code, event
