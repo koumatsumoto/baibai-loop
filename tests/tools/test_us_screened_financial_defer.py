@@ -4,9 +4,12 @@ import gzip
 import json
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from hashlib import sha256
 
+import pytest
+from pydantic import TypeAdapter
+from tests.engine.machine_analysis.screening.test_us_financial_discovery import _adi_annual_release
 from tests.helpers.us_research_admission import (
     calendar_flags,
     write_calendar_capture,
@@ -16,10 +19,15 @@ from tests.tools.test_us_research_report import _draft, _write
 from tools.experiments.us_research_report import main
 
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
+    _check_selected_filing_clock,
     read_us_discovery_context,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecIssuerFinancialObservations,
+    with_reported_year_end_quarter,
 )
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
@@ -170,3 +178,32 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
     assert "現金との差 USD" not in private_report
 
     assert sha256(runs.read_bytes()).hexdigest() == original_runs
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_screened_report_checks_only_the_exact_year_end_release_acceptance(retained):
+    issuer, annual, release = _adi_annual_release()
+    fixed = (
+        with_reported_year_end_quarter(issuer, annual, release, cutoff=release.received_at)
+        if retained
+        else issuer
+    )
+    raw = TypeAdapter(SecIssuerFinancialObservations).dump_python(fixed, mode="json")
+    # Compare the actual instants, not the timezone offset strings. A cited
+    # independent observation is possible before this system fetched the original.
+    accepted = release.accepted_at.astimezone(timezone(timedelta(hours=-5)))
+    before = accepted - timedelta(seconds=1)
+    assert accepted < release.received_at
+    for url in (
+        sec_filing_index_url(issuer.issuer_cik, release.release_accession),
+        release.exhibit_url,
+    ):
+        if retained:
+            with pytest.raises(ValueError, match="SEC filing citation precedes EDGAR acceptance"):
+                _check_selected_filing_clock(issuer.issuer_cik, raw, ((url, before),))
+        else:
+            _check_selected_filing_clock(issuer.issuer_cik, raw, ((url, before),))
+        _check_selected_filing_clock(issuer.issuer_cik, raw, ((url, accepted),))
+    _check_selected_filing_clock(
+        issuer.issuer_cik, raw, (("https://investor.analog.com/earnings", before),)
+    )

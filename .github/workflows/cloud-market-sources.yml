@@ -226,7 +226,6 @@ jobs:
           print('### J-Quants 日足原本の限定確認（公開判定ではない）')
           print('| 日付 | 投影行数 | 正の終値行数 | 投影 | 採用済み | 失敗 | 保留 | 不完全な応答 |')
           print('| --- | ---: | ---: | --- | --- | --- | --- | ---: |')
-          ready = False
           target_scope = None
           for row in days:
               day = row['day'].isoformat()
@@ -238,9 +237,12 @@ jobs:
               elif status == 'ok' and not count:
                   status = 'empty'
               print(f'| {day} | {count} | {closes[day]} | {status} | {adopted} | {failed} | {held} | {incomplete} |')
-              if day == os.environ['ASOF']:
-                  ready = status == 'ok' and adopted and not (failed or held or incomplete)
-                  target_scope = scope if ready and row['request_id'] == scope.get('adopted') else None
+              if (
+                  day == os.environ['ASOF'] and status == 'ok' and adopted
+                  and not (failed or held or incomplete)
+                  and row['request_id'] == scope.get('adopted')
+              ):
+                  target_scope = scope
           if target_scope is not None:
               verified_at = datetime.now(UTC)
               received = '未確認'
@@ -259,7 +261,7 @@ jobs:
               print()
           print('正の終値行数は価格投影全体の件数で、選抜対象の終値数ではありません。')
           print('この範囲は現在の原本の確認のみ。休場の証明・収録窓全体・日次公開は未判定。')
-          if not ready:
+          if target_scope is None:
               print('対象日について、未解決のない非空の日足を確認できませんでした。')
               raise SystemExit(1)
           PY
