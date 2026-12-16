@@ -16,8 +16,10 @@ from tests.engine.machine_analysis.observations.financials import test_us_sec_in
 from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.cli.investment_judgment import main
+from baibai_engine.cli.opportunity import main as opportunity
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
+    reported_issuer_cash_after_ppe,
     require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
@@ -249,6 +251,68 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert financial.descriptor["financial_inputs_sha256"] == digest.hexdigest()
     assert financial.sha256 in saved.selection.generation_id
     assert saved.selection.result.tickers == (candidate["instrument_id"],)
+
+
+def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
+    source = tmp_path / "runs.sqlite"
+    assert _publish(source, _financial_input()) == "published"
+    case = _read(source)
+    (candidate,) = case["candidates"]
+    args = [
+        "evidence",
+        "--runs-path",
+        str(source),
+        "--market",
+        "US",
+        "--generation-id",
+        case["generation_id"],
+        "--subject",
+        candidate["instrument_id"],
+    ]
+    for options in ([], ["--model", "company_financials"]):
+        assert opportunity([*args, *options]) == 0
+        packet = loads(capsys.readouterr().out)
+        if options:
+            assert packet["observation"] == candidate["financial_model"]
+        else:
+            assert candidate["financial_model"] in packet["models"]
+        cash = packet["reported_cash_after_ppe"]
+        assert cash["source_doc_id"] == sec_fixture._filing().filing.accession
+        assert cash["issuer_cik"] == sec_fixture._CIK
+        assert (cash["scope"], cash["amount_unit"]) == ("filing_entity", "USD")
+        assert cash["period_kind"] == "year_to_date"
+        assert (cash["period_start"], cash["period_end"]) == ("2026-01-01", "2026-09-30")
+        assert (cash["operating_cash_flow"], cash["capex_ppe_reported"]) == (-2, 15)
+        assert cash["operating_cash_flow_after_ppe"] == -17
+
+
+def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_path):
+    source = tmp_path / "runs.sqlite"
+    assert _publish(source, _financial_input()) == "published"
+    payload = _read(source)["candidates"][0]["financial_model"]["payload"]
+    rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
+    paid = rows["ppe_cash_paid"]
+    current = paid["current"]
+    for invalid in (
+        "no_fact_for_scope",
+        paid["prior"],
+        rows["operating_income"]["current"],
+        {**current, "amount": "-4"},
+        {**current, "amount": "1.5"},
+        {**current, "unit": "EUR"},
+        {**current, "scope": "segment"},
+        {**current, "period_start": "2026-07-01"},
+        {**current, "companyfacts_receipt_id": "other"},
+        {**current, "companyfacts_body_sha256": "b" * 64},
+        {**current, "filing": {**current["filing"], "accession": "other"}},
+    ):
+        paid["current"] = invalid
+        assert reported_issuer_cash_after_ppe(payload) is None
+    paid["current"] = {**current, "amount": "0"}
+    assert reported_issuer_cash_after_ppe(payload)["operating_cash_flow_after_ppe"] == -2
+    rows["operating_cash_flow"]["current"]["amount"] = "9007199254740993"
+    paid["current"] = {**current, "amount": "9007199254740992"}
+    assert reported_issuer_cash_after_ppe(payload)["operating_cash_flow_after_ppe"] == 1
 
 
 def test_roster_provenance_does_not_change_short_close_or_research_readback(tmp_path):
