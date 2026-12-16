@@ -126,6 +126,10 @@ describe('published opportunities', () => {
       expect(html).toContain('期待収益率（期間累計）</dt><dd>-2%</dd>')
       expect(html).toContain('利益となる確率（主観推定）</dt><dd>80%</dd>')
       expect(html).toContain('信頼度：低')
+      const list = renderToStaticMarkup(createElement(MemoryRouter, null,
+        createElement(OpportunityList, { items: view.items, selected: null })))
+      expect(list).toContain('期待収益率（期間累計） -2%')
+      expect(list).toContain('利益確率 80%（主観推定）')
       const chart = html.split('</figure>')[0]
       expect(chart).toContain('中央0%・銘柄別目盛り')
       const rows = chart.split('</li>').slice(0, -1).map(row => row.replace(/(?:<[^>]*>)+/g, ' '))
@@ -156,6 +160,9 @@ describe('published opportunities', () => {
       expect(html).toContain(`利益となる確率（主観推定）</dt><dd>${gainLabel}</dd>`)
       expect(html).toContain(`発生確率 ${gainLabel}</span>`)
       expect(html).toContain(`発生確率 ${lossLabel}</span>`)
+      const list = renderToStaticMarkup(createElement(MemoryRouter, null,
+        createElement(OpportunityList, { items: view.items, selected: null })))
+      expect(list).toContain(`利益確率 ${gainLabel}（主観推定）`)
     })
 
     it('does not project a trade instruction as a valuation', () => {
@@ -417,12 +424,16 @@ describe('published opportunities', () => {
       return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
     }
     const rows = render([subjective, observed, unweighted]).split('<li>').slice(1)
-    expect(rows[0]).toContain('期待収益率（期間累計） 10% · 確率：主観推定')
-    expect(rows[1]).toContain('期待収益率（期間累計） 10% · 確率：観測')
-    expect(rows[2]).not.toMatch(/期待収益率|確率：/)
+    for (const row of rows.slice(0, 2)) expect(row).toContain('期待収益率（期間累計） 10%')
+    expect(rows[0]).toContain('利益確率 100%（主観推定）')
+    expect(rows[1]).toContain('利益確率 100%（観測）')
+    expect(rows[2]).not.toMatch(/期待収益率|確率/)
     const secondEstimate = { ...subjective, assessment_id: 'fourth', ticker: 'WWWW' }
-    expect(render([subjective, secondEstimate, unweighted]).match(/確率：主観推定/g)).toHaveLength(2)
-    expect(render([observed])).toContain('期待収益率（期間累計） 10% · 確率：観測')
+    expect(render([subjective, secondEstimate, unweighted]).match(/利益確率 100%（主観推定）/g)).toHaveLength(2)
+    expect(render([observed])).toContain('利益確率 100%（観測）')
+    const missing = render([{ ...observed, probability_of_gain: null }])
+    expect(missing).toContain('確率：観測')
+    expect(missing).not.toContain('利益確率')
   })
 
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
@@ -514,6 +525,7 @@ describe('published opportunities', () => {
     expect(html).not.toContain('原典の留保')
     expect(html).toMatch(/割安度[\s\S]*>20%</)
     expect(html).toContain('期待収益率（期間累計） 0%')
+    expect(html).toContain('利益確率 0%（主観推定）')
     expect(html).not.toContain('シナリオ別の1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, current_value_per_share: null, value_discount: null, value_upside: null })
