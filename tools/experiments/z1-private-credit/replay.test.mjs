@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { readRelease } from './replay.mjs';
@@ -47,6 +52,37 @@ test('does not combine mixed dates, stock/flow swaps or different quarter covera
   assert.throws(() => readRelease(dec, doc('s', sep), doc('t', dec)), /embedded Fed release/);
   assert.throws(() => readRelease(dec, doc('t', dec), doc('s', dec)), /Missing official F4.4.s/);
   assert.throws(() => readRelease(dec, doc('s', dec), doc('t', dec, html => html.replace('2026:Q3', '2026:Q1'))), /different quarter coverage/);
+});
+
+test('offline CLI can replay another release without assigning provenance to local files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'z1-replay-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('./replay.mjs', import.meta.url));
+  const stockPath = join(dir, 'stock.html');
+  const flowPath = join(dir, 'flow.html');
+  const release = '2027-03-11';
+  const edited = html => html.replace('December 10, 2026', 'March 11, 2027');
+  const stock = doc('s', dec, edited).bytes;
+  const flow = doc('t', dec, edited).bytes;
+  await Promise.all([writeFile(stockPath, stock), writeFile(flowPath, flow)]);
+
+  const run = date => spawnSync(process.execPath, [script, date, stockPath, flowPath], { encoding: 'utf-8' });
+  const result = run(release);
+  assert.equal(result.status, 0, result.stderr);
+  const replayed = JSON.parse(result.stdout);
+  assert.equal(replayed.releaseDate, release);
+  assert.deepEqual(replayed.tables.map(table => table.sha256),
+    [stock, flow].map(bytes => createHash('sha256').update(bytes).digest('hex')));
+  assert.ok(replayed.tables.every(table => !Object.hasOwn(table, 'referenceUrl')));
+
+  await writeFile(flowPath, doc('t', dec).bytes);
+  const mixed = run(release);
+  assert.equal(mixed.status, 1);
+  assert.equal(mixed.stdout, '');
+  assert.match(mixed.stderr, /embedded Fed release does not match/);
+  const invalid = run('2027-02-30');
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /valid ISO release date/);
 });
 
 test('preserves zero and blank distinctly; rejects malformed data and units', () => {
