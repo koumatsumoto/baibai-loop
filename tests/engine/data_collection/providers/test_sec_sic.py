@@ -46,7 +46,9 @@ def _submissions(cik="0000021344", **fields):
 @pytest.mark.parametrize(
     ("cik", "code", "category"),
     [
+        ("0000764065", "1000", "non_financial"),  # CLF, SEC 10-Q 2026-09-30.
         ("0000021344", "2080", "non_financial"),  # Official example: beverages.
+        ("0000070866", "3578", "non_financial"),  # VYX, SEC 10-Q 2026-09-30.
         ("0000277948", "4011", "non_financial"),  # CSX, SEC 10-Q 2026-09-30.
         ("0001090727", "4210", "non_financial"),  # UPS, SEC 10-Q 2026-09-30.
         ("0000878927", "4213", "non_financial"),  # ODFL, SEC 10-Q 2026-09-30.
@@ -58,6 +60,7 @@ def _submissions(cik="0000021344", **fields):
         ("0000000123", "6331", "financial"),
         ("0000000123", "6200", "financial"),
         ("0000000123", "4378", "unknown"),
+        ("0000745308", "6552", "unknown"),  # Land development remains unclassified.
         ("0000000123", "6770", "unknown"),  # Blank checks.
         ("0000000123", "6799", "unknown"),  # Investors, NEC: no operating-sector conclusion.
         ("0000000123", "6798", "unknown"),  # Not sufficient to classify a REIT.

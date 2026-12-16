@@ -43,15 +43,17 @@ Runsで世代・選抜を読むときは市場を固定する（省略時JP）�
 
 | 目的 | 問い | 読む件数 |
 | --- | --- | --- |
-| 候補を選ぶ | 省略で全候補。財務を含む選抜では `earning_power`（増益）、`operating_recovery`（営業回復）で絞れる | `matched_count` は問いに合う候補数 |
+| 候補を選ぶ | 省略で全候補。財務を含む選抜では `earning_power`（増益）、`operating_recovery`（営業回復）、`financial_only`（財務だけで発見）で絞れる | `matched_count` は問いに合う候補数 |
 | 入力を点検する | `universe` は全対象、`input_gap` はテクニカル・成長・営業回復のいずれかで判定材料が足りない銘柄 | `subject_count` は点検対象数。別の経路で候補になった銘柄も含む |
 
 点検時に `financial_screening_included` が `false` なら、テクニカルのみ。財務は未調査で、候補0件とも個社の欠測ともみなさない。`true` なら、次の集計は問いにかかわらず選抜全体を対象とする。
 
-- 候補の照会：`financial_candidate_count` は財務経路の候補数。`financial_input_unresolved_count` は成長か営業回復の材料が不足する銘柄数で、テクニカルだけの不足は含まない。
+- 候補の照会：`financial_candidate_count` はテクニカルと重なる銘柄も含む財務経路の候補数。`financial_only` はこの重複を除く。テクニカルの不成立と未判定は `technical_state` で区別する。`financial_input_unresolved_count` は成長か営業回復の材料が不足する銘柄数で、テクニカルだけの不足は含まない。
 - 入力の点検：`financial_coverage` の `growth_states` は選抜全体の成長判定。財務モデルの保存有無で分けるのは、成長を判定できなかった理由の集計である。モデルがあっても比較期間などが欠けることがあり、一銘柄に複数の理由が付くため、理由の件数を足して銘柄数にしない。
 
 米国株の日次には、**営業回復を調べる二つの経路**がある。成長判定の営業回復には時価総額を使わない。一方、[営業利益の改善額を発行体全体の普通株時価総額で割る経路](../../engine/src/baibai_engine/machine_analysis/screening/policies/us_financial_discovery.py)は、分母が未取得で候補に加わらない。一種類の株価で他の種類株まで評価しない。
+
+`input_gap` の `operating_margin_applicability_unverified` は、当四半期と前年同期の売上高・営業利益を比較できるが、営業利益率を適用できるか未確認という意味。金額の再取得ではなく業種と開示の内容を確かめる。適用が判明するまで営業利益率を選抜に使わない。
 
 成長が不成立または未判定の普通株でも、営業利益と営業利益率がともに改善していれば、`input_gap` に時価総額の不足（`issuer_capitalization_unverified`）を残す。対象は、同じ立会の無調整・分割調整済みの両終値があり、当期の売上高と営業利益が引けまでに公表済みの銘柄に限る。`recovery_input_gaps` でその内訳を確認できる。純資産も未確認なら両方の理由が付くが、財務の判定材料が不足する銘柄数には一度だけ数える。改善が一時的かを確かめたい場合は、選抜を待たず[銘柄指定で開示を調べる](us-research-mvp.md#secの原本と市場の材料を照合する)。不足だけを理由に候補に加えたり、割安でないと判断したりしない。
 
