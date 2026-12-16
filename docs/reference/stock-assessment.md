@@ -172,7 +172,7 @@
 <a id="draft-calculation"></a>
 ### 計算資料
 
-円建ての [`investment-judgment calculate`](../../engine/src/baibai_engine/investment_judgment/stock_assessment/calculation.py) では、比率の元になる数値や期末価値を自分で指定する。別の価格で試算しても観測価格や査読済み評価は変わらない。仮の数量を指定すると、全量をその価格で取得した場合の損益を同じ期間で比べる。待機条件も指定すれば、[別の試算](../../engine/src/baibai_engine/investment_judgment/stock_assessment/wait_comparison.py)で未約定・全量約定に加え、指定した一部約定も比較できる。この試算だけは売買手数料と、待つ間に受け取れなくなる分配を反映する。実口座の余力や約定確率は判定しない。
+円建ての [`investment-judgment calculate`](../../engine/src/baibai_engine/investment_judgment/stock_assessment/calculation.py) に比率の元になる数値や期末価値を指定する。仮の価格は評価時点・期末までの期間・受取分配を固定し、価格だけを変える試算であり、元の観測価格や査読済み評価も変わらない。仮の数量を加えると、その価格で全量を取得した場合の損益を比べられる。後日の実勢価格で判定する場合は[評価を更新する](#assessment-refresh)。現時点から値下がりを待つ案を比べるなら、待機条件を指定する。[待機の試算](../../engine/src/baibai_engine/investment_judgment/stock_assessment/wait_comparison.py)では、売買手数料と待つ間に受け取れなくなる分配を明示し、未約定・全量約定・指定した一部約定を比べる。実口座の余力や約定確率は判定しない。
 
 基本と下振れの二通りで比べる円建ての試算は任意で、割安判定や公開の前提ではない。この試算では、同じ一株の期末価値に分配を一度だけ加えた額を重み付けする。無利息の現金と、要求年率で増やした金額をそれぞれ下回らないために、基本ケースの重みがどの範囲ならよいかを示す。どちらが有利かは名前で決めない。両方で基準を満たすなら重みを問わず、両方で届かないなら達成できない。年率は平均しない。これは実際の勝率でも採否の基準でもない。分配の再投資、税、売買費用、スプレッド、市場への影響を含まず、期間や権利の異なる案には流用しない。
 
