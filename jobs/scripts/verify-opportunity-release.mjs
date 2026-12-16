@@ -1,7 +1,7 @@
 /** Verify the two real published views against independently retained publisher receipts.
  * VIEW_PASSWORD comes only from the execution environment. Never print private response bodies.
- * node web/edge/scripts/verify-opportunity-release.mjs JP_GENERATION JP_ASSESSMENT US_GENERATION US_ASSESSMENT
- * node web/edge/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT|--empty  (or US)
+ * node jobs/scripts/verify-opportunity-release.mjs JP_GENERATION JP_ASSESSMENT US_GENERATION US_ASSESSMENT
+ * node jobs/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT|--empty  (or US)
  */
 import { createHash } from 'node:crypto'
 

@@ -305,10 +305,10 @@ SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" 
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
 ```
 
-**配信を確認する。** 公開ジョブが返した表示内容のSHA-256を `VIEW_GENERATION` に使う。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](../web/edge/scripts/verify-opportunity-release.mjs)を実行する。
+**配信を確認する。** 公開ジョブが返した表示内容のSHA-256を `VIEW_GENERATION` に使う。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](scripts/verify-opportunity-release.mjs)を実行する。
 
 ```bash
-node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID"
+node jobs/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID"
 ```
 
 CLIは認証済みAPIの本文から `generation` を再計算し、指定した評価IDが含まれることを確かめる。公開時刻は `generation` の計算に含まれず、公開中の `generation` と同じなら配信ファイルを書き換えないため、再実行しても公開時刻は変わらない。
