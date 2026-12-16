@@ -290,7 +290,7 @@ uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 )
 ```
 
-**市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。予行には、手元の評価のうち推定一株価値が算出済みのものだけが出る。`market` が対象市場で、`items` の件数と各 `assessment_id` が今回の算出済み評価と一致することを確かめる。
+**市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。一株価値を見積もれない原稿は[調査メモ](../docs/reference/stock-assessment.md#opportunity-report)に分け、今回の作業用DBに入れない。`market` が対象市場で、予行の `items` の件数と各 `assessment_id` が今回保存した対象市場の全評価と一致することを確かめる。
 
 **正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。
 
