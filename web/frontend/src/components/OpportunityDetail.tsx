@@ -1,4 +1,4 @@
-import { OPPORTUNITY_CONCLUSIONS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatComparisonFraction, formatFraction, formatLocalAmount } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -17,7 +17,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
       <figcaption>
         <h3 className="font-semibold">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
         <p className="text-sm text-muted-foreground">
-          分配込みの累計収益率 <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span>
+          分配込みの累計収益率（{OPPORTUNITY_RETURN_BASIS}） <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span>
         </p>
       </figcaption>
       <ul className="grid gap-2 text-sm">
