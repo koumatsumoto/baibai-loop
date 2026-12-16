@@ -191,6 +191,7 @@ def test_us_missing_or_mismatched_is_not_ready(mixed, capsys):
         ("--market", "US", "--discovery-question", "reported_assets"),
         ("--market", "US", "--discovery-question", "earning_power"),
         ("--market", "US", "--discovery-question", "operating_recovery"),
+        ("--market", "US", "--discovery-question", "financial_only"),
         ("--market", "US", "--scope", "review_positions"),
     ):
         assert _run(db, *flags) == 3, flags
@@ -204,7 +205,13 @@ def test_us_no_runs_uses_new_york_session_day_not_tokyo(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "inputs_required"
     assert result["research_as_of"] == "2026-11-28"
-    for question in ("earning_power", "operating_recovery", "input_gap", "universe"):
+    for question in (
+        "earning_power",
+        "operating_recovery",
+        "financial_only",
+        "input_gap",
+        "universe",
+    ):
         assert _run(db, "--market", "US", "--discovery-question", question, cutoff=cutoff) == 3
         missing = json.loads(capsys.readouterr().out)
         assert missing["status"] == "inputs_required"
