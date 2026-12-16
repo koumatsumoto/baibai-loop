@@ -63,12 +63,23 @@ def _submissions(*extra, recorded=_RECORDED_AT):
         (_ANNUAL, "10-K", "2026-11-24T21:00:00Z", "2026-10-31", "adi-20261031.htm", ""),
         (_RELEASE, "8-K", "2026-11-24T12:03:22Z", "2026-11-24", "adi-20261124.htm", "2.02,9.01"),
         (
-            "0000006281-25-000101", "10-K", "2025-11-25T21:00:00Z",
-            "2025-11-01", "adi-20251101.htm", "",
+            "0000006281-25-000101",
+            "10-K",
+            "2025-11-25T21:00:00Z",
+            "2025-11-01",
+            "adi-20251101.htm",
+            "",
         ),
         *extra,
     )
-    keys = ("accessionNumber", "form", "acceptanceDateTime", "reportDate", "primaryDocument", "items")
+    keys = (
+        "accessionNumber",
+        "form",
+        "acceptanceDateTime",
+        "reportDate",
+        "primaryDocument",
+        "items",
+    )
     body = json.dumps(
         {"cik": 6281, "filings": {"recent": dict(zip(keys, zip(*rows), strict=True)), "files": []}}
     ).encode()
@@ -80,11 +91,22 @@ def _submissions(*extra, recorded=_RECORDED_AT):
 def _documents(index_body=_INDEX, exhibit_body=_EXHIBIT):
     return (
         SecFilingDocumentReceipt(
-            SecFilingDocumentQuery(_CIK, _RELEASE), _ATTEMPT, _RECORDED_AT,
-            200, index_body, None, (),
+            SecFilingDocumentQuery(_CIK, _RELEASE),
+            _ATTEMPT,
+            _RECORDED_AT,
+            200,
+            index_body,
+            None,
+            (),
         ),
         SecFilingDocumentReceipt(
-            _EXHIBIT_QUERY, _ATTEMPT, _RECORDED_AT + timedelta(seconds=1), 200, exhibit_body, None, ()
+            _EXHIBIT_QUERY,
+            _ATTEMPT,
+            _RECORDED_AT + timedelta(seconds=1),
+            200,
+            exhibit_body,
+            None,
+            (),
         ),
     )
 
@@ -112,12 +134,15 @@ def test_adi_same_filing_gaap_quarterly_rows_not_the_annual_rows():
     value = _read()
     assert value is not None
     assert (value.issuer_cik, value.annual_accession, value.release_accession) == (
-        _CIK, _ANNUAL, _RELEASE
+        _CIK,
+        _ANNUAL,
+        _RELEASE,
     )
     assert (value.current_end, value.prior_end) == (date(2026, 10, 31), _PRIOR)
     assert (value.current_revenue_usd, value.prior_revenue_usd) == (4_373_420_000, 3_076_117_000)
     assert (value.current_operating_income_usd, value.prior_operating_income_usd) == (
-        1_868_514_000, 945_212_000
+        1_868_514_000,
+        945_212_000,
     )
     index, exhibit = _documents()
     assert value.received_at == exhibit.received_at > value.accepted_at
@@ -145,17 +170,26 @@ def test_metadata_bounds_source_and_clock_before_exhibit_value_is_available():
     sub = _submissions()
     annual = read_sec_periodic_submission_metadata(sub, _ANNUAL, cutoff=_CUTOFF)
     assert annual is not None
-    assert read_sec_year_end_release_lead(sub, annual, cutoff=_CUTOFF, has_complete_quarter=True) is None
-    assert read_sec_year_end_release_lead(
-        sub, annual, cutoff=sub.received_at - timedelta(seconds=1), has_complete_quarter=False
-    ) is None
+    assert (
+        read_sec_year_end_release_lead(sub, annual, cutoff=_CUTOFF, has_complete_quarter=True)
+        is None
+    )
+    assert (
+        read_sec_year_end_release_lead(
+            sub, annual, cutoff=sub.received_at - timedelta(seconds=1), has_complete_quarter=False
+        )
+        is None
+    )
     pair = read_sec_year_end_release_lead(sub, annual, cutoff=_CUTOFF, has_complete_quarter=False)
     assert pair is not None
     index, exhibit = _documents()
     assert sec_year_end_exhibit_query(index, pair[0], cutoff=_CUTOFF) == exhibit.query
-    assert sec_year_end_exhibit_query(
-        replace(index, query=SecFilingDocumentQuery("6190", _RELEASE)), pair[0], cutoff=_CUTOFF
-    ) is None
+    assert (
+        sec_year_end_exhibit_query(
+            replace(index, query=SecFilingDocumentQuery("6190", _RELEASE)), pair[0], cutoff=_CUTOFF
+        )
+        is None
+    )
     assert _read(cutoff=index.received_at) is None
     assert _read(index_body=_INDEX.replace(b"EX-99.1", b"EX-99.2")) is None
     assert _read(index_body=_INDEX.replace(b"www.sec.gov", b"example.invalid")) is None
@@ -174,6 +208,7 @@ def test_competing_current_filing_or_release_is_not_a_fetch_lead(extra):
     sub = _submissions(extra)
     annual = read_sec_periodic_submission_metadata(sub, _ANNUAL, cutoff=_CUTOFF)
     assert annual is not None
-    assert read_sec_year_end_release_lead(
-        sub, annual, cutoff=_CUTOFF, has_complete_quarter=False
-    ) is None
+    assert (
+        read_sec_year_end_release_lead(sub, annual, cutoff=_CUTOFF, has_complete_quarter=False)
+        is None
+    )

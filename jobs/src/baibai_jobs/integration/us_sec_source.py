@@ -455,7 +455,10 @@ def read_retained_sec_year_end_release(
         return None
     lead = plan[0]
     index = _read_saved_sec_archive(
-        store, refs.index, SecFilingDocumentQuery(lead.issuer_cik, lead.accession), read_body=read_body
+        store,
+        refs.index,
+        SecFilingDocumentQuery(lead.issuer_cik, lead.accession),
+        read_body=read_body,
     )
     query = sec_year_end_exhibit_query(index, lead, cutoff=cutoff)
     if query is None:
@@ -1086,9 +1089,12 @@ class USSecDailySource:
             elif self._clock() + _RESPONSE_MARGIN < deadline and not self._access.paused:
                 try:
                     if release_submissions is None and submissions_ref is not None:
-                        # The cold issuer slot already inspected this same original, not a new API GET.
+                        # Reopen the same original inspected in the cold issuer slot.
                         release_submissions = _read_retained_for_acquisition(
-                            read_saved_sec_json, store, submissions_ref, SecEdgarQuery("submissions", cik)
+                            read_saved_sec_json,
+                            store,
+                            submissions_ref,
+                            SecEdgarQuery("submissions", cik),
                         )
                     release = (
                         self._year_end_release_originals(
@@ -1104,7 +1110,9 @@ class USSecDailySource:
                 except (_RetainedSecOriginalNotVerified, AcquisitionDeadlineExceeded):
                     release = None
                 if release is not None:
-                    origins[annual.accession] = original.model_copy(update={"year_end_release": release})
+                    origins[annual.accession] = original.model_copy(
+                        update={"year_end_release": release}
+                    )
         return SecIssuerReceipts(
             submissions=submissions_ref,
             companyfacts=facts_ref,

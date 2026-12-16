@@ -19,8 +19,18 @@ _INCOME_TITLE = "consolidated statements of income"
 _QUARTER = "three months ended"
 _YEAR = "twelve months ended"
 _MONTHS = (
-    "january", "february", "march", "april", "may", "june",
-    "july", "august", "september", "october", "november", "december",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
 )
 
 
@@ -166,7 +176,11 @@ def sec_year_end_exhibit_query(
     matches: list[_Cell] = []
     for table in doc.tables:
         if not table.rows or tuple(c.text for c in table.rows[0]) != (
-            "Seq", "Description", "Document", "Type", "Size"
+            "Seq",
+            "Description",
+            "Document",
+            "Type",
+            "Size",
         ):
             continue
         matches.extend(
@@ -235,12 +249,14 @@ def _reported_comparison(
         return None
     title = " ".join((table.prelude, *(_text([c.text for c in row]) for row in rows[:i])))
     prefix, income_title, title = title.lower().rpartition(_INCOME_TITLE)
-    if not income_title or prefix.rstrip().endswith(("non-gaap", "non gaap", "adjusted", "segment")):
+    excluded = ("non-gaap", "non gaap", "adjusted", "segment")
+    if not income_title or prefix.rstrip().endswith(excluded):
         return None
-    if any(word in title for word in ("non-gaap", "non gaap", "adjusted", "segment")):
+    if any(word in title for word in excluded):
         return None
     units = [
-        scale for phrase, scale in (("(in thousands", 1_000), ("(in millions", 1_000_000))
+        scale
+        for phrase, scale in (("(in thousands", 1_000), ("(in millions", 1_000_000))
         if phrase in title
     ]
     if len(units) != 1 or search(r"(?:[€£]|\b(?:cad|aud|gbp|eur|cny|hkd|jpy)\b)", title):
@@ -253,7 +269,8 @@ def _reported_comparison(
         row for row in rows[i + 2 :] if row and row[0].text.lower() in {"revenue", "net sales"}
     ]
     profits = [
-        row for row in rows[i + 2 :]
+        row
+        for row in rows[i + 2 :]
         if row and row[0].text.lower() in {"operating income", "operating income (loss)"}
     ]
     if len(revenues) != 1 or len(profits) != 1 or not any("$" in c.text for c in revenues[0]):
@@ -309,10 +326,21 @@ def read_sec_year_end_release(
     if pair is None:
         return None
     return SecYearEndRelease(
-        annual.issuer_cik, annual.accession, lead.accession, annual.report_end, prior_end,
-        *pair, lead.accepted_at, exhibit.received_at, index.receipt_id, index.body_sha256,
-        exhibit.receipt_id, exhibit.body_sha256, exhibit.query.url,
+        annual.issuer_cik,
+        annual.accession,
+        lead.accession,
+        annual.report_end,
+        prior_end,
+        *pair,
+        lead.accepted_at,
+        exhibit.received_at,
+        index.receipt_id,
+        index.body_sha256,
+        exhibit.receipt_id,
+        exhibit.body_sha256,
+        exhibit.query.url,
     )
+
 
 def _read_exhibit_comparison(
     exhibit: SecFilingDocumentReceipt,
@@ -340,7 +368,8 @@ def _read_exhibit_comparison(
                 expected_operating_income_usd=expected_operating_income_usd,
                 require_usd=require_usd,
             )
-        ) is not None
+        )
+        is not None
     ]
     return pairs[0] if len(pairs) == 1 else None
 
@@ -349,10 +378,13 @@ def is_sec_year_end_exhibit_candidate(
     exhibit: SecFilingDocumentReceipt, *, current_end: date, prior_end: date, cutoff: datetime
 ) -> bool:
     """Archive a matching table candidate; the later immutable read still verifies USD."""
-    return _read_exhibit_comparison(
-        exhibit,
-        current_end=current_end,
-        prior_end=prior_end,
-        cutoff=cutoff,
-        require_usd=False,
-    ) is not None
+    return (
+        _read_exhibit_comparison(
+            exhibit,
+            current_end=current_end,
+            prior_end=prior_end,
+            cutoff=cutoff,
+            require_usd=False,
+        )
+        is not None
+    )
