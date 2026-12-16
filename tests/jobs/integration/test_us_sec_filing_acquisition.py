@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import pytest
 from botocore.exceptions import ReadTimeoutError
 from httpx2 import ByteStream, MockTransport, Response
+from tests.engine.data_collection.providers import test_sec_year_end_release as release_fixture
 from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_sec_filing_cover as cover
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec
@@ -21,6 +22,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SEC_TICKER_EXCHANGE_URL,
     SecEdgarQuery,
     read_sec_financial_filings,
+    read_sec_periodic_submission_metadata,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
@@ -37,6 +39,7 @@ from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_fina
 from baibai_jobs.integration.us_sec_source import (
     USSecDailySource,
     USSecSourceConfig,
+    read_retained_sec_year_end_release,
     read_saved_sec_json,
 )
 
@@ -1368,3 +1371,121 @@ def test_named_research_rejects_an_ambiguous_listing_without_a_provider_request(
     assert result.research_latest == "listing_unavailable"
     assert result.checkpoint == before
     assert len(wire.starts) == start
+
+
+@pytest.mark.parametrize("mode", ["annual", "newer_quarter", "lost_read", "denied"])
+def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target, monkeypatch, mode):
+    store = _Store()
+    # ADI values from the exact official table, with the issuer identity of this mock roster.
+    annual, release, older = _ACC_A, _ACC_B, _OLDER_FY
+    form = "10-K"
+    index_query = SecFilingDocumentQuery(_CIK, release)
+    exhibit_query = SecFilingDocumentQuery(_CIK, release, "adiq426exhibit991.htm")
+    index_body = release_fixture._INDEX.replace(
+        release_fixture._EXHIBIT_QUERY.url.encode(), exhibit_query.url.encode()
+    ).replace(release_fixture._RELEASE.encode(), release.encode())
+    rows = {
+        annual: (form, "2026-11-24T21:00:00Z", "2026-10-31", "year.htm"),
+        release: ("8-K", "2026-11-24T12:03:22Z", "2026-11-24", "current.htm"),
+        older: ("10-K", "2025-11-25T21:00:00Z", "2025-11-01", "older.htm"),
+    }
+    if mode == "newer_quarter":
+        rows[_FY] = ("10-Q", _ACCEPTED_2, "2026-11-22", "newer.htm")
+
+    class ReleaseArchive(_ExpectedArchive):
+        def request(self, request):
+            url = str(request.url)
+            if url in (index_query.url, exhibit_query.url):
+                self.starts.append(url)
+                self.times.append(self.clock)
+                return _text(
+                    request, index_body if url == index_query.url else release_fixture._EXHIBIT
+                )
+            response = super().request(request)
+            if url != _SUBMISSIONS:
+                return response
+            payload = loads(response.read())
+            recent = payload["filings"]["recent"]
+            recent["items"] = [
+                "2.02,9.01" if acc == release else "" for acc in recent["accessionNumber"]
+            ]
+            return _whole(request, payload)
+
+    wire = ReleaseArchive(store, target, rows=rows, indexed={annual}, preclose_recent=True)
+    assert wire.source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    previous = read_sec_intake_current(store)
+    if mode in ("lost_read", "denied"):
+        save = us_sec_source._save_sec_original
+        failure = R2Error(
+            "optional exhibit storage fault", http_status=403 if mode == "denied" else None
+        )
+        attempts = []
+
+        def fail_optional_exhibit(store, receipt, **kwargs):
+            query = getattr(receipt, "query", None)
+            if query == exhibit_query:
+                attempts.append(query)
+                if mode == "lost_read":
+                    raise failure from ReadTimeoutError(endpoint_url="https://r2.test")
+                raise failure
+            return save(store, receipt, **kwargs)
+
+        monkeypatch.setattr(us_sec_source, "_save_sec_original", fail_optional_exhibit)
+        puts = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+        with pytest.raises(R2Error) as caught:
+            wire.source.advance_periodic_filings(
+                target, deadline=target.price_close_at, max_filings=1
+            )
+        assert caught.value is failure
+        assert attempts == [exhibit_query]
+        saved = read_sec_intake_current(store)
+        if mode == "denied":
+            assert saved == previous
+            assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == puts
+        else:
+            assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == puts + 1
+            assert saved.checkpoint.scanned_through == previous.checkpoint.scanned_through
+            assert saved.checkpoint.pending == previous.checkpoint.pending
+            confirmed = saved.checkpoint.issuers[_CIK].filings[annual]
+            assert confirmed.acquisition == "ready"
+            assert confirmed.year_end_release is None
+        return
+    result = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert result.outcomes == {(_CIK, annual): "ready"}
+    issuer = read_sec_intake_current(store).checkpoint.issuers[_CIK]
+    refs = issuer.filings[annual].year_end_release
+    if mode == "newer_quarter":
+        assert refs is None
+        assert "year_end_release" not in issuer.filings[annual].model_dump()
+        assert index_query.url not in wire.starts
+        assert exhibit_query.url not in wire.starts
+        return
+    assert refs is not None
+    assert issuer.submissions is not None
+    assert tuple(wire.starts[-2:]) == (index_query.url, exhibit_query.url)
+    assert wire.starts.count(_FACTS) == 1
+    assert wire.starts.count(index_query.url) == wire.starts.count(exhibit_query.url) == 1
+    sub = read_saved_sec_json(store, issuer.submissions, SecEdgarQuery("submissions", _CIK))
+    selected = read_sec_periodic_submission_metadata(sub, annual, cutoff=target.price_close_at)
+    assert selected is not None
+    before = tuple(wire.starts)
+    shared = {
+        "annual": selected,
+        "submissions": sub,
+        "prior_end": date(2025, 11, 1),
+        "expected_annual_revenue_usd": release_fixture._REVENUE_USD,
+        "expected_annual_operating_income_usd": release_fixture._INCOME_USD,
+    }
+    assert (
+        read_retained_sec_year_end_release(store, refs, cutoff=refs.index.received_at, **shared)
+        is None
+    )
+    result_value = read_retained_sec_year_end_release(
+        store, refs, cutoff=target.price_close_at, **shared
+    )
+    assert result_value is not None
+    assert result_value.exhibit_sha256 == refs.exhibit.body_sha256
+    assert result_value.prior_operating_income_usd == 945_212_000
+    assert tuple(wire.starts) == before

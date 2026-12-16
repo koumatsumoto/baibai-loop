@@ -455,7 +455,10 @@ def read_retained_sec_year_end_release(
         return None
     lead = plan[0]
     index = _read_saved_sec_archive(
-        store, refs.index, SecFilingDocumentQuery(lead.issuer_cik, lead.accession), read_body=read_body
+        store,
+        refs.index,
+        SecFilingDocumentQuery(lead.issuer_cik, lead.accession),
+        read_body=read_body,
     )
     query = sec_year_end_exhibit_query(index, lead, cutoff=cutoff)
     if query is None:
@@ -901,7 +904,11 @@ class USSecDailySource:
         companyfacts_no_matching_row: set[SecPeriodicAccession],
         transport: _WindowTransport,
         deadline: datetime,
-    ) -> tuple[SecIssuerReceipts, dict[SecPeriodicAccession, USSecOriginalStatus]]:
+    ) -> tuple[
+        SecIssuerReceipts,
+        dict[SecPeriodicAccession, USSecOriginalStatus],
+        tuple[SecPeriodicSubmissionMetadata, SecEdgarReceipt | None] | None,
+    ]:
         query = SecEdgarQuery("submissions", cik)
         submissions_ref = max(
             (ref for ref in (previous.submissions, identity_submissions) if ref is not None),
@@ -923,9 +930,14 @@ class USSecDailySource:
                 )
             except _RetainedSecOriginalNotVerified:
                 # Submissions is shared by every accession of this issuer.
-                return previous, {
-                    (cik, accession): "retained_original_not_verified" for accession in accessions
-                }
+                return (
+                    previous,
+                    {
+                        (cik, accession): "retained_original_not_verified"
+                        for accession in accessions
+                    },
+                    None,
+                )
 
             release_submissions = submissions
             native = (
@@ -1028,9 +1040,13 @@ class USSecDailySource:
                 outcomes.update(
                     {(cik, accession): "retained_original_not_verified" for accession in need_facts}
                 )
-                return SecIssuerReceipts(
-                    submissions=submissions_ref, companyfacts=facts_ref, filings=origins
-                ), outcomes
+                return (
+                    SecIssuerReceipts(
+                        submissions=submissions_ref, companyfacts=facts_ref, filings=origins
+                    ),
+                    outcomes,
+                    None,
+                )
             available = (
                 available_sec_companyfacts_accessions(facts, fact_targets, cutoff=self._clock())
                 if facts is not None
@@ -1068,48 +1084,27 @@ class USSecDailySource:
                     )
                     status = "ready"
                 outcomes[cik, accession] = status
-        # Spend at most a single optional release pair in an eligible issuer's existing work slot.
-        # A named or ordinary source run must not search an independent 8-K universe.
         annuals = [
             filing
             for accession, filing in need_facts.items()
             if filing.form == "10-K" and outcomes.get((cik, accession)) == "ready"
         ]
+        release_work = None
         if len(annuals) == 1:
             annual = annuals[0]
-            original = origins[annual.accession]
             retained = previous.filings.get(annual.accession)
             if retained is not None and retained.year_end_release is not None:
-                origins[annual.accession] = original.model_copy(
+                originals = origins[annual.accession]
+                origins[annual.accession] = originals.model_copy(
                     update={"year_end_release": retained.year_end_release}
                 )
-            elif self._clock() + _RESPONSE_MARGIN < deadline and not self._access.paused:
-                try:
-                    if release_submissions is None and submissions_ref is not None:
-                        # The cold issuer slot already inspected this same original, not a new API GET.
-                        release_submissions = _read_retained_for_acquisition(
-                            read_saved_sec_json, store, submissions_ref, SecEdgarQuery("submissions", cik)
-                        )
-                    release = (
-                        self._year_end_release_originals(
-                            store,
-                            annual,
-                            release_submissions,
-                            transport=transport,
-                            deadline=deadline,
-                        )
-                        if release_submissions is not None
-                        else None
-                    )
-                except (_RetainedSecOriginalNotVerified, AcquisitionDeadlineExceeded):
-                    release = None
-                if release is not None:
-                    origins[annual.accession] = original.model_copy(update={"year_end_release": release})
-        return SecIssuerReceipts(
-            submissions=submissions_ref,
-            companyfacts=facts_ref,
-            filings=origins,
-        ), outcomes
+            else:
+                release_work = annual, release_submissions
+        return (
+            SecIssuerReceipts(submissions=submissions_ref, companyfacts=facts_ref, filings=origins),
+            outcomes,
+            release_work,
+        )
 
     def _discovery_failure(self, reason: USSecIndexDiscoveryStatus) -> USSecIndexDiscoveryStatus:
         return "provider_paused" if self._access.paused else reason
@@ -1460,7 +1455,7 @@ class USSecDailySource:
                     if self._clock() >= acquisition_end:
                         break
                     before = issuers.get(cik, SecIssuerReceipts())
-                    result, progress = self._acquire_issuer(
+                    result, progress, release_work = self._acquire_issuer(
                         store,
                         cik,
                         accessions,
@@ -1474,7 +1469,43 @@ class USSecDailySource:
                     )
                     if result != before:
                         issuers[cik] = result
+                    # Record the completed periodic outcome before doing optional archive IO.
+                    # The existing uncertain-transport seal can now retain it if that IO fails.
                     outcomes.update(progress)
+                    if (
+                        release_work is not None
+                        and not self._access.paused
+                        and self._clock() + _RESPONSE_MARGIN < deadline
+                    ):
+                        annual, submissions = release_work
+                        try:
+                            if submissions is None and result.submissions is not None:
+                                submissions = _read_retained_for_acquisition(
+                                    read_saved_sec_json,
+                                    store,
+                                    result.submissions,
+                                    SecEdgarQuery("submissions", cik),
+                                )
+                            release = (
+                                self._year_end_release_originals(
+                                    store,
+                                    annual,
+                                    submissions,
+                                    transport=transport,
+                                    deadline=deadline,
+                                )
+                                if submissions is not None
+                                else None
+                            )
+                        except (_RetainedSecOriginalNotVerified, AcquisitionDeadlineExceeded):
+                            release = None
+                        if release is not None:
+                            ready = result.filings[annual.accession].model_copy(
+                                update={"year_end_release": release}
+                            )
+                            issuers[cik] = result.model_copy(
+                                update={"filings": result.filings | {annual.accession: ready}}
+                            )
             except R2Error as error:
                 if error.transport_uncertain and self._clock() < deadline:
                     # Seal only issuers with confirmed filings. Leave discovery and its queue

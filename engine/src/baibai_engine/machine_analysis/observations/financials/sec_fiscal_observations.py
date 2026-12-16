@@ -119,9 +119,7 @@ def with_reported_year_end_quarter(
     return replace(issuer, year_end_release=release)
 
 
-def _comparable_fiscal_years(
-    current: SecReportedDuration, prior: SecReportedDuration
-) -> bool:
+def _comparable_fiscal_years(current: SecReportedDuration, prior: SecReportedDuration) -> bool:
     days = ((current.end - current.start).days + 1, (prior.end - prior.start).days + 1)
     # Calendar leap days are comparable; a change from a 52- to a 53-week year is not.
     return (

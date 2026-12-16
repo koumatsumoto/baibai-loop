@@ -577,9 +577,10 @@ def read_sec_year_end_release_lead(
             form not in ("8-K", "8-K/A")
             or not isinstance(items, str)
             or "2.02" not in {item.strip() for item in items.split(",")}
-            or (times := _native_period_times(accepted, report_date, received_at=receipt.received_at))
-            is None
         ):
+            continue
+        times = _native_period_times(accepted, report_date, received_at=receipt.received_at)
+        if times is None:
             continue
         accepted_at, report_day = times
         if not annual.report_end < report_day <= annual.accepted_at.date():
@@ -588,8 +589,10 @@ def read_sec_year_end_release_lead(
             return None
         if accepted_at > annual.accepted_at:
             continue
-        if not isinstance(accession, str) or counts[accession] != 1 or not _ACCESSION.fullmatch(
-            accession
+        if (
+            not isinstance(accession, str)
+            or counts[accession] != 1
+            or not _ACCESSION.fullmatch(accession)
         ):
             return None
         candidates.append(

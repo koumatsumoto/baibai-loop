@@ -328,11 +328,7 @@ def _read_native_periods(
         if pending:
             return pending  # A failed original reopen keeps its existing incomplete-replay marker.
         raise
-    return (
-        (result, current, filings.amended_annual_ends)
-        if result is not None
-        else pending
-    )
+    return (result, current, filings.amended_annual_ends) if result is not None else pending
 
 
 def _read_selected_periods(

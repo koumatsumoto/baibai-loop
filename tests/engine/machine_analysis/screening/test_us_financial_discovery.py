@@ -495,9 +495,44 @@ def test_direct_q4_cannot_advance_or_replace_the_chosen_annual_evidence(mismatch
         "issuer": {"issuer_cik": "0000001234"},
         "late": {"received_at": _CUTOFF + timedelta(microseconds=1)},
     }[mismatch]
-    assert with_reported_year_end_quarter(
-        issuer, annual, replace(release, **change), cutoff=_CUTOFF
-    ) == issuer
-    assert with_reported_year_end_quarter(
-        issuer, replace(annual, prior_year=None), release, cutoff=_CUTOFF
-    ) == issuer
+    assert (
+        with_reported_year_end_quarter(issuer, annual, replace(release, **change), cutoff=_CUTOFF)
+        == issuer
+    )
+    assert (
+        with_reported_year_end_quarter(
+            issuer, replace(annual, prior_year=None), release, cutoff=_CUTOFF
+        )
+        == issuer
+    )
+
+
+def test_annual_cadence_transition_does_not_admit_a_year_end_release():
+    issuer, annual, release = _adi_annual_release()
+    # Different 53/52-week durations even when the year ends agree with the exhibit.
+    current = SecReportedDuration(
+        annual.current_year.start - timedelta(days=7), annual.current_year.end
+    )
+    prior = SecReportedDuration(
+        annual.prior_year.start - timedelta(days=7), annual.prior_year.end - timedelta(days=7)
+    )
+    annual = replace(annual, current_year=current, prior_year=prior)
+    release = replace(release, prior_end=prior.end)
+    assert with_reported_year_end_quarter(issuer, annual, release, cutoff=_CUTOFF) == issuer
+
+
+def test_primary_current_quarter_keeps_its_comparison_when_the_release_would_disagree():
+    issuer, annual, release = _adi_annual_release()
+    source = _issuer()
+    assert isinstance(source.periodic, tuple)
+    primary_quarter = tuple(
+        replace(
+            row,
+            current_period=SecReportedDuration(date(2026, 8, 2), release.current_end),
+            prior_period=SecReportedDuration(date(2025, 8, 3), release.prior_end),
+        )
+        for row in source.periodic
+        if row.basis == "quarter"
+    )
+    fixed = replace(issuer, periodic=primary_quarter)
+    assert with_reported_year_end_quarter(fixed, annual, release, cutoff=_CUTOFF) == fixed

@@ -79,7 +79,14 @@ def read_us_discovery_context(
     page: int,
     question: str | None = None,
 ) -> dict[str, Any]:
-    if question not in (None, "earning_power", "operating_recovery", "input_gap", "universe"):
+    if question not in (
+        None,
+        "earning_power",
+        "operating_recovery",
+        "financial_only",
+        "input_gap",
+        "universe",
+    ):
         raise ValueError("unsupported US discovery question")
     cutoff_day = known_at.astimezone(_NY).date()
     as_of = as_of or cutoff_day
@@ -134,6 +141,9 @@ def _read_page(
         )
     elif question is None:
         matched = tuple(admitted)
+    elif question == "financial_only":
+        # テクニカル未判定でも財務から調べられる。未判定を不成立には変えない。
+        matched = tuple(row for row in admitted if row.technical_state != "matched")
     elif question == "earning_power":
         matched = tuple(
             row
