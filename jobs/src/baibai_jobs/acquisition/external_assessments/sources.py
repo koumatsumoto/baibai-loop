@@ -38,6 +38,8 @@ from baibai_jobs.acquisition.external_assessments.staging import (
 from baibai_jobs.integration.external_assessment_ready import PreparedPlan, prepare_saved_stages
 from baibai_jobs.schedule import external_assessment_cycle_end, external_assessment_target_date
 
+_PUBLISHED_STATUSES = ("already_published", "already_partially_published")
+
 
 def require_source(plan: RunPlan, source: str) -> None:
     if plan.sources != (source,):
@@ -168,6 +170,10 @@ def acquire_source(
                 collect_before=collect_before,
             )
             requests_made += cast("int", report["provider_requests"])
+            if report.get("status") in _PUBLISHED_STATUSES:
+                # Integration may seal the plan between cohorts. Its receipt supersedes stages.
+                del report["http_requests"]  # Only counts the skipped cohort.
+                return {**report, "source": source, "provider_requests": requests_made}
             if report.get("stop_reason") or report.get("cohort_complete") is not True:
                 stop_reason = cast("str", report.get("stop_reason") or "incomplete")
                 break
@@ -356,8 +362,7 @@ def main(argv: list[str] | None = None) -> int:
                                 receipt["state_counts"] = state["state_counts"]
                             print(f"receipt={json.dumps(receipt)}", file=stream)
                 success = bool(ready) or all(
-                    row["status"] in {"already_published", "already_partially_published"}
-                    for row in states.values()
+                    row["status"] in _PUBLISHED_STATUSES for row in states.values()
                 )
             else:
                 source = cast("ExternalAssessmentSource", args.source)
@@ -378,11 +383,7 @@ def main(argv: list[str] | None = None) -> int:
                     source=source,
                     collect_before=external_assessment_cycle_end(cycle) if cycle else None,
                 )
-                success = report["status"] in {
-                    "acquired",
-                    "already_published",
-                    "already_partially_published",
-                }
+                success = report["status"] in ("acquired", *_PUBLISHED_STATUSES)
         if args.report_output is not None:
             from baibai_engine.storage.json import write_json_atomic
 
