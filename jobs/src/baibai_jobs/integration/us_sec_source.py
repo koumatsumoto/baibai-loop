@@ -37,6 +37,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     read_sec_periodic_submission_metadata,
     read_sec_periodic_submissions,
     read_sec_ticker_exchange,
+    read_sec_year_end_release_lead,
     restore_sec_edgar_receipt,
     sec_user_agent,
 )
@@ -49,6 +50,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecIssuerReceipts,
     SecOriginalStore,
     SecRawReceipt,
+    SecYearEndReleaseReceipts,
     read_sec_intake_current,
     read_sec_original,
     write_sec_intake_current,
@@ -59,6 +61,12 @@ from baibai_engine.data_collection.providers.sec_filing_archive import (
     SecFilingDocumentReceipt,
     available_sec_companyfacts_accessions,
     capture_sec_filing_document,
+)
+from baibai_engine.data_collection.providers.sec_year_end_release import (
+    SecYearEndRelease,
+    is_sec_year_end_exhibit_candidate,
+    read_sec_year_end_release,
+    sec_year_end_exhibit_query,
 )
 from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
@@ -307,7 +315,11 @@ def read_saved_sec_json(
 
 
 def _read_saved_sec_archive(
-    store: VerifiedObjectMetadataReader, ref: SecRawReceipt, query: SecFilingDocumentQuery
+    store: VerifiedObjectMetadataReader,
+    ref: SecRawReceipt,
+    query: SecFilingDocumentQuery,
+    *,
+    read_body: Callable[[SecRawReceipt], bytes] | None = None,
 ) -> SecFilingDocumentReceipt:
     if ref.url != query.url or ref.attempt_id is None:
         raise ValueError("saved SEC archive does not identify the requested original")
@@ -316,7 +328,9 @@ def _read_saved_sec_archive(
         ref.attempt_id,
         ref.received_at,
         ref.status_code,
-        read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size),
+        read_body(ref)
+        if read_body is not None
+        else read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size),
         None,
         ref.headers,
     )
@@ -417,6 +431,46 @@ def read_retained_sec_filing(
     if not _primary_matches(primary, filing, cutoff=cutoff):
         raise ValueError("SEC primary document differs from the selected filing")
     return primary
+
+
+def read_retained_sec_year_end_release(
+    store: VerifiedObjectMetadataReader,
+    refs: SecYearEndReleaseReceipts,
+    *,
+    submissions: SecEdgarReceipt,
+    annual: SecPeriodicSubmissionMetadata,
+    prior_end: date,
+    cutoff: datetime,
+    expected_annual_revenue_usd: tuple[int, int] | None,
+    expected_annual_operating_income_usd: tuple[int, int] | None,
+    read_body: Callable[[SecRawReceipt], bytes] | None = None,
+) -> SecYearEndRelease | None:
+    """Reopen one already retained Q4 exhibit using the same pinned fiscal evidence."""
+    plan = read_sec_year_end_release_lead(
+        submissions, annual, cutoff=cutoff, has_complete_quarter=False
+    )
+    if plan is None or plan[1] != prior_end:
+        return None
+    if max(refs.index.received_at, refs.exhibit.received_at) > cutoff:
+        return None
+    lead = plan[0]
+    index = _read_saved_sec_archive(
+        store, refs.index, SecFilingDocumentQuery(lead.issuer_cik, lead.accession), read_body=read_body
+    )
+    query = sec_year_end_exhibit_query(index, lead, cutoff=cutoff)
+    if query is None:
+        return None
+    exhibit = _read_saved_sec_archive(store, refs.exhibit, query, read_body=read_body)
+    return read_sec_year_end_release(
+        index,
+        exhibit,
+        lead=lead,
+        annual=annual,
+        prior_end=prior_end,
+        cutoff=cutoff,
+        expected_annual_revenue_usd=expected_annual_revenue_usd,
+        expected_annual_operating_income_usd=expected_annual_operating_income_usd,
+    )
 
 
 def _save_sec_original(
@@ -790,6 +844,50 @@ class USSecDailySource:
             index=index_ref, cover=_save_sec_original(store, cover, prior=prior.cover)
         )
 
+    def _year_end_release_originals(
+        self,
+        store: SecOriginalStore,
+        annual: SecPeriodicSubmissionMetadata,
+        submissions: SecEdgarReceipt,
+        *,
+        transport: _WindowTransport,
+        deadline: datetime,
+    ) -> SecYearEndReleaseReceipts | None:
+        # A selected native annual currently emits no direct Q4 comparison.
+        # Do not acquire an auxiliary exhibit for a newer accepted quarterly or competing annual.
+        plan = read_sec_year_end_release_lead(
+            submissions, annual, cutoff=self._clock(), has_complete_quarter=False
+        )
+        if plan is None or self._clock() >= deadline:
+            return None
+        lead, prior_end = plan
+        index = self._archive_original(
+            store,
+            SecFilingDocumentQuery(lead.issuer_cik, lead.accession),
+            None,
+            transport=transport,
+            deadline=deadline,
+        )
+        if index is None:
+            return None
+        query = sec_year_end_exhibit_query(index, lead, cutoff=self._clock())
+        if query is None or self._clock() >= deadline:
+            return None
+        exhibit = self._archive_original(store, query, None, transport=transport, deadline=deadline)
+        if (
+            exhibit is None
+            or exhibit.received_at < index.received_at
+            or not is_sec_year_end_exhibit_candidate(
+                exhibit, current_end=annual.report_end, prior_end=prior_end, cutoff=self._clock()
+            )
+            or self._clock() >= deadline
+        ):
+            return None
+        # The pair is published only after both original bodies pass admission.
+        return SecYearEndReleaseReceipts(
+            index=_save_sec_original(store, index), exhibit=_save_sec_original(store, exhibit)
+        )
+
     def _acquire_issuer(
         self,
         store: SecOriginalStore,
@@ -810,6 +908,7 @@ class USSecDailySource:
             key=lambda ref: ref.received_at,
             default=None,
         )
+        release_submissions = observed_submissions
         if observed_submissions is not None:
             # Named research supplies the exact verified receipt used for selection.
             submissions_ref = _save_sec_original(store, observed_submissions)
@@ -828,6 +927,7 @@ class USSecDailySource:
                     (cik, accession): "retained_original_not_verified" for accession in accessions
                 }
 
+            release_submissions = submissions
             native = (
                 read_sec_periodic_submissions(submissions, cutoff=self._clock())
                 if submissions is not None
@@ -846,6 +946,7 @@ class USSecDailySource:
                 if fresh is not None and self._clock() < deadline:
                     submissions_ref = _save_sec_original(store, fresh)
                     native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
+                    release_submissions = fresh
                     missing_status = "accession_unverified"
 
         origins = dict(previous.filings)
@@ -967,6 +1068,43 @@ class USSecDailySource:
                     )
                     status = "ready"
                 outcomes[cik, accession] = status
+        # Spend at most a single optional release pair in an eligible issuer's existing work slot.
+        # A named or ordinary source run must not search an independent 8-K universe.
+        annuals = [
+            filing
+            for accession, filing in need_facts.items()
+            if filing.form == "10-K" and outcomes.get((cik, accession)) == "ready"
+        ]
+        if len(annuals) == 1:
+            annual = annuals[0]
+            original = origins[annual.accession]
+            retained = previous.filings.get(annual.accession)
+            if retained is not None and retained.year_end_release is not None:
+                origins[annual.accession] = original.model_copy(
+                    update={"year_end_release": retained.year_end_release}
+                )
+            elif self._clock() + _RESPONSE_MARGIN < deadline and not self._access.paused:
+                try:
+                    if release_submissions is None and submissions_ref is not None:
+                        # The cold issuer slot already inspected this same original, not a new API GET.
+                        release_submissions = _read_retained_for_acquisition(
+                            read_saved_sec_json, store, submissions_ref, SecEdgarQuery("submissions", cik)
+                        )
+                    release = (
+                        self._year_end_release_originals(
+                            store,
+                            annual,
+                            release_submissions,
+                            transport=transport,
+                            deadline=deadline,
+                        )
+                        if release_submissions is not None
+                        else None
+                    )
+                except (_RetainedSecOriginalNotVerified, AcquisitionDeadlineExceeded):
+                    release = None
+                if release is not None:
+                    origins[annual.accession] = original.model_copy(update={"year_end_release": release})
         return SecIssuerReceipts(
             submissions=submissions_ref,
             companyfacts=facts_ref,
