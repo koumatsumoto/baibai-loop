@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from hashlib import sha256
 from heapq import heappop_max, heappush_max
@@ -34,6 +35,7 @@ from baibai_engine.data_collection.providers.sec_sic import (
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecFilingWitness,
+    SecIssuerUsdObservation,
     SecPublicFilingObservation,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
@@ -46,6 +48,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalYearInput,
     SecIssuerFinancialObservations,
     observe_sec_issuer_financials,
+    with_reported_year_end_quarter,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_operands import (
     SecParentEquity,
@@ -80,6 +83,7 @@ from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2Operat
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, latest_periodic_accession
 from baibai_jobs.integration.us_sec_source import (
     _WindowCheckedStore,
+    read_retained_sec_year_end_release,
     read_saved_sec_directory,
     read_saved_sec_json,
 )
@@ -90,7 +94,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v28"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v30"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -214,15 +218,21 @@ def _issuer_refs(
     for cik, refs in issuers.items():
         if not _eligible(refs.submissions, cutoff) or not _eligible(refs.companyfacts, cutoff):
             continue
-        filings = {
-            accession: row.model_copy(
+        filings = {}
+        for accession, row in refs.filings.items():
+            if not _eligible(row.index, cutoff):
+                continue
+            release = row.year_end_release
+            if release is not None and not (
+                _eligible(release.index, cutoff) and _eligible(release.exhibit, cutoff)
+            ):
+                release = None
+            filings[accession] = row.model_copy(
                 update={
                     "cover": row.cover if _eligible(row.cover, cutoff) else None,
+                    "year_end_release": release,
                 }
             )
-            for accession, row in refs.filings.items()
-            if _eligible(row.index, cutoff)
-        }
         if filings:
             usable[cik] = refs.model_copy(update={"filings": filings})
     return usable
@@ -261,7 +271,7 @@ def _read_native_periods(
     *,
     cutoff: datetime,
 ) -> (
-    tuple[SecFiscalSelection, str, frozenset[date]]
+    tuple[SecFiscalSelection, SecPeriodicSubmissionMetadata, frozenset[date]]
     | Literal["periodic_source_missing", "invalid_periodic_evidence"]
     | None
 ):
@@ -318,11 +328,7 @@ def _read_native_periods(
         if pending:
             return pending  # A failed original reopen keeps its existing incomplete-replay marker.
         raise
-    return (
-        (result, current.primary_document, filings.amended_annual_ends)
-        if result is not None
-        else pending
-    )
+    return (result, current, filings.amended_annual_ends) if result is not None else pending
 
 
 def _read_selected_periods(
@@ -360,6 +366,34 @@ def _read_selected_periods(
         facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
     )
     return select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
+
+
+def _reported_annual_usd_pair(
+    issuer: SecIssuerFinancialObservations,
+    period: SecFiscalYearInput,
+    metric: Literal["revenue", "operating_income"],
+) -> tuple[int, int] | None:
+    if not isinstance(issuer.periodic, tuple) or period.prior_year is None:
+        return None
+    for row in issuer.periodic:
+        if (
+            row.basis != "annual"
+            or row.metric != metric
+            or (row.current_period, row.prior_period) != (period.current_year, period.prior_year)
+        ):
+            continue
+        current, prior = row.current, row.prior
+        if (
+            isinstance(current, SecIssuerUsdObservation)
+            and isinstance(prior, SecIssuerUsdObservation)
+            and current.concept == prior.concept
+            and current.amount.is_finite()
+            and prior.amount.is_finite()
+            and current.amount == current.amount.to_integral_value()
+            and prior.amount == prior.amount.to_integral_value()
+        ):
+            return int(current.amount), int(prior.amount)
+    return None
 
 
 def read_fixed_us_sec_financial(
@@ -577,7 +611,8 @@ def _read_fixed(
             return replace(
                 initial, periodic=native
             ), {}  # Supersede the old quarter for this issuer.
-        selected, primary, amended_years = native
+        selected, filing_metadata, amended_years = native
+        primary = filing_metadata.primary_document
         period, year = selected.periodic, selected.preceding_year
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
             # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
@@ -616,6 +651,7 @@ def _read_fixed(
             else industry.category == "non_financial"
         )
         eq, ttm = None, None
+        annual_amount = None
         if isinstance(period, SecFiscalQuarterInput):
             derived, margin_applicable = observe_sec_quarter_inputs(
                 period,
@@ -628,10 +664,53 @@ def _read_fixed(
         elif isinstance(replayed.periodic, tuple):
             # Year-end equity is a reported balance, not a reconstructed fourth quarter.
             eq = observe_sec_year_end_equity(period, expected_cik=cik, cutoff=cutoff)
+            release_refs = refs.filings[period.filing.accession].year_end_release
+            if (
+                release_refs is not None
+                and period.prior_year is not None
+                and period.prior_year.end not in amended_years
+                and not any(
+                    row.basis == "quarter" and row.current_period.end == period.report_end
+                    for row in replayed.periodic
+                )
+            ):
+                annual_operating = _reported_annual_usd_pair(replayed, period, "operating_income")
+                try:
+                    release = read_retained_sec_year_end_release(
+                        store,
+                        release_refs,
+                        submissions=recent,
+                        annual=filing_metadata,
+                        prior_end=period.prior_year.end,
+                        cutoff=cutoff,
+                        expected_annual_revenue_usd=_reported_annual_usd_pair(
+                            replayed, period, "revenue"
+                        ),
+                        expected_annual_operating_income_usd=annual_operating,
+                        read_body=body,
+                    )
+                except (OSError, ValueError, LakePublishError):
+                    release = None  # Optional reopen failure does not discard the original 10-K.
+                if release is not None:
+                    observed_issuer = with_reported_year_end_quarter(
+                        observed_issuer, period, release, cutoff=cutoff
+                    )
+                    if (
+                        observed_issuer.year_end_release is not None
+                        and annual_operating is not None
+                    ):
+                        annual_amount = USTTMOperatingIncome(
+                            cik, period.current_year, Decimal(annual_operating[0])
+                        )
         equity = (
             USQuarterEndEquity(eq.issuer_cik, eq.accession, eq.period_end, eq.amount_usd)
             if isinstance(eq, SecParentEquity)
             else None
+        )
+        annual_amount = (
+            USTTMOperatingIncome(ttm.issuer_cik, ttm.period, ttm.amount_usd)
+            if isinstance(ttm, SecTTMOperatingIncome)
+            else annual_amount
         )
         actual_clocks = [
             original_cover.received_at,
@@ -640,6 +719,8 @@ def _read_fixed(
         ]
         if industry is not None and industry.sic is not None:
             actual_clocks.append(industry.received_at)
+        if observed_issuer.year_end_release is not None:
+            actual_clocks.append(observed_issuer.year_end_release.received_at)
         for witness in (period, year):
             if witness is not None and witness.publicly_observed_by is not None:
                 actual_clocks.append(witness.publicly_observed_by.observed_at)
@@ -659,9 +740,7 @@ def _read_fixed(
                 common_stock=observed.common_stock,
                 operating_margin_applicable=margin_applicable,
                 equity=equity if not balance_only or observed.common_stock is True else None,
-                annual=USTTMOperatingIncome(ttm.issuer_cik, ttm.period, ttm.amount_usd)
-                if isinstance(ttm, SecTTMOperatingIncome)
-                else None,
+                annual=annual_amount,
             )
         if balance_only and not any(stock.equity is not None for stock in operands.values()):
             # No comparable statements or usable balance independently worth publishing.
@@ -681,7 +760,14 @@ def _read_fixed(
         originals = (
             ref for filing in refs.filings.values() for ref in (filing.index, filing.cover)
         )
-        return sum(ref.size for ref in (refs.submissions, refs.companyfacts, *originals) if ref)
+        q4 = (
+            ref
+            for filing in refs.filings.values()
+            if (release := filing.year_end_release) is not None
+            for ref in (release.index, release.exhibit)
+        )
+        refs_to_read = (refs.submissions, refs.companyfacts, *originals, *q4)
+        return sum(ref.size for ref in refs_to_read if ref)
 
     for observation, issuer_operands in _ordered_read_waves(
         work, replay_one, width=width, weight=bytes_for

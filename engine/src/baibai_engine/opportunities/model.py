@@ -126,6 +126,14 @@ class Evidence(_Record):
             url = urlsplit(link)
             if url.hostname == "disclosure2dl.edinet-fsa.go.jp":
                 public_path = bool(re.fullmatch(r"/searchdocument/pdf/S[0-9A-Z]{7}\.pdf", url.path))
+            elif url.hostname == "www.jpx.co.jp" and url.path.startswith("/automation/"):
+                public_path = bool(
+                    re.fullmatch(
+                        r"/automation/markets/statistics-equities/daily/files/([0-9]{6})/"
+                        r"stq_\1[0-9]{2}\.pdf",
+                        url.path,
+                    )
+                )
             elif url.hostname == "www.pmi.spglobal.com":
                 # Same canonical public release as the PMI source; not its site or PDF contents.
                 public_path = bool(

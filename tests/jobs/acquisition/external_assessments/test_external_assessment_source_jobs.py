@@ -19,12 +19,18 @@ from tests.helpers.external_assessment_publication import (
 )
 from tests.helpers.external_assessment_publication import integrate_ready_plans
 from tests.helpers.external_assessment_publication import publication as publication
-from tests.helpers.external_assessment_stages import FakeObjectStore, completed_pair, plan
+from tests.helpers.external_assessment_stages import (
+    FakeObjectStore,
+    completed_pair,
+    plan,
+    wire_success,
+)
 
 import baibai_jobs.acquisition.external_assessments.daily as daily
 import baibai_jobs.acquisition.external_assessments.sources as sources
 import baibai_jobs.acquisition.external_assessments.staging as staging
 from baibai_jobs.acquisition.external_assessments.cohorts import new_result, plan_bytes
+from baibai_jobs.acquisition.external_assessments.identity import PARTIAL_TERMINAL_FORMAT
 
 
 def test_source_ids_are_disjoint_and_current_cycle_is_selected(monkeypatch):
@@ -123,6 +129,41 @@ def test_one_source_shares_session_limiter_and_remaining_budget_across_cohorts(
         assert report["status"] == "incomplete"
         assert report["stop_reason"] == "soft_budget"
         assert report["state_counts"]["unattempted"] == 1
+
+
+def test_partial_close_between_cohorts_is_not_reported_as_failed_acquisition(monkeypatch):
+    p = replace(plan(tickers=("6758", "7203"), cohort_size=1), run_id="monex-partial")
+    store = FakeObjectStore()
+    calls = wire_success(monkeypatch, store, p)
+
+    def read_terminal(store, plan):
+        if staging.stage_key(plan, 0) in store.objects:
+            terminal = {
+                "format": PARTIAL_TERMINAL_FORMAT,
+                "plan_sha256": plan.plan_sha256,
+                "release_id": "sealed",
+                "release_manifest_sha256": "a" * 64,
+                "expected_pairs": 2,
+                "observations": 1,
+                "readback": "verified",
+                "state_counts": {"success": 1, "normal_null": 0, "failure": 0, "unattempted": 1},
+                "receipt_date_coverage": {"2026-10-11": {"monex": 1}},
+            }
+            store.seed(
+                staging.prefix(plan.run_id) + "/published.json", json.dumps(terminal).encode()
+            )
+        return staging.read_terminal(store, plan)
+
+    monkeypatch.setattr(daily, "read_terminal", read_terminal)
+    report = sources.acquire_source(store, p, source="monex")
+    assert report["status"] == "already_partially_published"
+    assert report["readback"] == "previously_verified"
+    assert report["state_counts"]["unattempted"] == 1
+    assert report["source"] == "monex"
+    assert report["provider_requests"] == 1
+    assert "http_requests" not in report
+    assert calls == ["6758"]
+    assert ("GET", staging.stage_key(p, 0)) not in store.events
 
 
 @pytest.mark.parametrize("status", [401, 403])
