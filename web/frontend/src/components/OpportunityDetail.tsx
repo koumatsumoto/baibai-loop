@@ -72,7 +72,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
             <div>
               <dt>基準価格（1株）</dt>
-              <dd>{formatLocalAmount(item.quote_price, currency)} <time className="block text-xs font-normal" dateTime={item.quote_date}>{item.quote_date}</time></dd>
+              <dd>{formatLocalAmount(item.quote_price, currency)} <time className="block text-xs font-normal" dateTime={item.quote_date}>{item.quote_date !== item.as_of && '価格日 '}{item.quote_date}</time></dd>
             </div>
             <div>
               <dt>推定1株価値</dt>

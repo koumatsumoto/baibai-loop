@@ -526,7 +526,7 @@ describe('published opportunities', () => {
       probability_of_gain: '0', probability_kind: 'subjective', probability_basis: '価格は横ばいと仮定。',
       scenarios: [{ label: '横ばい', terminal_value: '100', distributions: '0', probability: '1', profit_per_share: '0', return_fraction: '0' }],
     })
-    expect(html).toContain('基準価格 100.00 USD（<time dateTime="2026-12-08">2026-12-08</time>）')
+    expect(html).toContain('基準価格 100.00 USD（価格日 <time dateTime="2026-12-08">2026-12-08</time>）')
     expect(html).toContain('評価 <time dateTime="2026-12-09">2026-12-09</time>')
     expect(html).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
     expect(html).toContain('割安の判断は未確定')
@@ -620,18 +620,24 @@ describe('published opportunities', () => {
 
   it.each([['jp', 'JPY'], ['us', 'USD']] as const)('keeps %s publication time separate from an unchanged assessment and quote', (market, currency) => {
     const older = { ...item, market: market.toUpperCase(), currency, quote_date: '2026-12-04', as_of: '2026-12-07' }
-    const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-09', as_of: '2026-12-10' }
+    const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-10', as_of: '2026-12-10' }
     const view = parseOpportunityView({ ...frame, market: older.market, published_at: '2026-12-10T17:05:00Z', items: [older, newer] }, market)
     const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: view.items, selected: null })))
-    const olderCard = list.split('</li>')[0]
-    expect(olderCard).toContain('100.00 ' + currency + '（<time dateTime="2026-12-04">2026-12-04</time>）')
+    const [olderCard, newerCard] = list.split('</li>')
+    expect(olderCard).toContain('100.00 ' + currency + '（価格日 <time dateTime="2026-12-04">2026-12-04</time>）')
+    expect(newerCard).toContain('100.00 ' + currency + '（<time dateTime="2026-12-10">2026-12-10</time>）')
+    expect(newerCard).not.toContain('価格日')
     expect(olderCard).toContain('評価 <time dateTime="2026-12-07">2026-12-07</time>')
     expect(olderCard).not.toMatch(/一覧公開|2026-12-10|2026-12-11/)
     const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
     expect(report).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
     expect(report).toContain('基準価格（1株）</dt>')
+    expect(report).toContain('<time class="block text-xs font-normal" dateTime="2026-12-04">価格日 2026-12-04</time>')
     expect(report).toContain('推定1株価値</dt>')
     expect(report).not.toMatch(/2026-12-10|2026-12-11/)
+    const sameDay = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[1] }))
+    expect(sameDay).toContain('<time class="block text-xs font-normal" dateTime="2026-12-10">2026-12-10</time>')
+    expect(sameDay).not.toContain('価格日')
   })
 
   it('preserves a partial assessment without turning an omitted perspective into neutral', () => {
