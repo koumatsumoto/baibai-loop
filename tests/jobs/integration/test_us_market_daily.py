@@ -621,6 +621,32 @@ def test_partial_same_count_changed_identity_uses_independent_prices(run, partia
     assert [bar.asset_id for bar in current.day.bars if bar.symbol == "S27"] == [UUID(int=200)]
 
 
+@pytest.mark.parametrize("queued", [False, True])
+def test_later_roster_cannot_replace_the_partial_scope_of_an_earlier_close(
+    run, partial_day, queued
+):
+    _, assets, store, saved = partial_day
+    assets[27] = _asset(200, "S27")
+    stamp = _NEXT_TUE_ORIGIN if queued else _MON_ORIGIN
+
+    def no_split_request(request, _):
+        pytest.fail(f"changed scope must not trigger split SIP: {request.url.path}")
+
+    code, report, calls, _ = run(
+        stamp,
+        origin=_MON_ORIGIN,
+        received_at=_MON_ORIGIN,
+        assets=assets,
+        split_reply=no_split_request,
+    )
+    assert code == 0, report
+    assert "/v2/stocks/bars" not in calls
+    assert report["sip_prices"]["status"] == "partial"
+    assert report["sip_prices"]["retry_status"] == "request_scope_changed"
+    assert report["sip_prices"]["scope_sha256"] == saved.day.scope_sha256
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
+
+
 def test_weekend_has_no_master_update_and_reuses_last_closed_friday(run):
     stamp = datetime(2026, 11, 28, 13, 43, tzinfo=UTC)
     result, report, calls, store = run(stamp, outgoing_at=_FRI_ORIGIN)
