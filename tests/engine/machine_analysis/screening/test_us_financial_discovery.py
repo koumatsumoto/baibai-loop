@@ -16,13 +16,17 @@ from tests.engine.machine_analysis.observations.financials.test_sec_fiscal_obser
 )
 from tests.engine.machine_analysis.screening import test_financial_growth as jp
 
+from baibai_engine.data_collection.providers.sec_year_end_release import SecYearEndRelease
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
     SecReportedDuration,
+    sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalYearInput,
     observe_sec_issuer_financials,
+    with_reported_year_end_quarter,
 )
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USIssuerCapitalization,
@@ -357,3 +361,178 @@ def test_same_issuer_classes_keep_distinct_symbols_and_other_issuers_do_not_gain
     )
     with pytest.raises(ValueError, match="does not identify"):
         evaluate_us_financial_discovery("DIFFERENT", **values)
+
+
+def _adi_annual_release():
+    cik = "0000006281"
+    quarter = _quarter(cik)
+    annual_id, release_id = f"{cik}-26-000089", f"{cik}-26-000087"
+    current = SecReportedDuration(date(2025, 11, 2), date(2026, 10, 31))
+    prior = SecReportedDuration(date(2024, 11, 3), date(2025, 11, 1))
+    accepted = datetime(2026, 11, 24, 12, 3, 22, tzinfo=UTC)
+    received = accepted + timedelta(hours=4)
+    gaap = {
+        tag: {
+            "units": {
+                "USD": [
+                    {
+                        "accn": annual_id,
+                        "form": "10-K",
+                        "start": span.start.isoformat(),
+                        "end": span.end.isoformat(),
+                        "val": amount,
+                    }
+                    for span, amount in zip((current, prior), amounts, strict=True)
+                ]
+            }
+        }
+        for tag, amounts in (
+            (
+                "RevenueFromContractWithCustomerExcludingAssessedTax",
+                (15_179_047_000, 11_019_707_000),
+            ),
+            ("OperatingIncomeLoss", (5_858_189_000, 2_932_496_000)),
+        )
+    }
+    raw = dumps({"cik": int(cik), "facts": {"us-gaap": gaap}}).encode()
+    capture = replace(quarter.capture, body=raw, body_sha256=sha256(raw).hexdigest())
+    annual = SecFiscalYearInput(
+        capture,
+        replace(
+            quarter.filing,
+            form="10-K",
+            accession=annual_id,
+            accepted_at=received,
+            published_at=None,
+            publication_ref=None,
+        ),
+        current,
+        prior,
+        SecPublicFilingObservation(
+            cik,
+            annual_id,
+            _CUTOFF,
+            "annual-index",
+            sec_filing_index_url(cik, annual_id),
+            current.end,
+        ),
+    )
+    (issuer,) = observe_sec_issuer_financials(_subjects(cik, "ADI"), {cik: annual}, cutoff=_CUTOFF)
+    assert isinstance(issuer.periodic, tuple)
+    assert all(row.basis == "annual" for row in issuer.periodic)
+    release = SecYearEndRelease(
+        issuer_cik=cik,
+        annual_accession=annual_id,
+        release_accession=release_id,
+        current_end=current.end,
+        prior_end=prior.end,
+        current_revenue_usd=4_373_420_000,
+        prior_revenue_usd=3_076_117_000,
+        current_operating_income_usd=1_868_514_000,
+        prior_operating_income_usd=945_212_000,
+        accepted_at=accepted,
+        received_at=received,
+        index_receipt_id="release-index",
+        index_sha256="a" * 64,
+        exhibit_receipt_id="exhibit",
+        exhibit_sha256="b" * 64,
+        exhibit_url=(
+            "https://www.sec.gov/Archives/edgar/data/6281/000000628126000087/adiq426exhibit991.htm"
+        ),
+    )
+    return issuer, annual, release
+
+
+def test_direct_adi_q4_uses_existing_discovery_rules_without_rewriting_annual_rows():
+    issuer, annual, release = _adi_annual_release()
+    values = _inputs(issuer)
+    values.update(
+        equity=replace(values["equity"], amount_usd=Decimal(33_908_669_000)),
+        annual=USTTMOperatingIncome(issuer.issuer_cik, annual.current_year, Decimal(5_858_189_000)),
+        capitalization=None,
+    )
+    old = evaluate_us_financial_discovery("ADI", **values)
+    assert old.growth.missing == ("quarter_comparatives_missing",)
+    assert not old.admits_research
+
+    fixed = with_reported_year_end_quarter(issuer, annual, release, cutoff=_CUTOFF)
+    assert fixed.periodic == issuer.periodic
+    assert fixed.periodic_accession == "0000006281-26-000089"
+    assert fixed.year_end_release == release
+    values["issuer"] = fixed
+    observed = evaluate_us_financial_discovery("ADI", **values)
+    assert observed.growth.matched_paths == ("profit_growth", "operating_recovery")
+    assert observed.operating_recovery is None
+    assert observed.admits_research
+    assert fixed.year_end_release.prior_operating_income_usd == 945_212_000
+
+
+def test_after_close_year_end_release_does_not_use_the_earlier_price_for_a_coordinate():
+    issuer, annual, release = _adi_annual_release()
+    late = replace(release, received_at=_CLOSE + timedelta(minutes=1))
+    values = _inputs(issuer)
+    # Remove the equity needed for the unpriced route; the independent, priced
+    # route would otherwise still admit a public improvement.
+    values.update(
+        issuer=with_reported_year_end_quarter(issuer, annual, release, cutoff=_CUTOFF),
+        equity=None,
+        annual=None,
+    )
+    earlier = evaluate_us_financial_discovery("ADI", **values)
+    assert earlier.operating_recovery is not None
+    values["issuer"] = with_reported_year_end_quarter(issuer, annual, late, cutoff=_CUTOFF)
+    after = evaluate_us_financial_discovery("ADI", **values)
+    assert after.operating_recovery is None
+    assert not after.admits_research
+
+
+@pytest.mark.parametrize("mismatch", ["prior", "annual_accession", "issuer", "late"])
+def test_direct_q4_cannot_advance_or_replace_the_chosen_annual_evidence(mismatch):
+    issuer, annual, release = _adi_annual_release()
+    change = {
+        "prior": {"prior_end": date(2025, 10, 31)},
+        "annual_accession": {"annual_accession": "0000006281-26-000090"},
+        "issuer": {"issuer_cik": "0000001234"},
+        "late": {"received_at": _CUTOFF + timedelta(microseconds=1)},
+    }[mismatch]
+    assert (
+        with_reported_year_end_quarter(issuer, annual, replace(release, **change), cutoff=_CUTOFF)
+        == issuer
+    )
+    assert (
+        with_reported_year_end_quarter(
+            issuer, replace(annual, prior_year=None), release, cutoff=_CUTOFF
+        )
+        == issuer
+    )
+
+
+def test_annual_cadence_transition_does_not_admit_a_year_end_release():
+    issuer, annual, release = _adi_annual_release()
+    # Different 53/52-week durations even when the year ends agree with the exhibit.
+    current = SecReportedDuration(
+        annual.current_year.start - timedelta(days=7), annual.current_year.end
+    )
+    prior = SecReportedDuration(
+        annual.prior_year.start - timedelta(days=7), annual.prior_year.end - timedelta(days=7)
+    )
+    annual = replace(annual, current_year=current, prior_year=prior)
+    release = replace(release, prior_end=prior.end)
+    assert with_reported_year_end_quarter(issuer, annual, release, cutoff=_CUTOFF) == issuer
+
+
+def test_primary_current_quarter_keeps_its_comparison_when_the_release_would_disagree():
+    issuer, annual, release = _adi_annual_release()
+    source = _issuer()
+    assert isinstance(source.periodic, tuple)
+    primary_quarter = tuple(
+        replace(
+            row,
+            current_period=SecReportedDuration(date(2026, 8, 2), release.current_end),
+            prior_period=SecReportedDuration(date(2025, 8, 3), release.prior_end),
+        )
+        for row in source.periodic
+        if row.basis == "quarter"
+    )
+    fixed = replace(issuer, periodic=primary_quarter)
+    assert with_reported_year_end_quarter(fixed, annual, release, cutoff=_CUTOFF) == fixed
