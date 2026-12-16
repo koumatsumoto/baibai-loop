@@ -331,7 +331,7 @@ def test_generated_sector_margin_only_leads_to_a_gap_for_a_missing_viable_route(
 
 
 @pytest.mark.parametrize("reason", ["nonpositive_sales", "future_reason_not_yet_classified"])
-def test_only_explicit_financial_sector_inapplicability_may_be_excluded(reason):
+def test_mismatched_or_unclassified_margin_reason_remains_a_gap(reason):
     data = payloads()
     current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = -1
     data["market_context"] = {"master": {"sector_33": "銀行業"}}
@@ -339,6 +339,72 @@ def test_only_explicit_financial_sector_inapplicability_may_be_excluded(reason):
     check = evaluate(data)
     assert check.state == "input_unresolved"
     assert check.missing == ("quarter_operating_margin_observed",)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "quarter_sales", "quarter_op", "margin", "reason", "state"),
+    [
+        ((467, -621), (467, -1131), 0, -510, None, "nonpositive_sales", "not_selected"),
+        ((16, -1420), (16, -2181), 0, -761, None, "nonpositive_sales", "not_selected"),
+        ((467, -621), (None, -1131), None, -510, None, "operand_unavailable", "input_unresolved"),
+        ((467, -621), (480, -621), 13, 0, 0, None, "input_unresolved"),
+    ],
+)
+def test_generated_quarter_margin_distinguishes_zero_sales_from_missing_or_zero_margin(
+    before, after, quarter_sales, quarter_op, margin, reason, state
+):
+    meta = metadata()
+    docs = [
+        JQuantsFinancialSummary(
+            ticker="1234",
+            disclosed_at=end + timedelta(days=20),
+            disclosure_number=f"synthetic-{end}",
+            document_type=f"{period}FinancialStatements_NonConsolidated_JP",
+            fiscal_period=period,
+            fiscal_year_end=date(2026, 12, 31),
+            period_start=date(2026, 1, 1),
+            period_end=end,
+            sales=sales,
+            operating_profit=op,
+            equity=500,
+        )
+        for end, period, (sales, op) in (
+            (date(2026, 6, 30), "2Q", before),
+            (date(2026, 9, 30), "3Q", after),
+        )
+    ]
+    growth = generate_company_growth(
+        docs,
+        ticker="1234",
+        sector="医薬品",
+        as_of=meta.as_of,
+        input_release=InputRelease(release_id="fixture", manifest_sha256="a" * 64),
+    )
+    quarter = next(o for o in growth.periods[-1].observations if o.measurement == "quarter")
+    assert quarter.metrics["sales"].value == quarter_sales
+    assert quarter.metrics["operating_profit"].value == quarter_op
+    assert quarter.metrics["operating_margin"].value == margin
+    assert quarter.metrics["operating_margin"].reason == reason
+
+    ta, market = technical_models()
+    market.payload["master"]["sector_33"] = "医薬品"
+    market.payload["price"].update(
+        close=110, resolved_date=str(meta.as_of), price_basis="price_adjusted_close"
+    )
+    row = project_discovery_row(
+        "1234",
+        models=(*models({"company_growth": growth.model_dump(mode="json")}), ta, market),
+        metadata=meta,
+    )
+    assert row["price_ready"]
+    assert row["financial_state"] == state
+    assert row["matched_paths"] == {"financial": [], "growth": []}
+    assert row["technical_state"] == "matched"
+    assert "technical_only" in _members(row)
+    assert ("input_gap" in _members(row)) == (state == "input_unresolved")
+    assert ("growth:quarter_operating_margin_observed" in row["missing"]) == (
+        reason == "operand_unavailable"
+    )
 
 
 @pytest.mark.parametrize(

@@ -38,6 +38,9 @@ jobs:
           node --test tools/experiments/z1-private-credit/*.test.mjs
           bash jobs/scripts/test-z1-l1-store.sh
 
+      - name: Test opportunity publication verification
+        run: node --test jobs/scripts/verify-opportunity-release.test.mjs
+
       # The notification script runs on the runner's system python3, before
       # setup-python and uv sync. This preserves failure reporting during setup
       # while enforcing its stdlib-only import contract before merge.

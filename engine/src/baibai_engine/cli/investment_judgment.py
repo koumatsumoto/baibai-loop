@@ -87,8 +87,8 @@ def build_parser() -> argparse.ArgumentParser:
     context_parser.add_argument("--screening-selection-id")
     context_parser.add_argument(
         "--discovery-question",
-        choices=tuple(DISCOVERY_QUESTIONS),
-        help="inspect a finite page of the fixed universe for one economic question",
+        choices=(*DISCOVERY_QUESTIONS, "financial_only"),
+        help="inspect a page of the fixed universe by question (financial_only: US only)",
     )
     context_parser.add_argument(
         "--reported-pbr-max",

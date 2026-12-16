@@ -1,7 +1,7 @@
 /** Verify the two real published views against independently retained publisher receipts.
  * VIEW_PASSWORD comes only from the execution environment. Never print private response bodies.
- * node web/edge/scripts/verify-opportunity-release.mjs JP_GENERATION JP_ASSESSMENT US_GENERATION US_ASSESSMENT
- * node web/edge/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT  (or US)
+ * node jobs/scripts/verify-opportunity-release.mjs JP_GENERATION JP_ASSESSMENT US_GENERATION US_ASSESSMENT
+ * node jobs/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT|--empty  (or US)
  */
 import { createHash } from 'node:crypto'
 
@@ -21,8 +21,10 @@ export async function verifyRelease(args, password, request = fetch) {
   const singleMarket = args.length === 3 && ['JP', 'US'].includes(args[0])
   const markets = singleMarket ? [args[0]] : ['JP', 'US']
   const hashes = singleMarket ? args.slice(1) : args
-  if (!password || hashes.length !== markets.length * 2 || !hashes.every(s => typeof s === 'string' && digest.test(s))) {
-    throw new Error('Supply VIEW_PASSWORD and independent receipts: JP or US followed by its generation and assessment hashes; or all four JP then US hashes.')
+  const expectEmpty = singleMarket && hashes[1] === '--empty'
+  const receipts = expectEmpty ? [hashes[0]] : hashes
+  if (!password || hashes.length !== markets.length * 2 || !receipts.every(s => typeof s === 'string' && digest.test(s))) {
+    throw new Error('Supply VIEW_PASSWORD and independent receipts: JP or US followed by its generation hash and assessment hash or --empty; or all four JP then US hashes.')
   }
   async function read(market, headers) {
     const url = origin + '/api/opportunities/' + market.toLowerCase()
@@ -47,15 +49,18 @@ export async function verifyRelease(args, password, request = fetch) {
       view = JSON.parse(new TextDecoder().decode(body))
       bodyHash = createHash('sha256').update(body).digest('hex')
     } catch { throw new Error(market + ': unreadable Worker JSON') }
-    if (!view || view.schema_version !== 1 || view.market !== market || view.status !== 'ready'
-      || !Array.isArray(view.items) || !view.items.length) {
-      throw new Error(market + ': expected a nonempty reviewed market edition')
+    if (!view || view.schema_version !== 1 || view.market !== market
+      || view.status !== (expectEmpty ? 'empty' : 'ready') || !Array.isArray(view.items)
+      || (expectEmpty ? view.items.length !== 0 : !view.items.length)) {
+      const expected = expectEmpty ? 'a published empty' : 'a nonempty reviewed'
+      throw new Error(market + ': expected ' + expected + ' market edition')
     }
     const { generation, published_at: stamp, ...content } = view
     if (typeof stamp !== 'string' || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp) || !Number.isFinite(Date.parse(stamp))
       || generation !== expectedGeneration || createHash('sha256').update(canonical(content)).digest('hex') !== expectedGeneration) {
       throw new Error(market + ': published content does not match the expected generation')
     }
+    if (expectEmpty) return { market, status: 'empty', count: 0, generation, body_sha256: bodyHash }
     const ids = view.items.map(item => item?.assessment_id)
     if (!ids.every(id => typeof id === 'string' && digest.test(id)) || new Set(ids).size !== ids.length
       || !ids.includes(expectedAssessment)) throw new Error(market + ': expected reviewed assessment not verified')

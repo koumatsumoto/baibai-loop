@@ -8,7 +8,7 @@ from sqlite3 import Connection
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
@@ -79,7 +79,14 @@ def read_us_discovery_context(
     page: int,
     question: str | None = None,
 ) -> dict[str, Any]:
-    if question not in (None, "earning_power", "operating_recovery", "input_gap", "universe"):
+    if question not in (
+        None,
+        "earning_power",
+        "operating_recovery",
+        "financial_only",
+        "input_gap",
+        "universe",
+    ):
         raise ValueError("unsupported US discovery question")
     cutoff_day = known_at.astimezone(_NY).date()
     as_of = as_of or cutoff_day
@@ -134,6 +141,9 @@ def _read_page(
         )
     elif question is None:
         matched = tuple(admitted)
+    elif question == "financial_only":
+        # テクニカル未判定でも財務から調べられる。未判定を不成立には変えない。
+        matched = tuple(row for row in admitted if row.technical_state != "matched")
     elif question == "earning_power":
         matched = tuple(
             row
@@ -242,22 +252,100 @@ def _read_page(
     }
 
 
+def reported_issuer_cash_after_ppe(payload: dict[str, JsonValue]) -> dict[str, object] | None:
+    """10-Q は期首累計のまま。同じ SEC 原表の当期実測額だけを使う。"""
+    if payload.get("source") != "sec_edgar" or payload.get("market") != "US":
+        return None
+    try:
+        issuer = _ISSUER.validate_python(payload.get("issuer_observations"))
+    except ValidationError:
+        # 補足を作れなくても、固定済みの観測自体は読めるようにする。
+        return None
+    if (
+        not isinstance(issuer.periodic, tuple)
+        or not issuer.periodic_accession
+        or issuer.issuer_cik != payload.get("issuer_cik")
+    ):
+        return None
+    flows = [r for r in issuer.periodic if r.metric in ("operating_cash_flow", "ppe_cash_paid")]
+    if len(flows) != 2:
+        return None
+    rows = {row.metric: row for row in flows}
+    cash, paid = rows.get("operating_cash_flow"), rows.get("ppe_cash_paid")
+    if cash is None or paid is None or cash.basis != paid.basis:
+        return None
+    period = cash.current_period
+    ocf, ppe = cash.current, paid.current
+    if (
+        paid.current_period != period
+        or period.end != issuer.periodic_period_end
+        or not isinstance(ocf, SecIssuerUsdObservation)
+        or not isinstance(ppe, SecIssuerUsdObservation)
+        or ocf.concept != "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+        or ppe.concept != "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"
+        or not ocf.companyfacts_receipt_id
+        or ocf.companyfacts_receipt_id != ppe.companyfacts_receipt_id
+        or ocf.companyfacts_body_sha256 != ppe.companyfacts_body_sha256
+        or ocf.filing != ppe.filing
+        or ocf.filing.issuer_cik != issuer.issuer_cik
+        or ocf.filing.accession != issuer.periodic_accession
+        or cash.basis != ("annual" if ocf.filing.form == "10-K" else "year_to_date")
+    ):
+        return None
+    for fact in (ocf, ppe):
+        if (
+            (fact.period_start, fact.period_end) != (period.start, period.end)
+            or not fact.amount.is_finite()
+            or fact.amount != fact.amount.to_integral_value()
+        ):
+            return None
+    operating, acquisition = int(ocf.amount), int(ppe.amount)
+    if acquisition < 0:
+        return None
+    return {
+        "source_doc_id": issuer.periodic_accession,
+        "issuer_cik": issuer.issuer_cik,
+        "period_kind": cash.basis,
+        "period_start": period.start.isoformat(),
+        "period_end": period.end.isoformat(),
+        "scope": ocf.scope,
+        "amount_unit": ocf.unit,
+        "operating_cash_flow": operating,
+        "capex_ppe_reported": acquisition,
+        "operating_cash_flow_after_ppe": operating - acquisition,
+        "interpretation": (
+            "発行体全体の営業CFから有形取得支出だけを控除。"
+            "単独四半期への変換・年率換算はせず、FCFや分配余力を表さない。"
+        ),
+    }
+
+
 def _check_selected_filing_clock(
     issuer_cik: str,
     raw: JsonValue,
     citations: tuple[tuple[str, datetime], ...],
 ) -> None:
-    # Only this exact SEC archive document has a known lower time bound.
+    # Only the exact selected SEC archive documents have a known lower time bound.
     if not isinstance(raw, dict) or raw.get("issuer_cik") != issuer_cik:
         return
     accession = raw.get("periodic_accession")
     if not isinstance(accession, str):
         return
+    observations = _ISSUER.validate_python(raw) if raw.get("year_end_release") is not None else None
+    if observations is not None and (release := observations.year_end_release) is not None:
+        release_sources = (
+            sec_filing_index_url(issuer_cik, release.release_accession),
+            release.exhibit_url,
+        )
+        if any(source in release_sources and at < release.accepted_at for source, at in citations):
+            raise ValueError("SEC filing citation precedes EDGAR acceptance")
     url = sec_filing_index_url(issuer_cik, accession)
     observed = min((at for source, at in citations if source == url), default=None)
     if observed is None:
         return
-    periodic = _ISSUER.validate_python(raw).periodic
+    if observations is None:
+        observations = _ISSUER.validate_python(raw)
+    periodic = observations.periodic
     if not isinstance(periodic, tuple):
         return
     columns = (column for pair in periodic for column in (pair.current, pair.prior))
