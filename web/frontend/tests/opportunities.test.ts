@@ -78,6 +78,23 @@ describe('published opportunities', () => {
       expect(unknown).toContain('text-xs font-normal text-muted-foreground">未算出</span>')
       expect(unknown).not.toMatch(/>—<|class="sr-only">未算出/)
       expect(unknown).not.toContain('推定1株価値')
+      expect(html).not.toContain('割安度（価値比）の説明')
+    })
+
+    it('offers the discount denominator as one header hint, without adding row controls', () => {
+      const valuation = { ...item, market, currency }
+      const { items } = parseOpportunityView({ ...frame, market, items: [
+        valuation,
+        { ...valuation, assessment_id: 'second', ticker: 'YYYY', current_value_per_share: '100', value_discount: '0', value_upside: '0' },
+      ] }, route)
+      const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+      const [header, ...rows] = html.split('<li>')
+      const hint = 'aria-label="割安度（価値比）の説明"'
+      expect(header.split(hint)).toHaveLength(2)
+      expect(header).toMatch(/<button[^>]+aria-label="割安度（価値比）の説明"/)
+      expect(rows).toHaveLength(2)
+      expect(rows.every(row => !row.includes(hint))).toBe(true)
+      expect(html).not.toContain('割安度は（推定1株価値')
     })
 
     it.each([

@@ -9,6 +9,7 @@ import {
 import { pageReads } from '../api/page-reads'
 import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
 import type { OpportunityItem, OpportunityScenario, OpportunityView } from '../api/types'
+import { InfoHint } from '../components/InfoHint'
 import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
@@ -145,6 +146,11 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   return (
     <SectionCard
       title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
+      meta={items.some(item => item.value_discount != null) && (
+        <InfoHint label="割安度（価値比）" className="size-6">
+          割安度は（推定1株価値 − 基準価格）÷ 推定1株価値です。将来の収益率や利益確率とは異なります。
+        </InfoHint>
+      )}
       description={(
         <span aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
           {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
