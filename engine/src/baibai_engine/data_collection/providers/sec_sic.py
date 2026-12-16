@@ -43,6 +43,7 @@ _FINANCIAL = frozenset(
 )
 _NON_FINANCIAL = frozenset(
     [
+        "1000",  # Metal mining.
         "1311",
         "2080",
         "2082",
@@ -55,6 +56,7 @@ _NON_FINANCIAL = frozenset(
         "3571",
         "3576",
         "3577",
+        "3578",  # Calculating and accounting machines.
         "3674",
         "3711",
         "3721",

@@ -213,7 +213,8 @@ def test_materialize_keeps_verified_application_independent_of_market_failure():
     assert "continue-on-error" not in market
     assert materialize["if"] == (
         "${{ !cancelled() && steps.lease-acquire.outputs.acquired == 'true' "
-        "&& steps.pull-app.outcome == 'success' }}"
+        "&& steps.pull-app.outcome == 'success' "
+        "&& (steps.market.outcome != 'success' || steps.listing-master.outcome == 'success') }}"
     )
     assert materialize["env"]["MARKET_OUTCOME"] == "${{ steps.market.outcome }}"
     assert materialize["env"]["LISTING_MASTER_AVAILABLE"] == (

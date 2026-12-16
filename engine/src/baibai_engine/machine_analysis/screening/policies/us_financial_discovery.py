@@ -118,10 +118,11 @@ def evaluate_us_financial_discovery(
         for row in issuer.periodic
         if row.basis == "quarter" and row.current_period.end == issuer.periodic_period_end
     )
-    if not rows:
+    release = issuer.year_end_release if not rows else None
+    if not rows and release is None:
         return _unresolved("quarter_comparatives_missing")
     sales, operating = (_quarter_operand(rows, key) for key in ("revenue", "operating_income"))
-    aligned = (
+    aligned = release is not None or (
         sales is not None
         and operating is not None
         and (sales.current_period, sales.prior_period)
@@ -135,36 +136,62 @@ def evaluate_us_financial_discovery(
         else None
     )
     equity_ready = _available(observed_equity) == "met"
+    if release is None:
+        quarter_end = operating.current_period.end if operating is not None else None
+        operating_change = sec_reported_change(operating)[0] if operating is not None else None
+        sales_change = sec_reported_change(sales)[0] if sales is not None else None
+        operating_prior = _amount(operating.prior) if operating is not None else None
+        operating_current = _amount(operating.current) if operating is not None else None
+        sales_prior = _amount(sales.prior) if sales is not None else None
+        current_sales = _amount(sales.current) if sales is not None else None
+        current_aligned = (
+            sales is not None
+            and operating is not None
+            and sales.current_period == operating.current_period
+        )
+        public_by_close = (
+            sales is not None
+            and operating is not None
+            and _reported_by(sales.current, price_session, price_close_at)
+            and _reported_by(operating.current, price_session, price_close_at)
+        )
+    else:
+        # These are directly reported amounts from the two GAAP Q4 columns, not 10-K minus Q3.
+        quarter_end = release.current_end
+        operating_prior = Decimal(release.prior_operating_income_usd)
+        operating_current = Decimal(release.current_operating_income_usd)
+        sales_prior = Decimal(release.prior_revenue_usd)
+        current_sales = Decimal(release.current_revenue_usd)
+        operating_change = Decimal(
+            release.current_operating_income_usd - release.prior_operating_income_usd
+        )
+        sales_change = Decimal(release.current_revenue_usd - release.prior_revenue_usd)
+        current_aligned = True
+        public_by_close = (
+            release.current_end <= price_session and release.received_at <= price_close_at
+        )
     annual_aligned = (
         annual is not None
-        and operating is not None
         and annual.issuer_cik == issuer.issuer_cik
-        and annual.period.end == operating.current_period.end
+        and annual.period.end == quarter_end
         and annual.period.fits_regular_fiscal_year
     )
-    operating_change = sec_reported_change(operating)[0] if operating is not None else None
-    sales_change = sec_reported_change(sales)[0] if sales is not None else None
-    margin_change = (
-        _margin_change(sales, operating)
+    comparable_margin_change = (
+        _margin_change(sales_prior, current_sales, operating_prior, operating_current)
         if aligned
-        and sales is not None
-        and operating is not None
         and sales_change is not None
         and operating_change is not None
-        and operating_margin_applicable
+        and operating_margin_applicable is not False
         else None
     )
+    margin_change = comparable_margin_change if operating_margin_applicable else None
     margin_check: GrowthCheck = (
         "not_applicable" if operating_margin_applicable is False else _positive(margin_change)
     )
-    operating_current = _amount(operating.current) if operating is not None else None
-    current_sales = _amount(sales.current) if sales is not None else None
     # Current margin needs this quarter's amounts, not a usable prior-year comparison.
     current_margin_observed = (
         operating_margin_applicable is True
-        and sales is not None
-        and operating is not None
-        and sales.current_period == operating.current_period
+        and current_aligned
         and current_sales is not None
         and current_sales > 0
         and operating_current is not None
@@ -187,7 +214,9 @@ def evaluate_us_financial_discovery(
                 if current_margin_observed
                 else "missing"
             ),
-            "balance_quarter_basis": "met" if operating is not None and equity_ready else "missing",
+            "balance_quarter_basis": (
+                "met" if quarter_end is not None and equity_ready else "missing"
+            ),
             "annual_quarter_basis": "met" if annual_aligned else "missing",
             "growth_comparison_interval": "met" if aligned else "missing",
             "recovery_comparison_interval": "met" if aligned else "missing",
@@ -195,6 +224,18 @@ def evaluate_us_financial_discovery(
             "full_fy_without_newer_income_reversal": "met",
         }
     )
+    if (
+        growth.state == "input_unresolved"
+        and operating_margin_applicable is None
+        and comparable_margin_change is not None
+    ):
+        # 金額を再取得しても、この業種に営業利益率を使えるかは判明しない。
+        missing = set(growth.missing) - {
+            "quarter_operating_margin_increase",
+            "quarter_operating_margin_observed",
+        }
+        missing.add("operating_margin_applicability_unverified")
+        growth = GrowthDiscovery(growth.state, growth.matched_paths, tuple(sorted(missing)))
     # Like JP's economic path, observed improvement can be independently relevant
     # even when the positive-net-assets Growth route is not met.
     if (
@@ -202,10 +243,7 @@ def evaluate_us_financial_discovery(
         or operating_change <= 0
         or margin_change is None
         or margin_change <= 0
-        or sales is None
-        or operating is None
-        or not _reported_by(sales.current, price_session, price_close_at)
-        or not _reported_by(operating.current, price_session, price_close_at)
+        or not public_by_close
     ):
         return USFinancialDiscovery(growth)
     if (
@@ -269,10 +307,11 @@ def _positive(value: Decimal | None) -> GrowthCheck:
 
 
 def _margin_change(
-    sales: SecStatementComparison, operating: SecStatementComparison
+    before_sales: Decimal | None,
+    after_sales: Decimal | None,
+    before_operating: Decimal | None,
+    after_operating: Decimal | None,
 ) -> Decimal | None:
-    before_sales, after_sales = _amount(sales.prior), _amount(sales.current)
-    before_operating, after_operating = _amount(operating.prior), _amount(operating.current)
     if (
         before_sales is None
         or after_sales is None

@@ -1,12 +1,19 @@
 """L3 reads one issuer and its L2 industry/macro context from the same Runs snapshot."""
 
 import json
+from hashlib import sha256
 
 import pytest
 from tests.helpers.model_generation import generation, publish_generation
 
 from baibai_engine.cli.app import main
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
+from baibai_engine.machine_analysis.generation.contracts import (
+    GeneratedModel,
+    GenerationSubject,
+    InputSnapshot,
+)
+from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.objects import r2
 
 
 @pytest.mark.parametrize(
@@ -46,6 +53,14 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             "net_cash_to_market_cap": 0,
             "edinet_reported_flows": {
                 "period_kind": "annual",
+                "amount_unit": "JPY",
+                "source_doc_id": "annual",
+                "amounts": {
+                    "operating_cash_flow": 60,
+                    "capex_ppe_reported": 40,
+                    "capex_intangible_reported": 20,
+                    "free_cash_flow": 0,
+                },
                 "filing_fiscal_period": period,
                 "consolidation_basis": "non_consolidated",
             },
@@ -141,6 +156,9 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         assert "cash_flow_warning" not in single
     for result in (packet, single):
         if market == "JP":
+            cash = result["reported_cash_after_ppe"]
+            assert cash["operating_cash_flow_after_ppe"] == 20
+            assert cash["consolidation_basis"] == "non_consolidated"
             assert result["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
             assert result["valuation_scope_warning"]["affected_ratios"] == [
                 "ev_ebitda",
@@ -151,6 +169,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             assert basis["filing_fiscal_period"] == period
             assert basis["consolidation_basis"] == "non_consolidated"
         else:
+            assert "reported_cash_after_ppe" not in result
             assert "reported_annual_basis" not in result
             assert "valuation_price_warning" not in result
             assert "valuation_scope_warning" not in result
@@ -173,3 +192,128 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         assert json.loads(capsys.readouterr().out)["models"] == [
             fixed.result(model_id, shared).model_dump(mode="json")
         ]
+
+
+@pytest.mark.parametrize(
+    ("ocf", "ppe", "expected"),
+    [(100, 128, -28), (-10, 0, -10), (0, 0, 0), (None, 4, None), (8, None, None), (8, -3, None)],
+)
+def test_interim_cash_uses_only_the_same_filing_even_without_a_yield(
+    tmp_path, capsys, ocf, ppe, expected
+):
+    fixed = generation()
+    financial = fixed.result("company_financials", "1234")
+    financial.payload["financial"] = {
+        "ocf_ttm": 955,
+        "fcf_yield": None,
+        "edinet_reported_flows": {
+            "period_kind": "interim",
+            "filing_fiscal_period": {"start": "2026-04-01", "end": "2027-03-31"},
+            "source_doc_id": "interim",
+            "consolidation_basis": "consolidated",
+            "amount_unit": "JPY",
+            "amounts": {
+                "operating_cash_flow": ocf,
+                "capex_ppe_reported": ppe,
+                "capex_intangible_reported": None,
+                "free_cash_flow": None,
+            },
+        },
+    }
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        "JP",
+        "--generation-id",
+        fixed.generation_id,
+        "--subject",
+        "1234",
+        "--model",
+        "company_financials",
+    ]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["observation"] == financial.model_dump(mode="json")
+    assert "reported_annual_basis" not in result
+    if expected is None:
+        assert "reported_cash_after_ppe" not in result
+        return
+    cash = result["reported_cash_after_ppe"]
+    assert cash["source_doc_id"] == "interim"
+    assert cash["period_kind"] == "interim"
+    assert cash["operating_cash_flow_after_ppe"] == expected
+    assert "filing_fiscal_period" not in cash
+    assert result["cash_flow_warning"]["affected_amounts"] == ["operating_cash_flow_after_ppe"]
+
+
+@pytest.mark.parametrize("model_args", [[], ["--model", "company_financials"]])
+@pytest.mark.parametrize("http_status", [403, 429])
+def test_optional_edinet_storage_stop_preserves_saved_issuer_context(
+    tmp_path, capsys, monkeypatch, model_args, http_status
+):
+    fixed = generation()
+    financial = fixed.result("company_financials", "1234")
+    financial.payload["financial"] = {
+        "cash_bridge_sources": {
+            "annual": {
+                "doc_id": "S1000001",
+                "sha256": "a" * 64,
+                "submitted_at": "2026-06-18T00:00:00Z",
+            },
+            "interim": {
+                "doc_id": "S1000002",
+                "sha256": "b" * 64,
+                "submitted_at": "2026-10-22T00:00:00Z",
+            },
+        }
+    }
+    selection = "c" * 64
+    descriptor = {"format": "edinet-input-v1", "selection_sha256": selection}
+    digest = sha256(canonical_json(descriptor).encode()).hexdigest()
+    fixed.inputs["edinet"] = InputSnapshot(
+        kind="native_l1", reference=f"edinet-{digest}", sha256=digest, descriptor=descriptor
+    )
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    calls = []
+
+    class StoppedStorage:
+        def get_bytes_with_metadata(self, key):
+            calls.append(key)
+            raise r2.R2OperationStopped("private test sentinel", http_status=http_status)
+
+        def close(self):
+            calls.append("closed")
+
+    monkeypatch.setattr(r2, "Boto3R2Store", lambda **_: StoppedStorage())
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        "JP",
+        "--generation-id",
+        fixed.generation_id,
+        "--subject",
+        "1234",
+        *model_args,
+    ]
+    assert main(args) == 0
+    core = json.loads(capsys.readouterr().out)
+    assert calls == []
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        **core,
+        "supplemental_edinet_cash_flow": None,
+        "edinet_cash_flow_unavailable": "retained_source_read_failed",
+    }
+    assert calls == [f"fixed-inputs/edinet/v1/selections/{selection}.json", "closed"]
+    assert "R2OperationStopped" in captured.err
+    assert "private test sentinel" not in captured.err

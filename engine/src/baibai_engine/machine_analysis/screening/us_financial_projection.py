@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v11"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v13"
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +144,11 @@ def project_us_listing_financials(
             "submissions_ticker": association.reported_ticker.symbol,
             "submissions_ref": association.reported_ticker.identity_ref,
             "submissions_sha256": association.reported_ticker.body_sha256,
-            "issuer_observations": _ISSUER.dump_python(issuer, mode="json"),
+            "issuer_observations": _ISSUER.dump_python(
+                issuer,
+                mode="json",
+                exclude={"year_end_release"} if issuer.year_end_release is None else None,
+            ),
             "operands": _OPERANDS.dump_python(operands, mode="json") if operands else None,
         },
     )
