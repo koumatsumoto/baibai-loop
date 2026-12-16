@@ -576,6 +576,8 @@ uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --d
 
 [通常取得](../.github/workflows/cloud-external-assessment-source.yml)は公開用leaseの外で `acquire` → `ready --cumulative` と進む。`ready` が保存済みのstageを調べるので、別途 `inspect` は不要。`ready_for_integration` は引き渡し済みで、公開完了ではない。共通統合が固定した集合を公開し、読み戻してから受領を確定する（ack）。同じplanにreadyが一つだけで本文SHAに対応するackがあればstageを再点検しない。複数なら包含関係を確認し、後着の小さい集合で上書きしない。401/403/429や未完を理由にplanを自動で閉じない。残りを取得せず確定分だけで計画を閉じる場合は、型付き観測（正常欠測を含む）が保存済みの取得元を一つ選び、手動なら元の `batch_id`、定期ならその取得元の既存plan IDを `batch_id` に指定し、`-f operation=stage_confirmed_partial` で共通統合に渡す。pointer更新後にterminalの記録が失敗したら現状を読み、未確定なら新たにhydrateして再適用する。再開に使うのは確定済みstageのみ。未確定の試行や期限切れ原本の復元は保証しない。`history_digests` は保存後の比較基準で、更新前の全履歴の保全を証明しない。
 
+共通日次の受領確定ログに `external_readback_gaps` があれば、正本を読戻し確認した取得分に `failed_pairs`（失敗）または `unattempted_pairs`（未試行）がある。正常欠測は含めない。公開失敗ではないので、該当する取得分をまとめて再送しない。行がないことは、まだ届いていない取得分も含めた全件の充足を示さない。
+
 保存原本の再解析が必要なときは、対象の試行を `uv run baibai-engine external-assessment rebuild-raw --db "${LOCAL_MARKET_COPY:?}" --attempt-id "${ATTEMPT_ID:?}"` で再解析する。元の受領日、対象L2の差分、直前/直後cutoffの値を確かめて[共通公開](#machine-publication)へ進む。HTTPを再試行せず、未公開の旧copyは本番へ戻さない。
 
 <a id="tradingview-expectations"></a>

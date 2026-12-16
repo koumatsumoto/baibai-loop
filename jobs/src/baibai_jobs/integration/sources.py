@@ -11,7 +11,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Iterable
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -542,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
                         directory=directory / "jpx-readback",
                         generations=generations,
                     )
+                external_results: list[dict[str, object]] = []
                 if report.get("external"):
                     seal_phase = "external_readback_and_seal"
                     readback_directory = _daily_external_readback(
@@ -550,13 +551,14 @@ def main(argv: list[str] | None = None) -> int:
                         bucket=bucket,
                         generations=generations,
                     )
-                    report["external_results"] = verify_and_seal(
+                    external_results = verify_and_seal(
                         store,
                         report["external"],
                         handle=handle,
                         directory=directory / "external-readback",
                         same_run_readback=readback_directory,
                     )
+                    report["external_results"] = external_results
                 for outcome in report["handoffs"]:
                     if not outcome["entry"]["market"]:
                         raise ValueError(
@@ -574,6 +576,22 @@ def main(argv: list[str] | None = None) -> int:
                 seal_phase = "local_report"
                 report["canonical_generations"] = generations
                 write_json_atomic(directory / "applied.json", report)
+                gaps = [
+                    {
+                        "source": result["source"],
+                        "failed_pairs": counts["failure"],
+                        "unattempted_pairs": counts["unattempted"],
+                    }
+                    for result in external_results
+                    if isinstance(counts := result.get("state_counts"), dict)
+                    and (counts["failure"] or counts["unattempted"])
+                ]
+                if gaps:
+                    with suppress(OSError):  # A closed log does not undo a verified readback.
+                        print(
+                            json.dumps({"external_readback_gaps": gaps}, sort_keys=True),
+                            flush=True,
+                        )
                 seal_phase = "close"
     except Exception as error:
         if args.command == "seal" and isinstance(error, R2Error):

@@ -135,6 +135,55 @@ def test_market_seal_refuses_an_unpaired_current_release(tmp_path, monkeypatch, 
         assert result["canonical_generations"] == GENERATIONS
 
 
+@pytest.mark.parametrize(("failed", "unattempted"), [(1, 0), (0, 1), (0, 0)])
+def test_market_seal_reports_only_verified_external_pair_gaps(
+    tmp_path, monkeypatch, capsys, failed, unattempted
+):
+    remote = _store_and_lease(tmp_path, monkeypatch)
+    command = _seal_cli(tmp_path, tmp_path / "lease.json")
+    report_path = tmp_path / "integration" / "applied.json"
+    before = json.loads(report_path.read_text())
+    before["external"] = {"fixture": True}
+    report_path.write_text(json.dumps(before))
+    observed = [
+        {
+            "source": "kabumap",
+            "state_counts": {
+                "success": 3688 - failed - unattempted,
+                "normal_null": 0,
+                "failure": failed,
+                "unattempted": unattempted,
+            },
+            "readback": "verified",
+            "run_id": "private-source-run",
+        },
+        {
+            "source": "monex",
+            "state_counts": {"success": 3650, "normal_null": 38, "failure": 0, "unattempted": 0},
+            "readback": "verified",
+        },
+    ]
+
+    def verified(store, state, **_):
+        assert store is remote
+        assert state == before["external"]
+        return observed
+
+    monkeypatch.setattr(sources, "verify_and_seal", verified)
+    assert sources.main(command) == 0
+    assert json.loads(report_path.read_text())["external_results"] == observed
+    stdout = capsys.readouterr().out
+    if failed or unattempted:
+        assert json.loads(stdout) == {
+            "external_readback_gaps": [
+                {"source": "kabumap", "failed_pairs": failed, "unattempted_pairs": unattempted}
+            ]
+        }
+        assert "private-source-run" not in stdout
+    else:
+        assert stdout == ""
+
+
 def test_ordered_market_seals_stop_after_release_and_resume_without_rewriting(
     tmp_path, monkeypatch
 ):
