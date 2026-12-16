@@ -8,7 +8,7 @@ from sqlite3 import Connection
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
@@ -239,6 +239,74 @@ def _read_page(
         "price_ready_count": sum(r.price_ready for r in saved.result.rows),
         "missing_current_count": sum(r.missing_current for r in saved.result.rows),
         "candidates": candidates,
+    }
+
+
+def reported_issuer_cash_after_ppe(payload: dict[str, JsonValue]) -> dict[str, object] | None:
+    """10-Q は期首累計のまま。同じ SEC 原表の当期実測額だけを使う。"""
+    if payload.get("source") != "sec_edgar" or payload.get("market") != "US":
+        return None
+    try:
+        issuer = _ISSUER.validate_python(payload.get("issuer_observations"))
+    except ValidationError:
+        # 補足を作れなくても、固定済みの観測自体は読めるようにする。
+        return None
+    if (
+        not isinstance(issuer.periodic, tuple)
+        or not issuer.periodic_accession
+        or issuer.issuer_cik != payload.get("issuer_cik")
+    ):
+        return None
+    flows = [r for r in issuer.periodic if r.metric in ("operating_cash_flow", "ppe_cash_paid")]
+    if len(flows) != 2:
+        return None
+    rows = {row.metric: row for row in flows}
+    cash, paid = rows.get("operating_cash_flow"), rows.get("ppe_cash_paid")
+    if cash is None or paid is None or cash.basis != paid.basis:
+        return None
+    period = cash.current_period
+    ocf, ppe = cash.current, paid.current
+    if (
+        paid.current_period != period
+        or period.end != issuer.periodic_period_end
+        or not isinstance(ocf, SecIssuerUsdObservation)
+        or not isinstance(ppe, SecIssuerUsdObservation)
+        or ocf.concept != "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+        or ppe.concept != "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"
+        or not ocf.companyfacts_receipt_id
+        or ocf.companyfacts_receipt_id != ppe.companyfacts_receipt_id
+        or ocf.companyfacts_body_sha256 != ppe.companyfacts_body_sha256
+        or ocf.filing != ppe.filing
+        or ocf.filing.issuer_cik != issuer.issuer_cik
+        or ocf.filing.accession != issuer.periodic_accession
+        or cash.basis != ("annual" if ocf.filing.form == "10-K" else "year_to_date")
+    ):
+        return None
+    for fact in (ocf, ppe):
+        if (
+            (fact.period_start, fact.period_end) != (period.start, period.end)
+            or not fact.amount.is_finite()
+            or fact.amount != fact.amount.to_integral_value()
+        ):
+            return None
+    operating, acquisition = int(ocf.amount), int(ppe.amount)
+    if acquisition < 0:
+        return None
+    return {
+        "source_doc_id": issuer.periodic_accession,
+        "issuer_cik": issuer.issuer_cik,
+        "period_kind": cash.basis,
+        "period_start": period.start.isoformat(),
+        "period_end": period.end.isoformat(),
+        "scope": ocf.scope,
+        "amount_unit": ocf.unit,
+        "operating_cash_flow": operating,
+        "capex_ppe_reported": acquisition,
+        "operating_cash_flow_after_ppe": operating - acquisition,
+        "interpretation": (
+            "発行体全体の営業CFから有形取得支出だけを控除。"
+            "単独四半期への変換・年率換算はせず、FCFや分配余力を表さない。"
+        ),
     }
 
 
