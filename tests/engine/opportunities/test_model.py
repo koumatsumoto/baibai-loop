@@ -333,6 +333,10 @@ def test_incompatible_measurements_and_non_research_contracts_are_rejected(chang
         "https://www.sec.gov/file?X-Amz-Signature=secret",
         "http://www.sec.gov/file",
         "https://www.sec.gov/file#token=secret",
+        (
+            "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/"
+            "202610/stq_20261022.pdf#page=28"
+        ),
     ],
 )
 def test_only_deliberately_public_source_permalinks_cross_boundary(url):
@@ -452,6 +456,21 @@ def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases
             False,
         ),
         ("https://www.jpx.co.jp/markets/equities/suspended/view.html", True),
+        (
+            "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/"
+            "202610/stq_20261022.pdf",
+            True,
+        ),
+        (
+            "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/"
+            "202609/stq_20261022.pdf",
+            False,
+        ),
+        (
+            "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/"
+            "202610/report.pdf",
+            False,
+        ),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf", True),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/latest.pdf", False),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/list/S100Z7NE.pdf", False),
