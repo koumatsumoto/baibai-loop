@@ -146,6 +146,7 @@ function candidateList(items: OpportunityItem[]) {
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   const { choices, scale } = useMemo(() => candidateList(items), [items])
+  const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
       title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
@@ -161,7 +162,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           ))}
           {scale > 0 && <span>条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
           {items.some(item => item.expected_return != null || item.scenarios.length > 0) && (
-            <span>収益率：{OPPORTUNITY_RETURN_BASIS}</span>
+            <span>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</span>
           )}
         </span>
       )}
