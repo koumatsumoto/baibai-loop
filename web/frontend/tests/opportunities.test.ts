@@ -124,7 +124,7 @@ describe('published opportunities', () => {
       const view = parseOpportunityView({ ...frame, market, items: [entry] }, route)
       const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
       expect(html).toContain('期待収益率（期間累計）</dt><dd>-2%</dd>')
-      expect(html).toContain('利益となる確率（主観推定）</dt><dd>80%</dd>')
+      expect(html).toContain('利益となる確率（税・売買費用控除前、主観推定）</dt><dd>80%</dd>')
       expect(html).toContain('信頼度：低')
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items: view.items, selected: null })))
@@ -157,7 +157,7 @@ describe('published opportunities', () => {
       }
       const view = parseOpportunityView({ ...frame, market, items: [entry] }, route)
       const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
-      expect(html).toContain(`利益となる確率（主観推定）</dt><dd>${gainLabel}</dd>`)
+      expect(html).toContain(`利益となる確率（税・売買費用控除前、主観推定）</dt><dd>${gainLabel}</dd>`)
       expect(html).toContain(`発生確率 ${gainLabel}</span>`)
       expect(html).toContain(`発生確率 ${lossLabel}</span>`)
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
@@ -364,10 +364,10 @@ describe('published opportunities', () => {
     }
     const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: [assessment], selected: null })))
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
-    expect(list.match(/収益率：現地通貨、税・売買費用控除前/g)).toHaveLength(1)
+    expect(list.match(/収益率・利益確率：現地通貨、税・売買費用控除前/g)).toHaveLength(1)
     expect(list).toContain('期待収益率（期間累計） 16%')
     expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
-    expect(detail).toContain('利益となる確率（主観推定）</dt><dd>100%</dd>')
+    expect(detail).toContain('利益となる確率（税・売買費用控除前、主観推定）</dt><dd>100%</dd>')
     expect(detail).toContain('分配込みの累計収益率（現地通貨、税・売買費用控除前） <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
     expect(detail).toMatch(/発生確率 100%[\s\S]*16 USD（16%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*仮定を固定した例。/)
     expect(detail).not.toContain('確率未設定')
@@ -433,7 +433,11 @@ describe('published opportunities', () => {
     expect(render([observed])).toContain('利益確率 100%（観測）')
     const missing = render([{ ...observed, probability_of_gain: null }])
     expect(missing).toContain('確率：観測')
+    expect(missing).toContain('収益率：現地通貨、税・売買費用控除前')
     expect(missing).not.toContain('利益確率')
+    const conditions = render([unweighted])
+    expect(conditions).toContain('収益率：現地通貨、税・売買費用控除前')
+    expect(conditions).not.toContain('収益率・利益確率')
   })
 
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
@@ -487,6 +491,10 @@ describe('published opportunities', () => {
     expect(list).toContain('僅かな損失：-0.000001 USD（0%未満）')
     expect(list).toContain('僅かな利益：0.000001 USD（0%超）')
     expect(list).toContain('期待収益率（期間累計） 0%超')
+    // ごく小さい利益での100%も、費用を引いた後の確率ではない。
+    expect(list).toContain('利益確率 100%（主観推定）')
+    expect(list).toContain('収益率・利益確率：現地通貨、税・売買費用控除前')
+    expect(report).toContain('利益となる確率（税・売買費用控除前、主観推定）</dt><dd>100%</dd>')
     expect(report).toContain('-0.000001 USD（0%未満）')
     expect(report).toContain('0.000001 USD（0%超）')
     expect(report).toContain('期待収益率（期間累計）</dt><dd>0%超</dd>')
