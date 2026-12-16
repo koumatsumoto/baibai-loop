@@ -146,13 +146,19 @@ def _metric_check(
     value = metric_value(observation, metric, disclosed_by=disclosed_by)
     if value is None:
         item = observation.metrics.get(metric)
-        return (
-            "not_applicable"
-            if item is not None
-            and item.value is None
-            and item.reason == FINANCIAL_SECTOR_INAPPLICABLE
-            else "missing"
-        )
+        if item is None or item.value is not None:
+            return "missing"
+        if item.reason == FINANCIAL_SECTOR_INAPPLICABLE:
+            return "not_applicable"
+        # 分母の実額が0以下なら、営業利益率の取得漏れではない。
+        if (
+            metric == "operating_margin"
+            and item.reason == "nonpositive_sales"
+            and (sales := metric_value(observation, "sales", disclosed_by=disclosed_by)) is not None
+            and sales <= 0
+        ):
+            return "not_applicable"
+        return "missing"
     return "met" if not positive or value > 0 else "not_met"
 
 
