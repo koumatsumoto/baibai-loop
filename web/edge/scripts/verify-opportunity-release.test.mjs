@@ -116,3 +116,38 @@ test('an authenticated 200 HTML or truncated JSON cannot produce a body receipt'
     /JP: unreadable Worker JSON/)
   }
 })
+
+test('only an explicit single-market --empty can confirm a published zero-item edition', async () => {
+  // SHA-256 of the publisher's {"items":[],"market":"US","schema_version":1,"status":"empty"}.
+  const generation = '5cdaf2a82b494e9ba585a6050c3bf29b2d3ac9e5faaf247eaaa7fc6f2d48997c'
+  const empty = { ...fixtureView(1), status: 'empty', items: [], generation }
+  const args = ['US', generation, '--empty']
+  const calls = []
+  const [receipt] = await verifyRelease(args, fixturePassword, (url, options) => {
+    calls.push([url, !!options.headers.Authorization])
+    return serve(view => Object.assign(view, empty))(url, options)
+  })
+  const url = 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/us'
+  assert.deepEqual(calls, [[url, false], [url, true]])
+  assert.deepEqual(receipt, {
+    market: 'US', status: 'empty', count: 0, generation, body_sha256: hashBody(JSON.stringify(empty)),
+  })
+  await assert.rejects(verifyRelease(['US', generation, ids[1]], fixturePassword,
+    serve(view => Object.assign(view, empty))), /nonempty reviewed/)
+  await assert.rejects(verifyRelease([gens[0], ids[0], generation, '--empty'], fixturePassword,
+    () => assert.fail('unexpected call')), /Supply VIEW_PASSWORD/)
+
+  await assert.rejects(verifyRelease(['US', gens[1], '--empty'], fixturePassword,
+    serve(view => Object.assign(view, empty))), /expected generation/)
+  for (const status of [404, 500]) {
+    await assert.rejects(verifyRelease(args, fixturePassword, serve(undefined, status)), /expected published/)
+  }
+  for (const patch of [{ status: 'ready' }, { items: fixtureView(1).items }, { market: 'JP' }]) {
+    await assert.rejects(verifyRelease(args, fixturePassword,
+      serve(view => Object.assign(view, empty, patch))), /published empty/)
+  }
+  for (const patch of [{ generation: gens[1] }, { unexpected: true }, { published_at: null }]) {
+    await assert.rejects(verifyRelease(args, fixturePassword,
+      serve(view => Object.assign(view, empty, patch))), /expected generation/)
+  }
+})
