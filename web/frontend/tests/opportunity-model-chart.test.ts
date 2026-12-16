@@ -34,7 +34,7 @@ function modelRows(html: string) {
 describe('model chart in a published opportunity', () => {
   it('puts the labeled model figure after valuation, countercase and revisit conditions', () => {
     const html = renderReport(judgments)
-    expect(html).toMatch(/割安の根拠あり[\s\S]*20%[\s\S]*25%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*評価済み 3\/7[\s\S]*<\/figure>/)
+    expect(html).toMatch(/割安の根拠あり[\s\S]*20%[\s\S]*25%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>/)
     const label = html.match(/<figure\b[^>]*aria-labelledby="([^"]+)"/)?.[1]
     expect(label).toBeTruthy()
     expect(html).toContain(`id="${label}"`)
@@ -53,8 +53,9 @@ describe('model chart in a published opportunity', () => {
       for (const visible of [direction, `信頼度：${confidence}`, summary]) expect(row).toContain(`>${visible}<`)
       expect(row).toMatch(/<svg\b[^>]*aria-hidden="true"/)
     }
-    expect(rows.get('technical_analysis')).toContain('未評価')
+    expect(rows.get('technical_analysis')).toContain('>未収録<')
     expect(rows.get('technical_analysis')).not.toMatch(/<svg|中立|信頼度：/)
+    expect([...rows.values()].filter(row => row.includes('>未収録<'))).toHaveLength(4)
   })
 
   it('draws equal opposing bars from one midpoint, and no directional fill for neutral', () => {
@@ -84,15 +85,15 @@ describe('model chart in a published opportunity', () => {
     ]
     const html = renderReport(models.toReversed().map(model_id => ({ ...judgments[0], model_id })))
     expect([...modelRows(html).keys()]).toEqual(models)
-    expect(html).toContain('評価済み 7/7')
+    expect(html).toContain('収録 7/7')
     expect(html.match(/−2 強い逆風/g)).toHaveLength(7)
-    expect(html).not.toContain('未評価')
+    expect(html).not.toContain('未収録')
   })
 
   it('does not show an empty chart or invent neutral scores without assessments', () => {
     for (const html of [renderReport(), renderReport([])]) {
       expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
-      expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|中立|信頼度：|未評価|評価済み/)
+      expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|<li\b[^>]*data-model-id=|中立|信頼度：|収録 \d\/7/)
     }
   })
 })
