@@ -1,7 +1,10 @@
 name: cloud-us-market-inputs
 
-# Standalone recovery shares the ordinary US acquisition code and writer queue.
+# US scheduled acquisition and manual recovery share one writer queue.
 on:
+  schedule:
+    # 06:43 JST; after the regular NY close and historical SIP delay, year-round.
+    - cron: "43 21 * * *"
   workflow_dispatch:
     inputs:
       research_request:
@@ -16,7 +19,7 @@ jobs:
   acquire:
     if: >-
       ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
-      && github.event_name == 'workflow_dispatch' }}
+      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     # Both the daily batch and standalone recovery use this single writer queue.
     concurrency:
       group: us-market-input-writer

@@ -321,8 +321,7 @@ jobs:
   us-market:
     if: >-
       ${{ github.ref == 'refs/heads/main'
-      && (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch' && inputs.scope == 'daily')) }}
+      && github.event_name == 'workflow_dispatch' && inputs.scope == 'daily' }}
     # Share this lock with US recovery so the input writer is never duplicated.
     concurrency:
       group: us-market-input-writer

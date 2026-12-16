@@ -274,9 +274,9 @@ def run(monkeypatch, capsys):
 
 
 def test_expired_scheduled_run_reports_its_reason_before_any_source_or_put(run):
-    origin = datetime(2026, 12, 2, 11, 59, 31, tzinfo=UTC)
+    origin = datetime(2026, 11, 30, 21, 43, tzinfo=UTC)
     code, report, calls, store = run(
-        origin + timedelta(seconds=22), origin=origin, event="schedule", received_at=None
+        origin + timedelta(days=2), origin=origin, event="schedule", received_at=None
     )
     assert code == 1
     assert report == {"status": "failed", "reason": "run_origin_expired"}
@@ -842,22 +842,23 @@ def test_calendar_failure_does_not_acquire_prices_or_mutate_master(run):
     assert read_current_listing_master(store)["US"].slice.session == _WED
 
 
-def test_late_scheduled_creation_keeps_the_price_session_from_the_cron_slot(run):
-    stamp = datetime(2026, 11, 27, 18, 1, tzinfo=UTC)
+def test_delayed_scheduled_creation_uses_latest_short_session_close(run):
+    stamp = datetime(2026, 11, 27, 18, 16, tzinfo=UTC)
     result, report, calls, store = run(
         stamp,
         received_at=_TUE_ORIGIN,
         outgoing_at=_WED_ORIGIN,
-        bars_session=_WED,
+        bars_session=_FRI,
+        bars_end="2026-11-27T18:00:00Z",
     )
-    assert result == 0
+    assert result == 0, report
     assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
     assert report["sip_prices"]["status"] == "saved"
-    assert report["sip_prices"]["session"] == _WED.isoformat()
+    assert report["sip_prices"]["session"] == _FRI.isoformat()
     assert report["sip_prices"]["listing_session"] == _FRI.isoformat()
     assert report["listing_master"]["status"] == "updated"
     assert report["listing_master"]["received_at"] == stamp.isoformat()
-    assert read_alpaca_sip_day(store, session=_FRI) is None
+    assert read_alpaca_sip_day(store, session=_FRI) is not None
 
 
 def test_aged_attempt_freezes_earlier_price_target_without_holding_current_master(run):

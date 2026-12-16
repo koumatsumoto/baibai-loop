@@ -569,9 +569,7 @@ def run_us_market_daily(
     sec_source: USSecDailySource | None = None,
     research_listing: tuple[str, str] | None = None,
 ) -> tuple[int, dict[str, object]]:
-    origin = us_market_run_origin(
-        run_created_at, clock(), scheduled=scheduled, allow_next_ny_day=True
-    )
+    origin = us_market_run_origin(run_created_at, clock(), allow_next_ny_day=True)
     today = origin.astimezone(_NY).date()
     calendar, wire = receive_us_daily_calendar(
         credentials=credentials, transport=transport, clock=clock
