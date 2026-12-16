@@ -52,16 +52,25 @@ _INDEX = (
     '<div class="filerDiv">ANALOG DEVICES INC</div><!-- END FILER DIV -->\n</div>\n'
 ).encode()
 _EXHIBIT = (
-    b"<html><body><p>ANALOG DEVICES, INC.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>"
+    b"<DOCUMENT><TYPE>EX-99.1\n<TEXT>\n<html><body><p>ANALOG DEVICES, INC.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>"
     b"<p>(Unaudited)</p><p>(In thousands, except per share amounts)</p>"
-    b"<table><tr><td></td><td colspan='6'>Three Months Ended</td>"
-    b"<td colspan='6'>Twelve Months Ended</td></tr>"
-    b"<tr><td></td><td>Oct. 31, 2026</td><td>Nov. 1, 2025</td>"
-    b"<td>Oct. 31, 2026</td><td>Nov. 1, 2025</td></tr>"
-    b"<tr><td>Revenue</td><td>$</td><td>4,373,420</td><td>$</td><td>3,076,117</td>"
-    b"<td>15,179,047</td><td>11,019,707</td></tr>"
-    b"<tr><td>Operating income</td><td>1,868,514</td><td>945,212</td>"
-    b"<td>5,858,189</td><td>2,932,496</td></tr></table></body></html>"
+    b"<table><tr><td colspan='3'>&nbsp;</td><td colspan='9'>Three Months Ended</td>"
+    b"<td colspan='3'>&nbsp;</td><td colspan='9'>Twelve Months Ended</td></tr>"
+    b"<tr><td colspan='3'>&nbsp;</td><td colspan='3'>Oct. 31, 2026</td>"
+    b"<td colspan='3'>&nbsp;</td><td colspan='3'>&nbsp;</td><td colspan='3'>&#160;</td>"
+    b"<td colspan='3'>Nov. 1, 2025</td><td colspan='3'>&nbsp;</td>"
+    b"<td colspan='3'>Oct. 31, 2026</td><td colspan='3'>&nbsp;</td>"
+    b"<td colspan='3'>Nov. 1, 2025</td></tr>"
+    b"<tr><td colspan='3'>Revenue</td><td>$</td><td>4,373,420</td><td>&nbsp;</td>"
+    b"<td colspan='3'>&nbsp;</td><td colspan='3'>&nbsp;</td><td colspan='3'>&nbsp;</td>"
+    b"<td>$</td><td>3,076,117</td><td>&nbsp;</td><td colspan='3'>&nbsp;</td>"
+    b"<td>$</td><td>15,179,047</td><td>&nbsp;</td><td colspan='3'>&nbsp;</td>"
+    b"<td>$</td><td>11,019,707</td><td>&nbsp;</td></tr>"
+    b"<tr><td colspan='3'>Operating income</td><td colspan='2'>1,868,514</td><td>&nbsp;</td>"
+    b"<td colspan='3'>&nbsp;</td><td colspan='3'>&nbsp;</td><td colspan='3'>&nbsp;</td>"
+    b"<td colspan='2'>945,212</td><td>&nbsp;</td><td colspan='3'>&nbsp;</td>"
+    b"<td colspan='2'>5,858,189</td><td>&nbsp;</td><td colspan='3'>&nbsp;</td>"
+    b"<td colspan='2'>2,932,496</td><td>&nbsp;</td></tr></table></body></html>\n</TEXT></DOCUMENT>"
 )
 
 
