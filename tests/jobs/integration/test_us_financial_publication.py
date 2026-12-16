@@ -502,6 +502,28 @@ def test_input_review_distinguishes_current_margin_from_missing_comparison(
     assert _read(path)["candidates"] == []
 
 
+def test_input_review_distinguishes_unknown_margin_applicability_from_missing_amounts(tmp_path):
+    ready = _financial_input()
+    ((instrument, operand),) = ready.financial.operands_by_instrument.items()
+    financial = replace(
+        ready.financial,
+        operands_by_instrument={instrument: replace(operand, operating_margin_applicable=None)},
+    )
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, replace(ready, financial=financial)) == "published"
+    gaps = _read(path, question="input_gap")
+    row = next(r for r in gaps["subjects"] if r["instrument_id"] == instrument)
+    reasons = row["financial"]["growth"]["missing"]
+    reason = "operating_margin_applicability_unverified"
+    assert reason in reasons
+    assert "annual_quarter_basis" in reasons
+    assert "quarter_operating_margin_increase" not in reasons
+    assert "quarter_operating_margin_observed" not in reasons
+    assert gaps["financial_coverage"]["reasons_with_model"][reason] == 1
+    assert not row["admits_research"]
+    assert _read(path)["candidates"] == []
+
+
 def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitting_it(tmp_path):
     ready = _financial_input()
     # The second class has a price and a negative technical result, but its

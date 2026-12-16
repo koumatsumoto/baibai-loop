@@ -144,16 +144,17 @@ def evaluate_us_financial_discovery(
     )
     operating_change = sec_reported_change(operating)[0] if operating is not None else None
     sales_change = sec_reported_change(sales)[0] if sales is not None else None
-    margin_change = (
+    comparable_margin_change = (
         _margin_change(sales, operating)
         if aligned
         and sales is not None
         and operating is not None
         and sales_change is not None
         and operating_change is not None
-        and operating_margin_applicable
+        and operating_margin_applicable is not False
         else None
     )
+    margin_change = comparable_margin_change if operating_margin_applicable else None
     margin_check: GrowthCheck = (
         "not_applicable" if operating_margin_applicable is False else _positive(margin_change)
     )
@@ -195,6 +196,18 @@ def evaluate_us_financial_discovery(
             "full_fy_without_newer_income_reversal": "met",
         }
     )
+    if (
+        growth.state == "input_unresolved"
+        and operating_margin_applicable is None
+        and comparable_margin_change is not None
+    ):
+        # 金額を再取得しても、この業種に営業利益率を使えるかは判明しない。
+        missing = set(growth.missing) - {
+            "quarter_operating_margin_increase",
+            "quarter_operating_margin_observed",
+        }
+        missing.add("operating_margin_applicability_unverified")
+        growth = GrowthDiscovery(growth.state, growth.matched_paths, tuple(sorted(missing)))
     # Like JP's economic path, observed improvement can be independently relevant
     # even when the positive-net-assets Growth route is not met.
     if (
