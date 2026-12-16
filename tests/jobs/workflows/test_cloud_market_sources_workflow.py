@@ -516,32 +516,62 @@ def test_price_probe_runs_only_cold_read_command_and_keeps_failure_output_privat
     assert "private-input" in (tmp_path / "readback.log").read_text()
 
 
-def _ready_probe_case(changed_at, *, adopted="private-id", receipt_time="未確認"):
-    scope = {"adopted": adopted, "confirmed_at": "2024-03-01T18:00:00+09:00"}
+def _ready_probe_case(changed_at, *, receipt_time="未確認"):
+    scope = {"adopted": "private-id", "confirmed_at": "2024-03-01T18:00:00+09:00"}
     if changed_at is not None:
         scope["changed_at"] = changed_at
-    return (100.0, None, 0.0), "ok", scope, 0, "ok", True, receipt_time
+    return (100.0, None, 0.0), "ok", scope, "private-id", 0, "ok", True, receipt_time
 
 
 @pytest.mark.parametrize(
-    ("closes", "projection", "scope", "incomplete", "display_status", "healthy", "receipt_time"),
+    (
+        "closes",
+        "projection",
+        "scope",
+        "request_id",
+        "incomplete",
+        "display_status",
+        "healthy",
+        "receipt_time",
+    ),
     [
         _ready_probe_case("2024-03-01T16:45:00+09:00", receipt_time="2024-03-01T07:45:00+00:00"),
         _ready_probe_case(None),
         _ready_probe_case("private-malformed-clock"),
         _ready_probe_case("2024-03-01T07:45:00"),
         _ready_probe_case("9999-12-31T23:59:59Z"),
-        _ready_probe_case("2024-03-01T07:45:00Z", adopted="private-other-id", receipt_time=None),
-        ((None,), "ok", {"adopted": "private-id"}, 0, "ok", True, "未確認"),
-        ((), "ok", {"adopted": "private-id"}, 0, "empty", False, None),
-        ((), "unavailable", {}, 0, "unavailable", False, None),
-        ((100.0,), "partial", {"adopted": "private-id"}, 0, "partial", False, None),
-        ((100.0,), "private-status", {"adopted": "private-id"}, 0, "unknown", False, None),
-        ((100.0,), "ok", {"adopted": "private-id", "held": "private-hold"}, 0, "ok", False, None),
+        ((100.0,), "ok", {"adopted": "private-id"}, "private-other-id", 0, "ok", False, None),
+        ((100.0,), "ok", {"adopted": "private-id"}, None, 0, "ok", False, None),
+        ((100.0,), "ok", {}, None, 0, "ok", False, None),
+        ((None,), "ok", {"adopted": "private-id"}, "private-id", 0, "ok", True, "未確認"),
+        ((), "ok", {"adopted": "private-id"}, "private-id", 0, "empty", False, None),
+        ((), "unavailable", {}, None, 0, "unavailable", False, None),
+        ((100.0,), "partial", {"adopted": "private-id"}, "private-id", 0, "partial", False, None),
+        (
+            (100.0,),
+            "private-status",
+            {"adopted": "private-id"},
+            "private-id",
+            0,
+            "unknown",
+            False,
+            None,
+        ),
+        (
+            (100.0,),
+            "ok",
+            {"adopted": "private-id", "held": "private-hold"},
+            "private-id",
+            0,
+            "ok",
+            False,
+            None,
+        ),
         (
             (100.0,),
             "ok",
             {"adopted": "private-id", "failure": "private-failure"},
+            "private-id",
             1,
             "ok",
             False,
@@ -549,8 +579,16 @@ def _ready_probe_case(changed_at, *, adopted="private-id", receipt_time="未確�
         ),
     ],
 )
-def test_price_probe_summary_requires_target_rows_and_unresolved_free_adoption(
-    tmp_path, closes, projection, scope, incomplete, display_status, healthy, receipt_time
+def test_price_probe_summary_requires_consistent_current_adoption(
+    tmp_path,
+    closes,
+    projection,
+    scope,
+    request_id,
+    incomplete,
+    display_status,
+    healthy,
+    receipt_time,
 ):
     target = "2024-03-01"
     prior = "2024-02-29"
@@ -585,7 +623,7 @@ def test_price_probe_summary_requires_target_rows_and_unresolved_free_adoption(
                 "day": [date.fromisoformat(day) for day in (prior, target)],
                 "projection_status": ["ok", projection],
                 "incomplete_requests": [0, incomplete],
-                "request_id": ["private-prior", "private-id"],
+                "request_id": ["private-prior", request_id],
             }
         ),
         output / "price_receipt_status.parquet",

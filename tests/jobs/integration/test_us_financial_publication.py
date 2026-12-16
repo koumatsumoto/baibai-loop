@@ -237,6 +237,7 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert facts["issuer_cik"] == sec_fixture._CIK
     assert facts["submissions_ref"]
     assert _read(restored, question="operating_recovery")["candidates"] == [candidate]
+    assert _read(restored, question="financial_only")["candidates"] == [candidate]
     assert _read(restored, question="earning_power")["candidates"] == []
     saved = read_publication(path=restored, market="US")
     assert saved is not None
@@ -480,6 +481,50 @@ def _with_price(ready, target, *, rebound=False):
     return replace(ready, technical=replace(ready.technical, models=(model,), rows=rows))
 
 
+@pytest.mark.parametrize("rebound", [False, True])
+def test_us_financial_only_reuses_the_same_selection_without_technical_matches(
+    tmp_path, capsys, rebound
+):
+    ready = _financial_input()
+    path = tmp_path / "runs.sqlite"
+    priced = _with_price(ready, ready.technical.rows[0].target, rebound=rebound)
+    assert _publish(path, priced) == "published"
+    case = _read(path)
+    (candidate,) = case["candidates"]
+    assert case["financial_candidate_count"] == 1
+    capsys.readouterr()
+    status = main(
+        [
+            "selection-context",
+            "--request",
+            "Find financial leads not already found by price",
+            "--market",
+            "US",
+            "--scope",
+            "discover_new",
+            "--runs-path",
+            str(path),
+            "--research-asof",
+            case["research_as_of"],
+            "--known-at",
+            case["input_known_at"],
+            "--screening-selection-id",
+            case["screening_selection_id"],
+            "--generation-id",
+            case["generation_id"],
+            "--discovery-question",
+            "financial_only",
+        ]
+    )
+    assert status == 0
+    assert loads(capsys.readouterr().out) == {
+        **case,
+        "discovery_question": "financial_only",
+        "matched_count": 0 if rebound else 1,
+        "candidates": [] if rebound else [candidate],
+    }
+
+
 @pytest.mark.parametrize(("income", "has_current"), [((30, None), True), ((None, 10), False)])
 def test_input_review_distinguishes_current_margin_from_missing_comparison(
     tmp_path, income, has_current
@@ -499,6 +544,28 @@ def test_input_review_distinguishes_current_margin_from_missing_comparison(
     assert "quarter_operating_margin_increase" in reasons
     assert ("quarter_operating_margin_observed" in reasons) is not has_current
     assert not visible["admits_research"]
+    assert _read(path)["candidates"] == []
+
+
+def test_input_review_distinguishes_unknown_margin_applicability_from_missing_amounts(tmp_path):
+    ready = _financial_input()
+    ((instrument, operand),) = ready.financial.operands_by_instrument.items()
+    financial = replace(
+        ready.financial,
+        operands_by_instrument={instrument: replace(operand, operating_margin_applicable=None)},
+    )
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, replace(ready, financial=financial)) == "published"
+    gaps = _read(path, question="input_gap")
+    row = next(r for r in gaps["subjects"] if r["instrument_id"] == instrument)
+    reasons = row["financial"]["growth"]["missing"]
+    reason = "operating_margin_applicability_unverified"
+    assert reason in reasons
+    assert "annual_quarter_basis" in reasons
+    assert "quarter_operating_margin_increase" not in reasons
+    assert "quarter_operating_margin_observed" not in reasons
+    assert gaps["financial_coverage"]["reasons_with_model"][reason] == 1
+    assert not row["admits_research"]
     assert _read(path)["candidates"] == []
 
 

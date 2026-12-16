@@ -233,7 +233,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。**増益・営業回復に絞る**場合は、`purpose` が `multi_path_discovery_only`（[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)）なら、`--discovery-question earning_power`（増益）または `--discovery-question operating_recovery`（営業回復）を使う。問いを替える場合も下記と同じRuns・初回応答の4項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も下記と同じRuns・初回応答の4項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
 
@@ -313,7 +313,7 @@ node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION
 
 CLIは認証済みAPIの本文から `generation` を再計算し、指定した評価IDが含まれることを確かめる。公開時刻は `generation` の計算に含まれず、公開中の `generation` と同じなら配信ファイルを書き換えないため、再実行しても公開時刻は変わらない。
 
-**公開受入**：未公開、公開済み0件、読取失敗を区別する。空の配信や合成例は実銘柄の受入には使えない。
+**公開受入**：固定した正本の算出済み評価が0件の場合だけ、上のコマンドの `"$ASSESSMENT_ID"` を `--empty` に替える。未公開（404）や読取失敗は公開済み0件と区別する。空の配信や合成例は実銘柄の受入には使えない。
 
 - **市場全体**：R2の表示専用ファイル `opportunities/{jp,us}.json` を直接読む。`generation` は公開ジョブの出力、全評価IDの集合は固定した正本の算出済み評価だけと一致すること。算出済みが0件なら `status` は `empty`、`items` は空とする。公開時刻を含む認証済み `/api/opportunities/{jp,us}` の本文は、配信検証CLIが返す `body_sha256` と、別に取得したR2ファイルのSHA-256を照合し、APIを読み直さない。表示用のデータを正本に書き戻さない。
 - **更新した銘柄**：次の内容を査読済み原稿と照合する。[画面表示](../web/README.md#表示の意味)の確認とは分ける。
@@ -642,7 +642,7 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price-probe -f "asof=${ASOF:?確認日をYYYY-MM-DDで指定}"
 ```
 
-probeは7日分を表示する。集計が合格するのは、指定日に採用済みの日足があり、投影が正常かつ非空で、失敗・保留・不完全な応答がない場合だけ。ほかの6日や全収録期間の充足は保証しない。通常取得の `received_raw_rows` は対象日の原本行数であり、全銘柄に有効な終値があるという意味ではない。選抜への反映は、[公開中のRuns](#fixed-release-read)で日本株の世代・選抜と対象立会の価格を確かめる。
+probeは7日分を表示する。集計が合格するのは、指定日に採用済みの日足原本と投影の受領IDが一致し、投影が正常かつ非空で、失敗・保留・不完全な応答がない場合だけ。ほかの6日や全収録期間の充足は保証しない。通常取得の `received_raw_rows` は対象日の原本行数であり、全銘柄に有効な終値があるという意味ではない。選抜への反映は、[公開中のRuns](#fixed-release-read)で日本株の世代・選抜と対象立会の価格を確かめる。
 
 <a id="financial-native-l1"></a>
 **財務。** [`rebuild-financial-native --saved-input`](src/baibai_jobs/integration/financial_native.py)は、同じ投影版の固定native入力から財務の派生表を再構築する。日次が採用した財務は、そのGenerationの `inputs["financial"]` に固定したnative入力で確認する。旧Parquet `jquants.fin_summaries` は現行Lakeの必須データではない。`--saved-input` なしの診断は起動時の固定原本を現行版で投影し、公開値の読戻しとは区別する。
