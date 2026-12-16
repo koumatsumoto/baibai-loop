@@ -1426,7 +1426,7 @@ class USSecDailySource:
             if research_key in completed:
                 # Completed originals come only from a saved checkpoint.
                 assert previous is not None
-                saved = self._supplement_named_annual(
+                supplemented = self._supplement_named_annual(
                     store,
                     previous,
                     named_rows[research_key[1]],
@@ -1436,10 +1436,10 @@ class USSecDailySource:
                     started=started,
                 )
                 return USSecFilingsAdvance(
-                    saved,
+                    supplemented,
                     USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending),
                     {},
-                    research_latest="already_saved" if saved == previous else "ready",
+                    research_latest="already_saved" if supplemented == previous else "ready",
                 )
             # Named intake changes the one request, not the checkpoint, writer or normal replay.
             max_filings, expected_index_days = 1, ()
