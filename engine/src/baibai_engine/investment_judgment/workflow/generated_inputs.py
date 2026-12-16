@@ -108,7 +108,7 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     return warnings
 
 
-def _reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] | None:
+def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] | None:
     # 中間報告の書類年度は実測期間とは限らない。同じ原表内の報告額だけで差を示す。
     flows = values.get("edinet_reported_flows")
     if not isinstance(flows, dict) or flows.get("amount_unit") != "JPY":
@@ -162,7 +162,7 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
     if not isinstance(values, dict):
         return warnings
     cash_ratios = [k for k in ("fcf_yield", "ocf_yield", "pcfr") if values.get(k) is not None]
-    after_ppe = _reported_cash_after_ppe(values)
+    after_ppe = reported_cash_after_ppe(values)
     if after_ppe is not None:
         warnings["reported_cash_after_ppe"] = after_ppe
     if cash_ratios or after_ppe is not None:
