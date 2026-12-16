@@ -484,8 +484,13 @@ def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(
 
 
 @pytest.fixture
-def partial_day(run):
-    stamp = datetime(2026, 11, 28, 13, 43, tzinfo=UTC)
+def partial_day(run, request):
+    same_session = getattr(request, "param", False)
+    stamp = (
+        _SHORT_CLOSE + timedelta(minutes=16)
+        if same_session
+        else datetime(2026, 11, 28, 13, 43, tzinfo=UTC)
+    )
     assets = [_asset(n + 1, f"S{n:02d}") for n in range(41)]
     groups = []
 
@@ -496,7 +501,12 @@ def partial_day(run):
             body["bars"]["S27"] = [{**body["bars"]["S27"][0], "v": -1}]
         return _whole(request, body)
 
-    code, report, _, store = run(stamp, assets=assets, bars_reply=first)
+    code, report, _, store = run(
+        stamp,
+        assets=assets,
+        bars_reply=first,
+        bars_end="2026-11-27T18:00:00Z" if same_session else None,
+    )
     assert code == 0
     assert report["sip_prices"]["status"] == "partial"
     assert groups == ["S00", "S20", "S40"]
@@ -1408,8 +1418,9 @@ def test_current_only_new_raw_accepts_actual_postclose_roster(run):
 
 
 @pytest.mark.parametrize("answer", ["denied", "all_missing", "sparse", "later_denied", "complete"])
+@pytest.mark.parametrize("partial_day", [True], indirect=True)
 def test_current_only_partial_collects_changed_targets_without_relabeling(run, partial_day, answer):
-    _stamp, assets, store, _saved = partial_day
+    stamp, assets, store, _saved = partial_day
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
     assert saved.day.bars
@@ -1445,9 +1456,13 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
             payload["bars"]["S06"] = [{**payload["bars"]["S06"][0], "c": 11}]
         return _whole(request, payload)
 
-    code, report, calls, _ = run(received_at=None, assets=changed, bars_reply=reply)
+    attempt = stamp + timedelta(minutes=1)
+    _seed_listing(store, attempt, changed)
+    code, report, calls, _ = run(
+        attempt, received_at=None, bars_end="2026-11-27T18:01:00Z", bars_reply=reply
+    )
     assert code == 0
-    assert report["listing_master"]["status"] == "updated"
+    assert report["listing_master"]["status"] == "already_current"
     assert "/v2/stocks/bars" in calls
     assert "NEW" in seen
     current = read_alpaca_sip_day(store, session=_FRI)
@@ -1518,10 +1533,11 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
 
 
 @pytest.mark.parametrize("denied", [True, False], ids=["forbidden", "invalid"])
+@pytest.mark.parametrize("partial_day", [True], indirect=True)
 def test_complete_saved_coverage_can_still_result_from_a_partial_sip_refresh(
     run, partial_day, denied
 ):
-    _stamp, assets, store, previous = partial_day
+    stamp, assets, store, previous = partial_day
     changed = [
         row
         for row in assets
@@ -1538,7 +1554,11 @@ def test_complete_saved_coverage_can_still_result_from_a_partial_sip_refresh(
         invalid["bars"]["S40"][0]["v"] = -1
         return _whole(request, invalid)
 
-    code, report, calls, _ = run(received_at=None, assets=changed, bars_reply=reply)
+    attempt = stamp + timedelta(minutes=1)
+    _seed_listing(store, attempt, changed)
+    code, report, calls, _ = run(
+        attempt, received_at=None, bars_end="2026-11-27T18:01:00Z", bars_reply=reply
+    )
     assert code == 0
     assert calls.count("/v2/stocks/bars") == 2
     prices = report["sip_prices"]
