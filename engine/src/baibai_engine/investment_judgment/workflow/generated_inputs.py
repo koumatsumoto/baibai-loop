@@ -108,8 +108,43 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     return warnings
 
 
+def _reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] | None:
+    # 中間報告の書類年度は実測期間とは限らない。同じ原表内の報告額だけで差を示す。
+    flows = values.get("edinet_reported_flows")
+    if not isinstance(flows, dict) or flows.get("amount_unit") != "JPY":
+        return None
+    amounts = flows.get("amounts")
+    if (
+        not isinstance(amounts, dict)
+        or not isinstance(flows.get("source_doc_id"), str)
+        or not flows["source_doc_id"]
+        or flows.get("period_kind") not in ("annual", "interim")
+        or flows.get("consolidation_basis") not in ("consolidated", "non_consolidated")
+    ):
+        return None
+    ocf, ppe = amounts.get("operating_cash_flow"), amounts.get("capex_ppe_reported")
+    if (
+        not isinstance(ocf, (int, float))
+        or isinstance(ocf, bool)
+        or not isinstance(ppe, (int, float))
+        or isinstance(ppe, bool)
+        or ppe < 0
+    ):
+        return None
+    return {
+        "source_doc_id": flows["source_doc_id"],
+        "period_kind": flows["period_kind"],
+        "consolidation_basis": flows["consolidation_basis"],
+        "amount_unit": "JPY",
+        "operating_cash_flow": ocf,
+        "capex_ppe_reported": ppe,
+        "operating_cash_flow_after_ppe": ocf - ppe,
+        "interpretation": "有形取得だけを引いた報告期間の金額。年率換算・FCF・分配余力ではない。",
+    }
+
+
 def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> dict[str, object]:
-    """原数値・比率名は変えず、比較に必要な報告年度と業種上の制約を添える。"""
+    """財務の原数値を保ち、報告期間の試算と比較上の注意を添える。"""
     if scope.market != "JP" or model is None or model.model_id != "company_financials":
         return {}
     warnings = valuation_warnings(model.payload)
@@ -117,7 +152,10 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
     if not isinstance(values, dict):
         return warnings
     cash_ratios = [k for k in ("fcf_yield", "ocf_yield", "pcfr") if values.get(k) is not None]
-    if cash_ratios:
+    after_ppe = _reported_cash_after_ppe(values)
+    if after_ppe is not None:
+        warnings["reported_cash_after_ppe"] = after_ppe
+    if cash_ratios or after_ppe is not None:
         # --model 単独では個社の業種を取得しない。市場共通の観測で代用しない。
         issuer = (
             scope.result("market_context", model.subject)
@@ -130,7 +168,10 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
             known_on=scope.evaluation_time.astimezone(JST).date(),
         )
         if limit is not None:
-            warnings["cash_flow_warning"] = {**limit.explanation(), "affected_ratios": cash_ratios}
+            warning = {**limit.explanation(), "affected_ratios": cash_ratios}
+            if after_ppe is not None:
+                warning["affected_amounts"] = ["operating_cash_flow_after_ppe"]
+            warnings["cash_flow_warning"] = warning
     if (basis := annual_flow_basis(values)) is not None:
         ratios = [k for k in ("fcf_yield", "ev_ebitda") if values.get(k) is not None]
         if ratios:
