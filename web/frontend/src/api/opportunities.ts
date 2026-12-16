@@ -2,6 +2,8 @@ import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import type { OpportunityItem, OpportunityView, PrimaryUSVenue } from './types'
 import { ApiError, UnpublishedViewError } from './client'
 
+export const OPPORTUNITY_RETURN_BASIS = '現地通貨、税・売買費用控除前'
+
 export const OPPORTUNITY_MARKETS = {
   jp: { market: 'JP', currency: 'JPY', label: '日本株', path: '/api/opportunities/jp' },
   us: { market: 'US', currency: 'USD', label: '米国株', path: '/api/opportunities/us' },

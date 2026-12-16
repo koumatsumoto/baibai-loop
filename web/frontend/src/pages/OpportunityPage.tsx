@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
-  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, PROBABILITY_KINDS,
+  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
   opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
@@ -152,11 +152,14 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
         </InfoHint>
       )}
       description={(
-        <span aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+        <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
           {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
-            <span className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
+            <span aria-hidden="true" className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
           ))}
           {scale > 0 && <span>条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
+          {items.some(item => item.expected_return != null || item.scenarios.length > 0) && (
+            <span>収益率：{OPPORTUNITY_RETURN_BASIS}</span>
+          )}
         </span>
       )}
     >

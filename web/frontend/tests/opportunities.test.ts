@@ -336,10 +336,11 @@ describe('published opportunities', () => {
     }
     const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: [assessment], selected: null })))
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
+    expect(list.match(/収益率：現地通貨、税・売買費用控除前/g)).toHaveLength(1)
     expect(list).toContain('期待収益率（期間累計） 16%')
     expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
     expect(detail).toContain('利益となる確率（主観推定）</dt><dd>100%</dd>')
-    expect(detail).toContain('分配込みの累計収益率 <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
+    expect(detail).toContain('分配込みの累計収益率（現地通貨、税・売買費用控除前） <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
     expect(detail).toMatch(/発生確率 100%[\s\S]*16 USD（16%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*仮定を固定した例。/)
     expect(detail).not.toContain('確率未設定')
   })
@@ -353,7 +354,7 @@ describe('published opportunities', () => {
     } }))
     const html = render([-10, 0, 20])
     expect(html).toContain('条件別の1株損益（確率未設定）</h3>')
-    expect(html).toContain('分配込みの累計収益率 <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
+    expect(html).toContain('分配込みの累計収益率（現地通貨、税・売買費用控除前） <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
     expect(html.match(/確率/g)).toHaveLength(1)
     expect(html).not.toMatch(/期待収益率|利益となる確率|発生確率|勝率/)
     expect(html).toContain(`-10 ${currency}（-10%）`)
@@ -416,7 +417,7 @@ describe('published opportunities', () => {
     expect(rows[1]).toMatch(/lucide-circle-x[\s\S]*class="sr-only">割安の仮説を支持せず<[\s\S]*>未算出</)
     expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は未確定<[\s\S]*>未算出</)
     expect(rows[2]).not.toMatch(/0%|中立/)
-    expect(html).not.toMatch(/勝率|期待収益率|信頼度|条件別累計収益率|NaN|Infinity/)
+    expect(html).not.toMatch(/勝率|期待収益率|信頼度|条件別累計収益率|税・売買費用控除前|NaN|Infinity/)
   })
 
   it('changes only the active link when comparing candidates on the same scale', () => {
