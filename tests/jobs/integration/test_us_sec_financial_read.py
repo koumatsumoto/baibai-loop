@@ -26,10 +26,12 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecFilingReceipts,
     SecIssuerReceipts,
     SecRawReceipt,
+    SecYearEndReleaseReceipts,
     read_sec_intake_current,
     write_sec_intake_current,
     write_sec_original,
 )
+from baibai_engine.data_collection.providers.sec_year_end_release import SecYearEndRelease
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
@@ -312,7 +314,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v27"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v29"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -330,7 +332,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v28"
+    assert result.reference == bundle + ":recipe:native-fiscal-v30"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -489,13 +491,16 @@ def test_failed_cover_read_keeps_its_partial_reference_and_transport_disposition
 @pytest.mark.parametrize(
     ("sic", "has_gross_basis", "expected"),
     [
+        ("1000", False, True),
         ("2080", False, True),
+        ("3578", False, True),
         ("7370", False, True),
         ("4011", False, True),
         ("4210", False, True),
         ("4213", False, True),
         ("4700", False, None),
         ("4512", False, True),
+        ("6552", False, None),
         ("6770", False, None),
         ("5065", True, True),
         ("6021", True, False),
@@ -984,6 +989,134 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
         )
         assert corrected.sec.by_issuer[cik].periodic == "annual_amendment_unresolved"
         assert not corrected.operands_by_instrument
+
+
+@pytest.mark.parametrize("case", ["annual", "normal_quarter", "future", "missing_original"])
+def test_year_end_release_only_supplements_the_selected_annual_original(
+    target, originals, monkeypatch, case
+):
+    store, quarter, front_page, cutoff = originals
+    cik = quarter.filing.issuer_cik
+    saved = read_sec_intake_current(store)
+    refs = saved.checkpoint.issuers[cik]
+    annual_accession = next(acc for acc in refs.filings if acc != quarter.filing.accession)
+    annual = refs.filings[annual_accession]
+    assert annual.index is not None
+
+    def retain(body, url, received_at):
+        ref = front_page.model_copy(
+            update={
+                "url": url,
+                "body_sha256": sha256(body).hexdigest(),
+                "size": len(body),
+                "received_at": received_at,
+                "receipt_id": "Q4-fixture:" + sha256(body).hexdigest(),
+            }
+        )
+        write_sec_original(store, ref, body)
+        return ref
+
+    annual_url = annual.index.url.rsplit("/", 1)[0] + "/example-10k.htm"
+    annual_cover = retain(
+        cover._capture(
+            cover._row("Common Stock", symbol="GOOG", venue="Nasdaq"),
+            contexts=cover._context(cik=cik),
+        ).body,
+        annual_url,
+        front_page.received_at,
+    )
+    release_accession = f"{cik}-26-000019"
+    release_index_url = sec_filing_index_url(cik, release_accession)
+    exhibit_url = release_index_url.rsplit("/", 1)[0] + "/results.htm"
+    release_index = retain(b"pinned Q4 index", release_index_url, front_page.received_at)
+    exhibit_bytes = b"pinned Q4 exhibit; decoder behavior is verified by the provider tests"
+    exhibit_ref = retain(
+        exhibit_bytes,
+        exhibit_url,
+        cutoff + timedelta(microseconds=1) if case == "future" else front_page.received_at,
+    )
+    release_refs = SecYearEndReleaseReceipts(index=release_index, exhibit=exhibit_ref)
+    annual = annual.model_copy(
+        update={"cover": annual_cover, "year_end_release": release_refs, "acquisition": "ready"},
+    )
+    filings = {annual_accession: annual}
+    if case == "normal_quarter":
+        filings[quarter.filing.accession] = refs.filings[quarter.filing.accession]
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(
+            update={"issuers": {cik: refs.model_copy(update={"filings": filings})}}
+        ),
+        previous=saved,
+    )
+
+    if case == "missing_original":
+        get = store.get_verified_object
+
+        def lose_one_original(key, **kwargs):
+            if key.endswith(exhibit_ref.body_sha256):
+                raise OSError("fixture: original unavailable")
+            return get(key, **kwargs)
+
+        monkeypatch.setattr(store, "get_verified_object", lose_one_original)
+
+    def read_release(_, original, *, annual, prior_end, read_body, **kwargs):
+        assert original == release_refs
+        assert kwargs["expected_annual_revenue_usd"] is None
+        assert kwargs["expected_annual_operating_income_usd"] == (120, 110)
+        assert read_body(original.index) == b"pinned Q4 index"
+        assert read_body(original.exhibit) == exhibit_bytes
+        return SecYearEndRelease(
+            issuer_cik=cik,
+            annual_accession=annual.accession,
+            release_accession=release_accession,
+            current_end=annual.report_end,
+            prior_end=prior_end,
+            current_revenue_usd=50,
+            prior_revenue_usd=40,
+            current_operating_income_usd=15,
+            prior_operating_income_usd=9,
+            accepted_at=annual.accepted_at - timedelta(minutes=1),
+            received_at=exhibit_ref.received_at,
+            index_receipt_id=release_index.receipt_id,
+            index_sha256=release_index.body_sha256,
+            exhibit_receipt_id=exhibit_ref.receipt_id,
+            exhibit_sha256=exhibit_ref.body_sha256,
+            exhibit_url=exhibit_url,
+        )
+
+    read = Mock(side_effect=read_release)
+    monkeypatch.setattr(reader, "read_retained_sec_year_end_release", read)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    issuer = result.sec.by_issuer[cik]
+    instrument = "us:alpaca:class-c"
+    projection = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.listing.slice.session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    assert projection.model is not None
+    source = projection.model.payload["issuer_observations"]
+    assert read.call_count == int(case in ("annual", "missing_original"))
+    if case == "annual":
+        assert issuer.periodic_accession == annual_accession
+        assert projection.discovery.growth.matched_paths == ("profit_growth",)
+        assert "operating_recovery" not in projection.discovery.growth.matched_paths
+        assert source["year_end_release"]["release_accession"] == release_accession
+        assert source["year_end_release"]["current_revenue_usd"] == 50
+        assert result.operands_by_instrument[instrument].annual.amount_usd == 120
+    elif case == "normal_quarter":
+        assert issuer.periodic_accession == quarter.filing.accession
+        assert "year_end_release" not in source
+    else:
+        assert issuer.periodic_accession == annual_accession
+        assert projection.discovery.growth.missing == ("quarter_comparatives_missing",)
+        assert "year_end_release" not in source
+        assert (":incomplete:" in result.reference) is (case == "missing_original")
 
 
 def _replace_companyfacts(store, cik, facts, cutoff):
