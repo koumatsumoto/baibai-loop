@@ -95,6 +95,17 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
                     calculation_revision="synthetic-financial-v1",
                     payload=financial,
                 ),
+                GeneratedModel(
+                    model_id="market_context",
+                    subject="1234",
+                    calculation_revision="synthetic-market-v1",
+                    payload={
+                        "master": {
+                            "sector_33": "石油・石炭製品",
+                            "snapshot_date": "2026-10-23",
+                        }
+                    },
+                ),
             ),
         }
     )
