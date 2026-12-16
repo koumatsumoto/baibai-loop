@@ -296,7 +296,9 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                     elif today_is_open is None or not is_latest_open_jp_listing_session(
                         master_store, asof, now, calendar_fixed
                     ):
-                        return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
+                        return _JPCurrentL1(
+                            {"status": "not_current_session"}, listing_result, False
+                        )
                 if scheduled and asof == today:
                     sessions, unknown = calendar_sessions(
                         calendar_fixed.index(), start=asof, end=asof
