@@ -13,7 +13,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
 
 
 @pytest.mark.parametrize(
-    ("doc_id", "ticker", "kind", "year", "sales", "ocf", "cash", "assets", "capex"),
+    ("doc_id", "ticker", "kind", "year", "sales", "ocf", "cash", "assets", "capex", "ppe"),
     [
         (
             "S100YV6Y",
@@ -25,6 +25,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
             216190000000,
             8386904000000,
             None,
+            11_769_000_000,
         ),
         (
             "S100YTCC",
@@ -36,6 +37,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
             827909000000,
             8669953000000,
             60400000000,
+            53_227_000_000,
         ),
         (
             "S100XU9L",
@@ -47,11 +49,12 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
             168407000000,
             7735198000000,
             None,
+            2_620_000_000,
         ),
     ],
 )
 def test_native_ifrs_facts_keep_scope_and_period(
-    doc_id, ticker, kind, year, sales, ocf, cash, assets, capex
+    doc_id, ticker, kind, year, sales, ocf, cash, assets, capex, ppe
 ):
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc_id}.tsv"
     record = parse_csv_zip_metric_record(
@@ -73,6 +76,8 @@ def test_native_ifrs_facts_keep_scope_and_period(
     assert record.ocf_ttm == ocf
     assert record.cash == cash
     assert record.total_assets == assets
+    # S100YV6Y p.24: the standard tag is "other PPE"; the issuer reports oil/gas assets separately.
+    assert record.capex_ppe_reported == ppe
     assert record.capex_ttm == capex
     assert record.fcf_ttm == (ocf - capex if capex is not None else None)
     assert record.ttm_quality_pcfr == ("exact" if kind == "120" else "approximated")

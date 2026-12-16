@@ -139,7 +139,10 @@ def _reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] 
         "operating_cash_flow": ocf,
         "capex_ppe_reported": ppe,
         "operating_cash_flow_after_ppe": ocf - ppe,
-        "interpretation": "有形取得だけを引いた報告期間の金額。年率換算・FCF・分配余力ではない。",
+        "interpretation": (
+            "営業CFから、原本で採用した有形固定資産の取得科目だけを差し引いた額。"
+            "別掲の取得支出は加味していない。年率換算・FCF・分配余力ではない。"
+        ),
     }
 
 
