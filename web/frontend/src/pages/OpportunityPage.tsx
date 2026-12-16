@@ -17,7 +17,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatComparisonFraction, formatLocalAmount } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { reportFocusTarget } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -92,6 +92,7 @@ function candidateList(items: OpportunityItem[]) {
   const choices = rows.map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
+    const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = item.value_discount == null ? item.current_value_per_share : null
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
@@ -121,9 +122,11 @@ function candidateList(items: OpportunityItem[]) {
             </span>
           </span>
           {item.expected_return != null && (
-            <span>
-              期待収益率（期間累計） {formatComparisonFraction(item.expected_return)}
-              {item.probability_kind && ` · 確率：${PROBABILITY_KINDS[item.probability_kind]}`}
+            <span className="flex flex-wrap gap-x-3">
+              <span>期待収益率（期間累計） {formatComparisonFraction(item.expected_return)}</span>
+              {kind && <span>{item.probability_of_gain == null
+                ? `確率：${kind}`
+                : `利益確率 ${formatProbability(item.probability_of_gain)}（${kind}）`}</span>}
             </span>
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
