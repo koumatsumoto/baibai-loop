@@ -375,7 +375,7 @@ JPXのsealはapplyで固定したbundle原本と、決算予定の全体/規制�
 | 次回の経済取得入力が「発行未確認」 | `inputs_publication_deferred` の `unconfirmed_group` は書込み済みの可能性があり、`not_attempted` は未試行。再送せず、次の共通日次で全グループを照合し、未完・変更分だけを発行する。 |
 | 旧入力の整理が未完（`inputs_retirement_pending`） | `verified_successor` は新入力を確認済み。`advance_blocked`（切替を保留）はそのグループだけ前回分を維持する。他のグループは進めてよい。 |
 
-「発行未確認」「切替を保留」は受領確定後の通知で、今回のL2は確認済みの正本で進められる。[次回の取得入力](src/baibai_jobs/acquisition/source_inputs.py)は内容・形式が同じなら再利用する。記録されたETag・日付は発行時のもので、次の取得日は取得ジョブが決める。 `inputs_updated` / `inputs_reused` は次回の取得入力を発行／再利用したグループで、今回の観測値の更新を示さない。取得結果はグループごとの受領・失敗、今回のL2が使った値は対象系列の観測日で確認する。
+「発行未確認」「切替を保留」は受領確定後の通知で、今回のL2は確認済みの正本で進められる。[次回の取得入力](src/baibai_jobs/acquisition/source_inputs.py)は内容・形式が同じなら再利用する。記録されたETag・日付は発行時のもので、次の取得日は取得ジョブが決める。 `inputs_updated` / `inputs_reused` は次回の取得入力を新たに発行／再利用したグループを示し、今回の観測値の更新や採用を示さない。取得結果はグループごとの受領と失敗で、モデルが使った値は[同じ世代の共有観測](#shared-observations)で確認する。
 
 [旧入力の整理](src/baibai_jobs/acquisition/economic_input_retirement.py)は日次に任せる。切替前に旧版の実行・待機・手動処理を終え、実行主体のR2 DeleteObject権限を確認する。同じleaseを使える旧版から再実行しない。固定した受領を別の版で補わず、共有中の原本や未公開のstageを手動で消さない。403・429、整合性やleaseの異常を一時的な保留とみなさない。
 
