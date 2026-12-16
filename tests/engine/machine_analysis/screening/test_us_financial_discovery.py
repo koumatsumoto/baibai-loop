@@ -292,6 +292,50 @@ def test_missing_or_nonsubstitutable_revenue_cannot_be_used_for_margin(issuer_kw
     assert not result.admits_research
 
 
+def test_comparable_quarters_do_not_establish_margin_applicability():
+    # CLF 2026-09-30 の実額と同じ構成。直近12か月の営業赤字で増益成長の経路は成立しない。
+    issuer = _issuer(
+        sales=(4_734_000_000, 5_612_000_000),
+        income=(-204_000_000, 311_000_000),
+    )
+    values = _inputs(issuer)
+    values.update(
+        operating_margin_applicable=None,
+        annual=replace(values["annual"], amount_usd=Decimal(-282_000_000)),
+        equity=replace(values["equity"], amount_usd=Decimal(5_687_000_000)),
+        capitalization=None,
+    )
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert result.growth.missing == ("operating_margin_applicability_unverified",)
+    assert not result.admits_research
+    assert result.operating_recovery is None
+    assert result.recovery_input_gap is None
+
+    values["operating_margin_applicable"] = True
+    confirmed = evaluate_us_financial_discovery("GOOGL", **values)
+    assert confirmed.growth.matched_paths == ("operating_recovery",)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"sales": (None, 120)},
+        {"sales": (0, 120)},
+        {"income": (10, None)},
+        {"replace_revenue_tag": True},
+    ],
+)
+def test_unknown_margin_applicability_does_not_hide_incomplete_comparisons(inputs):
+    values = _inputs(_issuer(**inputs))
+    values.update(operating_margin_applicable=None, annual=None, capitalization=None)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert "quarter_operating_margin_increase" in result.growth.missing
+    assert "operating_margin_applicability_unverified" not in result.growth.missing
+    assert not result.admits_research
+
+
 def test_inapplicable_margin_and_unknown_company_type_are_distinct():
     values = _inputs(_issuer())
     values.update(operating_margin_applicable=False, annual=None)
