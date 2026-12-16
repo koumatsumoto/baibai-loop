@@ -526,6 +526,94 @@ def _native_period_times(
     return stamp.astimezone(UTC), report_end
 
 
+@dataclass(frozen=True, slots=True)
+class SecYearEndReleaseLead:
+    """One Item 2.02 lead from the already retained issuer Submissions."""
+
+    issuer_cik: str
+    accession: str
+    accepted_at: datetime
+    report_date: date
+    received_at: datetime
+
+
+def read_sec_year_end_release_lead(
+    receipt: SecEdgarReceipt,
+    annual: SecPeriodicSubmissionMetadata,
+    *,
+    cutoff: datetime,
+    has_complete_quarter: bool,
+) -> tuple[SecYearEndReleaseLead, date] | None:
+    """Use only one unambiguous release for the selected latest original 10-K."""
+    if has_complete_quarter or annual.form != "10-K" or receipt.request.cik != annual.issuer_cik:
+        return None
+    if cutoff.utcoffset() is None or max(annual.received_at, annual.accepted_at) > cutoff:
+        return None
+    filings = read_sec_financial_filings(receipt, cutoff=cutoff)
+    if annual.report_end in filings.amended_annual_ends:
+        return None
+    if not _same_latest_annual(filings, annual):
+        return None
+    prior_ends = {
+        row.report_end
+        for row in filings.periodic.values()
+        if row.form == "10-K" and 364 <= (annual.report_end - row.report_end).days <= 371
+    }
+    if len(prior_ends) != 1:
+        return None
+    prior_end = next(iter(prior_ends))
+    if prior_end in filings.amended_annual_ends:
+        return None
+
+    recent, counts = _indexed_submissions(receipt, cutoff=cutoff)
+    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate", "items")
+    if not recent.keys() >= set(columns) or len({len(recent[key]) for key in columns}) != 1:
+        return None
+    candidates: list[SecYearEndReleaseLead] = []
+    for accession, form, accepted, report_date, items in zip(
+        *(recent[key] for key in columns), strict=True
+    ):
+        if (
+            form not in ("8-K", "8-K/A")
+            or not isinstance(items, str)
+            or "2.02" not in {item.strip() for item in items.split(",")}
+            or (times := _native_period_times(accepted, report_date, received_at=receipt.received_at))
+            is None
+        ):
+            continue
+        accepted_at, report_day = times
+        if not annual.report_end < report_day <= annual.accepted_at.date():
+            continue
+        if form == "8-K/A":
+            return None
+        if accepted_at > annual.accepted_at:
+            continue
+        if not isinstance(accession, str) or counts[accession] != 1 or not _ACCESSION.fullmatch(
+            accession
+        ):
+            return None
+        candidates.append(
+            SecYearEndReleaseLead(
+                annual.issuer_cik, accession, accepted_at, report_day, receipt.received_at
+            )
+        )
+    return (candidates[0], prior_end) if len(candidates) == 1 else None
+
+
+def _same_latest_annual(
+    filings: SecFinancialFilings, annual: SecPeriodicSubmissionMetadata
+) -> bool:
+    # A newer Q or same-period competing original makes this no longer the only annual candidate.
+    latest_end = max((row.report_end for row in filings.periodic.values()), default=None)
+    if annual.report_end != latest_end:
+        return False
+    return [
+        (row.form, row.accession, row.accepted_at)
+        for row in filings.periodic.values()
+        if row.report_end == latest_end
+    ] == [("10-K", annual.accession, annual.accepted_at)]
+
+
 def capture_sec_edgar(
     query: SecEdgarQuery,
     *,

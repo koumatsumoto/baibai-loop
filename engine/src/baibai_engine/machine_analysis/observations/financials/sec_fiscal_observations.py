@@ -1,11 +1,12 @@
 """Group SEC fiscal observations by issuer without combining US stock classes."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Literal
 
 from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, SecReportedTicker
+from baibai_engine.data_collection.providers.sec_year_end_release import SecYearEndRelease
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecComparativeResult,
@@ -84,6 +85,50 @@ class SecIssuerFinancialObservations:
         | Literal[
             "periodic_source_missing", "invalid_periodic_evidence", "annual_amendment_unresolved"
         ]
+    )
+
+    year_end_release: SecYearEndRelease | None = None
+
+
+def with_reported_year_end_quarter(
+    issuer: SecIssuerFinancialObservations,
+    annual: SecFiscalYearInput,
+    release: SecYearEndRelease,
+    *,
+    cutoff: datetime,
+) -> SecIssuerFinancialObservations:
+    """Bind the direct 8-K quarter to a chosen 10-K without replacing its annual rows."""
+    prior = annual.prior_year
+    if (
+        not isinstance(issuer.periodic, tuple)
+        or any(
+            row.basis == "quarter" and row.current_period.end == issuer.periodic_period_end
+            for row in issuer.periodic
+        )
+        or prior is None
+        or annual.filing.form != "10-K"
+        or (issuer.issuer_cik, issuer.periodic_accession, issuer.periodic_period_end)
+        != (annual.filing.issuer_cik, annual.filing.accession, annual.report_end)
+        or (release.issuer_cik, release.annual_accession, release.current_end, release.prior_end)
+        != (issuer.issuer_cik, annual.filing.accession, annual.report_end, prior.end)
+        or release.received_at.utcoffset() is None
+        or release.received_at > cutoff
+        or not _comparable_fiscal_years(annual.current_year, prior)
+    ):
+        return issuer
+    return replace(issuer, year_end_release=release)
+
+
+def _comparable_fiscal_years(
+    current: SecReportedDuration, prior: SecReportedDuration
+) -> bool:
+    days = ((current.end - current.start).days + 1, (prior.end - prior.start).days + 1)
+    # Calendar leap days are comparable; a change from a 52- to a 53-week year is not.
+    return (
+        current.fits_regular_fiscal_year
+        and prior.fits_regular_fiscal_year
+        and (current.start - prior.end).days == 1
+        and (days[0] == days[1] or set(days) <= {365, 366})
     )
 
 

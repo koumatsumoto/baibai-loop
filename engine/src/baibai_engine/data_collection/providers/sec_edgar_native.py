@@ -105,15 +105,27 @@ def _same_day_identity(old: SecCurrentIdentity, incoming: SecCurrentIdentity) ->
     )
 
 
+class SecYearEndReleaseReceipts(_Record):
+    """The SEC index and exactly one captured Exhibit 99.1 under an annual filing."""
+
+    index: SecRawReceipt
+    exhibit: SecRawReceipt
+
+
 class SecFilingReceipts(_Record):
     index: SecRawReceipt | None = None
     cover: SecRawReceipt | None = None
+    year_end_release: SecYearEndReleaseReceipts | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     acquisition: Literal["ready", "amendment_originals"] | None = None
 
     @model_validator(mode="after")
     def _completed_originals(self) -> Self:
         if self.acquisition is not None and (self.index is None or self.cover is None):
             raise ValueError("completed SEC acquisition needs both verified archive originals")
+        if self.year_end_release is not None and self.acquisition != "ready":
+            raise ValueError("SEC release evidence requires a completed annual filing")
         return self
 
 
@@ -265,6 +277,9 @@ def _receipts(checkpoint: SecIntakeCurrent) -> Iterator[SecRawReceipt]:
                 yield filing.index
             if filing.cover is not None:
                 yield filing.cover
+            if filing.year_end_release is not None:
+                yield filing.year_end_release.index
+                yield filing.year_end_release.exhibit
 
 
 def _body_sizes(checkpoint: SecIntakeCurrent) -> dict[str, int]:
