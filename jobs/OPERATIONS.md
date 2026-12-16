@@ -195,7 +195,7 @@ uv run baibai-jobs snapshots resolve --mirror stores --bucket baibai-stores --fo
 
 [Machine取得](src/baibai_jobs/publication/machine_pull.py)は両DBとLakeの検証・展開後に作業DBを置き換える。取得後は[日米の候補と終値の日付](#reviewed-opportunities)を確認できる。
 
-特定の日次と照合する場合は、モデル生成結果の `lake.release_id`・`lake.release_manifest_sha256` と取得結果の `release_id`・`release_manifest_sha256` が一致する版を使う。`screening_publications.JP` または `.US` の `generation_id`・`selection_id` を下の `selection-context` に `--generation-id`・`--screening-selection-id` で渡す。`pull-machine` が返す両IDは日本株専用。基準日だけでは発行分を特定できない。
+特定の日次と照合する場合は、モデル生成結果の `lake.release_id`・`lake.release_manifest_sha256` と取得結果の `release_id`・`release_manifest_sha256` が一致する版を使う。`screening_publications.JP` または `.US` の `generation_id`・`selection_id` を下の `selection-context` に `--generation-id`・`--screening-selection-id` で渡す。`pull-machine` が返す両IDは日本株専用。基準日だけでは発行分を特定できない。 `lake.data_as_of` は収録データセットの基準日の最小値で、日米の終値日ではない。採用した終値日は[日米の候補と終値の日付](#reviewed-opportunities)で確認する。
 
 <a id="local-release-hydrate"></a>
 ### 完全local mirrorからのhydrate
