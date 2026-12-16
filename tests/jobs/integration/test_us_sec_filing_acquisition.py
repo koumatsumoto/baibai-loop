@@ -1373,7 +1373,9 @@ def test_named_research_rejects_an_ambiguous_listing_without_a_provider_request(
     assert len(wire.starts) == start
 
 
-@pytest.mark.parametrize("mode", ["annual", "newer_quarter", "lost_read", "denied"])
+@pytest.mark.parametrize(
+    "mode", ["annual", "newer_quarter", "lost_read", "denied", "saved_annual", "saved_no_exact"]
+)
 def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target, monkeypatch, mode):
     store = _Store()
     # ADI values from the exact official table, with the issuer identity of this mock roster.
@@ -1382,13 +1384,18 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
     index_query = SecFilingDocumentQuery(_CIK, release)
     exhibit_query = SecFilingDocumentQuery(_CIK, release, "adiq426exhibit991.htm")
     index_body = release_fixture._INDEX.replace(
-        release_fixture._EXHIBIT_QUERY.url.encode(), exhibit_query.url.encode()
+        release_fixture._EXHIBIT_QUERY.url.removeprefix("https://www.sec.gov").encode(),
+        exhibit_query.url.removeprefix("https://www.sec.gov").encode(),
     ).replace(release_fixture._RELEASE.encode(), release.encode())
     rows = {
         annual: (form, "2026-11-24T21:00:00Z", "2026-10-31", "year.htm"),
         release: ("8-K", "2026-11-24T12:03:22Z", "2026-11-24", "current.htm"),
         older: ("10-K", "2025-11-25T21:00:00Z", "2025-11-01", "older.htm"),
     }
+    saved_first = mode.startswith("saved_")
+    announce_release = [not saved_first]
+    if mode == "saved_no_exact":
+        index_body = index_body.replace(b"EX-99.1", b"EX-99.2")
     if mode == "newer_quarter":
         rows[_FY] = ("10-Q", _ACCEPTED_2, "2026-11-22", "newer.htm")
 
@@ -1407,7 +1414,8 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
             payload = loads(response.read())
             recent = payload["filings"]["recent"]
             recent["items"] = [
-                "2.02,9.01" if acc == release else "" for acc in recent["accessionNumber"]
+                "2.02,9.01" if acc == release and announce_release[0] else ""
+                for acc in recent["accessionNumber"]
             ]
             return _whole(request, payload)
 
@@ -1454,7 +1462,49 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
         target, deadline=target.price_close_at, max_filings=1
     )
     assert result.outcomes == {(_CIK, annual): "ready"}
-    issuer = read_sec_intake_current(store).checkpoint.issuers[_CIK]
+    original_checkpoint = read_sec_intake_current(store)
+    if saved_first:
+        original = original_checkpoint.checkpoint.issuers[_CIK].filings[annual]
+        assert original.year_end_release is None
+        announce_release[0] = True
+        started = len(wire.starts)
+        # A normal market advance must not revisit this completed 10-K.
+        regular = wire.source._run_periodics(
+            target,
+            deadline=target.price_close_at,
+            max_filings=1,
+            expected_index_days=(),
+            acquire_originals=True,
+        )
+        assert regular.checkpoint == original_checkpoint
+        assert len(wire.starts) == started
+        named = replace(target, research_listing=("XNAS", "GOOG"))
+        repaired = wire.source.advance_periodic_filings(
+            named, deadline=target.price_close_at, max_filings=1
+        )
+        if mode == "saved_no_exact":
+            assert repaired.research_latest == "already_saved"
+            assert repaired.checkpoint == original_checkpoint
+            assert wire.starts[started:] == [_SUBMISSIONS, index_query.url]
+            return
+        assert repaired.research_latest == "ready"
+        assert wire.starts[started:] == [_SUBMISSIONS, index_query.url, exhibit_query.url]
+        assert repaired.checkpoint.checkpoint.pending == original_checkpoint.checkpoint.pending
+        assert repaired.checkpoint.checkpoint.scanned_through == (
+            original_checkpoint.checkpoint.scanned_through
+        )
+        ready = repaired.checkpoint.checkpoint.issuers[_CIK].filings[annual]
+        assert ready == original.model_copy(update={"year_end_release": ready.year_end_release})
+        assert ready.year_end_release is not None
+        started = len(wire.starts)
+        repeat = wire.source.advance_periodic_filings(
+            named, deadline=target.price_close_at, max_filings=1
+        )
+        assert repeat.research_latest == "already_saved"
+        assert repeat.checkpoint == repaired.checkpoint
+        assert wire.starts[started:] == [_SUBMISSIONS]
+        return
+    issuer = original_checkpoint.checkpoint.issuers[_CIK]
     refs = issuer.filings[annual].year_end_release
     if mode == "newer_quarter":
         assert refs is None

@@ -38,11 +38,18 @@ _INCOME_USD = (5_858_189_000, 2_932_496_000)
 # Short HTML with the two SEC tables only; this is not a captured provider receipt.
 _INDEX = (
     f"<html><head><title>EDGAR Filing Documents for {_RELEASE}</title></head><body>"
-    "<p>Item 2.02: Results of Operations and Financial Condition</p>"
+    '<div id="contentDiv"><p>Item 2.02: Results of Operations and Financial Condition</p>'
+    '<div class="formGrouping"><div class="infoHead">Period of Report</div>'
+    '<div class="info">2026-11-24</div></div>'
+    "<!-- START DOCUMENT DIV -->"
     "<table><tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>"
-    "<tr><td>2</td><td>PRESS RELEASE</td><td>"
-    f'<a href="{_EXHIBIT_QUERY.url}">adiq426exhibit991.htm</a>'
-    "</td><td>EX-99.1</td><td>462476</td></tr></table></body></html>"
+    "<tr><td>2</td><td>EX-99.1</td><td>"
+    f'<a href="{_EXHIBIT_QUERY.url.removeprefix("https://www.sec.gov")}">adiq426exhibit991.htm</a>'
+    "</td><td>EX-99.1</td><td>462476</td></tr>"
+    f'<tr><td></td><td></td><td><a href="{_RELEASE}.txt">Complete submission text file</a></td>'
+    "<td></td><td></td></tr></table>"
+    "<!-- END DOCUMENT DIV --><!-- START FILER DIV -->"
+    '<div class="filerDiv">ANALOG DEVICES INC</div><!-- END FILER DIV -->\n</div>\n'
 ).encode()
 _EXHIBIT = (
     b"<html><body><p>ANALOG DEVICES, INC.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>"
@@ -103,7 +110,7 @@ def _documents(index_body=_INDEX, exhibit_body=_EXHIBIT):
             200,
             index_body,
             None,
-            (),
+            (("Content-Type", "text/html"), ("Content-Length", str(len(index_body)))),
         ),
         SecFilingDocumentReceipt(
             _EXHIBIT_QUERY,
@@ -203,7 +210,20 @@ def test_metadata_bounds_source_and_clock_before_exhibit_value_is_available():
     )
     assert _read(cutoff=index.received_at) is None
     assert _read(index_body=_INDEX.replace(b"EX-99.1", b"EX-99.2")) is None
-    assert _read(index_body=_INDEX.replace(b"www.sec.gov", b"example.invalid")) is None
+    assert (
+        _read(
+            index_body=_INDEX.replace(
+                b'href="/Archives/', b'href="https://example.invalid/Archives/'
+            )
+        )
+        is None
+    )
+    assert _read(index_body=_INDEX.split(b"<!-- END FILER DIV -->")[0]) is None
+    assert _read(index_body=_INDEX.replace(b"2026-11-24", b"2026-11-23")) is None
+    assert (
+        sec_year_end_exhibit_query(replace(index, headers=()), pair[0], cutoff=_CUTOFF)
+        == exhibit.query
+    )
 
 
 @pytest.mark.parametrize(

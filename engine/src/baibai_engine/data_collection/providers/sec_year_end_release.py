@@ -14,6 +14,7 @@ from baibai_engine.data_collection.providers.sec_filing_archive import (
     SecFilingDocumentQuery,
     SecFilingDocumentReceipt,
 )
+from baibai_engine.data_collection.providers.sec_filing_index import SecIndexDocument
 
 _INCOME_TITLE = "consolidated statements of income"
 _QUARTER = "three months ended"
@@ -77,11 +78,9 @@ class _ReleaseHTML(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__()
-        self.title: list[str] = []
         self.outside: list[str] = []
         self.tables: list[_Table] = []
         self.complete = False
-        self._title = False
         self._depth = 0
         self._valid = False
         self._prelude = ""
@@ -91,9 +90,7 @@ class _ReleaseHTML(HTMLParser):
         self._links: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "title":
-            self._title = True
-        elif tag == "table":
+        if tag == "table":
             self._depth += 1
             if self._depth == 1:
                 self._prelude = _text(self.outside)
@@ -114,9 +111,7 @@ class _ReleaseHTML(HTMLParser):
                 self._links.extend(href for key, href in attrs if key == "href" and href)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "title":
-            self._title = False
-        elif tag == "table" and self._depth:
+        if tag == "table" and self._depth:
             self._depth -= 1
             if not self._depth:
                 if self._valid and self._row is None and self._cell is None:
@@ -135,16 +130,16 @@ class _ReleaseHTML(HTMLParser):
             self.complete = True
 
     def handle_data(self, data: str) -> None:
-        if self._title:
-            self.title.append(data)
-        elif self._depth == 1 and self._cell is not None:
+        if self._depth == 1 and self._cell is not None:
             self._cell.append(data)
         elif not self._depth and self.cdata_elem is None and data.strip():
             self.outside.append(data)
             self.outside = self.outside[-16:]
 
 
-def _read_html(raw: SecFilingDocumentReceipt, *, cutoff: datetime) -> _ReleaseHTML | None:
+def _read_html(
+    raw: SecFilingDocumentReceipt, *, cutoff: datetime, index_complete: bool = False
+) -> _ReleaseHTML | None:
     if (
         cutoff.utcoffset() is None
         or raw.status_code != 200
@@ -158,7 +153,35 @@ def _read_html(raw: SecFilingDocumentReceipt, *, cutoff: datetime) -> _ReleaseHT
         doc.close()
     except UnicodeError:
         return None
-    return doc if doc.complete else None
+    return doc if doc.complete or index_complete else None
+
+
+def _complete_year_end_index(
+    index: SecFilingDocumentReceipt, lead: SecYearEndReleaseLead, *, cutoff: datetime
+) -> bool:
+    if (
+        cutoff.utcoffset() is None
+        or index.received_at > cutoff
+        or index.status_code != 200
+        or index.transfer_failure is not None
+    ):
+        return False
+    try:
+        text = index.body.decode("utf-8-sig")
+        structure = SecIndexDocument(index.query.url)
+        structure.feed(text)
+        structure.close()
+        # The archive transport has already established receipt completeness. The
+        # native index footer may legitimately omit optional outer HTML end tags.
+        complete = structure.native_end(text) if structure.is_native else structure.complete
+        return (
+            complete
+            and structure.has_submission
+            and structure.titles == [f"EDGAR Filing Documents for {lead.accession}"]
+            and structure.report_end() == lead.report_date
+        )
+    except ValueError:
+        return False
 
 
 def sec_year_end_exhibit_query(
@@ -170,8 +193,10 @@ def sec_year_end_exhibit_query(
         or index.received_at < lead.accepted_at
     ):
         return None
-    doc = _read_html(index, cutoff=cutoff)
-    if doc is None or _text(doc.title) != f"EDGAR Filing Documents for {lead.accession}":
+    if not _complete_year_end_index(index, lead, cutoff=cutoff):
+        return None
+    doc = _read_html(index, cutoff=cutoff, index_complete=True)
+    if doc is None:
         return None
     matches: list[_Cell] = []
     for table in doc.tables:
