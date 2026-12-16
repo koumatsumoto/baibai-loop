@@ -1314,6 +1314,57 @@ class USSecDailySource:
             ((cik, accession), receipt, native) if accession is not None else "no_eligible_filing"
         )
 
+    def _supplement_named_annual(
+        self,
+        store: SecOriginalStore,
+        previous: SavedSecIntakeCurrent,
+        annual: SecPeriodicSubmissionMetadata,
+        submissions: SecEdgarReceipt,
+        *,
+        transport: _WindowTransport,
+        deadline: datetime,
+        started: datetime,
+    ) -> SavedSecIntakeCurrent:
+        """Check one already-saved 10-K on the existing explicit research path."""
+        checkpoint = previous.checkpoint
+        issuer = checkpoint.issuers[annual.issuer_cik]
+        filing = issuer.filings[annual.accession]
+        if (
+            annual.form != "10-K"
+            or filing.acquisition != "ready"
+            or filing.year_end_release is not None
+            or filing.index is None
+            or filing.cover is None
+            or issuer.companyfacts is None
+            or max(
+                filing.index.received_at, filing.cover.received_at, issuer.companyfacts.received_at
+            )
+            > started
+        ):
+            return previous
+        try:
+            release = self._year_end_release_originals(
+                store, annual, submissions, transport=transport, deadline=deadline
+            )
+        except AcquisitionDeadlineExceeded:
+            return previous
+        if release is None or self._clock() >= deadline:
+            return previous
+        updated = issuer.model_copy(
+            update={
+                "submissions": _save_sec_original(store, submissions, prior=issuer.submissions),
+                "filings": issuer.filings
+                | {annual.accession: filing.model_copy(update={"year_end_release": release})},
+            }
+        )
+        return write_sec_intake_current(
+            store,
+            checkpoint.model_copy(
+                update={"issuers": checkpoint.issuers | {annual.issuer_cik: updated}}
+            ),
+            previous=previous,
+        )
+
     def _advance_filing_checkpoint(
         self,
         store: SecOriginalStore,
@@ -1364,15 +1415,32 @@ class USSecDailySource:
                 deadline=acquisition_end,
                 has_slot=max_filings > 0,
             )
-            if isinstance(selection, str) or selection[0] in completed:
-                status = selection if isinstance(selection, str) else "already_saved"
+            if isinstance(selection, str):
                 return USSecFilingsAdvance(
                     previous,
                     USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending),
                     {},
-                    research_latest=status,
+                    research_latest=selection,
                 )
             research_key, observed, named_rows = selection
+            if research_key in completed:
+                # Completed originals come only from a saved checkpoint.
+                assert previous is not None
+                saved = self._supplement_named_annual(
+                    store,
+                    previous,
+                    named_rows[research_key[1]],
+                    observed,
+                    transport=transport,
+                    deadline=deadline,
+                    started=started,
+                )
+                return USSecFilingsAdvance(
+                    saved,
+                    USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending),
+                    {},
+                    research_latest="already_saved" if saved == previous else "ready",
+                )
             # Named intake changes the one request, not the checkpoint, writer or normal replay.
             max_filings, expected_index_days = 1, ()
         if scope is not None:
