@@ -24,7 +24,7 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
       <figcaption>
         <div className="flex items-center gap-1.5">
           <h3 className="font-semibold" id={title}>7モデルの評価</h3>
-          <span className="text-sm tabular-nums text-muted-foreground">評価済み {assessments.length}/7</span>
+          <span className="text-sm tabular-nums text-muted-foreground">収録 {assessments.length}/7</span>
           <InfoHint label="モデルの強さと信頼度" className="size-6">
             追い風は割安の仮説を支える材料、逆風はそれを弱める材料です。信頼度は根拠の確かさで、勝率ではありません。
           </InfoHint>
@@ -42,7 +42,7 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
                     <span className="font-medium tabular-nums">{STRENGTH[row.strength]}</span>
                     <span className="text-xs text-muted-foreground">信頼度：{CONFIDENCE[row.confidence]}</span>
                   </span>
-                ) : <span className="text-muted-foreground">未評価</span>}
+                ) : <span className="text-muted-foreground">未収録</span>}
               </div>
               {row && (
                 <>
