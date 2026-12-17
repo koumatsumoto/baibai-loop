@@ -120,6 +120,19 @@ test('an authenticated 200 HTML or truncated JSON cannot produce a body receipt'
   }
 })
 
+test('the publication stamp must have a real calendar day and a zoned time', async () => {
+  const args = ['JP', gens[0], ids[0]]
+  const readStamp = published_at => verifyRelease(args, fixturePassword, (_url, { headers }) =>
+    headers.Authorization ? Response.json({ ...fixtureView(0), published_at }) : new Response(null, { status: 401 }))
+  for (const stamp of ['2026-12-17T19:07:54.913803+00:00', '2024-02-29T23:30:00+09:00']) {
+    assert.equal((await readStamp(stamp))[0].generation, gens[0])
+  }
+  for (const stamp of ['2026-02-30T15:30:00+00:00', '2026-12-17 21:07Z', '2026-12-17T21:07:00',
+    '+010000-01T23:00Z']) {
+    await assert.rejects(readStamp(stamp), /JP: published content does not match the expected generation/)
+  }
+})
+
 test('only an explicit single-market --empty can confirm a published zero-item edition', async () => {
   // SHA-256 of the publisher's {"items":[],"market":"US","schema_version":1,"status":"empty"}.
   const generation = '5cdaf2a82b494e9ba585a6050c3bf29b2d3ac9e5faaf247eaaa7fc6f2d48997c'
