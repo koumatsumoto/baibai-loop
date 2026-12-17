@@ -39,9 +39,10 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
 }
 
 function AssessmentPeriod({ item }: { item: OpportunityItem }) {
+  const label = item.quote_date === item.as_of ? '価格・評価日' : '評価基準日'
   return (
     <span className="flex flex-wrap gap-x-3 text-muted-foreground">
-      <span>評価基準日 <time dateTime={item.as_of}>{item.as_of}</time></span>
+      <span>{label} <time dateTime={item.as_of}>{item.as_of}</time></span>
       <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
     </span>
   )
@@ -72,7 +73,9 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
             <div>
               <dt>基準価格（1株）</dt>
-              <dd>{formatLocalAmount(item.quote_price, currency)} <time className="block text-xs font-normal" dateTime={item.quote_date}>{item.quote_date !== item.as_of && '価格日 '}{item.quote_date}</time></dd>
+              <dd>{formatLocalAmount(item.quote_price, currency)}{item.quote_date !== item.as_of && (
+                <time className="block text-xs font-normal" dateTime={item.quote_date}>価格日 {item.quote_date}</time>
+              )}</dd>
             </div>
             <div>
               <dt>推定1株価値</dt>
