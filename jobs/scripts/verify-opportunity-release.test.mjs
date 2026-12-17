@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { verifyRelease } from './verify-opportunity-release.mjs'
 
 // Digests of these two synthetic editions from the Jobs publisher's _version/encode_json.
@@ -150,4 +153,82 @@ test('only an explicit single-market --empty can confirm a published zero-item e
     await assert.rejects(verifyRelease(args, fixturePassword,
       serve(view => Object.assign(view, empty, patch))), /expected generation/)
   }
+})
+
+async function expectedIdsPath(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'verify-opportunity-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return join(dir, 'ids.json')
+}
+
+function serveMembership(ids) {
+  const content = {
+    items: ids.map(assessment_id => ({ assessment_id })),
+    market: 'JP',
+    schema_version: 1,
+    status: ids.length ? 'ready' : 'empty',
+  }
+  const generation = hashBody(JSON.stringify(content))
+  const bytes = JSON.stringify({ ...content, generation, published_at: '2026-12-17T12:30:00Z' })
+  return {
+    generation,
+    bytes,
+    request: async (url, { headers }) => {
+      assert.equal(url, 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/jp')
+      if (!headers.Authorization) return new Response(null, { status: 401 })
+      assert.equal(headers.Authorization, 'Bearer ' + fixturePassword)
+      return new Response(bytes)
+    },
+  }
+}
+
+test('optional independent expected set accepts order changes but rejects extra, missing, and replaced peer assessments', async t => {
+  const file = await expectedIdsPath(t)
+  const [kept, updated] = ids
+  const unrelated = 'c'.repeat(64)
+  await writeFile(file, JSON.stringify([updated, kept]))
+  const run = (received, exact) => {
+    const { request, generation } = serveMembership(received)
+    return verifyRelease(['JP', generation, updated, ...(exact ? ['--expected-ids-file', file] : [])],
+      fixturePassword, request)
+  }
+  const accepted = serveMembership([kept, updated])
+  assert.deepEqual(await run([kept, updated], true), [{
+    market: 'JP', count: 2, generation: accepted.generation, assessment_id: updated, body_sha256: hashBody(accepted.bytes),
+  }])
+  for (const received of [[kept, updated, unrelated], [updated], [unrelated, updated]]) {
+    assert.equal((await run(received, false))[0].count, received.length)
+    await assert.rejects(run(received, true), /JP: published assessment IDs do not match the expected set/)
+  }
+})
+
+test('malformed or contradictory independent expected sets fail before any request and do not reveal the file', async t => {
+  const file = await expectedIdsPath(t)
+  const args = ['JP', gens[0], ids[0], '--expected-ids-file', file]
+  const noRequest = () => assert.fail('unexpected Worker request')
+  const invalidFile = err => /must be a readable JSON array/.test(err.message)
+    && !err.message.includes(file) && !err.message.includes('private content')
+  await assert.rejects(verifyRelease(args, fixturePassword, noRequest), invalidFile)
+  for (const body of ['private content', JSON.stringify({ ids }), JSON.stringify([0]),
+    JSON.stringify([ids[0], ids[0]]), JSON.stringify([ids[0].toUpperCase()])]) {
+    await writeFile(file, body)
+    await assert.rejects(verifyRelease(args, fixturePassword, noRequest), invalidFile)
+  }
+  await writeFile(file, JSON.stringify([ids[1]]))
+  await assert.rejects(verifyRelease(args, fixturePassword, noRequest), /contain the requested assessment hash/)
+  await assert.rejects(verifyRelease([...expected, '--expected-ids-file', file], fixturePassword, noRequest), /Supply VIEW_PASSWORD/)
+  await assert.rejects(verifyRelease(['JP', gens[0], ids[0], '--expected-ids-file', ''],
+    fixturePassword, noRequest), /Supply VIEW_PASSWORD/)
+})
+
+test('an exact empty release requires an independently supplied empty list and the genuine published zero-item view', async t => {
+  const file = await expectedIdsPath(t)
+  const { generation, request, bytes } = serveMembership([])
+  const args = ['JP', generation, '--empty', '--expected-ids-file', file]
+  await writeFile(file, JSON.stringify(ids))
+  await assert.rejects(verifyRelease(args, fixturePassword, () => assert.fail('unexpected Worker request')),
+    /must be empty for --empty/)
+  await writeFile(file, '[]')
+  assert.deepEqual(await verifyRelease(args, fixturePassword, request),
+    [{ market: 'JP', status: 'empty', count: 0, generation, body_sha256: hashBody(bytes) }])
 })
