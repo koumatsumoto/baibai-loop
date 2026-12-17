@@ -528,6 +528,91 @@ def test_disclosed_prior_does_not_backfill_the_missing_comparable_operand():
     assert result.missing == ("quarter_operating_profit_increase",)
 
 
+@pytest.mark.parametrize(
+    ("control", "expected_missing"),
+    [
+        ("as_reported", ("quarter_accounting_standard_incomparable",)),
+        (
+            "equity_missing",
+            ("positive_net_assets", "quarter_accounting_standard_incomparable"),
+        ),
+        ("current_operand_missing", None),
+        ("prior_operand_missing", None),
+        ("comparable", ()),
+    ],
+)
+def test_material_group_quarter_basis_explains_only_proved_gaps(control, expected_missing):
+    # マテリアルグループ 156A: FY2026からIFRS。両年の四半期は別基準で接続しない。
+    as_of = date(2026, 12, 14)
+    docs = [
+        JQuantsFinancialSummary(
+            ticker="156A",
+            disclosed_at=date.fromisoformat(disclosed_at),
+            disclosure_number=disclosure,
+            disclosed_time="15:30:00",
+            document_type=f"{period}FinancialStatements_Consolidated_{standard}",
+            fiscal_period=period,
+            fiscal_year_end=date(fy, 8, 31),
+            period_start=date(fy - 1, 9, 1),
+            period_end=date(fy, 5 if period == "3Q" else 8, 31),
+            sales=None
+            if control == "prior_operand_missing" and fy == 2025 and period == "FY"
+            else sales * 1_000_000,
+            operating_profit=(
+                None
+                if control == "current_operand_missing" and fy == 2026 and period == "3Q"
+                else op * 1_000_000
+            ),
+            equity=None
+            if control == "equity_missing" and fy == 2026 and period == "FY"
+            else equity * 1_000_000,
+        )
+        for fy, period, standard, disclosed_at, disclosure, sales, op, equity in (
+            (2025, "3Q", "JP", "2025-07-14", "20250714513847", 4708, 661, 2058),
+            (2025, "FY", "JP", "2025-10-14", "20251014573098", 6288, 832, 2212),
+            (2026, "3Q", "JP", "2026-07-14", "20260714593289", 6662, 1031, 2393),
+            (
+                2026,
+                "FY",
+                "JP" if control == "comparable" else "IFRS",
+                "2026-11-24",
+                "20261124585097",
+                8714,
+                1324,
+                2402,
+            ),
+        )
+    ]
+    growth = generate_company_growth(
+        docs,
+        ticker="156A",
+        sector="サービス業",
+        as_of=as_of,
+        input_release=InputRelease(release_id="fixture", manifest_sha256="a" * 64),
+    ).model_dump(mode="json")
+    before = deepcopy(growth)
+    result, source = read_growth_discovery("156A", growth, as_of=as_of)
+    quarter = source.observation(source.latest_period, "quarter")
+    assert quarter is not None
+    if control == "comparable":
+        assert result.state == "research_candidate"
+        assert result.matched_paths == ("profit_growth", "operating_recovery")
+        assert quarter.metrics["sales"].value == 2_052_000_000
+        assert quarter.metrics["operating_profit"].value == 293_000_000
+    else:
+        assert result.state == "input_unresolved"
+        assert result.matched_paths == ()
+        assert quarter.metrics["sales"].value is None
+        assert quarter.metrics["operating_profit"].value is None
+    if expected_missing is None:
+        assert "quarter_accounting_standard_incomparable" not in result.missing
+        assert "quarter_sales_increase" in result.missing
+        assert "quarter_operating_profit_observed" in result.missing
+    else:
+        assert result.missing == expected_missing
+    assert growth == before
+
+
 def test_rejects_mixed_subjects_duplicate_growth_models_and_misattributed_payload():
     saved = models(payloads())
     with pytest.raises(ValueError, match="matching subject"):
