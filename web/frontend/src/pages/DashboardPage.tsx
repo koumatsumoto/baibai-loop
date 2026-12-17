@@ -25,7 +25,7 @@ import { Alert } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { EMPTY, formatJstDateTime, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
+import { EMPTY, formatHoldingPnlPct, formatJstDateTime, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -121,7 +121,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             { label: '保有株式', value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : `総資産の ${formatPct(data.deployed_pct)}`, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
             { label: '現金', value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : `総資産の ${formatPct(data.cash_pct)}・受渡未照合`, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
             { label: '予約', value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : `総資産の ${formatPct(data.reserved_pct)}`, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
-            { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : `取得原価比 ${formatPct(unrealizedPnlPct, { sign: true })}`, color: null, tone: 'pnl' as const },
+            { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : `取得原価比 ${formatHoldingPnlPct(unrealizedPnlPct)}`, color: null, tone: 'pnl' as const },
             { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const },
           ].map((metric) => (
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-5 sm:px-6" key={metric.label}>
