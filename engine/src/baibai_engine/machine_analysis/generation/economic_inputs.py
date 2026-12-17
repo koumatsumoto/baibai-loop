@@ -58,7 +58,12 @@ from baibai_engine.machine_analysis.observations.prices.tradingview_market impor
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES, put_private
-from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore, VerifiedObjectReader
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    LakePublishError,
+    ObjectStore,
+    VerifiedObjectReader,
+)
 from baibai_engine.storage.sqlite.read import connect_read_only
 
 _PREFIX = "fixed-inputs/economic/v1/"
@@ -178,15 +183,21 @@ def _retain_verified(store: ObjectStore, value: Any) -> tuple[str, bytes]:
     key = _key(digest)
     saved = _find(store, digest)
     if saved is None:
-        try:
-            put_private(store, key, payload, previous_etag=None)
-        except LakePublishError:
-            # A lost acknowledgement or concurrent identical write is resolved
-            # by the exact immutable bytes, never by another identity.
-            if (saved := _find(store, digest)) != payload:
-                raise
+        if isinstance(store, Boto3R2Store):
+            # The bounded GET already proves the persisted metadata and exact bytes.
+            saved = put_private(
+                store, key, payload, previous_etag=None, verify_by_readback=True
+            ).payload
         else:
-            saved = _find(store, digest)
+            try:
+                put_private(store, key, payload, previous_etag=None)
+            except LakePublishError:
+                # A lost acknowledgement or concurrent identical write is resolved
+                # by the exact immutable bytes, never by another identity.
+                if (saved := _find(store, digest)) != payload:
+                    raise
+            else:
+                saved = _find(store, digest)
     if saved != payload:
         raise LakePublishError("economic selection object failed integrity")
     return digest, saved

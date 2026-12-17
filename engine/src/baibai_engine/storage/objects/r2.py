@@ -712,6 +712,7 @@ class Boto3R2Store:
         if_match: str | None = None,
         if_none_match: bool = False,
         single_attempt: bool = False,
+        defer_head_to_readback: bool = False,
     ) -> RemoteObject:
         request: PutObjectRequestTypeDef = {
             "Bucket": self.bucket,
@@ -747,7 +748,8 @@ class Boto3R2Store:
         except BotoCoreError as exc:
             _log_r2_failure("put-object", exc, key=key)
             raise R2Error("R2 put-object failed") from exc
-        if not self.verify_put_with_head:
+        if defer_head_to_readback or not self.verify_put_with_head:
+            # The fixed JSON caller verifies the actual response body immediately.
             # Private acquisition uses the acknowledged conditional PUT generation.
             # Content-MD5 verifies the submitted bytes; metadata is part of that PUT.
             # An absent acknowledgement must stop, never be repaired by guessing.
