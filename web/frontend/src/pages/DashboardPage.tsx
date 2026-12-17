@@ -62,6 +62,8 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
       ]
     : []
   const hasAllocation = allocation.some((item) => item.value > 0)
+  const noAllocation = total === 0 && holdingsValue === 0 && available === 0 && reserved === 0
+    && data.holdings.length === 0 && data.valuation_error === null && !data.holding_quantity_unresolved
   const unvaluedHoldings = data.holdings.filter((holding) => holding.market_value_yen === null)
   const hasPnl = data.holdings.length > 0
   const holdingDetail = holdingQuantityNotice(data.holding_quantity_unresolved) ?? `${data.holdings.length} 銘柄を保有`
@@ -94,7 +96,9 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
                 <AllocationChart allocation={allocation} />
               </Suspense>
             ) : (
-              <div className="grid h-full place-items-center text-sm text-muted-foreground">配分データなし</div>
+              <div className="grid h-full place-items-center text-sm text-muted-foreground">
+                {noAllocation ? '配分対象なし' : '配分データなし'}
+              </div>
             )}
             {hasAllocation && (
               <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
