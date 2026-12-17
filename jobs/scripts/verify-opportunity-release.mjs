@@ -23,6 +23,7 @@ function validPublishedAt(value) {
     || !Number.isFinite(Date.parse(value))) return false
   // Date.parse normalizes dates such as February 30; the frontend rejects them.
   const day = value.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false
   const midnight = Date.parse(day)
   return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === day
 }

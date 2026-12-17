@@ -127,7 +127,8 @@ test('the publication stamp must have a real calendar day and a zoned time', asy
   for (const stamp of ['2026-12-17T19:07:54.913803+00:00', '2024-02-29T23:30:00+09:00']) {
     assert.equal((await readStamp(stamp))[0].generation, gens[0])
   }
-  for (const stamp of ['2026-02-30T15:30:00+00:00', '2026-12-17 21:07Z', '2026-12-17T21:07:00']) {
+  for (const stamp of ['2026-02-30T15:30:00+00:00', '2026-12-17 21:07Z', '2026-12-17T21:07:00',
+    '+010000-01T23:00Z']) {
     await assert.rejects(readStamp(stamp), /JP: published content does not match the expected generation/)
   }
 })
