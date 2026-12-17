@@ -91,6 +91,7 @@ function candidateList(items: OpportunityItem[]) {
   }
   const choices = rows.map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
+    const separateQuoteDate = item.quote_date !== item.as_of
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
@@ -131,9 +132,11 @@ function candidateList(items: OpportunityItem[]) {
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
           <span className={cn('grid min-h-10 content-center gap-1', chart && 'pr-10')}>
-            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（{item.quote_date !== item.as_of && '価格日 '}<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
+            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}{separateQuoteDate && (
+              <>（価格日 <time dateTime={item.quote_date}>{item.quote_date}</time>）</>
+            )}</span>
             <span className="flex flex-wrap gap-x-1">
-              <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
+              <span>{separateQuoteDate ? '評価' : '価格・評価日'} <time dateTime={item.as_of}>{item.as_of}</time></span>
               <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
             </span>
           </span>
