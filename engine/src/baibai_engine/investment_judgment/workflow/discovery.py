@@ -301,6 +301,17 @@ def _explore(
             r for r in observed if book_prices.prices[r["ticker"]].value <= book_prices.maximum
         ]
         args.extend(["--reported-pbr-max", str(book_prices.maximum)])
+        book_signs = Counter(
+            book_prices.nonpositive_books[r["ticker"]]
+            for r in eligible
+            if r["ticker"] in book_prices.nonpositive_books
+        )
+        book_exclusions = (
+            f"比較外のうち、推計簿価が負の会社は{book_signs['negative']}社、"
+            f"ゼロの会社は{book_signs['zero']}社。"
+            if book_signs
+            else ""
+        )
         comparison["reported_book_comparison"] = {
             "maximum": book_prices.maximum,
             "within_question": len(eligible),
@@ -314,6 +325,7 @@ def _explore(
                 "中央値は各社等重みで指数の加重PBRではない。同一株価日のうち、same_book_basisは"
                 "簿価の期末・算出法・連単・会計基準まで一致する他社だけ。赤字を除かず、"
                 "銘柄の事業や資産の回収率・原価・株主への配分、売買時期が等しいことは意味しない。"
+                + book_exclusions
             ),
         }
         eligible = selected

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from math import isclose, isfinite
 from statistics import median
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import JsonValue
 
@@ -55,7 +55,12 @@ class _BookPrice:
         )
 
 
-def _observed(payload: dict[str, JsonValue], closing_date: str, as_of: date) -> _BookPrice | None:
+type _NonpositiveBook = Literal["negative", "zero"]
+
+
+def _observed(
+    payload: dict[str, JsonValue], closing_date: str, as_of: date
+) -> _BookPrice | _NonpositiveBook | None:
     financial, quote = _object(payload.get("financial")), _object(payload.get("earnings_price"))
     book = _object(financial.get("book_equity"))
     at, measured, disclosed = (
@@ -63,14 +68,14 @@ def _observed(payload: dict[str, JsonValue], closing_date: str, as_of: date) -> 
         _day(book.get("measurement_date")),
         _day(book.get("disclosed_at")),
     )
-    pbr, equity, capital, quoted_cap, shares, price = (
+    pbr, capital, quoted_cap, shares, price = (
         _positive(financial.get("pbr")),
-        _positive(book.get("amount_yen")),
         _positive(financial.get("market_cap")),
         _positive(quote.get("market_cap_yen")),
         _positive(quote.get("shares_ex_treasury")),
         _positive(quote.get("price_yen")),
     )
+    equity = book.get("amount_yen")
     method, basis, standard = (
         book.get("method"),
         book.get("statement_basis"),
@@ -89,16 +94,23 @@ def _observed(payload: dict[str, JsonValue], closing_date: str, as_of: date) -> 
         or not method
         or not isinstance(basis, str)
         or basis not in {"consolidated", "nonconsolidated"}
-        or pbr is None
-        or equity is None
+        or isinstance(equity, bool)
+        or not isinstance(equity, (int, float))
+        or not isfinite(equity)
         or capital is None
         or quoted_cap is None
         or price is None
         or shares is None
         or not isclose(capital, quoted_cap, rel_tol=1e-12)
         or not isclose(quoted_cap, price * shares, rel_tol=1e-12)
-        or not isclose(pbr, capital / equity, rel_tol=1e-12)
     ):
+        return None
+    # 株価・株数・推計簿価が判明しても、非正の簿価では倍率を比較できない。
+    if equity <= 0:
+        if financial.get("pbr") is not None or not isinstance(standard, str) or not standard:
+            return None
+        return "negative" if equity < 0 else "zero"
+    if pbr is None or not isclose(pbr, capital / equity, rel_tol=1e-12):
         return None
     return _BookPrice(
         pbr,
@@ -116,6 +128,7 @@ class BookPriceComparison:
     maximum: float
     sectors: Mapping[str, str | None]
     prices: Mapping[str, _BookPrice]
+    nonpositive_books: Mapping[str, _NonpositiveBook] = field(default_factory=dict)
 
     def detail(self, ticker: str) -> dict[str, Any]:
         own = self.prices[ticker]
@@ -167,7 +180,8 @@ def read_book_prices(
     listings: dict[str, tuple[str | None, str | None, str | None]],
 ) -> BookPriceComparison:
     sectors = {t: item[0] for t, item in listings.items()}
-    prices = {}
+    prices: dict[str, _BookPrice] = {}
+    nonpositive_books: dict[str, _NonpositiveBook] = {}
     with stream_generation_subjects_from_connection(
         connection, generation_id, subjects=tuple(listings), model_ids=("company_financials",)
     ) as saved:
@@ -182,6 +196,8 @@ def read_book_prices(
             ):
                 continue
             observed = _observed(model.payload, price_date, as_of)
-            if observed is not None:
+            if isinstance(observed, _BookPrice):
                 prices[ticker] = observed
-    return BookPriceComparison(maximum, sectors, prices)
+            elif observed is not None:
+                nonpositive_books[ticker] = observed
+    return BookPriceComparison(maximum, sectors, prices, nonpositive_books)
