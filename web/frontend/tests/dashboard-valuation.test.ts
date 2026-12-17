@@ -245,9 +245,9 @@ describe('Dashboard valuation display', () => {
     expect(positions).not.toContain('2026-09-24')
     const row = positions.match(/<tbody[^>]*><tr[^>]*>(.*?)<\/tr>/)?.[1] ?? ''
     const cells = [...row.matchAll(/<td\b[^>]*>(.*?)<\/td>/g)].map(match => match[1])
-    expect(cells[1]).toContain('￥10,003')
-    expect(cells[2]).toContain('￥400.1')
-    expect(cells[3]).toBe('25')
+    expect(cells[0]).toContain('￥10,003')
+    expect(cells[1]).toContain('￥400.1')
+    expect(cells[2]).toBe('25')
     expect(positions).toContain('+￥5')
     expect(positions).not.toContain('+￥6')
   })
@@ -300,7 +300,7 @@ describe('Dashboard valuation display', () => {
       }),
     ))
     expect(html).not.toContain('>業種</th>')
-    const cells = [...html.matchAll(/<tr[^>]*><td[^>]*>(.*?)<\/td>/g)].map(match => match[1])
+    const cells = [...html.matchAll(/<tr[^>]*><th[^>]*scope="row"[^>]*>(.*?)<\/th>/g)].map(match => match[1])
     expect(cells).toHaveLength(holdings.length)
     for (const [index, row] of holdings.entries()) {
       const cell = cells[index]
@@ -445,23 +445,33 @@ describe('Dashboard valuation display', () => {
     }
   })
 
-  it('keeps each holding and its own price date when valuation bases differ', () => {
+  it('gives each held stock a native row header across dated and unvalued prices', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, {
         quantityUnresolved: false,
         unrealizedPnlYen: null, unrealizedPnlPct: null,
         holdings: [
-          holding('1234'),
-          { ...holding('8255'), market_price_yen: null, market_price_as_of: null,
+          { ...holding('1234'), company_name: '終値ありの合成企業' },
+          { ...holding('8255'), company_name: '未評価の合成企業', market_price_yen: null, market_price_as_of: null,
             market_value_yen: null, unrealized_pnl_yen: null, unrealized_pnl_pct: null },
         ],
         warnings: [],
       })),
     ))
-    expect(html.match(/株価基準/g)).toHaveLength(1)
-    expect(html).toContain('株価基準 <time dateTime="2026-09-24">2026-09-24</time>')
-    expect(html).toContain('8255')
-    expect(html).toContain('未評価')
+    const body = html.match(/<tbody[^>]*>(.*?)<\/tbody>/)?.[1] ?? ''
+    const rows = [...body.matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].map(([, row]) => row)
+    expect(rows).toHaveLength(2)
+    for (const [index, [ticker, company]] of [['1234', '終値ありの合成企業'], ['8255', '未評価の合成企業']].entries()) {
+      const row = rows[index]
+      const headers = [...row.matchAll(/<th[^>]*scope="row"[^>]*>(.*?)<\/th>/g)]
+      expect(headers).toHaveLength(1)
+      expect(headers[0][1]).toContain(`>${ticker}</span>`)
+      expect(headers[0][1]).toContain(`>${company}</span>`)
+      expect(row).toContain(`href="https://www.tradingview.com/chart/?symbol=TSE%3A${ticker}"`)
+    }
+    expect(rows[0]).toContain('株価基準 <time dateTime="2026-09-24">2026-09-24</time>')
+    expect(rows[1]).toContain('終値</span>未評価')
+    expect(rows[1]).not.toContain('<time')
     expect(html).toContain('平均取得')
     expect(html).toContain('終値')
     expect(html).not.toContain('現在')

@@ -242,9 +242,9 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
             const averageCostYen = holding.quantity === 0 ? null : holding.deployed_cost_yen / holding.quantity
             return (
               <TableRow key={holding.ticker}>
-                <TableCell className="pl-3 sm:pl-5">
+                <TableHead className="h-auto p-2 pl-3 font-normal sm:pl-5" scope="row">
                   <HoldingIdentity holding={holding} />
-                </TableCell>
+                </TableHead>
                 <TableCell className="text-right">
                   {holding.market_value_yen === null
                     ? <span className="text-sm font-medium text-muted-foreground">未評価</span>
