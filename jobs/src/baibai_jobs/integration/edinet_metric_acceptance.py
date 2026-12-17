@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--market", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    from baibai_engine.storage.objects.r2 import Boto3R2Store
+    from baibai_engine.storage.objects.r2 import Boto3R2Store, R2OperationStopped
 
     try:
         raw = args.conditions.read_text()
@@ -166,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         ) as store:
             result = verify_acceptance(raw=raw, report=report, database=args.market, store=store)
         print(json.dumps(result, sort_keys=True))
-    except Exception as error:
+    except (Exception, R2OperationStopped) as error:
         print(f"EDINET metric acceptance failed: {type(error).__name__}", file=sys.stderr)
         return 1
     return 0
