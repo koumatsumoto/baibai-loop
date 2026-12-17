@@ -111,7 +111,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
         {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
         {item.scenarios.length > 0 && (
           <details className="text-sm">
-            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）</summary>
+            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
             {item.scenarios.map((s, index) => (
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>
