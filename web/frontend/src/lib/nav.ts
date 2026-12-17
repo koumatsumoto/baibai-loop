@@ -10,8 +10,8 @@ export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pat
 }
 
 export function reportFocusTarget(panel: HTMLElement, hash: string, navigation: NavigationType, sameSelection: boolean) {
-  // Returning from the list must not override an explicit link to the countercase.
-  if (hash === '#countercase') return panel.querySelector<HTMLElement>('#countercase')
+  // Returning from the list must not override an explicit link within the report.
+  if (hash === '#countercase' || hash === '#sources') return panel.querySelector<HTMLElement>(hash)
   // A candidate can be reselected while its report is off screen.
   if (sameSelection && (hash || navigation === 'POP')) return null
   if (window.matchMedia('(min-width: 48rem)').matches

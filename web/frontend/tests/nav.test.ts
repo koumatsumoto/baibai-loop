@@ -105,10 +105,11 @@ describe('ACTIONS_URL', () => {
 })
 
 describe('deep links into the current market publication', () => {
-  it.each([false, true])('restores the countercase rather than the report top on history return (same report: %s)', same => {
+  it.each(['#countercase', '#sources'])('restores %s rather than the report top on history return', hash => {
     const heading = {}
-    const panel = { querySelector: (selector: string) => selector === '#countercase' ? heading : null } as unknown as HTMLElement
-    expect(reportFocusTarget(panel, '#countercase', NavigationType.Pop, same)).toBe(heading)
+    const panel = { querySelector: (selector: string) => selector === hash ? heading : null } as unknown as HTMLElement
+    for (const same of [false, true]) expect(reportFocusTarget(panel, hash, NavigationType.Pop, same)).toBe(heading)
+    expect(reportFocusTarget(panel, hash, NavigationType.Push, true)).toBe(heading)
   })
 
   it('keeps ordinary history restoration and mobile report selection independent', () => {
@@ -136,9 +137,10 @@ describe('deep links into the current market publication', () => {
       ) }
     })
     const routes = (await import('../src/routes')).applicationRoutes
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
     const router = createMemoryRouter(routes, { initialEntries: [path] })
     try {
-      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      const stream = await renderToReadableStream(createElement(TooltipProvider, null, createElement(RouterProvider, { router })))
       await stream.allReady
       return await new Response(stream).text()
     } finally {
@@ -179,6 +181,28 @@ describe('deep links into the current market publication', () => {
     const row = html.match(/id="candidate-second"[^>]*>([\s\S]*?)<\/a>/)?.[1]
     expect(row?.replace(/<[^>]*>/g, '')).toContain(`CURRENT · ${label}`)
     expect(html.slice(html.indexOf('<section aria-label="米国株'))).toContain(`>CURRENT · ${label}<`)
+  })
+
+  it('jumps from the rationale to the allowed source in the same report', async () => {
+    const official = 'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf'
+    const jp = {
+      ...entry, market: 'JP', currency: 'JPY', ticker: '5078',
+      evidence: [{ label: '半期報告書', public_url: official }, { label: '保存資料' }],
+    } satisfies OpportunityItem
+    const html = await renderPublication('/opportunities/jp?assessment=current#sources', { ...view, market: 'JP', items: [jp] })
+    expect(html).toMatch(/評価の根拠<\/h3>[\s\S]*?href="#countercase">反証へ<\/a>[\s\S]*?href="#sources">出典へ<\/a>/)
+    expect(html).toMatch(/id="sources" tabindex="-1">出典<\/h3>[\s\S]*?href="https:\/\/disclosure2dl\.edinet-fsa\.go\.jp\/searchdocument\/pdf\/S100Z7NE\.pdf"[\s\S]*?>半期報告書<\/a>/)
+    expect(html).toContain('<li>保存資料</li>')
+  })
+
+  it.each([
+    { evidence: [], label: 'no sources' },
+    { evidence: [{ label: '保存資料', public_url: 'https://example.com/report' }], label: 'label-only sources' },
+  ])('does not offer a source shortcut for $label', async ({ evidence }) => {
+    const html = await renderPublication('/opportunities/us?assessment=current', { ...view, items: [{ ...entry, evidence }] })
+    expect(html).not.toContain('href="#sources"')
+    expect(html).toContain('href="#countercase"')
+    if (evidence.length) expect(html).toContain('<li>保存資料</li>')
   })
 
   it('opens the reviewed list without a tutorial or order disclaimer', async () => {
