@@ -109,6 +109,9 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
         warnings["valuation_price_warning"] = price
     if (scope := _valuation_scope_warning(payload)) is not None:
         warnings["valuation_scope_warning"] = scope
+    financial = payload.get("financial")
+    if isinstance(financial, dict) and (filing := reported_balance_filing(financial)) is not None:
+        warnings["reported_balance_filing"] = filing
     return warnings
 
 
