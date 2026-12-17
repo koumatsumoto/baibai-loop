@@ -36,6 +36,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
 )
+from baibai_engine.storage.objects import r2
 from baibai_jobs.integration.edinet_list_native import materialize_lists
 from baibai_jobs.integration.edinet_metric_acceptance import (
     decode_acceptance,
@@ -280,6 +281,40 @@ def test_explicit_comparison_needs_its_inputs(tmp_path):
     with pytest.raises(SystemExit) as missing:
         main(["--market", str(tmp_path / "market.sqlite")])
     assert missing.value.code == 2
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_cli_stops_at_first_rejected_fixed_read(compared, tmp_path, monkeypatch, capsys, status):
+    store, database, expected, report = compared
+    conditions = tmp_path / "acceptance.json"
+    integration = tmp_path / "integration.json"
+    conditions.write_text(json.dumps(expected), encoding="utf-8")
+    integration.write_text(json.dumps(report), encoding="utf-8")
+    before = database.read_bytes(), dict(store.values)
+    calls = []
+
+    def rejected(_key):
+        calls.append("get")
+        raise r2.R2OperationStopped("private rejection detail", http_status=status)
+
+    monkeypatch.setattr(store, "get_bytes_with_metadata", rejected)
+    monkeypatch.setattr(store, "close", lambda: calls.append("close"))
+    monkeypatch.setattr(r2, "Boto3R2Store", lambda **_: store)
+    args = [
+        "--conditions",
+        str(conditions),
+        "--integration-report",
+        str(integration),
+        "--market",
+        str(database),
+    ]
+    assert main(args) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "EDINET metric acceptance failed: R2OperationStopped\n"
+    assert calls == ["get", "close"]
+    assert (database.read_bytes(), store.values) == before
+    assert store.put_keys == []
 
 
 def test_acceptance_validates_with_only_the_system_standard_library(compared):
