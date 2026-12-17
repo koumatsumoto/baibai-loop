@@ -193,6 +193,15 @@ describe('deep links into the current market publication', () => {
     expect(html).toMatch(/評価の根拠<\/h3>[\s\S]*?href="#countercase">反証へ<\/a>[\s\S]*?href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/id="sources" tabindex="-1">出典<\/h3>[\s\S]*?href="https:\/\/disclosure2dl\.edinet-fsa\.go\.jp\/searchdocument\/pdf\/S100Z7NE\.pdf"[\s\S]*?>半期報告書<\/a>/)
     expect(html).toContain('<li>保存資料</li>')
+    const evidenceLinks = [...html.matchAll(/<a\b([^>]*)>(反証へ|出典へ|半期報告書)<\/a>/g)]
+    expect(evidenceLinks.map(([, , label]) => label)).toEqual(['反証へ', '出典へ', '半期報告書'])
+    for (const [, attributes] of evidenceLinks) {
+      const classes = attributes.match(/class="([^"]*)"/)?.[1].split(' ')
+      expect(classes).toEqual(expect.arrayContaining([
+        'underline', 'focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-ring',
+      ]))
+    }
+    expect(evidenceLinks[2][1]).toContain('rel="noreferrer noopener" target="_blank"')
   })
 
   it.each([
