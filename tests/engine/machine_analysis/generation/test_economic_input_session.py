@@ -129,7 +129,6 @@ def test_verified_response_halves_warm_requests_without_changing_saved_input_or_
     assert path.read_bytes() == before
 
 
-
 class _FixedObjectClient:
     """In-memory S3 HTTP boundary; no provider, live bucket or SDK retries."""
 
@@ -268,12 +267,14 @@ def test_cold_and_one_new_root_save_only_the_post_write_head(tmp_path, monkeypat
     store, client = _fixed_sdk(monkeypatch)
 
     def compare(clock, expected_writes, expected_gets):
-        expected = retain(inputs.EconomicInputSession(baseline), path, evaluation_time=clock)
+        expected = inputs.EconomicInputSession(baseline).retain(
+            path, as_of=ASOF, evaluation_time=clock
+        )
         context = inputs.rebuild_economic_input(baseline, path, expected)
         session = inputs.EconomicInputSession(store)
         client.calls.clear()
         with store.serial_requests(min_interval_seconds=1e-9) as scope:
-            assert retain(session, path, evaluation_time=clock) == expected
+            assert session.retain(path, as_of=ASOF, evaluation_time=clock) == expected
             assert sum(method == "PUT" for method, _ in client.calls) == expected_writes
             assert sum(method == "GET" for method, _ in client.calls) == expected_gets
             assert scope.request_count == expected_writes + expected_gets
