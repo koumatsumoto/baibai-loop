@@ -7,6 +7,8 @@ import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
 import { SectorIcon } from './SectorIcon'
 
+const EVIDENCE_LINK_CLASS = 'underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+
 function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const { scenarios, currency } = item
   const unweighted = scenarios.every(s => s.probability == null)
@@ -102,8 +104,8 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <h3 className="font-semibold">評価の根拠</h3>
               <span className="flex gap-x-3">
-                <a className="underline" href="#countercase">反証へ</a>
-                {evidence.some(source => source.url) && <a className="underline" href="#sources">出典へ</a>}
+                <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+                {evidence.some(source => source.url) && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
               </span>
             </div>
             <p className="report-prose">{item.rationale}</p>
@@ -131,7 +133,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             <ul className="grid gap-1">
               {evidence.map(({ label, url }, index) => (
                 <li key={`${index}:${label}`}>
-                  {url ? <a className="underline" href={url} rel="noreferrer noopener" target="_blank">{label}</a> : label}
+                  {url ? <a className={EVIDENCE_LINK_CLASS} href={url} rel="noreferrer noopener" target="_blank">{label}</a> : label}
                 </li>
               ))}
             </ul>
