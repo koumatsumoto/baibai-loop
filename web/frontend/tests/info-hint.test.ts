@@ -17,6 +17,12 @@ vi.mock('../src/components/ui/popover', async original => {
   }
 })
 
+const reportHint: ComponentProps<typeof InfoHint> = {
+  label: 'モデルの強さと信頼度',
+  children: '信頼度は勝率ではありません。',
+  className: 'size-6',
+}
+
 describe('report information controls', () => {
   it.each([
     { pointerType: 'mouse', detail: 1 },
@@ -24,11 +30,7 @@ describe('report information controls', () => {
     { pointerType: 'keyboard', detail: 0 },
   ])('lets the native popover handle $pointerType activation, even after dismissal', ({ pointerType, detail }) => {
     captureTrigger.mockClear()
-    const html = renderToStaticMarkup(createElement(InfoHint, {
-      label: 'モデルの強さと信頼度',
-      children: '信頼度は勝率ではありません。',
-      className: 'size-6',
-    }))
+    const html = renderToStaticMarkup(createElement(InfoHint, reportHint))
     expect(html).toMatch(/<button[^>]+aria-label="モデルの強さと信頼度の説明"/)
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('type="button"')
