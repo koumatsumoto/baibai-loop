@@ -172,14 +172,22 @@ describe('published opportunities', () => {
     })
   })
 
-  it('leads with valuation and shows the thesis, countercase and next condition before any chart', () => {
-    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
+  it('shows period outcomes after valuation and before the narrative, without moving the model chart', () => {
+    const report: OpportunityItem = {
+      ...item, model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
+    }
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
-    expect(headings.slice(0, 4)).toEqual(['割安の判断は未確定', '評価の根拠', '最大の反証', '見直す条件'])
-    expect(html).toMatch(/100\.00 USD[\s\S]*125 USD[\s\S]*原典の留保[\s\S]*需要が弱い場合[\s\S]*次の定期開示[\s\S]*<figure/)
+    expect(headings.slice(0, 6)).toEqual([
+      '割安の判断は未確定', '条件別の1株損益（確率未設定）', '評価の根拠', '最大の反証', '見直す条件', '7モデルの評価',
+    ])
+    expect(html).toMatch(/100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*分配込みの累計収益率[\s\S]*10 USD（10%）[\s\S]*<\/figure>[\s\S]*原典の留保[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
     expect(html).toContain('href="#countercase"')
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
+    const noScenarios = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, scenarios: [] } }))
+    expect(noScenarios).not.toContain('分配込みの累計収益率')
+    expect(noScenarios).toMatch(/推定1株価値[\s\S]*評価の根拠[\s\S]*最大の反証[\s\S]*見直す条件/)
   })
 
   it.each(['company_name', 'sector'] as const)('accepts reviewed %s only as nonblank text when present', field => {
