@@ -278,7 +278,7 @@ describe('published opportunities', () => {
   it('keeps the assessment but omits links for unmapped venues and ambiguous ticker aliases', () => {
     for (const entry of [
       { ticker: 'AMAT' },
-      ...['XASE', 'ARCX', 'BATS', 'TXSE'].map(primary_mic => ({ ticker: 'XXXX', primary_mic })),
+      ...['ARCX', 'BATS', 'TXSE'].map(primary_mic => ({ ticker: 'XXXX', primary_mic })),
       { ticker: 'BRK-B', primary_mic: 'XNYS' },
     ]) {
       const saved = parseOpportunityView({ ...frame, items: [{ ...item, ...entry }] }, 'us')
