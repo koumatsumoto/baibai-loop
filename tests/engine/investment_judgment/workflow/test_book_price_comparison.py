@@ -75,11 +75,36 @@ def test_unavailable_multiple_is_not_a_cheap_stock(key, change):
     assert _observed(f, _DAY, date.fromisoformat(_DAY)) is None
 
 
+@pytest.mark.parametrize(
+    ("book", "pbr", "quote", "want"),
+    [
+        ({"amount_yen": -8_355_862_840.25}, None, {}, "negative"),  # 4490型
+        ({"amount_yen": 0}, None, {}, "zero"),
+        ({"amount_yen": None}, None, {}, None),
+        ({"amount_yen": False}, None, {}, None),
+        ({"amount_yen": -120}, 0, {}, None),
+        ({"amount_yen": -120, "disclosed_at": "2026-10-26"}, None, {}, None),
+        ({"amount_yen": 0, "accounting_standard": None}, None, {}, None),
+        ({"amount_yen": -120}, None, {"price_date": "2026-10-21"}, None),
+        ({"amount_yen": 0}, None, {"shares_ex_treasury": None}, None),
+        ({"amount_yen": 0}, None, {"market_cap_yen": 121}, None),
+    ],
+)
+def test_book_not_usable_is_distinct_from_missing(book, pbr, quote, want):
+    source = _payload(0.5)
+    source["financial"]["book_equity"].update(book)
+    source["financial"]["pbr"] = pbr
+    source["earnings_price"].update(quote)
+
+    assert _observed(source, _DAY, date.fromisoformat(_DAY)) == want
+
+
 def test_unknown_book_standard_or_sector_does_not_form_a_peer_group():
     source = _payload(0.5)
     del source["financial"]["book_equity"]["accounting_standard"]
     observed = _observed(source, _DAY, date.fromisoformat(_DAY))
     assert observed is not None
+    assert not isinstance(observed, str)
     comparison = BookPriceComparison(
         1, {"1001": None, "1002": None}, {"1001": observed, "1002": observed}
     )
@@ -102,6 +127,11 @@ def test_assets_cli_uses_all_unfiltered_peers_and_same_book_period(tmp_path, cap
         "1005": ("s", _payload(0.12)),  # stale price, not a cheap comparator
         "1006": ("s", None),  # financial model not recorded
     }
+    for ticker, equity in (("1007", -8_355_862_840.25), ("1008", 0)):
+        source = _payload(0.5)
+        source["financial"]["book_equity"]["amount_yen"] = equity
+        source["financial"]["pbr"] = None
+        cases[ticker] = ("s", source)
     gen = gen.model_copy(
         update={
             "models": tuple(
@@ -183,22 +213,23 @@ def test_assets_cli_uses_all_unfiltered_peers_and_same_book_period(tmp_path, cap
     meta = result["reported_book_comparison"]
     assert "推計簿価" in result["question"]
     assert "分母は推計簿価" in meta["meaning"]
+    assert "比較外のうち、推計簿価が負の会社は1社、ゼロの会社は1社。" in meta["meaning"]
     assert [meta[k] for k in ("within_question", "at_or_below", "above", "unavailable")] == [
-        6,
+        8,
         2,
         2,
-        2,
+        4,
     ]
     assert [row["ticker"] for row in result["rows"]] == ["1001", "1002"]
     first, second = [r["book_price_comparison"] for r in result["rows"]]
     assert (first["reported_pbr"], first["book_method"]) == (0.5, "assets_times_equity_ratio")
     assert first["market"] == {
-        "other_companies": 5,
+        "other_companies": 7,
         "same_price_date": {"count": 3, "median_pbr": 3},
         "same_book_basis": {"count": 2, "median_pbr": 4.5},
     }
     assert first["sector"] == {
-        "other_companies": 4,
+        "other_companies": 6,
         "same_price_date": {"count": 2, "median_pbr": 2},
         "same_book_basis": {"count": 1, "median_pbr": 3},
     }
