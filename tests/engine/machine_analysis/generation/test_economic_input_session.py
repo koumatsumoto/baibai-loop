@@ -287,6 +287,7 @@ def test_cold_and_one_new_root_save_only_the_post_write_head(tmp_path, monkeypat
     compare(EVALUATED, 4, 8)
     compare(EVALUATED + timedelta(seconds=1), 1, 5)
 
+
 @pytest.mark.parametrize("capacity", [0, 1, 2500])
 def test_zero_tiny_or_partial_capacity_uses_normal_reads_without_changing_results(
     tmp_path, monkeypatch, capacity
