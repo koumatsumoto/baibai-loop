@@ -70,6 +70,33 @@ export function formatLocalAmount(value: string, currency: 'JPY' | 'USD'): strin
   return `${amount}${decimals === undefined ? '' : `.${decimals}`} ${currency}`
 }
 
+/** Display only a derived per-share expectation at whole-yen or cent precision.
+ * Exact source amounts use formatLocalAmount; this does not round the saved result.
+ */
+export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): string {
+  const places = currency === 'USD' ? 2 : 0
+  const negative = value.startsWith('-')
+  const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.')
+  const exactFraction = fraction.replace(/0+$/, '')
+  if (exactFraction.length <= places) {
+    const amount = exactFraction ? `${whole}.${exactFraction}` : whole
+    return formatLocalAmount(negative && /[1-9]/.test(amount) ? `-${amount}` : amount, currency)
+  }
+
+  const units = BigInt(whole + fraction.slice(0, places))
+  if (units === 0n) {
+    const limit = currency === 'USD' ? '0.01' : '1'
+    return `${formatLocalAmount(limit, currency)}未満の${negative ? '損失' : '利益'}`
+  }
+  // Compare the original decimal digit so half-unit ties round symmetrically.
+  const rounded = (units + (Number(fraction[places]) >= 5 ? 1n : 0n))
+    .toString().padStart(places + 1, '0')
+  const integer = places ? rounded.slice(0, -places) : rounded
+  const rest = places ? rounded.slice(-places).replace(/0+$/, '') : ''
+  const amount = `${negative ? '-' : ''}${integer}${rest ? `.${rest}` : ''}`
+  return `約${formatLocalAmount(amount, currency)}`
+}
+
 const fractionPercentStyle = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 4 })
 
 /** Fraction in the published assessment, e.g. 0.2 is 20%, not 0.2%. */
@@ -114,4 +141,11 @@ export function formatPct(value: number, { digits = 1, sign = false }: PctOption
   }
   const prefix = sign && value > 0 ? '+' : ''
   return `${prefix}${value.toFixed(digits)}%`
+}
+
+/** 実測の保有損益は、表示桁に満たない増減も横ばいと区別する。 */
+export function formatHoldingPnlPct(value: number): string {
+  const formatted = formatPct(value, { sign: true })
+  if (value === 0 || formatted !== '0.0%') return formatted
+  return value > 0 ? '0%超' : '0%未満'
 }
