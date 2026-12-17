@@ -162,6 +162,7 @@ def load_generated_selection_context(
                 question=discovery_question,
                 page=screening_page,
                 comparisons=comparisons if detail else None,
+                comparison_tickers=comparison_tickers,
             )
             if indexed["status"] != "ready" or not detail:
                 return indexed

@@ -373,6 +373,7 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     assert set(evidence["model_inputs"]["securities"]) == {"2345", "4567"}
     assert evidence["input_known_at"] == listed["input_known_at"] == first["input_known_at"]
     assert evidence["screening_selection_id"] == listed["screening_selection_id"] == identity
+    assert cli(evidence["repeat_command_args"][1:]) == evidence
     priced = cli(
         [
             *fixed,
@@ -400,6 +401,10 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     specified = cli([*fixed, "--scope", "specified_stocks", "--ticker", "4567"])
     assert list(specified["model_inputs"]["securities"]) == ["4567"]
     assert "held_tickers" not in specified
+    compared = cli(
+        [*fixed, "--scope", "specified_stocks", "--ticker", "4567", "--compare-ticker", "2345"]
+    )
+    assert cli(compared["repeat_command_args"][1:]) == compared
     generation_only = [*base, "--generation-id", gen.generation_id]
     tickers = ("1234", "2345", "3456", "4567")
     requested = [arg for ticker in tickers for arg in ("--ticker", ticker)]
