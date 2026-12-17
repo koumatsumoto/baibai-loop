@@ -1,9 +1,22 @@
-import { createElement } from 'react'
+import { Children, createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { parseOpportunityView } from '../src/api/opportunities'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
+
+const hintText = vi.hoisted(() => vi.fn())
+
+vi.mock('../src/components/InfoHint', async original => {
+  const real = await original<typeof import('../src/components/InfoHint')>()
+  return {
+    ...real,
+    InfoHint: (props: ComponentProps<typeof real.InfoHint>) => {
+      hintText(Children.toArray(props.children).join(''))
+      return createElement(real.InfoHint, props)
+    },
+  }
+})
 
 // Synthetic L3 judgments, deliberately not in display order. A high-confidence
 // headwind and a low-confidence tailwind must not become one combined score.
@@ -86,19 +99,36 @@ describe('model chart in a published opportunity', () => {
       'company_financials', 'company_growth', 'technical_analysis', 'external_assessment',
       'market_context', 'social_trends', 'industry_trends',
     ]
+    hintText.mockClear()
     const html = renderReport(models.toReversed().map(model_id => ({ ...judgments[0], model_id })))
     expect([...modelRows(html).keys()]).toEqual(models)
     expect(html).toContain('収録 7/7')
     expect(html.match(/−2 強い逆風/g)).toHaveLength(7)
     expect(html).not.toContain('未収録')
+    expect(hintText).toHaveBeenCalledTimes(1)
+    expect(hintText.mock.calls[0][0]).toContain('信頼度は根拠の確かさで、勝率ではありません。')
+    expect(hintText.mock.calls[0][0]).not.toContain('未収録')
+  })
+
+  it('explains missing factors only inside the optional explanation for a partial assessment', () => {
+    hintText.mockClear()
+    const html = renderReport(judgments)
+    const missing = '未収録は評価が掲載されていない状態で、中立や未調査を意味しません。'
+    expect(html).toContain('>未収録<')
+    expect(html).not.toContain(missing)
+    expect(hintText).toHaveBeenCalledTimes(1)
+    expect(hintText.mock.calls[0][0]).toContain('信頼度は根拠の確かさで、勝率ではありません。')
+    expect(hintText.mock.calls[0][0]).toContain(missing)
   })
 
   it('does not show an empty chart or invent neutral scores without assessments', () => {
+    hintText.mockClear()
     for (const html of [renderReport(), renderReport([])]) {
       expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
       expect(html).toContain('<h3 class="text-sm text-muted-foreground">7モデルの評価は未収録です。</h3>')
       expect(html).not.toContain('<h4')
       expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|<li\b[^>]*data-model-id=|中立|信頼度：|収録 \d\/7/)
     }
+    expect(hintText).not.toHaveBeenCalled()
   })
 })
