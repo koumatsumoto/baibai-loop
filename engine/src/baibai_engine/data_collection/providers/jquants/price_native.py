@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager
 from datetime import date, datetime
+from itertools import groupby
 from typing import Any
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
@@ -91,6 +92,25 @@ def read_price_requests(
     )
 
 
+def price_pack_read_order(
+    *,
+    scopes: dict[str, Any],
+    receipts: dict[str, Any],
+    batches: Sequence[Sequence[date]],
+) -> tuple[str, ...]:
+    """Actual verified pack reads, including one-body reuse across adjacent batches."""
+    digests = (
+        digest
+        for batch in batches
+        for digest in dict.fromkeys(
+            pack
+            for day in batch
+            for _, pack in full_day_request_packs(scopes.get(day.isoformat(), {}), receipts)
+        )
+    )
+    return tuple(digest for digest, _ in groupby(digests))
+
+
 def prefetch_price_packs(
     store: ObjectStore,
     *,
@@ -99,17 +119,12 @@ def prefetch_price_packs(
     batches: Sequence[Sequence[date]],
     width: int,
 ) -> AbstractContextManager[ReadFixedPack]:
-    digests = [
-        digest
-        for batch in batches
-        for digest in dict.fromkeys(
-            pack
-            for day in batch
-            for _, pack in full_day_request_packs(scopes.get(day.isoformat(), {}), receipts)
-        )
-    ]
     return prefetch_fixed_packs(
-        store, _CONTRACT, digests=digests, width=width, max_bytes=_MAX_COMPRESSED_PACK_BYTES
+        store,
+        _CONTRACT,
+        digests=price_pack_read_order(scopes=scopes, receipts=receipts, batches=batches),
+        width=width,
+        max_bytes=_MAX_COMPRESSED_PACK_BYTES,
     )
 
 

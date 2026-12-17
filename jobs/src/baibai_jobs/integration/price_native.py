@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.jquants.price_native import (
     FixedPriceL1,
     PriceL1,
     prefetch_price_packs,
+    price_pack_read_order,
     read_price_requests,
 )
 from baibai_engine.machine_analysis.generation.calendar_inputs import VerifiedCalendarInput
@@ -73,7 +74,11 @@ def _months(days: Sequence[date]) -> Iterator[tuple[date, ...]]:
 
 
 def _native_batches(
-    days: Sequence[date], *, scopes: dict[str, Any], receipts: dict[str, Any]
+    days: Sequence[date],
+    *,
+    scopes: dict[str, Any],
+    receipts: dict[str, Any],
+    reuse_adjacent_packs: bool = False,
 ) -> list[tuple[date, ...]]:
     """Avoid extra reads of any pack or extra batches; keep the existing 31-day bound."""
     monthly = list(_months(days))
@@ -94,18 +99,26 @@ def _native_batches(
     if pending:
         candidate.append(pending)
 
-    def reads(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
+    def decodes(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
         return Counter(
             pack for batch in batches for pack in set().union(*(by_day[d] for d in batch))
         )
 
+    if len(candidate) > len(monthly):
+        return monthly
+    planned_decodes, monthly_decodes = decodes(candidate), decodes(monthly)
+    if not reuse_adjacent_packs:
+        # Independent cold batches fetch and decode each pack afresh.
+        return candidate if planned_decodes < monthly_decodes else monthly
+    if not planned_decodes <= monthly_decodes:
+        # Warm prefetch shares compressed bytes, but each batch still decodes them.
+        return monthly
+
+    def reads(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
+        return Counter(price_pack_read_order(scopes=scopes, receipts=receipts, batches=batches))
+
     # A split correction pack can weigh much more than several other packs.
-    # Accept only a strict per-pack improvement, not just a lower total count.
-    return (
-        candidate
-        if len(candidate) <= len(monthly) and reads(candidate) < reads(monthly)
-        else monthly
-    )
+    return candidate if reads(candidate) < reads(monthly) else monthly
 
 
 def price_day_unresolved(item: PriceDay, scope: dict[str, Any]) -> bool:
@@ -190,7 +203,12 @@ def model_input(
     ranges: list[dict[str, str]] = []
     required_unresolved = False
     uri = market.resolve().as_uri() + "?mode=rw"
-    batches = _native_batches(days, scopes=head["scopes"], receipts=head["receipts"])
+    batches = _native_batches(
+        days,
+        scopes=head["scopes"],
+        receipts=head["receipts"],
+        reuse_adjacent_packs=True,
+    )
     pack_reads = prefetch_price_packs(
         store,
         scopes=head["scopes"],
