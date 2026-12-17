@@ -283,7 +283,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           </div>
           {detail && (
             <section aria-label={`${current.label}、${detail.ticker}、${shareClass}の評価詳細`} className="grid min-w-0 scroll-mt-3 gap-2 md:scroll-mt-16" ref={detailPanel} tabIndex={-1}>
-              <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
+              <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
               <OpportunityDetail item={detail} shareClass={shareClass} />
             </section>
           )}
