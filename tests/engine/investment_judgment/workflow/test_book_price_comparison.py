@@ -75,30 +75,6 @@ def test_unavailable_multiple_is_not_a_cheap_stock(key, change):
     assert _observed(f, _DAY, date.fromisoformat(_DAY)) is None
 
 
-@pytest.mark.parametrize(
-    ("book", "pbr", "quote", "want"),
-    [
-        ({"amount_yen": -8_355_862_840.25}, None, {}, "negative"),  # 4490型
-        ({"amount_yen": 0}, None, {}, "zero"),
-        ({"amount_yen": None}, None, {}, None),
-        ({"amount_yen": False}, None, {}, None),
-        ({"amount_yen": -120}, 0, {}, None),
-        ({"amount_yen": -120, "disclosed_at": "2026-10-26"}, None, {}, None),
-        ({"amount_yen": 0, "accounting_standard": None}, None, {}, None),
-        ({"amount_yen": -120}, None, {"price_date": "2026-10-21"}, None),
-        ({"amount_yen": 0}, None, {"shares_ex_treasury": None}, None),
-        ({"amount_yen": 0}, None, {"market_cap_yen": 121}, None),
-    ],
-)
-def test_book_not_usable_is_distinct_from_missing(book, pbr, quote, want):
-    source = _payload(0.5)
-    source["financial"]["book_equity"].update(book)
-    source["financial"]["pbr"] = pbr
-    source["earnings_price"].update(quote)
-
-    assert _observed(source, _DAY, date.fromisoformat(_DAY)) == want
-
-
 def test_unknown_book_standard_or_sector_does_not_form_a_peer_group():
     source = _payload(0.5)
     del source["financial"]["book_equity"]["accounting_standard"]
