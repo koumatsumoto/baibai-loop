@@ -387,6 +387,28 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toContain('￥210,000')
   })
 
+  it('distinguishes a measured empty account from unknown, unresolved or rounded holdings', () => {
+    const empty = dashboard({
+      holdings: [], total_capital_yen: 0, holdings_market_value_yen: 0,
+      available_cash_yen: 0, reserved_cash_yen: 0, deployed_cost_yen: 0,
+      valuation_as_of: null, unrealized_pnl_yen: 0, unrealized_pnl_pct: null,
+      cash_pct: null, deployed_pct: null, reserved_pct: null,
+    })
+    const known = render(empty)
+    expect(known).toContain('配分対象なし')
+    expect(known).not.toContain('配分データなし')
+    expect(known).toContain('￥0')
+    for (const uncertain of [
+      { reserved_cash_yen: null }, { total_capital_yen: null },
+      { valuation_error: '市場評価を読み取れません。' }, { holding_quantity_unresolved: true },
+      { holdings: [{ ...holding('8255'), quantity: 1, market_price_yen: '0.4', market_value_yen: 0 }] },
+    ]) {
+      const result = render({ ...empty, ...uncertain })
+      expect(result).toContain('配分データなし')
+      expect(result).not.toContain('配分対象なし')
+    }
+  })
+
   it('shows a cash-only account with zero equity value', () => {
     const html = render(dashboard({
       holdings: [], holdings_market_value_yen: 0, deployed_cost_yen: 0, unrealized_pnl_yen: 0, unrealized_pnl_pct: null,
