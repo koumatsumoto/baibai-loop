@@ -22,6 +22,7 @@ from baibai_engine.data_collection.providers.jquants.price_native import (
     PREFIX,
     PriceAttempt,
     PriceL1,
+    price_pack_read_order,
 )
 from baibai_engine.machine_analysis.generation.price_inputs import read_price_input
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
@@ -419,7 +420,7 @@ def test_cold_rebuild_does_not_replace_an_empty_directory_even_if_claimed_late(
 
 def test_packing_cannot_trade_an_extra_read_of_one_original_for_two_other_reads():
     # The mixed correction pack A would be split twice by packing runs even though
-    # the total drops from 7 GETs to 6. Its size is unknown, so keep monthly reads.
+    # the cold total drops from 7 GETs to 6. Keep the monthly split.
     packs = "D" * 18 + "A" * 9 + "C" * 8 + "A" * 10 + "E" * 19 + "B"
     days = tuple(date(2026, 10, 16) + timedelta(days=i) for i in range(len(packs)))
     scopes = {day.isoformat(): {"adopted": str(i)} for i, day in enumerate(days)}
@@ -575,10 +576,10 @@ def test_verified_rows_do_not_turn_discarded_conflicts_into_errors_or_cross_requ
         rebuild_price_days((early_item,), days=(DAY,), prepared=state)
 
 
-def _fixed_pack_boundaries(store, tmp_path):
-    # Distinct packs can span a month boundary or contain nonadjacent
-    # correction dates, so the existing planner must use three month batches.
-    pack_ids = "D" * 18 + "A" * 9 + "C" * 8 + "A" * 10 + "E" * 19 + "B"
+def _fixed_pack_boundaries(store, tmp_path, pack_ids=None):
+    if pack_ids is None:
+        # Mixed correction packs must not cost more than three month batches.
+        pack_ids = "D" * 18 + "A" * 9 + "C" * 8 + "A" * 10 + "E" * 19 + "B"
     start = date(2026, 10, 16)
     end = start + timedelta(days=len(pack_ids) - 1)
     stamp = datetime.combine(end + timedelta(days=1), datetime.min.time(), UTC)
@@ -678,6 +679,75 @@ def test_daily_pack_prefetch_preserves_fixed_input_sqlite_and_parquet_bytes(tmp_
     assert len(bounded_reads) == 5
     assert set(bounded_reads) == set(raw) - {PREFIX + "head.json"}
     assert {key: hashlib.sha256(store.values[key].body).hexdigest() for key in raw} == raw
+
+
+@pytest.mark.parametrize(
+    ("pack_ids", "monthly_gets", "planned_gets", "planned_sizes", "cold_sizes"),
+    [
+        # The old plan counted fewer split packs while actually fetching A again.
+        ("E" * 7 + "A" * 18 + "D" * 11 + "A" * 5 + "B" * 20, 4, 4, (16, 30, 15), (25, 16, 20)),
+        # The old plan counted an extra B, but adjacent reuse makes it free.
+        (
+            "E" * 11 + "D" * 5 + "ADE" + "B" * 7 + "C" * 9 + "B" * 6 + "C" * 9 + "B" * 13,
+            8,
+            6,
+            (26, 24, 13),
+            (16, 30, 17),
+        ),
+    ],
+)
+def test_pack_planning_counts_actual_prefetched_gets(
+    tmp_path, monkeypatch, pack_ids, monthly_gets, planned_gets, planned_sizes, cold_sizes
+):
+    store = MemoryR2Store()
+    fixed, day, stamp = _fixed_pack_boundaries(store, tmp_path, pack_ids)
+    head = fixed.value()
+    days = tuple(date.fromisoformat(key) for key in sorted(head["scopes"]))
+    monthly = list(price_native._months(days))
+    kwargs = {key: head[key] for key in ("scopes", "receipts")}
+    planned = price_native._native_batches(days, reuse_adjacent_packs=True, **kwargs)
+    cold = price_native._native_batches(days, **kwargs)
+    assert tuple(map(len, planned)) == planned_sizes
+    assert tuple(map(len, cold)) == cold_sizes
+    assert tuple(d for batch in planned for d in batch) == days
+
+    results = []
+    actual = []
+    for label, batches, expected in (
+        ("monthly", monthly, monthly_gets),
+        ("planned", planned, planned_gets),
+    ):
+        market = market_store(tmp_path / (label + ".sqlite"))
+        store.get_keys.clear()
+        with monkeypatch.context() as options:
+            options.setattr(price_native, "_native_batches", lambda *_, plan=batches, **__: plan)
+            identity = price_native.model_input(
+                store, fixed, as_of=day, evaluated_at=stamp, market=market
+            )
+        requests = _pack_reads(store)
+        assert len(requests) == expected
+        assert Counter(requests) == Counter(
+            PREFIX + "packs/" + digest + ".json.gz"
+            for digest in price_pack_read_order(batches=batches, **kwargs)
+        )
+        actual.append(Counter(requests))
+        results.append((identity.model_dump_json(), rows_at(market)))
+
+    assert actual[1] <= actual[0]
+    assert results[1] == results[0]
+
+
+def test_price_pack_read_order_retains_failures_but_does_not_fetch_held_bodies():
+    second = DAY + timedelta(days=1)
+    order = price_pack_read_order(
+        scopes={
+            DAY.isoformat(): {"adopted": "one", "failure": "two"},
+            second.isoformat(): {"adopted": "three", "held": "bodyless"},
+        },
+        receipts={"one": {"pack": "a"}, "two": {"pack": "b"}, "three": {"pack": "b"}},
+        batches=[(DAY,), (second,)],
+    )
+    assert order == ("a", "b")
 
 
 @pytest.mark.parametrize("failure", ["missing", "corrupt", "refused"])

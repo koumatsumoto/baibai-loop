@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.jquants.price_native import (
     FixedPriceL1,
     PriceL1,
     prefetch_price_packs,
+    price_pack_read_order,
     read_price_requests,
 )
 from baibai_engine.machine_analysis.generation.calendar_inputs import VerifiedCalendarInput
@@ -73,7 +74,11 @@ def _months(days: Sequence[date]) -> Iterator[tuple[date, ...]]:
 
 
 def _native_batches(
-    days: Sequence[date], *, scopes: dict[str, Any], receipts: dict[str, Any]
+    days: Sequence[date],
+    *,
+    scopes: dict[str, Any],
+    receipts: dict[str, Any],
+    reuse_adjacent_packs: bool = False,
 ) -> list[tuple[date, ...]]:
     """Avoid extra reads of any pack or extra batches; keep the existing 31-day bound."""
     monthly = list(_months(days))
@@ -95,6 +100,10 @@ def _native_batches(
         candidate.append(pending)
 
     def reads(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
+        if reuse_adjacent_packs:
+            order = price_pack_read_order(scopes=scopes, receipts=receipts, batches=batches)
+            return Counter(order)
+        # Independent cold rebuild batches do not share a previous pack body.
         return Counter(
             pack for batch in batches for pack in set().union(*(by_day[d] for d in batch))
         )
@@ -190,7 +199,12 @@ def model_input(
     ranges: list[dict[str, str]] = []
     required_unresolved = False
     uri = market.resolve().as_uri() + "?mode=rw"
-    batches = _native_batches(days, scopes=head["scopes"], receipts=head["receipts"])
+    batches = _native_batches(
+        days,
+        scopes=head["scopes"],
+        receipts=head["receipts"],
+        reuse_adjacent_packs=True,
+    )
     pack_reads = prefetch_price_packs(
         store,
         scopes=head["scopes"],
