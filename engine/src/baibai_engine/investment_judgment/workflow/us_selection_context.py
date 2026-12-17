@@ -314,7 +314,8 @@ def reported_issuer_cash_after_ppe(payload: dict[str, JsonValue]) -> dict[str, o
         "capex_ppe_reported": acquisition,
         "operating_cash_flow_after_ppe": operating - acquisition,
         "interpretation": (
-            "発行体全体の営業CFから有形取得支出だけを控除。"
+            "発行体全体の営業CFから、有形固定資産の取得として報告された科目を控除。"
+            "内訳は発行体の開示に従う。"
             "単独四半期への変換・年率換算はせず、FCFや分配余力を表さない。"
         ),
     }
