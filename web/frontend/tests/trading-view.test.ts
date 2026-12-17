@@ -22,6 +22,8 @@ describe('TradingView stock links', () => {
       expect(tradingViewStockLink({ market: 'JP', ticker: 'AMAT' }, agent)).toBeUndefined()
       expect(tradingViewStockLink({ market: 'US', ticker: 'AMAT' }, agent)).toBeUndefined()
       expect(tradingViewStockLink({ market: 'US', ticker: 'BRK.B' }, agent)).toBeUndefined()
+      expect(tradingViewStockLink({ market: 'US', ticker: 'LODE', primary_mic: 'ARCX' }, agent)).toBeUndefined()
+      expect(tradingViewStockLink({ market: 'US', ticker: 'LODE', primary_mic: 'BATS' }, agent)).toBeUndefined()
       expect(tradingViewStockLink({ market: 'JP', ticker: '130A1' }, agent)).toBeUndefined()
     }
   })

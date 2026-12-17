@@ -138,7 +138,7 @@ def test_price_or_share_review_does_not_clear_losses_or_negative_equity(reason):
 def test_no_trade_remains_a_price_fact_not_a_growth_or_eligibility_change(
     state, basis, price, expected, noted
 ):
-    data = stale_case()
+    data = stale_case(technical=True)
     data["company_growth"] = payloads()["company_growth"]
     data["market_context"]["price"].update(
         close=640.0, resolved_date="2026-11-12", price_basis="price_adjusted_close"

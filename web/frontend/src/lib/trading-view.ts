@@ -9,6 +9,7 @@ function tradingViewExchange({ market, ticker, primary_mic }: Listing) {
   if (!/^[A-Z][A-Z0-9]*(?:\.[A-Z])?$/.test(ticker)) return undefined
   if (primary_mic === 'XNAS') return 'NASDAQ'
   if (primary_mic === 'XNYS') return 'NYSE'
+  if (primary_mic === 'XASE') return 'AMEX' // TradingView's symbol prefix for NYSE American.
 }
 
 export function tradingViewStockLink(listing: Listing, userAgent = globalThis.navigator?.userAgent ?? '') {
