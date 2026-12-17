@@ -18,7 +18,7 @@ const CONFIDENCE = { low: '低', medium: '中', high: '高' } as const
 
 export function OpportunityModelChart({ assessments }: { assessments: Assessments }) {
   const title = useId()
-  if (!assessments?.length) return <p className="text-sm text-muted-foreground">7モデルの評価は未収録です。</p>
+  if (!assessments?.length) return <h3 className="text-sm text-muted-foreground">7モデルの評価は未収録です。</h3>
   return (
     <figure aria-labelledby={title} className="min-w-0 space-y-2">
       <figcaption>
@@ -30,13 +30,13 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
           </InfoHint>
         </div>
       </figcaption>
-      <ol aria-label="モデル別の評価" className="divide-y border-y">
+      <ol aria-label="モデル別の評価" className="divide-y border-y" role="list">
         {Object.entries(OPPORTUNITY_MODEL_LABELS).map(([id, label]) => {
           const row = assessments.find(entry => entry.model_id === id)
           return (
             <li className="grid min-w-0 gap-1 py-2.5 text-sm" data-model-id={id} key={id}>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <span className="font-semibold">{label}</span>
+                <h4 className="font-semibold">{label}</h4>
                 {row ? (
                   <span className="flex flex-wrap items-baseline gap-x-3">
                     <span className="font-medium tabular-nums">{STRENGTH[row.strength]}</span>

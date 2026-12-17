@@ -172,7 +172,10 @@ describe('deep links into the current market publication', () => {
       ...view, items: [{ ...entry, share_class: first }, { ...entry, assessment_id: 'second', share_class: second }],
     })
     expect(html).toContain(`aria-label="米国株、CURRENT、${label}の評価詳細"`)
-    expect(html).toContain('>一覧に戻る</a>')
+    const backLink = html.match(/<a\b([^>]*)>一覧に戻る<\/a>/)?.[1]
+    expect(backLink).toContain('href="/opportunities/us"')
+    expect(backLink).toMatch(/class="[^"]*\bmin-h-11\b[^"]*md:hidden/)
+    expect(backLink).not.toMatch(/\brole=|\btabindex=/)
     const row = html.match(/id="candidate-second"[^>]*>([\s\S]*?)<\/a>/)?.[1]
     expect(row?.replace(/<[^>]*>/g, '')).toContain(`CURRENT · ${label}`)
     expect(html.slice(html.indexOf('<section aria-label="米国株'))).toContain(`>CURRENT · ${label}<`)
