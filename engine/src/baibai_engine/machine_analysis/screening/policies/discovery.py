@@ -83,6 +83,8 @@ def project_discovery_row(
         review_reason if g_state in {"input_unresolved", "not_selected"} and not f_routes else None
     )
     missing = {"growth:" + item for item in gate.missing}
+    if technical.expected_session_no_trade:
+        missing.add("price:no_trade")
     if financial_gap is not None:
         missing.add("financial:" + financial_gap)
     expected = technical.expected_price_date

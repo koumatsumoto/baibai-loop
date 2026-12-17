@@ -17,6 +17,7 @@ class TechnicalDiscovery:
     state: Literal["matched", "not_matched", "unavailable"]
     expected_price_date: str | None
     price_ready: bool
+    expected_session_no_trade: bool = False
 
 
 def _section(payload: dict[str, JsonValue], *path: str) -> dict[str, JsonValue]:
@@ -209,8 +210,19 @@ def evaluate_technical_strategy(
     raw_expected = path.get("expected_price_date")
     expected = raw_expected if isinstance(raw_expected, str) else None
     day = _date(expected)
-    if expected is None or day is None or day > as_of or not _has_current_price(ta, path, expected):
+    if expected is None or day is None or day > as_of:
         return TechnicalDiscovery("unavailable", expected, False)
+    if not _has_current_price(ta, path, expected):
+        return TechnicalDiscovery(
+            "unavailable",
+            expected,
+            False,
+            expected_session_no_trade=(
+                path.get("current_row_state") == "no_trade"
+                and path.get("row_state_basis") == "canonical_daily_ohlcv_all_six"
+                and path.get("current_price") is None
+            ),
+        )
 
     common = _section(market, "master").get("is_common_stock")
     if common is not True:
