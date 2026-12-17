@@ -53,6 +53,14 @@ def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | No
     }
 
 
+def _edinet_balance_ratios(financial: dict[str, JsonValue]) -> list[str]:
+    return [
+        name
+        for name in ("ev_ebitda", "net_cash_to_market_cap")
+        if type(value := financial.get(name)) is int or (type(value) is float and isfinite(value))
+    ]
+
+
 def _valuation_scope_warning(model: dict[str, JsonValue]) -> dict[str, object] | None:
     financial = model.get("financial")
     if not isinstance(financial, dict):
@@ -66,11 +74,7 @@ def _valuation_scope_warning(model: dict[str, JsonValue]) -> dict[str, object] |
     scopes = ("consolidated", "nonconsolidated")
     if edinet not in scopes or jquants not in scopes or edinet == jquants:
         return None
-    ratios = [
-        name
-        for name in ("ev_ebitda", "net_cash_to_market_cap")
-        if type(value := financial.get(name)) is int or (type(value) is float and isfinite(value))
-    ]
+    ratios = _edinet_balance_ratios(financial)
     if not ratios:
         return None
     return {
@@ -106,6 +110,36 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     if (scope := _valuation_scope_warning(payload)) is not None:
         warnings["valuation_scope_warning"] = scope
     return warnings
+
+
+def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object] | None:
+    """Identify the older annual balance filing without inferring individual fact dates."""
+    balances, book = financial.get("edinet_reported_balances"), financial.get("book_equity")
+    if (
+        not isinstance(balances, dict)
+        or balances.get("document_type") not in ("120", "130")
+        or not isinstance(book, dict)
+        or not (ratios := _edinet_balance_ratios(financial))
+    ):
+        return None
+    period, doc_id = balances.get("filing_fiscal_period"), balances.get("source_doc_id")
+    if not isinstance(period, dict) or not isinstance(doc_id, str) or not doc_id:
+        return None
+    fiscal_end, book_date = period.get("end"), book.get("measurement_date")
+    if not isinstance(fiscal_end, str) or not isinstance(book_date, str):
+        return None
+    try:
+        fiscal_day, book_day = date.fromisoformat(fiscal_end), date.fromisoformat(book_date)
+    except ValueError:
+        return None
+    if fiscal_day >= book_day:
+        return None
+    return {
+        "edinet_source_doc_id": doc_id,
+        "edinet_fiscal_year_end": fiscal_day.isoformat(),
+        "jquants_book_measurement_date": book_day.isoformat(),
+        "ratios": ratios,
+    }
 
 
 def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] | None:

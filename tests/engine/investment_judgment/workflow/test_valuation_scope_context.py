@@ -256,3 +256,70 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
     assert "ev_ebitda_denominator" not in values(_model_context(generation, set()))
     assert values(fixed)["ttm_quality_ev_ebitda"] == "exact"
     assert generation.model_dump_json() == raw
+
+
+def test_named_context_keeps_the_annual_balance_filing_and_later_book_date_separate(tmp_path):
+    financial = _financial_model(
+        "9627",
+        edinet_scope="consolidated",
+        book_scope="consolidated",
+        net_ratio=-0.5744252301873337,
+        ev_ratio=6.374232894195458,
+    )
+    values = financial.payload["financial"]
+    values.update(
+        cash=50_925_000_000,
+        debt=171_883_000_000,
+        net_cash=-120_958_000_000,
+        edinet_reported_balances={
+            "document_type": "120",
+            "source_doc_id": "S100YSTQ",
+            "filing_fiscal_period": {"start": "2025-05-01", "end": "2026-04-30"},
+            "consolidation_basis": "consolidated",
+            "measurement_date": {"date": None, "reason": "fact_date_not_retained"},
+        },
+        book_equity={"statement_basis": "consolidated", "measurement_date": "2026-10-31"},
+    )
+    generation = _saved_models(tmp_path / "runs", "9627", financial)
+    original = generation.model_dump_json()
+    named = _model_context(generation, {"9627"})["securities"]["9627"]
+    assert named["reported_balance_filing"] == {
+        "edinet_source_doc_id": "S100YSTQ",
+        "edinet_fiscal_year_end": "2026-04-30",
+        "jquants_book_measurement_date": "2026-10-31",
+        "ratios": ["ev_ebitda", "net_cash_to_market_cap"],
+    }
+    assert "valuation_scope_warning" not in named
+    shown = named["company_financials"]["financial"]
+    assert shown["ev_ebitda"] == values["ev_ebitda"]
+    assert shown["net_cash_to_market_cap"] == values["net_cash_to_market_cap"]
+    assert "reported_balance_filing" not in _model_context(generation, set())["securities"]["9627"]
+    assert generation.model_dump_json() == original
+
+
+@pytest.mark.parametrize(
+    ("period_end", "book_date", "doc_type", "ratio"),
+    [
+        ("2026-10-31", "2026-10-31", "120", 0),
+        ("2026-11-30", "2026-10-31", "120", 0),
+        ("2026-04-30", None, "120", 0),
+        ("2026-04-31", "2026-10-31", "120", 0),
+        ("2026-04-30", "2026-10-31", "160", 0),
+        ("2026-04-30", "2026-10-31", "120", True),
+    ],
+)
+def test_no_older_annual_balance_filing_is_inferred(period_end, book_date, doc_type, ratio):
+    assert (
+        generated_inputs.reported_balance_filing(
+            {
+                "net_cash_to_market_cap": ratio,
+                "edinet_reported_balances": {
+                    "source_doc_id": "S100YSTQ",
+                    "document_type": doc_type,
+                    "filing_fiscal_period": {"end": period_end},
+                },
+                "book_equity": {"measurement_date": book_date},
+            }
+        )
+        is None
+    )
