@@ -119,6 +119,7 @@ def discovery_context(
     comparisons: tuple[str, ...] | None,
     minimum: PriceCoordinateMinimum | None,
     book_prices: BookPriceComparison | None = None,
+    comparison_tickers: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     if question is not None and question not in DISCOVERY_QUESTIONS:
         raise ValueError("unknown discovery question")
@@ -165,6 +166,8 @@ def discovery_context(
     ]
     for ticker in request.requested_tickers:
         base.extend(["--ticker", ticker])
+    for ticker in comparison_tickers:
+        base.extend(["--compare-ticker", ticker])
     if db_path is not None:
         base.extend(["--db", str(db_path)])
     result["repeat_command_args"] = base
