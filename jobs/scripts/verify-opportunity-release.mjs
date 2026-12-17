@@ -1,9 +1,10 @@
 /** Verify the two real published views against independently retained publisher receipts.
  * VIEW_PASSWORD comes only from the execution environment. Never print private response bodies.
  * node jobs/scripts/verify-opportunity-release.mjs JP_GENERATION JP_ASSESSMENT US_GENERATION US_ASSESSMENT
- * node jobs/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT|--empty  (or US)
+ * node jobs/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT|--empty [--expected-ids-file FILE]  (or US)
  */
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 
 const origin = 'https://baibai-loop.koumatsumoto.workers.dev'
 const digest = /^[0-9a-f]{64}$/
@@ -17,14 +18,33 @@ function canonical(value) {
   return JSON.stringify(value)
 }
 
+async function readExpectedIds(path) {
+  try {
+    const ids = JSON.parse(await readFile(path, 'utf8'))
+    if (Array.isArray(ids) && ids.every(id => typeof id === 'string' && digest.test(id))) {
+      const unique = new Set(ids)
+      if (unique.size === ids.length) return unique
+    }
+  } catch {
+    // Do not include private file paths or contents in operator errors.
+  }
+  throw new Error('Expected assessment IDs file must be a readable JSON array of unique assessment hashes.')
+}
+
 export async function verifyRelease(args, password, request = fetch) {
-  const singleMarket = args.length === 3 && ['JP', 'US'].includes(args[0])
+  const singleMarket = [3, 5].includes(args.length) && ['JP', 'US'].includes(args[0])
+  const exactMembership = singleMarket && args.length === 5
   const markets = singleMarket ? [args[0]] : ['JP', 'US']
-  const hashes = singleMarket ? args.slice(1) : args
+  const hashes = singleMarket ? args.slice(1, 3) : args
   const expectEmpty = singleMarket && hashes[1] === '--empty'
   const receipts = expectEmpty ? [hashes[0]] : hashes
-  if (!password || hashes.length !== markets.length * 2 || !receipts.every(s => typeof s === 'string' && digest.test(s))) {
-    throw new Error('Supply VIEW_PASSWORD and independent receipts: JP or US followed by its generation hash and assessment hash or --empty; or all four JP then US hashes.')
+  if (!password || hashes.length !== markets.length * 2 || !receipts.every(s => typeof s === 'string' && digest.test(s))
+    || (exactMembership && (args[3] !== '--expected-ids-file' || !args[4]))) {
+    throw new Error('Supply VIEW_PASSWORD and independent receipts: JP or US followed by its generation hash and assessment hash or --empty (optionally --expected-ids-file FILE); or all four JP then US hashes.')
+  }
+  const expectedIds = exactMembership ? await readExpectedIds(args[4]) : null
+  if (expectedIds && (expectEmpty ? expectedIds.size !== 0 : !expectedIds.has(hashes[1]))) {
+    throw new Error('Expected assessment IDs must be empty for --empty or contain the requested assessment hash.')
   }
   async function read(market, headers) {
     const url = origin + '/api/opportunities/' + market.toLowerCase()
@@ -64,6 +84,9 @@ export async function verifyRelease(args, password, request = fetch) {
     const ids = view.items.map(item => item?.assessment_id)
     if (!ids.every(id => typeof id === 'string' && digest.test(id)) || new Set(ids).size !== ids.length
       || !ids.includes(expectedAssessment)) throw new Error(market + ': expected reviewed assessment not verified')
+    if (expectedIds && (ids.length !== expectedIds.size || ids.some(id => !expectedIds.has(id)))) {
+      throw new Error(market + ': published assessment IDs do not match the expected set')
+    }
     return { market, count: ids.length, generation, assessment_id: expectedAssessment, body_sha256: bodyHash }
   }))
 }
