@@ -41,15 +41,23 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         payload={"master": {"sector_33": industry, "snapshot_date": snapshot}},
     )
     company_models = (*company_models, issuer)
-    # 両方の取得経路が同じ立会・連結範囲の相違を伝え、米国や別のモデルに転記しない。
+    # 立会・連結範囲・残高根拠年度の違いは、両方の個社財務の取得経路で伝える。
     financial = next(m for m in company_models if m.model_id == "company_financials")
     period = {"start": "2025-07-01", "end": "2026-06-30"}
     financial.payload.update(
         earnings_price={"price_date": "2026-10-22"},
         expected_price_date="2026-10-23",
         financial={
-            "edinet_reported_balances": {"consolidation_basis": "consolidated"},
-            "book_equity": {"statement_basis": "nonconsolidated"},
+            "edinet_reported_balances": {
+                "consolidation_basis": "consolidated",
+                "document_type": "120",
+                "source_doc_id": "annual",
+                "filing_fiscal_period": period,
+            },
+            "book_equity": {
+                "statement_basis": "nonconsolidated",
+                "measurement_date": "2026-09-30",
+            },
             "net_cash_to_market_cap": 0,
             "edinet_reported_flows": {
                 "period_kind": "annual",
@@ -164,6 +172,12 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
                 "ev_ebitda",
                 "net_cash_to_market_cap",
             ]
+            assert result["reported_balance_filing"] == {
+                "edinet_source_doc_id": "annual",
+                "edinet_fiscal_year_end": "2026-06-30",
+                "jquants_book_measurement_date": "2026-09-30",
+                "ratios": ["ev_ebitda", "net_cash_to_market_cap"],
+            }
             basis = result["reported_annual_basis"]
             assert basis["affected_ratios"] == ["fcf_yield", "ev_ebitda"]
             assert basis["filing_fiscal_period"] == period
@@ -173,10 +187,12 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             assert "reported_annual_basis" not in result
             assert "valuation_price_warning" not in result
             assert "valuation_scope_warning" not in result
+            assert "reported_balance_filing" not in result
     assert main([*args, subject, "--model", "technical_analysis"]) == 0
     technical = json.loads(capsys.readouterr().out)
     assert "valuation_price_warning" not in technical
     assert "valuation_scope_warning" not in technical
+    assert "reported_balance_filing" not in technical
     assert "cash_flow_warning" not in technical
     assert "reported_annual_basis" not in technical
     assert main([*args, "missing-issuer"]) == 1
