@@ -686,12 +686,20 @@ def test_daily_pack_prefetch_preserves_fixed_input_sqlite_and_parquet_bytes(tmp_
     [
         # The old plan counted fewer split packs while actually fetching A again.
         ("E" * 7 + "A" * 18 + "D" * 11 + "A" * 5 + "B" * 20, 4, 4, (16, 30, 15), (25, 16, 20)),
-        # The old plan counted an extra B, but adjacent reuse makes it free.
+        # One fewer D fetch, with exactly the same per-pack decode counts.
+        (
+            "D" * 12 + "B" + "D" * 8 + "C" * 15 + "D" * 6 + "C" * 3 + "D" * 8 + "E" * 13,
+            6,
+            5,
+            (21, 24, 21),
+            (16, 30, 20),
+        ),
+        # Two fewer GETs would cost another decode of B, which could be large.
         (
             "E" * 11 + "D" * 5 + "ADE" + "B" * 7 + "C" * 9 + "B" * 6 + "C" * 9 + "B" * 13,
             8,
-            6,
-            (26, 24, 13),
+            8,
+            (16, 30, 17),
             (16, 30, 17),
         ),
     ],

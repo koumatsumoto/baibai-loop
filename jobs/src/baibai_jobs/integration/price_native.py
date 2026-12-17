@@ -99,22 +99,26 @@ def _native_batches(
     if pending:
         candidate.append(pending)
 
-    def reads(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
-        if reuse_adjacent_packs:
-            order = price_pack_read_order(scopes=scopes, receipts=receipts, batches=batches)
-            return Counter(order)
-        # Independent cold rebuild batches do not share a previous pack body.
+    def decodes(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
         return Counter(
             pack for batch in batches for pack in set().union(*(by_day[d] for d in batch))
         )
 
+    if len(candidate) > len(monthly):
+        return monthly
+    planned_decodes, monthly_decodes = decodes(candidate), decodes(monthly)
+    if not reuse_adjacent_packs:
+        # Independent cold batches fetch and decode each pack afresh.
+        return candidate if planned_decodes < monthly_decodes else monthly
+    if not planned_decodes <= monthly_decodes:
+        # Warm prefetch shares compressed bytes, but each batch still decodes them.
+        return monthly
+
+    def reads(batches: Sequence[tuple[date, ...]]) -> Counter[str]:
+        return Counter(price_pack_read_order(scopes=scopes, receipts=receipts, batches=batches))
+
     # A split correction pack can weigh much more than several other packs.
-    # Accept only a strict per-pack improvement, not just a lower total count.
-    return (
-        candidate
-        if len(candidate) <= len(monthly) and reads(candidate) < reads(monthly)
-        else monthly
-    )
+    return candidate if reads(candidate) < reads(monthly) else monthly
 
 
 def price_day_unresolved(item: PriceDay, scope: dict[str, Any]) -> bool:
