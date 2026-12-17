@@ -578,13 +578,14 @@ describe('published opportunities', () => {
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
       downside,
     ] })
-    expect(unweighted).toContain('シナリオ別の1株損益（期間累計） 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
-    expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
+    expect(unweighted).toContain('<span class="sr-only">条件別の1株損益（累計の最小・最大） 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）</span>')
+    expect(unweighted).toContain('<span aria-hidden="true" class="grid')
+    expect(unweighted).not.toMatch(/基本：|期待収益率|勝率|利益となる確率/)
     const tied = render({ ...item, expected_return: null, scenarios: [ordinary, { ...ordinary, label: '別の仮定', terminal_value: '108', distributions: '2' }] })
     expect(tied.replace(/<!--.*?-->/g, '')).toContain('全2条件で同じ累計収益率 10%')
-    expect(tied).not.toMatch(/シナリオ別の1株損益|期待収益率|共通軸/)
+    expect(tied).not.toMatch(/1株損益|期待収益率|共通軸/)
     const noCases = render({ ...item, scenarios: [] })
-    expect(noCases).not.toMatch(/シナリオ別の1株損益|期待収益率/)
+    expect(noCases).not.toMatch(/1株損益|期待収益率/)
     expect(noCases).not.toContain('次の定期開示')
   })
 
@@ -623,9 +624,9 @@ describe('published opportunities', () => {
     const narrow = render(25, -5, '0.5')
     const wide = render(60, -40, '0.5')
     for (const html of [narrow, wide]) expect(html).toContain('期待収益率（期間累計） 10%')
-    expect(narrow).toContain('シナリオ別の1株損益（期間累計） 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）')
-    expect(wide).toContain('シナリオ別の1株損益（期間累計） 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）')
-    expect(render(10, 10, '1')).not.toContain('シナリオ別の1株損益')
+    expect(narrow).toContain('<span class="sr-only">条件別の1株損益（累計の最小・最大） 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）</span>')
+    expect(wide).toContain('<span class="sr-only">条件別の1株損益（累計の最小・最大） 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）</span>')
+    expect(render(10, 10, '1')).not.toContain('1株損益')
   })
 
   it('compares scenario losses across differently priced shares without confusing the yen or dollar amount with its rate', () => {
