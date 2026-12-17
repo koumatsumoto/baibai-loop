@@ -163,7 +163,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
             <span aria-hidden="true" className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
           ))}
-          {scale > 0 && <span>条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
+          {scale > 0 && <span>累計収益率：試算した条件での最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
           {items.some(item => item.expected_return != null || item.scenarios.length > 0) && (
             <span>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</span>
           )}
