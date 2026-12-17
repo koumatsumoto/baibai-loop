@@ -18,6 +18,15 @@ function canonical(value) {
   return JSON.stringify(value)
 }
 
+function validPublishedAt(value) {
+  if (typeof value !== 'string' || !/^T.*(?:Z|[+-]\d\d:\d\d)$/.test(value.slice(10))
+    || !Number.isFinite(Date.parse(value))) return false
+  // Date.parse normalizes dates such as February 30; the frontend rejects them.
+  const day = value.slice(0, 10)
+  const midnight = Date.parse(day)
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === day
+}
+
 async function readExpectedIds(path) {
   try {
     const ids = JSON.parse(await readFile(path, 'utf8'))
@@ -76,7 +85,7 @@ export async function verifyRelease(args, password, request = fetch) {
       throw new Error(market + ': expected ' + expected + ' market edition')
     }
     const { generation, published_at: stamp, ...content } = view
-    if (typeof stamp !== 'string' || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp) || !Number.isFinite(Date.parse(stamp))
+    if (!validPublishedAt(stamp)
       || generation !== expectedGeneration || createHash('sha256').update(canonical(content)).digest('hex') !== expectedGeneration) {
       throw new Error(market + ': published content does not match the expected generation')
     }
