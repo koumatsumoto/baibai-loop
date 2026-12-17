@@ -137,9 +137,10 @@ describe('deep links into the current market publication', () => {
       ) }
     })
     const routes = (await import('../src/routes')).applicationRoutes
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
     const router = createMemoryRouter(routes, { initialEntries: [path] })
     try {
-      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      const stream = await renderToReadableStream(createElement(TooltipProvider, null, createElement(RouterProvider, { router })))
       await stream.allReady
       return await new Response(stream).text()
     } finally {
