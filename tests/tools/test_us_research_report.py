@@ -217,7 +217,7 @@ def test_peer_comparison_guidance_is_reachable_from_us_author_and_review_entry_p
     ref = "docs/reference/stock-assessment.md"
     help_text = capsys.readouterr().out
     assert f"{ref}#peer-valuation" in help_text
-    assert "--daily-close-proof BATCH_CAPTURE_JSON" in help_text
+    assert "--daily-close-proof CAPTURE_JSON" in help_text
     assert "batch-*/capture.json" in help_text
     assert "result.json" in help_text
     assert "calendar.json" in help_text

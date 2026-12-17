@@ -411,8 +411,8 @@ def build_parser() -> _Parser:
         sources.add_argument(
             "--daily-close-proof",
             type=Path,
-            metavar="BATCH_CAPTURE_JSON",
-            help="private batch-*/capture.json; result.json is verified from the handoff",
+            metavar="CAPTURE_JSON",
+            help="fixed raw SIP capture JSON (handoff: batch-*/capture.json; checks result.json)",
         )
         sources.add_argument(
             "--native-daily-close",

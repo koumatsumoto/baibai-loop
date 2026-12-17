@@ -75,7 +75,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 この処理が取得する暦から直近完了立会を選ぶため、暦を別に先取りしない。価格のNY立会日を照合する場合は `--asof "$NY_PRICE_SESSION"` を加える（銘柄一覧の版の日付ではなく、直近完了立会と違えば日足を取得しない）。対象日は `result.json` の `asof` で確認し、同じ取得の `calendar.json` を使う。これらと元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
 
-私有レポートの `draft-digest` と `save` には、対象銘柄を含む `batch-*/capture.json` を `--daily-close-proof`、同じ取得の `calendar.json` を `--calendar-proof` に渡す。`result.json` は元の位置に残す。コマンドが自動で読み、指定されたバッチのハッシュを照合する。L1保存済みの日足を根拠とする原稿では、`--daily-close-proof` の代わりに `--native-daily-close` を使う。銘柄一覧やIEXをSIP終値の代用にしない。
+この全件取得を使う場合、私有レポートの `draft-digest` と `save` には、対象銘柄を含む `batch-*/capture.json` を `--daily-close-proof`、同じ取得の `calendar.json` を `--calendar-proof` に渡す。`result.json` は元の位置に残す。コマンドが自動で読み、指定されたバッチのハッシュを照合する。L1保存済みの日足を根拠とする原稿では、`--daily-close-proof` の代わりに `--native-daily-close` を使う。銘柄一覧やIEXをSIP終値の代用にしない。
 
 ### 暦だけが足りない場合
 
