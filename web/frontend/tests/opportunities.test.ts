@@ -232,6 +232,8 @@ describe('published opportunities', () => {
   it.each([
     ['AMAT', 'common', 'XNAS', 'NASDAQ'],
     ['BRK.B', 'B', 'XNYS', 'NYSE'],
+    ['LODE', 'common', 'XASE', 'AMEX'],
+    ['UUUU', 'common', 'XASE', 'AMEX'],
   ])('links the reviewed US listing without changing %s', (ticker, share_class, primary_mic, exchange) => {
     const saved = parseOpportunityView({ ...frame, items: [{ ...item, ticker, share_class, primary_mic }] }, 'us')
     const render = () => renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
@@ -249,6 +251,7 @@ describe('published opportunities', () => {
     ['8035', 'jp', 'JP', 'JPY', null, 'TSE'],
     ['AMAT', 'us', 'US', 'USD', 'XNAS', 'NASDAQ'],
     ['BRK.B', 'us', 'US', 'USD', 'XNYS', 'NYSE'],
+    ['LODE', 'us', 'US', 'USD', 'XASE', 'AMEX'],
   ] as const)('opens %s on Android independently of the report', (ticker, route, market, currency, primary_mic, exchange) => {
     vi.stubGlobal('navigator', { userAgent: 'Android' })
     try {
@@ -275,7 +278,7 @@ describe('published opportunities', () => {
   it('keeps the assessment but omits links for unmapped venues and ambiguous ticker aliases', () => {
     for (const entry of [
       { ticker: 'AMAT' },
-      ...['XASE', 'ARCX', 'BATS', 'TXSE'].map(primary_mic => ({ ticker: 'XXXX', primary_mic })),
+      ...['ARCX', 'BATS', 'TXSE'].map(primary_mic => ({ ticker: 'XXXX', primary_mic })),
       { ticker: 'BRK-B', primary_mic: 'XNYS' },
     ]) {
       const saved = parseOpportunityView({ ...frame, items: [{ ...item, ...entry }] }, 'us')
