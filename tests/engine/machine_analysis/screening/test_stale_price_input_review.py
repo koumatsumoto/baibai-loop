@@ -8,6 +8,11 @@ from tests.engine.machine_analysis.screening.test_financial_input_review import 
     current,
     project_unchanged,
 )
+from tests.helpers.financial_growth import payloads
+from tests.helpers.technical_discovery import _metadata
+
+from baibai_engine.investment_judgment.workflow.discovery import _members
+from baibai_engine.machine_analysis.screening.policies.discovery import evaluate_discovery_rows
 
 
 def stale_case(*, expansion=False, technical=False):
@@ -117,3 +122,58 @@ def test_price_or_share_review_does_not_clear_losses_or_negative_equity(reason):
     balance = reader.observation(reader.latest_period, "balance")
     assert balance.metrics["net_assets"].value == -22.0
     assert reader.year_over_year(quarter, "operating_profit")[0].difference == -10.0
+
+
+@pytest.mark.parametrize(
+    ("state", "basis", "price", "expected", "noted"),
+    [
+        ("no_trade", "canonical_daily_ohlcv_all_six", None, "2026-11-13", True),
+        ("absent", "canonical_daily_ohlcv_all_six", None, "2026-11-13", False),
+        ("priced", "canonical_daily_ohlcv_all_six", None, "2026-11-13", False),
+        ("no_trade", None, None, "2026-11-13", False),
+        ("no_trade", "canonical_daily_ohlcv_all_six", 640.0, "2026-11-13", False),
+        ("no_trade", "canonical_daily_ohlcv_all_six", None, "2026-11-15", False),
+    ],
+)
+def test_no_trade_remains_a_price_fact_not_a_growth_or_eligibility_change(
+    state, basis, price, expected, noted
+):
+    data = stale_case(technical=True)
+    data["company_growth"] = payloads()["company_growth"]
+    data["market_context"]["price"].update(
+        close=640.0, resolved_date="2026-11-12", price_basis="price_adjusted_close"
+    )
+    path = data["technical_analysis"]["price_path"]
+    path.update(
+        expected_price_date=expected,
+        latest_observed_price_date="2026-11-12",
+        current_row_state="absent",
+        current_price=price,
+        freshness="missing_expected_close",
+        row_state_basis=basis,
+    )
+    before = project_unchanged(data)
+    path["current_row_state"] = state
+    after = project_unchanged(data)
+    assert before["missing"] == []
+    assert after == {**before, "missing": ["price:no_trade"] if noted else []}
+    assert after["screening_lane"] == "growth_research"
+    assert after["price_ready"] is False
+    assert after["technical_state"] == "unavailable"
+    assert _members(after) == _members(before)
+    assert "input_gap" in _members(after)
+    old = evaluate_discovery_rows(_metadata(), tickers=("5678", "1234"), rows={"1234": before})
+    new = evaluate_discovery_rows(_metadata(), tickers=("5678", "1234"), rows={"1234": after})
+    assert old.result.tickers == new.result.tickers
+    assert old.result.summary == new.result.summary
+    assert old.price_inputs == new.price_inputs
+
+
+def test_fresh_observed_price_is_not_labelled_no_trade():
+    data = case()
+    data["market_context"]["price"].update(
+        close=110.0, resolved_date="2026-11-13", price_basis="price_adjusted_close"
+    )
+    row = project_unchanged(data)
+    assert row["price_ready"] is True
+    assert "price:no_trade" not in row["missing"]
