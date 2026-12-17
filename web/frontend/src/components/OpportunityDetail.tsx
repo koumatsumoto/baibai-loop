@@ -52,6 +52,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
   const { currency } = item
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
+  const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
   const chartLink = link && (
     <a className="text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
       TradingViewの{link.destination}
@@ -98,9 +99,12 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
         {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
         <div className="grid gap-3 whitespace-pre-line">
           <section>
-            <div className="flex items-baseline justify-between">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <h3 className="font-semibold">評価の根拠</h3>
-              <a className="underline" href="#countercase">反証へ</a>
+              <span className="flex gap-x-3">
+                <a className="underline" href="#countercase">反証へ</a>
+                {evidence.some(source => source.url) && <a className="underline" href="#sources">出典へ</a>}
+              </span>
             </div>
             <p className="report-prose">{item.rationale}</p>
           </section>
@@ -121,18 +125,15 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
           </details>
         )}
-        {item.evidence.length > 0 && (
+        {evidence.length > 0 && (
           <section className="grid gap-2">
-            <h3 className="font-medium">出典</h3>
+            <h3 className="scroll-mt-3 font-medium md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>
             <ul className="grid gap-1">
-              {item.evidence.map((source, index) => {
-                const url = publicOpportunityEvidence(source.public_url)
-                return (
-                  <li key={`${index}:${source.label}`}>
-                    {url ? <a className="underline" href={url} rel="noreferrer noopener" target="_blank">{source.label}</a> : source.label}
-                  </li>
-                )
-              })}
+              {evidence.map(({ label, url }, index) => (
+                <li key={`${index}:${label}`}>
+                  {url ? <a className="underline" href={url} rel="noreferrer noopener" target="_blank">{label}</a> : label}
+                </li>
+              ))}
             </ul>
           </section>
         )}
