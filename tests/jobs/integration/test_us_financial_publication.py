@@ -285,6 +285,9 @@ def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
         assert (cash["period_start"], cash["period_end"]) == ("2026-01-01", "2026-09-30")
         assert (cash["operating_cash_flow"], cash["capex_ppe_reported"]) == (-2, 15)
         assert cash["operating_cash_flow_after_ppe"] == -17
+        # MOV's tagged capex includes software within PP&E, not separately reported intangibles.
+        assert "有形固定資産の取得として報告された科目を控除。" in cash["interpretation"]
+        assert "内訳は発行体の開示に従う。" in cash["interpretation"]
 
 
 def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_path):
