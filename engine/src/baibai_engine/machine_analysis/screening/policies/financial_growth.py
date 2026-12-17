@@ -109,7 +109,38 @@ def read_growth_discovery(
         ),
         "full_fy_without_newer_income_reversal": "not_met" if adverse else "met",
     }
-    return growth_discovery_from_checks(checks), reader
+    result = growth_discovery_from_checks(checks)
+    basis_reason = "accounting_standard_incomparable"
+    quarter_gaps = {
+        "positive_quarter_operating_profit",
+        "quarter_sales_increase",
+        "quarter_operating_profit_increase",
+        "quarter_operating_margin_increase",
+        "quarter_operating_profit_observed",
+        "quarter_operating_margin_observed",
+    }
+    if (
+        result.state == "input_unresolved"
+        and quarter is not None
+        and quarter_gaps.issubset(result.missing)
+        and checks["growth_comparison_interval"] == checks["recovery_comparison_interval"] == "met"
+        and all(
+            item is not None and item.value is None and item.reason == basis_reason
+            for item in (
+                quarter.metrics.get("sales"),
+                quarter.metrics.get("operating_profit"),
+            )
+        )
+        and all(
+            change.get("reason") == basis_reason and change.get("from_value") is not None
+            for change in (sales, profit, margin)
+        )
+    ):
+        # 確認済みの会計基準の違い。金額を取得し直すだけでは比較できない。
+        missing = set(result.missing) - quarter_gaps
+        missing.add("quarter_accounting_standard_incomparable")
+        result = GrowthDiscovery(result.state, result.matched_paths, tuple(sorted(missing)))
+    return result, reader
 
 
 def growth_discovery_from_checks(checks: Mapping[str, GrowthCheck]) -> GrowthDiscovery:
