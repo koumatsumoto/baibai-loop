@@ -82,9 +82,13 @@ def read_growth_discovery(
     margin = _change(reader, quarter, "operating_margin")
     margin_observed = _metric_check(quarter, "operating_margin", positive=False)
     # 当期に非該当なら、前年の利益率を取得しても比較には使えない。
-    margin_change: GrowthCheck = (
-        "not_applicable" if margin_observed == "not_applicable" else _change_check(margin)
-    )
+    margin_change = _change_check(margin)
+    if margin_observed == "not_applicable" or (
+        margin_observed == "met"
+        and margin_change == "missing"
+        and _prior_nonpositive_sales(reader, quarter, as_of=as_of)
+    ):
+        margin_change = "not_applicable"
     adverse = uses_fy and has_disclosed_income_reversal(quarter, reported, as_of=as_of)
     checks: dict[str, GrowthCheck] = {
         "positive_net_assets": _metric_check(balance, "net_assets"),
@@ -129,6 +133,41 @@ def growth_discovery_from_checks(checks: Mapping[str, GrowthCheck]) -> GrowthDis
     # already-failed route. A sector N/A is not a failed data acquisition.
     missing = tuple(sorted(name for name, state in checks.items() if state == "missing"))
     return GrowthDiscovery("input_unresolved", (), missing)
+
+
+def _prior_nonpositive_sales(
+    reader: CompanyGrowthReader, quarter: Observation | None, *, as_of: date
+) -> bool:
+    # 既知の0以下は前年にも適用するが、当期の未観測まで解決したとはしない。
+    if not reader.cohort_bound or quarter is None or quarter.period_end > as_of:
+        return False
+    current_margin = metric_value(quarter, "operating_margin", disclosed_by=as_of)
+    if current_margin is None:
+        return False
+    matches = reader.year_over_year(quarter, "operating_margin")
+    if len(matches) != 1:
+        return False
+    change = matches[0]
+    if (
+        change.source_sha256 is not None
+        or len(change.native_prior_cohorts or ()) != 1
+        or change.reason != "operand_unavailable"
+        or change.difference is not None
+        or change.from_value is not None
+        or change.to_value != current_margin
+    ):
+        return False
+    priors = reader.comparison_prior(quarter, change)
+    if len(priors) != 1:
+        return False
+    prior = priors[0]
+    margin = prior.metrics.get("operating_margin")
+    return (
+        margin is not None
+        and margin.reason == "nonpositive_sales"
+        and _metric_check(prior, "operating_margin", positive=False, disclosed_by=as_of)
+        == "not_applicable"
+    )
 
 
 def _metric_check(

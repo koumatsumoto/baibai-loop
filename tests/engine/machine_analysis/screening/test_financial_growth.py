@@ -408,6 +408,84 @@ def test_generated_quarter_margin_distinguishes_zero_sales_from_missing_or_zero_
 
 
 @pytest.mark.parametrize(
+    ("fault", "state"),
+    [
+        (None, "not_selected"),
+        ("no_current_sales", "input_unresolved"),
+        ("no_prior_sales", "input_unresolved"),
+        ("ambiguous_prior", "input_unresolved"),
+        ("later_prior_sales", "input_unresolved"),
+    ],
+)
+def test_known_prior_zero_sales_is_not_a_margin_comparison_data_gap(fault, state):
+    meta = metadata()
+    # 4881: prior discrete sales zero and shrinking operating loss; present
+    # margin can be observed, but its prior comparison cannot be calculated.
+    docs = [
+        JQuantsFinancialSummary(
+            ticker="1234",
+            disclosed_at=end + timedelta(days=20),
+            disclosure_number=f"synthetic-{end}",
+            document_type=f"{period}FinancialStatements_Consolidated_JP",
+            fiscal_period=period,
+            fiscal_year_end=date(end.year, 12, 31),
+            period_start=date(end.year, 1, 1),
+            period_end=end,
+            sales=sales,
+            operating_profit=profit,
+            equity=5000,
+        )
+        for end, period, sales, profit in (
+            (date(2025, 6, 30), "2Q", None if fault == "no_prior_sales" else 0, -909),
+            (date(2025, 9, 30), "3Q", 0, -1253),
+            (date(2026, 6, 30), "2Q", 1, -538),
+            (date(2026, 9, 30), "3Q", None if fault == "no_current_sales" else 2, -786),
+        )
+    ]
+    growth = generate_company_growth(
+        docs,
+        ticker="1234",
+        sector="医薬品",
+        as_of=meta.as_of,
+        input_release=InputRelease(release_id="fixture", manifest_sha256="a" * 64),
+    ).model_dump(mode="json")
+    margin = next(
+        item
+        for item in growth["changes"]
+        if (item["metric"], item["measurement"], item["to_end"])
+        == ("operating_margin", "quarter", "2026-09-30")
+    )
+    assert margin["difference"] is None
+    if fault == "ambiguous_prior":
+        margin["native_prior_cohorts"] *= 2
+    if fault == "later_prior_sales":
+        period = next(item for item in growth["periods"] if item["period_end"] == "2025-09-30")
+        prior = next(item for item in period["observations"] if item["measurement"] == "quarter")
+        prior["metrics"]["sales"]["documents"][0]["disclosed_at"] = (
+            meta.as_of + timedelta(days=1)
+        ).isoformat()
+
+    ta, market = technical_models()
+    market.payload["master"]["sector_33"] = "医薬品"
+    market.payload["price"].update(
+        close=110, resolved_date=str(meta.as_of), price_basis="price_adjusted_close"
+    )
+    row = project_discovery_row(
+        "1234",
+        models=(*models({"company_growth": growth}), ta, market),
+        metadata=meta,
+    )
+    assert row["financial_state"] == state
+    assert row["matched_paths"] == {"financial": [], "growth": []}
+    assert row["technical_state"] == "matched"
+    assert row["price_ready"]
+    assert "technical_only" in _members(row)
+    assert ("growth:quarter_operating_margin_increase" in row["missing"]) == (fault is not None)
+    if fault == "no_current_sales":
+        assert "growth:quarter_operating_margin_observed" in row["missing"]
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("statement_basis", "nonconsolidated"),
