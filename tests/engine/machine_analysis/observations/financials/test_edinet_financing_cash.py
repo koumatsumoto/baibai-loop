@@ -1,6 +1,6 @@
 """Reported cash details are observations, never a common-equity FCF rewrite."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date
 from pathlib import Path
 
@@ -27,6 +27,7 @@ OCF = "jppfs_cor:NetCashProvidedByUsedInOperatingActivities"
 
 
 LEASE = "jppfs_cor:RepaymentsOfLeaseObligationsFinCF"
+FINANCE_LEASE = "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF"
 NCI = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
 IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 IFRS_NCI = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
@@ -114,6 +115,10 @@ def test_cash_effects_do_not_change_any_previous_metric(kind, context):
         (LEASE, "InterimDuration_SegmentMember", "JPY", "-12"),
         (LEASE, "InterimDuration", "USD", "-12"),
         (LEASE, "InterimDuration", "JPY", "－"),
+        (FINANCE_LEASE, "Prior1InterimDuration", "JPY", "-305000000"),
+        (FINANCE_LEASE, "InterimDuration_NonConsolidatedMember", "JPY", "-305000000"),
+        (FINANCE_LEASE, "InterimDuration_SegmentMember", "JPY", "-305000000"),
+        (FINANCE_LEASE, "InterimDuration", "USD", "-305000000"),
         ("issuer:RepaymentsOfLeaseObligationsFinCF", "InterimDuration", "JPY", "-12"),
         ("jpigp_cor:RepaymentsOfLeaseLiabilitiesFinCFIFRS", "InterimDuration", "JPY", "-12"),
     ],
@@ -134,11 +139,49 @@ def test_no_cross_scope_currency_balance_or_guessed_alias(tag, context, unit, va
         (["0"], 0),
     ],
 )
-def test_sign_zero_and_conflict_are_preserved(values, expected):
-    rec = parse([(LEASE, "InterimDuration", "JPY", v) for v in values])
+@pytest.mark.parametrize("tag", [LEASE, FINANCE_LEASE])
+def test_sign_zero_and_conflict_are_preserved(values, expected, tag):
+    rec = parse([(tag, "InterimDuration", "JPY", v) for v in values])
     assert getattr(rec, FIELDS[0]) == expected
     assert getattr(rec, FIELDS[1]) is None
     assert rec.fcf_ttm == 80
+
+
+@pytest.mark.parametrize(("aggregate", "expected"), [("-350", -350), ("－", None), ("0", 0)])
+def test_preferred_lease_value_is_not_summed_or_replaced(aggregate, expected):
+    rec = parse(
+        [
+            (FINANCE_LEASE, "InterimDuration", "JPY", "-305"),
+            (LEASE, "InterimDuration", "JPY", aggregate),
+        ]
+    )
+    assert rec.financing_lease_repayments_cash_effect == expected
+    assert (rec.ocf_ttm, rec.fcf_ttm) == (100, 80)
+
+
+def test_native_jmax_reports_a_finance_lease_repayment_not_an_ocf_adjustment():
+    fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZFAW.tsv"
+    native = fixture.read_text()
+
+    def observed(data):
+        return parse_csv_zip_metric_record(
+            ticker="3422",
+            doc_id="S100ZFAW",
+            doc_type_code="160",
+            content=csv_archive(data),
+        )
+
+    record = observed(native)
+    baseline = observed(
+        "\n".join(line for line in native.splitlines() if not line.startswith(FINANCE_LEASE))
+    )
+    assert record.consolidation_basis == "consolidated"
+    assert (record.financing_lease_repayments_cash_effect, record.ocf_ttm) == (
+        -305_000_000,
+        -489_000_000,
+    )
+    assert baseline.financing_lease_repayments_cash_effect is None
+    assert record == replace(baseline, financing_lease_repayments_cash_effect=-305_000_000)
 
 
 @pytest.mark.parametrize("kind", ["140", "150"])

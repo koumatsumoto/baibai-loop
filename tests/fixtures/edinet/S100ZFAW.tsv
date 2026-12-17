@@ -1,0 +1,9 @@
+要素ID	項目名	コンテキストID	相対年度	連結・個別	期間・時点	ユニットID	単位	値
+jppfs_cor:NetCashProvidedByUsedInOperatingActivities	営業活動によるキャッシュ・フロー	Prior1InterimDuration	前中間期	連結	期間	JPY	円	2928000000
+jppfs_cor:NetCashProvidedByUsedInOperatingActivities	営業活動によるキャッシュ・フロー	InterimDuration	当中間期	連結	期間	JPY	円	-489000000
+jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF	ファイナンス・リース債務の返済による支出、財務活動によるキャッシュ・フロー	Prior1InterimDuration	前中間期	連結	期間	JPY	円	-426000000
+jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF	ファイナンス・リース債務の返済による支出、財務活動によるキャッシュ・フロー	InterimDuration	当中間期	連結	期間	JPY	円	-305000000
+jpdei_cor:AccountingStandardsDEI	会計基準、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	Japan GAAP
+jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI	連結決算の有無、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	true
+jpdei_cor:CurrentFiscalYearStartDateDEI	当事業年度開始日、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	2026-04-01
+jpdei_cor:CurrentPeriodEndDateDEI	当会計期間終了日、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	2026-09-30
