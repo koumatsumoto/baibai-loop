@@ -40,7 +40,7 @@ _SESSION = date(2026, 11, 27)
 _CLOSE = datetime(2026, 11, 27, 13, tzinfo=ZoneInfo("America/New_York"))
 
 
-def _issuer(*, sales=(100, 120), income=(10, 30), replace_revenue_tag=False):
+def _issuer(*, sales=(100, 120), income=(10, 30), replace_revenue_tag=False, alternate_sales=None):
     source = _quarter(_ALPHABET)
     inputs = loads(source.capture.body)
     gaap = inputs["facts"]["us-gaap"]
@@ -55,6 +55,17 @@ def _issuer(*, sales=(100, 120), income=(10, 30), replace_revenue_tag=False):
     if replace_revenue_tag:
         prior = gaap["Revenues"]["units"]["USD"].pop(0)
         gaap["RevenueFromContractWithCustomerExcludingAssessedTax"] = {"units": {"USD": [prior]}}
+    if alternate_sales is not None:
+        gaap["RevenueFromContractWithCustomerExcludingAssessedTax"] = {
+            "units": {
+                "USD": [
+                    {**fact, "val": value}
+                    for fact, value in zip(
+                        (prior_source, current_source), alternate_sales, strict=True
+                    )
+                ]
+            }
+        }
     gaap["OperatingIncomeLoss"] = {
         "units": {
             "USD": [
@@ -276,6 +287,7 @@ def test_unverified_balance_is_missing_not_zero(bad_equity):
     [
         ((100, 95), (10, 7)),
         ((21_415, 22_853), (1_804, 1_744)),  # UPS Q3 2026 vs Q3 2025 (USD millions).
+        ((942_500, 940_500), (175_400, 174_400)),  # AOS 0000091142-26-000104 (USD thousands).
     ],
 )
 def test_known_decline_is_not_a_missing_value(sales, income):
@@ -294,6 +306,50 @@ def test_missing_or_nonsubstitutable_revenue_cannot_be_used_for_margin(issuer_kw
     assert "quarter_sales_increase" in result.growth.missing
     assert result.operating_recovery is None
     assert not result.admits_research
+
+
+def test_mur_reported_revenue_bases_do_not_look_like_missing_sales_or_operating_income():
+    # 0001628280-26-070224: total revenues and other income vs production revenues.
+    issuer = _issuer(
+        sales=(732_985_000, 854_974_000),
+        alternate_sales=(720_966_000, 849_175_000),
+        income=(5_793_000, 256_484_000),
+    )
+    values = _inputs(issuer)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert result.growth.missing == ("quarter_revenue_basis_unresolved",)
+    assert result.growth.matched_paths == ()
+    assert not result.admits_research
+    assert result.operating_recovery is None
+    assert result.recovery_input_gap is None
+
+    values["operating_margin_applicable"] = None
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.missing == (
+        "quarter_operating_margin_increase",
+        "quarter_operating_margin_observed",
+        "quarter_sales_increase",
+    )
+
+
+@pytest.mark.parametrize(
+    ("prior_revenue", "expected_missing"),
+    [
+        (None, ("quarter_operating_margin_increase", "quarter_sales_increase")),
+        (0, ("quarter_operating_margin_increase",)),
+    ],
+)
+def test_abeo_missing_or_zero_prior_revenue_is_not_conflicting_bases(
+    prior_revenue, expected_missing
+):
+    # 0001493152-26-050738: prior sales fact absent; literal 0 is a separate control.
+    values = _inputs(_issuer(sales=(prior_revenue, 13_491_000), income=(-24_018_000, -13_001_000)))
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert result.growth.missing == expected_missing
+    assert not result.admits_research
+    assert result.operating_recovery is None
 
 
 def test_comparable_quarters_do_not_establish_margin_applicability():

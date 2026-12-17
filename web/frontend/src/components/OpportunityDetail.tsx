@@ -95,6 +95,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             )}
           </dl>
         </section>
+        {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
         <div className="grid gap-3 whitespace-pre-line">
           <section>
             <div className="flex items-baseline justify-between">
@@ -106,12 +107,11 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           <section><h3 className="scroll-mt-3 font-semibold md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
           <section><h3 className="font-semibold">見直す条件</h3><p className="report-prose">{item.revisit_when}</p></section>
         </div>
-        {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
         <OpportunityModelChart assessments={item.model_assessments} />
         {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
         {item.scenarios.length > 0 && (
           <details className="text-sm">
-            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）</summary>
+            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
             {item.scenarios.map((s, index) => (
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>

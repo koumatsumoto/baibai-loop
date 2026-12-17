@@ -12,6 +12,7 @@ from baibai_engine.machine_analysis.models.company_financials.reported_compariso
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
     SecReportedDuration,
+    SecRevenueAmbiguity,
     SecStatementComparison,
 )
 from baibai_engine.machine_analysis.screening.policies.financial_growth import (
@@ -235,6 +236,23 @@ def evaluate_us_financial_discovery(
             "quarter_operating_margin_observed",
         }
         missing.add("operating_margin_applicability_unverified")
+        growth = GrowthDiscovery(growth.state, growth.matched_paths, tuple(sorted(missing)))
+    elif (
+        growth.state == "input_unresolved"
+        and operating_margin_applicable is True
+        and aligned
+        and operating_change is not None
+        and sales is not None
+        and isinstance(sales.current, SecRevenueAmbiguity)
+        and isinstance(sales.prior, SecRevenueAmbiguity)
+    ):
+        # 収益の候補は観測済み。どの科目を分母にするかが未解決で、営業利益の欠測ではない。
+        missing = set(growth.missing) - {
+            "quarter_sales_increase",
+            "quarter_operating_margin_increase",
+            "quarter_operating_margin_observed",
+        }
+        missing.add("quarter_revenue_basis_unresolved")
         growth = GrowthDiscovery(growth.state, growth.matched_paths, tuple(sorted(missing)))
     # Like JP's economic path, observed improvement can be independently relevant
     # even when the positive-net-assets Growth route is not met.
