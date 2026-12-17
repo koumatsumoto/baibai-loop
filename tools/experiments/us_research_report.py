@@ -398,7 +398,7 @@ def build_parser() -> _Parser:
             "--calendar-proof",
             type=Path,
             metavar="RECEIPT",
-            help="required: retained Alpaca Paper US calendar receipt",
+            help="required: retained US calendar receipt (daily handoff: calendar.json)",
         )
         sources = authoring.add_mutually_exclusive_group()
         sources.add_argument(
@@ -411,8 +411,8 @@ def build_parser() -> _Parser:
         sources.add_argument(
             "--daily-close-proof",
             type=Path,
-            metavar="CAPTURE",
-            help="private fixed receipt manifest for the raw SIP daily close",
+            metavar="BATCH_CAPTURE_JSON",
+            help="private batch-*/capture.json; result.json is verified from the handoff",
         )
         sources.add_argument(
             "--native-daily-close",
