@@ -189,3 +189,39 @@ def test_projection_checks_native_identity_before_exposing_eps():
     ]:
         with pytest.raises(ValueError, match=reason):
             project_monex_eps(wrong, ticker="7203", cutoff=NOW)
+
+
+def test_identified_dom_keeps_each_legacy_theory_section_in_order():
+    html = (
+        monex_html()
+        + '<template><div class="second theory_summary_inner"><div hidden '
+        'class="third theory_summary_inner"></div></div></template>'
+        + section()
+    )
+    page, sections = monex.identified_page(html, ticker="7203", source_url=monex.public_url("7203"))
+    original = [node for node in page.find("div") if node.has_class("theory_summary_inner")]
+    assert len(sections) == len(original) == 3
+    assert all(left is right for left, right in zip(sections, original, strict=True))
+    assert reference_eps(page).next_fy.eps_jpy_per_share == 0
+
+
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [
+        ('<div hidden class="theory_summary_inner"></div>', "missing_theory_table"),
+        (
+            '<div class="theory_summary_inner"></div>'
+            '<template><input id="stockCd" value="7203"></template>',
+            "ticker_identity",
+        ),
+    ],
+)
+def test_exact_original_still_rejects_duplicates_in_diagnostic_order(extra, reason):
+    url = monex.public_url("7203")
+    original = response(
+        "monex", "7203", (monex_html() + section()).encode(), url=url, received_at_utc=NOW
+    )
+    expected = decode_attempt((original,))
+    disputed = replace(original, body=original.body + extra.encode())
+    with pytest.raises(ValueError, match=reason):
+        project_monex_eps(disputed, ticker="7203", cutoff=NOW, expected_prices=expected)

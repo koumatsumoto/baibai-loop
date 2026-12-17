@@ -56,13 +56,13 @@ def project_monex_eps(
         or receipt.received_at_utc > cutoff
     ):
         raise ValueError("no matching retained Monex receipt at this cutoff")
-    page = monex.identified_page(
+    page, theory = monex.identified_page(
         response_html(receipt), ticker=ticker, source_url=receipt.requested_url
     )
     if (
         expected_prices is not None
-        and monex.prices_from_identified_page(
-            page,
+        and monex.prices_from_theory_sections(
+            theory,
             ticker=ticker,
             source_url=receipt.requested_url,
             fetched_at_utc=receipt.received_at_utc,
