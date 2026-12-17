@@ -115,3 +115,10 @@ export function formatPct(value: number, { digits = 1, sign = false }: PctOption
   const prefix = sign && value > 0 ? '+' : ''
   return `${prefix}${value.toFixed(digits)}%`
 }
+
+/** 実測の保有損益は、表示桁に満たない増減も横ばいと区別する。 */
+export function formatHoldingPnlPct(value: number): string {
+  const formatted = formatPct(value, { sign: true })
+  if (value === 0 || formatted !== '0.0%') return formatted
+  return value > 0 ? '0%超' : '0%未満'
+}
