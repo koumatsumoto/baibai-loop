@@ -94,30 +94,61 @@ def put_private(
     previous_etag: str | None,
     max_bytes: int = MAX_PRIVATE_OBJECT_BYTES,
     single_attempt: bool = False,
+    verify_by_readback: bool = False,
 ) -> SavedObject:
+    """For create-only Boto3 writes, one exact GET may prove both metadata and bytes."""
+    if verify_by_readback and (not isinstance(store, Boto3R2Store) or previous_etag is not None):
+        raise ValueError("exact write readback requires a create-only Boto3 object")
     if not 0 < len(payload) <= max_bytes:
         raise ValueError("invalid private JSON payload size")
     digest = hashlib.sha256(payload).hexdigest()
+    write_failure: LakePublishError | None = None
+    result = None
     with tempfile.TemporaryDirectory(prefix="baibai-private-json-") as temporary:
         path = Path(temporary) / "payload.json"
         path.write_bytes(payload)
         path.chmod(0o600)
-        put = (
-            partial(store.put_file, single_attempt=True)
-            if single_attempt and isinstance(store, Boto3R2Store)
-            else store.put_file
+        put = store.put_file
+        if isinstance(store, Boto3R2Store):
+            if verify_by_readback:
+                put = partial(
+                    store.put_file, single_attempt=single_attempt, defer_head_to_readback=True
+                )
+            elif single_attempt:
+                put = partial(store.put_file, single_attempt=True)
+        try:
+            result = put(
+                key,
+                path,
+                sha256=digest,
+                content_md5=base64.b64encode(
+                    hashlib.md5(payload, usedforsecurity=False).digest()
+                ).decode(),
+                content_type="application/json",
+                if_match=previous_etag,
+                if_none_match=previous_etag is None,
+            )
+        except LakePublishError as error:
+            if not verify_by_readback:
+                raise
+            write_failure = error
+    if verify_by_readback:
+        assert isinstance(store, Boto3R2Store)
+        # A lost acknowledgment or identical conditional winner can be resolved only
+        # by the same bounded GET. A failure of this GET is not a reason to retry it.
+        received = store.get_verified_object(
+            key, sha256=digest, max_bytes=max_bytes, single_attempt=single_attempt
         )
-        result = put(
-            key,
-            path,
-            sha256=digest,
-            content_md5=base64.b64encode(
-                hashlib.md5(payload, usedforsecurity=False).digest()
-            ).decode(),
-            content_type="application/json",
-            if_match=previous_etag,
-            if_none_match=previous_etag is None,
-        )
-    if not result.etag or result.size != len(payload) or result.metadata.get("sha256") != digest:
+        if received is None or received[0] != payload:
+            if write_failure is not None:
+                raise write_failure
+            raise LakePublishError("private JSON write readback mismatch")
+        return SavedObject(received[0], received[1].etag)
+    if (
+        result is None
+        or not result.etag
+        or result.size != len(payload)
+        or result.metadata.get("sha256") != digest
+    ):
         raise LakePublishError("private JSON write receipt mismatch")
     return SavedObject(payload, result.etag)

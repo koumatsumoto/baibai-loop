@@ -4,9 +4,11 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
+from datetime import timedelta
 from io import BytesIO
 
 import pytest
+from botocore.exceptions import ClientError, ReadTimeoutError
 from tests.engine.machine_analysis.generation.test_economic_fixed_inputs import (
     ASOF,
     EVALUATED,
@@ -26,7 +28,7 @@ from baibai_engine.data_collection.providers.tradingview.market_receipts import 
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation import economic_inputs as inputs
 from baibai_engine.machine_analysis.generation.runners.reading_rules import DEFAULT_RULES_PATH
-from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
+from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES, put_private
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, R2Error
 
 
@@ -125,6 +127,165 @@ def test_verified_response_halves_warm_requests_without_changing_saved_input_or_
     assert len(calls) == count * 2
     assert all(body.closed for body in bodies)
     assert path.read_bytes() == before
+
+
+class _FixedObjectClient:
+    """In-memory S3 HTTP boundary; no provider, live bucket or SDK retries."""
+
+    def __init__(self, change=None):
+        self.calls = []
+        self.objects = {}
+        self.change = change
+
+    @staticmethod
+    def _error(status, method):
+        code = {403: "AccessDenied", 404: "NoSuchKey", 412: "PreconditionFailed", 429: "429"}
+        return ClientError(
+            {"Error": {"Code": code[status]}, "ResponseMetadata": {"HTTPStatusCode": status}},
+            method,
+        )
+
+    def put_object(self, *, Key, **request):
+        self.calls.append(("PUT", Key))
+        assert request["IfNoneMatch"] == "*"
+        assert request["ContentType"] == "application/json"
+        assert request["Metadata"]["content-md5"] == request["ContentMD5"]
+        if Key in self.objects:
+            raise self._error(412, "PutObject")
+        payload = request["Body"].read()
+        assert request["Metadata"]["sha256"] == hashlib.sha256(payload).hexdigest()
+        self.objects[Key] = (payload, request["Metadata"])
+        if self.change == "lost_ack":
+            raise ReadTimeoutError(endpoint_url="https://example.invalid")
+        if self.change in {"same_race", "wrong_race"}:
+            if self.change == "wrong_race":
+                self.objects[Key] = (b"changed", request["Metadata"])
+            raise self._error(412, "PutObject")
+        return {} if self.change == "missing_ack" else {"ETag": '"generation"'}
+
+    def _stored(self, key, method):
+        try:
+            payload, metadata = self.objects[key]
+        except KeyError:
+            raise self._error(404, method) from None
+        return payload, {
+            "ETag": '"generation"',
+            "ContentLength": len(payload),
+            "ContentType": "application/json",
+            "Metadata": dict(metadata),
+        }
+
+    def head_object(self, *, Key, **_):
+        self.calls.append(("HEAD", Key))
+        return self._stored(Key, "HeadObject")[1]
+
+    def get_object(self, *, Key, **_):
+        self.calls.append(("GET", Key))
+        payload, meta = self._stored(Key, "GetObject")
+        if type(self.change) is int:
+            raise self._error(self.change, "GetObject")
+        if self.change == "missing_sha":
+            del meta["Metadata"]["sha256"]
+        elif self.change == "different_sha":
+            meta["Metadata"]["sha256"] = "0" * 64
+        elif self.change == "no_etag":
+            meta["ETag"] = '""'
+        elif self.change == "invalid_length":
+            meta["ContentLength"] = MAX_PRIVATE_OBJECT_BYTES + 1
+        elif self.change == "truncated":
+            payload = payload[:-1]
+        elif self.change == "corrupt":
+            payload = b"?" + payload[1:]
+        return {**meta, "Body": BytesIO(payload)}
+
+
+def _fixed_sdk(monkeypatch, change=None):
+    store = Boto3R2Store(
+        bucket="test",
+        env={"R2_ACCOUNT_ID": "a" * 32, "R2_ACCESS_KEY_ID": "fake", "R2_SECRET_ACCESS_KEY": "fake"},
+    )
+    client = _FixedObjectClient(change)
+    monkeypatch.setattr(store, "_client", lambda *_, **__: client)
+    return store, client
+
+
+def test_economic_create_confirms_with_one_get_but_other_private_put_keeps_head(monkeypatch):
+    store, client = _fixed_sdk(monkeypatch)
+    data = b'{"sample":42}'
+    key = inputs._key(hashlib.sha256(data).hexdigest())
+    assert inputs._find(store, hashlib.sha256(data).hexdigest()) is None
+    put_private(store, key, data, previous_etag=None)
+    assert inputs._find(store, hashlib.sha256(data).hexdigest()) == data
+    assert client.calls == [(method, key) for method in ("GET", "PUT", "HEAD", "GET")]
+    client.calls.clear()
+    client.objects.clear()
+    assert inputs._retain(store, {"sample": 42}) == hashlib.sha256(data).hexdigest()
+    assert client.calls == [(method, key) for method in ("GET", "PUT", "GET")]
+    client.calls.clear()
+    assert inputs._retain(store, {"sample": 42}) == hashlib.sha256(data).hexdigest()
+    assert client.calls == [("GET", key)]
+
+
+@pytest.mark.parametrize("change", ["same_race", "lost_ack", "missing_ack"])
+def test_economic_create_recovers_only_the_same_key_and_bytes(monkeypatch, change):
+    store, client = _fixed_sdk(monkeypatch, change)
+    digest = hashlib.sha256(b'{"sample":42}').hexdigest()
+    assert inputs._retain(store, {"sample": 42}) == digest
+    assert client.calls == [(method, inputs._key(digest)) for method in ("GET", "PUT", "GET")]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing_sha",
+        "different_sha",
+        "no_etag",
+        "invalid_length",
+        "truncated",
+        "corrupt",
+        "wrong_race",
+        403,
+        404,
+        429,
+    ],
+)
+def test_economic_create_never_publishes_unverified_metadata(monkeypatch, change):
+    store, client = _fixed_sdk(monkeypatch, change)
+    digest = hashlib.sha256(b'{"sample":42}').hexdigest()
+    with pytest.raises(LakePublishError), store.serial_requests(min_interval_seconds=1e-9) as scope:
+        inputs._retain(store, {"sample": 42})
+    assert scope.request_count == 3
+    assert scope.stopped is (change == 429)
+    assert client.calls == [(method, inputs._key(digest)) for method in ("GET", "PUT", "GET")]
+
+
+def test_cold_and_one_new_root_save_only_the_post_write_head(tmp_path, monkeypatch):
+    path = tmp_path / "economic.sqlite"
+    seed_months(path)
+    run(path, "latest-failed")
+    baseline = MemoryR2Store()
+    store, client = _fixed_sdk(monkeypatch)
+
+    def compare(clock, expected_writes, expected_gets):
+        expected = inputs.EconomicInputSession(baseline).retain(
+            path, as_of=ASOF, evaluation_time=clock
+        )
+        context = inputs.rebuild_economic_input(baseline, path, expected)
+        session = inputs.EconomicInputSession(store)
+        client.calls.clear()
+        with store.serial_requests(min_interval_seconds=1e-9) as scope:
+            assert session.retain(path, as_of=ASOF, evaluation_time=clock) == expected
+            assert sum(method == "PUT" for method, _ in client.calls) == expected_writes
+            assert sum(method == "GET" for method, _ in client.calls) == expected_gets
+            assert scope.request_count == expected_writes + expected_gets
+            assert session.rebuild(path, expected) == context
+            assert scope.request_count == expected_writes + expected_gets
+        assert {key: value.body for key, value in baseline.values.items()} == {
+            key: body for key, (body, _) in client.objects.items()
+        }
+
+    compare(EVALUATED, 4, 8)
+    compare(EVALUATED + timedelta(seconds=1), 1, 5)
 
 
 @pytest.mark.parametrize("capacity", [0, 1, 2500])
