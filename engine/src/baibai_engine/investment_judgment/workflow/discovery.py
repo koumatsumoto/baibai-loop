@@ -26,6 +26,11 @@ class _Question:
     countercase: str
 
 
+_CAPITAL_EVENT_SCOPE = (
+    "資本異動・株式基準補正は保存分のみを数え、0件を未発生とせず、TOBや権利・期日も網羅しない。"
+)
+
+
 DISCOVERY_QUESTIONS = {
     "earning_power": _Question(
         "この価格に対し、報告利益のうち普通株に持続して残る額は大きいか。",
@@ -166,14 +171,18 @@ def discovery_context(
     if comparisons is not None:
         # 索引にない明示銘柄も、元の世代のモデルの有無とは分けて照合する。
         requested = set(comparisons)
-        rows = {row["ticker"]: row for row in data.rows if row["ticker"] in requested}
+        by_ticker = {row["ticker"]: row for row in data.rows if row["ticker"] in requested}
+        rows = [by_ticker[t] for t in comparisons if t in by_ticker]
+        basis = "発行時の索引行と同じ世代の個社モデル。旧カードを再構成しない。"
+        if any(row["capital_action"] is not None for row in rows):
+            basis += _CAPITAL_EVENT_SCOPE
         return {
             **result,
             "status": "ready",
             "discovery": {
                 "view": "explicit_evidence",
-                "basis": "発行時の索引行と同じ世代の個社モデル。旧カードを再構成しない。",
-                "rows": [rows[t] for t in comparisons if t in rows],
+                "basis": basis,
+                "rows": rows,
                 "outside_universe": sorted(requested.difference(data.universe_tickers)),
             },
         }
@@ -250,7 +259,7 @@ def _explore(
         "indexed_rows": len(rows),
         "without_stock_models": sum(not row["models_recorded"] for row in rows),
         "outside_saved_lanes": counts["outside_display"],
-        "capital_event_scope": "保存された資本異動等のみ。全市場のTOB・権利者・期日は非被覆。",
+        "capital_event_scope": _CAPITAL_EVENT_SCOPE,
         "account_scope": "保有と単元で除外しない。保有・資金・注文可否は未確認。",
     }
     if question is None:

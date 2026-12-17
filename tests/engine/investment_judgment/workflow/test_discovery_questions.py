@@ -288,6 +288,9 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
             ticker,
             book_equity={"amount_yen": 0} if ticker == "2345" else None,
             technical_state="matched" if ticker == "2345" else "not_matched",
+            capital_action=(
+                {"observations": 0, "share_basis_adjustments": 0} if ticker == "2345" else None
+            ),
         )
         for ticker in source.universe_tickers
     )
@@ -359,6 +362,14 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     evidence = cli([*fixed, *row["detail_args"], "--compare-ticker", "4567"])
     assert captured == [("2345", "4567")]
     assert [r["ticker"] for r in evidence["discovery"]["rows"]] == ["2345", "4567"]
+    assert [r["capital_action"] for r in evidence["discovery"]["rows"]] == [
+        {"observations": 0, "share_basis_adjustments": 0},
+        None,
+    ]
+    capital_scope = first["discovery"]["coverage"]["capital_event_scope"]
+    assert "0件を未発生とせず" in capital_scope
+    assert evidence["discovery"]["basis"].count(capital_scope) == 1
+    assert listed["discovery"]["coverage"]["capital_event_scope"] == capital_scope
     assert set(evidence["model_inputs"]["securities"]) == {"2345", "4567"}
     assert evidence["input_known_at"] == listed["input_known_at"] == first["input_known_at"]
     assert evidence["screening_selection_id"] == listed["screening_selection_id"] == identity
@@ -380,6 +391,7 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     assert runs.read_bytes() == before
     absent = cli([*fixed, "--compare-ticker", "9999"])
     assert absent["discovery"]["outside_universe"] == ["9999"]
+    assert capital_scope not in absent["discovery"]["basis"]
     assert not absent["model_inputs"]["securities"]["9999"]["models"]
     gaps = cli([*fixed, "--discovery-question", "input_gap"])
     assert gaps["discovery"]["total"] == len(rows)
