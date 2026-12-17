@@ -451,6 +451,22 @@ describe('published opportunities', () => {
     expect(conditions).not.toContain('収益率・利益確率')
   })
 
+  it('names the available probability basis in the closed scenario disclosure', () => {
+    const render = (report: OpportunityItem) => renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
+    for (const [kind, basis] of [['subjective', '基本ケースの仮定。'], ['observed', '観測した同じ条件の頻度。']] as const) {
+      const html = render({
+        ...item, scenarios: [{ ...item.scenarios[0], probability: '1' }],
+        probability_kind: kind, probability_basis: basis, probability_of_gain: '1',
+      })
+      expect(html).toMatch(/<details class="text-sm"><summary[^>]*>シナリオの内訳（1株）・確率の根拠<\/summary>/)
+      expect(html).toContain(`確率の根拠：${basis}`)
+    }
+    const unweighted = render(item)
+    expect(unweighted).toMatch(/<details class="text-sm"><summary[^>]*>シナリオの内訳（1株）<\/summary>/)
+    expect(unweighted).not.toContain('確率の根拠')
+    expect(render({ ...item, scenarios: [] })).not.toContain('シナリオの内訳')
+  })
+
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
     const items = (['supported', 'not_supported', 'undetermined'] as const).map((conclusion, index) => ({
       ...item, assessment_id: conclusion, conclusion, scenarios: [], current_value_per_share: index === 0 ? '100' : null,
