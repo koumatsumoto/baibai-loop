@@ -37,7 +37,10 @@ describe('model chart in a published opportunity', () => {
     expect(html).toMatch(/割安の根拠あり[\s\S]*20%[\s\S]*25%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>/)
     const label = html.match(/<figure\b[^>]*aria-labelledby="([^"]+)"/)?.[1]
     expect(label).toBeTruthy()
-    expect(html).toContain(`id="${label}"`)
+    expect(html).toContain(`id="${label}">7モデルの評価</h3>`)
+    expect(html).toMatch(/<ol\b[^>]*aria-label="モデル別の評価"[^>]*role="list"/)
+    const factorNames = [...html.matchAll(/<h4 class="font-semibold">([^<]+)<\/h4>/g)].map(([, name]) => name)
+    expect(factorNames).toEqual(['企業財務', '企業成長', 'テクニカル', '外部評価', '市場環境', '社会動向', '産業動向'])
     expect(html).toContain('<figcaption>')
   })
 
@@ -93,6 +96,8 @@ describe('model chart in a published opportunity', () => {
   it('does not show an empty chart or invent neutral scores without assessments', () => {
     for (const html of [renderReport(), renderReport([])]) {
       expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
+      expect(html).toContain('<h3 class="text-sm text-muted-foreground">7モデルの評価は未収録です。</h3>')
+      expect(html).not.toContain('<h4')
       expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|<li\b[^>]*data-model-id=|中立|信頼度：|収録 \d\/7/)
     }
   })
