@@ -120,7 +120,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
         {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
         {item.scenarios.length > 0 && (
           <details className="text-sm">
-            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
+            <summary className="cursor-pointer font-medium">試算の内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
             {item.scenarios.map((s, index) => (
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>
