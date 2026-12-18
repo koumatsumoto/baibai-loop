@@ -12,6 +12,7 @@ const EVIDENCE_LINK_CLASS = 'underline focus-visible:outline-2 focus-visible:out
 function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const { scenarios, currency } = item
   const unweighted = scenarios.every(s => s.probability == null)
+  const includesDistributions = scenarios.some(s => Number(s.distributions) > 0)
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
   const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.return_fraction)))) || 1
   return (
@@ -19,7 +20,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
       <figcaption>
         <h3 className="font-semibold">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
         <p className="text-sm text-muted-foreground">
-          分配込みの累計収益率（{OPPORTUNITY_RETURN_BASIS}） <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span>
+          {`${includesDistributions ? '分配込みの' : ''}累計収益率（${OPPORTUNITY_RETURN_BASIS}）`} <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span>
         </p>
       </figcaption>
       <ul className="grid gap-2 text-sm">

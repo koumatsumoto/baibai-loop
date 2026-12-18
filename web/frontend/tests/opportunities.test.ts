@@ -174,7 +174,7 @@ describe('published opportunities', () => {
 
   it('keeps period outcomes and their breakdown together before the narrative', () => {
     const report: OpportunityItem = {
-      ...item, scenarios: [{ ...item.scenarios[0], terminal_value: '107', distributions: '3' }],
+      ...item, scenarios: [item.scenarios[0], { ...item.scenarios[0], label: '分配を受け取る場合', terminal_value: '107', distributions: '3' }],
       model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
     }
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
@@ -188,7 +188,7 @@ describe('published opportunities', () => {
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
     const noScenarios = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, scenarios: [] } }))
-    expect(noScenarios).not.toMatch(/分配込みの累計収益率|シナリオの内訳/)
+    expect(noScenarios).not.toMatch(/累計収益率|シナリオの内訳/)
     expect(noScenarios).toMatch(/推定1株価値[\s\S]*評価の根拠[\s\S]*最大の反証[\s\S]*見直す条件/)
   })
 
@@ -395,7 +395,8 @@ describe('published opportunities', () => {
     } }))
     const html = render([-10, 0, 20])
     expect(html).toContain('条件別の1株損益（確率未設定）</h3>')
-    expect(html).toContain('分配込みの累計収益率（現地通貨、税・売買費用控除前） <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
+    expect(html).toContain('累計収益率（現地通貨、税・売買費用控除前） <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
+    expect(html).not.toContain('分配込みの')
     expect(html.match(/確率/g)).toHaveLength(1)
     expect(html).not.toMatch(/期待収益率|利益となる確率|発生確率|勝率/)
     expect(html).toContain(`-10 ${currency}（-10%）`)
