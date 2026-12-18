@@ -9,14 +9,12 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from tests.helpers.assessment_v1 import assessment_id, pair_payload
 from tests.helpers.outcome_publication import _publication
 
 from baibai_engine.investment_judgment.company_research import store as research
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.market_assessment import service as market
 from baibai_engine.investment_judgment.market_assessment.models import MarketContextAssessment
-from baibai_engine.investment_judgment.stock_assessment import store as stock
 from baibai_engine.portfolio.performance import store as portfolio
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
 from baibai_engine.storage.sqlite.application.write import initialize_database
@@ -26,8 +24,8 @@ NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
 @pytest.mark.parametrize(
     "publisher",
-    [research, market, stock, portfolio],
-    ids=["company-research", "market-assessment", "stock-assessment", "outcome"],
+    [research, market, portfolio],
+    ids=["company-research", "market-assessment", "outcome"],
 )
 def test_app_publication_rejects_obsolete_replacement_after_initialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, publisher: ModuleType
@@ -74,11 +72,6 @@ def test_app_publication_rejects_obsolete_replacement_after_initialization(
             )
             market.AssessmentService(database, clock=lambda: NOW).publish(
                 assessment, expected_head=None
-            )
-        elif publisher == stock:
-            assessment_payload, review = pair_payload()
-            stock.AssessmentStoreService(database, clock=lambda: NOW).publish_reviewed_assessment(
-                assessment_id(), assessment_payload, review
             )
         else:
             portfolio.PortfolioOutcomeStore(database).publish(_publication())

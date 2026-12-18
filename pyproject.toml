@@ -344,7 +344,7 @@ forbidden_modules = [
   "baibai_engine.investment_judgment.draft_files",
 ]
 [[tool.importlinter.contracts]]
-name = "reviewed assessment storage does not depend on workflow orchestration"
+name = "historical assessment reader does not depend on workflow orchestration"
 type = "forbidden"
 source_modules = ["baibai_engine.investment_judgment.stock_assessment.store"]
 forbidden_modules = ["baibai_engine.investment_judgment.workflow"]

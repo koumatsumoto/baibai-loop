@@ -20,11 +20,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
     assessment_core_hash,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    ResearchValidationError,
-    load_reviewed_assessment,
-    publish_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.schema import SCHEMA_SQL
 
@@ -105,7 +101,7 @@ def test_unresolved_assessment_keeps_unused_unknown_or_original_unit(value, unit
     assert StockAssessmentDocument.model_validate(document).input_snapshot.facts[-1].value == value
 
 
-def test_negative_count_new_publication_is_rejected_but_old_exact_read_and_retry_survive():
+def test_negative_count_fails_draft_checks_but_old_exact_read_survives():
     document, review = ratio_pair()
     document["input_snapshot"]["facts"][-2]["value"] = -120_000_000
     document["input_snapshot"]["facts"][-1]["value"] = -1_000_000
@@ -117,15 +113,10 @@ def test_negative_count_new_publication_is_rejected_but_old_exact_read_and_retry
     payload = canonical_json(typed.model_dump(mode="json"))
     typed_review = AssessmentReview.model_validate(review)
     review_json = canonical_json(typed_review.model_dump(mode="json"))
+    result = evaluation(document, review, refresh_hash=False)
+    assert any("shares_outstanding input shares" in error for error in result.errors)
     with closing(sqlite3.connect(":memory:")) as connection:
         connection.executescript(SCHEMA_SQL)
-        connection.execute("BEGIN")
-        with pytest.raises(ResearchValidationError, match="shares_outstanding input shares"):
-            publish_reviewed_assessment(
-                connection, assessment_id(), document, review, published_at=NOW
-            )
-        assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone() == (0,)
-        assert connection.execute("SELECT COUNT(*) FROM stock_assessment_review").fetchone() == (0,)
         # Seed only this historical fixture; do not publish it under the new rule.
         connection.execute(
             "INSERT INTO stock_assessment VALUES(?,?,?,?,?,?,?,?)",
@@ -154,12 +145,6 @@ def test_negative_count_new_publication_is_rejected_but_old_exact_read_and_retry
         assert saved.document == typed
         assert saved.core_sha256 == core
         assert saved.evaluation.errors == ()
-        assert (
-            publish_reviewed_assessment(
-                connection, assessment_id(), document, review, published_at=NOW
-            )
-            == saved
-        )
         assert connection.total_changes == before
         assert connection.execute(
             "SELECT payload, core_sha256 FROM stock_assessment"
