@@ -321,7 +321,7 @@ describe('published opportunities', () => {
     try {
       const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '130A' } as const
       const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: jp }))
-      expect(html).toContain('href="https://www.tradingview.com/symbols/TSE-130A/" rel="noopener noreferrer" target="_blank">TradingViewの銘柄ページ</a>')
+      expect(html).toMatch(/<a class="[^"]*\bmin-h-11\b[^"]*" href="https:\/\/www\.tradingview\.com\/symbols\/TSE-130A\/" rel="noopener noreferrer" target="_blank">TradingViewの銘柄ページ<\/a>/)
     } finally {
       vi.unstubAllGlobals()
     }

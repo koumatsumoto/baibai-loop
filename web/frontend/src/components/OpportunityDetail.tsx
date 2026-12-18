@@ -57,7 +57,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
   const link = tradingViewStockLink(item)
   const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
   const chartLink = link && (
-    <a className="text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
+    <a className="inline-flex min-h-11 items-center text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
       TradingViewの{link.destination}
     </a>
   )
