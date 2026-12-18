@@ -137,7 +137,7 @@ def test_missing_reported_factor_limits_adjusted_history_to_the_ex_date(tmp_path
     post_action = ([] if close is None else [(action, close)]) + [(end, 100.0)]
     adjusted = read_price_bars(database, tickers=("1301",), start=start, end=end)["1301"]
     assert [(bar.traded_at, bar.price) for bar in adjusted] == post_action
-    raw = read_price_marks(database, dict.fromkeys((start, action, end), {"1301"}))
+    raw = read_price_marks(database, {day: {"1301"} for day in (start, action, end)})
     assert [(bar.traded_at, bar.close) for bar in raw] == [(start, 200.0), *post_action]
     assert database.read_bytes() == before
 

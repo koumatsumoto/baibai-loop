@@ -45,7 +45,7 @@ class ReadPriceMarksTests(unittest.TestCase):
                 )
 
             # Requested range starts before imported window.
-            marks = dict.fromkeys((date(2024, 3, 19), date(2024, 4, 5)), {"1301"})
+            marks = {day: {"1301"} for day in (date(2024, 3, 19), date(2024, 4, 5))}
             self.assertIsNone(read_price_marks(db, marks))
 
     def test_returns_requested_marks_when_covered(self) -> None:
@@ -72,7 +72,7 @@ class ReadPriceMarksTests(unittest.TestCase):
                 )
 
             days = (date(2024, 3, 19), date(2024, 3, 21), date(2024, 3, 31))
-            bars = read_price_marks(db, dict.fromkeys(days, {"1301"}))
+            bars = read_price_marks(db, {day: {"1301"} for day in days})
             assert bars is not None
             self.assertEqual(len(bars), 2)
             self.assertEqual(bars[0].traded_at, date(2024, 3, 19))
@@ -109,7 +109,7 @@ class ReadPriceMarksTests(unittest.TestCase):
                     min_date="2024-03-19",
                     max_date="2024-04-18",
                 )
-            marks = dict.fromkeys((date(2024, 3, 19), date(2024, 4, 18)), {"1301"})
+            marks = {day: {"1301"} for day in (date(2024, 3, 19), date(2024, 4, 18))}
             bars = read_price_marks(db, marks)
             self.assertIsNotNone(bars)
             self.assertEqual(

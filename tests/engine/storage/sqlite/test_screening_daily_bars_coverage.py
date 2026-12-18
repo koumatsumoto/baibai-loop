@@ -54,7 +54,7 @@ def _seed(tmp_path: Path, ranges: list[tuple[date, date]]) -> Path:
 
 def _read_marks_in_fixture(path: Path, start: date, end: date):
     days = (start + timedelta(days=i) for i in range((end - start).days + 1))
-    return read_price_marks(path, dict.fromkeys(days, {"1301"}))
+    return read_price_marks(path, {day: {"1301"} for day in days})
 
 
 def test_read_price_marks_returns_rows_when_window_is_dense(tmp_path: Path) -> None:
