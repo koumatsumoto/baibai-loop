@@ -172,9 +172,10 @@ describe('published opportunities', () => {
     })
   })
 
-  it('shows period outcomes after valuation and before the narrative, without moving the model chart', () => {
+  it('keeps period outcomes and their breakdown together before the narrative', () => {
     const report: OpportunityItem = {
-      ...item, model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
+      ...item, scenarios: [{ ...item.scenarios[0], terminal_value: '107', distributions: '3' }],
+      model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
     }
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
@@ -182,11 +183,12 @@ describe('published opportunities', () => {
       '割安の判断は未確定', '条件別の1株損益（確率未設定）', '評価の根拠', '最大の反証', '見直す条件', '7モデルの評価',
     ])
     expect(html).toMatch(/100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*分配込みの累計収益率[\s\S]*10 USD（10%）[\s\S]*<\/figure>[\s\S]*原典の留保[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
+    expect(html).toMatch(/<\/figure><details class="text-sm"><summary[^>]*>シナリオの内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*評価の根拠/)
     expect(html).toContain('href="#countercase"')
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
     const noScenarios = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, scenarios: [] } }))
-    expect(noScenarios).not.toContain('分配込みの累計収益率')
+    expect(noScenarios).not.toMatch(/分配込みの累計収益率|シナリオの内訳/)
     expect(noScenarios).toMatch(/推定1株価値[\s\S]*評価の根拠[\s\S]*最大の反証[\s\S]*見直す条件/)
   })
 
@@ -458,7 +460,7 @@ describe('published opportunities', () => {
         ...item, scenarios: [{ ...item.scenarios[0], probability: '1' }],
         probability_kind: kind, probability_basis: basis, probability_of_gain: '1',
       })
-      expect(html).toMatch(/<details class="text-sm"><summary[^>]*>シナリオの内訳（1株）・確率の根拠<\/summary>/)
+      expect(html).toMatch(/<\/figure><details class="text-sm"><summary[^>]*>シナリオの内訳（1株）・確率の根拠<\/summary>/)
       expect(html).toContain(`確率の根拠：${basis}`)
     }
     const unweighted = render(item)

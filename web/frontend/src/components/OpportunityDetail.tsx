@@ -99,6 +99,18 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           </dl>
         </section>
         {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
+        {item.scenarios.length > 0 && (
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
+            {item.scenarios.map((s, index) => (
+              <div className="mt-2" key={`${index}:${s.label}`}>
+                <h4 className="font-medium">{s.label}</h4>
+                <p>期間末価値 {formatLocalAmount(s.terminal_value, currency)} · 分配 {formatLocalAmount(s.distributions, currency)}</p>
+              </div>
+            ))}
+            {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
+          </details>
+        )}
         <div className="grid gap-3 whitespace-pre-line">
           <section>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -115,18 +127,6 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
         </div>
         <OpportunityModelChart assessments={item.model_assessments} />
         {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
-        {item.scenarios.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
-            {item.scenarios.map((s, index) => (
-              <div className="mt-2" key={`${index}:${s.label}`}>
-                <h4 className="font-medium">{s.label}</h4>
-                <p>期間末価値 {formatLocalAmount(s.terminal_value, currency)} · 分配 {formatLocalAmount(s.distributions, currency)}</p>
-              </div>
-            ))}
-            {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
-          </details>
-        )}
         {evidence.length > 0 && (
           <section className="grid gap-2">
             <h3 className="scroll-mt-3 font-medium md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>
