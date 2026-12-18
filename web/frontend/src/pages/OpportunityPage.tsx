@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
-  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
+  OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
   opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
@@ -95,10 +95,11 @@ function candidateList(items: OpportunityItem[]) {
     const separateQuoteDate = item.quote_date !== item.as_of
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
+    const comparisonReady = item.comparison_quote_price != null
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
-    const valueOnly = item.value_discount == null ? item.current_value_per_share : null
+    const valueOnly = comparisonReady && item.value_discount == null ? item.current_value_per_share : null
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
-      : item.value_discount != null ? formatValueDiscount(item.value_discount) : null
+      : comparisonReady && item.value_discount != null ? formatValueDiscount(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
@@ -116,10 +117,10 @@ function candidateList(items: OpportunityItem[]) {
               <span className="flex items-center justify-end gap-1">
                 <Icon aria-hidden="true" className={`size-4 ${color}`} />
                 <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
-                {valueOnly != null ? '推定1株価値' : <>割安度<span className="sr-only">（価値比）</span></>}
+                {valueOnly != null ? '推定1株価値' : <>割安度{comparisonReady && <span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span>}</>}
               </span>
               {metric == null
-                ? <span className="block text-xs font-normal text-muted-foreground">未算出</span>
+                ? <span className="block text-xs font-normal text-muted-foreground">{comparisonReady ? '未算出' : '比較未確認'}</span>
                 : <span className="block text-base font-semibold text-foreground">{metric}</span>}
             </span>
           </span>
@@ -154,9 +155,9 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   return (
     <SectionCard
       title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
-      meta={items.some(item => item.value_discount != null) && (
-        <InfoHint label="割安度（価値比）" className="size-6">
-          割安度は（推定1株価値 − 基準価格）÷ 推定1株価値です。将来の収益率や利益確率とは異なります。
+      meta={items.some(item => item.comparison_quote_price != null && item.value_discount != null) && (
+        <InfoHint label={`割安度（${OPPORTUNITY_COMPARISON_BASIS}）`} className="size-6">
+          配当抜きの推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。
         </InfoHint>
       )}
       description={(
