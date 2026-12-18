@@ -30,7 +30,7 @@ describe('derived per-share expected profit', () => {
   it('leaves source amounts, conditional P/L and expectation rates unchanged', () => {
     const item = {
       assessment_id: 'expectation-example', market: 'US', ticker: 'TEST', share_class: 'common',
-      currency: 'USD', as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100.000001',
+      currency: 'USD', as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100.000001', comparison_quote_price: '100.000001',
       horizon_end: '2027-12-09', conclusion: 'undetermined',
       rationale: '会社の資料で確認した前提。', countercase: '需要が弱い場合。', revisit_when: '次の決算。',
       evidence: [], current_value_per_share: '110.000002', value_upside: null,

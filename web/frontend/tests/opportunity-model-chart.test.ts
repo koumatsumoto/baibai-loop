@@ -32,7 +32,7 @@ function renderReport(model_assessments?: typeof judgments) {
     items: [{
       assessment_id: 'c'.repeat(64), market: 'JP', ticker: 'TEST', share_class: 'common', currency: 'JPY',
       as_of: '2026-12-10', quote_date: '2026-12-09', horizon_end: '2027-12-10',
-      quote_price: '80', current_value_per_share: '100', value_discount: '0.20', value_upside: '0.25',
+      quote_price: '80', comparison_quote_price: '80', current_value_per_share: '100', value_discount: '0.20', value_upside: '0.25',
       conclusion: 'supported', rationale: '比較価格は評価額を下回る。', countercase: '受注が減る場合。', revisit_when: '次の決算。',
       scenarios: [], evidence: [{ label: '表示テスト用の決算資料', public_url: null }],
       ...(model_assessments ? { model_assessments } : {}),

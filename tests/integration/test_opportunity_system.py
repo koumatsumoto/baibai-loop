@@ -71,6 +71,10 @@ def _save(
             "revisit_when": "Review the next filing.",
             **valuation,
             "evidence": [{"label": "Public issuer filing"}],
+            "ex_distribution_comparison": {
+                "excluded_eligible_distribution_pv_per_share": "0",
+                "evidence_label": "Public issuer filing",
+            },
             "author": "fixture-author",
             "model_assessments": perspectives,
         },
@@ -312,6 +316,10 @@ def test_equivalent_split_basis_preserves_rates_without_reusing_old_review() -> 
                 "countercase": "Operating results may be weaker than anticipated.",
                 "revisit_when": "Confirm the next issuer report.",
                 "evidence": [{"label": "Synthetic two-for-one split disclosure"}],
+                "ex_distribution_comparison": {
+                    "excluded_eligible_distribution_pv_per_share": str(Decimal(4) * multiplier),
+                    "evidence_label": "Synthetic two-for-one split disclosure",
+                },
                 "author": "fixture-author",
                 "scenarios": [
                     {

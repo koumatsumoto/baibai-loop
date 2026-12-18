@@ -3,7 +3,7 @@
 import hashlib
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
@@ -170,6 +170,13 @@ class ModelAssessment(_Record):
     summary: Text
 
 
+class ExDistributionComparison(_Record):
+    """Remove only the reviewed present value of the same eligible distributions."""
+
+    excluded_eligible_distribution_pv_per_share: Nonnegative
+    evidence_label: Text
+
+
 class OpportunityAssessment(_Record):
     """A new research finding, not a migration of an order label or a position."""
 
@@ -196,6 +203,10 @@ class OpportunityAssessment(_Record):
         default=(), exclude_if=lambda rows: not rows
     )
     current_value_per_share: Nonnegative | None = None
+    # Absence is unknown, and must not change the signed bytes of an older assessment.
+    ex_distribution_comparison: ExDistributionComparison | None = Field(
+        default=None, exclude_if=lambda basis: basis is None
+    )
     scenarios: tuple[Scenario, ...] = ()
     probability_kind: Literal["subjective", "observed"] | None = None
     probability_basis: Text | None = None
@@ -241,6 +252,15 @@ class OpportunityAssessment(_Record):
             raise ValueError(
                 "an issuer, listing, conclusion or valuation requires attributed evidence"
             )
+        if (basis := self.ex_distribution_comparison) is not None:
+            if self.current_value_per_share is None:
+                raise ValueError("ex_distribution_comparison requires current_value_per_share")
+            if sum(source.label == basis.evidence_label for source in self.evidence) != 1:
+                raise ValueError(
+                    "ex_distribution_comparison must identify one existing evidence label"
+                )
+            if basis.excluded_eligible_distribution_pv_per_share >= self.quote_price:
+                raise ValueError("comparison_quote_price must be positive")
         weights = [s.probability for s in self.scenarios if s.probability is not None]
         if weights:
             if len(weights) != len(self.scenarios) or sum(weights) != 1:
@@ -250,6 +270,19 @@ class OpportunityAssessment(_Record):
         elif self.probability_kind is not None or self.probability_basis is not None:
             raise ValueError("probability provenance requires scenario weights")
         return self
+
+    @property
+    def comparison_quote_price(self) -> Decimal | None:
+        if (basis := self.ex_distribution_comparison) is None:
+            return None
+        # Both inputs may have 30 integer and 18 fractional places. Keep their difference exact.
+        with localcontext() as context:
+            context.prec = 48
+            return self.quote_price - basis.excluded_eligible_distribution_pv_per_share
+
+    def require_ex_distribution_comparison(self) -> None:
+        if self.current_value_per_share is not None and self.ex_distribution_comparison is None:
+            raise ValueError("a valued assessment requires ex_distribution_comparison")
 
     def digest(self) -> str:
         canonical = encode_json(self.model_dump(mode="json"))
@@ -328,13 +361,19 @@ class ReviewedOpportunity(_Record):
                     gain_probability += scenario.probability
         weighted = a.probability_kind is not None
         v = a.current_value_per_share
+        comparison = a.comparison_quote_price
         return {
             **out,
             "assessment_id": self.assessment_id,
             "evidence": [source.public_view() for source in a.evidence],
             "scenarios": values,
-            "value_discount": _number((v - quote) / v) if v is not None and v > 0 else None,
-            "value_upside": _number((v - quote) / quote) if v is not None else None,
+            "comparison_quote_price": _number(comparison) if comparison is not None else None,
+            "value_discount": _number((v - comparison) / v)
+            if comparison is not None and v is not None and v > 0
+            else None,
+            "value_upside": _number((v - comparison) / comparison)
+            if comparison is not None and v is not None
+            else None,
             "expected_profit_per_share": _number(weighted_profit) if weighted else None,
             "expected_return": _number(weighted_profit / quote) if weighted else None,
             "probability_of_gain": _number(gain_probability) if weighted else None,
