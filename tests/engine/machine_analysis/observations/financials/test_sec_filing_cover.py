@@ -101,6 +101,7 @@ def _observe(
     [
         ("Common Stock", True),
         ("Class A Common Stock, par value $0.001 per share", True),
+        ("Class A - Common Stock, par value $.033 per share", True),  # CATO 2026 Q3.
         ("Class C Capital Stock", None),
         # SHOP 2026 Q3 tags this exact listed class; voting status is not economic priority.
         ("Class A Subordinate Voting Shares", True),
