@@ -97,7 +97,7 @@ jobs:
         env:
           ACQUIRE_OUTCOME: ${{ steps.acquire.outcome }}
         run: >-
-          printf 'Provider handoff staged. Acquisition step: %s. Canonical and serving integration are separate.\n'
+          printf 'Provider handoff staged. Acquisition step: %s. See the acquisition result for any private receipts saved. Canonical and serving integration are separate.\n'
           "$ACQUIRE_OUTCOME"
 
   notify:
