@@ -61,6 +61,7 @@ class OpportunityItem(BaseModel):
     expected_return: str | None = None
     probability_of_gain: str | None = None
     current_value_per_share: str | None = None
+    comparison_quote_price: str | None = None
     value_discount: str | None = None
     value_upside: str | None
 

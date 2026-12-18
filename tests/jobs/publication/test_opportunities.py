@@ -38,6 +38,14 @@ def _save_finding(
             currency="JPY" if market == "JP" else "USD",
             quote_price="100",
             current_value_per_share=current_value_per_share,
+            ex_distribution_comparison=(
+                {
+                    "excluded_eligible_distribution_pv_per_share": "0",
+                    "evidence_label": "Synthetic filing",
+                }
+                if current_value_per_share is not None
+                else None
+            ),
             as_of="2026-12-09",
             quote_date="2026-12-09",
             horizon_end="2027-12-09",

@@ -80,6 +80,7 @@ export interface OpportunityItem {
   expected_return?: string | null
   probability_of_gain?: string | null
   current_value_per_share?: string | null
+  comparison_quote_price?: string | null
   value_discount?: string | null
   value_upside: string | null
 }
