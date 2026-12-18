@@ -7,6 +7,7 @@ import {
   formatProbability,
   formatUnitPriceYen,
   formatComparisonFraction,
+  formatValueDiscount,
   formatYen,
 } from '../src/lib/format'
 
@@ -48,6 +49,17 @@ describe('formatComparisonFraction', () => {
     ['0.0000005', '0.0001%'], ['-0.0000005', '-0.0001%'], ['0.008', '0.8%'],
   ])('retains the sign at the displayed precision (%s)', (fraction, expected) => {
     expect(formatComparisonFraction(fraction)).toBe(expected)
+  })
+})
+
+describe('formatValueDiscount', () => {
+  it.each([
+    ['0.2', '20.0%'], ['0.008', '0.8%'], ['0.242593231', '24.3%'], ['-19.62195122', '-1,962.2%'],
+    ['0', '0.0%'], ['-0.000', '0.0%'],
+    ['0.00049', '0%超'], ['-0.00049', '0%未満'],
+    ['0.0005', '0.1%'], ['-0.0005', '-0.1%'],
+  ])('shows one decimal and preserves the side of a rounded zero (%s)', (fraction, expected) => {
+    expect(formatValueDiscount(fraction)).toBe(expected)
   })
 })
 
