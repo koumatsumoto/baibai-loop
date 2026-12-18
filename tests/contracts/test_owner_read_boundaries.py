@@ -10,16 +10,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from tests.helpers.assessment_v1 import assessment_id, pair_payload
+from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload
+from tests.helpers.db_seed import seed_historical_assessment
 from tests.helpers.model_generation import empty_selection, generation, publish_generation
 
 from baibai_engine.data_collection.receipts.native_sources.store import (
     initialize_database as initialize_indicator_database,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    AssessmentStoreService,
-    load_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.machine_analysis.generation.runners.market_reading import reading_snapshot
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
@@ -125,10 +123,13 @@ def test_application_reader_rejects_an_obsolete_store_before_querying(tmp_path: 
 @pytest.fixture
 def saved_assessment(tmp_path: Path):
     app = tmp_path / "app.sqlite"
-    pair = AssessmentStoreService(
-        app, clock=lambda: datetime.fromisoformat("2026-10-14T16:06:00+09:00")
-    ).publish_reviewed_assessment(assessment_id(), *pair_payload())
-    return app, pair
+    identity = assessment_id()
+    document, review = pair_payload()
+    seed_historical_assessment(
+        app, {"assessment_id": identity, "document": document, "review": review}, NOW
+    )
+    with closing(connect_application_read_only(app)) as connection:
+        return app, load_reviewed_assessment(connection, identity)
 
 
 @pytest.mark.parametrize("version", [0, 99, True, 1.0, "1"])

@@ -1,13 +1,10 @@
-"""銘柄評価と今回の独立 Review を原子的に保存し、同じ一組を再読する。"""
+"""Appに残る旧式の銘柄評価と独立Reviewを、保存済みの一組として読む。"""
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Mapping
-from contextlib import closing
 from datetime import datetime
 from functools import cache
-from pathlib import Path
 
 from pydantic import TypeAdapter
 
@@ -20,25 +17,17 @@ from baibai_engine.investment_judgment.independent_review.contracts import (
 from baibai_engine.investment_judgment.stock_assessment.document import (
     AssessmentRef,
     StockAssessmentDocument,
-    UnpublishedAssessment,
     evaluate_assessment,
     require_recorded_identity,
 )
 from baibai_engine.investment_judgment.stock_assessment.document import (
     ReviewedAssessment as ReviewedAssessment,
 )
-from baibai_engine.primitives.json import encode_json
-from baibai_engine.primitives.time import JST
-from baibai_engine.storage.sqlite.application.write import connect_existing, initialize_database
 
 
 @cache
 def _assessment_id_adapter() -> TypeAdapter[AssessmentId]:
     return TypeAdapter(AssessmentId)
-
-
-class ResearchConflictError(ValueError):
-    """An immutable publication or current revision conflicts with supplied input."""
 
 
 class ResearchValidationError(ValueError):
@@ -63,8 +52,7 @@ def latest_assessment_id(connection: sqlite3.Connection, ticker: str) -> str | N
                 f"invalid Assessment revision header: {row[0]}"
             ) from error
         headers.append((instant, str(row[0])))
-    # SQLite julianday loses sub-millisecond ordering; use the writer's exact
-    # aware-datetime comparison without changing any recorded timestamps.
+    # SQLite julianday loses sub-millisecond ordering. Compare the saved instants exactly.
     return max(headers)[1] if headers else None
 
 
@@ -133,180 +121,3 @@ def require_assessment_ref(
     pair = load_reviewed_assessment(connection, reference.assessment_id)
     _match_assessment_ref(pair, reference)
     return pair
-
-
-def _verify_prior_ref(
-    connection: sqlite3.Connection,
-    reference: AssessmentRef,
-    document: StockAssessmentDocument,
-) -> StockAssessmentDocument:
-    prior = _read_fixed_pair(connection, reference.assessment_id)
-    _match_assessment_ref(prior, reference)
-    if (
-        prior.document.input_snapshot.ticker != document.input_snapshot.ticker
-        or prior.document.input_snapshot.as_of > document.input_snapshot.as_of
-    ):
-        raise ResearchValidationError("refresh prior Assessment identity mismatch")
-    refresh = document.refresh
-    assert refresh is not None
-    if document.conclusion.assessed_at < prior.document.conclusion.assessed_at:
-        raise ResearchValidationError("refresh assessment time cannot precede the prior assessment")
-    if refresh.checked_at < prior.published_at:
-        raise ResearchValidationError("refresh check cannot precede the prior publication")
-    return prior.document
-
-
-def _verify_refresh_change_scope(
-    document: StockAssessmentDocument, prior: StockAssessmentDocument
-) -> None:
-    refresh = document.refresh
-    assert refresh is not None
-    # New declarations may be broader, but must not conceal changed reviewed material.
-    sections = (
-        ("findings", document.findings, prior.findings),
-        ("valuation", document.valuation, prior.valuation),
-        ("price_value_case", document.price_value_case, prior.price_value_case),
-        ("investment_case", document.investment_case, prior.investment_case),
-        ("risks", document.permanent_loss_risks, prior.permanent_loss_risks),
-        ("sources", document.input_snapshot.sources, prior.input_snapshot.sources),
-        ("model_perspectives", document.model_perspectives, prior.model_perspectives),
-    )
-    omitted = [
-        name
-        for name, current, previous in sections
-        if current != previous and name not in refresh.changed_sections
-    ]
-    if omitted:
-        raise ResearchValidationError("refresh changed_sections omits: " + ", ".join(omitted))
-
-
-def publish_reviewed_assessment(
-    connection: sqlite3.Connection,
-    assessment_id: str,
-    assessment_payload: Mapping[str, object],
-    review_payload: Mapping[str, object],
-    *,
-    published_at: datetime,
-    supersedes_id: str | None = None,
-) -> ReviewedAssessment:
-    """Validate/insert inside the caller's transaction; retry compares both payloads first."""
-    if not connection.in_transaction:
-        raise ResearchValidationError("publication requires an existing transaction")
-    if not assessment_id.strip() or published_at.tzinfo is None or published_at.utcoffset() is None:
-        raise ResearchValidationError("publication requires an ID and timezone-aware time")
-    _assessment_id_adapter().validate_python(assessment_id)
-    assessment = StockAssessmentDocument.model_validate(assessment_payload)
-    review = AssessmentReview.model_validate(review_payload)
-    assessment_json = encode_json(assessment.model_dump(mode="json"))
-    review_json = encode_json(review.model_dump(mode="json"))
-    # Mapping inputs may contain copied child models; validate the exact stored form.
-    assessment = StockAssessmentDocument.model_validate_json(assessment_json)
-    review = AssessmentReview.model_validate_json(review_json)
-    existing = connection.execute(
-        "SELECT payload, supersedes_id FROM stock_assessment WHERE assessment_id = ?",
-        (assessment_id,),
-    ).fetchone()
-    if existing is not None:
-        reviews = connection.execute(
-            "SELECT payload FROM stock_assessment_review WHERE assessment_id = ?", (assessment_id,)
-        ).fetchall()
-        if (
-            str(existing[0]) != assessment_json
-            or existing[1] != supersedes_id
-            or len(reviews) != 1
-            or str(reviews[0][0]) != review_json
-        ):
-            raise ResearchConflictError(f"immutable Reviewed Assessment differs: {assessment_id}")
-        return load_reviewed_assessment(connection, assessment_id)
-    result = evaluate_assessment(
-        assessment, review=review, identity=UnpublishedAssessment.DRAFT, now=published_at
-    )
-    if result.errors:
-        raise ResearchValidationError("; ".join(result.errors))
-    latest = latest_assessment_id(connection, assessment.input_snapshot.ticker)
-    if latest != supersedes_id:
-        raise ResearchConflictError(f"new revision must supersede latest assessment: {latest}")
-    if latest is not None:
-        prior = connection.execute(
-            "SELECT as_of, published_at FROM stock_assessment WHERE assessment_id = ?", (latest,)
-        ).fetchone()
-        if assessment.input_snapshot.as_of.isoformat() < str(prior[0]):
-            raise ResearchConflictError("new assessment cannot move as_of backwards")
-        prior_published_at = datetime.fromisoformat(str(prior[1]))
-        if published_at < prior_published_at:
-            raise ResearchConflictError("new assessment cannot move publication time backwards")
-        if (assessment.input_snapshot.as_of, published_at, assessment_id) <= (
-            datetime.fromisoformat(str(prior[0])).date(),
-            prior_published_at,
-            latest,
-        ):
-            raise ResearchConflictError("new assessment must advance the latest revision order")
-    if assessment.refresh is not None:
-        prior_document = _verify_prior_ref(
-            connection, assessment.refresh.prior_assessment_ref, assessment
-        )
-        _verify_refresh_change_scope(assessment, prior_document)
-    connection.execute("SAVEPOINT reviewed_assessment_publication")
-    try:
-        connection.execute(
-            "INSERT INTO stock_assessment(assessment_id,ticker,as_of,stance,published_at,"
-            "supersedes_id,payload,core_sha256) VALUES (?,?,?,?,?,?,?,?)",
-            (
-                assessment_id,
-                assessment.input_snapshot.ticker,
-                assessment.input_snapshot.as_of.isoformat(),
-                assessment.conclusion.stance,
-                published_at.isoformat(),
-                supersedes_id,
-                assessment_json,
-                result.assessment_sha256,
-            ),
-        )
-        connection.execute(
-            "INSERT INTO stock_assessment_review(review_id,assessment_id,reviewed_at,payload) "
-            "VALUES (?,?,?,?)",
-            (review.review_id, assessment_id, review.reviewed_at.isoformat(), review_json),
-        )
-    except BaseException:
-        connection.execute("ROLLBACK TO reviewed_assessment_publication")
-        connection.execute("RELEASE reviewed_assessment_publication")
-        raise
-    connection.execute("RELEASE reviewed_assessment_publication")
-    return ReviewedAssessment(
-        assessment_id,
-        assessment,
-        review,
-        result.assessment_sha256,
-        result,
-        published_at=published_at,
-    )
-
-
-class AssessmentStoreService:
-    """Own the short write transaction for a new immutable pair."""
-
-    def __init__(
-        self, db_path: Path | None = None, *, clock: Callable[[], datetime] | None = None
-    ) -> None:
-        self._db_path = db_path
-        self._clock = clock or (lambda: datetime.now(JST))
-
-    def publish_reviewed_assessment(
-        self,
-        assessment_id: str,
-        assessment_payload: Mapping[str, object],
-        review_payload: Mapping[str, object],
-        *,
-        supersedes_id: str | None = None,
-    ) -> ReviewedAssessment:
-        initialize_database(self._db_path)
-        with closing(connect_existing(self._db_path)) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
-            return publish_reviewed_assessment(
-                connection,
-                assessment_id,
-                assessment_payload,
-                review_payload,
-                published_at=self._clock(),
-                supersedes_id=supersedes_id,
-            )
