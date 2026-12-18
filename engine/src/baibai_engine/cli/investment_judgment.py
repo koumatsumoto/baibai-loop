@@ -174,7 +174,10 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         if args.out is not None:
             from baibai_engine.storage.filesystem import write_text_atomic
 
-            write_text_atomic(args.out, content)
+            try:
+                write_text_atomic(args.out, content)
+            except OSError as error:
+                raise ValueError("could not confirm selection context export to --out") from error
         out.write(content)
         return 3 if payload["status"] == "inputs_required" else 0
     except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
