@@ -75,6 +75,9 @@ jobs:
       - name: Sync
         run: uv sync --locked --all-groups
 
+      - name: Test reviewed opportunity save preflight
+        run: node --test jobs/scripts/opportunity-save.test.mjs
+
       - name: Build distributions
         run: uv build --out-dir "$RUNNER_TEMP/baibai-dist"
 

@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 from contextlib import closing, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -205,6 +206,8 @@ def main(argv: list[str] | None = None, /) -> int:
             else:
                 review = OpportunityReview.model_validate(_read_authored_json(args.review))
                 reviewed = ReviewedOpportunity(assessment=assessment, review=review)
+                if reviewed.review.reviewed_at.astimezone(UTC) > datetime.now(UTC):
+                    raise ValueError("reviewed_at is in the future")
                 print(save_reviewed(args.db, reviewed))
     except ValidationError as error:
         # Do not echo a pasted private URL or the assessment body on invalid input.
