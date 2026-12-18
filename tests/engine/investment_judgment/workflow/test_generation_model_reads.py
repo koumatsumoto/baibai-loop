@@ -81,7 +81,7 @@ def test_selection_context_references_read_the_same_fixed_models(tmp_path, schem
     runs = tmp_path / "runs.sqlite"
     generation, identity = _saved_generation(runs, schema_version)
     context = load_generated_selection_context(
-        comparison_tickers=("1234",) if scope == "discover_new" else (),
+        comparison_tickers=("1234", "9999", "1234"),
         request=ResearchRequest(
             text="固定入力の鮮度を確認",
             scope=scope,
@@ -95,6 +95,16 @@ def test_selection_context_references_read_the_same_fixed_models(tmp_path, schem
         db_path=tmp_path / "absent.sqlite",
     )
     inputs = context["model_inputs"]
+    assert set(inputs["securities"]) == {"1234", "9999"}
+    unknown = inputs["securities"]["9999"]
+    if schema_version == 2:
+        assert unknown["generation_scope_status"] == "outside_generation_scope"
+        assert unknown["models"] == {}
+    else:
+        assert "company_growth" in unknown["not_generated"]
+    if scope == "discover_new":
+        assert [row["ticker"] for row in context["discovery"]["rows"]] == ["1234"]
+        assert context["discovery"]["outside_universe"] == ["9999"]
     projected = (
         inputs["market_context"]
         if schema_version == 1

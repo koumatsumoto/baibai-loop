@@ -11,9 +11,6 @@ from tests.engine.machine_analysis.observations.financials.test_pdf_selection im
 )
 from tests.helpers.pdf_statements import ASOF, base, pages, statement
 
-from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-    project_company_growth,
-)
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationMetadata,
@@ -145,15 +142,6 @@ def test_annual_reader_and_l3_keep_restated_prior_source_and_dates(sector, margi
     assert not reader.comparison_prior(
         annual, change.model_copy(update={"source_sha256": "c" * 64})
     )
-    view = project_company_growth(growth.payload, ticker="9268")
-    assert (
-        next(
-            item
-            for item in view["latest_observations"]["annual_ttm"]["yoy"]
-            if item["metric"] == "sales"
-        )
-        == comparisons(growth, "annual_ttm")["sales"]
-    )
     assert canonical_json(growth.payload) == before
 
 
@@ -262,10 +250,9 @@ def test_pdf_only_availability_respects_requested_accounting_period(start, statu
     base = models(documents=[], pdfs=[statement()])
     generated = models(documents=[], pdfs=[statement()], growth_start=start)
     growth = generated[1].payload
-    view = project_company_growth(growth, ticker="9268")
-    assert view["status"] == status
-    assert view["reason"] == (None if status == "available" else "accounting_period_not_observed")
-    assert view["reported"]["rows"] == growth["changes"] == []
+    assert growth["status"] == status
+    assert growth["reason"] == (None if status == "available" else "accounting_period_not_observed")
+    assert growth["changes"] == []
     assert growth["pdf_supplement"] == base[1].payload["pdf_supplement"]
     assert generated[0] == base[0]
 
