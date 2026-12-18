@@ -52,7 +52,7 @@ jobs:
           read -r -a web_inputs <<< "$WEB_INPUTS"
           web=true
           if [[ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] &&
-            git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE_SHA"; then
+            timeout --kill-after=5s 45s git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE_SHA"; then
             if git diff --no-renames --quiet "$BEFORE_SHA" "$TARGET_SHA" -- "${web_inputs[@]}"; then
               web=false
             elif [[ $? -ne 1 ]]; then
