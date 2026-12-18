@@ -57,7 +57,7 @@ for prefix in (
 ):
     assert not any(name == prefix or name.startswith(prefix + '.') for name in sys.modules), prefix
 assert callable(calendar_reader.read_market_calendar)
-assert callable(price_reader.read_daily_bars)
+assert callable(price_reader.read_ticker_bars)
 assert callable(current_reader.read_current_jp_master)
 """
     subprocess.run([sys.executable, "-c", code], check=True)

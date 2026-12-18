@@ -233,9 +233,14 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
     from baibai_engine.storage.snapshots.duck import lake_session
     from baibai_engine.storage.snapshots.hydrate import dehydrate_market_store, hydrate_market_store
     from baibai_engine.storage.snapshots.objects import LakeObjectCache
-    from baibai_engine.storage.snapshots.reader import LakeReadError, resolve_current_release
+    from baibai_engine.storage.snapshots.reader import (
+        LakeReadError,
+        resolve_current_release,
+        resolve_release,
+    )
     from baibai_jobs.publication.datasets import LAKE_DATASETS
     from baibai_jobs.publication.policy import release_policy_for_profile
+    from baibai_jobs.publication.snapshot_write_cli import hydrate_release
 
     monkeypatch.setenv("BAIBAI_FINANCIAL_NATIVE", "false")
     names = (
@@ -293,7 +298,10 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
     )
     from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
     from baibai_engine.storage.snapshots.release import LakeReleasePointer
-    from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
+    from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+        read_lake_store_origin,
+        write_lake_store_origin,
+    )
 
     publish_market_fixture(market, "legacy-financial", created_at=AT)
     for path in (tmp_path / "mirror" / "lake").rglob("*"):
@@ -306,6 +314,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
                 else "application/json",
             )
     origin = read_lake_store_origin(market)
+    assert origin is not None
     store.store_object(
         current_release_pointer_key(),
         canonical_lake_model_bytes(
@@ -392,6 +401,34 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
         )
     with closing(sqlite3.connect(upload)) as connection:
         assert connection.execute("SELECT close FROM jquants_daily_bars").fetchone()[0] == 100
+
+    # Daily prepare does not refill the retired projection, but the fixed read still can.
+    old = resolve_release(source, origin.release_id, manifest_sha256=origin.release_manifest_sha256)
+    old_store = market_store(tmp_path / "old.sqlite", daily_bars=(), short_sale_reports=())
+    with closing(sqlite3.connect(old_store)) as connection, connection:
+        write_lake_store_origin(connection, origin)
+    cache = LakeObjectCache(root=tmp_path / "old-cache", source=source)
+    legacy_keys = {
+        obj.key
+        for part in old.dataset_manifest("jquants.fin_summaries").partitions
+        for obj in part.objects
+    }
+    assert len(legacy_keys) == 1
+    store.get_keys.clear()
+    with lake_session() as session:
+        daily = hydrate_release(
+            session, cache, store=old_store, release=old, bucket=None, mode="daily"
+        )
+        assert daily.rows == {"jquants.daily_bars": 1}
+        assert legacy_keys.isdisjoint(store.get_keys)
+        full = hydrate_release(
+            session, cache, store=old_store, release=old, bucket=None, mode="full"
+        )
+    assert full.rows == {"jquants.daily_bars": 1, "jquants.fin_summaries": 1}
+    assert legacy_keys.issubset(store.get_keys)
+    with closing(sqlite3.connect(old_store)) as connection:
+        legacy = connection.execute("SELECT disclosure_number FROM jquants_fin_summaries")
+        assert legacy.fetchone() == ("old",)
 
 
 def test_retained_later_correction_preserves_growth_retrospective_semantics(tmp_path):

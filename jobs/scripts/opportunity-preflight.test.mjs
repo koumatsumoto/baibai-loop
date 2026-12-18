@@ -70,3 +70,17 @@ test('opportunity save rejects an unfinished review before opening its database'
     assert.equal(existsSync(absent), false)
   }
 })
+
+const jobs = process.platform === 'win32'
+  ? join('.venv', 'Scripts', 'baibai-jobs.exe') : join('.venv', 'bin', 'baibai-jobs')
+
+test('opportunity publication diagnoses an invalid source digest without R2 configuration', () => {
+  const env = process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}
+  for (const digest of ['private-text-not-a-digest', 'a'.repeat(63), 'A'.repeat(64), 'a'.repeat(64) + '\n']) {
+    const result = spawnSync(jobs, ['publish-opportunities', '--market', 'JP', '--source-sha256', digest],
+      { encoding: 'utf8', env })
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr)
+    assert.equal(result.stdout, '')
+    assert.equal(result.stderr.trim(), 'opportunity publication failed: --source-sha256 requires 64 lowercase hexadecimal characters')
+  }
+})
