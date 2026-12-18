@@ -1,4 +1,4 @@
-"""成長表示の一時copy削減は、保存入力と全投影の意味を変えない。"""
+"""銘柄調査は保存済み成長モデルの原文を返す。"""
 
 from datetime import UTC, date, datetime
 
@@ -10,9 +10,6 @@ from tests.engine.machine_analysis.observations.financials.test_pdf_jp_restateme
 )
 
 from baibai_engine.investment_judgment.workflow import generated_inputs
-from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-    project_company_growth,
-)
 from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice
 from baibai_engine.machine_analysis.models.company_growth.generation import generate_company_growth
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
@@ -95,7 +92,7 @@ def test_growth_displays_only_valuation_notes_actually_saved(recorded):
     payload = growth_payload("unavailable")
     assert {"per", "peer"}.isdisjoint(payload)
     payload.update(recorded)
-    displayed = project_company_growth(payload, ticker=payload["ticker"])
+    displayed = displayed_growth(payload)
     assert {key: displayed[key] for key in ("per", "peer") if key in displayed} == recorded
 
 
@@ -110,12 +107,13 @@ def containers(value):
             yield from containers(child)
 
 
-@pytest.mark.parametrize("kind", ["current", "legacy", "pdf", "unavailable"])
-@pytest.mark.parametrize("periods", [12, None])
-def test_shown_periods_keep_reported_values_and_their_fixed_input(kind, periods):
-    payload = growth_payload(kind)
+def _growth_inputs(payload, schema_version=1):
     ticker = payload["ticker"]
-    saved = ModelInputSlice(
+    return ModelInputSlice(
+        schema_version=schema_version,
+        subject_plan={ticker: {"scope": "stock", "model_ids": ("company_growth",)}}
+        if schema_version == 2
+        else None,
         generation_id="fixture",
         as_of=date(2026, 10, 24),
         evaluation_time=datetime(2026, 10, 24, tzinfo=UTC),
@@ -130,22 +128,29 @@ def test_shown_periods_keep_reported_values_and_their_fixed_input(kind, periods)
             },
         ),
     )
+
+
+def displayed_growth(payload):
+    saved = _growth_inputs(payload)
+    ticker = payload["ticker"]
+    return generated_inputs.project_generated_inputs(saved, detail_targets={ticker})["securities"][
+        ticker
+    ]["company_growth"]
+
+
+@pytest.mark.parametrize("kind", ["current", "legacy", "pdf", "unavailable"])
+@pytest.mark.parametrize("schema_version", [1, 2])
+def test_shown_periods_keep_reported_values_and_their_fixed_input(kind, schema_version):
+    payload = growth_payload(kind)
+    ticker = payload["ticker"]
+    saved = _growth_inputs(payload, schema_version)
     before = canonical_json(saved.model_dump(mode="json"))
-    actual = generated_inputs.project_generated_inputs(saved, company_growth_periods=periods)
-    growth = actual["securities"][ticker]["company_growth"]
-    assert growth["full_result_ref"] == "/inputs/generation/models/0/payload"
-    shown = payload["periods"][-periods:] if periods else payload["periods"]
-    assert growth["display_scope"]["period_count"] == len(shown)
-    raw_sales = [
-        (obs["period_end"], obs["metrics"]["sales"]["value"])
-        for state in shown
-        for obs in state["observations"]
-        if obs["measurement"] == "reported"
-    ]
-    column = growth["reported"]["columns"].index("sales")
-    assert [(row["period_end"], row["values"][column]) for row in growth["reported"]["rows"]] == (
-        raw_sales
-    )
+    actual = generated_inputs.project_generated_inputs(saved, detail_targets={ticker})
+    row = actual["securities"][ticker]
+    growth = (row["models"] if schema_version == 2 else row)["company_growth"]
+    assert canonical_json(growth) == canonical_json(payload)
+    assert "full_result_ref" not in growth
+    assert "display_scope" not in growth
     for value in list(containers(actual)):
         if isinstance(value, dict):
             value["mutation_probe"] = True
@@ -154,15 +159,17 @@ def test_shown_periods_keep_reported_values_and_their_fixed_input(kind, periods)
     assert canonical_json(saved.model_dump(mode="json")) == before
 
 
-def test_reported_cash_yoy_preserves_recovery_decline_and_missing_in_the_display_window():
+def test_reported_cash_yoy_preserves_recovery_decline_and_missing_in_the_saved_history():
     payload = growth_payload("current")
-
-    def cash_changes(periods):
-        table = project_company_growth(payload, ticker="1234", periods=periods)["reported_yoy"]
-        changes = (dict(zip(table["columns"], row, strict=True)) for row in table["rows"])
-        return [item for item in changes if item["metric"] == "operating_cash_flow"]
-
-    recovered, declined, missing = cash_changes(9)
+    shown = displayed_growth(payload)
+    assert canonical_json(shown) == canonical_json(payload)
+    recovered, declined, missing = (
+        item
+        for item in shown["changes"]
+        if item["measurement"] == "reported"
+        and item["metric"] == "operating_cash_flow"
+        and item["to_end"] in {"2021-12-31", "2022-12-31", "2023-12-31"}
+    )
     assert (recovered["to_end"], recovered["from_value"], recovered["difference"]) == (
         "2021-12-31",
         -10,
@@ -175,7 +182,3 @@ def test_reported_cash_yoy_preserves_recovery_decline_and_missing_in_the_display
     assert missing["from_value"] == 0
     assert missing["difference"] is None
     assert missing["reason"] == "operand_unavailable"
-    assert cash_changes(1) == [missing]
-    for item in payload["changes"]:
-        item.pop("comparison")
-    assert not cash_changes(9)
