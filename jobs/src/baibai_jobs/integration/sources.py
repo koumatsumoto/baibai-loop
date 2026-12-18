@@ -67,6 +67,8 @@ from baibai_jobs.publication.machine_current import read_machine_current
 from baibai_jobs.publication.machine_origin import current_daily_run
 from baibai_jobs.publication.snapshot_publication import daily_external_readback_dir
 
+_NATIVE_EDINET_HANDOFF_SOURCES = frozenset({"edinet-list", "edinet-metrics", "edinet-facts"})
+
 
 def _plan_progress(phase: str, started: float | None = None) -> float:
     now = time.perf_counter()
@@ -475,21 +477,18 @@ def main(argv: list[str] | None = None) -> int:
                     _plan_progress("external_ready", started)
                     started = _plan_progress("market_handoffs")
                     market_handoffs = available_handoffs(
-                        store, market=True, exclude_equity_tradingview=True
+                        store,
+                        market=True,
+                        exclude_equity_tradingview=True,
+                        excluded_market_sources=_NATIVE_EDINET_HANDOFF_SOURCES,
                     )
                     _plan_progress("market_handoffs", started)
                     handoffs = [
                         entry
                         for entry in market_handoffs
                         if not _retired_article(entry)
-                        and entry.get("source")
-                        not in {
-                            "jquants-market",
-                            "jquants-financial",
-                            "edinet-list",
-                            "edinet-metrics",
-                            "edinet-facts",
-                        }
+                        and entry.get("source") not in _NATIVE_EDINET_HANDOFF_SOURCES
+                        and entry.get("source") not in {"jquants-market", "jquants-financial"}
                     ]
                 started = _plan_progress("edinet_input")
                 edinet_input = fix_edinet_input(store, directory).model_dump(mode="json")

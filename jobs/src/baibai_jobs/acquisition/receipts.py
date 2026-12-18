@@ -63,6 +63,7 @@ def available_handoffs(
     include_integrated: bool = False,
     market: bool | None = None,
     exclude_equity_tradingview: bool = False,
+    excluded_market_sources: frozenset[str] = frozenset(),
 ) -> list[dict[str, object]]:
     """Freeze available receipts and source ordering; isolate malformed handoffs."""
     ready: list[dict[str, object]] = []
@@ -112,6 +113,9 @@ def available_handoffs(
             if started.tzinfo is None:
                 raise ValueError("handoff clock has no timezone")
             date.fromisoformat(report["asof"])
+            # Other L1 owners recover these authenticated receipts separately.
+            if market and source_name in excluded_market_sources:
+                return None, None, None
             terminal = read_write_once_private(
                 store,
                 stage_prefix(stage_id, market=market, namespace=namespace) + "/integrated.json",
