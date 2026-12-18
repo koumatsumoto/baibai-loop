@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from tests.helpers.model_generation import publish_machine_generation
+from tests.helpers.model_generation import publish_machine_generation, saved_selection_wire
 from tests.jobs.integration.test_us_technical_handoff import _CLOSE, _CUTOFF, _preclose_test_roster
 from tests.jobs.integration.test_us_technical_handoff import run as run
 from tests.jobs.integration.test_us_technical_input import _DAYS
@@ -35,7 +35,6 @@ from baibai_engine.machine_analysis.screening.discovery_contract import discover
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
     evaluate_us_technical_strategy,
 )
-from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.us_technical_input import _technical_model
@@ -130,9 +129,7 @@ def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys, m
     before = sha256(db.read_bytes()).digest()
     assert _run(db, "--market", "US") == 0
     obj = json.loads(capsys.readouterr().out)
-    case = read_case_publication(path=db, selection_id=_US, known_at=_PUBLISHED, market="US")
-    assert case is not None
-    assert obj["selection_sha256"] == case[1]
+    assert obj["selection_sha256"] == sha256(saved_selection_wire(db, _US)).hexdigest()
     assert (obj["generation_id"], obj["screening_selection_id"], obj["published_at"]) == (
         _GEN,
         _US,
