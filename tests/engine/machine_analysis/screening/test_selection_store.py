@@ -110,9 +110,15 @@ def test_reader_separates_json_decode_from_schema_validation_without_changing_by
     monkeypatch.setattr(SELECTION_CODECS["JP"], "validate_json", forbidden)
     publication = query.read_publication(path=path, selection_id=FIXED_ID)
     assert publication.selection == selected
-    assert query.read_case_publication(
-        path=path, selection_id=FIXED_ID, known_at=publication.published_at
-    ) == (publication.published_at, sha256(expected.encode()).hexdigest(), selected)
+    with closing(query.connect_read_only(path)) as connection:
+        connection.execute("BEGIN")
+        header = query.find_publication_header(
+            connection, selection_id=FIXED_ID, known_at=publication.published_at
+        )
+        assert query.read_case_for_header(connection, header, market="JP") == (
+            publication,
+            sha256(expected.encode()).hexdigest(),
+        )
     assert path.read_bytes() == before
 
 
@@ -146,7 +152,7 @@ def test_decoded_selection_still_rejects_invalid_policy(tmp_path):
     ],
 )
 def test_decoded_selection_fails_closed_on_malformed_saved_json(tmp_path, payload, error):
-    from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
+    import baibai_engine.machine_analysis.screening.selection_query as query
 
     path = tmp_path / "runs"
     source = generation()
@@ -165,5 +171,10 @@ def test_decoded_selection_fails_closed_on_malformed_saved_json(tmp_path, payloa
         )
     with pytest.raises(error):
         read_publication(path=path, selection_id=FIXED_ID)
-    with pytest.raises(error):
-        read_case_publication(path=path, selection_id=FIXED_ID, known_at=publication_time)
+    with closing(query.connect_read_only(path)) as connection:
+        connection.execute("BEGIN")
+        header = query.find_publication_header(
+            connection, selection_id=FIXED_ID, known_at=publication_time
+        )
+        with pytest.raises(error):
+            query.read_case_for_header(connection, header, market="JP")
