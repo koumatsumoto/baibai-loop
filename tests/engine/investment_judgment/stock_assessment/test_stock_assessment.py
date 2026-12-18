@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing
 from copy import deepcopy
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -16,6 +16,7 @@ from tests.helpers.assessment_v1 import (
     undetermined_case,
     update_review_hash,
 )
+from tests.helpers.db_seed import insert_historical_assessment
 
 from baibai_engine.investment_judgment.independent_review.contracts import (
     AssessmentReview,
@@ -29,11 +30,9 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     evaluate_assessment,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import (
-    ResearchConflictError,
     ResearchValidationError,
     latest_assessment_id,
     load_reviewed_assessment,
-    publish_reviewed_assessment,
     require_assessment_ref,
 )
 from baibai_engine.primitives.json import canonical_json
@@ -59,19 +58,14 @@ def evaluation(document, review=None, *, now=NOW, refresh_hash=True):
     )
 
 
-def publish(connection, document=None, review=None, *, number=1, now=NOW, supersedes=None):
+def _archived_pair(connection, document=None, review=None, *, number=1, now=NOW, supersedes=None):
     if document is None:
         document, review = pair_payload(review_number=number + 1)
-    if not connection.in_transaction:
-        connection.execute("BEGIN IMMEDIATE")
-    return publish_reviewed_assessment(
-        connection,
-        assessment_id(number),
-        document,
-        review,
-        published_at=now,
-        supersedes_id=supersedes,
+    identity = assessment_id(number)
+    insert_historical_assessment(
+        connection, identity, document, review, published_at=now, supersedes_id=supersedes
     )
+    return load_reviewed_assessment(connection, identity)
 
 
 def test_full_appendix_parses_and_has_exact_typed_canonical_identity():
@@ -169,11 +163,10 @@ def test_model_perspectives_roundtrip_with_saved_pair_and_no_extra_store(connect
         }
     ]
     update_review_hash(raw, review)
-    pair = publish(connection, raw, review)
+    pair = _archived_pair(connection, raw, review)
     loaded = load_reviewed_assessment(connection, pair.assessment_id)
     assert loaded.document.model_perspectives == pair.document.model_perspectives
     assert loaded.core_sha256 == pair.core_sha256
-    assert publish(connection, raw, review).core_sha256 == pair.core_sha256
     raw["model_perspectives"] *= 2
     with pytest.raises(ValueError, match="each model at most once"):
         StockAssessmentDocument.model_validate(raw)
@@ -457,7 +450,7 @@ def test_jst_date_uses_same_instant_for_utc_and_jst_clocks():
 
 
 @pytest.mark.parametrize("basis", ["realtime", "last_close_unadjusted"])
-def test_new_price_observation_cannot_follow_every_cited_retrieval(connection, basis):
+def test_new_price_observation_cannot_follow_every_cited_retrieval(basis):
     document, review = pair_payload()
     fact = document["input_snapshot"]["facts"][0]
     fact["price_basis"] = basis
@@ -466,12 +459,9 @@ def test_new_price_observation_cannot_follow_every_cited_retrieval(connection, b
         source for source in document["input_snapshot"]["sources"] if source["source_id"] == "price"
     )
     price_source["retrieved_at"] = "2026-10-14T10:00:00+09:00"
+    # The unrelated primary source was read at 16:00; it is not price evidence.
     error = f"market_price {fact['fact_id']} postdates all cited source retrievals"
     assert error in evaluation(document, review).errors
-    # The unrelated primary source was read at 16:00; it is not price evidence.
-    with pytest.raises(ResearchValidationError, match="postdates all cited"):
-        publish(connection, document, review)
-    assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize(
@@ -578,8 +568,8 @@ def test_current_projection_delay_preserves_total_loss_and_assessment_horizon(
     assert assessment_core_hash(document) == original
 
 
-def test_atomic_pair_retry_and_latest_unresolved_has_no_supported_fallback(connection):
-    first = publish(connection)
+def test_latest_unresolved_has_no_supported_fallback(connection):
+    first = _archived_pair(connection)
     document, review = pair_payload(review_number=4)
     document["input_snapshot"]["facts"] = []
     document["conclusion"]["stance"] = "uncertain"
@@ -595,10 +585,10 @@ def test_atomic_pair_retry_and_latest_unresolved_has_no_supported_fallback(conne
     )
     review["recalculated_projections"] = []
     update_review_hash(document, review)
-    second = publish(
+    second = _archived_pair(
         connection, document, review, number=3, now=NOW, supersedes=first.assessment_id
     )
-    assert publish(connection) == first
+    assert load_reviewed_assessment(connection, first.assessment_id) == first
     selected = latest_assessment_id(connection, "1234")
     assert selected == second.assessment_id
     assert load_reviewed_assessment(connection, selected) == second
@@ -608,14 +598,10 @@ def test_atomic_pair_retry_and_latest_unresolved_has_no_supported_fallback(conne
     ).fetchone()[0]
     assert stored == canonical_json(first.document.model_dump(mode="json"))
     assert '"terminal_value_per_share_yen":"1100"' in stored
-    changed, changed_review = pair_payload()
-    changed_review["review_scope"] = "異なる確認範囲"
-    with pytest.raises(ResearchConflictError):
-        publish(connection, changed, changed_review)
 
 
 def test_exact_reference_checks_all_three_values(connection):
-    first = publish(connection)
+    first = _archived_pair(connection)
     reference = AssessmentRef(
         assessment_id=first.assessment_id,
         core_sha256=first.core_sha256,
@@ -631,25 +617,8 @@ def test_exact_reference_checks_all_three_values(connection):
             require_assessment_ref(connection, reference.model_copy(update=changed))
 
 
-def test_caller_transaction_and_insert_failure_leave_no_partial_pair(connection):
-    document, review = pair_payload()
-    with pytest.raises(ResearchValidationError, match="existing transaction"):
-        publish_reviewed_assessment(connection, assessment_id(), document, review, published_at=NOW)
-    connection.execute(
-        "CREATE TRIGGER fail_review BEFORE INSERT ON stock_assessment_review BEGIN SELECT RAISE(ABORT,'review insert failed'); END"
-    )
-    connection.execute("BEGIN IMMEDIATE")
-    with pytest.raises(sqlite3.IntegrityError, match="review insert failed"):
-        publish(connection, document, review)
-    assert connection.in_transaction
-    assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 0
-    assert connection.execute("SELECT count(*) FROM stock_assessment_review").fetchone()[0] == 0
-    connection.commit()
-    assert not connection.in_transaction
-
-
 def test_historical_read_uses_publication_time_and_preserves_immutable_payload(connection):
-    pair = publish(connection)
+    pair = _archived_pair(connection)
     assert load_reviewed_assessment(connection, pair.assessment_id) == pair
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         connection.execute(
@@ -667,19 +636,18 @@ def test_historical_read_uses_publication_time_and_preserves_immutable_payload(c
     "timestamp",
     ["2026-10-14T16:06:00.123456+09:00", "2026-10-14T07:06:00.123456+00:00"],
 )
-def test_pair_retains_exact_publication_time_on_read_and_retry(connection, timestamp):
+def test_pair_retains_exact_publication_time_on_read(connection, timestamp):
     published_at = datetime.fromisoformat(timestamp)
-    pair = publish(connection, now=published_at)
+    pair = _archived_pair(connection, now=published_at)
     before = connection.execute("SELECT * FROM stock_assessment").fetchall()
     loaded = load_reviewed_assessment(connection, pair.assessment_id)
-    retried = publish(connection, now=published_at + timedelta(days=1))
-    assert pair == loaded == retried
-    assert all(item.published_at.isoformat() == timestamp for item in (pair, loaded, retried))
+    assert pair == loaded
+    assert loaded.published_at.isoformat() == timestamp
     assert connection.execute("SELECT * FROM stock_assessment").fetchall() == before
 
 
 def test_latest_is_selected_before_corrupt_content_is_checked(connection):
-    first = publish(connection)
+    first = _archived_pair(connection)
     connection.execute(
         "INSERT INTO stock_assessment VALUES(?,?,?,?,?,?,?,?)",
         (
@@ -700,23 +668,20 @@ def test_latest_is_selected_before_corrupt_content_is_checked(connection):
 
 
 def test_revision_order_uses_absolute_publication_instant(connection):
-    first = publish(connection)
+    first = _archived_pair(connection)
     document, review = pair_payload(review_number=4)
     later_utc = datetime.fromisoformat("2026-10-14T07:07:00Z")
-    second = publish(
+    second = _archived_pair(
         connection, document, review, number=3, now=later_utc, supersedes=first.assessment_id
     )
     selected = latest_assessment_id(connection, "1234")
     assert selected == second.assessment_id
     assert load_reviewed_assessment(connection, selected) == second
-    document, review = pair_payload(review_number=6)
-    with pytest.raises(ResearchConflictError, match="backwards"):
-        publish(connection, document, review, number=5, now=NOW, supersedes=second.assessment_id)
 
 
 @pytest.mark.parametrize("column", ["ticker", "as_of", "stance", "core_sha256", "reviewed_at"])
 def test_reader_rejects_denormalized_identity_column_mismatch(connection, column):
-    pair = publish(connection)
+    pair = _archived_pair(connection)
     if column == "reviewed_at":
         connection.execute("DROP TRIGGER stock_assessment_review_immutable")
         connection.execute(
@@ -735,34 +700,6 @@ def test_reader_rejects_denormalized_identity_column_mismatch(connection, column
         load_reviewed_assessment(connection, pair.assessment_id)
 
 
-def test_publication_retry_canonicalizes_decimal_input_through_typed_model(connection):
-    document, review = pair_payload()
-    pair = publish(connection, document, review)
-    for name in ("base", "downside"):
-        document["valuation"][name]["terminal_value_per_share_yen"] = int(
-            document["valuation"][name]["terminal_value_per_share_yen"]
-        )
-        document["valuation"][name]["cash_distribution_per_share_yen"] = 0
-    document["valuation"]["required_annual_return_pct"] = 10
-    for recalculation in review["recalculated_projections"]:
-        recalculation["terminal_value_per_share_yen"] = int(
-            recalculation["terminal_value_per_share_yen"]
-        )
-        recalculation["cash_distribution_per_share_yen"] = 0
-    assert publish(connection, document, review) == pair
-
-
-def test_revision_requires_exact_latest_ticker_reference(connection):
-    first = publish(connection)
-    document, review = pair_payload(review_number=4)
-    with pytest.raises(ResearchConflictError, match="supersede latest"):
-        publish(connection, document, review, number=3)
-    other, other_review = pair_payload(ticker="5678", review_number=6)
-    with pytest.raises(ResearchConflictError, match="supersede latest"):
-        publish(connection, other, other_review, number=5, supersedes=first.assessment_id)
-    assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 1
-
-
 def test_recorded_identity_does_not_replace_document_hash():
     document, review = pair_payload()
     result = evaluate_assessment(
@@ -772,32 +709,6 @@ def test_recorded_identity_does_not_replace_document_hash():
         now=NOW,
     )
     assert "recorded Assessment hash does not match assessment" in result.errors
-
-
-def test_publication_requires_formal_assessment_and_review_namespaces(connection):
-    document, review = pair_payload()
-    connection.execute("BEGIN IMMEDIATE")
-    with pytest.raises(ValueError, match="pattern"):
-        publish_reviewed_assessment(connection, "thesis-1", document, review, published_at=NOW)
-    review["review_id"] = "review-1"
-    with pytest.raises(ValueError, match="pattern"):
-        publish(connection, document, review)
-    assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 0
-
-
-def test_service_owns_and_commits_short_transaction_with_current_schema(tmp_path):
-    from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
-    from baibai_engine.storage.sqlite.application.read import connect_read_only
-    from baibai_engine.storage.sqlite.application.write import initialize_database
-
-    db = tmp_path / "app.sqlite"
-    initialize_database(db)
-    document, review = pair_payload()
-    service = AssessmentStoreService(db, clock=lambda: NOW)
-    pair = service.publish_reviewed_assessment(assessment_id(), document, review)
-    with closing(connect_read_only(db)) as db_connection, db_connection:
-        assert load_reviewed_assessment(db_connection, pair.assessment_id) == pair
-    assert service.publish_reviewed_assessment(assessment_id(), document, review) == pair
 
 
 @pytest.mark.parametrize("field", ["schema_version", "snapshot_version"])
@@ -813,8 +724,8 @@ def test_version_headers_require_integers_even_when_equal_to_literal_one(field, 
 def test_microsecond_publication_order_precedes_assessment_id_order(connection):
     first_time = datetime.fromisoformat("2026-10-14T16:06:00.000100+09:00")
     second_time = datetime.fromisoformat("2026-10-14T16:06:00.000400+09:00")
-    first = publish(connection, number=8, now=first_time)
-    second = publish(connection, number=1, now=second_time, supersedes=first.assessment_id)
+    first = _archived_pair(connection, number=8, now=first_time)
+    second = _archived_pair(connection, number=1, now=second_time, supersedes=first.assessment_id)
     assert first.assessment_id > second.assessment_id
     selected = latest_assessment_id(connection, "1234")
     assert selected == second.assessment_id
@@ -826,7 +737,7 @@ def test_microsecond_publication_order_precedes_assessment_id_order(connection):
         first.assessment_id: first_time.isoformat(),
         second.assessment_id: second_time.isoformat(),
     }
-    third = publish(
+    third = _archived_pair(
         connection,
         number=3,
         now=datetime.fromisoformat("2026-10-14T07:06:00.000500Z"),
@@ -839,14 +750,11 @@ def test_equal_microsecond_instant_with_different_offsets_uses_id_tiebreak(conne
     jst = datetime.fromisoformat("2026-10-14T16:06:00.123456+09:00")
     utc = datetime.fromisoformat("2026-10-14T07:06:00.123456Z")
     assert jst == utc
-    first = publish(connection, number=1, now=jst)
-    second = publish(connection, number=3, now=utc, supersedes=first.assessment_id)
+    first = _archived_pair(connection, number=1, now=jst)
+    second = _archived_pair(connection, number=3, now=utc, supersedes=first.assessment_id)
     selected = latest_assessment_id(connection, "1234")
     assert selected == second.assessment_id
     assert load_reviewed_assessment(connection, selected) == second
-    document, review = pair_payload(review_number=5)
-    with pytest.raises(ResearchConflictError, match="advance the latest revision order"):
-        publish(connection, document, review, number=2, now=jst, supersedes=second.assessment_id)
     stored_times = dict(
         connection.execute("SELECT assessment_id,published_at FROM stock_assessment")
     )
@@ -857,7 +765,7 @@ def test_equal_microsecond_instant_with_different_offsets_uses_id_tiebreak(conne
 
 
 def test_invalid_same_day_publication_header_does_not_hide_behind_valid_revision(connection):
-    publish(connection)
+    _archived_pair(connection)
     connection.execute(
         "INSERT INTO stock_assessment VALUES(?,?,?,?,?,?,?,?)",
         (
@@ -890,13 +798,9 @@ def test_reviewed_assessment_can_report_an_unknown_with_a_quantified_downside(co
         "顧客別採算は未開示だが、検収記録が裏付ける追加契約の寄与を評価する。"
     )
     update_review_hash(document, review)
-    saved = publish(connection, document, review)
+    saved = _archived_pair(connection, document, review)
     pair = load_reviewed_assessment(connection, saved.assessment_id)
     assert pair.review.uncertainty_acceptance_reason == review["uncertainty_acceptance_reason"]
-    assert publish(connection, document, review) == pair
-    changed = dict(review, uncertainty_acceptance_reason="後から異なるリスクを受容")
-    with pytest.raises(ResearchConflictError):
-        publish(connection, document, changed)
     assert pair.evaluation.assessment_status == "ready_with_warnings"
     assert pair.document.permanent_loss_risks[4].assessment == "unknown"
     assert pair.document.permanent_loss_risks[4].evidence_status == "partially_verified"

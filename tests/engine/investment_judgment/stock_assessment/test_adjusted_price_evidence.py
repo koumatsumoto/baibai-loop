@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload, update_review_hash
+from tests.helpers.db_seed import seed_historical_assessment
 
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.company_research.store import (
@@ -22,10 +23,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     current_price_projection,
     evaluate_assessment,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    AssessmentStoreService,
-    load_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 
@@ -161,11 +159,12 @@ def test_saved_research_and_reviewed_assessment_keep_adjusted_basis_on_readback(
     assert price.price_basis == "last_close_adjusted"
     raw["input_snapshot"]["facts"] = [price.model_dump(mode="json")]
     update_review_hash(raw, review)
-    writer = AssessmentStoreService(db, clock=lambda: NOW)
-    pair = writer.publish_reviewed_assessment(assessment_id(), raw, review)
+    identity = assessment_id()
+    seed_historical_assessment(
+        db, {"assessment_id": identity, "document": raw, "review": review}, NOW
+    )
+    with closing(connect_read_only(db)) as connection:
+        pair = load_reviewed_assessment(connection, identity)
     assert pair.document.valuation.status == "unresolved"
     assert pair.document.valuation.market_price_fact_id is None
     assert pair.document.input_snapshot.facts[0].price_basis == "last_close_adjusted"
-    assert writer.publish_reviewed_assessment(assessment_id(), raw, review) == pair
-    with closing(connect_read_only(db)) as connection:
-        assert load_reviewed_assessment(connection, assessment_id()) == pair

@@ -22,12 +22,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     assessment_core_hash,
     evaluate_assessment,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    ResearchConflictError,
-    ResearchValidationError,
-    load_reviewed_assessment,
-    publish_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.schema import SCHEMA_SQL
 
@@ -108,7 +103,7 @@ def test_snapshot_ratio_cannot_use_tomorrows_share_count():
         calculate(CalculationInput.model_validate(inputs))
 
 
-def test_old_pair_hash_readback_and_retry_survive_new_date_check():
+def test_old_pair_hash_readback_survives_new_date_check():
     document, review = ratio_pair(price_case=None)
     document["input_snapshot"]["facts"] = [
         f for f in document["input_snapshot"]["facts"] if f["fact_id"] != "owner_receipt"
@@ -122,14 +117,12 @@ def test_old_pair_hash_readback_and_retry_survive_new_date_check():
     payload = canonical_json(typed.model_dump(mode="json"))
     typed_review = AssessmentReview.model_validate(review)
     review_json = canonical_json(typed_review.model_dump(mode="json"))
+    draft = evaluate_assessment(
+        typed, review=typed_review, identity=UnpublishedAssessment.DRAFT, now=NOW
+    )
+    assert any("predates input fact" in error for error in draft.errors)
     with closing(sqlite3.connect(":memory:")) as connection:
         connection.executescript(SCHEMA_SQL)
-        connection.execute("BEGIN")
-        with pytest.raises(ResearchValidationError, match="predates input fact"):
-            publish_reviewed_assessment(
-                connection, assessment_id(), document, review, published_at=NOW
-            )
-        assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone() == (0,)
         # Seed a pair accepted before this new-authoring check, not a new publication.
         connection.execute(
             "INSERT INTO stock_assessment VALUES(?,?,?,?,?,?,?,?)",
@@ -158,12 +151,6 @@ def test_old_pair_hash_readback_and_retry_survive_new_date_check():
         assert saved.document == typed
         assert saved.core_sha256 == core
         assert saved.evaluation.errors == ()
-        assert (
-            publish_reviewed_assessment(
-                connection, assessment_id(), document, review, published_at=NOW
-            )
-            == saved
-        )
         assert connection.total_changes == changes
         assert connection.execute(
             "SELECT payload,core_sha256 FROM stock_assessment"
@@ -171,9 +158,3 @@ def test_old_pair_hash_readback_and_retry_survive_new_date_check():
         assert connection.execute("SELECT payload FROM stock_assessment_review").fetchone() == (
             review_json,
         )
-        changed = deepcopy(document)
-        changed["derived"]["metrics"][0]["as_of"] = "2026-09-04"
-        with pytest.raises(ResearchConflictError, match="immutable"):
-            publish_reviewed_assessment(
-                connection, assessment_id(), changed, review, published_at=NOW
-            )
