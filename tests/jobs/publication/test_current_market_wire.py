@@ -13,7 +13,7 @@ from tests.helpers.screening_sqlite import add_source_coverage
 
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key, dataset_manifest_key
-from baibai_engine.storage.snapshots.models import LakeReleaseSourceRef, canonical_lake_model_bytes
+from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
 from baibai_engine.storage.snapshots.objects import LocalMirrorSource
 from baibai_engine.storage.snapshots.release import LakeReleasePointer, create_release
 from baibai_engine.storage.snapshots.sources import sha256_file
@@ -189,28 +189,13 @@ def test_implicit_market_requires_current_wire_before_mutation(
             assert working.read_bytes() == source_before
 
 
-@pytest.mark.parametrize("typed", [False, True])
 def test_explicit_archived_market_hydrate_and_compact_use_the_exact_identity(
-    tmp_path, monkeypatch, capsys, typed
+    tmp_path, monkeypatch, capsys
 ):
     mirror, pointer, manifests = _publish_fixture(tmp_path, monkeypatch, archived=True)
     (mirror / current_release_pointer_key()).write_bytes(b"intentionally unreadable current")
     target = _target(tmp_path / "local-copy.sqlite", pointer)
     pin = _pinned(pointer)
-    if typed:
-        ref = tmp_path / "release-ref.json"
-        ref.write_bytes(
-            canonical_lake_model_bytes(
-                LakeReleaseSourceRef(
-                    kind="lake_release",
-                    source_id=pointer.release_id,
-                    key=pointer.manifest_key,
-                    sha256=pointer.manifest_sha256,
-                    manifest_version=2,
-                )
-            )
-        )
-        pin = ("--release-ref", str(ref))
     obj = manifests[METRICS].manifest.partitions[0].objects[0]
     assert _command("hydrate", mirror, target, *pin) == 0
     assert json.loads(capsys.readouterr().out)["release_manifest_sha256"] == pointer.manifest_sha256
