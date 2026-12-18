@@ -299,13 +299,13 @@ unset SOURCE_SHA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
 ```
 
-**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、算出済み全件の `review.assessment_sha256` を確認し、対象をすべて配信してよい場合だけ進む。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。その `review.assessment_sha256` を重複のないJSON配列として私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
 ```
 
-**配信を確認する。** 公開ジョブが返した表示内容のSHA-256を `VIEW_GENERATION` に使う。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](scripts/verify-opportunity-release.mjs)を実行する。確認済みの固定正本から、配信を意図した算出済み全評価の `review.assessment_sha256` を重複のないJSON配列として私有ファイル `EXPECTED_IDS_FILE` に用意する。検証先のAPIや表示用R2ファイルから期待集合を作らない。
+**配信を確認する。** 公開ジョブが返した表示内容のSHA-256を `VIEW_GENERATION` に使う。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](scripts/verify-opportunity-release.mjs)を実行する。同じ `SOURCE_SHA` で配信前に控えた `EXPECTED_IDS_FILE` をそのまま使う。
 
 ```bash
 node jobs/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID" \
