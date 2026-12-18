@@ -1,5 +1,6 @@
 """モデル保存と現行候補政策の接続を調べる有限の合成入力。"""
 
+import gzip
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
@@ -17,6 +18,7 @@ from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.policies.discovery import evaluate_discovery_rows
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
+from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 
 def materialize_generation(stream: ModelGenerationStream) -> ModelGeneration:
@@ -44,6 +46,15 @@ def indexed_fixture_selection(generation, tickers):
 def empty_selection(generation_id, *, tickers=("1234",)):
     fixed = generation().model_copy(update={"generation_id": generation_id})
     return indexed_fixture_selection(fixed, tickers)[1]
+
+
+def saved_selection_wire(path: Path, selection_id: str) -> bytes:
+    """Read stored selection bytes independently from its typed production decoder."""
+    with closing(connect_read_only(path)) as connection:
+        (payload,) = connection.execute(
+            "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (selection_id,)
+        ).fetchone()
+    return gzip.decompress(payload)
 
 
 def seed_retired_header(path, generation_id, identity, published_at):

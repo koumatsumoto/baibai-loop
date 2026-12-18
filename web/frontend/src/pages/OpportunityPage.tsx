@@ -273,10 +273,14 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           }} type="button" variant="outline">再読み込み</Button>
         </div>
       )}
-      {view && selected !== null && detail === undefined && (
+      {view?.status === 'ready' && selected !== null && detail === undefined && (
         <p className="text-sm text-muted-foreground" role="status">この評価は現在公開されていません。</p>
       )}
-      {view?.status === 'empty' && <p role="status">公開された評価は0件です。</p>}
+      {view?.status === 'empty' && (
+        <p role="status">
+          {selected === null ? '公開された評価は0件です。' : 'この市場の公開レポートは0件のため、指定の評価は表示できません。'}
+        </p>
+      )}
       {view?.status === 'ready' && (
         <div className={detail ? 'grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]' : 'max-w-2xl'}>
           <div className={detail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
