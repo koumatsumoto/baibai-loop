@@ -1,4 +1,4 @@
-"""Read raw prices and action events over explicitly covered ranges."""
+"""Read exact closing marks, latest observed sessions, and retained action events."""
 
 from __future__ import annotations
 
@@ -18,32 +18,6 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
 from baibai_engine.storage.sqlite.source_cache.convert import optional_float
 from baibai_engine.storage.sqlite.source_cache.coverage import range_covered, uncovered_days
 from baibai_engine.storage.sqlite.source_cache.schema import connect_current
-
-
-def read_daily_bars(sqlite_path: Path, start: date, end: date) -> list[JQuantsDailyBar] | None:
-    """Return daily bars for `[start, end]` from SQLite, or `None` if the
-    cache cannot serve the full range.
-    """
-    if not sqlite_path.exists():
-        return None
-    conn = connect_current(sqlite_path)
-    if conn is None:
-        return None
-    try:
-        conn.execute("BEGIN")
-        if not range_covered(conn, "jquants_daily_bars", start, end):
-            return None
-        rows = conn.execute(
-            "SELECT ticker, traded_at, close, turnover_value, volume, "
-            "adjustment_factor, ex_right_type, high, low "
-            "FROM jquants_daily_bars WHERE traded_at BETWEEN ? AND ? "
-            "ORDER BY ticker, traded_at",
-            (start.isoformat(), end.isoformat()),
-        ).fetchall()
-    finally:
-        conn.close()
-
-    return _daily_bars_from_rows(rows)
 
 
 def read_adjustment_factor_bars(
@@ -123,23 +97,6 @@ def read_ticker_bars(
     return bars
 
 
-def latest_daily_bar_date(sqlite_path: Path, start: date, end: date) -> date | None:
-    """Return the most recent ``traded_at`` stored within ``[start, end]``, or None.
-
-    Lets a fetch-capable bootstrap explicitly recheck the recent tail when the
-    recorded acquisition is complete but the end date has no stored bar.
-    """
-    if not sqlite_path.exists():
-        return None
-    conn = connect_current(sqlite_path)
-    if conn is None:
-        return None
-    try:
-        return read_latest_daily_bar_date(conn, start, end)
-    finally:
-        conn.close()
-
-
 def read_latest_daily_bar_date(
     connection: sqlite3.Connection, start: date, end: date
 ) -> date | None:
@@ -154,7 +111,7 @@ def read_latest_daily_bar_date(
 
 
 def _daily_bars_from_rows(rows: Iterable[tuple[Any, ...]]) -> list[JQuantsDailyBar]:
-    """Decode the same selected columns for full-universe and scoped reads."""
+    """Decode scoped marks without inventing a price for a missing or invalid row."""
     bars: list[JQuantsDailyBar] = []
     for (
         ticker,
