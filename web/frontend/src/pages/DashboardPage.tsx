@@ -25,7 +25,7 @@ import { Alert } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { EMPTY, formatHoldingPnlPct, formatJstDateTime, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
+import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -422,9 +422,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
         </TableCell>
         <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="font-medium" value={reservation.reserved_yen} />}</TableCell>
         <TableCell className="pr-5 text-right sm:pr-6">
-          {reservation.expiry_label ?? (reservation.expires_at === null ? '未指定' : (
-            <time dateTime={reservation.expires_at}>{formatJstDateTime(reservation.expires_at)} JST</time>
-          ))}
+          {reservation.expiry_label ?? '未指定'}
           {reservation.expires_at !== null && toInstant(reservation.expires_at).getTime() <= generatedTime && (
             <span className="mt-1 block whitespace-normal text-xs text-muted-foreground">期限経過・結果未確認</span>
           )}

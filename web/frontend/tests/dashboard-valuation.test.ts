@@ -168,7 +168,7 @@ describe('Dashboard valuation display', () => {
       { ...base, reservation_id: 'at-cutoff', ticker: '6666', expires_at: '2026-10-16T06:30:00Z' },
       { ...base, reservation_id: 'future', ticker: '2222', expires_at: '2026-10-16T06:31:00Z' },
       { ...base, reservation_id: 'label-only', ticker: '3333' },
-      { ...base, reservation_id: 'time-only', ticker: '4444', expiry_label: null, expires_at: '2026-10-15T16:30:00Z' },
+      { ...base, reservation_id: 'materialized-date', ticker: '4444', expiry_label: '2026-10-16', expires_at: '2026-10-15T16:30:00Z' },
       { ...base, reservation_id: 'no-deadline', ticker: '5555', expiry_label: null },
     ]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(
@@ -180,7 +180,7 @@ describe('Dashboard valuation display', () => {
     expect(row('6666')).toContain('期限経過・結果未確認')
     expect(row('2222')).not.toContain('期限経過・結果未確認')
     expect(row('3333')).not.toContain('期限経過・結果未確認')
-    expect(row('4444')).toContain('<time dateTime="2026-10-15T16:30:00Z">2026-10-16 01:30 JST</time>')
+    expect(row('4444')).toContain('>2026-10-16<')
     expect(row('4444')).not.toContain('未指定')
     expect(row('4444')).toContain('期限経過・結果未確認')
     expect(row('5555')).toContain('未指定')
