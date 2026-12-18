@@ -1,6 +1,6 @@
 import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability } from '../lib/format'
+import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability, formatValueDiscount } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
@@ -87,7 +87,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                 ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
                 : formatLocalAmount(item.current_value_per_share, currency)}</dd>
             </div>
-            {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatComparisonFraction(item.value_discount)}</dd></div>}
+            {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
             {item.value_upside != null && <div><dt>推定価値までの差（価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
             {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatExpectedProfit(item.expected_profit_per_share, currency)}</dd></div>}
             {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatComparisonFraction(item.expected_return)}</dd></div>}

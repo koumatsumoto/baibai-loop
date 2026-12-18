@@ -38,7 +38,7 @@ describe('published opportunities', () => {
     expect(html).toContain('割安の判断は未確定')
     expect(html).toContain('100.00 USD')
     expect(html).toContain('推定1株価値</dt><dd>125 USD</dd>')
-    expect(html).toContain('割安度（価値比）</dt><dd>20%</dd>')
+    expect(html).toContain('割安度（価値比）</dt><dd>20.0%</dd>')
     expect(html).toContain('推定価値までの差（価格比）</dt><dd>25%</dd>')
     expect(html).toContain('10 USD（10%）')
     expect(html).not.toMatch(/未算出|期待損益|期待収益率|利益となる確率/)
@@ -98,16 +98,19 @@ describe('published opportunities', () => {
     })
 
     it.each([
-      ['0.00000049', '0%超'], ['-0.00000049', '0%未満'], ['0', '0%'],
-    ])('distinguishes valuation near parity from exact parity in both views (%s)', (fraction, label) => {
+      ['0.242593231', '24.3%', '24.2593%'], ['-19.62195122', '-1,962.2%', '-1,962.1951%'],
+      ['0.00049', '0%超', '0.049%'], ['-0.00049', '0%未満', '-0.049%'],
+      ['0.00000049', '0%超', '0%超'], ['-0.00000049', '0%未満', '0%未満'],
+      ['0', '0.0%', '0%'],
+    ])('shows one-decimal discount separately from the price gap in both views (%s)', (fraction, discount, priceGap) => {
       const adjusted = { ...item, market, currency, value_discount: fraction, value_upside: fraction }
       const { items } = parseOpportunityView({ ...frame, market, items: [adjusted] }, route)
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items, selected: null })))
       const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
-      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（価値比）${label}`)
-      expect(detail).toContain(`割安度（価値比）</dt><dd>${label}</dd>`)
-      expect(detail).toContain(`推定価値までの差（価格比）</dt><dd>${label}</dd>`)
+      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（価値比）${discount}`)
+      expect(detail).toContain(`割安度（価値比）</dt><dd>${discount}</dd>`)
+      expect(detail).toContain(`推定価値までの差（価格比）</dt><dd>${priceGap}</dd>`)
     })
 
     it('pairs each return with its own probability, separate from the chance of a gain and model confidence', () => {
@@ -357,7 +360,7 @@ describe('published opportunities', () => {
       item: parseOpportunityView({ ...frame, items: [value] }, 'us').items[0],
     }))
     const html = render(assessed)
-    expect(html).toContain('割安度（価値比）</dt><dd>20%</dd>')
+    expect(html).toContain('割安度（価値比）</dt><dd>20.0%</dd>')
     expect(html).toContain('推定価値までの差（価格比）</dt><dd>25%</dd>')
     expect(render({ ...assessed, current_value_per_share: '0', value_discount: null, value_upside: '-1' }))
       .toContain('推定価値までの差（価格比）</dt><dd>-100%</dd>')
@@ -561,7 +564,7 @@ describe('published opportunities', () => {
     expect(html).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
     expect(html).toContain('割安の判断は未確定')
     expect(html).not.toContain('原典の留保')
-    expect(html).toMatch(/割安度[\s\S]*>20%</)
+    expect(html).toMatch(/割安度[\s\S]*>20\.0%</)
     expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).toContain('利益確率 0%（主観推定）')
     expect(html).not.toMatch(/シナリオ別の1株損益|試算（累計）/)
