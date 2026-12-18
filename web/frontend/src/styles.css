@@ -23,7 +23,6 @@
     --color-surface-subtle: var(--surface-subtle);
     --color-border-strong: var(--border-strong);
     --color-text-primary: var(--text-primary);
-    --color-text-secondary: var(--text-secondary);
     --color-chart-3: var(--chart-3);
     --color-chart-2: var(--chart-2);
     --color-chart-1: var(--chart-1);
@@ -55,7 +54,6 @@
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) * 1.4);
     --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
