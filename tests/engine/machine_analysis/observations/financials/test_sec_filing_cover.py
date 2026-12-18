@@ -123,6 +123,7 @@ def _observe(
         ("Common Stock, par value $1.66 2/0", None),
         ("Ordinary Shares, nominal value $0.01 per share and warrants", None),
         ("Common Stock ($1.00 par value)", True),  # LUV 2026 Q3 tagged 12(b) title.
+        ("Common Stock, par value $0.50 (per share)", True),  # CRK 2026 Q3 SEC cover.
         ("Common Stock ($1.00 par value) and warrants", None),
         ("Common Stock ($1.00 par value and warrants)", None),
         ("Common Stock (Class A)", None),
