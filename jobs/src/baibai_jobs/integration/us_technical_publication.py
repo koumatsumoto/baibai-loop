@@ -191,7 +191,8 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         # the separately retained acquisition input, not a later current SEC lookup.
         constituents = sha256()
         for model in financial_models:
-            constituents.update(encode_json(model.model_dump(mode="json")).encode() + b"\n")
+            # GeneratedModel preserves an already-validated JSON payload.
+            constituents.update(encode_json(dict(model)).encode() + b"\n")
         financial_descriptor: dict[str, JsonValue] = {
             "directory_sha256": finance.sec.directory_sha256,
             "directory_received_at": finance.sec.directory_received_at.isoformat()
