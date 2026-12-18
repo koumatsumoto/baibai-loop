@@ -10,7 +10,8 @@ import { verifyRelease } from './verify-opportunity-release.mjs'
 // Input keys deliberately aren't ordered; the UTC publication clock isn't part of content identity.
 const gens = ['49875d567edc926a58c56e8ffbfca24704be2c41cd91fa0226d44c12d948c275', '7af766824d5fdc6f981d4501056d0f6ea74ec6023360268110072b28d63f2a1c']
 const ids = ['a'.repeat(64), 'b'.repeat(64)]
-const expected = [gens[0], ids[0], gens[1], ids[1]]
+const jpArgs = ['JP', gens[0], ids[0]]
+const usArgs = ['US', gens[1], ids[1]]
 const fixturePassword = 'only-a-test'
 const fixtureView = i => ({ generation: gens[i], published_at: '2026-12-09T22:00:00Z', status: 'ready', schema_version: 1,
       items: [{ rationale: '見直しの根拠', quote_price: '80.125', assessment_id: ids[i], quote_date: '2026-12-09',
@@ -29,50 +30,31 @@ function serve(change = () => {}, status = 200, anonymous = 401) {
     return Response.json(body, { status })
   }
 }
-test('both verified; returns counts and independent stable identifiers, not response content', async () => {
-  assert.deepEqual(await verifyRelease(expected, fixturePassword, serve()), [0, 1].map(i => ({
-    market: ['JP', 'US'][i], count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))),
-  })))
-})
-test('checks both markets in parallel but returns receipts in JP/US order', async () => {
-  const calls = []
-  const jp = Promise.withResolvers()
-  const request = serve()
-  const pending = verifyRelease(expected, fixturePassword, async (url, options) => {
-    const market = url.split('/').pop()
-    const authenticated = !!options.headers.Authorization
-    calls.push([market, authenticated])
-    if (authenticated && market === 'jp') await jp.promise
-    return request(url, options)
-  })
-  await new Promise(setImmediate)
-  jp.resolve()
-  assert.deepEqual(calls, [['jp', false], ['us', false], ['jp', true], ['us', true]])
-  assert.deepEqual((await pending).map(receipt => receipt.market), ['JP', 'US'])
-})
-test('does not send credentials if either market allows anonymous access', async () => {
-  for (const market of ['jp', 'us']) {
+test('does not send credentials if the requested market allows anonymous access', async () => {
+  for (const args of [jpArgs, usArgs]) {
     const calls = []
-    await assert.rejects(verifyRelease(expected, fixturePassword, async (url, options) => {
-      calls.push(!!options.headers.Authorization)
-      return new Response(null, { status: url.endsWith('/' + market) ? 200 : 401 })
+    await assert.rejects(verifyRelease(args, fixturePassword, async (url, { headers }) => {
+      calls.push(!!headers.Authorization)
+      assert.ok(url.endsWith('/' + args[0].toLowerCase()))
+      return new Response(null, { status: 200 })
     }), /expected authentication to be required/)
-    assert.deepEqual(calls, [false, false])
+    assert.deepEqual(calls, [false])
   }
 })
 test('a nonempty 200 or a credible-looking generation in the body is not proof', async () => {
   for (const change of [v => { v.items[0].quote_price = '80.124' }, v => { v.generation = gens[0] },
     v => { v.market = 'JP' }, v => { v.items = [] }, v => { v.status = 'empty' }]) {
-    await assert.rejects(verifyRelease(expected, fixturePassword, serve(change)), /US:/)
+    await assert.rejects(verifyRelease(usArgs, fixturePassword, serve(change)), /US:/)
   }
-  await assert.rejects(verifyRelease([gens[0], ids[0], gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
+  await assert.rejects(verifyRelease(['US', gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
 })
 test('unpublished, unauthorized, unprotected and interrupted calls cannot pass', async () => {
-  for (const status of [401, 404, 500]) await assert.rejects(verifyRelease(expected, fixturePassword, serve(undefined, status)), /expected published/)
-  await assert.rejects(verifyRelease(expected, fixturePassword, serve(undefined, 200, 200)), /authentication to be required/)
-  await assert.rejects(verifyRelease(expected, fixturePassword, () => { throw Error('private body or credential') }),
+  for (const status of [401, 404, 500]) await assert.rejects(verifyRelease(jpArgs, fixturePassword, serve(undefined, status)), /expected published/)
+  await assert.rejects(verifyRelease(jpArgs, fixturePassword, serve(undefined, 200, 200)), /authentication to be required/)
+  await assert.rejects(verifyRelease(jpArgs, fixturePassword, () => { throw Error('private body or credential') }),
     err => !err.message.includes('private') && err.message === 'JP: Worker request failed')
-  for (const [args, pass] of [[expected.slice(0, 2), fixturePassword], [expected, '']]) {
+  for (const [args, pass] of [[jpArgs.slice(0, 2), fixturePassword], [jpArgs, ''],
+    [[gens[0], ids[0], gens[1], ids[1]], fixturePassword]]) {
     await assert.rejects(verifyRelease(args, pass, () => assert.fail('request not permitted')), /Supply VIEW_PASSWORD/)
   }
 })
@@ -133,7 +115,7 @@ test('the publication stamp must have a real calendar day and a zoned time', asy
   }
 })
 
-test('only an explicit single-market --empty can confirm a published zero-item edition', async () => {
+test('only explicit --empty can confirm a published zero-item edition', async () => {
   // SHA-256 of the publisher's {"items":[],"market":"US","schema_version":1,"status":"empty"}.
   const generation = '5cdaf2a82b494e9ba585a6050c3bf29b2d3ac9e5faaf247eaaa7fc6f2d48997c'
   const empty = { ...fixtureView(1), status: 'empty', items: [], generation }
@@ -150,8 +132,6 @@ test('only an explicit single-market --empty can confirm a published zero-item e
   })
   await assert.rejects(verifyRelease(['US', generation, ids[1]], fixturePassword,
     serve(view => Object.assign(view, empty))), /nonempty reviewed/)
-  await assert.rejects(verifyRelease([gens[0], ids[0], generation, '--empty'], fixturePassword,
-    () => assert.fail('unexpected call')), /Supply VIEW_PASSWORD/)
 
   await assert.rejects(verifyRelease(['US', gens[1], '--empty'], fixturePassword,
     serve(view => Object.assign(view, empty))), /expected generation/)
@@ -229,7 +209,6 @@ test('malformed or contradictory independent expected sets fail before any reque
   }
   await writeFile(file, JSON.stringify([ids[1]]))
   await assert.rejects(verifyRelease(args, fixturePassword, noRequest), /contain the requested assessment hash/)
-  await assert.rejects(verifyRelease([...expected, '--expected-ids-file', file], fixturePassword, noRequest), /Supply VIEW_PASSWORD/)
   await assert.rejects(verifyRelease(['JP', gens[0], ids[0], '--expected-ids-file', ''],
     fixturePassword, noRequest), /Supply VIEW_PASSWORD/)
 })
