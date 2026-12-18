@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.screening_sqlite import make_master_records
+from tests.jobs.integration.test_listing_master_current import read_current_listing_master
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     CalendarAttempt,
@@ -32,7 +33,6 @@ from baibai_jobs.integration.jp_listing_refresh import refresh_current_jp_listin
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     NasdaqDirectoryVersion,
-    read_current_listing_master,
     refresh_current_listing_master,
 )
 

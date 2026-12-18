@@ -5,7 +5,15 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from tests.jobs.integration.test_listing_master_current import _AT, _DAY, _JP, _US, _refresh, _Store
+from tests.jobs.integration.test_listing_master_current import (
+    _AT,
+    _DAY,
+    _JP,
+    _US,
+    _refresh,
+    _Store,
+    read_current_listing_master,
+)
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
@@ -23,7 +31,6 @@ from baibai_jobs.integration.listing_master_current import (
     RakutenListingBinding,
     apply_listing_market_update,
     prepare_rakuten_scope_update,
-    read_current_listing_master,
 )
 
 _BW = ObservedListing(("XNYS", "BW"), "Synthetic BW", "not_flagged_fund")

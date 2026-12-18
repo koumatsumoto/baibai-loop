@@ -8,7 +8,11 @@ import pytest
 from tests.helpers.alpaca_assets import SHORT_CLOSE as _ALPACA_CLOSE
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.alpaca_assets import receipt as _receipt
-from tests.jobs.integration.test_listing_master_current import _refresh, _Store
+from tests.jobs.integration.test_listing_master_current import (
+    _refresh,
+    _Store,
+    read_current_listing_master,
+)
 from tests.jobs.integration.test_us_technical_input import _CUTOFF as _TECHNICAL_CUTOFF
 from tests.jobs.integration.test_us_technical_input import _DAYS, _calendars
 
@@ -27,7 +31,6 @@ from baibai_jobs.integration.listing_master_current import (
     RakutenListingBinding,
     apply_listing_market_update,
     prepare_rakuten_scope_update,
-    read_current_listing_master,
 )
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
