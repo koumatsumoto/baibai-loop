@@ -8,7 +8,7 @@ from json import dumps, loads
 
 import pytest
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
-from tests.jobs.integration.test_listing_master_current import _Store
+from tests.jobs.integration.test_listing_master_current import _Store, read_current_listing_master
 from tests.jobs.integration.test_us_market_daily import (
     _FRI,
     _FRI_ORIGIN,
@@ -37,7 +37,6 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 )
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_split_current
-from baibai_jobs.integration.listing_master_current import read_current_listing_master
 from baibai_jobs.integration.us_sec_prepared import (
     PreparedUSFinancialPin,
     prepare_us_financial,

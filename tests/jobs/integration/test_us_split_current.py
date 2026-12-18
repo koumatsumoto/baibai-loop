@@ -458,7 +458,7 @@ def test_jp_only_master_replacement_keeps_original_us_object_without_vendor_retr
     jp = _Store()
     assert _refresh(jp, "JP", (_JP,)) == "updated"
     master = decode_current_listing_master(src.listing_bytes)
-    from baibai_jobs.integration.listing_master_current import read_current_listing_master
+    from tests.jobs.integration.test_listing_master_current import read_current_listing_master
 
     version_a = {**master, **read_current_listing_master(jp)}
     pin = encode_current_listing_master(version_a)

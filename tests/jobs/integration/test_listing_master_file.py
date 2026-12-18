@@ -6,7 +6,12 @@ import json
 from pathlib import Path
 
 import pytest
-from tests.jobs.integration.test_listing_master_current import _JP, _US, _refresh
+from tests.jobs.integration.test_listing_master_current import (
+    _JP,
+    _US,
+    _refresh,
+    read_current_listing_master,
+)
 from tests.jobs.integration.test_listing_master_rakuten import (
     _attach,
     _snapshot,
@@ -27,7 +32,6 @@ from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     pin_current_listing_master,
     read_current_listing_market,
-    read_current_listing_master,
 )
 
 

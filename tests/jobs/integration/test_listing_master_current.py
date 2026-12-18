@@ -13,13 +13,16 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    CurrentListingMarket,
     NasdaqDirectoryVersion,
+    decode_current_listing_master,
 )
 from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
+from baibai_engine.storage.objects.r2 import CheckedObjectMetadataReader
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     ListingUpdateStatus,
-    read_current_listing_master,
+    read_current_listing_master_bytes,
     refresh_current_listing_master,
 )
 
@@ -43,6 +46,14 @@ class _Store(CheckedMemoryR2Store):
         if before is not None:
             before()
         return super().put_file(key, path, if_match=if_match, if_none_match=if_none_match, **fields)
+
+
+def read_current_listing_master(
+    store: CheckedObjectMetadataReader,
+) -> dict[ListingMarket, CurrentListingMarket]:
+    """Check the saved bytes with the production reader and decode both markets."""
+    body = read_current_listing_master_bytes(store)
+    return decode_current_listing_master(body) if body is not None else {}
 
 
 def _refresh(

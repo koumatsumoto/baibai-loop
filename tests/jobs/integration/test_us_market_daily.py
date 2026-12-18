@@ -13,7 +13,12 @@ import pytest
 from httpx2 import MockTransport
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.r2_store import VerifiedMemoryR2Store
-from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
+from tests.jobs.integration.test_listing_master_current import (
+    _JP,
+    _refresh,
+    _Store,
+    read_current_listing_master,
+)
 from tests.jobs.integration.test_us_daily_handoff import _ENV, _PRIVATE_HEADER, _whole
 from tests.jobs.integration.test_us_daily_prices import _payload
 from tests.jobs.integration.test_us_technical_input import _DAYS
@@ -32,7 +37,6 @@ from baibai_jobs.integration import listing_master_current, us_market_daily
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     apply_listing_market_update,
-    read_current_listing_master,
 )
 
 _TUE = date(2026, 11, 24)

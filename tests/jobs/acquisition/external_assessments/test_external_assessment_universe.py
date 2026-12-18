@@ -3,12 +3,12 @@
 from dataclasses import replace
 
 from tests.helpers.external_assessment_universe import build_current_listings
+from tests.jobs.integration.test_listing_master_current import read_current_listing_master
 
 from baibai_jobs.acquisition.external_assessments.daily import initialize
 from baibai_jobs.acquisition.external_assessments.universe import current_listing_universe
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
-    read_current_listing_master,
 )
 
 
