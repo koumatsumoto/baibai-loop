@@ -58,9 +58,7 @@ def evaluation(document, review=None, *, now=NOW, refresh_hash=True):
     )
 
 
-def _archived_pair(
-    connection, document=None, review=None, *, number=1, now=NOW, supersedes=None
-):
+def _archived_pair(connection, document=None, review=None, *, number=1, now=NOW, supersedes=None):
     if document is None:
         document, review = pair_payload(review_number=number + 1)
     identity = assessment_id(number)
@@ -727,9 +725,7 @@ def test_microsecond_publication_order_precedes_assessment_id_order(connection):
     first_time = datetime.fromisoformat("2026-10-14T16:06:00.000100+09:00")
     second_time = datetime.fromisoformat("2026-10-14T16:06:00.000400+09:00")
     first = _archived_pair(connection, number=8, now=first_time)
-    second = _archived_pair(
-        connection, number=1, now=second_time, supersedes=first.assessment_id
-    )
+    second = _archived_pair(connection, number=1, now=second_time, supersedes=first.assessment_id)
     assert first.assessment_id > second.assessment_id
     selected = latest_assessment_id(connection, "1234")
     assert selected == second.assessment_id
