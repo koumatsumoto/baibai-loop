@@ -124,15 +124,16 @@ describe('deep links into the current market publication', () => {
     }
   })
 
-  async function renderPublication(path: string, view: OpportunityView) {
+  async function renderPublication(path: string, view: OpportunityView | 'unpublished' | 'error') {
     // SSR cannot run the page's fetch effect. Provide its completed state only;
     // route matching, search parameters, document order, and links are the real page.
+    const state = typeof view === 'string' ? { status: view } : { status: 'loaded', view }
     vi.resetModules()
     vi.doMock('react', async original => {
       const react = await original<typeof import('react')>()
       return { ...react, useState: (initial: unknown) => react.useState(
         typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
-          ? { status: 'loaded', view }
+          ? state
           : initial,
       ) }
     })
@@ -220,13 +221,30 @@ describe('deep links into the current market publication', () => {
     expect(html).not.toMatch(/市場探索または銘柄指定|売買を指示|候補を選ぶと/)
   })
 
-  it.each(['ready', 'empty'] as const)('explains a missing bookmarked assessment before the %s market list', async status => {
-    const html = await renderPublication('/opportunities/us?assessment=removed', {
-      ...view, status, items: status === 'ready' ? [entry] : [],
-    })
+  it('explains a missing bookmarked assessment before the ready market list', async () => {
+    const html = await renderPublication('/opportunities/us?assessment=removed', view)
     const missing = html.indexOf('この評価は現在公開されていません。')
-    const current = html.indexOf(status === 'ready' ? '公開レポート' : '公開された評価は0件です。')
     expect(missing).toBeGreaterThanOrEqual(0)
-    expect(current).toBeGreaterThan(missing)
+    expect(html.indexOf('公開レポート')).toBeGreaterThan(missing)
+  })
+
+  it.each([
+    ['', '公開された評価は0件です。'],
+    ['?assessment=removed', 'この市場の公開レポートは0件のため、指定の評価は表示できません。'],
+  ])('renders one status for a published empty market (%s)', async (search, message) => {
+    const html = await renderPublication('/opportunities/us' + search, { ...view, status: 'empty', items: [] })
+    const statuses = [...html.matchAll(/<p\b[^>]*role="status"[^>]*>([^<]+)<\/p>/g)].map(([, text]) => text)
+    expect(statuses).toEqual([message])
+    expect(html).toMatch(/<h1\b[^>]*>割安評価 · 米国株<\/h1>/)
+    expect(html).not.toContain('の評価詳細"')
+  })
+
+  it.each([
+    ['unpublished', 'status', 'この市場の評価は未公開です。'],
+    ['error', 'alert', '評価を読み込めませんでした。'],
+  ] as const)('preserves the %s message when visiting an old link', async (state, role, message) => {
+    const html = await renderPublication('/opportunities/us?assessment=removed', state)
+    expect(html).toContain('<p role="' + role + '">' + message + '</p>')
+    expect(html).not.toMatch(/0件|現在公開されていません/)
   })
 })
