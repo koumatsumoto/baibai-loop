@@ -177,9 +177,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             try:
                 write_text_atomic(args.out, content)
             except OSError as error:
-                raise ValueError(
-                    "could not confirm selection context export to --out"
-                ) from error
+                raise ValueError("could not confirm selection context export to --out") from error
         out.write(content)
         return 3 if payload["status"] == "inputs_required" else 0
     except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
