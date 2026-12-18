@@ -67,7 +67,6 @@ from baibai_jobs.publication.machine_current import read_machine_current
 from baibai_jobs.publication.machine_origin import current_daily_run
 from baibai_jobs.publication.snapshot_publication import daily_external_readback_dir
 
-
 _NATIVE_EDINET_HANDOFF_SOURCES = frozenset({"edinet-list", "edinet-metrics", "edinet-facts"})
 
 
