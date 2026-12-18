@@ -236,12 +236,36 @@ def _read_collection[Collection: (ModelGeneration, ModelInputSlice)](
     subjects: Sequence[str] | None,
 ) -> Collection:
     scope = None if subjects is None else canonical_json(tuple(subjects))
-    rows = connection.execute(
-        "SELECT model_id,subject,calculation_revision,payload_gzip FROM generated_model "
-        "WHERE generation_id=? AND (? IS NULL OR subject IN "
-        "(SELECT value FROM json_each(?))) ORDER BY model_id,subject",
-        (metadata.generation_id, scope, scope),
-    )
+    if subjects is not None and len(subjects) <= 32:
+        # For a named slice or candidate page, seek the stored model keys before
+        # the subjects. Use stored keys even for legacy or out-of-plan rows.
+        rows = connection.execute(
+            """
+            WITH RECURSIVE model_keys(model_id) AS (
+                SELECT min(model_id) FROM generated_model WHERE generation_id=?1
+                UNION ALL
+                SELECT (
+                    SELECT min(saved.model_id) FROM generated_model AS saved
+                    WHERE saved.generation_id=?1 AND saved.model_id>model_keys.model_id
+                )
+                FROM model_keys WHERE model_id IS NOT NULL
+            )
+            SELECT model_id,subject,calculation_revision,payload_gzip FROM generated_model
+            WHERE generation_id=?1
+                AND model_id IN (SELECT model_id FROM model_keys WHERE model_id IS NOT NULL)
+                AND subject IN (SELECT value FROM json_each(?2))
+            ORDER BY model_id,subject
+            """,
+            (metadata.generation_id, scope),
+        )
+    else:
+        # A wide slice is faster as one ordered generation scan.
+        rows = connection.execute(
+            "SELECT model_id,subject,calculation_revision,payload_gzip FROM generated_model "
+            "WHERE generation_id=? AND (? IS NULL OR subject IN "
+            "(SELECT value FROM json_each(?))) ORDER BY model_id,subject",
+            (metadata.generation_id, scope, scope),
+        )
     models = tuple(_decode_model(*row) for row in rows)
     # Keep decoded models and nested metadata typed: dumping a temporary
     # generation would recursively copy every retained owner payload again.
