@@ -322,14 +322,9 @@ def _label_financial_ratios(
 def project_generated_inputs(
     saved: ModelInputSlice,
     *,
-    company_growth_periods: int | None = 12,
     detail_targets: Set[str] = frozenset(),
 ) -> dict[str, JsonValue]:
     """モデル固有の意味を維持し、未生成と生成内の欠測を区別して提示する。"""
-    # 保存した原文に注記を添えるだけのときは、成長モデルの投影は不要。
-    from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-        project_company_growth,
-    )
     from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 
     securities: dict[str, object] = {}
@@ -354,15 +349,9 @@ def project_generated_inputs(
                 financial_index = index
             payload: dict[str, JsonValue]
             if scope == "stock" and model.model_id == "company_growth":
-                if ticker in detail_targets:
-                    # 検証後に再シリアライズすると、旧保存の未収録欄や整数表現を変えてしまう。
-                    CompanyGrowth.model_validate(model.payload)
-                    payload = deepcopy(model.payload)
-                else:
-                    payload = project_company_growth(
-                        model.payload, ticker=ticker, periods=company_growth_periods
-                    )
-                    payload["full_result_ref"] = f"/inputs/generation/models/{index}/payload"
+                # 銘柄調査は保存済みの成長モデルを読む。型を確かめても原文は再シリアライズしない。
+                CompanyGrowth.model_validate(model.payload)
+                payload = deepcopy(model.payload)
             elif model.model_id == "market_context":
                 payload = _project_market_context(
                     model.payload, full_result_ref=f"/inputs/generation/models/{index}/payload"

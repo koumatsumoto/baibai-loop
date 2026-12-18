@@ -12,9 +12,6 @@ from tests.engine.machine_analysis.models.company_growth.test_pdf_annual_compari
 from tests.engine.machine_analysis.observations.financials.test_pdf_selection import models
 from tests.helpers.pdf_statements import ASOF, base, pages
 
-from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-    project_company_growth,
-)
 from baibai_engine.machine_analysis.models.company_growth.calculations import build_changes
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 from baibai_engine.machine_analysis.models.company_growth.pdf_selection import apply_pdf_changes
@@ -167,9 +164,7 @@ def test_l3_and_financial_path_keep_unverified_comparison_without_a_company_veto
     docs, pdf = revised_inputs()
     generated = models(documents=docs, pdfs=[pdf])
     growth = generated[1]
-    projected = project_company_growth(growth.payload, ticker="9268")
-    yoy = projected["latest_observations"]["annual_ttm"]["yoy"]
-    by_metric = {item["metric"]: item for item in yoy}
+    by_metric = comparisons(growth, "annual_ttm")
     for metric in ("sales", "operating_profit", "parent_profit", "operating_margin"):
         assert by_metric[metric]["reason"] == REASON
         assert by_metric[metric]["from_value"] is None

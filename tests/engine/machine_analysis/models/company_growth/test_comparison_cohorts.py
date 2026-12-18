@@ -15,9 +15,6 @@ from tests.engine.machine_analysis.observations.financials.test_pdf_selection im
 )
 from tests.helpers.pdf_statements import statement
 
-from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-    project_company_growth,
-)
 from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
 from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
     _change,
@@ -113,15 +110,6 @@ def test_selected_pdf_only_changes_its_native_cohort_and_its_projected_compariso
     assert reader.comparison_prior(short_reported, pdf_change) == ()
     assert reader.year_over_year(current.model_copy(), "sales") == ()
 
-    projection = project_company_growth(generated.payload, ticker=quarter.ticker, periods=1)
-    (row,) = projection["reported"]["rows"]
-    assert (row["fiscal_period"], row["values"][0]) == ("1Q", 106_641_000_000)
-    table = projection["reported_yoy"]
-    (sales,) = [entry for entry in table["rows"] if entry[2] == "sales"]
-    assert sales[table["columns"].index("target_cohort")] == row["cohort"]
-    assert sales[table["columns"].index("native_prior_cohorts")] == []
-    yoy = projection["latest_observations"]["quarter"]["yoy"]
-    assert [item["target_cohort"] for item in yoy] == [row["cohort"]] * len(yoy)
     assert canonical_json(generated.payload) == before
 
 
@@ -340,21 +328,11 @@ def test_window_can_clip_a_real_native_prior_without_erasing_historical_comparis
     assert screened["reason"] == "saved_comparison_operands_unavailable"
     assert screened["difference"] is screened["rate"] is None
     assert screened["native_prior_cohorts"] == reader.saved_change(saved)["native_prior_cohorts"]
-    view = project_company_growth(clipped, ticker=growth.subject, periods=1)
-    reported = view["reported_yoy"]
-    (sales,) = [
-        dict(zip(reported["columns"], row, strict=True))
-        for row in reported["rows"]
-        if row[2] == "sales"
-    ]
-    assert sales["rate"] == saved.rate
-    assert sales["native_prior_cohorts"] == screened["native_prior_cohorts"]
-    assert sales["prior_evidence_status"] == "outside_saved_window"
-    quarter_yoy = view["latest_observations"]["quarter"]["yoy"]
-    assert (
-        next(item for item in quarter_yoy if item["metric"] == "sales")["prior_evidence_status"]
-        == "outside_saved_window"
-    )
+    retained = CompanyGrowthReader(clipped)
+    current = retained.observation(retained.latest_period, "quarter")
+    (saved_quarter,) = retained.year_over_year(current, "sales")
+    assert saved_quarter.rate == saved.rate
+    assert retained.prior_evidence_issues((saved_quarter,)) == ("outside_saved_window",)
     assert not {item["path_id"] for item in discovery_paths((financial, growth, technical))} & {
         "business_expansion",
         "operating_recovery",
@@ -362,7 +340,7 @@ def test_window_can_clip_a_real_native_prior_without_erasing_historical_comparis
 
 
 @pytest.mark.parametrize("invalid_prior", ["missing_period", "changed_amount"])
-def test_l3_labels_missing_or_invalid_prior_expected_inside_saved_window(invalid_prior):
+def test_missing_or_invalid_prior_expected_inside_saved_window(invalid_prior):
     _, growth, _ = models(
         documents=(document(True), prior_quarter(), document()),
         pdfs=(),
@@ -376,17 +354,12 @@ def test_l3_labels_missing_or_invalid_prior_expected_inside_saved_window(invalid
             if item["measurement"] in {"quarter", "reported"}:
                 item["metrics"]["sales"]["value"] += 1
     before = canonical_json(payload)
-    result = project_company_growth(payload, ticker=growth.subject, periods=1)
-    quarter = result["latest_observations"]["quarter"]["yoy"]
-    (sales,) = [item for item in quarter if item["metric"] == "sales"]
-    assert sales["rate"] > 0
-    assert sales["prior_evidence_status"] == "missing_or_invalid_saved_prior"
-    table = result["reported_yoy"]
-    (reported,) = [row for row in table["rows"] if row[2] == "sales"]
-    assert (
-        reported[table["columns"].index("prior_evidence_status")]
-        == "missing_or_invalid_saved_prior"
-    )
+    reader = CompanyGrowthReader(payload)
+    for measurement in ("quarter", "reported"):
+        latest = reader.observation(reader.latest_period, measurement)
+        (sales,) = reader.year_over_year(latest, "sales")
+        assert sales.rate > 0
+        assert reader.prior_evidence_issues((sales,)) == ("missing_or_invalid_saved_prior",)
     assert canonical_json(payload) == before
 
 

@@ -9,9 +9,6 @@ from unittest.mock import patch
 import pytest
 from tests.helpers.generated_selection import seed_generated_selection
 
-from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-    project_company_growth,
-)
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.selection import (
     parse_selection,
@@ -25,6 +22,7 @@ from baibai_engine.machine_analysis.models.company_growth.calculations import (
 )
 from baibai_engine.machine_analysis.models.company_growth.generation import generate_company_growth
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth, InputRelease
+from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     normalize_financial_summary,
 )
@@ -461,8 +459,7 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
         == expected["comparison_basis"]
         == "source_reported_economic_scope_unverified"
     )
-    assert projected["reported"]["rows"][0]["values"][:3] == [200, 30, 25]
-    assert projected["reported_yoy"]["rows"][0][5:8] == [100, 100, 1]
+    assert projected == expected
     assert saved.inputs.generation.result("company_growth", "1234").payload == expected
     assert selection_sha256(saved) == selection_sha256(selected)
     assert selection_sha256(saved) != selection_sha256(baseline)
@@ -519,7 +516,7 @@ def test_current_selection_without_growth_keeps_its_serialized_inputs(tmp_path):
 
 
 @pytest.mark.parametrize("start", [None, date(2021, 6, 30)])
-def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged(
+def test_growth_research_leaves_fixed_inputs_and_requested_range_unchanged(
     tmp_path, monkeypatch, start
 ):
     records = [
@@ -543,32 +540,13 @@ def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged
         lambda **_kw: pytest.fail("inputs recollected"),
     )
 
-    def displayed(periods=12):
-        return project_generated_inputs(saved.inputs.generation, company_growth_periods=periods)[
-            "securities"
-        ]["1234"]["company_growth"]
-
-    compact = displayed()
-    assert compact["saved_scope"]["requested_start"] == (start.isoformat() if start else None)
-    assert compact["saved_scope"]["requested_end"] == "2025-03-31"
-    assert compact["display_scope"]["period_count"] == 12
-    assert len(compact["reported"]["rows"]) == 12
-    assert compact["reported"]["rows"][0]["values"][:3] == [100, 20, 10]
-    assert compact["reported"]["rows"][0]["missing"]["reported_basic_eps"] == "not_observed"
-    assert compact["documents"]["d1"]["disclosure_number"] == "synthetic-2022-1"
-    # These must be the already saved calculations, including prior operands outside the display.
-    columns = compact["reported_yoy"]["columns"]
-    first = dict(zip(columns, compact["reported_yoy"]["rows"][0], strict=True))
-    assert first["from_end"] == "2021-06-30"
-    assert first["from_value"] == 100
-    assert first["rate"] == 0
-    assert "periods" not in compact
-    assert compact["full_result_ref"] == "/inputs/generation/models/0/payload"
-
-    assert displayed(16)["display_scope"]["period_count"] == 16
-    full = displayed(None)
-    assert full["display_scope"]["period_count"] == len(growth["periods"])
-    assert full["display_scope"]["latest_period_limit"] is None
+    displayed = project_generated_inputs(saved.inputs.generation, detail_targets={"1234"})[
+        "securities"
+    ]["1234"]["company_growth"]
+    assert displayed == growth
+    assert displayed["requested_start"] == (start.isoformat() if start else None)
+    assert displayed["requested_end"] == "2025-03-31"
+    assert "full_result_ref" not in displayed
     assert saved.model_dump(mode="json") == original
     assert selection_sha256(saved) == digest
 
@@ -633,7 +611,7 @@ def test_unknown_times_without_an_observed_change_do_not_invent_a_revision_confl
     assert amount(result[-1], "quarter", "sales").value == 130
 
 
-def test_compact_growth_keeps_quarter_and_annual_conflict_and_reported_cash_flow():
+def test_saved_growth_keeps_quarter_and_annual_conflict_and_reported_cash_flow():
     periods = states(
         [
             document(2023, 1, 100, 30, 40),
@@ -653,41 +631,37 @@ def test_compact_growth_keeps_quarter_and_annual_conflict_and_reported_cash_flow
     )
     saved = growth.model_dump(mode="json")
     original = deepcopy(saved)
-    projected = project_company_growth(saved, ticker="1234")
-    latest = projected["latest_observations"]
-
-    def values(measurement):
-        view = latest[measurement]
-        return dict(zip(view["columns"], view["row"]["values"], strict=True))
-
-    assert values("quarter")["parent_profit"] == 8
-    assert values("annual_ttm")["parent_profit"] == 118
-    quarter_change = next(c for c in latest["quarter"]["yoy"] if c["metric"] == "parent_profit")
-    annual_change = next(c for c in latest["annual_ttm"]["yoy"] if c["metric"] == "parent_profit")
-    assert quarter_change["rate"] == pytest.approx(-0.2)
-    assert annual_change["from_value"] == 70
-    assert annual_change["to_value"] == 118
-    assert annual_change["rate"] == pytest.approx(48 / 70)
-    assert latest["annual_ttm"]["row"]["period_start"] == "2024-07-01"
-    assert values("balance")["net_assets"] == 150
-    assert latest["balance"]["row"]["period_start"] == "2025-06-30"
-    cf = projected["reported_cash_flow"]
-    assert cf["measurement"] == "reported_FY_or_year_to_date_not_single_quarter"
-    assert [row["values"][0] for row in cf["rows"]] == [None, 110, None, 105, None]
-    assert cf["rows"][-1]["missing"]["operating_cash_flow"] == "not_observed"
-    for view in latest.values():
-        for ref in view["row"]["sources"]:
-            assert ref in projected["documents"]
+    reader = CompanyGrowthReader(saved)
+    latest = reader.latest_period
+    quarter = reader.observation(latest, "quarter")
+    annual = reader.observation(latest, "annual_ttm")
+    balance = reader.observation(latest, "balance")
+    assert quarter.metrics["parent_profit"].value == 8
+    assert annual.metrics["parent_profit"].value == 118
+    (quarter_change,) = reader.year_over_year(quarter, "parent_profit")
+    (annual_change,) = reader.year_over_year(annual, "parent_profit")
+    assert quarter_change.rate == pytest.approx(-0.2)
+    assert annual_change.from_value == 70
+    assert annual_change.to_value == 118
+    assert annual_change.rate == pytest.approx(48 / 70)
+    assert annual.period_start == date(2024, 7, 1)
+    assert balance.metrics["net_assets"].value == 150
+    assert balance.period_start == date(2025, 6, 30)
+    cash = [
+        reader.observation(period, "reported").metrics["operating_cash_flow"]
+        for period in reader.model.periods
+    ]
+    assert [item.value for item in cash] == [None, 110, None, 105, None]
+    assert cash[-1].reason == "not_observed"
     assert saved == original
-    # The saved TTM/YoY survive even when their old operands are outside the payload.
-    latest_only = {**saved, "periods": saved["periods"][-1:]}
-    narrow = project_company_growth(latest_only, ticker="1234")["latest_observations"]
-    for measurement, view in latest.items():
-        assert narrow[measurement]["row"]["values"] == view["row"]["values"]
-        assert narrow[measurement]["yoy"] == view["yoy"]
+    # Already recorded TTM/YoY survive even when the old operands are outside the payload.
+    narrow = CompanyGrowthReader({**saved, "periods": saved["periods"][-1:]})
+    for comparison in (quarter_change, annual_change):
+        kept = narrow.observation(narrow.latest_period, comparison.measurement)
+        assert narrow.year_over_year(kept, "parent_profit") == (comparison,)
 
 
-def test_compact_growth_does_not_replace_latest_missing_ttm_with_old_fy():
+def test_saved_growth_does_not_replace_latest_missing_ttm_with_old_fy():
     periods = states(
         [document(2024, 4, 400, 80, 100), document(2025, 2, 220, 30, 20)],
         sector="銀行業",
@@ -700,12 +674,12 @@ def test_compact_growth_does_not_replace_latest_missing_ttm_with_old_fy():
         periods=periods,
         changes=build_changes(periods),
     )
-    projected = project_company_growth(growth.model_dump(mode="json"), ticker="1234")
-    latest = projected["latest_observations"]["annual_ttm"]
-    assert latest["row"]["period_end"] == "2025-09-30"
-    assert latest["row"]["values"] == [None, None, None, None]
-    assert latest["row"]["missing"]["parent_profit"] == "matching_period_not_observed"
-    assert latest["row"]["missing"]["operating_margin"] == "not_applicable_to_financial_sector"
+    reader = CompanyGrowthReader(growth.model_dump(mode="json"))
+    latest = reader.observation(reader.latest_period, "annual_ttm")
+    assert latest.period_end == date(2025, 9, 30)
+    assert [value.value for value in latest.metrics.values()] == [None, None, None, None]
+    assert latest.metrics["parent_profit"].reason == "matching_period_not_observed"
+    assert latest.metrics["operating_margin"].reason == "not_applicable_to_financial_sector"
 
 
 @pytest.mark.parametrize("derived", ["quarter", "annual_ttm"])
