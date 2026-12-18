@@ -14,17 +14,17 @@ from tests.helpers.assessment_v1 import (
 )
 from tests.helpers.db_seed import seed_historical_assessment
 
+from baibai_engine.investment_judgment.independent_review.contracts import AssessmentReview
 from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
+    UnpublishedAssessment,
     assessment_core_hash,
+    evaluate_assessment,
 )
 from baibai_engine.investment_judgment.stock_assessment.price_value import (
     reviewed_price_value_case,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    AssessmentStoreService,
-    load_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 
@@ -49,13 +49,22 @@ def _claim(*, status="supported_at_quote", ceiling=None):
     return raw, review
 
 
-def _save(path, raw, review):
+def _archive(path, raw, review):
     update_review_hash(raw, review)
-    return AssessmentStoreService(path, clock=lambda: NOW).publish_reviewed_assessment(
-        assessment_id(),
-        raw,
-        review,
+    result = evaluate_assessment(
+        StockAssessmentDocument.model_validate(raw),
+        review=AssessmentReview.model_validate(review),
+        identity=UnpublishedAssessment.DRAFT,
+        now=NOW,
     )
+    if result.errors:
+        raise ValueError("; ".join(result.errors))
+    identity = assessment_id()
+    seed_historical_assessment(
+        path, {"assessment_id": identity, "document": raw, "review": review}, NOW
+    )
+    with closing(connect_read_only(path)) as conn:
+        return load_reviewed_assessment(conn, identity)
 
 
 @pytest.mark.parametrize("status", ["supported_at_quote", "not_supported_at_quote", "undetermined"])
@@ -74,7 +83,7 @@ def test_exact_ordinary_claim_is_independent_of_account_and_need_not_have_earnin
     raw["conclusion"]["stance"] = "uncertain"
     review["recalculated_projections"] = []
     path = tmp_path / "app"
-    pair = _save(path, raw, review)
+    pair = _archive(path, raw, review)
     with closing(connect_read_only(path)) as conn:
         reread = load_reviewed_assessment(conn, pair.assessment_id)
     output = reviewed_price_value_case(reread)
@@ -99,7 +108,7 @@ def test_stated_reversal_retains_exact_ceiling_or_just_prose(tmp_path, ceiling):
     raw["price_value_case"]["price_only_condition"]["ceiling_yen"] = ceiling
     # One official document can report the price and a separate ordinary-share right.
     raw["input_snapshot"]["facts"][0]["source_ids"] = ["annual"]
-    pair = _save(tmp_path / "app", raw, review)
+    pair = _archive(tmp_path / "app", raw, review)
     condition = pair.document.price_value_case.price_only_condition
     assert condition.ceiling_yen == (None if ceiling is None else Decimal(ceiling))
     assert reviewed_price_value_case(pair)["price_only_condition"] == condition.model_dump(
@@ -169,7 +178,7 @@ def test_new_case_refuses_false_evidence_or_unfounded_condition(tmp_path, change
         )
         raw["input_snapshot"]["facts"][0][field] = value
     with pytest.raises(ValueError, match=message):
-        _save(tmp_path / "app", raw, review)
+        _archive(tmp_path / "app", raw, review)
 
 
 def test_absence_is_an_archived_fact_not_undetermined_or_a_new_publication(tmp_path):
@@ -179,13 +188,14 @@ def test_absence_is_an_archived_fact_not_undetermined_or_a_new_publication(tmp_p
         assessment_core_hash(StockAssessmentDocument.model_validate(doc))
         == saved["review"]["reviewed_assessment_sha256"]
     )
-    writer = AssessmentStoreService(tmp_path / "app", clock=lambda: NOW)
+    path = tmp_path / "app"
     with pytest.raises(ValueError, match="explicit price_value_case"):
-        writer.publish_reviewed_assessment(saved["assessment_id"], doc, saved["review"])
-    seed_historical_assessment(tmp_path / "app", saved, NOW)
-    retried = writer.publish_reviewed_assessment(saved["assessment_id"], doc, saved["review"])
-    assert reviewed_price_value_case(retried) is None
-    assert "price_value_case" not in retried.document.model_dump(mode="json")
+        _archive(path, doc, saved["review"])
+    seed_historical_assessment(path, saved, NOW)
+    with closing(connect_read_only(path)) as conn:
+        archived = load_reviewed_assessment(conn, saved["assessment_id"])
+    assert reviewed_price_value_case(archived) is None
+    assert "price_value_case" not in archived.document.model_dump(mode="json")
     raw, review = _claim(status="undetermined")
     raw["valuation"].update(
         status="unresolved",
@@ -198,7 +208,7 @@ def test_absence_is_an_archived_fact_not_undetermined_or_a_new_publication(tmp_p
     )
     raw["conclusion"]["stance"] = "uncertain"
     review["recalculated_projections"] = []
-    output = reviewed_price_value_case(_save(tmp_path / "new", raw, review))
+    output = reviewed_price_value_case(_archive(tmp_path / "new", raw, review))
     assert output["status"] == "undetermined"
     assert output["observed_quote"] is None
     assert output["price_compatible_conditions"] is None
@@ -223,7 +233,7 @@ def _deadline(raw, day, *, reported=None, fact_kind="last_eligible_trade_date"):
 def test_one_off_entitlement_retains_last_trade_or_explicit_unknown(tmp_path, day):
     raw, review = _claim()
     _deadline(raw, day, fact_kind="last_eligible_trade_date" if day else "other")
-    pair = _save(tmp_path / "app", raw, review)
+    pair = _archive(tmp_path / "app", raw, review)
     assert reviewed_price_value_case(pair)["acquisition_limit"] == {
         "value_fact_id": "right_cutoff",
         "last_eligible_trade_date": day,
@@ -257,7 +267,7 @@ def test_right_deadline_cannot_be_invented_or_extended(tmp_path, fault, message)
     if fault == "date_only":
         raw["price_value_case"]["value_fact_ids"] = ["right_cutoff"]
     with pytest.raises(ValueError, match=message):
-        _save(tmp_path / "app", raw, review)
+        _archive(tmp_path / "app", raw, review)
 
 
 def test_a_known_time_limit_in_the_cited_thesis_cannot_be_silently_dropped(tmp_path):
@@ -265,4 +275,4 @@ def test_a_known_time_limit_in_the_cited_thesis_cannot_be_silently_dropped(tmp_p
     _deadline(raw, "2026-10-14")
     raw["price_value_case"].pop("acquisition_limit")
     with pytest.raises(ValueError, match="must bind"):
-        _save(tmp_path / "app", raw, review)
+        _archive(tmp_path / "app", raw, review)
