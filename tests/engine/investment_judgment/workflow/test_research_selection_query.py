@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 from tests.helpers.db_seed import seed_ledger
-from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.ledger import load_portfolio_ledger
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.workflow import selection_query
 from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
@@ -26,8 +26,8 @@ def context(path, *, selected=None, known_at=NOW, comparisons=(), scope="discove
     return load_generated_selection_context(
         request=ResearchRequest(text="request", scope=scope, requested_tickers=tickers),
         research_as_of=None,
-        generation_id=None if selected is None else selected.inputs.generation.generation_id,
-        screening_selection_id=None if selected is None else selected.inputs.screening_selection_id,
+        generation_id=None if selected is None else selected[0],
+        screening_selection_id=None if selected is None else selected[1],
         known_at=known_at,
         runs_path=path,
         db_path=path.parent / "absent-app",
@@ -52,7 +52,7 @@ def test_missing_generation_and_empty_published_candidates_are_distinct(tmp_path
     path = tmp_path / "runs"
     assert context(path)["missing_inputs"] == [{"code": "no_model_publication"}]
     assert not path.exists()
-    selected = seed_generated_selection(runs=path, now=NOW, tickers=("1234",))
+    selected = seed_research_index(path, NOW, tickers=("1234",), models=())
     result = context(path, selected=selected, comparisons=("1234",))
     assert result["status"] == "ready"
     assert "candidate_tickers" not in result
@@ -76,12 +76,7 @@ def test_comparisons_do_not_change_request_policy_or_saved_observations(tmp_path
             payload={"earnings_price": {"earnings_yield": None}, "observed_zero": 0},
         ),
     )
-    selected = seed_generated_selection(
-        runs=path,
-        now=NOW,
-        tickers=("1234", "5678"),
-        models=models,
-    )
+    selected = seed_research_index(path, NOW, tickers=("1234", "5678"), models=models)
     before = path.read_bytes()
     baseline = context(path, selected=selected, comparisons=("1234",))
     result = context(path, selected=selected, comparisons=("5678", "9999", "5678"))
@@ -109,19 +104,15 @@ def test_timezone_equivalent_cutoffs_use_same_jst_research_date(tmp_path):
 @pytest.mark.parametrize("source", ["generation", "screening"])
 def test_unknown_explicit_source_does_not_fall_back_to_latest(tmp_path, source):
     path = tmp_path / "runs"
-    selected = seed_generated_selection(runs=path, now=NOW)
+    selected = seed_research_index(path, NOW, models=())
     with pytest.raises(ValueError, match=r"differs|unknown|unavailable"):
         load_generated_selection_context(
             request=ResearchRequest(
                 text="request", scope="specified_stocks", requested_tickers=("1234",)
             ),
             research_as_of=None,
-            generation_id="missing"
-            if source == "generation"
-            else selected.inputs.generation.generation_id,
-            screening_selection_id="missing"
-            if source == "screening"
-            else selected.inputs.screening_selection_id,
+            generation_id="missing" if source == "generation" else selected[0],
+            screening_selection_id="missing" if source == "screening" else selected[1],
             known_at=NOW,
             runs_path=path,
             db_path=tmp_path / "absent-app",
@@ -130,7 +121,7 @@ def test_unknown_explicit_source_does_not_fall_back_to_latest(tmp_path, source):
 
 def test_future_publication_is_not_replaced_by_current_or_zero_candidates(tmp_path):
     path = tmp_path / "runs"
-    selected = seed_generated_selection(runs=path, now=NOW)
+    selected = seed_research_index(path, NOW, models=())
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE screening_selection SET published_at=?",
@@ -143,7 +134,7 @@ def test_future_publication_is_not_replaced_by_current_or_zero_candidates(tmp_pa
 
 def test_missing_model_never_hides_broken_source_schema(tmp_path):
     path = tmp_path / "runs"
-    seed_generated_selection(runs=path, now=NOW)
+    seed_research_index(path, NOW, models=())
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("PRAGMA user_version=999")
     with pytest.raises(RuntimeError, match="schema"):
@@ -186,7 +177,7 @@ def test_selection_context_keeps_ledger_metadata_and_events_in_one_snapshot(tmp_
 
     monkeypatch.setattr(selection_query, "connect_read_only", connect)
     runs = tmp_path / "runs"
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
+    selected = seed_research_index(runs, NOW, tickers=("1234",), models=())
     result = context(runs, selected=selected, scope="review_positions")
     assert result["status"] == "ready"
     assert result["holding_scope"] == "current_ledger_replayed_to_fact_cutoff"

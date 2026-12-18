@@ -5,6 +5,7 @@ from datetime import datetime
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.company_research.query import read_company_contexts
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
@@ -56,11 +57,12 @@ def save_evidence_context(path, sources, hypotheses):
     return read_company_contexts(path, tickers=("1234",), as_of=NOW.date(), known_at=NOW)["1234"]
 
 
-def read_comparison_context(selection, *, app, runs):
+def read_comparison_context(pinned, *, app, runs):
+    generation_id, selection_id = pinned
     return load_generated_selection_context(
-        request=selection.request,
-        generation_id=selection.inputs.generation.generation_id,
-        screening_selection_id=selection.inputs.screening_selection_id,
+        request=ResearchRequest(text="合成例：個別の証拠を比較", scope="discover_new"),
+        generation_id=generation_id,
+        screening_selection_id=selection_id,
         research_as_of=NOW.date(),
         known_at=NOW,
         runs_path=runs,
