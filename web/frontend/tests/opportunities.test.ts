@@ -482,7 +482,7 @@ describe('published opportunities', () => {
     const rows = html.split('<li>').slice(1)
     expect(rows).toHaveLength(3)
     expect(rows[0]).toContain('text-base font-semibold text-foreground">0.0%</span>')
-    expect(rows[0]).toMatch(/lucide-circle-check[^>]*aria-hidden="true"[\s\S]*class="sr-only">割安の根拠あり<[\s\S]*>0%<\//)
+    expect(rows[0]).toMatch(/lucide-circle-check[^>]*aria-hidden="true"[\s\S]*class="sr-only">割安の根拠あり<[\s\S]*>0\.0%<\//)
     expect(rows[1]).toMatch(/lucide-circle-x[\s\S]*class="sr-only">割安の仮説を支持せず<[\s\S]*>未算出</)
     expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は未確定<[\s\S]*>未算出</)
     expect(rows[2]).not.toMatch(/0%|中立/)
