@@ -120,13 +120,6 @@ def _read(
     return decode_current_listing_master(body), metadata.etag
 
 
-def read_current_listing_master(
-    store: CheckedObjectMetadataReader,
-) -> dict[ListingMarket, CurrentListingMarket]:
-    """Read the one current file; a market with no successful update is absent."""
-    return _read(store)[0]
-
-
 def read_current_listing_market(
     store: CheckedObjectMetadataReader, market: ListingMarket
 ) -> CurrentListingMarket | None:

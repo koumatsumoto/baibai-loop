@@ -3,6 +3,7 @@ import type { OpportunityItem, OpportunityView, PrimaryUSVenue } from './types'
 import { ApiError, UnpublishedViewError } from './client'
 
 export const OPPORTUNITY_RETURN_BASIS = '現地通貨、税・売買費用控除前'
+export const OPPORTUNITY_COMPARISON_BASIS = '配当抜き'
 
 export const OPPORTUNITY_MARKETS = {
   jp: { market: 'JP', currency: 'JPY', label: '日本株', path: '/api/opportunities/jp' },
@@ -132,6 +133,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
       && optional(scenario.probability, probability))
     && ['company_name', 'sector', 'gi_effect', 'probability_basis'].every(key => optional(value[key], text))
     && optional(value.probability_kind, kind => typeof kind === 'string' && Object.hasOwn(PROBABILITY_KINDS, kind))
+    && optional(value.comparison_quote_price, price => decimal(price) && Number(price) > 0)
     && (value.value_upside === null || decimal(value.value_upside))
     && ['expected_profit_per_share', 'expected_return', 'current_value_per_share', 'value_discount']
       .every(key => optional(value[key], decimal))

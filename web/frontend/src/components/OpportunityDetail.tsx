@@ -1,4 +1,4 @@
-import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability, formatValueDiscount } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -51,8 +51,14 @@ function AssessmentPeriod({ item }: { item: OpportunityItem }) {
   )
 }
 
+// Decimal strings may differ only in insignificant zeros. Do not round source prices when comparing them.
+function comparisonKey(amount: string) {
+  const [integer, fraction = ''] = amount.split('.')
+  return `${integer.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`
+}
+
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
-  const { currency } = item
+  const { currency, comparison_quote_price: comparisonPrice } = item
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
   const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
@@ -77,18 +83,30 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
             <div>
               <dt>基準価格（1株）</dt>
-              <dd>{formatLocalAmount(item.quote_price, currency)}{item.quote_date !== item.as_of && (
-                <time className="block text-xs font-normal" dateTime={item.quote_date}>価格日 {item.quote_date}</time>
-              )}</dd>
+              <dd>
+                {formatLocalAmount(item.quote_price, currency)}
+                {item.quote_date !== item.as_of && (
+                  <time className="block text-xs font-normal" dateTime={item.quote_date}>価格日 {item.quote_date}</time>
+                )}
+                {comparisonPrice != null && comparisonKey(comparisonPrice) !== comparisonKey(item.quote_price) && (
+                  <span className="block text-xs font-normal text-muted-foreground">比較価格（試算） {formatLocalAmount(comparisonPrice, currency)}</span>
+                )}
+              </dd>
             </div>
-            <div>
-              <dt>推定1株価値</dt>
-              <dd>{item.current_value_per_share == null
-                ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
-                : formatLocalAmount(item.current_value_per_share, currency)}</dd>
-            </div>
-            {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
-            {item.value_upside != null && <div><dt>推定価値までの差（価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
+            {comparisonPrice == null ? (
+              <div><dt>割安度</dt><dd className="text-xs font-normal text-muted-foreground">比較未確認</dd></div>
+            ) : (
+              <>
+                <div>
+                  <dt>推定1株価値（{OPPORTUNITY_COMPARISON_BASIS}）</dt>
+                  <dd>{item.current_value_per_share == null
+                    ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
+                    : formatLocalAmount(item.current_value_per_share, currency)}</dd>
+                </div>
+                {item.value_discount != null && <div><dt>割安度（{OPPORTUNITY_COMPARISON_BASIS}）</dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
+                {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
+              </>
+            )}
             {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatExpectedProfit(item.expected_profit_per_share, currency)}</dd></div>}
             {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatComparisonFraction(item.expected_return)}</dd></div>}
             {item.probability_of_gain != null && (

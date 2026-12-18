@@ -17,6 +17,7 @@ from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.jobs.integration import test_us_sec_filing_acquisition as filing_fixture
+from tests.jobs.integration.test_listing_master_current import read_current_listing_master
 from tests.jobs.integration.test_us_daily_handoff import _whole
 from tests.jobs.integration.test_us_daily_prices import _payload
 from tests.jobs.integration.test_us_market_daily import (
@@ -51,7 +52,6 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_jobs.integration import us_market_daily
-from baibai_jobs.integration.listing_master_current import read_current_listing_master
 from baibai_jobs.integration.us_research_request import request_key
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial

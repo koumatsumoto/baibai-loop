@@ -55,10 +55,17 @@ def case(label, end, probability=None, dividend="0"):
     }
 
 
+_UNCHANGED_COMPARISON_QUOTE = {
+    "excluded_eligible_distribution_pv_per_share": "0",
+    "evidence_label": "Synthetic filing",
+}
+
+
 def test_current_discount_and_horizon_return_are_different_quantities():
     a = draft(
         quote_price="80",
         current_value_per_share="100",
+        ex_distribution_comparison=_UNCHANGED_COMPARISON_QUOTE,
         scenarios=[case("One conditional terminal outcome", "76", dividend="2")],
     )
     item = cleared(a).public_view()
@@ -74,6 +81,7 @@ def test_zero_common_residual_is_an_estimate_not_an_unknown_value_or_a_gain_prob
     a = draft(
         quote_price="80",
         current_value_per_share="0",
+        ex_distribution_comparison=_UNCHANGED_COMPARISON_QUOTE,
         conclusion="not_supported",
         rationale="The disclosed distribution waterfall leaves nothing for ordinary shareholders.",
     )
@@ -223,6 +231,7 @@ def test_reviewing_a_headwind_does_not_reprice_the_same_weighted_scenarios():
     inputs = {
         "quote_price": "80",
         "current_value_per_share": "100",
+        "ex_distribution_comparison": _UNCHANGED_COMPARISON_QUOTE,
         "scenarios": [case("up", "100", "0.6"), case("down", "70", "0.4")],
         "probability_kind": "subjective",
         "probability_basis": "Demand assumptions in the issuer outlook.",

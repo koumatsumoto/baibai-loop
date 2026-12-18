@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 
 const engine = process.platform === 'win32'
@@ -82,5 +83,106 @@ test('opportunity publication diagnoses an invalid source digest without R2 conf
     assert.equal(result.status, 1, result.error?.message ?? result.stderr)
     assert.equal(result.stdout, '')
     assert.equal(result.stderr.trim(), 'opportunity publication failed: --source-sha256 requires 64 lowercase hexadecimal characters')
+  }
+})
+
+test('the reviewed comparison removes the same rights without changing trade returns', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opportunity-comparison-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const assessment = join(dir, 'assessment.json')
+  const review = join(dir, 'review.json')
+  const oldDb = join(dir, 'original.sqlite')
+  const newDb = join(dir, 'reviewed.sqlite')
+  const evidenceLabel = 'Synthetic distribution and rights'
+  const legacy = {
+    market: 'JP', ticker: '1234', share_class: 'ordinary', currency: 'JPY',
+    as_of: '2026-12-09', quote_date: '2026-12-09', quote_price: '1030', horizon_end: '2027-12-09',
+    author: 'author', conclusion: 'supported', rationale: 'Synthetic basis test only.',
+    countercase: 'New evidence may change the view.', revisit_when: 'Next verified release.',
+    evidence: [{ label: evidenceLabel }], current_value_per_share: '1100',
+    scenarios: [{ label: 'Conditional', terminal_value: '1100', distributions: '30', probability: '1' }],
+    probability_kind: 'subjective', probability_basis: 'One illustrative condition.',
+  }
+  const run = (action, ...args) => spawnSync(
+    engine, ['opportunity', action, '--assessment', assessment, ...args], { encoding: 'utf8' },
+  )
+  const ok = result => {
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr)
+    return result.stdout
+  }
+  const save = (hash, db) => {
+    const signed = { assessment_sha256: hash, reviewer: 'independent', reviewed_at: '2026-12-09T10:00:00Z' }
+    writeFileSync(review, JSON.stringify(signed))
+    return run('save', '--review', review, '--db', db)
+  }
+  const preview = db => {
+    const edition = JSON.parse(ok(spawnSync(jobs, ['publish-opportunities', '--store', db, '--market', 'JP'],
+      { encoding: 'utf8' })))
+    assert.equal(edition.status, 'ready')
+    assert.equal(edition.items.length, 1)
+    return edition.items[0]
+  }
+
+  writeFileSync(assessment, JSON.stringify(legacy))
+  // This signed digest is from the native writer before the comparison field existed.
+  const oldHash = ok(run('digest')).trim()
+  assert.equal(oldHash, 'cc64c2ba2a5543bcb66101376a279c0764a62ccb426a0e0de12be494a4916a0f')
+  const oldDraft = JSON.parse(ok(run('draft')))
+  assert.equal(Object.hasOwn(oldDraft, 'ex_distribution_comparison'), false)
+  const missing = save(oldHash, newDb)
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /a valued assessment requires ex_distribution_comparison/)
+  assert.equal(existsSync(newDb), false)
+  // Open a retained fixture rather than submitting old bytes through the new authoring gate.
+  const sqlite = new DatabaseSync(oldDb)
+  sqlite.exec('CREATE TABLE current_opportunities (market TEXT, ticker TEXT, share_class TEXT, reviewed TEXT)')
+  sqlite.prepare('INSERT INTO current_opportunities VALUES (?, ?, ?, ?)').run('JP', '1234', 'ordinary',
+    JSON.stringify({ assessment: oldDraft, review: JSON.parse(readFileSync(review, 'utf8')) }))
+  sqlite.close()
+  const oldBytes = readFileSync(oldDb)
+  const oldView = preview(oldDb)
+  assert.equal(oldView.assessment_id, oldHash)
+  assert.equal(oldView.comparison_quote_price, null)
+  assert.equal(oldView.value_discount, null)
+  assert.equal(oldView.value_upside, null)
+  assert.deepEqual(readFileSync(oldDb), oldBytes)
+
+  const comparison = (amount, label = evidenceLabel) => ({
+    excluded_eligible_distribution_pv_per_share: amount, evidence_label: label,
+  })
+  for (const [amount, label, reason] of [
+    ['30', 'No such cited label', /must identify one existing evidence label/],
+    ['1030', evidenceLabel, /comparison_quote_price must be positive/],
+    ['1031', evidenceLabel, /comparison_quote_price must be positive/],
+  ]) {
+    writeFileSync(assessment, JSON.stringify({ ...legacy, ex_distribution_comparison: comparison(amount, label) }))
+    const rejected = run('digest')
+    assert.equal(rejected.status, 1)
+    assert.equal(rejected.stdout, '')
+    assert.match(rejected.stderr, reason)
+  }
+  for (const [n, pv, price] of [['1234', '0', '1030'], ['1235', '30', '1000']]) {
+    const db = join(dir, n + '.sqlite')
+    writeFileSync(assessment, JSON.stringify({
+      ...legacy, ticker: n, ex_distribution_comparison: comparison(pv),
+    }))
+    const hash = ok(run('digest')).trim()
+    assert.notEqual(hash, oldHash)
+    assert.equal(ok(save(hash, db)).trim(), hash)
+    const item = preview(db)
+    assert.equal(item.assessment_id, hash)
+    assert.equal(item.quote_price, '1030')
+    assert.equal(item.comparison_quote_price, price)
+    assert.equal(item.current_value_per_share, '1100')
+    assert.equal(item.value_discount, pv === '30'
+      ? '0.09090909090909090909090909091' : '0.06363636363636363636363636364')
+    assert.equal(item.value_upside, pv === '30' ? '0.1' : '0.06796116504854368932038834951')
+    assert.deepEqual(item.scenarios, oldView.scenarios)
+    assert.equal(item.scenarios[0].profit_per_share, '100')
+    assert.equal(item.scenarios[0].return_fraction, '0.09708737864077669902912621359')
+    for (const key of ['expected_profit_per_share', 'expected_return', 'probability_of_gain']) {
+      assert.equal(item[key], oldView[key])
+    }
+    assert.equal(item.probability_of_gain, '1')
   }
 })

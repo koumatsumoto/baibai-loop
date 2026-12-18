@@ -28,6 +28,7 @@ def _save_finding(
     when=NOW,
     reason="Illustrative only.",
     current_value_per_share="100",
+    has_ex_comparison=True,
     **valuation,
 ):
     draft = OpportunityAssessment.model_validate(
@@ -38,6 +39,14 @@ def _save_finding(
             currency="JPY" if market == "JP" else "USD",
             quote_price="100",
             current_value_per_share=current_value_per_share,
+            ex_distribution_comparison=(
+                {
+                    "excluded_eligible_distribution_pv_per_share": "0",
+                    "evidence_label": "Synthetic filing",
+                }
+                if current_value_per_share is not None and has_ex_comparison
+                else None
+            ),
             as_of="2026-12-09",
             quote_date="2026-12-09",
             horizon_end="2027-12-09",
@@ -185,12 +194,19 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
 
 
 @pytest.mark.parametrize("unvalued_ticker", ["OLD", "ZZZ"], ids=["revision", "new"])
-def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path, unvalued_ticker):
+@pytest.mark.parametrize("legacy_value", [None, "110"], ids=["unvalued-peer", "valued-peer"])
+def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(
+    tmp_path, unvalued_ticker, legacy_value
+):
     db = tmp_path / "mixed.sqlite"
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     source_key, serving_key = "opportunities/current/us.json", "opportunities/us.json"
-    _save_finding(db, market="US", ticker="OLD", current_value_per_share=None)
-    # Older source rows remain readable without republishing an unvalued finding.
+    old = _save_finding(
+        db, market="US", ticker="OLD", current_value_per_share=legacy_value, has_ex_comparison=False
+    )
+    old_items = [] if legacy_value is None else [old]
+    assert old["comparison_quote_price"] is old["value_discount"] is old["value_upside"] is None
+    # Older signed rows remain readable without asserting a comparison they did not review.
     old_payload = encode_json(
         {
             "schema_version": 1,
@@ -201,8 +217,9 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path,
     put_private(private, source_key, old_payload, previous_etag=None)
     old_digest = sha256(old_payload).hexdigest()
     publish_staged("US", old_digest, private=private, serving=serving, now=NOW)
-    assert json.loads(serving.values[serving_key].body)["status"] == "empty"
-    assert json.loads(serving.values[serving_key].body)["items"] == []
+    old_view = json.loads(serving.values[serving_key].body)
+    assert old_view["status"] == ("empty" if legacy_value is None else "ready")
+    assert old_view["items"] == old_items
     assert stage_reviewed(db, "US", private=private, now=NOW) == old_digest
     publish_staged("US", old_digest, private=private, serving=serving, now=NOW)
     assert private.put_keys == [source_key]
@@ -213,11 +230,10 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path,
     digest = stage_reviewed(db, "US", private=private, now=later)
     publish_staged("US", digest, private=private, serving=serving, now=later)
     staged, served = private.values[source_key].body, serving.values[serving_key].body
-    assert json.loads(served)["items"] == [valued]
-    assert [row["assessment"]["ticker"] for row in json.loads(staged)["records"]] == [
-        "AAA",
-        "OLD",
-    ]
+    assert json.loads(served)["items"] == [valued, *old_items]
+    records = json.loads(staged)["records"]
+    assert [row["assessment"]["ticker"] for row in records] == ["AAA", "OLD"]
+    assert records[1] == json.loads(old_payload)["records"][0]
     assert valued["value_discount"] == "-0.25"
 
     follow_up = later + timedelta(days=1)
@@ -228,10 +244,12 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path,
         market="US",
         ticker=unvalued_ticker,
         when=follow_up,
-        reason="The updated or new assessment lacks a substantiated value.",
-        current_value_per_share=None,
+        reason="The updated or new assessment lacks substantiated comparison evidence.",
+        current_value_per_share=legacy_value,
+        has_ex_comparison=False,
     )
-    with pytest.raises(ValueError, match="requires current_value_per_share"):
+    missing = "current_value_per_share" if legacy_value is None else "ex_distribution_comparison"
+    with pytest.raises(ValueError, match=f"requires {missing}"):
         stage_reviewed(db, "US", private=private, now=follow_up)
     assert private.put_keys == [source_key, source_key]
     assert private.values[source_key].body == staged

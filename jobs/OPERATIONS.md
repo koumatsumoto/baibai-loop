@@ -118,7 +118,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。日付をまたいだ実行や後日の一覧で対象が変わった場合は、先の部分受領を保持する。復旧時は、対象NY立会に必要な入力が未保存なら単独取得、保存済みで現行Runsがまだ同じ入力を採用していなければ下記3の `saved-inputs`、採用済みなら[現行公開版の読戻し](#fixed-release-read)だけを行う。日本株用の `asof` で米国立会は指定しない。
 
-米国企業の最新の定期報告書だけが欠けた場合は、[終値確認](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。`expected_date` は終値の対象日で、SECの取得では依頼の鮮度（ニューヨークの当日から7日前まで）の確認にだけ使う。提出番号や過去の決算期は指定できない。取扱一覧とSECディレクトリで発行体を確かめ、Submissionsの最新決算期から対象の定期提出を1件選ぶ。年次報告書の訂正（10-K/A）はこの手動経路の選択対象外。
+米国企業の最新の定期報告書だけが欠けた場合は、[終値確認](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。この指定が絞るのはSECの提出書類だけで、米国の日足や銘柄一覧などの日次入力処理は通常どおり動く。`expected_date` は終値の対象日で、SECの取得では依頼の鮮度（ニューヨークの当日から7日前まで）の確認にだけ使う。提出番号や過去の決算期は指定できない。取扱一覧とSECディレクトリで発行体を確かめ、Submissionsの最新決算期から対象の定期提出を1件選ぶ。年次報告書の訂正（10-K/A）はこの手動経路の選択対象外。
 
 個別取得の完了は `sec_filings.research_latest` で確認する。`ready` は今回完了、`already_saved` は同じ提出の完了記録あり。それ以外は価格取得が成功していても非ゼロ終了となる。`no_eligible_filing` は最新決算期で対象を1件に確定できなかった結果で、過去の決算期への切替や開示なしを意味しない。必要な提出がこの経路の対象外なら、[保存済み原本またはSECの原典を読む](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。
 
@@ -274,7 +274,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 **日本株の調査を途中で保存する場合**は、`baibai-engine investment-judgment company-research` を使う。手元だけで新しく始めるなら `APP_DB` に未作成の私有パスを指定し、続きは同じDBを使う。本番Appの調査を引き継ぐ場合は[Appの作業コピー](#application-db-を反映する)を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
-**日米共通の評価を書く。** 株式クラスと権利を確かめ、`quote_date` は無調整価格の現地立会日、`as_of` は評価日とする。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。下の `digest` で形式を検証し、査読用のSHA-256を受け取る。`draft` は整形した本文を手元で確認したいときだけ使う。
+**日米共通の評価を書く。** 株式クラスと権利を確かめ、`quote_date` は無調整価格の現地立会日、`as_of` は評価日とする。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。下の `digest` で形式を検証し、査読用のSHA-256を受け取る。`draft` は整形した本文を手元で確認したいときだけ使う。一株価値を付けた新規・更新稿は、`digest` が通っても `ex_distribution_comparison` がなければ保存できないため、査読前に確認する。
 
 ```bash
 uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"

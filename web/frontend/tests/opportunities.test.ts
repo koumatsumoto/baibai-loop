@@ -20,7 +20,7 @@ const item = {
     { label: '発行体の一次資料', public_url: 'https://www.sec.gov/Archives/edgar/data/1234/report.htm' },
     { label: '保存資料', public_url: 'https://bucket.r2.cloudflarestorage.com/private/path' },
   ],
-  current_value_per_share: '125', value_discount: '0.2', value_upside: '0.25',
+  comparison_quote_price: '100', current_value_per_share: '125', value_discount: '0.2', value_upside: '0.25',
   scenarios: [{
     label: '基本', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1',
   }],
@@ -37,9 +37,9 @@ describe('published opportunities', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
     expect(html).toContain('割安の判断は未確定')
     expect(html).toContain('100.00 USD')
-    expect(html).toContain('推定1株価値</dt><dd>125 USD</dd>')
-    expect(html).toContain('割安度（価値比）</dt><dd>20.0%</dd>')
-    expect(html).toContain('推定価値までの差（価格比）</dt><dd>25%</dd>')
+    expect(html).toContain('推定1株価値（配当抜き）</dt><dd>125 USD</dd>')
+    expect(html).toContain('割安度（配当抜き）</dt><dd>20.0%</dd>')
+    expect(html).toContain('推定価値との差（比較価格比）</dt><dd>25%</dd>')
     expect(html).toContain('10 USD（10%）')
     expect(html).not.toMatch(/未算出|期待損益|期待収益率|利益となる確率/)
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
@@ -78,7 +78,7 @@ describe('published opportunities', () => {
       expect(unknown).toContain('text-xs font-normal text-muted-foreground">未算出</span>')
       expect(unknown).not.toMatch(/>—<|class="sr-only">未算出/)
       expect(unknown).not.toContain('推定1株価値')
-      expect(html).not.toContain('割安度（価値比）の説明')
+      expect(html).not.toContain('割安度（配当抜き）の説明')
     })
 
     it('offers the discount denominator as one header hint, without adding row controls', () => {
@@ -89,12 +89,12 @@ describe('published opportunities', () => {
       ] }, route)
       const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
       const [header, ...rows] = html.split('<li>')
-      const hint = 'aria-label="割安度（価値比）の説明"'
+      const hint = 'aria-label="割安度（配当抜き）の説明"'
       expect(header.split(hint)).toHaveLength(2)
-      expect(header).toMatch(/<button[^>]+aria-label="割安度（価値比）の説明"/)
+      expect(header).toMatch(/<button[^>]+aria-label="割安度（配当抜き）の説明"/)
       expect(rows).toHaveLength(2)
       expect(rows.every(row => !row.includes(hint))).toBe(true)
-      expect(html).not.toContain('割安度は（推定1株価値')
+      expect(html).not.toContain('配当抜きの推定1株価値と比較価格の差を')
     })
 
     it.each([
@@ -108,9 +108,9 @@ describe('published opportunities', () => {
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items, selected: null })))
       const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
-      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（価値比）${discount}`)
-      expect(detail).toContain(`割安度（価値比）</dt><dd>${discount}</dd>`)
-      expect(detail).toContain(`推定価値までの差（価格比）</dt><dd>${priceGap}</dd>`)
+      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（配当抜き）${discount}`)
+      expect(detail).toContain(`割安度（配当抜き）</dt><dd>${discount}</dd>`)
+      expect(detail).toContain(`推定価値との差（比較価格比）</dt><dd>${priceGap}</dd>`)
     })
 
     it('pairs each return with its own probability, separate from the chance of a gain and model confidence', () => {
@@ -353,22 +353,22 @@ describe('published opportunities', () => {
 
   it('shows the two current-value ratios independently of the forward return', () => {
     const assessed = {
-      ...item, quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
+      ...item, quote_price: '80', comparison_quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
       value_upside: '0.25', expected_return: null, scenarios: [],
     }
     const render = (value: unknown) => renderToStaticMarkup(createElement(OpportunityDetail, {
       item: parseOpportunityView({ ...frame, items: [value] }, 'us').items[0],
     }))
     const html = render(assessed)
-    expect(html).toContain('割安度（価値比）</dt><dd>20.0%</dd>')
-    expect(html).toContain('推定価値までの差（価格比）</dt><dd>25%</dd>')
+    expect(html).toContain('割安度（配当抜き）</dt><dd>20.0%</dd>')
+    expect(html).toContain('推定価値との差（比較価格比）</dt><dd>25%</dd>')
     expect(render({ ...assessed, current_value_per_share: '0', value_discount: null, value_upside: '-1' }))
-      .toContain('推定価値までの差（価格比）</dt><dd>-100%</dd>')
+      .toContain('推定価値との差（比較価格比）</dt><dd>-100%</dd>')
     expect(html).not.toMatch(/期待収益率|<figure/)
     const unestimated = render({ ...assessed, current_value_per_share: null, value_discount: null, value_upside: null })
     expect(unestimated.match(/未算出/g)).toHaveLength(1)
-    expect(unestimated).toContain('推定1株価値</dt><dd><span class="text-xs font-normal text-muted-foreground">未算出</span></dd>')
-    expect(render({ ...assessed, value_upside: null })).not.toContain('推定価値までの差')
+    expect(unestimated).toContain('推定1株価値（配当抜き）</dt><dd><span class="text-xs font-normal text-muted-foreground">未算出</span></dd>')
+    expect(render({ ...assessed, value_upside: null })).not.toContain('推定価値との差')
     expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
     expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
   })
@@ -637,7 +637,7 @@ describe('published opportunities', () => {
 
   it('compares scenario losses across differently priced shares without confusing the yen or dollar amount with its rate', () => {
     const assessment = (id: string, quote: number, value: string, loss: number) => ({
-      ...item, assessment_id: id, ticker: id, quote_price: String(quote), current_value_per_share: value,
+      ...item, assessment_id: id, ticker: id, quote_price: String(quote), comparison_quote_price: String(quote), current_value_per_share: value,
       probability_kind: null, probability_basis: null, probability_of_gain: null,
       expected_profit_per_share: null, expected_return: null,
       scenarios: [{ label: '減益', terminal_value: String(quote - loss), distributions: '0', probability: null,
@@ -669,7 +669,7 @@ describe('published opportunities', () => {
     expect(report).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
     expect(report).toContain('基準価格（1株）</dt>')
     expect(report).toContain('<time class="block text-xs font-normal" dateTime="2026-12-04">価格日 2026-12-04</time>')
-    expect(report).toContain('推定1株価値</dt>')
+    expect(report).toContain('推定1株価値（配当抜き）</dt>')
     expect(report).not.toMatch(/2026-12-10|2026-12-11/)
     const sameDay = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[1] }))
     expect(sameDay).toContain(`基準価格（1株）</dt><dd>100.00 ${currency}</dd>`)
