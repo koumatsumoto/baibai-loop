@@ -201,7 +201,7 @@ def test_native_null_close_keeps_adjustment_event_without_inventing_price(
     }
     database = tmp_path / "market.sqlite"
     project_price_records(database, [raw])
-    assert read_price_marks(database, {day: {"1301"}}) == []
+    assert read_price_marks(database, {day: {"6731"}}) == []
     assert read_adjustment_factor_bars(database, day, day) == [
         JQuantsAdjustmentFactorEvent(ticker="6731", traded_at=day, adjustment_factor=100.0)
     ]
