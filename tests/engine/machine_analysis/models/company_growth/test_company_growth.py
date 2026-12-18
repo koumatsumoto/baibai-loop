@@ -3,18 +3,18 @@
 import socket
 from copy import deepcopy
 from datetime import date, datetime, timedelta
-from hashlib import sha256
 from unittest.mock import patch
 
 import pytest
-from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-from baibai_engine.investment_judgment.workflow.selection import (
-    parse_selection,
-    selection_sha256,
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
+from baibai_engine.investment_judgment.workflow.selection_query import (
+    load_generated_selection_context,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.generation.query import read_model_inputs
 from baibai_engine.machine_analysis.models.company_growth import calculations
 from baibai_engine.machine_analysis.models.company_growth.calculations import (
     build_changes,
@@ -29,6 +29,7 @@ from baibai_engine.machine_analysis.observations.financials.financial_documents 
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     prior_year_period_matches,
 )
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 
 NOW = datetime.fromisoformat("2026-10-24T18:00:00+09:00")
 
@@ -407,9 +408,9 @@ def test_generation_excludes_invalid_documents_and_rejects_invalid_display_perio
 
 
 def _selection_with_growth(runs, growth, *, other_models=()):
-    return seed_generated_selection(
-        runs=runs,
-        now=NOW,
+    return seed_research_index(
+        runs,
+        NOW,
         tickers=("1234",),
         models=(
             *other_models,
@@ -423,6 +424,20 @@ def _selection_with_growth(runs, growth, *, other_models=()):
     )
 
 
+def _growth_context(runs, pinned):
+    generation_id, selection_id = pinned
+    return load_generated_selection_context(
+        request=ResearchRequest(text="固定入力の確認", scope="discover_new"),
+        generation_id=generation_id,
+        screening_selection_id=selection_id,
+        known_at=NOW,
+        research_as_of=NOW.date(),
+        runs_path=runs,
+        db_path=runs.parent / "absent-app",
+        comparison_tickers=("1234",),
+    )
+
+
 def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     records = [document(2023, 1, 100, 20, 10), document(2024, 1, 200, 30, 25)]
@@ -432,17 +447,14 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
         calculation_revision="synthetic-financial",
         payload={"earnings_price": {"earnings_yield": None}, "financial": None},
     )
-    baseline = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), models=(financial,))
+    baseline = seed_research_index(runs, NOW, tickers=("1234",), models=(financial,))
     for method in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, method, lambda *_a, **_kw: pytest.fail("network used"))
     growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=date(2024, 4, 1), end=date(2024, 6, 30)
     )
     selected = _selection_with_growth(runs, growth, other_models=(financial,))
-    saved = parse_selection(selected.model_dump(mode="json"))
     expected = growth.model_dump(mode="json")
-    assert saved.inputs.screening_selection.result == baseline.inputs.screening_selection.result
-    assert saved.inputs.saved_company_context == baseline.inputs.saved_company_context
     assert expected["changes"][0]["from_value"] == 100
     assert expected["changes"][0]["to_value"] == 200
     assert expected["periods"][0]["period_end"] == "2024-06-30"
@@ -450,28 +462,23 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
         "baibai_engine.machine_analysis.generation.financial_models.generate_company_growth",
         lambda *_a, **_kw: pytest.fail("growth recomputed"),
     )
-    projected = project_generated_inputs(saved.inputs.generation)["securities"]["1234"][
-        "company_growth"
-    ]
-    assert projected["input_release"] == expected["input_release"]
-    assert (
-        projected["comparison_basis"]
-        == expected["comparison_basis"]
-        == "source_reported_economic_scope_unverified"
+    original = runs.read_bytes()
+    prior = _growth_context(runs, baseline)
+    actual = _growth_context(runs, selected)
+    assert selected != baseline
+    assert actual["discovery"] == prior["discovery"]
+    assert actual["saved_company_context"] == prior["saved_company_context"]
+    displayed = actual["model_inputs"]["securities"]["1234"]
+    unrelated = prior["model_inputs"]["securities"]["1234"]
+    assert displayed["company_growth"] == expected
+    assert displayed["company_growth"]["input_release"] == expected["input_release"]
+    assert displayed["company_growth"]["comparison_basis"] == (
+        "source_reported_economic_scope_unverified"
     )
-    assert projected == expected
-    assert saved.inputs.generation.result("company_growth", "1234").payload == expected
-    assert selection_sha256(saved) == selection_sha256(selected)
-    assert selection_sha256(saved) != selection_sha256(baseline)
-    unrelated = project_generated_inputs(baseline.inputs.generation)["securities"]["1234"]
-    assert (
-        project_generated_inputs(saved.inputs.generation)["securities"]["1234"][
-            "company_financials"
-        ]
-        == (unrelated["company_financials"])
-    )
+    assert displayed["company_financials"] == unrelated["company_financials"]
     assert "company_growth" not in unrelated
     assert "company_growth" in unrelated["not_generated"]
+    assert runs.read_bytes() == original
 
 
 def test_same_current_state_keeps_distinct_paths_for_l3():
@@ -500,19 +507,18 @@ def test_same_current_state_keeps_distinct_paths_for_l3():
 
 
 def test_current_selection_without_growth_keeps_its_serialized_inputs(tmp_path):
-    from baibai_engine.primitives.json import canonical_json
-
-    selection = seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
-    raw = selection.model_dump(mode="json")
-    expected = sha256(canonical_json(raw).encode()).hexdigest()
-    restored = parse_selection(raw)
-    assert restored.model_dump(mode="json") == raw
-    assert selection_sha256(restored) == expected
-    assert restored.inputs.generation.result("company_growth", "1234") is None
-    assert (
-        "company_growth"
-        not in project_generated_inputs(restored.inputs.generation)["securities"]["1234"]
-    )
+    runs = tmp_path / "runs"
+    selected = seed_research_index(runs, NOW, tickers=("1234",), models=())
+    original = runs.read_bytes()
+    result = _growth_context(runs, selected)
+    assert (result["generation_id"], result["screening_selection_id"]) == selected
+    assert result["status"] == "ready"
+    recorded = read_publication(path=runs, selection_id=selected[1])
+    assert recorded.selection.universe_tickers == ("1234",)
+    displayed = result["model_inputs"]["securities"]["1234"]
+    assert "company_growth" not in displayed
+    assert "company_growth" in displayed["not_generated"]
+    assert runs.read_bytes() == original
 
 
 @pytest.mark.parametrize("start", [None, date(2021, 6, 30)])
@@ -528,10 +534,10 @@ def test_growth_research_leaves_fixed_inputs_and_requested_range_unchanged(
     growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=start, end=date(2025, 3, 31)
     )
-    saved = _selection_with_growth(runs, growth)
-    original = saved.model_dump(mode="json")
-    digest = selection_sha256(saved)
-    growth = saved.inputs.generation.result("company_growth", "1234").payload
+    generation_id, _ = _selection_with_growth(runs, growth)
+    saved = read_model_inputs(generation_id, subjects=("1234",), path=runs)
+    original = saved.model_dump_json()
+    growth = saved.result("company_growth", "1234").payload
     assert len(growth["periods"]) == (20 if start is None else 16)
     # Project only the saved slice; the source database is no longer available.
     runs.unlink()
@@ -540,15 +546,14 @@ def test_growth_research_leaves_fixed_inputs_and_requested_range_unchanged(
         lambda **_kw: pytest.fail("inputs recollected"),
     )
 
-    displayed = project_generated_inputs(saved.inputs.generation, detail_targets={"1234"})[
-        "securities"
-    ]["1234"]["company_growth"]
+    displayed = project_generated_inputs(saved, detail_targets={"1234"})["securities"]["1234"][
+        "company_growth"
+    ]
     assert displayed == growth
     assert displayed["requested_start"] == (start.isoformat() if start else None)
     assert displayed["requested_end"] == "2025-03-31"
     assert "full_result_ref" not in displayed
-    assert saved.model_dump(mode="json") == original
-    assert selection_sha256(saved) == digest
+    assert saved.model_dump_json() == original
 
 
 def test_metric_availability_cannot_change_the_shared_ttm_measurement_interval():

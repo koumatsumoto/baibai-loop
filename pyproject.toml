@@ -290,8 +290,6 @@ forbidden_modules = [
 
 allow_indirect_imports = true
 ignore_imports = [
-  # Saved policy results and pure contracts; not the writer.
-  "baibai_engine.investment_judgment.workflow.selection -> baibai_engine.machine_analysis.screening.contracts",
   # The normal opportunity handoff reads the sealed index; its presentation consumes only its shape.
   "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.discovery_index",
   "baibai_engine.investment_judgment.workflow.discovery -> baibai_engine.machine_analysis.screening.discovery_contract",
@@ -506,7 +504,7 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "research selection is pure and independent of App storage"
 type = "forbidden"
-source_modules = ["baibai_engine.investment_judgment.workflow.selection", "baibai_engine.investment_judgment.workflow.selection_policy"]
+source_modules = ["baibai_engine.investment_judgment.workflow.selection"]
 forbidden_modules = [
   "baibai_engine.investment_judgment.workflow.selection_query", "baibai_engine.storage.sqlite.application.read",
   "baibai_engine.storage.sqlite.application.write",
