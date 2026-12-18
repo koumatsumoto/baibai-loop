@@ -25,7 +25,7 @@ from tests.helpers.jquants_receipts import (
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.master_calendar_native import seed_calendar
 from tests.helpers.native_margin_sources import seed_projected_partition
-from tests.helpers.price_native import project_price_records
+from tests.helpers.price_native import project_price_records, read_price_marks
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.jquants.http import (
@@ -41,7 +41,6 @@ from baibai_engine.machine_analysis.observations.jquants_writer import (
 from baibai_engine.machine_analysis.observations.prices.calendar_reader import read_market_calendar
 from baibai_engine.machine_analysis.observations.prices.price_reader import (
     read_adjustment_factor_bars,
-    read_daily_bars,
 )
 from baibai_engine.machine_analysis.observations.trading_activity.snapshot_contracts import (
     JQUANTS_MARGIN_ALERTS,
@@ -394,7 +393,6 @@ def test_offline_readers_report_missing_input_without_store_or_http(tmp_path, mo
 
     monkeypatch.setattr(requests.Session, "get", unexpected_http)
     for read in (
-        lambda: read_daily_bars(database, day, day),
         lambda: read_adjustment_factor_bars(database, day, day),
         lambda: read_market_calendar(database, day, day),
     ):
@@ -435,7 +433,7 @@ def test_offline_readers_use_projected_rows_without_writing(db_path, monkeypatch
         pytest.fail("offline reader attempted HTTP")
 
     monkeypatch.setattr(requests.Session, "get", unexpected_http)
-    bars = read_daily_bars(db_path, day, day)
+    bars = read_price_marks(db_path, {day: {"1301", "130A"}})
     assert bars is not None
     assert [(bar.ticker, bar.close) for bar in bars] == [("1301", 100.0)]
     events = read_adjustment_factor_bars(db_path, day, day)

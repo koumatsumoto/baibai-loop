@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Mapping, Set
 from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -14,10 +15,22 @@ from baibai_engine.data_collection.providers.jquants.price_native import (
     PriceAttempt,
     PriceL1,
 )
+from baibai_engine.machine_analysis.observations.prices.price_models import JQuantsDailyBar
+from baibai_engine.machine_analysis.observations.prices.price_reader import read_ticker_bars
+from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.price_native import model_input
 from baibai_jobs.publication import snapshot_publication as publication
 from tests.helpers.r2_store import MemoryR2Store
+
+
+def read_price_marks(
+    market: Path, marks_by_session: Mapping[date, Set[str]]
+) -> list[JQuantsDailyBar] | None:
+    """Exercise the current scoped mark reader inside its caller-owned read snapshot."""
+    with closing(connect_read_only(market)) as connection:
+        connection.execute("BEGIN")
+        return read_ticker_bars(connection, marks_by_session)
 
 
 def seed_prices(store, market: Path, directory: Path, *, as_of: date | None = None) -> date:

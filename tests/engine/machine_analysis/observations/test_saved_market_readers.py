@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
+from tests.helpers.price_native import read_price_marks
 from tests.helpers.screening_sqlite import add_source_coverage
 
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
@@ -17,17 +18,10 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
 )
-from baibai_engine.machine_analysis.observations.prices.price_reader import read_daily_bars
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError, open_connection
 
 
-class ReadDailyBarsTests(unittest.TestCase):
-    def test_returns_none_when_sqlite_missing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertIsNone(
-                read_daily_bars(Path(tmp) / "missing.sqlite", date(2024, 3, 19), date(2024, 4, 18))
-            )
-
+class ReadPriceMarksTests(unittest.TestCase):
     def test_schema_column_failure_is_not_a_cache_miss(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
@@ -35,7 +29,7 @@ class ReadDailyBarsTests(unittest.TestCase):
                 conn.execute("ALTER TABLE jquants_daily_bars DROP COLUMN upper_limit")
 
             with self.assertRaisesRegex(SQLiteSchemaError, "missing columns"):
-                read_daily_bars(db, date(2024, 3, 19), date(2024, 4, 18))
+                read_price_marks(db, {date(2024, 3, 19): {"1301"}})
 
     def test_returns_none_when_range_not_covered(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,9 +45,10 @@ class ReadDailyBarsTests(unittest.TestCase):
                 )
 
             # Requested range starts before imported window.
-            self.assertIsNone(read_daily_bars(db, date(2024, 3, 19), date(2024, 4, 5)))
+            marks = dict.fromkeys((date(2024, 3, 19), date(2024, 4, 5)), {"1301"})
+            self.assertIsNone(read_price_marks(db, marks))
 
-    def test_returns_bars_in_range_when_covered(self) -> None:
+    def test_returns_requested_marks_when_covered(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             with closing(open_connection(db)) as conn, conn:
@@ -76,7 +71,8 @@ class ReadDailyBarsTests(unittest.TestCase):
                     max_date="2024-04-19",
                 )
 
-            bars = read_daily_bars(db, date(2024, 3, 19), date(2024, 3, 31))
+            days = (date(2024, 3, 19), date(2024, 3, 21), date(2024, 3, 31))
+            bars = read_price_marks(db, dict.fromkeys(days, {"1301"}))
             assert bars is not None
             self.assertEqual(len(bars), 2)
             self.assertEqual(bars[0].traded_at, date(2024, 3, 19))
@@ -96,9 +92,9 @@ class ReadDailyBarsTests(unittest.TestCase):
                     max_date=None,
                 )
 
-            self.assertIsNone(read_daily_bars(db, date(2024, 3, 19), date(2024, 4, 18)))
+            self.assertIsNone(read_price_marks(db, {date(2024, 3, 19): {"1301"}}))
 
-    def test_sparse_bars_from_a_successful_range_are_read_as_observed(self) -> None:
+    def test_sparse_requested_marks_from_a_successful_range_are_read_as_observed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             with closing(open_connection(db)) as conn, conn:
@@ -113,7 +109,8 @@ class ReadDailyBarsTests(unittest.TestCase):
                     min_date="2024-03-19",
                     max_date="2024-04-18",
                 )
-            bars = read_daily_bars(db, date(2024, 3, 19), date(2024, 4, 18))
+            marks = dict.fromkeys((date(2024, 3, 19), date(2024, 4, 18)), {"1301"})
+            bars = read_price_marks(db, marks)
             self.assertIsNotNone(bars)
             self.assertEqual(
                 [(bar.traded_at, bar.close) for bar in bars or []], [(date(2024, 3, 19), 3790.0)]

@@ -8,9 +8,8 @@ from datetime import date
 
 import pytest
 from tests.helpers.financial_documents import seed_legacy_financial_sqlite
-from tests.helpers.price_native import project_price_records
+from tests.helpers.price_native import project_price_records, read_price_marks
 
-from baibai_engine.machine_analysis.observations.prices.price_reader import read_daily_bars
 from baibai_engine.storage.sqlite.source_cache.coverage import range_covered
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
@@ -59,6 +58,6 @@ def test_financial_coverage_keeps_empty_days_outside_partial_window(database):
 def test_partial_daily_bar_response_does_not_satisfy_coverage(database):
     target = day("2026-10-07")
     project_price_records(database, [{"Code": "", "Date": target.isoformat(), "C": 100.0}])
-    assert read_daily_bars(database, target, target) is None
+    assert read_price_marks(database, {target: {"1301"}}) is None
     with closing(sqlite3.connect(database)) as conn:
         assert not range_covered(conn, "jquants_daily_bars", target, target)

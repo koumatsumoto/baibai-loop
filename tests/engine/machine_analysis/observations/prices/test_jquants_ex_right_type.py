@@ -6,7 +6,7 @@ from datetime import date
 
 import pyarrow.parquet as pq
 import pytest
-from tests.helpers.price_native import project_price_records
+from tests.helpers.price_native import project_price_records, read_price_marks
 
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
@@ -17,7 +17,6 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
 )
 from baibai_engine.machine_analysis.observations.prices.price_reader import (
     read_adjustment_factor_bars,
-    read_daily_bars,
 )
 from baibai_engine.machine_analysis.observations.prices.snapshot_contracts import (
     JQUANTS_DAILY_BARS,
@@ -63,7 +62,7 @@ def test_ex_right_type_survives_source_and_sqlite_roundtrip(tmp_path, kind, fact
                 ex_right_type=kind,
             )
         )
-    assert read_daily_bars(database, start, day) == expected_bars
+    assert read_price_marks(database, {start: {"130A"}, day: {"130A"}}) == expected_bars
     assert JQUANTS_DAILY_BARS.contract_version == 2
     assert "ex_right_type" in JQUANTS_DAILY_BARS.arrow_schema_for("sqlite_snapshot").names
 
@@ -138,7 +137,7 @@ def test_missing_reported_factor_limits_adjusted_history_to_the_ex_date(tmp_path
     post_action = ([] if close is None else [(action, close)]) + [(end, 100.0)]
     adjusted = read_price_bars(database, tickers=("1301",), start=start, end=end)["1301"]
     assert [(bar.traded_at, bar.price) for bar in adjusted] == post_action
-    raw = read_daily_bars(database, start, end)
+    raw = read_price_marks(database, dict.fromkeys((start, action, end), {"1301"}))
     assert [(bar.traded_at, bar.close) for bar in raw] == [(start, 200.0), *post_action]
     assert database.read_bytes() == before
 
@@ -202,7 +201,7 @@ def test_native_null_close_keeps_adjustment_event_without_inventing_price(
     }
     database = tmp_path / "market.sqlite"
     project_price_records(database, [raw])
-    assert read_daily_bars(database, day, day) == []
+    assert read_price_marks(database, {day: {"1301"}}) == []
     assert read_adjustment_factor_bars(database, day, day) == [
         JQuantsAdjustmentFactorEvent(ticker="6731", traded_at=day, adjustment_factor=100.0)
     ]

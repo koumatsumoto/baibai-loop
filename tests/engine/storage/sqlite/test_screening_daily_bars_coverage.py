@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from tests.helpers.price_native import read_price_marks
 
 from baibai_engine.machine_analysis.observations.prices.price_reader import (
-    latest_daily_bar_date,
     read_adjustment_factor_bars,
-    read_daily_bars,
+    read_latest_daily_bar_date,
 )
 from baibai_engine.storage.sqlite.source_cache.coverage import record_range_source_coverage
+from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 
@@ -50,17 +52,21 @@ def _seed(tmp_path: Path, ranges: list[tuple[date, date]]) -> Path:
     return sqlite_path
 
 
-def test_read_daily_bars_returns_rows_when_window_is_dense(tmp_path: Path) -> None:
+def _read_marks_in_fixture(path: Path, start: date, end: date):
+    days = (start + timedelta(days=i) for i in range((end - start).days + 1))
+    return read_price_marks(path, dict.fromkeys(days, {"1301"}))
+
+
+def test_read_price_marks_returns_rows_when_window_is_dense(tmp_path: Path) -> None:
     sqlite_path = _seed(tmp_path, [(date(2024, 1, 1), date(2024, 3, 31))])
-    bars = read_daily_bars(sqlite_path, date(2024, 1, 1), date(2024, 3, 31))
+    bars = _read_marks_in_fixture(sqlite_path, date(2024, 1, 1), date(2024, 3, 31))
     assert bars is not None
     assert len(bars) == 91  # Synthetic calendar-day observations, including leap day.
 
 
-def test_reversed_daily_bar_range_is_never_covered(tmp_path: Path) -> None:
+def test_reversed_adjustment_factor_range_is_never_covered(tmp_path: Path) -> None:
     sqlite_path = _seed(tmp_path, [(date(2024, 1, 1), date(2024, 3, 31))])
     start, end = date(2024, 3, 31), date(2024, 1, 1)
-    assert read_daily_bars(sqlite_path, start, end) is None
     assert read_adjustment_factor_bars(sqlite_path, start, end) is None
 
 
@@ -100,23 +106,23 @@ def test_read_adjustment_factor_bars_keeps_event_without_close(tmp_path: Path) -
     ]
 
 
-def test_read_daily_bars_none_when_internal_range_was_not_fetched(tmp_path: Path) -> None:
+def test_scoped_marks_missing_when_internal_range_was_not_fetched(tmp_path: Path) -> None:
     sqlite_path = _seed(
         tmp_path,
         [(date(2024, 1, 1), date(2024, 1, 20)), (date(2024, 2, 10), date(2024, 3, 31))],
     )
-    assert read_daily_bars(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
+    assert _read_marks_in_fixture(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
 
 
-def test_read_daily_bars_none_when_history_missing_at_start(tmp_path: Path) -> None:
+def test_scoped_marks_missing_when_history_missing_at_start(tmp_path: Path) -> None:
     # Acquisition only covers the back half of the requested window.
     sqlite_path = _seed(tmp_path, [(date(2024, 2, 10), date(2024, 3, 31))])
-    assert read_daily_bars(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
+    assert _read_marks_in_fixture(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
 
 
-def test_read_daily_bars_none_when_history_missing_at_end(tmp_path: Path) -> None:
+def test_scoped_marks_missing_when_history_missing_at_end(tmp_path: Path) -> None:
     sqlite_path = _seed(tmp_path, [(date(2024, 1, 1), date(2024, 2, 10))])
-    assert read_daily_bars(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
+    assert _read_marks_in_fixture(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
 
 
 def test_daily_bars_short_unfetched_gap_requires_explicit_coverage(tmp_path: Path) -> None:
@@ -125,7 +131,7 @@ def test_daily_bars_short_unfetched_gap_requires_explicit_coverage(tmp_path: Pat
         [(date(2024, 1, 1), date(2024, 5, 2)), (date(2024, 5, 8), date(2024, 6, 30))],
     )
     start, end = date(2024, 1, 1), date(2024, 6, 30)
-    assert read_daily_bars(sqlite_path, start, end) is None
+    assert _read_marks_in_fixture(sqlite_path, start, end) is None
     conn = open_connection(sqlite_path)
     try:
         record_range_source_coverage(
@@ -142,13 +148,13 @@ def test_daily_bars_short_unfetched_gap_requires_explicit_coverage(tmp_path: Pat
         conn.commit()
     finally:
         conn.close()
-    assert read_daily_bars(sqlite_path, start, end) is not None
+    assert _read_marks_in_fixture(sqlite_path, start, end) is not None
 
 
 def test_successful_empty_daily_bars_are_distinct_from_unfetched(tmp_path: Path) -> None:
     sqlite_path = _seed(tmp_path, [])
     target = date(2024, 1, 1)
-    assert read_daily_bars(sqlite_path, target, target) is None
+    assert _read_marks_in_fixture(sqlite_path, target, target) is None
     conn = open_connection(sqlite_path)
     try:
         record_range_source_coverage(
@@ -165,21 +171,21 @@ def test_successful_empty_daily_bars_are_distinct_from_unfetched(tmp_path: Path)
         conn.commit()
     finally:
         conn.close()
-    assert read_daily_bars(sqlite_path, target, target) == []
+    assert _read_marks_in_fixture(sqlite_path, target, target) == []
 
 
-def test_read_daily_bars_none_when_empty(tmp_path: Path) -> None:
+def test_scoped_marks_missing_when_empty(tmp_path: Path) -> None:
     sqlite_path = _seed(tmp_path, [])
-    assert read_daily_bars(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
+    assert _read_marks_in_fixture(sqlite_path, date(2024, 1, 1), date(2024, 3, 31)) is None
 
 
-def test_latest_bar_date_distinguishes_missing_from_invalid_storage(tmp_path):
+def test_latest_bar_date_distinguishes_empty_from_invalid_storage(tmp_path):
     path = tmp_path / "market.sqlite"
 
     def read_latest():
-        return latest_daily_bar_date(path, date(2024, 1, 1), date(2024, 3, 31))
+        with closing(connect_read_only(path)) as connection:
+            return read_latest_daily_bar_date(connection, date(2024, 1, 1), date(2024, 3, 31))
 
-    assert read_latest() is None
     _seed(tmp_path, [])
     assert read_latest() is None
     connection = open_connection(path)
