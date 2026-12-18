@@ -173,6 +173,7 @@ def stage_reviewed(path: Path, market: Market, *, private: ServingStore, now: da
         if previous is None or accept_revision(previous, row):
             if row.assessment.current_value_per_share is None:
                 raise _MissingCurrentValue(_MISSING_CURRENT_VALUE)
+            row.assessment.require_ex_distribution_comparison()
             current[instrument] = row
     _require_reviewed_by(current.values(), now)
     records = [current[k].model_dump(mode="json") for k in sorted(current)]

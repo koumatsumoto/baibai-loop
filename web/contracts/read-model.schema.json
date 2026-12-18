@@ -584,6 +584,18 @@
           "default": null,
           "title": "Current Value Per Share"
         },
+        "comparison_quote_price": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comparison Quote Price"
+        },
         "value_discount": {
           "anyOf": [
             {
