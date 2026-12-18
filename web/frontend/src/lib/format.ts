@@ -113,6 +113,18 @@ export function formatComparisonFraction(value: string): string {
   return formatted === '0%' ? '0%超' : formatted
 }
 
+const valueDiscountStyle = new Intl.NumberFormat('ja-JP', {
+  style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1,
+})
+
+/** 割安度は1桁。0.0%に丸められる増減も、価格と価値の一致とは区別する。 */
+export function formatValueDiscount(value: string): string {
+  const formatted = valueDiscountStyle.format(Number(value))
+  if (formatted !== '0.0%' && formatted !== '-0.0%') return formatted
+  if (!/[1-9]/.test(value)) return '0.0%'
+  return value.startsWith('-') ? '0%未満' : '0%超'
+}
+
 /** A rounded probability is not the same as an impossible or certain outcome. */
 export function formatProbability(value: string): string {
   if (/^-?0+(?:\.0+)?$/.test(value)) return '0%'
