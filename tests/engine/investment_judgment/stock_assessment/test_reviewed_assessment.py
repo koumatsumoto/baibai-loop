@@ -1,10 +1,12 @@
-"""価値算術と独立検証済みAssessmentの原子的な公開。"""
+"""価値算術、独立Reviewの数値照合、保存済み評価の読取。"""
 
+import re
 from contextlib import closing
 from datetime import datetime
 from decimal import Decimal
 
 import pytest
+from tests.engine.investment_judgment.stock_assessment.test_stock_assessment import evaluation
 from tests.helpers.assessment_v1 import (
     assessment_id,
     pair_payload,
@@ -24,11 +26,7 @@ from baibai_engine.investment_judgment.stock_assessment.scenario import (
     required_total_value,
     valuation_conditions,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    AssessmentStoreService,
-    ResearchValidationError,
-    load_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
@@ -109,7 +107,7 @@ def test_horizon_rejects_invalid_numbers(bad):
         ("unit", "market_price requires unadjusted JPY_per_share basis"),
     ],
 )
-def test_invalid_pair_never_publishes(tmp_path, fault, message):
+def test_invalid_pair_fails_the_independent_review(fault, message):
     assessment, review = pair_payload()
     if fault == "hash":
         review["reviewed_assessment_sha256"] = "0" * 64
@@ -131,17 +129,11 @@ def test_invalid_pair_never_publishes(tmp_path, fault, message):
     if fault != "hash":
         # Isolate semantic rejection from a stale Review hash.
         update_review_hash(assessment, review)
-    db = tmp_path / "app.sqlite"
-    with pytest.raises(ResearchValidationError, match=message):
-        AssessmentStoreService(db, clock=lambda: NOW).publish_reviewed_assessment(
-            assessment_id(), assessment, review
-        )
-    with closing(connect_read_only(db)) as connection, connection:
-        assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM stock_assessment_review").fetchone()[0] == 0
+    errors = evaluation(assessment, review, now=NOW, refresh_hash=False).errors
+    assert any(re.search(message, error) for error in errors)
 
 
-def test_precheck_assessment_can_be_read_retried_and_superseded(tmp_path):
+def test_precheck_assessment_can_be_read_without_mutation(tmp_path):
     path = tmp_path / "app"
     document, review = pair_payload()
     document["input_snapshot"]["sources"][0]["ref"] = "https://"
@@ -154,16 +146,10 @@ def test_precheck_assessment_can_be_read_retried_and_superseded(tmp_path):
         stored = load_reviewed_assessment(connection, identity)
     assert stored.core_sha256 == review["reviewed_assessment_sha256"]
     assert stored.document.input_snapshot.sources[0].ref == "https://"
-    service = AssessmentStoreService(path, clock=lambda: NOW)
-    assert service.publish_reviewed_assessment(identity, document, review) == stored
-    successor, successor_review = pair_payload(review_number=4)
-    fresh = service.publish_reviewed_assessment(
-        assessment_id(3), successor, successor_review, supersedes_id=identity
-    )
-    assert (
-        fresh.document.input_snapshot.sources[0].ref
-        == successor["input_snapshot"]["sources"][0]["ref"]
-    )
+    before = path.read_bytes()
+    with closing(connect_read_only(path)) as connection:
+        assert load_reviewed_assessment(connection, identity) == stored
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -205,9 +191,9 @@ def test_precheck_assessment_can_be_read_retried_and_superseded(tmp_path):
     ],
 )
 def test_independently_checked_financial_golden_cases(
-    tmp_path, terminal, cash, calculation, wrong, independent_terminal
+    terminal, cash, calculation, wrong, independent_terminal
 ):
-    # Recalculate each fixture independently; publication checks agreement with the
+    # Recalculate each fixture independently; evaluation checks agreement with the
     # reviewed number, not the arithmetic written in the calculation prose.
     assert Decimal(terminal) == independent_terminal
     assessment, review = pair_payload()
@@ -222,18 +208,15 @@ def test_independently_checked_financial_golden_cases(
     review["reviewed_assessment_sha256"] = assessment_core_hash(
         StockAssessmentDocument.model_validate(assessment)
     )
-    service = AssessmentStoreService(tmp_path / "app.sqlite", clock=lambda: NOW)
-    service.publish_reviewed_assessment(assessment_id(), assessment, review)
+    assert evaluation(assessment, review, now=NOW, refresh_hash=False).errors == ()
     assessment["valuation"]["base"]["terminal_value_per_share_yen"] = wrong
     review["review_id"] = review_id(4)
     review["reviewed_assessment_sha256"] = assessment_core_hash(
         StockAssessmentDocument.model_validate(assessment)
     )
     # A current hash does not hide disagreement with the reviewer's recorded result.
-    with pytest.raises(ResearchValidationError, match="terminal"):
-        service.publish_reviewed_assessment(
-            assessment_id(3), assessment, review, supersedes_id=assessment_id()
-        )
+    errors = evaluation(assessment, review, now=NOW, refresh_hash=False).errors
+    assert any("terminal" in error for error in errors)
 
 
 @pytest.mark.parametrize(

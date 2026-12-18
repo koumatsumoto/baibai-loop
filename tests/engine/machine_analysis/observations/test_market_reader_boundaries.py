@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import date
 
 import pytest
+from tests.helpers.price_native import read_price_marks
 
 import baibai_engine.machine_analysis.observations.prices.price_reader as price_reader
 from baibai_engine.machine_analysis.observations.disclosures import edinet_document_store
@@ -15,7 +16,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics impor
 )
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices import calendar_reader
-from baibai_engine.machine_analysis.observations.prices.price_reader import read_daily_bars
 from baibai_engine.storage.sqlite.source_cache.coverage import (
     record_range_source_coverage,
     record_source_coverage,
@@ -53,9 +53,9 @@ def test_daily_bars_keep_volume_and_reject_corrupt_closes(tmp_path, corrupt):
 
     if corrupt:
         with pytest.raises(JQuantsProviderError, match="corrupt SQLite row"):
-            read_daily_bars(path, day, day)
+            read_price_marks(path, {day: {"1301", "1302", "1303"}})
     else:
-        rows = read_daily_bars(path, day, day)
+        rows = read_price_marks(path, {day: {"1301", "1302", "1303"}})
         assert rows is not None
         assert [(row.ticker, row.close, row.volume) for row in rows] == [
             ("1301", 101.0, 10.0),
@@ -99,7 +99,7 @@ def test_snapshot_query_failure_is_not_a_cache_miss(
         getattr(module, reader_name)(path, date(2026, 10, 15))
 
 
-@pytest.mark.parametrize("reader_kind", ["all", "actions"])
+@pytest.mark.parametrize("reader_kind", ["marks", "actions"])
 def test_price_coverage_and_rows_share_a_read_snapshot(tmp_path, monkeypatch, reader_kind):
     path = tmp_path / "market.sqlite"
     day = date(2026, 1, 30)
@@ -121,12 +121,13 @@ def test_price_coverage_and_rows_share_a_read_snapshot(tmp_path, monkeypatch, re
             status="ok",
             error=None,
         )
-    original = price_reader.range_covered
+    read_coverage = "range_covered" if reader_kind == "actions" else "uncovered_days"
+    original = getattr(price_reader, read_coverage)
     changed = False
 
-    def covered_then_refresh(conn, source, start, end):
+    def covered_then_refresh(conn, source, *range_or_days):
         nonlocal changed
-        result = original(conn, source, start, end)
+        result = original(conn, source, *range_or_days)
         if not changed:
             changed = True
             with closing(sqlite3.connect(path)) as writer, writer:
@@ -136,12 +137,12 @@ def test_price_coverage_and_rows_share_a_read_snapshot(tmp_path, monkeypatch, re
                 writer.execute("UPDATE source_coverage SET status = 'partial'")
         return result
 
-    monkeypatch.setattr(price_reader, "range_covered", covered_then_refresh)
+    monkeypatch.setattr(price_reader, read_coverage, covered_then_refresh)
 
     def read():
         if reader_kind == "actions":
             return price_reader.read_adjustment_factor_bars(path, day, day)
-        return read_daily_bars(path, day, day)
+        return read_price_marks(path, {day: {"1301"}})
 
     rows = read()
     assert rows is not None

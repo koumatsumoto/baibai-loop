@@ -29,6 +29,8 @@ from baibai_engine.storage.objects.r2 import (
 
 type Market = Literal["JP", "US"]
 
+_SOURCE_SHA256 = re.compile(r"[a-f0-9]{64}")
+
 # Bound both the generated object and the checked read before it is replaced.
 _MAX_BYTES = 64 * 1024 * 1024
 _MISSING_CURRENT_VALUE = "a new or revised opportunity requires current_value_per_share"
@@ -184,7 +186,7 @@ def publish_staged(
     market: Market, digest: str, *, private: ServingStore, serving: ServingStore, now: datetime
 ) -> str:
     """The release is pinned to exactly one reviewed source; never retry a conflicting write."""
-    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+    if _SOURCE_SHA256.fullmatch(digest) is None:
         raise ValueError("source SHA-256 is required")
     # Pin the target before the source; an old run cannot restore a superseded release.
     before = read_private(serving, _serving_key(market), max_bytes=_MAX_BYTES)
@@ -213,6 +215,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.stage_reviewed and args.store is None:
         parser.error("--stage-reviewed requires --store")
+    if args.source_sha256 is not None and _SOURCE_SHA256.fullmatch(args.source_sha256) is None:
+        print(
+            "opportunity publication failed: "
+            "--source-sha256 requires 64 lowercase hexadecimal characters",
+            file=sys.stderr,
+        )
+        return 1
     try:
         now = datetime.now(UTC)
         if args.store is not None and not args.stage_reviewed:

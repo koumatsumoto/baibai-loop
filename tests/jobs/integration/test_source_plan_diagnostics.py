@@ -28,7 +28,13 @@ def setup_plan(monkeypatch, *, fail=None):
             if name == fail:
                 raise ValueError("private failure detail")
             if name == "market_handoffs":
-                assert kwargs == {"market": True, "exclude_equity_tradingview": True}
+                assert kwargs == {
+                    "market": True,
+                    "exclude_equity_tradingview": True,
+                    "excluded_market_sources": frozenset(
+                        {"edinet-list", "edinet-metrics", "edinet-facts"}
+                    ),
+                }
             return values[name]
 
         return run

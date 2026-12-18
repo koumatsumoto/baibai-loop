@@ -157,45 +157,6 @@ def read_publication(
     return _decode_publication(row) if row is not None else None
 
 
-def read_case_publication(
-    *,
-    path: Path,
-    selection_id: str,
-    known_at: datetime,
-    market: GenerationMarket = "JP",
-) -> tuple[datetime, str, ScreeningSelection] | None:
-    """有限Caseを固定する原本の時計・保存JSONの指紋・同一本文を一回の読取から返す。"""
-    if not path.is_file():
-        return None
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
-        return read_case_publication_from_connection(
-            connection, selection_id=selection_id, known_at=known_at, market=market
-        )
-
-
-def read_case_publication_from_connection(
-    connection: sqlite3.Connection,
-    *,
-    selection_id: str,
-    known_at: datetime,
-    market: GenerationMarket = "JP",
-    expected_generation_id: str | None = None,
-) -> tuple[datetime, str, ScreeningSelection] | None:
-    header = find_publication_header(
-        connection,
-        selection_id=selection_id,
-        known_at=known_at,
-        market=market,
-        expected_generation_id=expected_generation_id,
-    )
-    saved = read_case_for_header(connection, header, market=market)
-    if saved is None:
-        return None
-    publication, digest = saved
-    return publication.published_at, digest, publication.selection
-
-
 def read_case_for_header(
     connection: sqlite3.Connection, header: _StoredHeader | None, *, market: GenerationMarket
 ) -> tuple[ScreeningPublication, str] | None:

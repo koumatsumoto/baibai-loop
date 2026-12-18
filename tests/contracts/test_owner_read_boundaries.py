@@ -10,16 +10,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from tests.helpers.assessment_v1 import assessment_id, pair_payload
+from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload
+from tests.helpers.db_seed import seed_historical_assessment
 from tests.helpers.model_generation import empty_selection, generation, publish_generation
 
 from baibai_engine.data_collection.receipts.native_sources.store import (
     initialize_database as initialize_indicator_database,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    AssessmentStoreService,
-    load_reviewed_assessment,
-)
+from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.machine_analysis.generation.runners.market_reading import reading_snapshot
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
@@ -28,7 +26,7 @@ from baibai_engine.machine_analysis.observations.prices.calendar_context import 
     read_price_calendar,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
-from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.sqlite.application.read import (
     connect_read_only as connect_application_read_only,
@@ -74,7 +72,7 @@ def test_screening_read_helpers_accept_the_current_run_store(tmp_path: Path) -> 
     initialize_run_store(current)
 
     assert (
-        read_case_publication(
+        read_publication(
             path=current, selection_id="absent", known_at=datetime(2027, 1, 1, tzinfo=UTC)
         )
         is None
@@ -91,7 +89,7 @@ def test_screening_reader_rejects_an_obsolete_run_store(tmp_path: Path) -> None:
         RuntimeError,
         match=rf"found {RUN_STORE_SCHEMA_VERSION - 1}, expected {RUN_STORE_SCHEMA_VERSION}",
     ):
-        read_case_publication(
+        read_publication(
             path=obsolete, selection_id="absent", known_at=datetime(2027, 1, 1, tzinfo=UTC)
         )
 
@@ -125,10 +123,13 @@ def test_application_reader_rejects_an_obsolete_store_before_querying(tmp_path: 
 @pytest.fixture
 def saved_assessment(tmp_path: Path):
     app = tmp_path / "app.sqlite"
-    pair = AssessmentStoreService(
-        app, clock=lambda: datetime.fromisoformat("2026-10-14T16:06:00+09:00")
-    ).publish_reviewed_assessment(assessment_id(), *pair_payload())
-    return app, pair
+    identity = assessment_id()
+    document, review = pair_payload()
+    seed_historical_assessment(
+        app, {"assessment_id": identity, "document": document, "review": review}, NOW
+    )
+    with closing(connect_application_read_only(app)) as connection:
+        return app, load_reviewed_assessment(connection, identity)
 
 
 @pytest.mark.parametrize("version", [0, 99, True, 1.0, "1"])
@@ -226,10 +227,8 @@ def test_damaged_fixed_selection_is_not_an_absent_id(tmp_path: Path) -> None:
     selection_id = discovery_publication_id(fixed.generation_id)
     ScreeningSelectionStore(path).publish(selection_id, empty_selection(fixed.generation_id))
     known_at = max(datetime.now(UTC), fixed.evaluation_time)
-    assert (
-        read_case_publication(path=path, selection_id=selection_id, known_at=known_at) is not None
-    )
-    assert read_case_publication(path=path, selection_id="absent", known_at=known_at) is None
+    assert read_publication(path=path, selection_id=selection_id, known_at=known_at) is not None
+    assert read_publication(path=path, selection_id="absent", known_at=known_at) is None
     with closing(sqlite3.connect(path)) as connection, connection:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         connection.execute(
@@ -238,7 +237,7 @@ def test_damaged_fixed_selection_is_not_an_absent_id(tmp_path: Path) -> None:
         )
     original = path.read_bytes()
     with pytest.raises(gzip.BadGzipFile):
-        read_case_publication(path=path, selection_id=selection_id, known_at=known_at)
+        read_publication(path=path, selection_id=selection_id, known_at=known_at)
     assert path.read_bytes() == original
     with closing(sqlite3.connect(path)) as connection, connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == version

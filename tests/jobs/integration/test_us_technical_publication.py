@@ -8,7 +8,11 @@ from uuid import UUID
 
 import pytest
 from pydantic import TypeAdapter
-from tests.helpers.model_generation import empty_selection, publish_machine_generation
+from tests.helpers.model_generation import (
+    empty_selection,
+    publish_machine_generation,
+    saved_selection_wire,
+)
 from tests.jobs.integration import test_us_market_daily as daily_owner_tests
 from tests.jobs.integration.test_model_integration import integration as integration
 from tests.jobs.integration.test_us_split_starter import capture as capture
@@ -46,10 +50,7 @@ from baibai_engine.machine_analysis.screening.contracts import (
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.discovery_index import read_discovery_index
-from baibai_engine.machine_analysis.screening.selection_query import (
-    read_case_publication,
-    read_publication,
-)
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
@@ -124,10 +125,7 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     )
     before_jp = read_publication(path=runs)
     assert before_jp is not None
-    before_jp_case = read_case_publication(
-        path=runs, selection_id=jp_publication_id, known_at=before_jp.published_at
-    )
-    assert before_jp_case is not None
+    before_jp_wire = saved_selection_wire(runs, jp_publication_id)
     assert "market" not in before_jp.generation.model_dump()
     assert (
         ModelGenerationStore(runs)
@@ -181,12 +179,7 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     create_snapshot(runs, copy, compact=True)
     assert _persisted_generation_ids(copy) == {_JP_ID, _US_ID}
     assert read_publication(path=copy) == before_jp
-    assert (
-        read_case_publication(
-            path=copy, selection_id=jp_publication_id, known_at=before_jp.published_at
-        )
-        == before_jp_case
-    )
+    assert saved_selection_wire(copy, jp_publication_id) == before_jp_wire
     assert read_discovery_index(path=copy).selection_id == jp_publication_id
     assert (
         read_discovery_index(path=copy, selection_id=us_publication_id).status == "no_publication"
@@ -216,20 +209,12 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
         )
         is None
     )
-    us_case = read_case_publication(
-        path=copy, selection_id=us_publication_id, known_at=result.published_at, market="US"
-    )
-    assert us_case is not None
     expected_wire = canonical_json(
         TypeAdapter(ScreeningSelection).dump_python(us_selection, mode="json")
     ).encode()
-    assert us_case[1] == sha256(expected_wire).hexdigest()
-    assert us_case[0] == result.published_at
-    assert us_case[2] == us_selection
+    assert saved_selection_wire(copy, us_publication_id) == expected_wire
     assert (
-        read_case_publication(
-            path=copy, selection_id=us_publication_id, known_at=result.published_at
-        )
+        read_publication(path=copy, selection_id=us_publication_id, known_at=result.published_at)
         is None
     )
 

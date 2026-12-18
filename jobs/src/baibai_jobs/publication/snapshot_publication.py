@@ -283,7 +283,6 @@ def prepare_market_lake(
             for name, item in LAKE_DATASETS.items()
             if name not in derived_names
             and name not in NON_DAILY_DATASETS
-            and name != "jquants.fin_summaries"
             and name != "jquants.daily_bars"
             and name != "jquants.market_calendar"
             and name != "edinet.list_responses"

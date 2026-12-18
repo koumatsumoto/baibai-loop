@@ -1377,28 +1377,13 @@ class TestReleaseCurrency:
             assert reads[manifest] == 2
             assert not reads[release_manifest_key(release_id="unselected-release")]
 
-    @pytest.mark.parametrize("typed_reference", [False, True])
     def test_explicit_cli_recovery_does_not_check_a_broken_current_pointer(
-        self, lake: Lake, tmp_path: Path, capsys, typed_reference
+        self, lake: Lake, tmp_path: Path, capsys
     ) -> None:
         store = _dehydrated(lake, tmp_path / "recovered.sqlite")
         (lake.mirror / current_release_pointer_key()).write_bytes(b"not a valid current pointer")
         digest = _release_digest(lake.mirror, lake.release_id)
         args = ["--release", lake.release_id, "--manifest-sha256", digest]
-        if typed_reference:
-            path = tmp_path / "release-reference.json"
-            path.write_bytes(
-                canonical_lake_model_bytes(
-                    LakeReleaseSourceRef(
-                        kind="lake_release",
-                        source_id=lake.release_id,
-                        key=release_manifest_key(release_id=lake.release_id),
-                        sha256=digest,
-                        manifest_version=2,
-                    )
-                )
-            )
-            args = ["--release-ref", str(path)]
         assert (
             snapshot_write_cli.main(
                 ["hydrate", "--mirror", str(lake.mirror), "--store", str(store), *args]

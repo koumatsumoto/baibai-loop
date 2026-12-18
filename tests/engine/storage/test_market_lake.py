@@ -715,33 +715,6 @@ def test_typed_manifest_loader_is_read_only_and_redacts_rejected_values(
     assert path.read_bytes() == rejected
 
 
-def test_resolve_cli_keeps_typed_reference_error_redacted(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tmp_path / "reference.json"
-    path.write_text(
-        json.dumps(
-            {
-                "kind": "lake_release",
-                "source_id": "release-redaction",
-                "sha256": "a" * 64,
-                "key": "lake/manifests/releases/market/release-redaction.json",
-                "manifest_version": 2,
-                "credential": "super-secret-value",
-            }
-        )
-    )
-    before = path.read_bytes()
-    assert (
-        lake_main(["resolve", "--mirror", str(tmp_path / "mirror"), "--release-ref", str(path)])
-        == 1
-    )
-    error = capsys.readouterr().err
-    assert "extra_forbidden" in error
-    assert "super-secret-value" not in error
-    assert path.read_bytes() == before
-
-
 def _resolve_graph(mirror: Path, *, coverage: str = "complete") -> tuple[LakeReleaseSourceRef, str]:
     payload = _dataset_payload()
     if coverage == "partial":
@@ -796,7 +769,7 @@ def _resolve_graph(mirror: Path, *, coverage: str = "complete") -> tuple[LakeRel
 
 @pytest.mark.parametrize(
     ("selector", "coverage"),
-    [("pins", "complete"), ("reference", "complete"), ("current", "partial")],
+    [("pins", "complete"), ("current", "partial")],
 )
 def test_snapshot_resolve_needs_only_manifest_reads(
     tmp_path: Path,
@@ -808,8 +781,6 @@ def test_snapshot_resolve_needs_only_manifest_reads(
     narrow_release_policy(monkeypatch, datasets=("jquants.daily_bars",))
     mirror = tmp_path / "mirror"
     reference, source_key = _resolve_graph(mirror, coverage=coverage)
-    ref_path = tmp_path / "reference.json"
-    ref_path.write_text(reference.model_dump_json())
     before = {path: path.read_bytes() for path in mirror.rglob("*.json")}
 
     read = Mock(side_effect=LocalMirrorSource(mirror).read_bytes)
@@ -821,8 +792,6 @@ def test_snapshot_resolve_needs_only_manifest_reads(
     args = ["resolve", "--mirror", str(mirror), "--format", "json"]
     if selector == "pins":
         args += ["--release", reference.source_id, "--manifest-sha256", reference.sha256]
-    elif selector == "reference":
-        args += ["--release-ref", str(ref_path)]
 
     assert lake_main(args) == 0
     output = capsys.readouterr()
