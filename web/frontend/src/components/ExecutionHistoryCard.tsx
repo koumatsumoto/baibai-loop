@@ -1,4 +1,3 @@
-import { Minus, Plus } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import type { ExecutionView } from '../api/types'
@@ -19,6 +18,16 @@ function ExecutionMetric({ label, children }: { label: string; children: ReactNo
   )
 }
 
+function TradeDirectionIcon({ direction }: { direction: 'in' | 'out' }) {
+  const arrow = direction === 'in' ? 'M3 12H16 M13 9L16 12L13 15' : 'M16 12H3 M6 9L3 12L6 15'
+  return (
+    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} viewBox="0 0 24 24">
+      <path d="M11 9V6h10v12H11v-3" />
+      <path d={arrow} />
+    </svg>
+  )
+}
+
 export function ExecutionHistoryCard({ executions }: { executions: ExecutionView[] }) {
   return (
     <Card className="gap-0 overflow-hidden py-0 shadow-sm">
@@ -29,7 +38,6 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
         <ol className="divide-y">
           {executions.map((item, index) => {
             const buy = item.side === 'buy'
-            const Direction = buy ? Plus : Minus
             return (
               <li className="grid min-w-0 gap-1.5 p-3 text-xs tabular-nums wrap-anywhere" key={`${item.occurred_on}:${item.ticker}:${index}`}>
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
@@ -37,7 +45,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                     <dt className="sr-only">銘柄</dt>
                     <dd className="flex min-w-0 items-center gap-2">
                       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-subtle text-primary-ink">
-                        <Direction aria-hidden="true" className="size-4" />
+                        <TradeDirectionIcon direction={buy ? 'in' : 'out'} />
                       </span>
                       <div className="min-w-0">
                         <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || item.ticker}</span>
