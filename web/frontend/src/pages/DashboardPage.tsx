@@ -99,7 +99,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
               </div>
             )}
             {hasAllocation && (
-              <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-content-center text-center">
                 <span className="text-xs text-muted-foreground">総資産</span>
                 <YenAmount className="mt-1 text-lg font-semibold tracking-tight" value={total} />
                 {hasPnl && (
