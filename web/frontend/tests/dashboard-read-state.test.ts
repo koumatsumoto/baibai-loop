@@ -536,7 +536,7 @@ describe('dashboard wire and execution history', () => {
     expect(disclosures[0][2].match(/^<summary class="([^"]+)">/)?.[1].split(' ')).toEqual(expect.arrayContaining([
       'min-h-[44px]', 'min-w-[44px]', 'focus-visible:outline-ring',
     ]))
-    expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<\/summary><ul[\s\S]*2026-10-01[\s\S]*数量 40<\/span>[\s\S]*買付単価 999.98765円[\s\S]*2026-10-08[\s\S]*数量 60<\/span>[\s\S]*買付単価 885.5円/)
+    expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<span class="sr-only">（2331、2026-10-16）<\/span><\/summary><ul[\s\S]*2026-10-01[\s\S]*数量 40<\/span>[\s\S]*買付単価 999.98765円[\s\S]*2026-10-08[\s\S]*数量 60<\/span>[\s\S]*買付単価 885.5円/)
     expect(list.replace(disclosures[0][0], '')).not.toMatch(/買付明細|999\.98765円|885\.5円/)
     expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株|[0-9]株/)
     expect(list.match(/md:col-span-2/g)).toHaveLength(2)
@@ -566,7 +566,7 @@ describe('dashboard wire and execution history', () => {
   it('keeps a known zero and a loss distinct from the two nonnumeric states', async () => {
     const html = await loadWire({ ...validDashboard, executions: [
       { ...sale, gross_pnl_yen: 0 },
-      { ...sale, gross_pnl_yen: -1_234 },
+      { ...sale, ticker: '8929', occurred_on: '2026-10-15', gross_pnl_yen: -1_234 },
       { ...sale, gross_pnl_yen: null, purchase_lots: [] },
       { ...buy, quantity: 1_234 },
     ] }, ExecutionHistoryPage)
@@ -584,6 +584,11 @@ describe('dashboard wire and execution history', () => {
     expect(rows[3].map(([label]) => label)).not.toContain('損益')
     expect(unresolved).not.toContain('￥0')
     expect(rows[3][2][1]).toBe('1,234')
+    const summaries = [...html.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/g)].map(([, name]) => name)
+    expect(summaries).toEqual([
+      '買付明細<span class="sr-only">（2331、2026-10-16）</span>',
+      '買付明細<span class="sr-only">（8929、2026-10-15）</span>',
+    ])
   })
 
   it('keeps a reported sale visible when an unresolved split prevents matching and computing gain', async () => {
