@@ -54,6 +54,14 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+function CardDisclosureSummary({ children }: { children: React.ReactNode }) {
+  return (
+    <summary className="min-h-[44px] w-fit min-w-[44px] cursor-pointer rounded-sm py-3 pr-3 font-medium focus-visible:outline-2 focus-visible:outline-ring">
+      {children}
+    </summary>
+  )
+}
+
 function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -69,5 +77,6 @@ export {
   CardHeader,
   CardTitle,
   CardDescription,
+  CardDisclosureSummary,
   CardContent,
 }
