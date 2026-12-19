@@ -504,8 +504,13 @@ describe('published opportunities', () => {
     }
   })
 
-  it('names the available probability basis in the closed scenario disclosure', () => {
+  it('keeps a touch-sized closed scenario disclosure and names only available probability basis', () => {
     const render = (report: OpportunityItem) => renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
+    const summaryClass = (html: string) => html.match(/<details class="text-sm"><summary class="([^"]+)">試算の内訳（1株）/)?.[1]
+    const hasTouchTarget = (html: string) => {
+      expect(summaryClass(html)?.split(' ')).toEqual(expect.arrayContaining(['min-h-[44px]', 'min-w-[44px]']))
+      expect(summaryClass(html)).toContain('focus-visible:outline-ring')
+    }
     for (const [kind, basis] of [['subjective', '基本ケースの仮定。'], ['observed', '観測した同じ条件の頻度。']] as const) {
       const html = render({
         ...item, scenarios: [{ ...item.scenarios[0], probability: '1' }],
@@ -513,10 +518,12 @@ describe('published opportunities', () => {
       })
       expect(html).toMatch(/<\/figure><details class="text-sm"><summary[^>]*>試算の内訳（1株）・確率の根拠<\/summary>/)
       expect(html).toContain(`確率の根拠：${basis}`)
+      hasTouchTarget(html)
     }
     const unweighted = render(item)
     expect(unweighted).toMatch(/<details class="text-sm"><summary[^>]*>試算の内訳（1株）<\/summary>/)
     expect(unweighted).not.toContain('確率の根拠')
+    hasTouchTarget(unweighted)
     expect(render({ ...item, scenarios: [] })).not.toContain('試算の内訳')
   })
 
