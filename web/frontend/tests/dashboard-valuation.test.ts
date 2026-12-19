@@ -137,8 +137,9 @@ describe('Dashboard valuation display', () => {
       createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
     ))
     expect(html).toContain('未約定注文')
-    expect(html).toMatch(/買[\s\S]*1111/)
-    expect(html).toMatch(/売[\s\S]*2222/)
+    expect(html).toMatch(/data-slot="table-container"[^>]*overflow-x-auto/)
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>買付<\/span><span[^>]*>1111<\/span>/)
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>売却<\/span><span[^>]*>2222<\/span>/)
     expect(html).toContain('￥200,000')
     expect(html).not.toContain('￥90,000')
     expect(html.match(/今週中/g)).toHaveLength(2)

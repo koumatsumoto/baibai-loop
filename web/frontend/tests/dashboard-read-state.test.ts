@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchJson } from '../src/api/client'
+import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
@@ -385,7 +385,7 @@ describe('dashboard wire and execution history', () => {
     expect(link).toContain('最新 <time dateTime="2026-10-16">2026-10-16</time>')
     expect(html).toContain('合成保有')
     expect(html).toContain('未約定注文')
-    expect(html).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|対応する買付|1,150\.125/)
+    expect(html).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|買付明細|1,150\.125/)
   })
 
   it.each([
@@ -413,6 +413,29 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toMatch(/約定の記録はありません|資産・保有・未約定注文を読み込めません/)
   })
 
+  it('shows the same empty history when there is no recording source', async () => {
+    const html = await loadWire({ ...validDashboard, ledger_exists: false, executions: [buy] }, ExecutionHistoryPage)
+    expect(html).toContain('約定の記録はありません。')
+    expect(html).not.toMatch(/台帳|FIFO|合成銘柄|買付明細|読み込めません/)
+  })
+
+  it('distinguishes unpublished delivery from an empty or failed history on direct entry', async () => {
+    vi.mocked(fetchJson).mockRejectedValueOnce(new UnpublishedViewError(404, 'internal status text'))
+    const html = await renderAfterReads(ExecutionHistoryPage)
+    expect(html).toMatch(/role="status"[^>]*>約定履歴はまだ公開されていません。<\/p>/)
+    expect(html).not.toMatch(/読み込めません|約定の記録はありません|internal status text|HTTP 404/)
+  })
+
+  it.each(['record', 'request'])('keeps %s read failure distinct from empty history without exposing internal details', async source => {
+    if (source === 'request') vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'private upstream'))
+    const html = source === 'record'
+      ? await loadWire({ ...validDashboard, ledger_error: '台帳 FIFO private-reference', executions: [buy] }, ExecutionHistoryPage)
+      : await renderAfterReads(ExecutionHistoryPage)
+    expect(html).toContain('約定履歴を読み込めません。')
+    expect(html).toContain('時間をおいて再読み込みしてください。')
+    expect(html).not.toMatch(/台帳|FIFO|private-reference|private upstream|HTTP 503|合成銘柄|約定の記録はありません/)
+  })
+
   function executionRows(html: string) {
     return [...html.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => (
       [...row.matchAll(/<dt\b[^>]*>([^<]+)<\/dt><dd\b[^>]*>([\s\S]*?)<\/dd>/g)]
@@ -432,27 +455,29 @@ describe('dashboard wire and execution history', () => {
     expect(html.match(/税・手数料前/g)).toHaveLength(1)
     const rows = executionRows(list)
     expect(rows).toHaveLength(3)
-    for (const row of rows) {
-      expect(row.map(([label]) => label)).toEqual(['銘柄', '約定単価', '数量', '損益', '約定日'])
+    for (const [i, row] of rows.entries()) {
+      expect(row.map(([label]) => label)).toEqual(['銘柄', i === 0 ? '売却単価' : '買付単価', '数量', '損益', '約定日'])
     }
     const [identity, price, quantity, gain, date] = rows[0].map(([, value]) => value)
-    expect(identity).toMatch(/<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*<\/svg>[\s\S]*>2331<[\s\S]*>売却</)
-    expect(identity).toContain('d="M11 9V6h10v12H11v-3"')
-    expect(identity).toContain('d="M16 12H3 M6 9L3 12L6 15"')
+    expect(identity).toMatch(/>2331<[\s\S]*<span data-slot="badge"[^>]*class="[^"]*\btext-profit\b[^"]*">売却<\/span>/)
+    expect(identity).not.toContain('<svg')
     expect(price).toContain('1,234.56789123円／株')
     expect(quantity).toBe('100株')
     expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥14,321<\/span>/)
     expect(date).toMatch(/<time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
     for (const row of rows.slice(1)) {
-      expect(row[0][1]).toMatch(/<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*<\/svg>[\s\S]*>合成銘柄<[\s\S]*>2331<[\s\S]*>買付</)
-      expect(row[0][1]).toContain('d="M11 9V6h10v12H11v-3"')
-      expect(row[0][1]).toContain('d="M3 12H16 M13 9L16 12L13 15"')
+      expect(row[0][1]).toMatch(/>合成銘柄<[\s\S]*>2331<[\s\S]*<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">買付<\/span>/)
+      expect(row[0][1]).not.toMatch(/<svg|text-(profit|loss)|買う|売る/)
       expect(row[1][1]).toContain('1,150.125円／株')
       expect(row[2][1]).toBe('100株')
       expect(row[3][1]).toContain('対象外')
     }
-    expect(list).toMatch(/<\/dl>[\s\S]*対応する買付（台帳）[\s\S]*2026-10-01[\s\S]*40株[\s\S]*999.98765円／株[\s\S]*2026-10-08[\s\S]*60株[\s\S]*885.5円／株/)
-    expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算/)
+    const disclosures = [...list.matchAll(/<details\b([^>]*)>([\s\S]*?)<\/details>/g)]
+    expect(disclosures).toHaveLength(1)
+    expect(disclosures[0][1]).not.toMatch(/\bopen(?:=|\s|$)/)
+    expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<\/summary><ul[\s\S]*2026-10-01[\s\S]*40株[\s\S]*買付単価 999.98765円／株[\s\S]*2026-10-08[\s\S]*60株[\s\S]*買付単価 885.5円／株/)
+    expect(list.replace(disclosures[0][0], '')).not.toMatch(/買付明細|999\.98765円／株|885\.5円／株/)
+    expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO/)
   })
 
   it('shows original lot price and sale-time share quantity without using the price to invent the split-adjusted cost', async () => {
@@ -462,14 +487,15 @@ describe('dashboard wire and execution history', () => {
         { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '79.5', cost_yen: 45_000, converted: true },
       ],
     }] }, ExecutionHistoryPage)
-    expect(html).toMatch(/売却時換算 41\/2株[\s\S]*買付時 1,000.25円／株[\s\S]*取得額 [\s\S]*￥4,007/)
-    expect(html).toMatch(/売却時換算 79.5株[\s\S]*買付時 885.5円／株/)
+    expect(html).toMatch(/売却時換算 41\/2株[\s\S]*買付単価 1,000.25円／株（買付時）[\s\S]*取得額 [\s\S]*￥4,007/)
+    expect(html).toMatch(/売却時換算 79.5株[\s\S]*買付単価 885.5円／株（買付時）/)
     expect(html).not.toContain('￥20,505')
   })
 
   it('keeps recorded history independent of the market valuation status', async () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
     expect(executionRows(html)[0][1][1]).toContain('1,150.125円／株')
+    expect(html).not.toContain('<details')
     expect(html).not.toContain('売却損益は税・手数料前')
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
   })
@@ -483,6 +509,12 @@ describe('dashboard wire and execution history', () => {
     ] }, ExecutionHistoryPage)
     const rows = executionRows(html)
     const [flat, loss, unresolved, notApplicable] = rows.map(row => row[3][1])
+    const [flatLabel, lossLabel, unresolvedLabel] = rows.map(row => row[0][1])
+    for (const neutralSale of [flatLabel, unresolvedLabel]) {
+      expect(neutralSale).toMatch(/<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">売却<\/span>/)
+      expect(neutralSale).not.toMatch(/text-(profit|loss)/)
+    }
+    expect(lossLabel).toMatch(/<span data-slot="badge"[^>]*class="[^"]*\btext-loss\b[^"]*">売却<\/span>/)
     expect(flat).toMatch(/class="[^"]*\btext-muted-foreground\b[^"]*">￥0<\/span>/)
     expect(loss).toMatch(/class="[^"]*\btext-loss\b[^"]*">-￥1,234<\/span>/)
     expect(unresolved).toContain('未確定')
@@ -501,6 +533,6 @@ describe('dashboard wire and execution history', () => {
     expect(quantity).toBe('100株')
     expect(pnl).toContain('未確定')
     expect(pnl).not.toContain('￥')
-    expect(html).not.toMatch(/対応する買付（台帳）|約定履歴を読み込めません/)
+    expect(html).not.toMatch(/<details|買付明細|約定履歴を読み込めません/)
   })
 })

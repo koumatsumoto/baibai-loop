@@ -24,6 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
 import { EXECUTION_HISTORY_PATH } from '../lib/nav'
+import { TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -287,7 +288,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
       </TableRow></TableHeader>
       <TableBody>{reservations.map((reservation) => <TableRow key={reservation.reservation_id}>
         <TableCell className="pl-5 sm:pl-6">
-          <span className="mr-2">{reservation.side === 'sell' ? '売' : '買'}</span>
+          <span className="mr-1">{TRADE_SIDE_LABELS[reservation.side]}</span>
           <span className="font-mono font-semibold text-foreground">{reservation.ticker}</span>
           {reservation.route_label && <span className="ml-2 text-xs text-muted-foreground">{reservation.route_label}</span>}
         </TableCell>

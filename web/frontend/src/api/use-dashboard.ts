@@ -55,8 +55,10 @@ function readableDashboard(view: DashboardView): boolean {
       && Number.isFinite(row.actual_pct) && Number.isFinite(row.warning_pct))
 }
 
+export const DASHBOARD_UNPUBLISHED_MESSAGE = 'まだ公開されていません。'
+
 function readFailure(reason: unknown): string {
-  if (reason instanceof UnpublishedViewError) return 'まだ公開されていません。'
+  if (reason instanceof UnpublishedViewError) return DASHBOARD_UNPUBLISHED_MESSAGE
   if (reason instanceof ApiError) return `HTTP ${reason.status}`
   return '再読み込みしてください。'
 }
