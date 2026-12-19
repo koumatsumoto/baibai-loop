@@ -64,6 +64,14 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
   })
 
+  it('keeps model count to the left of the existing info button without adding one to an empty list', () => {
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, {
+      item: { ...item, model_assessments: [{ model_id: 'company_financials', strength: 0, confidence: 'low', summary: '試験' }] },
+    }))
+    expect(detail).toMatch(/<h3[^>]*>7モデルの評価<\/h3><span[^>]*>収録 1\/7<\/span><\/div><button[^>]*aria-label="モデルの強さと信頼度の説明"[^>]*class="[^"]*size-11[^"]*"/)
+    expect(renderListWithHint([]).html).not.toContain('aria-label="レポート一覧の説明"')
+  })
+
   describe.each([
     ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
   ] as const)('%s conclusion contract', (route, market, currency) => {

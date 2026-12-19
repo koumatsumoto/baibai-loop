@@ -69,7 +69,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
     <Card className="overflow-hidden py-0 shadow-sm">
       <div className="grid min-w-0 lg:grid-cols-[minmax(320px,0.8fr)_1.2fr]">
         <div className="flex min-w-0 flex-col border-b p-5 lg:border-r lg:border-b-0 sm:p-6">
-          <CardHeader className="flex flex-row items-center gap-1.5 px-0 pb-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 px-0 pb-2">
             <CardTitle aria-level={2} className="text-base" role="heading">資産と損益</CardTitle>
             <InfoHint label="資産と損益">{HINT.allocation}</InfoHint>
           </CardHeader>
@@ -213,7 +213,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
       description={recordedOnly ? '保有銘柄・株数は未照合です。' : undefined}
       hint={recordedOnly ? undefined : HINT.holdings}
       meta={(
-        <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 text-xs">
           <Badge variant="secondary">{recordedOnly ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
           <span className="text-muted-foreground">{recordedOnly ? '記録行の評価損益' : '評価損益 合計'}</span>
           {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
