@@ -6,7 +6,7 @@ import { BrandMark } from './BrandMark'
 import { LoadingIndicator } from './LoadingIndicator'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
-import { readSystemDates, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
+import { readSystemDateSource, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
 import { formatJstDateTime } from '../lib/format'
 import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
 
@@ -56,11 +56,23 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
 
 type SystemInfoProps = { displayed?: DisplayedDates }
 
+function useSystemDateSource(source: DisplayedDates['source'], pageOwnsSource: boolean) {
+  const [dates, setDates] = useState<SystemDates>()
+  // Discard any earlier menu value as soon as the page takes over this source.
+  if (pageOwnsSource && dates !== undefined) setDates(undefined)
+  useEffect(() => {
+    if (!pageOwnsSource) return readSystemDateSource(source, setDates)
+  }, [source, pageOwnsSource])
+  return pageOwnsSource ? undefined : dates
+}
+
 function SystemInfoContent({ displayed }: SystemInfoProps) {
-  const [dates, setDates] = useState<SystemDates>({})
   const active = displayed?.source
-  useEffect(() => readSystemDates(patch => setDates(current => ({ ...current, ...patch })), active), [active])
-  return <SystemInfo dates={{ ...dates, ...displayed?.dates }} />
+  // When a lazy page mounts, cancel only the feed it takes over.
+  const dashboard = useSystemDateSource('dashboard', active === 'dashboard')
+  const japan = useSystemDateSource('JP', active === 'JP')
+  const america = useSystemDateSource('US', active === 'US')
+  return <SystemInfo dates={{ ...dashboard, ...japan, ...america, ...displayed?.dates }} />
 }
 
 function SystemInfoMenu({ displayed }: SystemInfoProps) {
@@ -77,7 +89,7 @@ function SystemInfoMenu({ displayed }: SystemInfoProps) {
         className="max-h-(--radix-popover-content-available-height) w-[23rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
         collisionPadding={12}
       >
-        <SystemInfoContent key={displayed?.source} displayed={displayed} />
+        <SystemInfoContent displayed={displayed} />
       </PopoverContent>
     </Popover>
   )

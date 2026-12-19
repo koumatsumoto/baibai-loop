@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { readSystemDates, type SystemDates } from '../src/api/system-dates'
+import { readSystemDateSource, type DisplayedDates, type SystemDates } from '../src/api/system-dates'
 import { SystemInfo } from '../src/components/AppShell'
 import { ACTIONS_URL } from '../src/lib/nav'
 
@@ -20,13 +20,19 @@ const assessment = {
 }
 const us = { ...publication, market: 'US', published_at: '2026-12-11T16:10:00-05:00', status: 'ready', items: [assessment] }
 
+function startAll(update: (dates: SystemDates) => void, active?: DisplayedDates['source']) {
+  const feeds = ['dashboard', 'JP', 'US'] as const
+  const cancels = feeds.filter(source => source !== active).map(source => readSystemDateSource(source, update))
+  return () => cancels.forEach(cancel => cancel())
+}
+
 function start(assets: Response, japan: Response, america: Response) {
   const fetch = vi.fn().mockResolvedValueOnce(assets).mockResolvedValueOnce(japan).mockResolvedValueOnce(america)
   vi.stubGlobal('fetch', fetch)
   vi.stubGlobal('localStorage', { getItem: () => null })
   const dates: SystemDates = {}
   const update = vi.fn((patch: SystemDates) => { Object.assign(dates, patch) })
-  const cancel = readSystemDates(update)
+  const cancel = startAll(update)
   const render = () => renderToStaticMarkup(createElement(SystemInfo, { dates }))
   return { fetch, dates, update, cancel, render }
 }
@@ -43,7 +49,7 @@ it.each([
   vi.stubGlobal('fetch', fetch)
   vi.stubGlobal('localStorage', { getItem: () => null })
   const dates: SystemDates = { ...displayed }
-  const cancel = readSystemDates(patch => { Object.assign(dates, patch) }, source)
+  const cancel = startAll(patch => { Object.assign(dates, patch) }, source)
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(Object.keys(latest).filter(path => path !== active))
   await vi.waitFor(() => expect(dates).toMatchObject({
     generated: { dateTime: dashboard.generated_at }, ledger: { dateTime: dashboard.ledger_as_of },
@@ -154,4 +160,24 @@ it('cancels outstanding settings reads and ignores their late results', async ()
   for (const [, init] of fetch.mock.calls) expect(init.signal.aborted).toBe(true)
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(update).not.toHaveBeenCalled()
+})
+
+it('ignores an old market completion while the next market source is being read', async () => {
+  let finishOld!: (body: Response) => void
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn()
+    .mockReturnValueOnce(new Promise<Response>(resolve => { finishOld = resolve }))
+    .mockResolvedValueOnce(Response.json(us)))
+  const update = vi.fn()
+  const closeOld = readSystemDateSource('JP', update)
+  closeOld()
+  const closeNext = readSystemDateSource('US', update)
+  try {
+    await vi.waitFor(() => expect(update.mock.calls).toEqual([[{ US: { dateTime: us.published_at } }]]))
+    finishOld(Response.json(jp))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(update.mock.calls).toEqual([[{ US: { dateTime: us.published_at } }]])
+  } finally {
+    closeNext()
+  }
 })
