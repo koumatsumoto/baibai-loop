@@ -549,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
                         bucket=bucket,
                         generations=generations,
                     )
-                    report["external_results"] = verify_and_seal(
+                    verify_and_seal(
                         store,
                         report["external"],
                         handle=handle,
