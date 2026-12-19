@@ -235,7 +235,7 @@ jobs:
               if status not in ('ok', 'partial', 'unavailable'):
                   status = 'unknown'
               elif status == 'ok' and not count:
-                  status = 'empty'
+                  status = '投影行なし'
               print(f'| {day} | {count} | {closes[day]} | {status} | {adopted} | {failed} | {held} | {incomplete} |')
               if (
                   day == os.environ['ASOF'] and status == 'ok' and adopted
