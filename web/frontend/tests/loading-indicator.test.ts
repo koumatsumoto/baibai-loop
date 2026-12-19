@@ -44,7 +44,7 @@ const route = (page: ReactNode, pathname = '/portfolio') => renderToStaticMarkup
   ),
 )
 const pendingChunk = new Promise<never>(() => {})
-function PendingRoute() { throw pendingChunk }
+function PendingRoute(): never { throw pendingChunk }
 const chunk = (pathname = '/portfolio') => route(createElement(PendingRoute), pathname)
 const asset = () => route(createElement(DashboardPage))
 
