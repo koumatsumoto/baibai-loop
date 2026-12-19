@@ -1,7 +1,7 @@
 """保有資産の評価に使う終値・株数の基準・取引日を読む。
 
-銘柄ごとに古い値で補うと評価日が混在するため、市場全体で観測した直近取引日の
-未調整終値だけを使う。価格や株数を期間内で比較できるかは、終値の取得とは別に判定する。
+市場共通の確定済み時点までのうち、銘柄ごとの最新保存行から未調整終値を読む。
+価格や株数を期間内で比較できるかは、終値の取得とは別に判定する。
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def read_unadjusted_close(
     at: datetime,
     connection: sqlite3.Connection | None = None,
 ) -> UnadjustedCloseObservation | None:
-    """Return one raw close from the same market-wide cutoff as a bulk read."""
+    """Return one ticker's raw close under the same cutoff as the bulk reader."""
     return read_unadjusted_closes(
         sqlite_path=sqlite_path, tickers=(ticker,), at=at, connection=connection
     ).get(ticker)
@@ -60,11 +60,11 @@ def read_unadjusted_closes(
     at: datetime,
     connection: sqlite3.Connection | None = None,
 ) -> dict[str, UnadjustedCloseObservation]:
-    """Read exact ticker quotes on one market-wide date and one read snapshot.
+    """Read each ticker's latest stored row under one confirmed market cutoff.
 
     Missing, adjusted-only or invalid closes are absent, including a close
-    contradicted by observed high/low or zero raw Vo/Va. Never use an earlier ticker date.
-    A supplied connection's transaction belongs to the caller.
+    contradicted by observed high/low or zero raw Vo/Va. Do not skip an invalid
+    latest row to find an older price. A supplied connection belongs to the caller.
     """
     if not tickers:
         return {}
@@ -81,32 +81,25 @@ def read_unadjusted_closes(
         version_row = conn.execute("PRAGMA user_version").fetchone()
         if version_row is None or int(version_row[0]) != SQLITE_SCHEMA_VERSION:
             raise SQLiteSchemaError("market quote requires the current market schema")
-        latest_close_date = available_price_through(conn, through=latest_close_date, at=at)
-        market_session_row = conn.execute(
-            "SELECT MAX(traded_at) FROM jquants_daily_bars WHERE traded_at <= ?",
-            (latest_close_date.isoformat(),),
-        ).fetchone()
-        if market_session_row is None or market_session_row[0] is None:
-            return {}
-        price_as_of_text = str(market_session_row[0])
-        try:
-            price_as_of = date.fromisoformat(price_as_of_text)
-        except ValueError:
-            return {}
+        price_through = available_price_through(conn, through=latest_close_date, at=at).isoformat()
 
         quotes: dict[str, UnadjustedCloseObservation] = {}
-        # Keep each statement within a bounded number of SQLite bindings. Only
-        # the placeholder count is interpolated, never ticker values.
+        # Only the placeholder tuples are interpolated; all values are bound.
         for batch in batched(dict.fromkeys(tickers), 500, strict=False):
-            placeholders = ", ".join("?" for _ in batch)
+            placeholders = ", ".join("(?)" for _ in batch)
             rows = conn.execute(
-                "SELECT ticker, close, high, low, volume, turnover_value "  # nosec B608
-                "FROM jquants_daily_bars "
-                f"WHERE traded_at = ? AND ticker IN ({placeholders})",
-                (price_as_of_text, *batch),
+                f"WITH requested(ticker) AS (VALUES {placeholders}) "  # nosec B608
+                "SELECT bar.ticker, bar.traded_at, bar.close, bar.high, bar.low, "
+                "bar.volume, bar.turnover_value FROM requested "
+                "JOIN jquants_daily_bars bar ON bar.ticker = requested.ticker "
+                "AND bar.traded_at = ("
+                "SELECT MAX(previous.traded_at) FROM jquants_daily_bars previous "
+                "WHERE previous.ticker = requested.ticker AND previous.traded_at <= ?)",
+                (*batch, price_through),
             )
-            for ticker, close, high, low, volume, turnover in rows:
+            for ticker, traded_at, close, high, low, volume, turnover in rows:
                 try:
+                    price_as_of = date.fromisoformat(str(traded_at))
                     close_yen = float(close)
                 except (TypeError, ValueError):
                     continue
