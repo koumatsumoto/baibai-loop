@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 
 import type { ExecutionView } from '../api/types'
+import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { YenAmount } from './YenAmount'
+import { Badge } from './ui/badge'
 import { Card } from './ui/card'
 
 function groupExact(value: string): string {
@@ -15,16 +17,6 @@ function ExecutionMetric({ label, children }: { label: string; children: ReactNo
       <dt className="text-muted-foreground md:text-right">{label}</dt>
       <dd className="min-w-0 text-right text-sm">{children}</dd>
     </div>
-  )
-}
-
-function TradeDirectionIcon({ direction }: { direction: 'in' | 'out' }) {
-  const arrow = direction === 'in' ? 'M3 12H16 M13 9L16 12L13 15' : 'M16 12H3 M6 9L3 12L6 15'
-  return (
-    <svg aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} viewBox="0 0 24 24">
-      <path d="M11 9V6h10v12H11v-3" />
-      <path d={arrow} />
-    </svg>
   )
 }
 
@@ -43,17 +35,12 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
                   <div>
                     <dt className="sr-only">銘柄</dt>
-                    <dd className="flex min-w-0 items-center gap-2">
-                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-subtle text-primary-ink">
-                        <TradeDirectionIcon direction={buy ? 'in' : 'out'} />
+                    <dd className="min-w-0">
+                      <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || item.ticker}</span>
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                        {item.company_name && <span className="font-mono">{item.ticker}</span>}
+                        <Badge className={pnlTone(buy ? null : item.gross_pnl_yen)} variant="outline">{TRADE_SIDE_LABELS[item.side]}</Badge>
                       </span>
-                      <div className="min-w-0">
-                        <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || item.ticker}</span>
-                        <span className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground">
-                          {item.company_name && <span className="font-mono">{item.ticker}</span>}
-                          <span>{buy ? '買付' : '売却'}</span>
-                        </span>
-                      </div>
                     </dd>
                   </div>
                   <ExecutionMetric label="約定単価"><span className="font-medium">{groupExact(item.price_yen)}円／株</span></ExecutionMetric>
