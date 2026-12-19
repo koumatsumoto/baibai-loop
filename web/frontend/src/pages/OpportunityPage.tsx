@@ -276,7 +276,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           <MarketLink activeLink={activeMarketLink} current={id === market} key={id} market={id} />
         ))}
       </nav>
-      {state.status === 'loading' && <LoadingIndicator label="評価を読み込んでいます" />}
+      {state.status === 'loading' && <LoadingIndicator fromRouteStart={retry === 0} label="評価を読み込んでいます" />}
       {state.status === 'unpublished' && <p role="status">この市場の評価は未公開です。</p>}
       {state.status === 'unauthorized' && <p role="alert">認証が必要です。</p>}
       {state.status === 'error' && (
