@@ -12,7 +12,7 @@ import type {
 import { useDashboard } from '../api/use-dashboard'
 import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
-import { LoadingPage } from '../components/LoadingIndicator'
+import { LoadingIndicator } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
 import { PctBadge } from '../components/PctBadge'
 import { SectionCard } from '../components/SectionCard'
@@ -363,11 +363,9 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
 export function DashboardPage() {
   const { data, error } = useDashboard()
 
-  if (data === null && error === null) {
-    return <LoadingPage label="資産状況を読み込んでいます" />
-  }
   return (
     <PageShell title="資産状況">
+      {data === null && error === null && <LoadingIndicator label="資産状況を読み込んでいます" />}
       {error !== null && (
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       )}

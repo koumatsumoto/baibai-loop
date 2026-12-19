@@ -243,11 +243,11 @@ it.each(['unresolved-reentry', 'quote-missing', 'normal'])(
   },
 )
 
-it('shows only the portfolio loading state while the single dashboard request is pending', () => {
+it('keeps the portfolio heading and one quiet status while the single dashboard request is pending', () => {
   const html = render()
-  expect(html).toContain('資産状況を読み込んでいます')
-  expect(html).not.toContain('資産と損益')
-  expect(html).not.toContain('約定履歴')
+  expect(html).toContain('>資産状況</h1>')
+  expect(html.match(/role="status"/g)).toHaveLength(1)
+  expect(html).not.toMatch(/読み込んでいます|animate-spin|資産と損益|約定履歴/)
 })
 
 it('keeps the system timestamps out of portfolio content', () => {

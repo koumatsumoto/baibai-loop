@@ -45,8 +45,8 @@ describe('shared primary navigation', () => {
   it.each([
     ['/opportunities/jp', '割安評価 · 日本株'],
     ['/opportunities/us', '割安評価 · 米国株'],
-    ['/portfolio', '資産状況を読み込んでいます'],
-    ['/portfolio/executions', '約定履歴を読み込んでいます'],
+    ['/portfolio', '>資産状況</h1>'],
+    ['/portfolio/executions', '>約定履歴</h1>'],
     ['/portfolio/not-a-page', 'ページが見つかりません。'],
     ['/proposal', 'ページが見つかりません。'],
     ['/us-proposal', 'ページが見つかりません。'],
@@ -58,6 +58,10 @@ describe('shared primary navigation', () => {
     expect(html).toContain(label)
     expect(html).not.toMatch(/href="\/(us-)?proposal"|保存済み提案を見る/)
     if (entry.startsWith('/opportunities/')) expect(html).not.toMatch(/買付株数|発注指値/)
+    if (entry.startsWith('/opportunities/') || entry === '/portfolio' || entry === '/portfolio/executions') {
+      expect(html.match(/role="status"/g)).toHaveLength(1)
+      expect(html).not.toMatch(/読み込んでいます|animate-spin/)
+    }
     router.dispose()
   })
 
