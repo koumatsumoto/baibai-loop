@@ -179,16 +179,25 @@ test('optional independent expected set accepts order changes but rejects extra,
   const file = await expectedIdsPath(t)
   const [kept, updated] = ids
   const unrelated = 'c'.repeat(64)
-  await writeFile(file, JSON.stringify([updated, kept]))
   const run = (received, exact) => {
     const { request, generation } = serveMembership(received)
     return verifyRelease(['JP', generation, updated, ...(exact ? ['--expected-ids-file', file] : [])],
       fixturePassword, request)
   }
   const accepted = serveMembership([kept, updated])
-  assert.deepEqual(await run([kept, updated], true), [{
-    market: 'JP', count: 2, generation: accepted.generation, assessment_id: updated, body_sha256: hashBody(accepted.bytes),
-  }])
+  for (const prefix of ['', '\uFEFF']) {
+    await writeFile(file, prefix + JSON.stringify([updated, kept]))
+    const requests = []
+    const request = (url, options) => {
+      requests.push(Boolean(options.headers.Authorization))
+      return accepted.request(url, options)
+    }
+    const args = ['JP', accepted.generation, updated, '--expected-ids-file', file]
+    assert.deepEqual(await verifyRelease(args, fixturePassword, request), [{
+      market: 'JP', count: 2, generation: accepted.generation, assessment_id: updated, body_sha256: hashBody(accepted.bytes),
+    }])
+    assert.deepEqual(requests, [false, true])
+  }
   for (const received of [[kept, updated, unrelated], [updated], [unrelated, updated]]) {
     assert.equal((await run(received, false))[0].count, received.length)
     await assert.rejects(run(received, true), /JP: published assessment IDs do not match the expected set/)
@@ -203,7 +212,10 @@ test('malformed or contradictory independent expected sets fail before any reque
     && !err.message.includes(file) && !err.message.includes('private content')
   await assert.rejects(verifyRelease(args, fixturePassword, noRequest), invalidFile)
   for (const body of ['private content', JSON.stringify({ ids }), JSON.stringify([0]),
-    JSON.stringify([ids[0], ids[0]]), JSON.stringify([ids[0].toUpperCase()])]) {
+    JSON.stringify([ids[0], ids[0]]), JSON.stringify([ids[0].toUpperCase()]),
+    '\uFEFF' + JSON.stringify([ids[0], ids[0]]),
+    '\uFEFF\uFEFF' + JSON.stringify([ids[0]]),
+    Buffer.concat([Buffer.from([0xff]), Buffer.from(JSON.stringify([ids[0]]))])]) {
     await writeFile(file, body)
     await assert.rejects(verifyRelease(args, fixturePassword, noRequest), invalidFile)
   }
