@@ -21,7 +21,7 @@ from baibai_engine.data_collection.acquisition.policy import (
 )
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, SourceDefinition, load_sources
 from baibai_engine.data_collection.provider_registry import provider_spec
-from baibai_engine.data_collection.providers.fred import FredCsvResponseError
+from baibai_engine.data_collection.providers.fred import FredCsvFetchError, FredCsvResponseError
 from baibai_engine.data_collection.providers.jquants.options import OptionChainSource
 from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
@@ -155,6 +155,11 @@ def refresh_sources(
                     ):
                         http_status = cause.response.status_code
                     cause = cause.__cause__
+                if isinstance(error, FredCsvFetchError):
+                    http_status = error.http_status
+                    error_types = [ProviderFetchStoppedError.__name__]
+                    if error.transport_type is not None:
+                        error_types.append(error.transport_type)
                 if isinstance(error, ProviderRateLimitError) or (
                     isinstance(error, ProviderFetchStoppedError)
                     and catalog[source_id].provider == "spglobal_pmi"
