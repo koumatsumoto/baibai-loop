@@ -56,10 +56,10 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                   </ExecutionMetric>
                   <ExecutionMetric label="約定日"><time className="text-xs" dateTime={item.occurred_on}>{item.occurred_on}</time></ExecutionMetric>
                 </dl>
-                {item.purchase_lots.length > 0 && (
-                  <div className="grid gap-1 border-l-2 pl-3 text-xs text-muted-foreground">
-                    <p>買付明細</p>
-                    <ul className="grid gap-1 tabular-nums">
+                {!buy && item.purchase_lots.length > 0 && (
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 pr-3 font-medium focus-visible:outline-2 focus-visible:outline-ring">買付明細</summary>
+                    <ul className="grid gap-1 border-l-2 pl-3 tabular-nums">
                       {item.purchase_lots.map((lot, lotIndex) => (
                         <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
                           <time dateTime={lot.occurred_on}>{lot.occurred_on}</time>
@@ -69,7 +69,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </details>
                 )}
               </li>
             )
