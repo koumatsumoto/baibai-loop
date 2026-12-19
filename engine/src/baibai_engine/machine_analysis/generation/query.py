@@ -92,6 +92,26 @@ def read_research_slice(
     )
 
 
+def read_stock_model_slice(
+    connection: sqlite3.Connection,
+    metadata: GenerationMetadata,
+    *,
+    targets: Sequence[str],
+    model_ids: Sequence[str],
+) -> ModelInputSlice:
+    """Read only the named stock models, without attaching unrelated research context."""
+    subjects = tuple(sorted(set(targets)))
+    for subject in subjects:
+        metadata.require_stock_target(subject)
+    return _read_collection(
+        connection,
+        metadata,
+        collection=ModelInputSlice,
+        subjects=subjects,
+        model_ids=model_ids,
+    )
+
+
 @contextmanager
 def stream_generation_subjects(
     generation_id: str,
@@ -234,9 +254,18 @@ def _read_collection[Collection: (ModelGeneration, ModelInputSlice)](
     *,
     collection: type[Collection],
     subjects: Sequence[str] | None,
+    model_ids: Sequence[str] | None = None,
 ) -> Collection:
     scope = None if subjects is None else canonical_json(tuple(subjects))
-    if subjects is not None and len(subjects) <= 32:
+    if model_ids is not None:
+        assert scope is not None
+        rows = connection.execute(
+            "SELECT model_id,subject,calculation_revision,payload_gzip FROM generated_model "
+            "WHERE generation_id=? AND model_id IN (SELECT value FROM json_each(?)) "
+            "AND subject IN (SELECT value FROM json_each(?)) ORDER BY model_id,subject",
+            (metadata.generation_id, canonical_json(tuple(model_ids)), scope),
+        )
+    elif subjects is not None and len(subjects) <= 32:
         # For a named slice or candidate page, seek the stored model keys before
         # the subjects. Use stored keys even for legacy or out-of-plan rows.
         rows = connection.execute(
