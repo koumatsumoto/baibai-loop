@@ -311,6 +311,33 @@ describe('dashboard wire and execution history', () => {
   }
 
   it.each([
+    ['Android', 'symbols/TSE-2331/', '銘柄ページ'],
+    ['Windows', 'chart/?symbol=TSE%3A2331', 'チャート'],
+  ])('keeps the %s holdings chart link independent of the neighboring quantity', async (userAgent, path, destination) => {
+    vi.stubGlobal('navigator', { userAgent })
+    const html = await loadWire({
+      ...validDashboard,
+      holdings: [...validDashboard.holdings, { ...validDashboard.holdings[0], ticker: 'TEST', company_name: '未対応銘柄' }],
+    })
+    const rows = [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map(row => row[0])
+    const linked = rows.find(row => row.includes('合成保有'))!
+    const unlinked = rows.find(row => row.includes('未対応銘柄'))!
+    const cell = linked.match(/<td[^>]*>(?=<a\b)[\s\S]*?<\/td><\/tr>$/)?.[0]
+    expect(cell).toMatch(/py-0\b[^"]*\bpl-0\b[^"]*\bpr-3\b[^"]*\bsm:pr-4\b/)
+    expect(cell).toMatch(/<a\b[^>]*class="[^"]*\bsize-11\b/)
+    expect(cell).not.toContain('size-7')
+    expect(cell).toContain('href="https://www.tradingview.com/' + path + '"')
+    expect(cell).toContain('aria-label="2331 の TradingView ' + destination + 'を開く"')
+    expect(cell).toContain('target="_blank"')
+    expect(cell).toContain('rel="noopener noreferrer"')
+    expect(cell).toContain('focus-visible:outline-ring')
+    expect(cell).toContain('<svg')
+    expect(linked).toMatch(/tabular-nums">100<\/td><td/)
+    expect(unlinked).toMatch(/\bpr-5\b[^"]*\bsm:pr-6"><\/td><\/tr>$/)
+    expect(unlinked).not.toContain('tradingview.com')
+  })
+
+  it.each([
     ['ledger_exists', undefined], ['ledger_exists', 'false'],
     ['generated_at', undefined], ['generated_at', null], ['generated_at', '0'],
     ['ledger_as_of', undefined], ['valuation_as_of', undefined],
