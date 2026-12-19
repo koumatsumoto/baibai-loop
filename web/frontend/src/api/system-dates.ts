@@ -1,6 +1,6 @@
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { UnpublishedViewError } from './client'
-import { OPPORTUNITY_MARKETS, parseOpportunityView, type OpportunityMarket } from './opportunities'
+import { OPPORTUNITY_MARKETS, parseOpportunityView } from './opportunities'
 import { pageReads } from './page-reads'
 import type { DashboardView, OpportunityView } from './types'
 
@@ -60,19 +60,15 @@ export function marketDates(market: OpportunityView['market'], view: Opportunity
   return { [market]: view.market === market ? date(view.published_at) : 'error' }
 }
 
-// A batch may publish between opening a page and opening settings. Only fetch
-// clocks the displayed page does not already own, even while its read is pending.
-export function readSystemDates(update: (patch: SystemDates) => void, active?: DisplayedDates['source']) {
+export function readSystemDateSource(source: DisplayedDates['source'], update: (dates: SystemDates) => void) {
   const { read, cancel } = pageReads()
-  if (active !== 'dashboard') {
+  if (source === 'dashboard') {
     read<DashboardView>('/api/dashboard', view => update(dashboardDates(view)), reason => update(dashboardDateFailure(reason)))
-  }
-  for (const route of Object.keys(OPPORTUNITY_MARKETS) as OpportunityMarket[]) {
-    const { market, path } = OPPORTUNITY_MARKETS[route]
-    if (market === active) continue
-    read<unknown>(path,
-      value => update(marketDates(market, parseOpportunityView(value, route))),
-      reason => update({ [market]: failedDate(reason) }),
+  } else {
+    const route = source === 'JP' ? 'jp' : 'us'
+    read<unknown>(OPPORTUNITY_MARKETS[route].path,
+      value => update(marketDates(source, parseOpportunityView(value, route))),
+      reason => update({ [source]: failedDate(reason) }),
     )
   }
   return cancel
