@@ -67,6 +67,7 @@ export interface OpportunityItem {
   quote_price: string
   horizon_end: string
   conclusion: 'supported' | 'not_supported' | 'undetermined'
+  report_context?: OpportunityReportContext | null
   rationale: string
   countercase: string
   revisit_when: string
@@ -90,6 +91,11 @@ export interface OpportunityModelAssessment {
   strength: -2 | -1 | 0 | 1 | 2
   confidence: 'low' | 'medium' | 'high'
   summary: string
+}
+
+export interface OpportunityReportContext {
+  company_overview: string
+  finance_and_growth: string
 }
 
 export interface OpportunityScenario {

@@ -175,24 +175,42 @@ describe('published opportunities', () => {
     })
   })
 
-  it('keeps period outcomes and their breakdown together before the narrative', () => {
+  it('starts with the company narrative and keeps the outcome chart and breakdown together', () => {
     const report: OpportunityItem = {
-      ...item, scenarios: [item.scenarios[0], { ...item.scenarios[0], label: '分配を受け取る場合', terminal_value: '107', distributions: '3' }],
+      ...item,
+      report_context: {
+        company_overview: 'メーカーに検査装置を売り、保守でも稼ぐ会社。',
+        finance_and_growth: '保守の増収で営業利益が伸びた。',
+      },
+      gi_effect: '設備投資の回復が受注に効く。',
+      rationale: '既存機の保守収入が今の株価を支える。',
+      scenarios: [item.scenarios[0], { ...item.scenarios[0], label: '分配を受け取る場合', terminal_value: '107', distributions: '3' }],
       model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
     }
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
-    expect(headings.slice(0, 6)).toEqual([
-      '割安の判断は未確定', '条件別の1株損益（確率未設定）', '評価の根拠', '最大の反証', '見直す条件', '7モデルの評価',
+    expect(headings.slice(0, 10)).toEqual([
+      '企業概要', 'マクロ・業界', '財務と成長', '評価の根拠', '割安の判断は未確定', '条件別の1株損益（確率未設定）', '最大の反証', '見直す条件', '7モデルの評価', '出典',
     ])
-    expect(html).toMatch(/100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*分配込みの累計収益率[\s\S]*10 USD（10%）[\s\S]*<\/figure>[\s\S]*原典の留保[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
-    expect(html).toMatch(/<\/figure><details class="text-sm"><summary[^>]*>試算の内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*評価の根拠/)
+    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*今の株価を支える[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*分配込みの累計収益率[\s\S]*10 USD（10%）[\s\S]*<\/figure>[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
+    expect(html).toMatch(/<\/figure><details class="text-sm"><summary[^>]*>試算の内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*最大の反証/)
     expect(html).toMatch(/反証へ<\/a>[\s\S]*?条件別の1株損益（確率未設定）<\/h3>/)
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
+    expect(html.match(/設備投資の回復/g)).toHaveLength(1)
+    const noMacro = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...report, gi_effect: null } }))
+    expect(noMacro).not.toContain('マクロ・業界')
     const noScenarios = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, scenarios: [] } }))
     expect(noScenarios).not.toMatch(/累計収益率|試算の内訳/)
-    expect(noScenarios).toMatch(/推定1株価値[\s\S]*評価の根拠[\s\S]*最大の反証[\s\S]*見直す条件/)
+    expect(noScenarios).toMatch(/企業と評価[\s\S]*原典の留保[\s\S]*推定1株価値[\s\S]*最大の反証[\s\S]*見直す条件/)
+  })
+
+  it('rejects incomplete authored report context without requiring it for existing reports', () => {
+    const read = (context: unknown) =>
+      parseOpportunityView({ ...frame, items: [{ ...item, report_context: context }] }, 'us').items[0]
+    expect(read(undefined).report_context).toBeUndefined()
+    expect(() => read({ company_overview: '検査装置を製造する。' })).toThrow('Invalid opportunity view')
+    expect(() => read({ company_overview: ' ', finance_and_growth: '増収。' })).toThrow('Invalid opportunity view')
   })
 
   it.each(['company_name', 'sector'] as const)('accepts reviewed %s only as nonblank text when present', field => {

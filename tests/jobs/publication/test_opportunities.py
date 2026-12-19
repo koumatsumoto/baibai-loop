@@ -52,6 +52,10 @@ def _save_finding(
             horizon_end="2027-12-09",
             author="private-author",
             conclusion="undetermined",
+            report_context={
+                "company_overview": "Makes inspection equipment for manufacturers.",
+                "finance_and_growth": "Maintenance sales lifted operating profit.",
+            },
             rationale=reason,
             countercase="The cost base may rise.",
             revisit_when="Next filing.",

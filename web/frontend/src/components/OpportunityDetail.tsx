@@ -57,6 +57,26 @@ function comparisonKey(amount: string) {
   return `${integer.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`
 }
 
+function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem; hasEvidenceLinks: boolean }) {
+  const { report_context: context } = item
+  // Keep the reader's order explicit: business → external effects → performance → value.
+  const sections = context ? [
+    { title: '企業概要', body: context.company_overview },
+    ...(item.gi_effect ? [{ title: 'マクロ・業界', body: item.gi_effect }] : []),
+    { title: '財務と成長', body: context.finance_and_growth },
+    { title: '評価の根拠', body: item.rationale },
+  ] : [{ title: '企業と評価', body: item.rationale }]
+  return sections.map(({ title, body }, index) => (
+    <section className="grid gap-2 whitespace-pre-line" key={title}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="font-semibold">{title}</h3>
+        {index === 0 && hasEvidenceLinks && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
+      </div>
+      <p className="report-prose">{body}</p>
+    </section>
+  ))
+}
+
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency, comparison_quote_price: comparisonPrice } = item
   const code = `${item.ticker} · ${shareClass}`
@@ -75,6 +95,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
       padded
     >
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
+        <ReportIntroduction item={item} hasEvidenceLinks={evidence.some(source => source.url)} />
         <section className="grid gap-3">
           <div className="border-l-2 border-primary-action pl-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -134,18 +155,11 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           </details>
         )}
         <div className="grid gap-3 whitespace-pre-line">
-          <section>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 className="font-semibold">評価の根拠</h3>
-              {evidence.some(source => source.url) && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
-            </div>
-            <p className="report-prose">{item.rationale}</p>
-          </section>
           <section><h3 className="scroll-mt-3 font-semibold md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
           <section><h3 className="font-semibold">見直す条件</h3><p className="report-prose">{item.revisit_when}</p></section>
         </div>
         <OpportunityModelChart assessments={item.model_assessments} />
-        {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
+        {!item.report_context && item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
         {evidence.length > 0 && (
           <section className="grid gap-2">
             <h3 className="scroll-mt-3 font-medium md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>
