@@ -55,18 +55,26 @@ class EarningsSensitivityInput(_Observation):
     def _check_adjustments(self) -> Self:
         labels: set[str] = set()
         included_components: set[str] = set()
-        for row in self.adjustments:
+        for index, row in enumerate(self.adjustments):
             if row.label in labels:
                 raise ValueError("duplicate adjustment label")
             labels.add(row.label)
             if row.inclusion != "included":
                 continue
-            if (row.period_start, row.period_end, row.currency) != (
-                self.period_start,
-                self.period_end,
-                self.currency,
-            ):
-                raise ValueError("included adjustment must match reported period and currency")
+            mismatches = [
+                field
+                for field, value, reported in (
+                    ("period_start", row.period_start, self.period_start),
+                    ("period_end", row.period_end, self.period_end),
+                    ("currency", row.currency, self.currency),
+                )
+                if value != reported
+            ]
+            if mismatches:
+                fields = ", ".join(mismatches)
+                raise ValueError(
+                    f"adjustments[{index}]: included adjustment does not match reported {fields}"
+                )
             if row.signed_pretax_amount is None:
                 raise ValueError("included adjustment requires a signed pretax amount")
             if not row.components:

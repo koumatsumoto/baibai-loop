@@ -85,17 +85,28 @@ def test_standalone_gain_does_not_change_a_consolidated_pretax_base(tmp_path, ca
 
 
 @pytest.mark.parametrize(
-    "changes",
-    [{"period_start": "2026-07-01"}, {"period_end": "2026-06-30"}, {"currency": "JPY"}],
+    ("changes", "fields"),
+    [
+        ({"period_start": "2026-07-01"}, "period_start"),
+        ({"period_end": "2026-06-30"}, "period_end"),
+        ({"currency": "JPY"}, "currency"),
+        ({"period_start": "2026-07-01", "currency": "JPY"}, "period_start, currency"),
+    ],
 )
 def test_included_item_from_wrong_period_or_currency_cannot_enter_calculation(
-    tmp_path, capsys, changes
+    tmp_path, capsys, changes, fields
 ):
     period = _input()
-    status, captured = _invoke(tmp_path, capsys, period, _adjustment(period, **changes))
+    status, captured = _invoke(
+        tmp_path,
+        capsys,
+        period,
+        _adjustment(period, inclusion="outside", label="not included"),
+        _adjustment(period, **changes),
+    )
     assert status == 2
     assert captured.out == ""
-    assert "must match reported period and currency" in captured.err
+    assert f"adjustments[1]: included adjustment does not match reported {fields}" in captured.err
 
 
 def test_unconfirmed_item_does_not_produce_a_partially_adjusted_result(tmp_path, capsys):
