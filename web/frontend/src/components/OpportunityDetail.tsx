@@ -71,6 +71,9 @@ function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem;
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="font-semibold">{title}</h3>
         {index === 0 && hasEvidenceLinks && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
+        {context && index === sections.length - 1 && item.countercase.trim() !== '' && (
+          <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+        )}
       </div>
       <p className="report-prose">{body}</p>
     </section>
@@ -107,7 +110,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           <div className="border-l-2 border-primary-action pl-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-              <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+              {!item.report_context && <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>}
             </div>
             <AssessmentPeriod item={item} />
           </div>

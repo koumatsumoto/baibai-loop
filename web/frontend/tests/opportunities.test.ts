@@ -221,7 +221,9 @@ describe('published opportunities', () => {
     ])
     expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*今の株価を支える[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*分配込みの累計収益率[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
     expect(html).toMatch(/<\/figure><details class="text-sm"><summary[^>]*>試算の内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*最大の反証/)
-    expect(html).toMatch(/反証へ<\/a>[\s\S]*?条件別の1株損益（確率未設定）<\/h3>/)
+    expect(html).toMatch(/企業概要<\/h3><a[^>]*href="#sources">出典へ<\/a>/)
+    expect(html).toMatch(/<div class="flex flex-wrap items-baseline justify-between gap-x-3"><h3 class="font-semibold">評価の根拠<\/h3><a[^>]*focus-visible:outline-ring[^>]*href="#countercase">反証へ<\/a><\/div><p[^>]*>既存機/)
+    expect(html.match(/href="#countercase"/g)).toHaveLength(1)
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
     expect(html.match(/設備投資の回復/g)).toHaveLength(1)
@@ -230,6 +232,13 @@ describe('published opportunities', () => {
     const noScenarios = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, scenarios: [] } }))
     expect(noScenarios).not.toMatch(/累計収益率|試算の内訳/)
     expect(noScenarios).toMatch(/企業と評価[\s\S]*原典の留保[\s\S]*推定1株価値[\s\S]*最大の反証[\s\S]*見直す条件/)
+    expect(noScenarios).toMatch(/企業と評価<\/h3><a[^>]*href="#sources">出典へ<\/a>[\s\S]*割安の判断は未確定<\/h3><a[^>]*href="#countercase">反証へ<\/a>/)
+    const labelOnly = { ...report, evidence: [{ label: '資料名だけ' }], scenarios: [] }
+    const withoutSourceLink = renderToStaticMarkup(createElement(OpportunityDetail, { item: labelOnly }))
+    expect(withoutSourceLink).not.toContain('href="#sources"')
+    expect(withoutSourceLink).toContain('href="#countercase"')
+    const withoutJumps = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...labelOnly, countercase: ' ' } }))
+    expect(withoutJumps).not.toMatch(/href="#(sources|countercase)"/)
   })
 
   it('rejects incomplete authored report context without requiring it for existing reports', () => {
