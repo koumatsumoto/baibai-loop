@@ -55,6 +55,13 @@ test('opportunity save rejects an unfinished review before opening its database'
     assert.equal(saved.stdout.trim(), original)
   }
   const previous = readFileSync(db)
+  for (const path of [':memory:', './:memory:']) {
+    const rejected = save(original, past, path)
+    assert.equal(rejected.status, 1, rejected.error?.message ?? rejected.stderr)
+    assert.equal(rejected.stdout, '')
+    assert.match(rejected.stderr, /an opportunity store requires a file path; :memory: is not persistent/)
+  }
+  assert.equal(existsSync(':memory:'), false)
   const revised = digest({ ...draft, quote_price: '101' })
   const futureOffset = zoned(now + 3_600_000, -5, '-05:00')
   for (const [reviewedAt, expected] of [
