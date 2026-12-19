@@ -82,13 +82,17 @@ def read_research_slice(
     metadata: GenerationMetadata,
     *,
     targets: Sequence[str],
+    stock_model_ids: Sequence[str] | None = None,
 ) -> ModelInputSlice:
-    """同じRunsの読取transactionで確定した世代から、対象株と共有文脈だけを読む。"""
+    """固定世代を読む。stock_model_ids を指定した照会は個社の本文だけを読む。"""
+    # 本文を絞る照会でも、保存された株式と共有文脈の関係は先に検証する。
+    subjects = research_subjects(metadata, targets)
     return _read_collection(
         connection,
         metadata,
         collection=ModelInputSlice,
-        subjects=research_subjects(metadata, targets),
+        subjects=subjects if stock_model_ids is None else tuple(sorted(set(targets))),
+        model_ids=stock_model_ids,
     )
 
 
@@ -234,9 +238,18 @@ def _read_collection[Collection: (ModelGeneration, ModelInputSlice)](
     *,
     collection: type[Collection],
     subjects: Sequence[str] | None,
+    model_ids: Sequence[str] | None = None,
 ) -> Collection:
     scope = None if subjects is None else canonical_json(tuple(subjects))
-    if subjects is not None and len(subjects) <= 32:
+    if model_ids is not None:
+        assert scope is not None
+        rows = connection.execute(
+            "SELECT model_id,subject,calculation_revision,payload_gzip FROM generated_model "
+            "WHERE generation_id=? AND model_id IN (SELECT value FROM json_each(?)) "
+            "AND subject IN (SELECT value FROM json_each(?)) ORDER BY model_id,subject",
+            (metadata.generation_id, canonical_json(tuple(model_ids)), scope),
+        )
+    elif subjects is not None and len(subjects) <= 32:
         # For a named slice or candidate page, seek the stored model keys before
         # the subjects. Use stored keys even for legacy or out-of-plan rows.
         rows = connection.execute(
