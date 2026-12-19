@@ -1,6 +1,6 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
   OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
@@ -201,6 +201,26 @@ function shareClassName(item: OpportunityItem, items: OpportunityItem[]) {
   return ambiguous ? `${name}（${item.share_class}）` : name
 }
 
+function MarketLink({ market, current, activeLink }: {
+  market: OpportunityMarket; current: boolean; activeLink: Ref<HTMLAnchorElement>
+}) {
+  const to = `/opportunities/${market}`
+  const keyboardClick = useLinkClickHandler(to, { state: { focusMarket: market } })
+  return (
+    <Link
+      aria-current={current ? 'page' : undefined}
+      className="route-choice flex min-h-11 items-center justify-center px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={current ? undefined : event => {
+        if (!event.defaultPrevented && event.detail === 0) keyboardClick(event)
+      }}
+      ref={current ? activeLink : undefined}
+      to={to}
+    >
+      {OPPORTUNITY_MARKETS[market].label}
+    </Link>
+  )
+}
+
 function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const setDisplayed = useOutletContext<SetDisplayedDates>()
   const location = useLocation()
@@ -208,6 +228,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const selected = new URLSearchParams(location.search).get('assessment')
   const previousSelection = useRef(selected)
   const detailPanel = useRef<HTMLElement>(null)
+  const activeMarketLink = useRef<HTMLAnchorElement>(null)
   const [state, setState] = useState<ReadState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
   const current = OPPORTUNITY_MARKETS[market]
@@ -242,21 +263,17 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
+    } else if (navigation === 'PUSH' && location.state?.focusMarket === market) {
+      // The market route remounts the link that the user just activated.
+      activeMarketLink.current?.focus({ preventScroll: true })
     }
-  }, [location, navigation, selected, detailHash])
+  }, [location, navigation, selected, detailHash, market])
 
   return (
     <PageShell title={`割安評価 · ${current.label}`} width="reading">
       <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
-        {Object.entries(OPPORTUNITY_MARKETS).map(([id, tab]) => (
-          <Link
-            aria-current={id === market ? 'page' : undefined}
-            className="route-choice flex min-h-11 items-center justify-center px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
-            key={id}
-            to={`/opportunities/${id}`}
-          >
-            {tab.label}
-          </Link>
+        {(Object.keys(OPPORTUNITY_MARKETS) as OpportunityMarket[]).map(id => (
+          <MarketLink activeLink={activeMarketLink} current={id === market} key={id} market={id} />
         ))}
       </nav>
       {state.status === 'loading' && <LoadingIndicator label="評価を読み込んでいます" />}
