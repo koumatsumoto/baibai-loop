@@ -149,8 +149,8 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
 def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revision(tmp_path):
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     db, update = tmp_path / "initial", tmp_path / "increment"
-    _save_finding(db, ticker="A")
-    peer = _save_finding(db, ticker="B")
+    _save_finding(db, ticker="1001")
+    peer = _save_finding(db, ticker="1002")
     _save_finding(db, market="US")
     us = stage_reviewed(db, "US", private=private, now=NOW)
     us_before = private.values["opportunities/current/us.json"].body
@@ -160,7 +160,7 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     updated_at = NOW + timedelta(days=1)
     updated = _save_finding(
         update,
-        ticker="A",
+        ticker="1001",
         when=datetime.fromisoformat("2026-12-11T09:00:00+09:00"),
         reason="Updated.",
     )
@@ -171,14 +171,14 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     assert first != second
     # A second signature on identical evidence keeps the already-adopted review bytes.
     duplicate = tmp_path / "new-signature"
-    _save_finding(duplicate, ticker="A", when=NOW + timedelta(days=3), reason="Updated.")
+    _save_finding(duplicate, ticker="1001", when=NOW + timedelta(days=3), reason="Updated.")
     assert stage_reviewed(duplicate, "JP", private=private, now=updated_at) == second
     assert stage_reviewed(update, "JP", private=private, now=updated_at) == second
     assert private.put_keys.count("opportunities/current/jp.json") == 2
     with pytest.raises(ValueError, match="stale"):
         stage_reviewed(db, "JP", private=private, now=NOW)
     conflict = tmp_path / "conflict"
-    _save_finding(conflict, ticker="A", when=NOW + timedelta(days=1), reason="Other.")
+    _save_finding(conflict, ticker="1001", when=NOW + timedelta(days=1), reason="Other.")
     with pytest.raises(ValueError, match="conflict"):
         stage_reviewed(conflict, "JP", private=private, now=updated_at)
     with pytest.raises(LakeCASConflict):
@@ -370,7 +370,7 @@ def test_racing_writer_wins_without_automatic_rebase(tmp_path, monkeypatch):
 
     def race(key, path, **options):
         monkeypatch.setattr(serving, "put_file", put)
-        _save_finding(db, ticker="SECOND")
+        _save_finding(db, ticker="1002")
         newer = stage_reviewed(db, "JP", private=private, now=NOW)
         publish_staged("JP", newer, private=private, serving=serving, now=NOW)
         return put(key, path, **options)
@@ -379,4 +379,4 @@ def test_racing_writer_wins_without_automatic_rebase(tmp_path, monkeypatch):
     with pytest.raises(LakeCASConflict):
         publish_staged("JP", old, private=private, serving=serving, now=NOW)
     tickers = [r["ticker"] for r in json.loads(serving.values[JP_KEY].body)["items"]]
-    assert tickers == ["DEMO", "SECOND"]
+    assert tickers == ["1002", "DEMO"]
