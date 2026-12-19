@@ -49,12 +49,26 @@ describe('dividend-excluded price comparison', () => {
     expect(list).toContain('価格日 <time dateTime="2026-12-09">2026-12-09</time>')
     expect(list).not.toContain('比較価格（試算）')
     expect(detail).toContain('推定1株価値（配当抜き）</dt><dd>1,100 JPY</dd>')
-    expect(detail).toContain('割安度（配当抜き）</dt><dd>9.1%</dd>')
+    expect(detail).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>9.1%</dd>')
     expect(list.replace(/<[^>]*>/g, '')).toContain('割安度（配当抜き）9.1%')
     expect(detail).toContain('推定価値との差（比較価格比）</dt><dd>10%</dd>')
     expect(detail).toContain('70 JPY（6.7961%）')
     expect(detail).toContain('100 JPY（9.7087%）')
     expect(detail).toContain('期間末価値 1,100 JPY · 分配 30 JPY')
+  })
+
+  it('names the value denominator next to the distinct price-relative comparison', () => {
+    const { detail, list } = render({
+      ...assessed, quote_price: '1691', comparison_quote_price: '1691',
+      current_value_per_share: '82', value_discount: '-19.62195121951219512195121951',
+      value_upside: '-0.9515079834417504435245416913', scenarios: [],
+    })
+
+    expect(detail).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>-1,962.2%</dd>')
+    expect(detail).toContain('推定価値との差（比較価格比）</dt><dd>-95.1508%</dd>')
+    expect(detail).toContain('推定1株価値（配当抜き）</dt><dd>82 JPY</dd>')
+    expect(list.replace(/<[^>]*>/g, '')).toContain('割安度（配当抜き）-1,962.2%')
+    expect(list).not.toContain('-95.1508%')
   })
 
   it('does not repeat the price when only zero padding differs', () => {
@@ -67,7 +81,7 @@ describe('dividend-excluded price comparison', () => {
       expect(html).not.toContain('比較価格（試算）')
       expect(html).not.toContain('比較未確認')
     }
-    expect(detail).toContain('割安度（配当抜き）</dt><dd>6.4%</dd>')
+    expect(detail).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>6.4%</dd>')
   })
 
   it.each([null, undefined])('does not present old figures with a new comparison label (%s)', comparison_quote_price => {
@@ -76,7 +90,7 @@ describe('dividend-excluded price comparison', () => {
       expect(html.match(/比較未確認/g)).toHaveLength(1)
       expect(html).toContain('1,030 JPY')
       expect(html).toContain('2026-12-09')
-      expect(html).not.toMatch(/割安度（配当抜き）|推定1株価値|9\.1%|比較価格（試算）/)
+      expect(html).not.toMatch(/割安度（価値比）|配当抜き|推定1株価値|9\.1%|比較価格（試算）/)
     }
     expect(detail).toContain('70 JPY（6.7961%）')
     expect(detail).toContain('100 JPY（9.7087%）')
