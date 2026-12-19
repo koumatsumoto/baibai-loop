@@ -126,15 +126,15 @@ it.each(['obsolete market SQLite schema', 'file is not a database'])(
 )
 
 it('shows a rounded threshold breach caused by a pending buy, not a confirmed holding', () => {
-  // Ledger: 100 shares reserved at 1000.01 against 1M cash, no fill or shares held.
+  // Ledger: 100 shares reserved at 1004 against 1M cash, no fill or shares held.
   hooks.values.set(0, {
-    ...dashboard(), total_capital_yen: 1_000_000, available_cash_yen: 899_999,
-    holdings_market_value_yen: 0, reserved_cash_yen: 100_001, holdings: [],
-    reservations: [{ ...pendingBuy, price_guard_yen: '1000.01', reserved_yen: 100_001 }],
+    ...dashboard(), total_capital_yen: 1_000_000, available_cash_yen: 899_600,
+    holdings_market_value_yen: 0, reserved_cash_yen: 100_400, holdings: [],
+    reservations: [{ ...pendingBuy, price_guard_yen: '1004', reserved_yen: 100_400 }],
     warnings: [
       ...[['ticker', '8929'], ['sector', '不動産業'], ['common_factor', '不動産']].map(([scope, key]) =>
-        ({ code: `portfolio.${scope}-concentration`, scope, key, actual_pct: 10, warning_pct: 10, overridden: false })),
-      { code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio', actual_pct: 90, warning_pct: 90, overridden: false },
+        ({ code: `portfolio.${scope}-concentration`, scope, key, actual_pct: 10.04, warning_pct: 10, overridden: false })),
+      { code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio', actual_pct: 89.96, warning_pct: 90, overridden: false },
     ],
   })
   const html = render()
@@ -143,8 +143,8 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
   expect(html).toContain('銘柄集中度 · 8929')
   expect(html).toContain('業種集中度 · 不動産業')
   expect(html).toContain('共通要因の集中度 · 不動産')
-  expect(html.match(/保有時価＋買付予約額は総資産の10\.00%（目安 10\.00%）。丸め前は目安を超過。/g)).toHaveLength(3)
-  expect(html).toContain('総資産の90.00%（目安 90.00%）。丸め前は目安未満。')
+  expect(html.match(/保有時価＋買付予約額は総資産の10\.0%（目安 10\.0%）。丸め前は目安を超過。/g)).toHaveLength(3)
+  expect(html).toContain('総資産の90.0%（目安 90.0%）。丸め前は目安未満。')
 })
 
 it.each(['normal', 'unresolved', 'other-holding'])(
