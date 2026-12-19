@@ -234,13 +234,13 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も下記と同じRuns・初回応答の4項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も、同じRunsと下記の3項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
 
 日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
 
-米国株で続きを調べるには、最初と同じコマンド・問い・Runsを使い、初回応答の `research_as_of`、`input_known_at`、`generation_id`、`screening_selection_id` を固定し、直前の `next_page` を渡す。
+米国株で続きを調べるには、同じRuns・問いを使い、初回応答の `research_as_of`、`input_known_at`、`screening_selection_id` と直前の `next_page` を渡す。対応する世代は選抜IDから決まる。別の記録の世代と照合したい場合だけ `--generation-id` を指定する。
 
 既に読んだ銘柄の再確認だけなら、同じ市場・問い・絞り込み・現行版に限り、前回応答のページ番号（日本株は `discovery.page`、米国株は `page`）を `--screening-page` に渡す。新規探索や問い・絞り込みを替える場合は先頭から読む。
 
@@ -249,7 +249,6 @@ uv run baibai-engine investment-judgment selection-context \
 uv run baibai-engine investment-judgment selection-context \
   --request '割安候補を探す' --scope discover_new --market US --runs-path "$PINNED_RUNS" \
   --discovery-question universe --research-asof "$AS_OF" --known-at "$KNOWN_AT" \
-  --generation-id "$GENERATION_ID" \
   --screening-selection-id "$SELECTION_ID" --screening-page "$NEXT_PAGE"
 ```
 
