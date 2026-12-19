@@ -192,20 +192,19 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toContain('未評価')
   })
 
-  it.each([false, true])('keeps each close date on its own holding when dates differ (reverse: %s)', reverse => {
-    const rows = [holding('1234'), { ...holding('8255'), market_price_as_of: '2026-09-25' }]
+  it.each([false, true])('keeps each close but omits dates in mixed holding rows (reverse: %s)', reverse => {
+    const rows = [holding('1234'), { ...holding('8255'), market_price_yen: '1088.5', market_price_as_of: '2026-09-25',
+      market_value_yen: 108_850, unrealized_pnl_yen: 8_850, unrealized_pnl_pct: 8.85 }]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, {
         holdings: reverse ? rows.reverse() : rows, warnings: [], quantityUnresolved: false,
-        unrealizedPnlYen: 20_000, unrealizedPnlPct: 10,
+        unrealizedPnlYen: 18_850, unrealizedPnlPct: 9.425,
       })),
     ))
-    expect(html).not.toContain('終値 <time')
+    expect(html).not.toMatch(/株価基準|<time|2026-09-2[45]/)
     const rendered = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
-    for (const { ticker, market_price_as_of: date } of rows) {
-      const row = rendered.find(value => value.includes(`>${ticker}<`))
-      expect(row).toContain(`株価基準 <time dateTime="${date}">${date}</time>`)
-    }
+    expect(rendered.find(row => row.includes('>1234<'))).toContain('終値</span>￥1,100')
+    expect(rendered.find(row => row.includes('>8255<'))).toContain('終値</span>￥1,088.5')
   })
 
   it('keeps the server total rather than summing individually rounded positions', () => {
@@ -434,7 +433,7 @@ describe('Dashboard valuation display', () => {
     }
   })
 
-  it('gives each held stock a native row header across dated and unvalued prices', () => {
+  it('gives each held stock a native row header across priced and unvalued rows', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, {
         quantityUnresolved: false,
@@ -458,9 +457,9 @@ describe('Dashboard valuation display', () => {
       expect(headers[0][1]).toContain(`>${company}</span>`)
       expect(row).toContain(`href="https://www.tradingview.com/chart/?symbol=TSE%3A${ticker}"`)
     }
-    expect(rows[0]).toContain('株価基準 <time dateTime="2026-09-24">2026-09-24</time>')
+    expect(rows[0]).toContain('終値</span>￥1,100')
     expect(rows[1]).toContain('終値</span>未評価')
-    expect(rows[1]).not.toContain('<time')
+    expect(body).not.toMatch(/株価基準|<time|2026-09-24/)
     expect(html).toContain('平均取得')
     expect(html).toContain('終値')
     expect(html).not.toContain('現在')
