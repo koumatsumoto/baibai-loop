@@ -31,6 +31,7 @@ _LEGACY_COMPANY_MODELS = (
     "external_assessment",
     "market_context",
 )
+_AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
 
 
 def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | None:
@@ -168,7 +169,7 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
         or ppe < 0
     ):
         return None
-    return {
+    result: dict[str, object] = {
         "source_doc_id": flows["source_doc_id"],
         "period_kind": flows["period_kind"],
         "consolidation_basis": flows["consolidation_basis"],
@@ -181,6 +182,26 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
             "別掲の取得支出は加味していない。年率換算・FCF・分配余力ではない。"
         ),
     }
+    intangible = amounts.get("capex_intangible_reported")
+    # The three amounts come from the same selected filing, in reported JPY.
+    # Unlike a separately reported zero, a missing/invalid component completes nothing.
+    if (
+        isinstance(intangible, (int, float))
+        and not isinstance(intangible, bool)
+        and (isinstance(intangible, int) or isfinite(intangible))
+        and intangible >= 0
+    ):
+        result.update(
+            {
+                "capex_intangible_reported": intangible,
+                _AFTER_PPE_AND_INTANGIBLE: ocf - ppe - intangible,
+                "interpretation": (
+                    "有形のみの差と、開示された有形・無形取得控除後の営業CFを同じ原本から示す。"
+                    "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                ),
+            }
+        )
+    return result
 
 
 def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> dict[str, object]:
@@ -217,7 +238,11 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
         if limit is not None:
             warning = {**limit.explanation(), "affected_ratios": cash_ratios}
             if after_ppe is not None:
-                warning["affected_amounts"] = ["operating_cash_flow_after_ppe"]
+                warning["affected_amounts"] = [
+                    key
+                    for key in ("operating_cash_flow_after_ppe", _AFTER_PPE_AND_INTANGIBLE)
+                    if key in after_ppe
+                ]
             warnings["cash_flow_warning"] = warning
     if (basis := annual_flow_basis(values)) is not None:
         ratios = [k for k in ("fcf_yield", "ev_ebitda") if values.get(k) is not None]
