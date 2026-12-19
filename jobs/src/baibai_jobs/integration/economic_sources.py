@@ -228,8 +228,6 @@ def integrate(
         if current is None or current.etag != original.etag:
             raise LakeCASConflict("economic canonical changed before publication")
 
-    before_canonical_put()
-    # The unchanged base was already read and validated under this same ETag.
     published, readback = original, base
     # Both frozen files belong to this unique attempt. Hash only for the actual PUT/readback.
     if candidate != base and not filecmp.cmp(candidate, base, shallow=False):
@@ -241,6 +239,9 @@ def integrate(
             expected=original.etag,
             before_put=before_canonical_put,
         )
+    else:
+        # The unchanged base was already read and validated under this same ETag.
+        before_canonical_put()
     generations = {"economic_etag": published.etag}
     report.update(l1_published=True, canonical_generations=generations)
     write_json_atomic(directory / "applied.json", report)
