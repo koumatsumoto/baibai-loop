@@ -94,6 +94,27 @@ test('opportunity publication diagnoses an invalid source digest without R2 conf
   }
 })
 
+test('local opportunity preview identifies a failed --store without exposing its path', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opportunity-preview-store-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const missing = join(dir, 'not-yet-saved.sqlite')
+  const foreign = join(dir, 'unrelated.sqlite')
+  const sqlite = new DatabaseSync(foreign)
+  sqlite.exec('CREATE TABLE unrelated (id INTEGER PRIMARY KEY)')
+  sqlite.close()
+  const original = readFileSync(foreign)
+  for (const [path, type] of [[missing, 'FileNotFoundError'], [foreign, 'OperationalError']]) {
+    const result = spawnSync(jobs, ['publish-opportunities', '--store', path, '--market', 'JP'],
+      { encoding: 'utf8' })
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr)
+    assert.equal(result.stdout, '')
+    assert.equal(result.stderr.trim(),
+      'opportunity publication failed: could not read the local preview database specified by --store (' + type + ')')
+  }
+  assert.equal(existsSync(missing), false)
+  assert.deepEqual(readFileSync(foreign), original)
+})
+
 test('the reviewed comparison removes the same rights without changing trade returns', t => {
   const dir = mkdtempSync(join(tmpdir(), 'opportunity-comparison-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
