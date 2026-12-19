@@ -837,7 +837,7 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 [表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有の取扱銘柄一覧を渡す。表示だけの更新は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、取扱銘柄一覧を取得する。Runsは読まない。Marketを確認できなければAppだけを使う。Marketを確認でき、一覧が未保存または形式不一致で利用できない場合は、確認済みの価格と銘柄コードを使う。一覧の取得拒否など確認処理自体が失敗した場合は配信を更新しない。失敗はrunに残し、旧入力で埋めない。
 
-**約定後の時価まで確認する場合:** 対象立会の引け後、運用担当者は、対象立会の価格原本が未受領なら[取得条件](#price-native-l1)を確認し、受領済み・現行Market未採用なら[日次の `saved-inputs`](#daily)で採用する。採用済みで表示だけが古いなら、上記の表示生成だけを行う。約定が見えることと時価の反映は別で、認証済み配信本文で対象保有の価格と資産合計を確認できるまでは、時価確定とはしない。
+**約定後の時価まで確認する場合:** 対象立会の引け後、運用担当者は、対象立会の価格原本が未受領なら[取得条件](#price-native-l1)を確認し、受領済み・現行Market未採用なら[日次の `saved-inputs`](#daily)で採用する。採用済みで表示だけが古いなら、上記の表示生成だけを行う。約定が見えることと時価の反映は別。認証済み配信本文の `holdings` で、対象保有の `market_price_as_of` が対象立会日と一致し、資産合計の `total_capital_yen` が `null` でないことを確認する。
 
 日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階には現行 `main` の照合も含まれるため、この表示だけではR2に書き込んだかは分からない。
 
