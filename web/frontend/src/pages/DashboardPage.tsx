@@ -9,7 +9,7 @@ import type {
   ReservationView,
   WarningView,
 } from '../api/types'
-import { useDashboard } from '../api/use-dashboard'
+import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboard'
 import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingIndicator } from '../components/LoadingIndicator'
@@ -366,7 +366,9 @@ export function DashboardPage() {
   return (
     <PageShell title="資産状況">
       {data === null && error === null && <LoadingIndicator label="資産状況を読み込んでいます" />}
-      {error !== null && (
+      {error === DASHBOARD_UNPUBLISHED_MESSAGE ? (
+        <p className="text-sm text-muted-foreground" role="status">資産状況は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
+      ) : error !== null && (
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       )}
       {data && <PortfolioSection data={data} />}
