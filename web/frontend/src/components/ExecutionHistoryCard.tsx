@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import type { ExecutionView } from '../api/types'
 import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
+import { cn } from '../lib/utils'
 import { YenAmount } from './YenAmount'
 import { Badge } from './ui/badge'
 import { Card } from './ui/card'
@@ -11,9 +12,9 @@ function groupExact(value: string): string {
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : `.${fraction}`)
 }
 
-function ExecutionMetric({ label, children }: { label: string; children: ReactNode }) {
+function ExecutionMetric({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <div className="grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] content-start items-baseline gap-x-2 md:grid-cols-1">
+    <div className={cn('grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] content-start items-baseline gap-x-2 md:grid-cols-1', className)}>
       <dt className="text-muted-foreground md:text-right">{label}</dt>
       <dd className="min-w-0 text-right text-sm">{children}</dd>
     </div>
@@ -35,26 +36,24 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
                   <div>
                     <dt className="sr-only">銘柄</dt>
-                    <dd className="min-w-0">
-                      <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || item.ticker}</span>
-                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                        {item.company_name && <span className="font-mono">{item.ticker}</span>}
-                        <Badge className={pnlTone(buy ? null : item.gross_pnl_yen)} variant="outline">{TRADE_SIDE_LABELS[item.side]}</Badge>
-                      </span>
+                    <dd className="grid min-w-0 justify-items-start gap-1">
+                      <Badge className={pnlTone(buy ? null : item.gross_pnl_yen)} variant="outline">{TRADE_SIDE_LABELS[item.side]}</Badge>
+                      <span className="text-base leading-snug font-semibold text-foreground">{item.company_name || item.ticker}</span>
+                      {item.company_name && <span className="font-mono text-muted-foreground">{item.ticker}</span>}
                     </dd>
                   </div>
-                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><span className="font-medium">{groupExact(item.price_yen)}円／株</span></ExecutionMetric>
-                  <ExecutionMetric label="数量">{item.quantity.toLocaleString('ja-JP')}株</ExecutionMetric>
-                  <ExecutionMetric label="損益">
-                    {buy ? (
-                      <span className="text-xs text-muted-foreground">対象外</span>
-                    ) : item.gross_pnl_yen === null ? (
-                      <span className="text-xs text-muted-foreground">未確定</span>
-                    ) : (
-                      <YenAmount tone="pnl" value={item.gross_pnl_yen} />
-                    )}
+                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><span className="font-medium">{groupExact(item.price_yen)}円</span></ExecutionMetric>
+                  <ExecutionMetric label="数量">{item.quantity.toLocaleString('ja-JP')}</ExecutionMetric>
+                  {!buy && (
+                    <ExecutionMetric label="損益">
+                      {item.gross_pnl_yen === null
+                        ? <span className="text-xs text-muted-foreground">未確定</span>
+                        : <YenAmount tone="pnl" value={item.gross_pnl_yen} />}
+                    </ExecutionMetric>
+                  )}
+                  <ExecutionMetric className={buy ? 'md:col-span-2' : undefined} label="約定日">
+                    <time className="text-xs" dateTime={item.occurred_on}>{item.occurred_on}</time>
                   </ExecutionMetric>
-                  <ExecutionMetric label="約定日"><time className="text-xs" dateTime={item.occurred_on}>{item.occurred_on}</time></ExecutionMetric>
                 </dl>
                 {!buy && item.purchase_lots.length > 0 && (
                   <details className="text-xs text-muted-foreground">
@@ -63,8 +62,8 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                       {item.purchase_lots.map((lot, lotIndex) => (
                         <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
                           <time dateTime={lot.occurred_on}>{lot.occurred_on}</time>
-                          <span>{lot.converted ? '売却時換算 ' : ''}{lot.quantity.split('/').map(groupExact).join('/')}株</span>
-                          <span>買付単価 {groupExact(lot.price_yen)}円／株{lot.converted && '（買付時）'}</span>
+                          <span>数量 {lot.quantity.split('/').map(groupExact).join('/')}{lot.converted && '（売却時換算）'}</span>
+                          <span>買付単価 {groupExact(lot.price_yen)}円{lot.converted && '（買付時）'}</span>
                           {lot.converted && <span>取得額 <YenAmount value={lot.cost_yen} /></span>}
                         </li>
                       ))}
