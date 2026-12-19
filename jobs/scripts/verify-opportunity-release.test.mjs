@@ -68,7 +68,7 @@ test('an independently published market is verified without requesting the other
       return serve()(url, options)
     }
     assert.deepEqual(await verifyRelease([market, gens[i], ids[i]], fixturePassword, onlyMarket),
-      [{ market, count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))) }])
+      { market, count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))) })
     assert.equal(calls.length, 2) // anonymous probe and authenticated readback
   }
   await assert.rejects(verifyRelease(['US', gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
@@ -83,7 +83,7 @@ test('the same authenticated response hashes the exact bytes, including publicat
   for (const view of [base, sameGenerationLaterStamp]) {
     const bytes = JSON.stringify(view)
     const calls = []
-    const [receipt] = await verifyRelease([market, hash, id], fixturePassword, (_url, { headers }) => {
+    const receipt = await verifyRelease([market, hash, id], fixturePassword, (_url, { headers }) => {
       const authenticated = !!headers.Authorization
       calls.push(authenticated)
       return authenticated ? new Response(bytes) : new Response(null, { status: 401 })
@@ -107,7 +107,7 @@ test('the publication stamp must have a real calendar day and a zoned time', asy
   const readStamp = published_at => verifyRelease(args, fixturePassword, (_url, { headers }) =>
     headers.Authorization ? Response.json({ ...fixtureView(0), published_at }) : new Response(null, { status: 401 }))
   for (const stamp of ['2026-12-17T19:07:54.913803+00:00', '2024-02-29T23:30:00+09:00']) {
-    assert.equal((await readStamp(stamp))[0].generation, gens[0])
+    assert.equal((await readStamp(stamp)).generation, gens[0])
   }
   for (const stamp of ['2026-02-30T15:30:00+00:00', '2026-12-17 21:07Z', '2026-12-17T21:07:00',
     '+010000-01T23:00Z']) {
@@ -121,7 +121,7 @@ test('only explicit --empty can confirm a published zero-item edition', async ()
   const empty = { ...fixtureView(1), status: 'empty', items: [], generation }
   const args = ['US', generation, '--empty']
   const calls = []
-  const [receipt] = await verifyRelease(args, fixturePassword, (url, options) => {
+  const receipt = await verifyRelease(args, fixturePassword, (url, options) => {
     calls.push([url, !!options.headers.Authorization])
     return serve(view => Object.assign(view, empty))(url, options)
   })
@@ -193,13 +193,13 @@ test('optional independent expected set accepts order changes but rejects extra,
       return accepted.request(url, options)
     }
     const args = ['JP', accepted.generation, updated, '--expected-ids-file', file]
-    assert.deepEqual(await verifyRelease(args, fixturePassword, request), [{
+    assert.deepEqual(await verifyRelease(args, fixturePassword, request), {
       market: 'JP', count: 2, generation: accepted.generation, assessment_id: updated, body_sha256: hashBody(accepted.bytes),
-    }])
+    })
     assert.deepEqual(requests, [false, true])
   }
   for (const received of [[kept, updated, unrelated], [updated], [unrelated, updated]]) {
-    assert.equal((await run(received, false))[0].count, received.length)
+    assert.equal((await run(received, false)).count, received.length)
     await assert.rejects(run(received, true), /JP: published assessment IDs do not match the expected set/)
   }
 })
@@ -234,5 +234,5 @@ test('an exact empty release requires an independently supplied empty list and t
     /must be empty for --empty/)
   await writeFile(file, '[]')
   assert.deepEqual(await verifyRelease(args, fixturePassword, request),
-    [{ market: 'JP', status: 'empty', count: 0, generation, body_sha256: hashBody(bytes) }])
+    { market: 'JP', status: 'empty', count: 0, generation, body_sha256: hashBody(bytes) })
 })
