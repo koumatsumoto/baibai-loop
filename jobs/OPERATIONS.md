@@ -657,7 +657,7 @@ probeは7日分を表示する。集計が合格するのは、指定日に採�
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-financial -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
 ```
 
-[J-Quantsの財務訂正](https://jpx-jquants.com/ja/spec/fin-summary)には通常、新しい開示番号（`DiscNo`）が付くが、2026-11-16以降は同じ番号の値がフラグなしで上書きされる場合がある。過去日の訂正は差分cursorに現れず、通常計画も窓外の取得済み正常日までは再確認しない。調査対象の数値に影響する訂正を把握したときだけ、元の開示日（`DiscDate`）を開始・終了の両方に指定して取り直す。認可された環境で他のJ-Quants取得と重ねない。
+[J-Quantsの財務訂正](https://jpx-jquants.com/ja/spec/fin-summary)には通常、新しい開示番号（`DiscNo`）が付くが、2026-11-16以降は同じ番号の値がフラグなしで上書きされる場合がある。過去日の訂正は差分cursorに現れず、通常計画も窓外の取得済み正常日までは再確認しない。調査対象の数値に影響する訂正は、まず発行体の原典と保存済みの受領を照合する。同じ開示番号で上書きされた訂正版が未受領で、L1への反映が必要なときだけ、認可された環境で他のJ-Quants取得と重ねず、元の開示日（`DiscDate`）を開始・終了の両方に指定して取り直す。受領済みの訂正が採用されたかは、手元の同じ固定世代を[個社照会](#reviewed-opportunities)で確認し、その版を読めなければ採用未確認とする。
 
 ```bash
 uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新しい作業先を指定}" \
