@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, fetchJson } from '../src/api/client'
+import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
@@ -417,6 +417,13 @@ describe('dashboard wire and execution history', () => {
     const html = await loadWire({ ...validDashboard, ledger_exists: false, executions: [buy] }, ExecutionHistoryPage)
     expect(html).toContain('約定の記録はありません。')
     expect(html).not.toMatch(/台帳|FIFO|合成銘柄|買付明細|読み込めません/)
+  })
+
+  it('distinguishes unpublished delivery from an empty or failed history on direct entry', async () => {
+    vi.mocked(fetchJson).mockRejectedValueOnce(new UnpublishedViewError(404, 'internal status text'))
+    const html = await renderAfterReads(ExecutionHistoryPage)
+    expect(html).toMatch(/role="status"[^>]*>約定履歴はまだ公開されていません。<\/p>/)
+    expect(html).not.toMatch(/読み込めません|約定の記録はありません|internal status text|HTTP 404/)
   })
 
   it.each(['record', 'request'])('keeps %s read failure distinct from empty history without exposing internal details', async source => {

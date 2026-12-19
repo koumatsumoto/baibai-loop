@@ -2,7 +2,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Link } from 'react-router'
 
 import { parseExecutions } from '../api/executions'
-import { useDashboard } from '../api/use-dashboard'
+import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboard'
 import { ExecutionHistoryCard } from '../components/ExecutionHistoryCard'
 import { PageShell } from '../components/PageShell'
 import { Alert } from '../components/ui/alert'
@@ -11,20 +11,19 @@ import { Button } from '../components/ui/button'
 export function ExecutionHistoryPage() {
   const { data, error } = useDashboard()
   const executions = parseExecutions(data?.executions)
+  const unpublished = <p className="text-sm text-muted-foreground" role="status">約定履歴は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
   return (
     <PageShell title="約定履歴" width="reading">
       <Button asChild className="h-11 w-fit" variant="ghost">
         <Link to="/portfolio"><ArrowLeft aria-hidden="true" />資産状況に戻る</Link>
       </Button>
-      {error !== null || data?.ledger_error != null ? (
+      {error === DASHBOARD_UNPUBLISHED_MESSAGE ? unpublished : error !== null || data?.ledger_error != null ? (
         <Alert title="約定履歴を読み込めません。" description="時間をおいて再読み込みしてください。" />
       ) : data === null ? (
         <p className="text-sm text-muted-foreground" role="status">約定履歴を読み込んでいます</p>
       ) : !data.ledger_exists ? (
         <ExecutionHistoryCard executions={[]} />
-      ) : executions === undefined ? (
-        <p className="text-sm text-muted-foreground" role="status">約定履歴はまだ公開されていません。</p>
-      ) : executions === null ? (
+      ) : executions === undefined ? unpublished : executions === null ? (
         <p className="text-sm text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
       ) : (
         <ExecutionHistoryCard executions={executions} />
