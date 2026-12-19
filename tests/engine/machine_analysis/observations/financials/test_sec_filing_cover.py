@@ -135,6 +135,9 @@ def _observe(
         ("Ordinary Shares, par value of 3/4 cent each", True),
         ("Ordinary Shares, no par value", True),
         ("Common stock, no par value per share", True),  # QMLS 10-Q cover
+        ("Common Stock, with no par value", True),  # NEU 2026 Q3 SEC cover.
+        ("Common Stock with no par value", True),  # CKX 2026 Q3 SEC cover.
+        ("Common Stock with no par value and warrants", None),
         ("Common Stock, no par value per share and warrants", None),
         ("Common Stock and warrants", None),
         ("Common Stock, par value 1-2/3 cents per share and warrants", None),
