@@ -9,13 +9,11 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from tests.helpers.outcome_publication import _publication
 
 from baibai_engine.investment_judgment.company_research import store as research
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.market_assessment import service as market
 from baibai_engine.investment_judgment.market_assessment.models import MarketContextAssessment
-from baibai_engine.portfolio.performance import store as portfolio
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
 from baibai_engine.storage.sqlite.application.write import initialize_database
 
@@ -24,8 +22,8 @@ NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
 @pytest.mark.parametrize(
     "publisher",
-    [research, market, portfolio],
-    ids=["company-research", "market-assessment", "outcome"],
+    [research, market],
+    ids=["company-research", "market-assessment"],
 )
 def test_app_publication_rejects_obsolete_replacement_after_initialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, publisher: ModuleType
@@ -59,7 +57,7 @@ def test_app_publication_rejects_obsolete_replacement_after_initialization(
                 }
             )
             research.ResearchStoreService(database, clock=lambda: NOW).save(draft)
-        elif publisher == market:
+        else:
             assessment = MarketContextAssessment.model_validate(
                 {
                     "context_id": "market-context-assessment-2026-10-14-app-admission",
@@ -73,8 +71,6 @@ def test_app_publication_rejects_obsolete_replacement_after_initialization(
             market.AssessmentService(database, clock=lambda: NOW).publish(
                 assessment, expected_head=None
             )
-        else:
-            portfolio.PortfolioOutcomeStore(database).publish(_publication())
 
     monkeypatch.setattr(publisher, "initialize_database", initialize_then_replace)
     with pytest.raises(

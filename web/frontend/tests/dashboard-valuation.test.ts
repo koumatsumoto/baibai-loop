@@ -8,7 +8,7 @@ import type { DashboardView, HoldingView, ReservationView } from '../src/api/typ
 import { AllocationTooltip } from '../src/components/AllocationChart'
 import { HoldingIdentity } from '../src/components/HoldingIdentity'
 import { TooltipProvider } from '../src/components/ui/tooltip'
-import { HoldingsTable, OutcomeCard, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
+import { HoldingsTable, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
 
 function holding(ticker: string): HoldingView {
   return {
@@ -31,7 +31,7 @@ function dashboard(overrides: Partial<DashboardView> = {}): DashboardView {
     deployed_cost_yen: 100_000, unrealized_pnl_yen: 10_000, unrealized_pnl_pct: 10,
     cash_pct: 47.62, reserved_pct: 0,
     deployed_pct: 52.38, holdings: [holding('8255')],
-    reservations: [], warnings: [],
+    reservations: [], warnings: [], executions: [],
     ...overrides,
   }
 }
@@ -100,44 +100,12 @@ describe('Dashboard valuation display', () => {
     expect(renderToStaticMarkup(createElement(AllocationTooltip, { active: true, payload: invalid }))).toBe('')
   })
 
-  it('labels ledger cash and returns without claiming settlement or unreported costs', () => {
+  it('labels ledger cash without claiming settlement or buying power', () => {
     const allocation = render(dashboard())
-    const outcomes = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [] }))
     expect(allocation).toMatch(/<p[^>]*>現金<\/p>/)
     expect(allocation).not.toContain('台帳の未予約現金')
     expect(allocation).toContain('受渡未照合')
     expect(allocation).not.toContain('購入余力')
-    expect(outcomes).not.toContain('期間累計')
-    expect(outcomes).toContain('公開済みの運用成績はまだありません。')
-  })
-
-  it('labels multi-year time-weighted and benchmark returns as cumulative, not annualized', () => {
-    const html = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [{
-      outcome_id: 'synthetic-outcome', horizon: '3y',
-      period_start_date: '2023-09-24', period_end_date: '2026-09-24',
-      status: 'resolved', reason: null,
-      portfolio_twr_pct: 33.1, benchmark_cumulative_return_pct: -2.5,
-    }] }))
-    expect(html).toMatch(/時間加重収益率<\/dt>\s*<dd[^>]*><span[^>]*>\+33\.1%/)
-    expect(html).toMatch(/配当込み TOPIX<\/dt>\s*<dd[^>]*><span[^>]*>-2\.5%/)
-    expect(html).toContain('期間累計（税・費用は記録分のみ）')
-    expect(html).not.toMatch(/text-(?:profit|loss)\b/)
-  })
-
-  it.each([
-    ['insufficient_portfolio_history', '比較期間の運用履歴が足りません。'],
-    ['missing_market_price', '期間中の評価に必要な株価がありません。'],
-    ['unrecognized_reason', '記録された理由の詳細は表示できません。'],
-  ])('explains an unresolved outcome without turning missing returns into zero (%s)', (reason, explanation) => {
-    const html = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [{
-      outcome_id: 'sample', horizon: '1y', period_start_date: '2025-09-24', period_end_date: '2026-09-24',
-      status: 'unresolved', reason, portfolio_twr_pct: null, benchmark_cumulative_return_pct: 0,
-    }] }))
-    expect(html).toContain('未確定')
-    expect(html).toContain(explanation)
-    expect(html).not.toContain(reason)
-    expect(html).toMatch(/時間加重収益率<\/dt>\s*<dd[^>]*><span[^>]*>—</)
-    expect(html).toMatch(/配当込み TOPIX<\/dt>\s*<dd[^>]*><span[^>]*>0.0%</)
   })
 
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {

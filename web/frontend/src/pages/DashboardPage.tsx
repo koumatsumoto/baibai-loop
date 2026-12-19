@@ -8,11 +8,10 @@ import { dashboardDates, dashboardDateFailure, type SetDisplayedDates } from '..
 import type {
   DashboardView,
   HoldingView,
-  OutcomesView,
-  PortfolioOutcomeView,
   ReservationView,
   WarningView,
 } from '../api/types'
+import { ExecutionHistoryCard } from '../components/ExecutionHistoryCard'
 import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingPage } from '../components/LoadingIndicator'
@@ -37,7 +36,6 @@ const HINT = {
   allocation: '現金は買付予約分を除き、売却代金は約定時に加算します。受渡後の残高や証券会社の買付余力とは異なる場合があります。',
   holdings: '評価額と損益は銘柄別・合計別に円単位で丸めます。損益率は丸め前の評価額で計算します。',
   reservations: '買付分だけ現金を予約します。売却代金は約定前の現金に含めません。約定・取消・失効は報告後に反映します。',
-  outcomes: '時間加重収益率は入出金を日初に反映し、日々の収益率を複利でつなぎます。年率ではありません。',
 } as const
 
 // Keep the totals and holding/return tables available if the optional chart chunk is unavailable.
@@ -275,22 +273,6 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
   )
 }
 
-const STATUS_LABEL = new Map([
-  ['resolved', '評価済み'],
-  ['unresolved', '未確定'],
-])
-
-const OUTCOME_REASON = new Map([
-  ['activation_pending', '運用成績の計測開始を待っています。'],
-  ['insufficient_portfolio_history', '比較期間の運用履歴が足りません。'],
-  ['benchmark_unavailable', '比較に必要な配当込みTOPIXの値がありません。'],
-  ['market_calendar_unavailable', '比較期間の取引日を確認できません。'],
-  ['basis_mismatch', '比較期間と取引日の基準が一致しません。'],
-  ['missing_market_price', '期間中の評価に必要な株価がありません。'],
-  ['corporate_action_unresolved', '株式分割などを反映した株数と株価を照合できません。'],
-  ['zero_or_negative_nav', '収益率の計算に必要な純資産額がゼロ以下です。'],
-])
-
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -315,8 +297,7 @@ function numberOrNull(value: unknown): value is number | null {
   return value === null || (typeof value === 'number' && Number.isFinite(value))
 }
 
-// Null is how the App reports a missing value. Omitted fields must not turn into
-// amounts, or break rendering of the independently loaded performance section.
+// The portfolio fields are required. The history card validates its own data.
 function readableDashboard(view: DashboardView): boolean {
   return record(view) && displayDate(view.generated_at)
     && [view.ledger_as_of, view.valuation_as_of].every(value => value === null || displayDate(value))
@@ -339,63 +320,6 @@ function readableDashboard(view: DashboardView): boolean {
       && typeof row.key === 'string' && typeof row.overridden === 'boolean'
       && Number.isFinite(row.actual_pct) && Number.isFinite(row.warning_pct))
 }
-
-function outcomeRow(value: unknown): value is PortfolioOutcomeView {
-  return record(value)
-    && typeof value.outcome_id === 'string'
-    && typeof value.horizon === 'string'
-    && typeof value.period_start_date === 'string'
-    && typeof value.period_end_date === 'string'
-    && typeof value.status === 'string'
-    && textOrNull(value.reason)
-    && numberOrNull(value.portfolio_twr_pct)
-    && numberOrNull(value.benchmark_cumulative_return_pct)
-}
-
-function readOutcomesView(value: unknown): OutcomesView {
-  // A successful HTTP response can still carry the wrong materialized view.
-  // Check the display shape only; the store still owns outcome validity.
-  if (!record(value)
-    || (value.error !== null && typeof value.error !== 'string')
-    || !Array.isArray(value.outcomes) || !value.outcomes.every(outcomeRow)) {
-    return { error: '保存済み運用成績の表示データが不正です。', outcomes: [] }
-  }
-  return { error: value.error, outcomes: value.outcomes }
-}
-
-export const OutcomeCard = memo(function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) {
-  return (
-    <SectionCard
-      description={outcomes.length ? '期間累計（税・費用は記録分のみ）' : undefined}
-      hint={outcomes.length ? HINT.outcomes : undefined}
-      title="運用成績"
-    >
-      {outcomes.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">公開済みの運用成績はまだありません。</p>
-      ) : (
-        <div className="divide-y">
-          {outcomes.map((item) => (
-            <div className="grid gap-1.5 px-5 py-3 sm:px-6" key={item.outcome_id}>
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                <span className="font-medium">
-                  {item.horizon} · <time dateTime={item.period_start_date}>{item.period_start_date}</time> ～ <time dateTime={item.period_end_date}>{item.period_end_date}</time>
-                </span>
-                <Badge variant="outline">{STATUS_LABEL.get(item.status) ?? item.status}</Badge>
-              </div>
-              <dl className="grid max-w-sm grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
-                <dt>時間加重収益率</dt>
-                <dd className="text-right"><PctBadge value={item.portfolio_twr_pct} /></dd>
-                <dt>配当込み TOPIX</dt>
-                <dd className="text-right"><PctBadge value={item.benchmark_cumulative_return_pct} /></dd>
-              </dl>
-              {item.reason && <p className="text-xs text-muted-foreground">{OUTCOME_REASON.get(item.reason) ?? '記録された理由の詳細は表示できません。'}</p>}
-            </div>
-          ))}
-        </div>
-      )}
-    </SectionCard>
-  )
-})
 
 export function PendingOrdersCard({ reservations, generatedAt }: {
   reservations: ReservationView[]; generatedAt: string
@@ -453,6 +377,7 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
         </Card>
       )}
       {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
+      <ExecutionHistoryCard value={data.executions} />
     </>
   )
 })
@@ -466,7 +391,6 @@ function readFailure(reason: unknown): string {
 export function DashboardPage() {
   const setDisplayed = useOutletContext<SetDisplayedDates>()
   const [data, setData] = useState<DashboardView | null>(null)
-  const [outcomes, setOutcomes] = useState<OutcomesView | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -484,29 +408,18 @@ export function DashboardPage() {
       setDisplayed({ source: 'dashboard', dates: dashboardDateFailure(reason) })
       setError(readFailure(reason))
     })
-    read<unknown>('/api/outcomes',
-      value => setOutcomes(readOutcomesView(value)),
-      reason => setOutcomes({ error: readFailure(reason), outcomes: [] }),
-    )
     return () => { cancel(); setDisplayed() }
   }, [setDisplayed])
 
-  if (data === null && error === null && outcomes === null) {
+  if (data === null && error === null) {
     return <LoadingPage label="資産状況を読み込んでいます" />
   }
   return (
     <PageShell title="資産状況">
-      {data === null && error === null && <p className="text-sm text-muted-foreground" role="status">資産状況を読み込んでいます</p>}
       {error !== null && (
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       )}
       {data && <PortfolioSection data={data} />}
-
-      {outcomes === null
-        ? <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>
-        : outcomes.error !== null
-          ? <Alert title="運用成績を読み込めません" description={outcomes.error} />
-          : <OutcomeCard outcomes={outcomes.outcomes} />}
     </PageShell>
   )
 }

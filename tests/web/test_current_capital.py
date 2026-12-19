@@ -26,7 +26,11 @@ from baibai_engine.portfolio.ledger.drafts import (
     build_sell_execution_draft,
     build_share_conversion_draft,
 )
-from baibai_engine.portfolio.ledger.events import ContributionEvent, PortfolioLedgerDocument
+from baibai_engine.portfolio.ledger.events import (
+    ContributionEvent,
+    ExecutionEvent,
+    PortfolioLedgerDocument,
+)
 from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService, _event_values
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
@@ -393,7 +397,16 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
     assert view.reserved_cash_yen == 119000
     assert view.ledger_as_of == NOW
     assert json.loads(view.model_dump_json())["holding_quantity_unresolved"] is unresolved
+    sale = view.executions[0]
+    assert (sale.side, sale.ticker) == ("sell", "2331")
+    assert (sale.price_yen, sale.quantity) == ("550", 200)
     if unresolved:
+        if kind == "1":
+            assert sale.gross_pnl_yen is None
+            assert sale.purchase_lots == []
+        else:
+            assert sale.gross_pnl_yen == -93000
+            assert [lot.price_yen for lot in sale.purchase_lots] == ["1040", "990"]
         assert view.valuation_error is not None
         assert "2331" in view.valuation_error
         assert "株数変更" in view.valuation_error
@@ -405,7 +418,8 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
         assert view.valuation_error is None
         assert view.total_capital_yen == 10309500
         assert view.holdings_market_value_yen == 0
-        assert view.realized_gross_pnl_yen == -93000
+        assert view.realized_gross_pnl_yen == sale.gross_pnl_yen == -93000
+        assert [lot.price_yen for lot in sale.purchase_lots] == ["1040", "990"]
     assert (db.read_bytes(), market.read_bytes()) == before
 
 
@@ -461,4 +475,65 @@ def test_dashboard_and_current_ledger_bind_the_same_event_identity(
         assert view.available_cash_yen is None
         assert view.total_capital_yen is None
         assert view.holdings == view.reservations == []
+    assert (db.read_bytes(), market.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("kind", "factor", "unmatched"),
+    [("1", 0.5, True), ("1", 0, True), ("1", None, True), ("3", 0.5, False)],
+)
+def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_split(
+    holding_case, tmp_path, mocker, kind, factor, unmatched
+):
+    _, market, ledger = holding_case
+    db = tmp_path / "partial-sale.sqlite"
+    extra_buy = ExecutionEvent.model_validate(
+        {
+            "type": "execution",
+            "event_id": "third-buy",
+            "execution_id": "third-buy",
+            "occurred_at": "2026-07-11T11:00:00+09:00",
+            "ticker": "2331",
+            "side": "buy",
+            "quantity": 100,
+            "price_yen": "950",
+            "sector": "サービス業",
+            "common_factors": ["labor-automation"],
+        }
+    )
+    seed_ledger(db, ledger.model_copy(update={"as_of": NOW, "events": (*ledger.events, extra_buy)}))
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    service = LedgerStoreService(db)
+    for day, price in ((12, "1100"), (24, "600")):
+        draft = build_sell_execution_draft(
+            service,
+            occurred_at=datetime(2026, 7, day, 10, tzinfo=ZoneInfo("Asia/Tokyo")),
+            ticker="2331",
+            quantity=100,
+            price_yen=Decimal(price),
+            now=NOW,
+        )
+        apply_draft(service, draft, human_confirmed=True, now=NOW)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET ex_right_type=?, adjustment_factor=? "
+            "WHERE ticker='2331' AND traded_at='2026-07-20'",
+            (kind, factor),
+        )
+        # Missing a current close is not itself a reason to hide realized matches.
+        connection.execute("UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-09-04'")
+    before = db.read_bytes(), market.read_bytes()
+
+    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
+    late, early = [entry for entry in view.executions if entry.side == "sell"]
+    assert (late.occurred_on, late.quantity, late.price_yen) == (date(2026, 7, 24), 100, "600")
+    if unmatched:
+        assert view.realized_gross_pnl_yen is None
+        assert late.gross_pnl_yen is None
+        assert not late.purchase_lots
+    else:
+        assert late.gross_pnl_yen == 60_000 - 99_000
+        assert [lot.price_yen for lot in late.purchase_lots] == ["990"]
+    assert early.gross_pnl_yen == 6_000
+    assert [lot.price_yen for lot in early.purchase_lots] == ["1040"]
     assert (db.read_bytes(), market.read_bytes()) == before

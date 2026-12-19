@@ -33,6 +33,18 @@ export interface DashboardView {
   holdings: HoldingView[]
   reservations: ReservationView[]
   warnings: WarningView[]
+  executions: ExecutionView[]
+}
+
+export interface ExecutionView {
+  ticker: string
+  company_name: string | null
+  side: 'buy' | 'sell'
+  occurred_on: string
+  quantity: number
+  price_yen: string
+  gross_pnl_yen: number | null
+  purchase_lots: PurchaseLotView[]
 }
 
 export interface HoldingView {
@@ -116,26 +128,15 @@ export interface OpportunityView {
   items: OpportunityItem[]
 }
 
-export interface OutcomesView {
-  error: string | null
-  outcomes: PortfolioOutcomeView[]
-}
-
-export interface PortfolioOutcomeView {
-  outcome_id: string
-  horizon: string
-  period_start_date: string
-  period_end_date: string
-  status: string
-  reason: string | null
-  /**
-   * 記録済みの税・費用を反映した期間return。未報告の税・費用をゼロ確定とみなさない。
-   */
-  portfolio_twr_pct: number | null
-  benchmark_cumulative_return_pct: number | null
-}
-
 export type PrimaryUSVenue = 'XNAS' | 'XNYS' | 'XASE' | 'ARCX' | 'BATS' | 'TXSE'
+
+export interface PurchaseLotView {
+  occurred_on: string
+  price_yen: string
+  quantity: string
+  cost_yen: number
+  converted: boolean
+}
 
 export interface ReservationView {
   reservation_id: string

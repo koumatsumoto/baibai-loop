@@ -280,8 +280,7 @@ def test_materialize_rechecks_main_at_transfer_start(tmp_path, advanced):
         stub.chmod(0o755)
     views = tmp_path / "serving/views"
     views.mkdir(parents=True)
-    for name in ("portfolio-dashboard", "outcomes"):
-        (views / f"{name}.json").write_text('{"synthetic": true}')
+    (views / "portfolio-dashboard.json").write_text('{"synthetic": true}')
 
     def run(step, main):
         return subprocess.run(
@@ -298,7 +297,7 @@ def test_materialize_rechecks_main_at_transfer_start(tmp_path, advanced):
     commands = calls.read_text().splitlines() if calls.exists() else []
     assert result.stdout == result.stderr == ""
     assert (tmp_path / "materialize-upload-private.log").stat().st_mode & 0o777 == 0o600
-    assert sum(command.startswith("s3 cp ") for command in commands) == (0 if advanced else 2)
+    assert sum(command.startswith("s3 cp ") for command in commands) == (0 if advanced else 1)
     assert result.returncode == (1 if advanced else 0)
 
 

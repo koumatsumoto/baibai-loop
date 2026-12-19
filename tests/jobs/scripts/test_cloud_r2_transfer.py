@@ -15,10 +15,7 @@ from tests.helpers.r2_transfer import (
     _fake_repo,
 )
 
-_SERVING_VIEW_ORDER = (
-    "portfolio-dashboard",
-    "outcomes",
-)
+_SERVING_VIEW_NAME = "portfolio-dashboard"
 
 
 def test_transfer_rejects_a_split_layout_before_loading_credentials(tmp_path: Path) -> None:
@@ -609,17 +606,15 @@ def test_shared_transfer_refuses_unavailable_lease_before_any_remote_write(
     assert _remote_writes(log) == []
 
 
-@pytest.mark.parametrize("released_after", ["portfolio-dashboard", "outcomes"])
-def test_serving_transfer_stops_the_next_write_after_lease_release(tmp_path, released_after):
+def test_serving_transfer_does_not_report_success_after_lease_release(tmp_path):
     root = _fake_repo(tmp_path)
     binary, log = _fake_aws(tmp_path)
     env = _environment(binary, log)
     env["GITHUB_ACTIONS"] = "true"
-    env["LEASE_FAKE_RELEASE_ON"] = f"s3://baibai-serving/views/{released_after}.json"
+    env["LEASE_FAKE_RELEASE_ON"] = f"s3://baibai-serving/views/{_SERVING_VIEW_NAME}.json"
     views = tmp_path / "serving/views"
     views.mkdir(parents=True)
-    for name in _SERVING_VIEW_ORDER:
-        (views / f"{name}.json").write_text('{"synthetic": true}')
+    (views / f"{_SERVING_VIEW_NAME}.json").write_text('{"synthetic": true}')
     result = subprocess.run(
         [root / "jobs/scripts/r2_transfer.sh", "upload-portfolio-views", views.parent],
         env=env,
@@ -632,8 +627,7 @@ def test_serving_transfer_stops_the_next_write_after_lease_release(tmp_path, rel
     assert "publication lease" in result.stderr
     writes = _remote_writes(log)
     assert [command.split()[3] for command in writes] == [
-        f"s3://baibai-serving/views/{name}.json"
-        for name in _SERVING_VIEW_ORDER[: _SERVING_VIEW_ORDER.index(released_after) + 1]
+        f"s3://baibai-serving/views/{_SERVING_VIEW_NAME}.json"
     ]
     assert "portfolio views verified" not in result.stdout
     assert not list(root.glob(".r2-transfer.*"))
@@ -684,8 +678,7 @@ def test_credential_fallback_resolves_one_r2_target(tmp_path, profile):
     )
     output = tmp_path / "serving"
     (output / "views").mkdir(parents=True)
-    for name in _SERVING_VIEW_ORDER:
-        (output / "views" / f"{name}.json").write_text("{}")
+    (output / "views" / f"{_SERVING_VIEW_NAME}.json").write_text("{}")
     for command in (["push-indicators"], ["upload-portfolio-views", output]):
         result = subprocess.run(
             [root / "jobs/scripts/r2_transfer.sh", *command],
@@ -758,18 +751,8 @@ def test_serving_transfer_outside_actions_stops_before_helpers_or_credentials(tm
     assert _transfer_commands(log) == []
 
 
-@pytest.mark.parametrize(
-    ("invalid", "shape"),
-    [
-        (None, None),
-        *((name, "missing") for name in _SERVING_VIEW_ORDER),
-        ("outcomes", "empty"),
-        ("outcomes", "directory"),
-    ],
-)
-def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
-    tmp_path, invalid, shape
-):
+@pytest.mark.parametrize("invalid_shape", [None, "missing", "empty", "directory"])
+def test_portfolio_publication_leaves_retired_views_untouched(tmp_path, invalid_shape):
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     environment = _environment(bin_dir, log)
@@ -784,14 +767,15 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
         "proposal-history",
         "latest-proposal",
         "latest-us-proposal",
-        *_SERVING_VIEW_ORDER,
+        "outcomes",
+        _SERVING_VIEW_NAME,
     ):
         file = views / f"{name}.json"
-        if name != invalid:
+        if name != _SERVING_VIEW_NAME or invalid_shape is None:
             file.write_text(f'{{"synthetic-private-value": "{name}"}}\n')
-        elif shape == "empty":
+        elif invalid_shape == "empty":
             file.touch()
-        elif shape == "directory":
+        elif invalid_shape == "directory":
             file.mkdir()
     completed = subprocess.run(
         [root / "jobs/scripts/r2_transfer.sh", "upload-portfolio-views", str(export)],
@@ -807,14 +791,13 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
         for command in commands
         if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
     ]
-    required_missing = invalid is not None
+    required_missing = invalid_shape is not None
     assert completed.returncode == (2 if required_missing else 0), completed.stderr
-    # Each view and the terminal readback have distinct lease boundaries.
     checks = (Path(environment["AWS_FAKE_STATE"]) / "lease-checks").read_text().splitlines()
-    assert len(checks) == len(_SERVING_VIEW_ORDER) + 1
-    if invalid is not None:
-        assert f"missing portfolio view: {invalid}" in completed.stderr
-    expected_names = [name for name in _SERVING_VIEW_ORDER if name != invalid]
+    assert len(checks) == 2  # Before the dashboard write and after verification.
+    if required_missing:
+        assert f"missing portfolio view: {_SERVING_VIEW_NAME}" in completed.stderr
+    expected_names = [] if required_missing else [_SERVING_VIEW_NAME]
     expected_urls = [f"s3://operator-selected-serving/views/{name}.json" for name in expected_names]
     assert [command.split()[3] for command in uploads] == expected_urls
     assert all(
@@ -823,6 +806,7 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     assert not any("views/dashboard.json" in command for command in commands)
     assert not any("views/tasks.json" in command for command in commands)
     assert not any("views/proposal-history.json" in command for command in commands)
+    assert not any("views/outcomes.json" in command for command in commands)
     assert not any("delete-object" in command or "s3 rm" in command for command in commands)
     downloads = [command for command in commands if command.startswith("s3api get-object ")]
     assert [command.split()[5] for command in downloads] == [
@@ -839,8 +823,8 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
 
 
 @pytest.mark.parametrize("failure", ["UPLOAD", "FAIL", "CORRUPT", "RELEASE"])
-@pytest.mark.parametrize("name", _SERVING_VIEW_ORDER)
-def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, failure, name):
+def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, failure):
+    name = _SERVING_VIEW_NAME
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     environment = _environment(bin_dir, log)
@@ -856,8 +840,7 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
     export = tmp_path / "export"
     views = export / "views"
     views.mkdir(parents=True)
-    for view in _SERVING_VIEW_ORDER:
-        (views / f"{view}.json").write_text('{"private": "synthetic-private-value"}\n')
+    (views / f"{name}.json").write_text('{"private": "synthetic-private-value"}\n')
     completed = subprocess.run(
         [root / "jobs/scripts/r2_transfer.sh", "upload-portfolio-views", str(export)],
         cwd=tmp_path,
@@ -868,7 +851,7 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
     )
     assert completed.returncode != 0
     if failure == "CORRUPT":
-        assert completed.stdout == "portfolio views verified from remote readback: 1\n"
+        assert completed.stdout == "portfolio views verified from remote readback: 0\n"
     else:
         assert "portfolio views verified" not in completed.stdout
     assert "synthetic-private-value" not in completed.stdout + completed.stderr
@@ -876,15 +859,12 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
     assert not list(root.glob(".r2-transfer.*"))
     commands = _transfer_commands(log)
     assert not any("delete-object" in command for command in commands)
-    attempted = _SERVING_VIEW_ORDER
-    if failure != "CORRUPT":
-        attempted = attempted[: attempted.index(name) + 1]
     writes = [
         command.split()[3]
         for command in commands
         if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
     ]
-    assert writes == [f"s3://baibai-serving/views/{view}.json" for view in attempted]
+    assert writes == [f"s3://baibai-serving/views/{name}.json"]
     if failure == "UPLOAD":
         assert f"portfolio view upload failed: {name}" in completed.stderr
         assert not any(

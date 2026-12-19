@@ -164,22 +164,6 @@ def test_withdrawal_cannot_exceed_available_cash() -> None:
         _snapshot(_document(raw))
 
 
-def test_expired_reservation_requires_an_explicit_release() -> None:
-    raw = _raw()
-    events = raw["events"]
-    assert isinstance(events, list)
-    events[:] = [event for event in events if event["event_id"] != "release-2331-expired"]
-
-    from baibai_engine.portfolio.ledger.events import (
-        replay_events_through,
-        require_resolved_expiries,
-    )
-
-    document = _document(raw)
-    with pytest.raises(PortfolioLedgerError, match="expired reservations require"):
-        require_resolved_expiries(replay_events_through(document.events, document.as_of))
-
-
 def test_confirmed_buy_execution_is_not_rejected_by_order_expiry() -> None:
     raw = _raw()
     events = raw["events"]

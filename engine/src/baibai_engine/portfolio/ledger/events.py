@@ -510,17 +510,31 @@ class _Lot:
     cost_yen: int
     allocation_quantity: Fraction
     allocation_cost_yen: int
+    purchase: ExecutionEvent
     consumed_quantity: Fraction = Fraction(0)
     converted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumedPurchaseLot:
+    purchase: ExecutionEvent
+    quantity: Fraction  # In the sale units, not the original purchase units.
+    cost_yen: int
+    converted: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionHistoryEntry:
+    event: ExecutionEvent
+    gross_pnl_yen: int | None = None
+    purchase_lots: tuple[ConsumedPurchaseLot, ...] = ()
 
 
 @dataclass(slots=True)
 class ReplayedPortfolioState:
     """Price-independent ledger state at one instant.
 
-    Historical outcome measurement reuses this state with a close price for the
-    valuation date. Keeping execution replay separate from valuation prevents a
-    final ledger quote or a current override from leaking into past NAV.
+    The same FIFO replay supplies positions and, when requested, actual executions.
     """
 
     as_of: datetime
@@ -533,16 +547,7 @@ class ReplayedPortfolioState:
     active_reservations: dict[str, _Reservation]
     lots: dict[str, list[_Lot]]
     metadata: dict[str, tuple[str, tuple[str, ...]]]
-
-
-@dataclass(frozen=True, slots=True)
-class ReplayedPortfolioValue:
-    available_cash_yen: int
-    reserved_cash_yen: int
-    deployed_cost_yen: int
-    holdings_market_value_yen: ValuationYen
-    total_capital_yen: ValuationYen
-    holdings: tuple[HoldingSnapshot, ...]
+    executions: tuple[ExecutionHistoryEntry, ...] = ()
 
 
 def matches_share_conversion(
@@ -626,23 +631,25 @@ def replay_events_through(
     as_of: datetime,
     *,
     policy: PolicyConfig = PORTFOLIO_POLICY,
+    include_executions: bool = False,
 ) -> ReplayedPortfolioState:
     """Replay ordered events through ``as_of`` without reading any price.
 
     Callers must preserve the ledger input sequence: events sharing an instant
     are intentionally not re-sorted by identifier.  This is the same execution
-    state machine used by the current ledger snapshot, exposed so historical
-    valuation can supply only that day's close prices.
+    state machine used by the current ledger snapshot; original buy references
+    are carried through the same execution replay.
 
     What this enforces are the ledger's own arithmetic invariants — identifiers,
     board lots, price guards, FIFO, cash sufficiency, reserved-cash reconciliation.
     Whether a lapsed reservation still awaiting its release is acceptable depends
     on what the caller is describing, not on the events, so that question lives
-    with the caller: see ``require_resolved_expiries``.
+    with the caller.
     """
 
     available_cash = reserved_cash = confirmed_income = confirmed_cost = confirmed_tax = 0
     realized_gross_pnl = 0
+    execution_history: list[ExecutionHistoryEntry] = []
     active: dict[str, _Reservation] = {}
     seen_reservations: set[str] = set()
     seen_order_ids: set[str] = set()
@@ -808,8 +815,16 @@ def replay_events_through(
                         del active[event.reservation_id]
                 seen_executions.add(event.execution_id)
                 lots[event.ticker].append(
-                    _Lot(Fraction(event.quantity), paid, Fraction(event.quantity), paid)
+                    _Lot(
+                        Fraction(event.quantity),
+                        paid,
+                        Fraction(event.quantity),
+                        paid,
+                        purchase=event,
+                    )
                 )
+                if include_executions:
+                    execution_history.append(ExecutionHistoryEntry(event))
             case ExecutionEvent(side="sell"):
                 if event.execution_id in seen_executions:
                     raise PortfolioLedgerError(f"execution_id already used: {event.execution_id}")
@@ -842,7 +857,10 @@ def replay_events_through(
                     held = sum(lot.quantity for lot in lots[event.ticker])
                     if pending and event.quantity > held - pending:
                         raise PortfolioLedgerError("sell execution exceeds uncommitted holding")
-                consumed_cost = _consume_fifo(lots[event.ticker], event.quantity, event.ticker)
+                purchase_lots: list[ConsumedPurchaseLot] | None = [] if include_executions else None
+                consumed_cost = _consume_fifo(
+                    lots[event.ticker], event.quantity, event.ticker, purchase_lots=purchase_lots
+                )
                 if event.reservation_id is not None:
                     assert reservation is not None
                     reservation.remaining_quantity -= event.quantity
@@ -853,7 +871,12 @@ def replay_events_through(
                     event.quantity, event.price_yen, field="sell execution notional"
                 )
                 available_cash += proceeds
-                realized_gross_pnl += proceeds - consumed_cost
+                gross = proceeds - consumed_cost
+                realized_gross_pnl += gross
+                if purchase_lots is not None:
+                    execution_history.append(
+                        ExecutionHistoryEntry(event, gross, tuple(purchase_lots))
+                    )
                 retire_classification_if_closed(event.ticker)
             case IncomeEvent():
                 available_cash += event.amount_yen
@@ -886,55 +909,7 @@ def replay_events_through(
         active_reservations=active,
         lots=lots,
         metadata=metadata,
-    )
-
-
-def require_resolved_expiries(
-    state: ReplayedPortfolioState, *, expired_by: datetime | None = None
-) -> None:
-    """Reject a state that still owes a human's report on a lapsed reservation.
-
-    This is a claim about the ledger being current, not about the events being
-    well-formed: a reservation whose ``expires_at`` has passed with no release is
-    exactly what the ledger looks like between the lapse and the evening the human
-    reports it. Broker-fact completion and outcome publication require that report.
-    Readers retain the confirmed reservation; historical replay also preserves it.
-    A historical publication only requires terminal reports for expiries reached
-    by its ending close, not unrelated orders or expiries in a later period.
-    """
-
-    cutoff = state.as_of if expired_by is None else min(state.as_of, expired_by)
-    expired = sorted(
-        item.reservation_id
-        for item in state.active_reservations.values()
-        if item.expires_at is not None and item.expires_at <= cutoff
-    )
-    if expired:
-        raise PortfolioLedgerError(f"expired reservations require an explicit release: {expired}")
-
-
-def value_replayed_state(
-    state: ReplayedPortfolioState,
-    prices_at_close: Mapping[str, MarketPrice],
-) -> ReplayedPortfolioValue:
-    """Value a replayed state using only close prices provided for that date."""
-
-    holdings = _holding_snapshots(state.lots, state.metadata, prices_at_close)
-    deployed_cost = sum(holding.deployed_cost_yen for holding in holdings)
-    for holding in holdings:
-        if holding.market_value_yen is None:
-            raise PortfolioLedgerError(f"market price is required for holding {holding.ticker}")
-    holdings_market_value = sum(
-        holding.market_value_yen for holding in holdings if holding.market_value_yen is not None
-    )
-    total_capital = state.available_cash_yen + state.reserved_cash_yen + holdings_market_value
-    return ReplayedPortfolioValue(
-        available_cash_yen=state.available_cash_yen,
-        reserved_cash_yen=state.reserved_cash_yen,
-        deployed_cost_yen=deployed_cost,
-        holdings_market_value_yen=holdings_market_value,
-        total_capital_yen=total_capital,
-        holdings=holdings,
+        executions=tuple(execution_history),
     )
 
 
@@ -1161,7 +1136,13 @@ def _check_metadata(
         raise PortfolioLedgerError(f"inconsistent sector/common_factors for ticker {ticker}")
 
 
-def _consume_fifo(lots: list[_Lot], quantity: int, ticker: str) -> int:
+def _consume_fifo(
+    lots: list[_Lot],
+    quantity: int,
+    ticker: str,
+    *,
+    purchase_lots: list[ConsumedPurchaseLot] | None,
+) -> int:
     available = sum(lot.quantity for lot in lots)
     if quantity > available:
         raise PortfolioLedgerError(
@@ -1184,6 +1165,8 @@ def _consume_fifo(lots: list[_Lot], quantity: int, ticker: str) -> int:
         cost = allocated - (lot.allocation_cost_yen - lot.cost_yen)
         lot.cost_yen -= cost
         consumed_cost += cost
+        if purchase_lots is not None:
+            purchase_lots.append(ConsumedPurchaseLot(lot.purchase, consumed, cost, lot.converted))
         lot.quantity -= consumed
         remaining -= consumed
         if lot.quantity == 0:
@@ -1232,7 +1215,7 @@ def estimated_exit_tax_yen(
 ) -> int | None:
     """Return the configured FIFO gross-unrealized-gain tax estimate.
 
-    The ledger aggregate and portfolio outcome use this deliberately small
+    The ledger aggregate uses this deliberately small
     estimate. It is not an account-tax engine: confirmed tax, fees, loss
     offsets, and account type remain separate ledger facts.
     """

@@ -50,7 +50,7 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 | 届いた入力を使い、米国の取得は繰り返さずに候補を更新する | `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs` | `daily`。保存済みの米国入力は採用または維持の対象 |
 | [米国入力だけを取得・復旧する](#米国株の日次入力) | `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-us-market-inputs.yml --ref main` | `acquire`。Machine・Webは公開しない |
 
-`edinet_metrics_acceptance` は後述のEDINET抽出切替時だけ指定し、通常は空欄にする。日次は[Runsの候補と観測](#fixed-release-read)を作り、Machine公開後に[保有・運用Webの表示更新](#web-serving)を行う。個別銘柄の割安度は日次で評価せず、[別の手順で分析・査読・公開する](#reviewed-opportunities)。修正後の受入は、旧SHAで動く `Re-run jobs` や古いローカルcheckoutではなく、現行 `main` で起動する。
+`edinet_metrics_acceptance` は後述のEDINET抽出切替時だけ指定し、通常は空欄にする。日次は[Runsの候補と観測](#fixed-release-read)を作り、Machine公開後に[資産状況の表示更新](#web-serving)を行う。個別銘柄の割安度は日次で評価せず、[別の手順で分析・査読・公開する](#reviewed-opportunities)。修正後の受入は、旧SHAで動く `Re-run jobs` や古いローカルcheckoutではなく、現行 `main` で起動する。
 
 <a id="check-action-run"></a>
 **起動済みのrunを確認する。** 対象workflowへの手動起動が実行URL（`.../actions/runs/<ID>`）を返したら、末尾のIDを `RUN_ID` に指定する。共通日次の起動前の確認・定期実行・手動起動でURLが返らない場合は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --limit 10 --json databaseId,event,headSha,createdAt,status,conclusion` で候補を探し、対象runの `databaseId` を使う。米国単独取得を確認する場合は `--workflow cloud-us-market-inputs.yml` に替え、ジョブ `acquire` を読む。現行SHAや結論では絞らず、下のattempt情報とログで対象日・ジョブを照合する。対象枠のrunが未登録なのと、登録済みrunのジョブが `skipped` なのは別。実行中の同じ処理は重ねて起動しない。
@@ -393,7 +393,7 @@ Appは台帳と任意の調査記録の保存先で、[査読済みの銘柄評�
    公開前に確認だけ行う場合は `jobs/scripts/publish.sh --bucket baibai-stores --app-only --check` を使う。取得時のETagと現行のR2世代を照合し、作業コピーのスナップショットと台帳を検査する。R2への書込みやWeb更新の起動は行わない。
 3. **本番反映**: 対象の作業コピーと取得時のETagを使い、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` を実行する。競合時は未反映の変更を保ち、最新の正本に適用し直す。結果が不明なら正本を読み戻し、同じ変更を重ねない。
 
-Appの反映と保有・成績の表示更新は別。Appの反映だけが成功したときは、Appを再送せず[表示生成](#web-serving)を再開する。
+Appの反映と資産状況の表示更新は別。Appの反映だけが成功したときは、Appを再送せず[表示生成](#web-serving)を再開する。
 <a id="inspect-local-application-db"></a>
 ### ローカルの application DB を確認する
 
@@ -832,7 +832,7 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 通知webhookのrotationは新規/再生成→DISCORD_WEBHOOK_URL更新→通常通知確認。旧webhookはDiscord側で消すまで有効。実credential変更は別の依頼範囲に従い、過去Screeningを再実行しない。
 
 <a id="web-serving"></a>
-## 保有・運用Webの表示更新
+## 資産状況の表示更新
 
 [表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有の取扱銘柄一覧を渡す。表示だけの更新は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、取扱銘柄一覧を取得する。Runsは読まない。Marketを確認できなければAppだけを使う。Marketを確認でき、一覧が未保存または形式不一致で利用できない場合は、確認済みの価格と銘柄コードを使う。一覧の取得拒否など確認処理自体が失敗した場合は配信を更新しない。失敗はrunに残し、旧入力で埋めない。
 
@@ -849,26 +849,23 @@ LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize 
 
 `--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。省略時は現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。取扱銘柄一覧を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。実際の銘柄評価の受入は[市場別の評価を読み戻す手順](#reviewed-opportunities)で別に確認する。
 
-**Dashboard・運用成績の配信本文を確認する。** 下の手順は各画面の認証済みHTTP 200と、現在のR2オブジェクトとのバイト一致だけを確認する。日米の銘柄評価には[市場別の配信検証](#reviewed-opportunities)を使う。
+**保有・約定履歴の配信本文を確認する。** どちらも認証済み `/api/dashboard` の同じ本文を使う。下の手順はHTTP 200と、現在のR2オブジェクトとのバイト一致だけを確認する。日米の銘柄評価には[市場別の配信検証](#reviewed-opportunities)を使う。
 
 ```bash
 (
   set +x; set -euo pipefail; umask 077
   export AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:?}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:?}" AWS_DEFAULT_REGION=auto
   dir=$(mktemp -d); trap 'rm -rf -- "$dir"' EXIT
-  for pair in dashboard:portfolio-dashboard outcomes:outcomes; do
-    route=${pair%:*}; name=${pair#*:}
-    aws s3api get-object --bucket baibai-serving --key "views/$name.json" --endpoint-url "https://${R2_ACCOUNT_ID:?}.r2.cloudflarestorage.com" "$dir/r2" >/dev/null
-    code=$(curl --disable -sS --max-time 30 -o "$dir/web" -w '%{http_code}' --header @- \
-      "https://baibai-loop.koumatsumoto.workers.dev/api/$route" <<<"Authorization: Bearer ${VIEW_PASSWORD:?}")
-    [[ $code == 200 ]] || { echo "/api/$route: HTTP $code（本文は未照合）" >&2; exit 1; }
-    cmp -s "$dir/r2" "$dir/web" || { echo "/api/$route: HTTP 200だがR2と別内容" >&2; exit 1; }
-    printf '/api/%s SHA-256: ' "$route"; sha256sum < "$dir/r2"
-  done
+  aws s3api get-object --bucket baibai-serving --key views/portfolio-dashboard.json --endpoint-url "https://${R2_ACCOUNT_ID:?}.r2.cloudflarestorage.com" "$dir/r2" >/dev/null
+  code=$(curl --disable -sS --max-time 30 -o "$dir/web" -w '%{http_code}' --header @- \
+    "https://baibai-loop.koumatsumoto.workers.dev/api/dashboard" <<<"Authorization: Bearer ${VIEW_PASSWORD:?}")
+  [[ $code == 200 ]] || { echo "/api/dashboard: HTTP $code（本文は未照合）" >&2; exit 1; }
+  cmp -s "$dir/r2" "$dir/web" || { echo "/api/dashboard: HTTP 200だがR2と別内容" >&2; exit 1; }
+  printf '/api/dashboard SHA-256: '; sha256sum < "$dir/r2"
 )
 ```
 
-次回は対象attemptの公開ステップ成功直後に実行し、既存の作業記録にrun ID・attempt・照合時刻・出力された2つのSHAだけを残す。これは照合時点の記録で、2オブジェクトの取得は一括ではない。通常のActionsには生成物のSHAが残らず、同一App世代や特定runが書いたことを後追いでは証明できない。
+次回は対象attemptの公開ステップ成功直後に実行し、既存の作業記録にrun ID・attempt・照合時刻・出力されたSHAだけを残す。これは照合時点の記録。通常のActionsには生成物のSHAが残らず、同一App世代や特定runが書いたことを後追いでは証明できない。
 
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。これを理由に旧形式の互換実装を残さない。
 
@@ -878,7 +875,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow web.yml --branch main --
 
 自動配備の復旧や現行mainの再配備には `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
 
-対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。転送の照合は表示内容の正常性までは示さない。受入では台帳（`ledger_error`）、時価（`valuation_error`）、運用成績（`error`）を分けて確認し、読取失敗を0件として数えない。正常な表示はそのまま使う。旧object/secretは削除しない。
+対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。転送の照合は表示内容の正常性までは示さない。受入では台帳（`ledger_error`）、時価（`valuation_error`）、約定履歴を分けて確認し、読取失敗を0件として数えない。正常な表示はそのまま使う。旧object/secretは削除しない。
 
 <a id="web-authentication"></a>
 VIEW_PASSWORDをBearerとして使う。閲覧画面は空白なしの半角英数字・記号（印字可能ASCII）だけを受け付け、入力の前後空白を除くため、secretもこの範囲で用意する。実Workerのsecret更新は別途認可された操作として行い、秘密を本文・shell引数・logへ残さず、R2 credentialと混ぜない。

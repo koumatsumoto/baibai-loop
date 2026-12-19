@@ -23,7 +23,6 @@ EXPECTED_TABLES = (
     "market_context_assessment_head",
     "ledger_event",
     "ledger_meta",
-    "portfolio_outcome",
     "stock_assessment",
     "stock_assessment_review",
     "investment_proposal",

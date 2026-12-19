@@ -1,4 +1,4 @@
-"""保有・運用成績を、既存storeから読取専用で書き出す。"""
+"""保有と約定履歴を、既存storeから読取専用で書き出す。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from baibai_engine.storage.paths import (
     reject_noncanonical_store_paths,
 )
 from baibai_web.readmodel.builders.dashboard import build_dashboard
-from baibai_web.readmodel.builders.outcomes import build_outcomes
 from baibai_web.sources.db_sources import CurrentJpMarketSource, DbLedgerSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,22 +31,12 @@ def export_read_models(
     market_path = root / MARKET_DB_PATH
     ledger = DbLedgerSource(app, market_path)
     market = CurrentJpMarketSource(listing=current_jp_listing)
-    # Build every view before replacing artifacts. Optional display sources may be
-    # unavailable; builders retain the independent facts and expose missing sections.
     dashboard = build_dashboard(ledger, market)
-    outcomes = build_outcomes(app)
-    views = {
-        "portfolio-dashboard": dashboard,
-        "outcomes": outcomes,
-    }
     directory = output_dir / "views"
     directory.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for name, model in views.items():
-        path = directory / f"{name}.json"
-        write_text_atomic(path, model.model_dump_json() + "\n")
-        paths.append(path)
-    return paths
+    path = directory / "portfolio-dashboard.json"
+    write_text_atomic(path, dashboard.model_dump_json() + "\n")
+    return [path]
 
 
 def build_parser() -> argparse.ArgumentParser:

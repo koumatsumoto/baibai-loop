@@ -1,11 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 21,
+  "schemaVersion": 22,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
-    "views/outcomes.json": "#/$defs/OutcomesView",
     "views/portfolio-dashboard.json": "#/$defs/DashboardView"
   },
   "$defs": {
@@ -214,6 +213,13 @@
           },
           "title": "Warnings",
           "type": "array"
+        },
+        "executions": {
+          "items": {
+            "$ref": "#/$defs/ExecutionView"
+          },
+          "title": "Executions",
+          "type": "array"
         }
       },
       "required": [
@@ -237,9 +243,80 @@
         "deployed_pct",
         "holdings",
         "reservations",
-        "warnings"
+        "warnings",
+        "executions"
       ],
       "title": "DashboardView",
+      "type": "object"
+    },
+    "ExecutionView": {
+      "properties": {
+        "ticker": {
+          "title": "Ticker",
+          "type": "string"
+        },
+        "company_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Company Name"
+        },
+        "side": {
+          "enum": [
+            "buy",
+            "sell"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "occurred_on": {
+          "format": "date",
+          "title": "Occurred On",
+          "type": "string"
+        },
+        "quantity": {
+          "title": "Quantity",
+          "type": "integer"
+        },
+        "price_yen": {
+          "title": "Price Yen",
+          "type": "string"
+        },
+        "gross_pnl_yen": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gross Pnl Yen"
+        },
+        "purchase_lots": {
+          "items": {
+            "$ref": "#/$defs/PurchaseLotView"
+          },
+          "title": "Purchase Lots",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ticker",
+        "company_name",
+        "side",
+        "occurred_on",
+        "quantity",
+        "price_yen",
+        "gross_pnl_yen",
+        "purchase_lots"
+      ],
+      "title": "ExecutionView",
       "type": "object"
     },
     "HoldingView": {
@@ -818,109 +895,6 @@
       "title": "OpportunityView",
       "type": "object"
     },
-    "OutcomesView": {
-      "properties": {
-        "error": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Error"
-        },
-        "outcomes": {
-          "items": {
-            "$ref": "#/$defs/PortfolioOutcomeView"
-          },
-          "title": "Outcomes",
-          "type": "array"
-        }
-      },
-      "required": [
-        "error",
-        "outcomes"
-      ],
-      "title": "OutcomesView",
-      "type": "object"
-    },
-    "PortfolioOutcomeView": {
-      "properties": {
-        "outcome_id": {
-          "title": "Outcome Id",
-          "type": "string"
-        },
-        "horizon": {
-          "title": "Horizon",
-          "type": "string"
-        },
-        "period_start_date": {
-          "format": "date",
-          "title": "Period Start Date",
-          "type": "string"
-        },
-        "period_end_date": {
-          "format": "date",
-          "title": "Period End Date",
-          "type": "string"
-        },
-        "status": {
-          "title": "Status",
-          "type": "string"
-        },
-        "reason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reason"
-        },
-        "portfolio_twr_pct": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "記録済みの税・費用を反映した期間return。未報告の税・費用をゼロ確定とみなさない。",
-          "title": "Portfolio Twr Pct"
-        },
-        "benchmark_cumulative_return_pct": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Benchmark Cumulative Return Pct"
-        }
-      },
-      "required": [
-        "outcome_id",
-        "horizon",
-        "period_start_date",
-        "period_end_date",
-        "status",
-        "reason",
-        "portfolio_twr_pct",
-        "benchmark_cumulative_return_pct"
-      ],
-      "title": "PortfolioOutcomeView",
-      "type": "object"
-    },
     "PrimaryUSVenue": {
       "enum": [
         "XNAS",
@@ -931,6 +905,40 @@
         "TXSE"
       ],
       "type": "string"
+    },
+    "PurchaseLotView": {
+      "properties": {
+        "occurred_on": {
+          "format": "date",
+          "title": "Occurred On",
+          "type": "string"
+        },
+        "price_yen": {
+          "title": "Price Yen",
+          "type": "string"
+        },
+        "quantity": {
+          "title": "Quantity",
+          "type": "string"
+        },
+        "cost_yen": {
+          "title": "Cost Yen",
+          "type": "integer"
+        },
+        "converted": {
+          "title": "Converted",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "occurred_on",
+        "price_yen",
+        "quantity",
+        "cost_yen",
+        "converted"
+      ],
+      "title": "PurchaseLotView",
+      "type": "object"
     },
     "ReservationView": {
       "properties": {

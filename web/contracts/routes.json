@@ -1,7 +1,6 @@
 {
   "routes": {
     "/api/dashboard": "views/portfolio-dashboard.json",
-    "/api/outcomes": "views/outcomes.json",
     "/api/opportunities/jp": "opportunities/jp.json",
     "/api/opportunities/us": "opportunities/us.json"
   },

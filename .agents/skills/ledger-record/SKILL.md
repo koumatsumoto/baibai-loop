@@ -95,36 +95,4 @@ quote不足/古さ/権利未解決は該当時価を未評価とし、cash・予
 
 合計実保有が整数株となる分割/併合だけを扱う。同じactionの同内容再送はno-change、異内容や同銘柄同日への別action IDは保留する。端株精算・金銭交付・誤記訂正、基準日を跨ぐ同銘柄の未解決注文には対応せず、取消や注文条件変更を推測しない。確認済みの注文取消は従来のreleaseで記帳する。
 
-受領済みactionと基準日・種別・比率が一致した分だけ数量basisを解決する。別action・粗い係数で照合不能・価格/calendar欠測は未評価のまま残す。確認済みeventより前のraw quoteを新数量に掛けない。確定済みの実績を遡って書き換えず、再計測した実績に反映する。
-
-<a id="historical-outcome"></a>
-## Historical Outcome
-
-JPX営業日closeごとに全資産をreplayする。入出金だけexternal flow、売買/予約/income/費用/税は内部event。記録済み費用/税だけを反映し、resolvedでも未報告分の不存在を保証しない。
-
-開始日closeから終了日closeを測り、開始NAVのeventを期間flowへ重ねない。非営業日eventは次営業日BODへ繰り越す。開始前分割/全売却日のactionも含むepisodeを確認するが、購入当日actionを過去保有の変更にしない。calendar・価格・basisは同じSQLite snapshotを使う。取得coverageが完了でも、休場日を含むcalendar行に欠落があれば計測せず、次の観測日へflowを繰り延べない。失効の本人報告は終了closeまでに失効した注文だけで要求し、後の注文/失効で過去実績や同内容再送を止めない。
-
-日付だけの報告の順序キーは、引け前後を判定する時計にしない。同日引け後の注文に結び付いた約定や取消、同日引け後の確定期限を迎えた失効は、引け時点に含めない。取消の時刻を期限から推測しない。同じ売却draftの費用・税は約定と同じ断面に置く。
-
-開始前に全売却と記帳されても、保有中に受領済みの株数変更が未解決ならcash-onlyの実績にしない。この確認だけのために過去全期間の株価を要求せず、計測終了後の取引は持ち込まない。
-
-価格/権利/分母不足や不正NAVは補完せずunresolved。確認済み損失/費用で正の資本が0になった場合は-100%の実績で、欠測でない。
-
-primary benchmarkは同期間のJPX TOPIX gross total return。ETF price-onlyを代用せず、portfolioとの税/費用差を示す。売却済み銘柄/勝率だけで成果を測らない。
-
-依頼時に確認したbenchmarkを[BenchmarkObservation](../../../engine/src/baibai_engine/machine_analysis/observations/prices/benchmark_observation.py) YAMLへ記す。期間/horizon・公表/受領時計・公式sourceを揃え、年率の要否/整合は同契約に従う。[fixture](../../../tests/fixtures/benchmark-observation/topix-1y.yaml)は形式例で実績へ流用しない。
-
-```bash
-uv run baibai-engine portfolio outcome --db "${APP_DB:?}" \
-  --sqlite stores/market/market.sqlite --benchmark-observation "${BENCHMARK_YAML:?}" \
-  --out "${NEW_OUTCOME_YAML:?}"
-```
-
-終了コード0でも、出力が `status: unresolved` なら実績は保存されない。`status: resolved` と `outcome_id` が保存の確認になる。`--out`は任意exportで既存pathを上書きしない。export失敗はDB保存の取消ではない。過去IDを現在値/新形式で書換えず、遅延報告等で再計測するなら`--outcome-id <NEW_OUTCOME_ID>`、同内容再送なら同じIDを使う。
-
-保存後のexportだけが失敗した場合は終了code 2のまま、stdoutの`saved_output_failed`に保存IDとpayload SHAを返す。台帳・市場・benchmarkで再計算せず、保存した結果を新規pathへ出す。SHAは保存JSON本文のbytesの照合用で、YAMLファイルのSHAではない。
-
-```bash
-uv run baibai-engine portfolio outcome-get "${SAVED_ID:?}" --db "${APP_DB:?}" \
-  --sha256 "${PAYLOAD_SHA256:?}" --out "${NEW_OUTCOME_YAML:?}"
-```
+受領済みactionと基準日・種別・比率が一致した分だけ数量basisを解決する。別action・粗い係数で照合不能・価格/calendar欠測は未評価のまま残す。確認済みeventより前のraw quoteを新数量に掛けない。

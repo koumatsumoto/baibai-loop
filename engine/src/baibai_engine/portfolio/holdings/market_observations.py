@@ -1,4 +1,4 @@
-"""保有資産の評価と運用成績の計算に使う終値・株数の基準・取引日を読む。
+"""保有資産の評価に使う終値・株数の基準・取引日を読む。
 
 銘柄ごとに古い値で補うと評価日が混在するため、市場全体で観測した直近取引日の
 未調整終値だけを使う。価格や株数を期間内で比較できるかは、終値の取得とは別に判定する。
@@ -284,3 +284,34 @@ def has_received_share_action(
         )
         for traded_at, factor, kind in rows
     )
+
+
+def unmatched_split_days(
+    connection: sqlite3.Connection,
+    *,
+    ticker: str,
+    after: date,
+    through: date,
+    conversions: tuple[ShareConversionEvent, ...],
+) -> tuple[date, ...]:
+    """Return received split days that can change which original buys a sale consumed."""
+    rows = connection.execute(
+        "SELECT traded_at, adjustment_factor, ex_right_type FROM jquants_daily_bars "
+        "WHERE ticker = ? AND traded_at > ? AND traded_at <= ? "
+        "AND ex_right_type IN ('1', '2') ORDER BY traded_at",
+        (ticker, after.isoformat(), through.isoformat()),
+    )
+    unmatched: list[date] = []
+    for traded_at, factor, kind in rows:
+        day = date.fromisoformat(traded_at)
+        # The received kind establishes the split. A missing or broken factor cannot
+        # establish its ratio, but should not hide the ambiguity or affect other rows.
+        if not matches_share_conversion(
+            conversions,
+            ticker=ticker,
+            day=day,
+            factor=factor if isinstance(factor, int | float) else None,
+            kind=kind,
+        ):
+            unmatched.append(day)
+    return tuple(unmatched)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -24,6 +24,7 @@ from baibai_engine.portfolio.ledger.events import (
     MarketPrice,
     PortfolioLedgerDocument,
     PortfolioSnapshot,
+    ReplayedPortfolioState,
     ShareConversionEvent,
     holding_episodes,
     replay_events_through,
@@ -153,17 +154,24 @@ def current_portfolio(
     *,
     sqlite_path: Path,
     now: datetime,
+    state: ReplayedPortfolioState | None = None,
+    connection: sqlite3.Connection | None = None,
+    history: HoldingHistory | None = None,
 ) -> PortfolioSnapshot:
     """Value all holdings from one market snapshot without erasing unresolved capital facts."""
-    state = replay_events_through(ledger.events, now)
+    if state is None:
+        state = replay_events_through(ledger.events, now)
     prices: dict[str, MarketPrice] = {}
     has_trades = any(
         isinstance(event, ExecutionEvent) and event.occurred_at <= now for event in ledger.events
     )
-    if has_trades and sqlite_path.exists():
-        with closing(connect_read_only(sqlite_path)) as connection:
-            connection.execute("BEGIN")
-            history = prepare_holding_history(ledger, now=now)
+    if has_trades and (connection is not None or sqlite_path.exists()):
+        with ExitStack() as reads:
+            if connection is None:
+                connection = reads.enter_context(closing(connect_read_only(sqlite_path)))
+                connection.execute("BEGIN")
+            if history is None:
+                history = prepare_holding_history(ledger, now=now)
             require_closed_holding_basis(history, connection=connection)
             tickers = tuple(ticker for ticker, lots in state.lots.items() if lots)
             quotes = read_unadjusted_closes(
