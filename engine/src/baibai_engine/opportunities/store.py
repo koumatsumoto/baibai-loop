@@ -11,6 +11,8 @@ from .model import ReviewedOpportunity
 
 @contextmanager
 def _write_store(path: Path) -> Iterator[sqlite3.Connection]:
+    if path == Path(":memory:"):
+        raise ValueError("an opportunity store requires a file path; :memory: is not persistent")
     with closing(sqlite3.connect(path)) as db, db:
         # Serialize the compare and replace, including first use by parallel writers.
         db.execute("BEGIN IMMEDIATE")
