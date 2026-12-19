@@ -211,7 +211,8 @@ class CashShareCBInput(BaseModel):
         if any(before > after for before, after in pairwise(known_effective_dates)):
             raise ValueError("dividend adjustment effective dates must be nondecreasing")
         if self.settlement_on and any(
-            event.effective_on and event.effective_on > self.settlement_on
+            (event.effective_on and event.effective_on > self.settlement_on)
+            or (event.final_record_date and event.final_record_date >= self.settlement_on)
             for event in self.special_dividend_adjustments
         ):
             raise ValueError("dividend adjustment takes effect after assumed settlement")
