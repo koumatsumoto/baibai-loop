@@ -29,7 +29,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     tmp_path, capsys, market, subject, industry, snapshot, cash_reason
 ):
     seed = generation()
-    sector = "industry-A"
+    sector = "SECT"
     peer = "another-issuer"
     company_models = tuple(
         row.model_copy(update={"subject": subject}) for row in seed.models if row.subject == "1234"
@@ -202,7 +202,8 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     assert "reported_balance_filing" not in technical
     assert "cash_flow_warning" not in technical
     assert "reported_annual_basis" not in technical
-    assert main([*args, "missing-issuer"]) == 1
+    missing = "9999" if market == "JP" else "missing-issuer"
+    assert main([*args, missing]) == 1
     assert "no saved issuer observation" in capsys.readouterr().err
 
     for shared, model_id in (("market", "market_context"), (sector, "industry_trends")):
@@ -210,7 +211,12 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             assert main([*args, shared, *options]) == 1
             output = capsys.readouterr()
             assert output.out == ""
-            assert "shared context instead of a stock" in output.err
+            reason = (
+                "ticker must be a 4-character ASCII alphanumeric string"
+                if market == "JP" and shared == "market"
+                else "shared context instead of a stock"
+            )
+            assert reason in output.err
         assert main(["investment-judgment", "shared-context", *args[2:], shared]) == 0
         assert json.loads(capsys.readouterr().out)["models"] == [
             fixed.result(model_id, shared).model_dump(mode="json")

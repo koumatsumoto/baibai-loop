@@ -69,7 +69,41 @@ def test_selected_l2_observation_is_not_an_assessment_or_an_execution_quote(
     assert "quote_price" not in saved
     assert "conclusion" not in saved
     assert main([*args, "US" if market == "JP" else "JP", "--model", observation.model_id]) == 1
-    assert "generation not found" in capsys.readouterr().err
+    reason = (
+        "generation not found"
+        if market == "JP"
+        else "ticker must be a 4-character ASCII alphanumeric string"
+    )
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert reason in output.err
+
+
+def test_legacy_jp_evidence_keeps_market_observation_with_issuer_only(tmp_path, capsys):
+    fixed = generation()
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--generation-id",
+        fixed.generation_id,
+        "--runs-path",
+        str(runs),
+        "--subject",
+    ]
+    assert main([*args, "1234"]) == 0
+    assert json.loads(capsys.readouterr().out)["models"] == [
+        model.model_dump(mode="json") for model in fixed.models
+    ]
+    for subject, model in (("market", "market_context"), ("12340", "technical_analysis")):
+        for options in ([], ["--model", model]):
+            assert main([*args, subject, *options]) == 1
+            output = capsys.readouterr()
+            assert output.out == ""
+            assert "ticker must be a 4-character ASCII alphanumeric string" in output.err
 
 
 @pytest.mark.parametrize("damage", ["truncated", "invalid_deflate"])
