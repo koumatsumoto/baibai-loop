@@ -110,6 +110,8 @@ it('does not override pointer or modified clicks, direct entry, or a report frag
     mount(router)
     expect(click('/opportunities/us', 0, { ctrlKey: true })).toBe(false)
     expect(router.state.location.pathname).toBe('/opportunities/jp')
+    expect(click('/opportunities/us', 0, { defaultPrevented: true })).toBe(true)
+    expect(router.state.location.pathname).toBe('/opportunities/jp')
     expect(click('/opportunities/us', 1)).toBe(true)
     await vi.waitFor(() => expect(router.state.location.pathname).toBe('/opportunities/us'))
     expect(router.state.location.state).toBeNull()

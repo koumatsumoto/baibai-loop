@@ -211,7 +211,7 @@ function MarketLink({ market, current, activeLink }: {
       aria-current={current ? 'page' : undefined}
       className="route-choice flex min-h-11 items-center justify-center px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
       onClick={current ? undefined : event => {
-        if (event.detail === 0) keyboardClick(event)
+        if (!event.defaultPrevented && event.detail === 0) keyboardClick(event)
       }}
       ref={current ? activeLink : undefined}
       to={to}
