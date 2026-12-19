@@ -83,20 +83,20 @@ export async function verifyRelease(args, password, request = fetch) {
     || generation !== expectedGeneration || createHash('sha256').update(canonical(content)).digest('hex') !== expectedGeneration) {
     throw new Error(market + ': published content does not match the expected generation')
   }
-  if (expectEmpty) return [{ market, status: 'empty', count: 0, generation, body_sha256: bodyHash }]
+  if (expectEmpty) return { market, status: 'empty', count: 0, generation, body_sha256: bodyHash }
   const ids = view.items.map(item => item?.assessment_id)
   if (!ids.every(isDigest) || new Set(ids).size !== ids.length
     || !ids.includes(expectedAssessment)) throw new Error(market + ': expected reviewed assessment not verified')
   if (expectedIds && (ids.length !== expectedIds.size || ids.some(id => !expectedIds.has(id)))) {
     throw new Error(market + ': published assessment IDs do not match the expected set')
   }
-  return [{ market, count: ids.length, generation, assessment_id: expectedAssessment, body_sha256: bodyHash }]
+  return { market, count: ids.length, generation, assessment_id: expectedAssessment, body_sha256: bodyHash }
 }
 
 if (import.meta.main) {
   try {
-    for (const receipt of await verifyRelease(process.argv.slice(2), process.env.VIEW_PASSWORD))
-      console.log(JSON.stringify(receipt))
+    const receipt = await verifyRelease(process.argv.slice(2), process.env.VIEW_PASSWORD)
+    console.log(JSON.stringify(receipt))
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1
