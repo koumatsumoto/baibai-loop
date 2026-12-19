@@ -413,18 +413,41 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toMatch(/約定の記録はありません|資産・保有・未約定注文を読み込めません/)
   })
 
-  it('keeps separate fills and their matching partial/multiple lots in producer order', async () => {
+  function executionRows(html: string) {
+    return [...html.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => (
+      [...row.matchAll(/<dt\b[^>]*>([^<]+)<\/dt><dd\b[^>]*>([\s\S]*?)<\/dd>/g)]
+        .map(([, label, value]) => [label, value] as const)
+    ))
+  }
+
+  it('uses one divided list for the same five fields and exact amounts in producer order', async () => {
     const html = await loadWire({ ...validDashboard, executions: [
       { ...sale, execution_id: 'not-for-the-dom' }, buy, buy,
     ] }, ExecutionHistoryPage)
     expect(html).not.toMatch(/合成保有|未約定注文/)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
-    expect(html).toContain('<time class="shrink-0 text-xs tabular-nums text-muted-foreground" dateTime="2026-10-16">2026-10-16</time>')
-    expect(html).toContain('売却 100株 × 1,234.56789123円')
-    expect(html).toMatch(/売却損益（税・手数料前） <span[^>]*>\+￥14,321<\/span>/)
-    expect(html).toMatch(/対応する買付（台帳）[\s\S]*2026-10-01[\s\S]*40株[\s\S]*999.98765円／株[\s\S]*2026-10-08[\s\S]*60株[\s\S]*885.5円／株/)
-    expect(html.match(/買付 100株 × 1,150.125円/g)).toHaveLength(2)
-    expect(html.indexOf('売却 100株')).toBeLessThan(html.indexOf('買付 100株'))
+    const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
+    expect(list).not.toMatch(/<button\b|<a\b/)
+    expect(html.match(/data-slot="card"/g)).toHaveLength(1)
+    expect(html.match(/税・手数料前/g)).toHaveLength(1)
+    const rows = executionRows(list)
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(row.map(([label]) => label)).toEqual(['銘柄', '約定単価', '数量', '損益', '約定日'])
+    }
+    const [identity, price, quantity, gain, date] = rows[0].map(([, value]) => value)
+    expect(identity).toMatch(/lucide-minus[^>]*aria-hidden="true"[\s\S]*>2331<[\s\S]*>売却</)
+    expect(price).toContain('1,234.56789123円／株')
+    expect(quantity).toBe('100株')
+    expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥14,321<\/span>/)
+    expect(date).toMatch(/<time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
+    for (const row of rows.slice(1)) {
+      expect(row[0][1]).toMatch(/lucide-plus[^>]*aria-hidden="true"[\s\S]*>合成銘柄<[\s\S]*>2331<[\s\S]*>買付</)
+      expect(row[1][1]).toContain('1,150.125円／株')
+      expect(row[2][1]).toBe('100株')
+      expect(row[3][1]).toContain('対象外')
+    }
+    expect(list).toMatch(/<\/dl>[\s\S]*対応する買付（台帳）[\s\S]*2026-10-01[\s\S]*40株[\s\S]*999.98765円／株[\s\S]*2026-10-08[\s\S]*60株[\s\S]*885.5円／株/)
     expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算/)
   })
 
@@ -442,15 +465,38 @@ describe('dashboard wire and execution history', () => {
 
   it('keeps recorded history independent of the market valuation status', async () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
-    expect(html).toContain('買付 100株 × 1,150.125円')
+    expect(executionRows(html)[0][1][1]).toContain('1,150.125円／株')
+    expect(html).not.toContain('売却損益は税・手数料前')
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
+  })
+
+  it('keeps a known zero and a loss distinct from the two nonnumeric states', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [
+      { ...sale, gross_pnl_yen: 0 },
+      { ...sale, gross_pnl_yen: -1_234 },
+      { ...sale, gross_pnl_yen: null, purchase_lots: [] },
+      { ...buy, quantity: 1_234 },
+    ] }, ExecutionHistoryPage)
+    const rows = executionRows(html)
+    const [flat, loss, unresolved, notApplicable] = rows.map(row => row[3][1])
+    expect(flat).toMatch(/class="[^"]*\btext-muted-foreground\b[^"]*">￥0<\/span>/)
+    expect(loss).toMatch(/class="[^"]*\btext-loss\b[^"]*">-￥1,234<\/span>/)
+    expect(unresolved).toContain('未確定')
+    expect(notApplicable).toContain('対象外')
+    expect(unresolved + notApplicable).not.toContain('￥0')
+    expect(rows[3][2][1]).toBe('1,234株')
   })
 
   it('keeps a reported sale visible when an unresolved split prevents matching and computing gain', async () => {
     const html = await loadWire({ ...validDashboard, executions: [{
       ...sale, gross_pnl_yen: null, purchase_lots: [],
     }] }, ExecutionHistoryPage)
-    expect(html).toContain('売却 100株 × 1,234.56789123円')
-    expect(html).not.toMatch(/対応する買付（台帳）|売却損益（税・手数料前） <|約定履歴を読み込めません/)
+    const [identity, price, quantity, pnl] = executionRows(html)[0].map(([, value]) => value)
+    expect(identity).toContain('売却')
+    expect(price).toContain('1,234.56789123円／株')
+    expect(quantity).toBe('100株')
+    expect(pnl).toContain('未確定')
+    expect(pnl).not.toContain('￥')
+    expect(html).not.toMatch(/対応する買付（台帳）|約定履歴を読み込めません/)
   })
 })
