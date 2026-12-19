@@ -142,6 +142,7 @@ test('the reviewed comparison removes the same rights without changing trade ret
   const oldBytes = readFileSync(oldDb)
   const oldView = preview(oldDb)
   assert.equal(oldView.assessment_id, oldHash)
+  assert.equal(Object.hasOwn(oldView, 'report_context'), false)
   assert.equal(oldView.comparison_quote_price, null)
   assert.equal(oldView.value_discount, null)
   assert.equal(oldView.value_upside, null)
@@ -161,6 +162,16 @@ test('the reviewed comparison removes the same rights without changing trade ret
     assert.equal(rejected.stdout, '')
     assert.match(rejected.stderr, reason)
   }
+  writeFileSync(assessment, JSON.stringify({ ...legacy, ex_distribution_comparison: comparison('30') }))
+  const missingContext = save(ok(run('digest')).trim(), newDb)
+  assert.equal(missingContext.status, 1)
+  assert.match(missingContext.stderr, /a valued assessment requires report_context/)
+  assert.equal(existsSync(newDb), false)
+
+  const reportContext = {
+    company_overview: 'Makes inspection equipment for manufacturers.',
+    finance_and_growth: 'Maintenance sales lifted operating profit.',
+  }
   // A J-Quants issue code is not a separate listed ticker, even with an otherwise valid review.
   writeFileSync(assessment, JSON.stringify({
     ...legacy, ticker: '12340', ex_distribution_comparison: comparison('30'),
@@ -177,13 +188,14 @@ test('the reviewed comparison removes the same rights without changing trade ret
   for (const [n, pv, price] of [['1234', '0', '1030'], ['156A', '30', '1000']]) {
     const db = join(dir, n + '.sqlite')
     writeFileSync(assessment, JSON.stringify({
-      ...legacy, ticker: n, ex_distribution_comparison: comparison(pv),
+      ...legacy, ticker: n, ex_distribution_comparison: comparison(pv), report_context: reportContext,
     }))
     const hash = ok(run('digest')).trim()
     assert.notEqual(hash, oldHash)
     assert.equal(ok(save(hash, db)).trim(), hash)
     const item = preview(db)
     assert.equal(item.assessment_id, hash)
+    assert.deepEqual(item.report_context, reportContext)
     assert.equal(item.quote_price, '1030')
     assert.equal(item.comparison_quote_price, price)
     assert.equal(item.current_value_per_share, '1100')

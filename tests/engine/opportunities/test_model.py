@@ -493,17 +493,23 @@ def test_public_evidence_projects_only_known_document_links_and_preserves_author
 
 
 def test_report_context_is_required_for_new_reviews_and_separate_from_valuation():
-    previous = draft(ticker="1234")
+    draft(ticker="1234").require_new_reviewed_inputs()  # Unvalued research remains saveable.
+    valuation = {
+        "ticker": "1234",
+        "current_value_per_share": "120",
+        "ex_distribution_comparison": _UNCHANGED_COMPARISON_QUOTE,
+    }
+    previous = draft(**valuation)
     assert "report_context" not in previous.model_dump(mode="json")
     assert "report_context" not in cleared(previous).public_view()
-    with pytest.raises(ValueError, match="new reviewed assessment requires report_context"):
+    with pytest.raises(ValueError, match="valued assessment requires report_context"):
         previous.require_new_reviewed_inputs()
 
     context = {
         "company_overview": "Sells inspection gear and earns recurring maintenance fees.",
         "finance_and_growth": "Maintenance revenue rose and offset weaker equipment sales.",
     }
-    a = draft(ticker="1234", report_context=context)
+    a = draft(**valuation, report_context=context)
     a.require_new_reviewed_inputs()
     view = cleared(a).public_view()
     assert view["report_context"] == context

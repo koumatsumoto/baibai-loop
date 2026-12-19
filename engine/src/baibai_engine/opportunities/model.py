@@ -205,7 +205,7 @@ class OpportunityAssessment(_Record):
     report_context: ReportContext | None = Field(
         default=None, exclude_if=lambda context: context is None
     )
-    # なぜ現在の価格に対して割安の仮説を支持する／しないのか。
+    # 現在の価格で割安の仮説を支持できるか。その判断を変える理由。
     rationale: Text
     countercase: Text
     revisit_when: Text
@@ -298,10 +298,11 @@ class OpportunityAssessment(_Record):
     def require_new_reviewed_inputs(self) -> None:
         if self.market == "JP":
             normalize_ticker(self.ticker)
-        if self.current_value_per_share is not None and self.ex_distribution_comparison is None:
-            raise ValueError("a valued assessment requires ex_distribution_comparison")
-        if self.report_context is None:
-            raise ValueError("a new reviewed assessment requires report_context")
+        if self.current_value_per_share is not None:
+            if self.ex_distribution_comparison is None:
+                raise ValueError("a valued assessment requires ex_distribution_comparison")
+            if self.report_context is None:
+                raise ValueError("a valued assessment requires report_context")
 
     def digest(self) -> str:
         canonical = encode_json(self.model_dump(mode="json"))
