@@ -2,15 +2,146 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import localcontext
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
-from tools.experiments.us_research_mvp import _compare_sec_report, _fixture, main, render_research
+from tools.experiments.us_research_mvp import _compare_sec_report, main, render_research
 
 from baibai_engine.data_collection.providers.alpaca import DailyBarsQuery
+from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery
+
+
+def _fixture() -> tuple[dict[str, Any], dict[str, bytes]]:
+    files: dict[str, bytes] = {}
+    at = "2026-11-21T06:00:00Z"
+    start = date(2026, 10, 22)
+    days = [
+        start + timedelta(days=i) for i in range(30) if (start + timedelta(days=i)).weekday() < 5
+    ]
+    ny = ZoneInfo("America/New_York")
+    bars = [
+        {
+            "t": datetime(day.year, day.month, day.day, tzinfo=ny).astimezone(UTC).isoformat(),
+            "o": 90 + i,
+            "h": 92 + i,
+            "l": 89 + i,
+            "c": 91 + i,
+            "v": 700 + i,
+        }
+        for i, day in enumerate(days)
+    ]
+
+    def add(name: str, body: object, **meta: object) -> dict[str, Any]:
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        files[name] = raw
+        return {
+            "file": name,
+            "sha256": sha256(raw).hexdigest(),
+            "status": 200,
+            "received_at": at,
+            **meta,
+        }
+
+    def submissions(symbol: str, cik: str, attempt: int) -> dict[str, Any]:
+        url = SecEdgarQuery("submissions", cik).url
+        return add(
+            f"{symbol}-submissions.json",
+            {
+                "cik": cik,
+                "tickers": [symbol],
+                "filings": {
+                    "recent": {"accessionNumber": [], "form": [], "acceptanceDateTime": []},
+                    "files": [],
+                },
+            },
+            request_url=url,
+            response_url=url,
+            attempt_id=str(UUID(int=attempt)),
+            complete=True,
+            redirected=False,
+        )
+
+    query = DailyBarsQuery(("AAPL", "NVDA"), start, days[-1], "-", "split")
+    page = add(
+        "alpaca.json",
+        # The native terminal-page cursor is JSON null, not a credential.
+        {"bars": {"AAPL": bars, "NVDA": bars[-1:]}, "next_page_token": None},  # nosec B105
+        request_url=query.url(),
+        response_url=query.url(),
+        complete=True,
+        redirected=False,
+    )
+    accession = "0000000000-26-000001"
+    fact = {
+        "accn": accession,
+        "form": "10-Q",
+        "start": "2026-07-01",
+        "end": "2026-09-30",
+        "val": 1234567890,
+    }
+    companyfacts_url = SecEdgarQuery("companyfacts", "0000320193").url
+    companyfacts = add(
+        "apple.json",
+        {
+            "cik": 320193,
+            "facts": {
+                "us-gaap": {
+                    "RevenueFromContractWithCustomerExcludingAssessedTax": {
+                        "units": {"USD": [fact]}
+                    }
+                }
+            },
+        },
+        attempt_id="00000000-0000-0000-0000-000000000001",
+        request_url=companyfacts_url,
+        response_url=companyfacts_url,
+        complete=True,
+        redirected=False,
+    )
+    period = {"period_start": fact["start"], "period_end": fact["end"]}
+    return {
+        "schema": "us-research-receipts-v1",
+        "cutoff": "2026-11-21T06:00:00Z",
+        "alpaca": {
+            "request_id": "fixture-us-mvp",
+            "start": start.isoformat(),
+            "end": days[-1].isoformat(),
+            "pages": [page],
+        },
+        "subjects": [
+            {
+                "symbol": "AAPL",
+                "cik": "0000320193",
+                "submissions": submissions("AAPL", "320193", 2),
+                **period,
+                "companyfacts": companyfacts,
+                "filing": {
+                    "issuer_cik": "0000320193",
+                    "accession": accession,
+                    "form": "10-Q",
+                    "receipt_id": "fixture-filing",
+                    "accepted_at": "2026-11-04T20:45:00Z",
+                    "published_at": "2026-11-04T21:00:00Z",
+                    "publication_ref": "fixture-publication",
+                    "received_at": "2026-11-04T21:02:00Z",
+                },
+            },
+            {
+                "symbol": "NVDA",
+                "cik": "0001045810",
+                "submissions": submissions("NVDA", "1045810", 3),
+                **period,
+                "companyfacts": None,
+                "filing": None,
+            },
+        ],
+    }, files
 
 
 def _replace_body(record, files, value):
@@ -19,10 +150,16 @@ def _replace_body(record, files, value):
     record["sha256"] = sha256(body).hexdigest()
 
 
-def test_default_cli_reaches_one_real_evaluation_branch_and_a_missing_branch(capsys):
-    assert main([]) == 0
+def test_explicit_bundle_reaches_a_candidate_and_a_missing_branch(tmp_path, capsys):
+    bundle, files = _fixture()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(bundle), encoding="utf-8")
+    for name, body in files.items():
+        (tmp_path / name).write_bytes(body)
+    args = ["--bundle", str(manifest)]
+    assert main(args) == 0
     report = capsys.readouterr().out
-    assert "合成fixture。実データ" in report
+    assert "指定された固定受領と銘柄対応によるリサーチ" in report
     assert "AAPL | research_candidate" in report
     assert "観測20本のSMA: USD 102.50" in report
     assert "SEC実績売上: USD 1,234,567,890" in report
@@ -34,7 +171,7 @@ def test_default_cli_reaches_one_real_evaluation_branch_and_a_missing_branch(cap
     assert "alpaca_fewer_than_20_observed_closes, sec_companyfacts_receipt_missing" in report
     assert report.count("売買判断: 未実施（調査のみ）") == 2
     assert "売買: `no_action`" not in report
-    assert main([]) == 0
+    assert main(args) == 0
     assert capsys.readouterr().out == report
 
 
@@ -75,7 +212,7 @@ def test_mvp_accepts_aapl_quarter_but_not_the_same_filing_ytd(period_start):
     ]
     _replace_body(record, files, facts)
 
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert "観測20本のSMA" in report
     assert "364,357,000,000" not in report
     if period_start == "2026-03-29":
@@ -118,7 +255,7 @@ def test_mvp_requires_supported_span_and_filing_form(days, form, reason):
     row.update(start=start.isoformat(), end=end.isoformat(), form=form)
     _replace_body(record, files, facts)
 
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert "観測20本のSMA" in report
     if reason is None:
         assert "AAPL | research_candidate" in report
@@ -161,13 +298,13 @@ def test_empty_terminal_page_must_be_known_before_whole_chain_is_used():
         assert name != "end.json", "must not read the future receipt body"
         return files[name]
 
-    before = render_research(bundle, observed_loader, synthetic=True)
+    before = render_research(bundle, observed_loader)
     assert "AAPL | hold_for_evidence" in before
     assert "alpaca_chain_not_yet_received" in before
     assert "観測20本のSMA" not in before
     assert "SEC実績売上" in before
     bundle["cutoff"] = terminal["received_at"]
-    assert "AAPL | research_candidate" in render_research(bundle, files.__getitem__, synthetic=True)
+    assert "AAPL | research_candidate" in render_research(bundle, files.__getitem__)
 
 
 def test_same_ny_day_aggregate_does_not_complete_20_observation_window():
@@ -178,12 +315,12 @@ def test_same_ny_day_aggregate_does_not_complete_20_observation_window():
     data = json.loads(files[page["file"]])
     data["bars"]["AAPL"] = data["bars"]["AAPL"][-20:]
     _replace_body(page, files, data)
-    report = render_research(bundle, files.__getitem__, synthetic=True)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert "途中集計扱い" in report
     assert "alpaca_fewer_than_20_observed_closes" in report
     bundle["cutoff"] = "2026-11-23T16:01:00Z"
-    replay = render_research(bundle, files.__getitem__, synthetic=True)
+    replay = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in replay
     assert "alpaca_fewer_than_20_observed_closes" in replay
 
@@ -262,7 +399,7 @@ def test_four_ticker_scope_is_not_a_research_or_three_ticker_receipt(
 ):
     bundle, files = four_symbol_iex_receipt
     with pytest.raises(ValueError, match="fixed research subjects"):
-        render_research(bundle, files.__getitem__, synthetic=True)
+        render_research(bundle, files.__getitem__)
     bundle["subjects"].pop()
     manifest = _write_iex_only_bundle(tmp_path, bundle, files)
     assert main(["--bundle", manifest, "--accept-iex-session", "2026-11-20"]) == 1
@@ -334,24 +471,30 @@ def test_iex_session_acceptance_fails_when_receipt_is_after_cutoff(tmp_path, cap
     assert "alpaca_chain_not_yet_received" in capsys.readouterr().out
 
 
-def test_iex_session_acceptance_requires_a_bundle(capsys):
+@pytest.mark.parametrize(
+    "args",
+    [[], ["--accept-iex-session", "2026-11-20"], ["--compare-sec", "320193", "FY"]],
+)
+def test_cli_requires_an_explicit_bundle(args, capsys):
     with pytest.raises(SystemExit) as exc_info:
-        main(["--accept-iex-session", "2026-11-20"])
+        main(args)
     assert exc_info.value.code == 2
-    assert "--accept-iex-session requires --bundle" in capsys.readouterr().err
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "the following arguments are required: --bundle" in output.err
 
 
 @pytest.mark.parametrize("claim", ["2026-11-10T00:00:00Z", "2026-10-01T00:00:00Z", "unknown"])
 def test_unverified_public_time_neither_enables_nor_disables_independent_evidence(claim):
     bundle, files = _fixture()
     filing = bundle["subjects"][0]["filing"]
-    valid = render_research(bundle, files.__getitem__, synthetic=True)
+    valid = render_research(bundle, files.__getitem__)
     assert "AAPL | research_candidate" in valid
     filing["public_seen_at"] = claim
-    assert render_research(bundle, files.__getitem__, synthetic=True) == valid
+    assert render_research(bundle, files.__getitem__) == valid
 
     filing.update(published_at=None, publication_ref=None)
-    held = render_research(bundle, files.__getitem__, synthetic=True)
+    held = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in held
     assert "sec_publication_unverified" in held
     assert "SEC実績売上" not in held
@@ -435,12 +578,12 @@ def test_sec_filing_index_prevents_using_a_comparative_column_as_current(form, c
     _replace_body(record, files, facts)
 
     subject["period_start"], subject["period_end"] = current
-    valid = render_research(bundle, files.__getitem__, synthetic=False)
+    valid = render_research(bundle, files.__getitem__)
     assert "AAPL | research_candidate" in valid
     assert "USD 123" in valid
 
     subject["period_start"], subject["period_end"] = prior
-    wrong = render_research(bundle, files.__getitem__, synthetic=False)
+    wrong = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in wrong
     assert "sec_filing_period_mismatch" in wrong
     assert "USD 456" not in wrong
@@ -468,7 +611,7 @@ def test_index_requires_one_natively_bound_period(defect):
     files[index["file"]] = body
     index["sha256"] = sha256(body).hexdigest()
     index["headers"]["Content-Length"] = str(len(body))
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert "sec_invalid_fixed_evidence" in report
 
@@ -543,7 +686,7 @@ def test_sec_index_accepts_complete_native_content_with_valid_outer_end(media, o
     files[index["file"]] = body
     index["sha256"] = sha256(body).hexdigest()
     index["headers"]["Content-Length"] = str(len(body))
-    report = render_research(bundle, files.__getitem__, synthetic=True)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | research_candidate" in report
     assert "SEC実績売上: USD 1,234,567,890" in report
     assert "初回公表の証明ではない" in report
@@ -626,7 +769,7 @@ def test_sec_index_optional_closers_never_admit_partial_or_malformed_native_html
         index["headers"]["Content-Range"] = f"bytes 0-{len(body) - 1}/{len(body) * 2}"
     elif defect == "xhtml-missing-closers":
         index["headers"]["Content-Type"] = "application/xhtml+xml"
-    report = render_research(bundle, files.__getitem__, synthetic=True)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert "sec_invalid_fixed_evidence" in report
     assert "SEC実績売上" not in report
@@ -642,11 +785,11 @@ def test_future_sec_index_receipt_does_not_read_its_body_or_block_old_exact_proo
         assert name != index["file"]
         return files[name]
 
-    report = render_research(bundle, read_not_future, synthetic=True)
+    report = render_research(bundle, read_not_future)
     assert "sec_publication_unverified" in report
     assert "SEC実績売上" not in report
     filing.update(published_at="2026-11-04T21:00:00Z", publication_ref="fixture-publication")
-    report = render_research(bundle, read_not_future, synthetic=True)
+    report = render_research(bundle, read_not_future)
     assert "AAPL | research_candidate" in report
     assert "独立公表証拠 `fixture-publication`" in report
 
@@ -711,7 +854,7 @@ def test_ineligible_sec_index_receipt_cannot_substitute_for_publication(defect):
     else:
         assert defect == "incomplete"
         index["complete"] = False
-    report = render_research(bundle, files.__getitem__, synthetic=True)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert "sec_invalid_fixed_evidence" in report
     assert "SEC実績売上" not in report
@@ -729,7 +872,7 @@ def test_simultaneous_native_concepts_do_not_become_a_sales_measure(changed):
     alt_fact["val"] += int(changed)
     gaap["Revenues"] = {"units": {"USD": [alt_fact]}}
     _replace_body(fact, files, payload)
-    report = render_research(bundle, files.__getitem__, synthetic=True)
+    report = render_research(bundle, files.__getitem__)
     reason = "conflicting_amounts" if changed else "semantic_equivalence_unverified"
     assert "AAPL | hold_for_evidence" in report
     assert f"sec_revenue_concepts_unresolved:{reason}" in report
@@ -761,7 +904,7 @@ def test_unbound_alpaca_page_preserves_financials_but_cannot_supply_iex_prices(d
     else:
         del page["response_url"]
 
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert "alpaca_invalid_fixed_receipt" in report
     assert "観測20本のSMA" not in report
@@ -791,7 +934,7 @@ def test_recorded_alpaca_response_framing_must_agree_with_body(tmp_path, capsys,
     assert main(["--bundle", manifest, "--accept-iex-session", "2026-11-20"]) == expected
     assert ("alpaca_invalid_fixed_receipt" in capsys.readouterr().out) is not valid
 
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert ("AAPL | research_candidate" in report) is valid
     assert ("観測20本のSMA" in report) is valid
     assert "SEC実績売上: USD 1,234,567,890" in report
@@ -819,7 +962,7 @@ def test_alphabet_price_cannot_join_valid_apple_financials(symbol):
         assert name != subject["companyfacts"]["file"], "wrong issuer cannot unlock financials"
         return files[name]
 
-    report = render_research(bundle, load, synthetic=False)
+    report = render_research(bundle, load)
     assert f"{symbol} | hold_for_evidence" in report
     assert "sec_identity:ticker_not_reported" in report
     assert "観測20本のSMA" in report
@@ -831,7 +974,7 @@ def test_display_label_cannot_substitute_for_missing_submissions():
     subject = bundle["subjects"][0]
     subject.pop("submissions", None)
     subject["identity_ref"] = "claimed AAPL / Apple"
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert "sec_identity:submissions_receipt_missing" in report
     assert "観測20本のSMA" in report
@@ -849,15 +992,13 @@ def test_future_submissions_are_not_read_or_backdated_to_the_price():
         assert name not in {record["file"], subject["companyfacts"]["file"]}
         return files[name]
 
-    report = render_research(bundle, load, synthetic=False)
+    report = render_research(bundle, load)
     assert "AAPL | hold_for_evidence" in report
     assert "sec_identity:not_yet_received" in report
     assert "観測20本のSMA" in report
     assert "SEC実績売上" not in report
     bundle["cutoff"] = record["received_at"]
-    assert "AAPL | research_candidate" in render_research(
-        bundle, files.__getitem__, synthetic=False
-    )
+    assert "AAPL | research_candidate" in render_research(bundle, files.__getitem__)
 
 
 @pytest.mark.parametrize("defect", ["issuer", "response", "digest"])
@@ -875,7 +1016,7 @@ def test_submissions_source_must_match_before_financials_are_joined(defect):
     else:
         record["sha256"] = "0" * 64
         reason = "invalid_fixed_submissions"
-    report = render_research(bundle, files.__getitem__, synthetic=False)
+    report = render_research(bundle, files.__getitem__)
     assert "AAPL | hold_for_evidence" in report
     assert f"sec_identity:{reason}" in report
     assert "観測20本のSMA" in report
@@ -893,7 +1034,7 @@ def test_bad_sec_attempt_id_holds_only_that_finance_in_external_bundle(
     source, reason, tmp_path, capsys
 ):
     bundle, files = _fixture()
-    _, untouched = render_research(bundle, files.__getitem__, synthetic=False).split("## NVDA |")
+    _, untouched = render_research(bundle, files.__getitem__).split("## NVDA |")
     # A 32-digit JSON number would parse as a UUID if coerced to text.
     bundle["subjects"][0][source]["attempt_id"] = 12345678_12345678_12345678_12345678
     manifest = tmp_path / "manifest.json"
