@@ -27,12 +27,12 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
       <ul className="grid gap-2 text-sm">
         {scenarios.map((s, index) => (
           <li className="grid min-w-0 gap-1" key={`${index}:${s.label}`}>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <div className="flex flex-wrap items-baseline gap-x-3">
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span>{s.label}</span>
                 {s.probability != null && <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">発生確率 {formatProbability(s.probability)}</span>}
               </span>
-              <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatComparisonFraction(s.return_fraction)}）</span>
+              <span className="ms-auto font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatComparisonFraction(s.return_fraction)}）</span>
             </div>
             <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
           </li>
