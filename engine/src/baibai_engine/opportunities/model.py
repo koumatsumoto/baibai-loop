@@ -142,6 +142,14 @@ class Evidence(_Record):
                         link,
                     )
                 )
+            elif url.hostname == "www.federalregister.gov":
+                public_path = link == f"https://www.federalregister.gov{url.path}" and bool(
+                    re.fullmatch(
+                        r"/documents/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/"
+                        r"[0-9]{4}-[0-9]{5}/[a-z0-9]+(?:-[a-z0-9]+)*",
+                        url.path,
+                    )
+                )
             else:
                 public_path = url.path.startswith(_PUBLIC_SOURCE_PATHS.get(url.hostname or "", ()))
             if not public_path or ".." in unquote(url.path).split("/"):

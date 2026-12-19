@@ -38,6 +38,11 @@ export function publicOpportunityEvidence(value: string | null | undefined): str
     if (url.hostname === 'disclosure2dl.edinet-fsa.go.jp') {
       return /^\/searchdocument\/pdf\/S[A-Z0-9]{7}\.pdf$/.test(url.pathname) ? url.href : undefined
     }
+    if (url.hostname === 'www.federalregister.gov') {
+      const canonical = `https://${url.hostname}${url.pathname}`
+      const document = /^\/documents\/[0-9]{4}\/(?:0[1-9]|1[0-2])\/(?:0[1-9]|[12][0-9]|3[01])\/[0-9]{4}-[0-9]{5}\/[a-z0-9]+(?:-[a-z0-9]+)*$/
+      return value === canonical && document.test(url.pathname) ? value : undefined
+    }
     return Object.hasOwn(paths, url.hostname) && paths[url.hostname]?.some(prefix => url.pathname.startsWith(prefix))
       ? url.href : undefined
   } catch {

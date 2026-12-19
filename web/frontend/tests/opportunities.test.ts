@@ -405,6 +405,31 @@ describe('published opportunities', () => {
     }
   })
 
+  it('links canonical Federal Register final and proposed documents, not alternate routes', () => {
+    const origin = 'https://www.federalregister.gov'
+    const published = [
+      { label: 'CMS-0057-F 最終規則', public_url: `${origin}/documents/2024/02/08/2024-00895/medicare-and-medicaid-programs-patient-protection-and-affordable-care-act-advancing-interoperability` },
+      { label: 'CMS-4214-P2 規則案', public_url: `${origin}/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program` },
+    ]
+    const shorter = { label: '短縮URL', public_url: `${origin}/d/2026-23960` }
+    const alternate = { label: '別の表示URL', public_url: `${origin}/documents/full_text/html/2026/11/25/2026-23960.html` }
+    const saved = parseOpportunityView({ ...frame, items: [{ ...item, evidence: [...published, shorter, alternate] }] }, 'us')
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    for (const { label, public_url } of published) {
+      expect(html).toContain(`href="${public_url}" rel="noreferrer noopener" target="_blank">${label}</a>`)
+    }
+    for (const { label, public_url } of [shorter, alternate]) {
+      expect(html).toContain(`<li>${label}</li>`)
+      expect(html).not.toContain(`href="${public_url}"`)
+    }
+    const canonical = published[1].public_url
+    for (const invalid of [canonical + '?view=full', canonical + '#p-1', canonical + '/',
+      canonical.replace('https:', 'http:'), canonical.replace('.gov/', '.gov:443/'),
+      canonical.replace('www.', 'user@www.'), canonical.replace('www.', 'public-inspection.')]) {
+      expect(publicOpportunityEvidence(invalid)).toBeUndefined()
+    }
+  })
+
   it('shows the two current-value ratios independently of the forward return', () => {
     const assessed = {
       ...item, quote_price: '80', comparison_quote_price: '80', current_value_per_share: '100', value_discount: '0.20',

@@ -474,6 +474,27 @@ _JPX_DAILY_PDF_DIR = "https://www.jpx.co.jp/automation/markets/statistics-equiti
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf", True),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/latest.pdf", False),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/list/S100Z7NE.pdf", False),
+        (
+            "https://www.federalregister.gov/documents/2024/02/08/2024-00895/medicare-and-medicaid-programs-patient-protection-and-affordable-care-act-advancing-interoperability",
+            True,
+        ),
+        (
+            "https://www.federalregister.gov/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program",
+            True,
+        ),
+        ("https://www.federalregister.gov/d/2026-23960", False),
+        (
+            "https://www.federalregister.gov/documents/full_text/html/2026/11/25/2026-23960.html",
+            False,
+        ),
+        (
+            "https://www.federalregister.gov:443/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program",
+            False,
+        ),
+        (
+            "https://www.federalregister.gov/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program/",
+            False,
+        ),
         ("https://www.sec.gov/private/report", False),
         ("https://www.sec.gov/Archives/edgar/data/../../private/path", False),
         ("https://example.com/opaque/document-id", False),
