@@ -151,25 +151,26 @@ function candidateList(items: OpportunityItem[]) {
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   const { choices, scale } = useMemo(() => candidateList(items), [items])
+  const showsDiscount = items.some(item => item.comparison_quote_price != null && item.value_discount != null)
+  const showsReturns = items.some(item => item.expected_return != null || item.scenarios.length > 0)
   const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
       title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
-      meta={items.some(item => item.comparison_quote_price != null && item.value_discount != null) && (
-        <InfoHint label={`割安度（${OPPORTUNITY_COMPARISON_BASIS}）`} className="size-6">
-          配当抜きの推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。
+      description={scale > 0 ? '条件別累計収益率' : undefined}
+      meta={items.length > 0 && (
+        <InfoHint label="レポート一覧" className="size-11">
+          <div className="grid gap-2">
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
+                <span className="inline-flex items-center gap-1" key={label}><Icon aria-hidden="true" className={`size-4 ${color}`} />{label}</span>
+              ))}
+            </div>
+            {scale > 0 && <p>棒の両端は、銘柄ごとの評価期間における累計収益率の最小値と最大値です。目盛りは一覧で共通で、中央は0%です。</p>}
+            {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</p>}
+            {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）：推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。</p>}
+          </div>
         </InfoHint>
-      )}
-      description={(
-        <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-          {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
-            <span aria-hidden="true" className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
-          ))}
-          {scale > 0 && <span>条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
-          {items.some(item => item.expected_return != null || item.scenarios.length > 0) && (
-            <span>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</span>
-          )}
-        </span>
       )}
     >
       <ul className="divide-y [&>li]:relative">

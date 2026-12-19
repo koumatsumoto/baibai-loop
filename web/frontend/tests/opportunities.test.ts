@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
 import type { OpportunityItem } from '../src/api/types'
+import * as infoHint from '../src/components/InfoHint'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
 import { SectorIcon } from '../src/components/SectorIcon'
 import { TooltipProvider } from '../src/components/ui/tooltip'
@@ -29,6 +30,19 @@ const item = {
 const frame = {
   schema_version: 1, status: 'ready', market: 'US', generation: 'd'.repeat(64),
   published_at: '2026-12-09T12:45:00+00:00', items: [item],
+}
+
+function renderListWithHint(items: OpportunityItem[]) {
+  const info = vi.spyOn(infoHint, 'InfoHint')
+  try {
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    const hint = info.mock.calls
+      .filter(([props]) => props.label === 'レポート一覧')
+      .map(([props]) => renderToStaticMarkup(props.children)).join('')
+    return { html, hint }
+  } finally {
+    info.mockRestore()
+  }
 }
 
 describe('published opportunities', () => {
@@ -70,7 +84,7 @@ describe('published opportunities', () => {
         { ...base, assessment_id: 'zero', ticker: 'AAA', current_value_per_share: '0', value_upside: '-1' },
         { ...base, assessment_id: 'unknown', ticker: 'BBB', current_value_per_share: null, value_upside: null },
       ] }, route)
-      const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+      const { html, hint } = renderListWithHint(items)
       const [zero, unknown] = html.split('<li>').slice(1)
       expect(zero.replace(/<[^>]*>/g, '')).toContain('推定1株価値0 ' + currency)
       expect(zero).not.toMatch(/未算出|割安度|0%/)
@@ -78,23 +92,28 @@ describe('published opportunities', () => {
       expect(unknown).toContain('text-xs font-normal text-muted-foreground">未算出</span>')
       expect(unknown).not.toMatch(/>—<|class="sr-only">未算出/)
       expect(unknown).not.toContain('推定1株価値')
-      expect(html).not.toContain('割安度（配当抜き）の説明')
+      expect(hint).not.toContain('割安度（配当抜き）')
+      expect(hint).not.toContain('収益率：')
     })
 
-    it('offers the discount denominator as one header hint, without adding row controls', () => {
+    it('offers the discount denominator and reading conditions in one header hint', () => {
       const valuation = { ...item, market, currency }
       const { items } = parseOpportunityView({ ...frame, market, items: [
         valuation,
         { ...valuation, assessment_id: 'second', ticker: 'YYYY', current_value_per_share: '100', value_discount: '0', value_upside: '0' },
       ] }, route)
-      const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+      const { html, hint } = renderListWithHint(items)
       const [header, ...rows] = html.split('<li>')
-      const hint = 'aria-label="割安度（配当抜き）の説明"'
-      expect(header.split(hint)).toHaveLength(2)
-      expect(header).toMatch(/<button[^>]+aria-label="割安度（配当抜き）の説明"/)
+      const control = 'aria-label="レポート一覧の説明"'
+      expect(header.split(control)).toHaveLength(2)
+      expect(header).toMatch(/<button type="button"[^>]+aria-label="レポート一覧の説明"/)
       expect(rows).toHaveLength(2)
-      expect(rows.every(row => !row.includes(hint))).toBe(true)
-      expect(html).not.toContain('配当抜きの推定1株価値と比較価格の差を')
+      expect(rows.every(row => !row.includes(control))).toBe(true)
+      expect(html).not.toContain('現地通貨、税・売買費用控除前')
+      expect(hint).toContain('割安度（配当抜き）：推定1株価値と比較価格の差を、推定1株価値で割っています。')
+      expect(hint).toContain('収益率：現地通貨、税・売買費用控除前')
+      expect(hint).not.toContain('目盛りは一覧で共通')
+      for (const label of ['割安を支持', '不支持', '未確定']) expect(hint).toContain(`>${label}</span>`)
     })
 
     it.each([
@@ -396,9 +415,10 @@ describe('published opportunities', () => {
       probability_of_gain: '1', probability_kind: 'subjective', probability_basis: '仮定を固定した例。',
       scenarios: [{ label: '基本', terminal_value: '110', distributions: '6', profit_per_share: '16', return_fraction: '0.16', probability: '1' }],
     }
-    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: [assessment], selected: null })))
+    const { html: list, hint } = renderListWithHint([assessment])
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
-    expect(list.match(/収益率・利益確率：現地通貨、税・売買費用控除前/g)).toHaveLength(1)
+    expect(hint.match(/収益率・利益確率：現地通貨、税・売買費用控除前/g)).toHaveLength(1)
+    expect(list).not.toContain('現地通貨、税・売買費用控除前')
     expect(list).toContain('期待収益率（期間累計） 16%')
     expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
     expect(detail).toContain('利益となる確率（税・売買費用控除前、主観推定）</dt><dd>100%</dd>')
@@ -452,7 +472,7 @@ describe('published opportunities', () => {
       scenarios: [{ ...item.scenarios[0], probability: '1' }],
     }
     const subjective = { ...weighted, probability_kind: 'subjective', probability_basis: '仮定' }
-    const observed = { ...weighted, assessment_id: 'second', ticker: 'YYYY', probability_kind: 'observed', probability_basis: '実測' }
+    const observed = { ...weighted, assessment_id: 'second', ticker: 'YYYY', probability_kind: 'observed' as const, probability_basis: '実測' }
     const unweighted = { ...item, assessment_id: 'third', ticker: 'ZZZZ' }
     const render = (entries: unknown[]) => {
       const { items } = parseOpportunityView({ ...frame, items: entries }, 'us')
@@ -466,13 +486,14 @@ describe('published opportunities', () => {
     const secondEstimate = { ...subjective, assessment_id: 'fourth', ticker: 'WWWW' }
     expect(render([subjective, secondEstimate, unweighted]).match(/利益確率 100%（主観推定）/g)).toHaveLength(2)
     expect(render([observed])).toContain('利益確率 100%（観測）')
-    const missing = render([{ ...observed, probability_of_gain: null }])
-    expect(missing).toContain('確率：観測')
-    expect(missing).toContain('収益率：現地通貨、税・売買費用控除前')
-    expect(missing).not.toContain('利益確率')
-    const conditions = render([unweighted])
-    expect(conditions).toContain('収益率：現地通貨、税・売買費用控除前')
-    expect(conditions).not.toContain('収益率・利益確率')
+    const missing = { ...observed, probability_of_gain: null }
+    expect(render([missing])).toContain('確率：観測')
+    for (const entry of [missing, unweighted]) {
+      const { html, hint } = renderListWithHint([entry])
+      expect(html).not.toMatch(/利益確率|現地通貨、税・売買費用控除前/)
+      expect(hint).toContain('収益率：現地通貨、税・売買費用控除前')
+      expect(hint).not.toContain('収益率・利益確率')
+    }
   })
 
   it('names the available probability basis in the closed scenario disclosure', () => {
@@ -544,7 +565,7 @@ describe('published opportunities', () => {
     expect(list).toContain('期待収益率（期間累計） 0%超')
     // ごく小さい利益での100%も、費用を引いた後の確率ではない。
     expect(list).toContain('利益確率 100%（主観推定）')
-    expect(list).toContain('収益率・利益確率：現地通貨、税・売買費用控除前')
+    expect(list).not.toContain('現地通貨、税・売買費用控除前')
     expect(report).toContain('利益となる確率（税・売買費用控除前、主観推定）</dt><dd>100%</dd>')
     expect(report).toContain('-0.000001 USD（0%未満）')
     expect(report).toContain('0.000001 USD（0%超）')
@@ -559,8 +580,13 @@ describe('published opportunities', () => {
         return_fraction: String(percent / 100),
       })),
     }))
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
-    expect(html.match(/条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%/g)).toHaveLength(1)
+    const { html, hint } = renderListWithHint(items)
+    expect(html).toContain('>条件別累計収益率</')
+    expect(html).not.toMatch(/目盛りは一覧で共通|現地通貨、税・売買費用控除前/)
+    expect(hint.match(/銘柄ごとの評価期間における累計収益率の最小値と最大値/g)).toHaveLength(1)
+    expect(hint).toContain('目盛りは一覧で共通で、中央は0%です。')
+    expect(hint).toContain('収益率：現地通貨、税・売買費用控除前')
+    expect(html.match(/条件別の1株損益（累計の最小・最大）/g)).toHaveLength(3)
     expect([...html.matchAll(/<line [^>]*x1="(\d+)" x2="(\d+)"/g)].map(m => m.slice(1)))
       .toEqual([['25', '75'], ['60', '100'], ['0', '40']])
     expect(html.match(/d="M50 0v12"/g)).toHaveLength(3)
