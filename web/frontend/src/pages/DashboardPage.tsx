@@ -238,6 +238,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
         <TableBody>
           {holdings.map((holding) => {
             const averageCostYen = holding.quantity === 0 ? null : holding.deployed_cost_yen / holding.quantity
+            const chart = tradingViewStockLink({ market: 'JP', ticker: holding.ticker })
             return (
               <TableRow key={holding.ticker}>
                 <TableHead className="h-auto p-2 pl-3 font-normal sm:pl-5" scope="row">
@@ -260,8 +261,9 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                   )}
                 </TableCell>
                 <TableCell className="text-right font-mono tabular-nums">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
-                <TableCell className="pr-5 text-right sm:pr-6">
-                  <TradingViewButton ticker={holding.ticker} link={tradingViewStockLink({ market: 'JP', ticker: holding.ticker })} />
+                {/* Move 8px of padding on each side into the existing hit area. */}
+                <TableCell className={cn('text-right', chart ? 'py-0 pl-0 pr-3 sm:pr-4' : 'pr-5 sm:pr-6')}>
+                  <TradingViewButton ticker={holding.ticker} link={chart} className="size-11" />
                 </TableCell>
               </TableRow>
             )
