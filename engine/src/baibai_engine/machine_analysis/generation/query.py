@@ -82,33 +82,17 @@ def read_research_slice(
     metadata: GenerationMetadata,
     *,
     targets: Sequence[str],
+    stock_model_ids: Sequence[str] | None = None,
 ) -> ModelInputSlice:
-    """同じRunsの読取transactionで確定した世代から、対象株と共有文脈だけを読む。"""
+    """固定世代を読む。stock_model_ids を指定した照会は個社の本文だけを読む。"""
+    # 本文を絞る照会でも、保存された株式と共有文脈の関係は先に検証する。
+    subjects = research_subjects(metadata, targets)
     return _read_collection(
         connection,
         metadata,
         collection=ModelInputSlice,
-        subjects=research_subjects(metadata, targets),
-    )
-
-
-def read_stock_model_slice(
-    connection: sqlite3.Connection,
-    metadata: GenerationMetadata,
-    *,
-    targets: Sequence[str],
-    model_ids: Sequence[str],
-) -> ModelInputSlice:
-    """Read only the named stock models, without attaching unrelated research context."""
-    subjects = tuple(sorted(set(targets)))
-    for subject in subjects:
-        metadata.require_stock_target(subject)
-    return _read_collection(
-        connection,
-        metadata,
-        collection=ModelInputSlice,
-        subjects=subjects,
-        model_ids=model_ids,
+        subjects=subjects if stock_model_ids is None else tuple(sorted(set(targets))),
+        model_ids=stock_model_ids,
     )
 
 

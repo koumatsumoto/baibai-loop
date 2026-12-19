@@ -16,7 +16,7 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
     read_us_discovery_selection_from_connection,
     validate_saved_us_candidate_models,
 )
-from baibai_engine.machine_analysis.generation.query import read_stock_model_slice
+from baibai_engine.machine_analysis.generation.query import read_research_slice
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
     SecRevenueAmbiguity,
@@ -193,11 +193,11 @@ def _read_page(
             ],
         }
     evidence = (
-        read_stock_model_slice(
+        read_research_slice(
             connection,
             saved.metadata,
             targets=tuple(r.instrument_id for r in rows),
-            model_ids=_CANDIDATE_MODEL_IDS,
+            stock_model_ids=_CANDIDATE_MODEL_IDS,
         )
         if rows
         else None
@@ -410,11 +410,11 @@ def require_saved_us_candidate(
         if len(matches) != 1 or not matches[0].admits_research:
             raise ValueError("report does not describe the selected US screening candidate")
         row = matches[0]
-        models = read_stock_model_slice(
+        models = read_research_slice(
             connection,
             saved.metadata,
             targets=(row.instrument_id,),
-            model_ids=_CANDIDATE_MODEL_IDS,
+            stock_model_ids=_CANDIDATE_MODEL_IDS,
         )
         _, financial = validate_saved_us_candidate_models(models, row)
         if financial is not None:
