@@ -56,7 +56,10 @@ it.each([
 it('keeps the five independent clocks in settings and does not use a quote or a run time for publication', async () => {
   const { render, update, fetch } = start(Response.json(dashboard), Response.json(jp), Response.json(us))
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard', '/api/opportunities/jp', '/api/opportunities/us'])
-  expect(render().match(/読込中/g)).toHaveLength(5)
+  const pending = render()
+  expect(pending.match(/aria-hidden="true">—<\/span>/g)).toHaveLength(5)
+  expect(pending.match(/role="status"/g)).toHaveLength(1)
+  expect(pending).not.toMatch(/読込中|読み込んでいます/)
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   const html = render()
   const text = html.replace(/<[^>]*>/g, '')

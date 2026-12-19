@@ -9,6 +9,7 @@ import {
 import { pageReads } from '../api/page-reads'
 import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
 import type { OpportunityItem, OpportunityScenario, OpportunityView } from '../api/types'
+import { LoadingIndicator } from '../components/LoadingIndicator'
 import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
@@ -258,7 +259,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           </Link>
         ))}
       </nav>
-      {state.status === 'loading' && <p role="status">評価を読み込んでいます。</p>}
+      {state.status === 'loading' && <LoadingIndicator label="評価を読み込んでいます" />}
       {state.status === 'unpublished' && <p role="status">この市場の評価は未公開です。</p>}
       {state.status === 'unauthorized' && <p role="alert">認証が必要です。</p>}
       {state.status === 'error' && (

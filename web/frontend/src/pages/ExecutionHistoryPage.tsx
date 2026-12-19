@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 
 import { parseExecutions } from '../api/executions'
 import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboard'
+import { LoadingIndicator } from '../components/LoadingIndicator'
 import { ExecutionHistoryCard } from '../components/ExecutionHistoryCard'
 import { PageShell } from '../components/PageShell'
 import { Alert } from '../components/ui/alert'
@@ -20,7 +21,7 @@ export function ExecutionHistoryPage() {
       {error === DASHBOARD_UNPUBLISHED_MESSAGE ? unpublished : error !== null || data?.ledger_error != null ? (
         <Alert title="約定履歴を読み込めません。" description="時間をおいて再読み込みしてください。" />
       ) : data === null ? (
-        <p className="text-sm text-muted-foreground" role="status">約定履歴を読み込んでいます</p>
+        <LoadingIndicator label="約定履歴を読み込んでいます" />
       ) : !data.ledger_exists ? (
         <ExecutionHistoryCard executions={[]} />
       ) : executions === undefined ? unpublished : executions === null ? (
