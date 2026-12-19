@@ -77,7 +77,10 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
         <section className="grid gap-3">
           <div className="border-l-2 border-primary-action pl-3">
-            <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
+              <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+            </div>
             <AssessmentPeriod item={item} />
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
@@ -134,10 +137,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           <section>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <h3 className="font-semibold">評価の根拠</h3>
-              <span className="flex gap-x-3">
-                <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
-                {evidence.some(source => source.url) && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
-              </span>
+              {evidence.some(source => source.url) && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
             </div>
             <p className="report-prose">{item.rationale}</p>
           </section>
