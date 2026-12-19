@@ -103,7 +103,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                     ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
                     : formatLocalAmount(item.current_value_per_share, currency)}</dd>
                 </div>
-                {item.value_discount != null && <div><dt>割安度（{OPPORTUNITY_COMPARISON_BASIS}）</dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
+                {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
               </>
             )}
