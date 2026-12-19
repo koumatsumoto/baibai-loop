@@ -1,15 +1,29 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 
 const LOADING_DELAY_MS = 200
 
+const RouteLoadingDeadline = createContext<number | undefined>(undefined)
+
+// A lazy route and its first data read share the same short delay.
+export function RouteLoadingScope({ children }: { children: ReactNode }) {
+  const [deadline] = useState(() => performance.now() + LOADING_DELAY_MS)
+  return <RouteLoadingDeadline value={deadline}>{children}</RouteLoadingDeadline>
+}
+
 // Only the indicator waits. The page reads can render the result immediately.
-export function LoadingIndicator({ label, compact = false }: { label: string; compact?: boolean }) {
-  const [visible, setVisible] = useState(false)
+export function LoadingIndicator({ label, compact = false, fromRouteStart = true }: {
+  label: string; compact?: boolean; fromRouteStart?: boolean
+}) {
+  const routeDeadline = useContext(RouteLoadingDeadline)
+  const deadline = fromRouteStart ? routeDeadline : undefined
+  const [visible, setVisible] = useState(() => deadline !== undefined && performance.now() >= deadline)
 
   useEffect(() => {
-    const timer = setTimeout(() => setVisible(true), LOADING_DELAY_MS)
+    if (visible) return
+    const remaining = deadline === undefined ? LOADING_DELAY_MS : Math.max(0, deadline - performance.now())
+    const timer = setTimeout(() => setVisible(true), remaining)
     return () => clearTimeout(timer)
-  }, [])
+  }, [deadline, visible])
 
   return (
     <span className={compact ? 'inline-grid size-4 place-items-center' : 'grid min-h-28 place-items-center'} role="status">
