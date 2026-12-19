@@ -22,7 +22,7 @@ from pydantic import (
 
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
-from baibai_engine.primitives.stocks import PrimaryUSVenue
+from baibai_engine.primitives.stocks import PrimaryUSVenue, normalize_ticker
 
 
 def _decimal_input(value: object) -> object:
@@ -280,7 +280,9 @@ class OpportunityAssessment(_Record):
             context.prec = 48
             return self.quote_price - basis.excluded_eligible_distribution_pv_per_share
 
-    def require_ex_distribution_comparison(self) -> None:
+    def require_new_reviewed_inputs(self) -> None:
+        if self.market == "JP":
+            normalize_ticker(self.ticker)
         if self.current_value_per_share is not None and self.ex_distribution_comparison is None:
             raise ValueError("a valued assessment requires ex_distribution_comparison")
 

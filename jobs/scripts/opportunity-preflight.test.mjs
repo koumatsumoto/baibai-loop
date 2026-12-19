@@ -161,7 +161,20 @@ test('the reviewed comparison removes the same rights without changing trade ret
     assert.equal(rejected.stdout, '')
     assert.match(rejected.stderr, reason)
   }
-  for (const [n, pv, price] of [['1234', '0', '1030'], ['1235', '30', '1000']]) {
+  // A J-Quants issue code is not a separate listed ticker, even with an otherwise valid review.
+  writeFileSync(assessment, JSON.stringify({
+    ...legacy, ticker: '12340', ex_distribution_comparison: comparison('30'),
+  }))
+  const rawCodeHash = ok(run('digest')).trim()
+  assert.equal(JSON.parse(ok(run('draft'))).ticker, '12340')
+  const rawCodeDb = join(dir, 'raw-code.sqlite')
+  const rawCodeSave = save(rawCodeHash, rawCodeDb)
+  assert.equal(rawCodeSave.status, 1)
+  assert.equal(rawCodeSave.stdout, '')
+  assert.match(rawCodeSave.stderr, /ticker must be a 4-character ASCII alphanumeric string/)
+  assert.equal(existsSync(rawCodeDb), false)
+
+  for (const [n, pv, price] of [['1234', '0', '1030'], ['156A', '30', '1000']]) {
     const db = join(dir, n + '.sqlite')
     writeFileSync(assessment, JSON.stringify({
       ...legacy, ticker: n, ex_distribution_comparison: comparison(pv),

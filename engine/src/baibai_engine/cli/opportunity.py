@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None, /) -> int:
                 reviewed = ReviewedOpportunity(assessment=assessment, review=review)
                 if reviewed.review.reviewed_at.astimezone(UTC) > datetime.now(UTC):
                     raise ValueError("reviewed_at is in the future")
-                assessment.require_ex_distribution_comparison()
+                assessment.require_new_reviewed_inputs()
                 print(save_reviewed(args.db, reviewed))
     except ValidationError as error:
         # Do not echo a pasted private URL or the assessment body on invalid input.
