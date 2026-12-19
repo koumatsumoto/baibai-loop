@@ -268,13 +268,37 @@ def test_known_reference_window_and_effective_date_leave_room_for_record_date(
     assert adjustment["conversion_price_yen"] == "2196.8"
 
 
-def test_cli_reuses_research_calculate_without_writing(tmp_path, capsys):
+@pytest.mark.parametrize(
+    ("settlement_on", "record_date", "effective_on", "status"),
+    [
+        (None, None, None, 0),
+        (None, "2029-03-31", None, 0),
+        ("2028-11-22", None, None, 0),
+        ("2028-11-22", "2028-03-31", None, 0),
+        ("2028-11-22", "2028-03-31", "2028-11-22", 0),
+        ("2028-11-22", "2028-11-22", None, 2),
+        ("2028-11-22", "2029-03-31", None, 2),
+    ],
+)
+def test_cli_reuses_research_calculate_without_writing(
+    tmp_path, capsys, settlement_on, record_date, effective_on, status
+):
+    raw = _case(settlement_on=settlement_on)
+    raw["special_dividend_adjustments"][-1].update(
+        final_record_date=record_date, effective_on=effective_on
+    )
     path = tmp_path / "cb.json"
-    path.write_text(json.dumps(_case()))
+    path.write_text(json.dumps(raw))
     before = path.read_bytes()
-    assert workspace_cli.main(["calculate", "--cash-share-cb", str(path)]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["face_cash_yen"] == "4999960000"
+    assert workspace_cli.main(["calculate", "--cash-share-cb", str(path)]) == status
+    output = capsys.readouterr()
+    if status == 0:
+        result = json.loads(output.out)
+        assert result["face_cash_yen"] == "4999960000"
+        assert result["conversion_price_yen"] == "2163.6"
+    else:
+        assert output.out == ""
+        assert "dividend adjustment takes effect after assumed settlement" in output.err
     assert path.read_bytes() == before
     assert not (tmp_path / "cb-output.json").exists()
 
