@@ -721,19 +721,28 @@ def test_native_close_reaches_discovery_and_saved_opportunity_evidence(
         assert packet["generation_id"] == generation.generation_id
         assert "quote_price" not in packet  # a technical observation is not a reviewed valuation
 
-    observed = read_unadjusted_closes(sqlite_path=path, tickers=tickers, at=cutoff)
     assert generation.as_of == business_day
     session = monday if use_monday else friday
+    friday_closes = {"1301": 100.0, "1302": 200.0, "1303": 300.0}
+    discovery_closes = {"1301": 105.0} if use_monday else friday_closes
     for ticker in tickers:
         models = tuple(m for m in generation.models if m.subject == ticker)
         row = project_discovery_row(ticker, models=models, metadata=generation)
         assert row["expected_price_date"] == str(session)
-        assert row["price_ready"] == (ticker in observed) == (ticker == "1301" or not use_monday)
-        if ticker in observed:
-            assert (observed[ticker].price_as_of, observed[ticker].close_yen) == (
-                session,
-                row["price"],
-            )
+        assert row["price_ready"] == (ticker in discovery_closes)
+        if ticker in discovery_closes:
+            assert row["price"] == discovery_closes[ticker]
+
+    # The portfolio can retain Friday's close when Monday has no row for 1302,
+    # but 1303's explicit no-trade row still leaves it without a close.
+    observed = read_unadjusted_closes(sqlite_path=path, tickers=tickers, at=cutoff)
+    portfolio_closes = {ticker: (friday, close) for ticker, close in friday_closes.items()}
+    if use_monday:
+        portfolio_closes["1301"] = (monday, 105.0)
+        del portfolio_closes["1303"]
+    assert {
+        ticker: (quote.price_as_of, quote.close_yen) for ticker, quote in observed.items()
+    } == portfolio_closes
 
 
 def test_earlier_intraday_receipt_is_not_a_close_in_later_technical_history(tmp_path):
