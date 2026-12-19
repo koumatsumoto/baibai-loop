@@ -43,7 +43,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                       </span>
                     </dd>
                   </div>
-                  <ExecutionMetric label="約定単価"><span className="font-medium">{groupExact(item.price_yen)}円／株</span></ExecutionMetric>
+                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><span className="font-medium">{groupExact(item.price_yen)}円／株</span></ExecutionMetric>
                   <ExecutionMetric label="数量">{item.quantity.toLocaleString('ja-JP')}株</ExecutionMetric>
                   <ExecutionMetric label="損益">
                     {buy ? (
@@ -58,13 +58,13 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                 </dl>
                 {item.purchase_lots.length > 0 && (
                   <div className="grid gap-1 border-l-2 pl-3 text-xs text-muted-foreground">
-                    <p>対応する買付（台帳）</p>
+                    <p>買付明細</p>
                     <ul className="grid gap-1 tabular-nums">
                       {item.purchase_lots.map((lot, lotIndex) => (
                         <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
                           <time dateTime={lot.occurred_on}>{lot.occurred_on}</time>
                           <span>{lot.converted ? '売却時換算 ' : ''}{lot.quantity.split('/').map(groupExact).join('/')}株</span>
-                          <span>{lot.converted ? '買付時 ' : ''}{groupExact(lot.price_yen)}円／株</span>
+                          <span>買付単価 {groupExact(lot.price_yen)}円／株{lot.converted && '（買付時）'}</span>
                           {lot.converted && <span>取得額 <YenAmount value={lot.cost_yen} /></span>}
                         </li>
                       ))}

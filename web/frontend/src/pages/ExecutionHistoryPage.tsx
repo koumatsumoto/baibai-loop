@@ -16,14 +16,12 @@ export function ExecutionHistoryPage() {
       <Button asChild className="h-11 w-fit" variant="ghost">
         <Link to="/portfolio"><ArrowLeft aria-hidden="true" />資産状況に戻る</Link>
       </Button>
-      {error !== null ? (
-        <Alert title="約定履歴を読み込めません。" description={error} />
+      {error !== null || data?.ledger_error != null ? (
+        <Alert title="約定履歴を読み込めません。" description="時間をおいて再読み込みしてください。" />
       ) : data === null ? (
         <p className="text-sm text-muted-foreground" role="status">約定履歴を読み込んでいます</p>
-      ) : data.ledger_error !== null ? (
-        <Alert title="台帳を読み込めません。" description={data.ledger_error} />
       ) : !data.ledger_exists ? (
-        <p className="text-sm text-muted-foreground">資産台帳がありません。</p>
+        <ExecutionHistoryCard executions={[]} />
       ) : executions === undefined ? (
         <p className="text-sm text-muted-foreground" role="status">約定履歴はまだ公開されていません。</p>
       ) : executions === null ? (
