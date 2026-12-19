@@ -7,7 +7,7 @@ import {
   formatProbability,
   formatUnitPriceYen,
   formatComparisonFraction,
-  formatValueDiscount,
+  formatHoldingPnlPct,
   formatYen,
 } from '../src/lib/format'
 
@@ -45,30 +45,23 @@ describe('formatYen', () => {
 
 describe('formatComparisonFraction', () => {
   it.each([
-    ['0', '0%'], ['-0', '0%'], ['0.00000049', '0%超'], ['-0.00000049', '0%未満'],
-    ['0.0000005', '0.0001%'], ['-0.0000005', '-0.0001%'], ['0.008', '0.8%'],
-  ])('retains the sign at the displayed precision (%s)', (fraction, expected) => {
-    expect(formatComparisonFraction(fraction)).toBe(expected)
-  })
-})
-
-describe('formatValueDiscount', () => {
-  it.each([
-    ['0.2', '20.0%'], ['0.008', '0.8%'], ['0.242593231', '24.3%'], ['-19.62195122', '-1,962.2%'],
     ['0', '0.0%'], ['-0.000', '0.0%'],
-    ['0.00049', '0%超'], ['-0.00049', '0%未満'],
-    ['0.0005', '0.1%'], ['-0.0005', '-0.1%'],
-  ])('shows one decimal and preserves the side of a rounded zero (%s)', (fraction, expected) => {
-    expect(formatValueDiscount(fraction)).toBe(expected)
+    ['0.00000049', '0.0%超'], ['-0.00000049', '0.0%未満'],
+    ['0.0004999999999999999999', '0.0%超'], ['-0.0004999999999999999999', '0.0%未満'],
+    ['0.0005', '0.1%'], ['-0.0005', '-0.1%'], ['0.008', '0.8%'],
+    ['0.2', '20.0%'], ['0.242593231', '24.3%'], ['-19.62195122', '-1,962.2%'],
+  ])('shows one decimal without confusing a rounded zero for parity (%s)', (fraction, expected) => {
+    expect(formatComparisonFraction(fraction)).toBe(expected)
   })
 })
 
 describe('formatProbability', () => {
   it.each([
-    ['0', '0%'], ['-0.000', '0%'], ['1', '100%'], ['1.000', '100%'],
-    ['0.00000049', '0.0001%未満'], ['0.99999951', '99.9999%超'],
-    ['0.000000000000000001', '0.0001%未満'], ['0.999999999999999999', '99.9999%超'],
-    ['0.000001', '0.0001%'], ['0.999999', '99.9999%'], ['0.004', '0.4%'], ['0.996', '99.6%'],
+    ['0', '0.0%'], ['-0.000', '0.0%'], ['1', '100.0%'], ['1.000', '100.0%'],
+    ['0.00000049', '0.1%未満'], ['0.99999951', '99.9%超'],
+    ['0.000000000000000001', '0.1%未満'], ['0.999999999999999999', '99.9%超'],
+    ['0.0005', '0.1%'], ['0.9994999999999999999999', '99.9%'], ['0.9995', '99.9%超'],
+    ['0.004', '0.4%'], ['0.996', '99.6%'],
   ])('distinguishes a rounded endpoint from exact 0 or 1 (%s)', (fraction, expected) => {
     expect(formatProbability(fraction)).toBe(expected)
   })
@@ -77,6 +70,7 @@ describe('formatProbability', () => {
 describe('formatPct', () => {
   it('formats a raw percentage to one decimal', () => {
     expect(formatPct(12.34)).toBe('12.3%')
+    expect(formatPct(0.35)).toBe('0.4%')
   })
 
   it('adds a leading + only for positive values when signed', () => {
@@ -91,9 +85,14 @@ describe('formatPct', () => {
       expect(formatPct(pct, { sign: true })).toBe('0.0%')
     }
   })
+})
 
-  it('honours a custom digit count', () => {
-    expect(formatPct(1.239, { digits: 2 })).toBe('1.24%')
+describe('formatHoldingPnlPct', () => {
+  it.each([
+    [0.025, '0.0%超'], [-0.025, '0.0%未満'], [0, '0.0%'],
+    [0.05, '+0.1%'], [-0.05, '-0.1%'],
+  ])('keeps the direction without increasing the precision (%s)', (value, expected) => {
+    expect(formatHoldingPnlPct(value)).toBe(expected)
   })
 })
 

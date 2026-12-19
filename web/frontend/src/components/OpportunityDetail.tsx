@@ -1,6 +1,6 @@
 import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability, formatValueDiscount } from '../lib/format'
+import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
@@ -20,7 +20,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
       <figcaption>
         <h3 className="font-semibold">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
         <p className="text-sm text-muted-foreground">
-          {`${includesDistributions ? '分配込みの' : ''}累計収益率（${OPPORTUNITY_RETURN_BASIS}）`} <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span>
+          {`${includesDistributions ? '分配込みの' : ''}累計収益率（${OPPORTUNITY_RETURN_BASIS}）`} <span className="whitespace-nowrap">中央0.0%・銘柄別目盛り</span>
         </p>
       </figcaption>
       <ul className="grid gap-2 text-sm">
@@ -42,10 +42,9 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
 }
 
 function AssessmentPeriod({ item }: { item: OpportunityItem }) {
-  const label = item.quote_date === item.as_of ? '価格・評価日' : '評価基準日'
   return (
     <span className="flex flex-wrap gap-x-3 text-muted-foreground">
-      <span>{label} <time dateTime={item.as_of}>{item.as_of}</time></span>
+      <span>評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>
       <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
     </span>
   )
@@ -116,9 +115,6 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <dt>基準価格（1株）</dt>
               <dd>
                 {formatLocalAmount(item.quote_price, currency)}
-                {item.quote_date !== item.as_of && (
-                  <time className="block text-xs font-normal" dateTime={item.quote_date}>価格日 {item.quote_date}</time>
-                )}
                 {comparisonPrice != null && comparisonKey(comparisonPrice) !== comparisonKey(item.quote_price) && (
                   <span className="block text-xs font-normal text-muted-foreground">比較価格（試算） {formatLocalAmount(comparisonPrice, currency)}</span>
                 )}
@@ -134,7 +130,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                     ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
                     : formatLocalAmount(item.current_value_per_share, currency)}</dd>
                 </div>
-                {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
+                {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd>{formatComparisonFraction(item.value_discount)}</dd></div>}
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
               </>
             )}
