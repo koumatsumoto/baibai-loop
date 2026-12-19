@@ -5,7 +5,7 @@ import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { cn } from '../lib/utils'
 import { YenAmount } from './YenAmount'
 import { Badge } from './ui/badge'
-import { Card } from './ui/card'
+import { Card, CardDisclosureSummary } from './ui/card'
 
 function groupExact(value: string): string {
   const [whole = '', fraction] = value.split('.')
@@ -57,7 +57,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                 </dl>
                 {!buy && item.purchase_lots.length > 0 && (
                   <details className="text-xs text-muted-foreground">
-                    <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 pr-3 font-medium focus-visible:outline-2 focus-visible:outline-ring">買付明細</summary>
+                    <CardDisclosureSummary>買付明細</CardDisclosureSummary>
                     <ul className="grid gap-1 border-l-2 pl-3 tabular-nums">
                       {item.purchase_lots.map((lot, lotIndex) => (
                         <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
