@@ -7,6 +7,7 @@ import { fetchJson } from '../src/api/client'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
+import { ExecutionHistoryPage } from '../src/pages/ExecutionHistoryPage'
 
 const hooks = vi.hoisted(() => ({
   setDisplayed: vi.fn(),
@@ -47,16 +48,16 @@ const pendingBuy: DashboardView['reservations'][number] = {
   expires_at: '2026-07-31T15:30:00+09:00', expiry_label: '2026-07-31', route_label: null,
 }
 
-function render(): string {
-  const page = DashboardPage()
+function render(Page = DashboardPage): string {
+  const page = Page()
   return renderToStaticMarkup(createElement(TooltipProvider, null,
     createElement(MemoryRouter, null, page),
   ))
 }
 // Exercise the page's read effects and rerender with their results, without depending
 // on whether a read's error and response share a React state slot.
-async function renderAfterReads(settled = 1): Promise<string> {
-  render()
+async function renderAfterReads(Page = DashboardPage, settled = 1): Promise<string> {
+  render(Page)
   hooks.effects[0]()
   await vi.waitFor(() => {
     expect(hooks.setters.reduce((n, setter) => n + setter.mock.calls.length, 0)).toBe(settled)
@@ -66,7 +67,7 @@ async function renderAfterReads(settled = 1): Promise<string> {
   })
   hooks.setters = []
   hooks.effects = []
-  return render()
+  return render(Page)
 }
 
 afterEach(() => {
@@ -294,7 +295,7 @@ describe('dashboard wire and execution history', () => {
     ],
   } satisfies DashboardView['executions'][number]
 
-  async function loadWire(payload: unknown = validDashboard): Promise<string> {
+  async function loadWire(payload: unknown = validDashboard, Page = DashboardPage): Promise<string> {
     // Keep JSON parsing and the page effect; only fetch is local.
     const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
     vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
@@ -304,7 +305,7 @@ describe('dashboard wire and execution history', () => {
       throw new Error('unexpected fixture request')
     })
     vi.stubGlobal('fetch', fetchFixture)
-    const html = await renderAfterReads()
+    const html = await renderAfterReads(Page)
     expect(fetchFixture.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard'])
     return html
   }
@@ -370,11 +371,34 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toMatch(/約定履歴|約定の記録はありません|運用成績|表示データが不正/)
   })
 
-  it('shows an explicit empty list differently from a missing history', async () => {
+  it('shows a compact linked empty count on the assets page, not the history body', async () => {
     const html = await loadWire()
-    expect(html).toContain('約定履歴')
-    expect(html).toContain('約定の記録はありません。')
-    expect(html).not.toContain('約定履歴を読み込めません。')
+    expect(html).toMatch(/<a\b[^>]*href="\/portfolio\/executions"[^>]*>[\s\S]*?約定履歴[\s\S]*?0件[\s\S]*?<\/a>/)
+    expect(html).not.toMatch(/約定の記録はありません|約定履歴を読み込めません|最新/)
+  })
+
+  it('shows only the count and newest execution date on assets with a real link to detail', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [sale, buy, buy] })
+    const link = html.match(/<a\b[^>]*href="\/portfolio\/executions"[^>]*>([\s\S]*?)<\/a>/)?.[1]
+    expect(link).toContain('約定履歴')
+    expect(link).toContain('3件')
+    expect(link).toContain('最新 <time dateTime="2026-10-16">2026-10-16</time>')
+    expect(html).toContain('合成保有')
+    expect(html).toContain('未約定注文')
+    expect(html).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|対応する買付|1,150\.125/)
+  })
+
+  it.each([
+    [undefined, '約定履歴はまだ公開されていません。'],
+    [null, '約定履歴を読み込めません。'],
+    [[], '約定の記録はありません。'],
+  ])('distinguishes missing, malformed and empty history on direct entry (%s)', async (executions, label) => {
+    const html = await loadWire({ ...validDashboard, executions }, ExecutionHistoryPage)
+    expect(html).toContain(label)
+    const backLink = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
+      .find(([, , contents]) => contents.endsWith('資産状況に戻る'))
+    expect(backLink?.[1]).toContain('href="/portfolio"')
+    expect(html).not.toMatch(/合成保有|未約定注文|最新/)
   })
 
   it.each([null, {}, [null], [{ ...buy, occurred_on: '2026-02-30' }],
@@ -392,7 +416,9 @@ describe('dashboard wire and execution history', () => {
   it('keeps separate fills and their matching partial/multiple lots in producer order', async () => {
     const html = await loadWire({ ...validDashboard, executions: [
       { ...sale, execution_id: 'not-for-the-dom' }, buy, buy,
-    ] })
+    ] }, ExecutionHistoryPage)
+    expect(html).not.toMatch(/合成保有|未約定注文/)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
     expect(html).toContain('<time class="shrink-0 text-xs tabular-nums text-muted-foreground" dateTime="2026-10-16">2026-10-16</time>')
     expect(html).toContain('売却 100株 × 1,234.56789123円')
     expect(html).toMatch(/売却損益（税・手数料前） <span[^>]*>\+￥14,321<\/span>/)
@@ -408,16 +434,22 @@ describe('dashboard wire and execution history', () => {
         { occurred_on: '2026-10-01', price_yen: '1000.25', quantity: '41/2', cost_yen: 4_007, converted: true },
         { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '79.5', cost_yen: 45_000, converted: true },
       ],
-    }] })
+    }] }, ExecutionHistoryPage)
     expect(html).toMatch(/売却時換算 41\/2株[\s\S]*買付時 1,000.25円／株[\s\S]*取得額 [\s\S]*￥4,007/)
     expect(html).toMatch(/売却時換算 79.5株[\s\S]*買付時 885.5円／株/)
     expect(html).not.toContain('￥20,505')
   })
 
+  it('keeps recorded history independent of the market valuation status', async () => {
+    const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
+    expect(html).toContain('買付 100株 × 1,150.125円')
+    expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
+  })
+
   it('keeps a reported sale visible when an unresolved split prevents matching and computing gain', async () => {
     const html = await loadWire({ ...validDashboard, executions: [{
       ...sale, gross_pnl_yen: null, purchase_lots: [],
-    }] })
+    }] }, ExecutionHistoryPage)
     expect(html).toContain('売却 100株 × 1,234.56789123円')
     expect(html).not.toMatch(/対応する買付（台帳）|売却損益（税・手数料前） <|約定履歴を読み込めません/)
   })

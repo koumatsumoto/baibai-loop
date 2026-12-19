@@ -1,17 +1,15 @@
-import { lazy, memo, Suspense, useEffect, useState } from 'react'
-import { CircleAlert } from 'lucide-react'
-import { useOutletContext } from 'react-router'
+import { lazy, memo, Suspense } from 'react'
+import { ChevronRight, CircleAlert } from 'lucide-react'
+import { Link } from 'react-router'
 
-import { ApiError, UnpublishedViewError } from '../api/client'
-import { pageReads } from '../api/page-reads'
-import { dashboardDates, dashboardDateFailure, type SetDisplayedDates } from '../api/system-dates'
+import { parseExecutions } from '../api/executions'
 import type {
   DashboardView,
   HoldingView,
   ReservationView,
   WarningView,
 } from '../api/types'
-import { ExecutionHistoryCard } from '../components/ExecutionHistoryCard'
+import { useDashboard } from '../api/use-dashboard'
 import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingPage } from '../components/LoadingIndicator'
@@ -25,6 +23,7 @@ import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
+import { EXECUTION_HISTORY_PATH } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -273,54 +272,6 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
   )
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function recordRows<T>(rows: T[], readable: (row: T) => boolean): boolean {
-  return Array.isArray(rows) && rows.every(row => record(row) && readable(row))
-}
-
-function displayDate(value: unknown): boolean {
-  return typeof value === 'string' && Number.isFinite(toInstant(value).getTime())
-}
-
-function displayPrice(value: unknown): boolean {
-  return typeof value === 'string' && Number(value) > 0 && Number.isFinite(Number(value))
-}
-
-function textOrNull(value: unknown): boolean {
-  return value === null || typeof value === 'string'
-}
-
-function numberOrNull(value: unknown): value is number | null {
-  return value === null || (typeof value === 'number' && Number.isFinite(value))
-}
-
-// The portfolio fields are required. The history card validates its own data.
-function readableDashboard(view: DashboardView): boolean {
-  return record(view) && displayDate(view.generated_at)
-    && [view.ledger_as_of, view.valuation_as_of].every(value => value === null || displayDate(value))
-    && textOrNull(view.ledger_error) && textOrNull(view.valuation_error)
-    && typeof view.ledger_exists === 'boolean' && typeof view.holding_quantity_unresolved === 'boolean'
-    && [view.total_capital_yen, view.holdings_market_value_yen, view.available_cash_yen, view.reserved_cash_yen,
-      view.deployed_cost_yen, view.realized_gross_pnl_yen, view.unrealized_pnl_yen, view.unrealized_pnl_pct,
-      view.cash_pct, view.reserved_pct, view.deployed_pct].every(numberOrNull)
-    && recordRows(view.holdings, row => typeof row.ticker === 'string' && typeof row.sector === 'string'
-      && textOrNull(row.company_name) && Number.isInteger(row.quantity) && Number.isFinite(row.deployed_cost_yen)
-      && (row.market_price_yen === null || displayPrice(row.market_price_yen))
-      && (row.market_price_as_of === null || displayDate(row.market_price_as_of))
-      && [row.market_value_yen, row.unrealized_pnl_yen, row.unrealized_pnl_pct].every(numberOrNull))
-    && recordRows(view.reservations, row => typeof row.reservation_id === 'string'
-      && typeof row.ticker === 'string' && typeof row.sector === 'string' && (row.side === 'buy' || row.side === 'sell')
-      && Number.isInteger(row.remaining_quantity) && displayPrice(row.price_guard_yen)
-      && textOrNull(row.expiry_label) && textOrNull(row.route_label)
-      && Number.isFinite(row.reserved_yen) && (row.expires_at === null || displayDate(row.expires_at)))
-    && recordRows(view.warnings, row => typeof row.code === 'string' && typeof row.scope === 'string'
-      && typeof row.key === 'string' && typeof row.overridden === 'boolean'
-      && Number.isFinite(row.actual_pct) && Number.isFinite(row.warning_pct))
-}
-
 export function PendingOrdersCard({ reservations, generatedAt }: {
   reservations: ReservationView[]; generatedAt: string
 }) {
@@ -356,6 +307,32 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   </SectionCard>
 }
 
+function ExecutionHistorySummary({ value }: { value: unknown }) {
+  const executions = parseExecutions(value)
+  if (executions === undefined) return null
+  if (executions === null) return <p className="text-sm text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
+
+  // The dashboard publishes the ledger executions newest first.
+  const latest = executions[0]?.occurred_on
+  return (
+    <Card className="gap-0 py-0 shadow-sm">
+      <Link
+        className="flex min-h-11 items-center justify-between gap-3 rounded-xl px-5 py-3 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-6"
+        to={EXECUTION_HISTORY_PATH}
+      >
+        <span>
+          <span className="block text-base font-medium">約定履歴</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            {executions.length.toLocaleString('ja-JP')}件
+            {latest && <> · 最新 <time dateTime={latest}>{latest}</time></>}
+          </span>
+        </span>
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      </Link>
+    </Card>
+  )
+}
+
 const PortfolioSection = memo(function PortfolioSection({ data }: { data: DashboardView }) {
   if (data.ledger_error !== null) {
     return <Alert title="台帳を読み込めません。資産・保有・未約定注文を確認できません。" description={data.ledger_error} />
@@ -377,39 +354,13 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
         </Card>
       )}
       {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
-      <ExecutionHistoryCard value={data.executions} />
+      <ExecutionHistorySummary value={data.executions} />
     </>
   )
 })
 
-function readFailure(reason: unknown): string {
-  if (reason instanceof UnpublishedViewError) return 'まだ公開されていません。'
-  if (reason instanceof ApiError) return `HTTP ${reason.status}`
-  return '再読み込みしてください。'
-}
-
 export function DashboardPage() {
-  const setDisplayed = useOutletContext<SetDisplayedDates>()
-  const [data, setData] = useState<DashboardView | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const { read, cancel } = pageReads()
-    setDisplayed({ source: 'dashboard', dates: {} })
-    read<DashboardView>('/api/dashboard', value => {
-      if (!readableDashboard(value)) {
-        setDisplayed({ source: 'dashboard', dates: dashboardDateFailure() })
-        setError('資産状況の表示データが不正です。')
-        return
-      }
-      setDisplayed({ source: 'dashboard', dates: dashboardDates(value) })
-      setData(value)
-    }, reason => {
-      setDisplayed({ source: 'dashboard', dates: dashboardDateFailure(reason) })
-      setError(readFailure(reason))
-    })
-    return () => { cancel(); setDisplayed() }
-  }, [setDisplayed])
+  const { data, error } = useDashboard()
 
   if (data === null && error === null) {
     return <LoadingPage label="資産状況を読み込んでいます" />
