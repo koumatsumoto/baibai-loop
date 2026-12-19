@@ -336,11 +336,39 @@ describe('dashboard wire and execution history', () => {
     vi.stubGlobal('localStorage', { getItem: () => null })
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'view not found' }, { status: 404 })))
     const html = await renderAfterReads()
-    expect(html).toContain('まだ公開されていません。')
+    expect(html).toContain('>資産状況</h1>')
+    expect(html).toMatch(/role="status"[^>]*>資産状況はまだ公開されていません。<\/p>/)
+    expect(html.match(/role="status"/g)).toHaveLength(1)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
       source: 'dashboard', dates: { generated: 'unpublished', ledger: 'unpublished', valuation: 'unpublished' },
     })
-    expect(html).not.toMatch(/資産台帳がありません|約定の記録はありません|HTTP 404|Unexpected token/)
+    expect(html).not.toMatch(/role="alert"|読み込めません|資産台帳がありません|保有銘柄はありません|HTTP 404|Unexpected token/)
+  })
+
+  it.each([404, 503])('still reports an ordinary HTTP %i as a read failure', async status => {
+    const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
+    vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
+    vi.stubGlobal('localStorage', { getItem: () => null })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'fixture upstream detail' }, { status })))
+    const html = await renderAfterReads()
+    expect(html).toMatch(/role="alert"[^>]*>[\s\S]*資産・保有・未約定注文を読み込めません/)
+    expect(html).toContain(`HTTP ${status}`)
+    expect(html).not.toMatch(/未公開|公開されていません|保有銘柄はありません|fixture upstream detail/)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
+      source: 'dashboard', dates: { generated: 'error', ledger: 'error', valuation: 'error' },
+    })
+  })
+
+  it('keeps a published empty portfolio distinct from an unpublished one', async () => {
+    const html = await loadWire({
+      ...dashboard(), total_capital_yen: 0, holdings_market_value_yen: 0, available_cash_yen: 0, reserved_cash_yen: 0,
+    })
+    expect(html).toContain('配分対象なし')
+    expect(html).toContain('保有銘柄はありません。')
+    expect(html).not.toMatch(/公開されていません|資産台帳がありません|読み込めません/)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({
+      dates: expect.objectContaining({ ledger: 'missing', valuation: 'missing' }),
+    }))
   })
 
   it('keeps explicit gaps distinct from a measured zero', async () => {
@@ -357,7 +385,7 @@ describe('dashboard wire and execution history', () => {
   it('keeps an explicitly absent ledger distinct from an unreadable dashboard', async () => {
     const html = await loadWire({ ...dashboard(), ledger_exists: false })
     expect(html).toContain('資産台帳がありません。')
-    expect(html).not.toMatch(/配分データなし|資産と損益|台帳なし|総資産|約定履歴/)
+    expect(html).not.toMatch(/配分データなし|資産と損益|台帳なし|総資産|約定履歴|公開されていません|保有銘柄はありません/)
     expect(html).not.toContain('資産・保有・未約定注文を読み込めません')
   })
 
