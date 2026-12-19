@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from urllib.parse import urlsplit
 
 from requests import RequestException, Session
+from requests import exceptions as requests_errors
 
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.provider_contracts import ProviderSpec
@@ -19,9 +20,34 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     ProviderFetchStoppedError,
     ProviderRateLimitError,
+    SourceWithheldError,
     fetch_bytes,
 )
 from baibai_engine.data_collection.transport.retry import mount_read_retry, read_deadline
+
+
+class FredCsvFetchError(ProviderFetchStoppedError):
+    """Preserve only typed transport diagnostics, without exposing the request or exception."""
+
+    def __init__(self, error: Exception) -> None:
+        # Retain the existing size-guard diagnostic, never the original message.
+        too_large = type(error) in (IndicatorsProviderError, ProviderFetchStoppedError) and str(
+            error
+        ).startswith("indicator response too large:")
+        super().__init__("FRED CSV response too large" if too_large else "failed to fetch FRED CSV")
+        # fetch_bytes wraps Requests errors once; do not copy its message or cause.
+        transport = error if isinstance(error, RequestException) else error.__cause__
+        status = error.status_code if isinstance(error, SourceWithheldError) else None
+        if isinstance(transport, requests_errors.HTTPError) and transport.response is not None:
+            status = transport.response.status_code
+        self.http_status = status if type(status) is int and 400 <= status <= 599 else None
+        self.transport_type: str | None
+        if isinstance(transport, requests_errors.Timeout):
+            self.transport_type = "Timeout"
+        elif isinstance(transport, requests_errors.ConnectionError):
+            self.transport_type = "ConnectionError"
+        else:
+            self.transport_type = None
 
 
 class FredCsvResponseError(ProviderFetchStoppedError):
@@ -71,7 +97,7 @@ class FredSource:
                 context.discard_cached_bytes(series.source_url, None)
             if isinstance(exc, ProviderRateLimitError):
                 raise
-            raise ProviderFetchStoppedError(str(exc)) from None
+            raise FredCsvFetchError(exc) from None
         try:
             return parse_fred_csv(series, body.decode("utf-8-sig"))
         except (IndicatorsProviderError, ValueError, csv.Error) as exc:
