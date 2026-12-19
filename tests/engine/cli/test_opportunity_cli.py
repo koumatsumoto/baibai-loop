@@ -171,6 +171,10 @@ def test_author_can_keep_an_older_dated_quote_without_turning_it_into_todays_clo
         "horizon_end": "2027-12-09",
         "conclusion": "undetermined",
         "author": "researcher",
+        "report_context": {
+            "company_overview": "Provides ongoing maintenance for machinery.",
+            "finance_and_growth": "Parts sales offset a decline in maintenance receipts.",
+        },
         "rationale": "A newer traded close is not established.",
         "countercase": "Margin recovery.",
         "revisit_when": "Next verified trade.",

@@ -490,3 +490,24 @@ def test_public_evidence_projects_only_known_document_links_and_preserves_author
     assert a.evidence[0].public_url == url
     if not share:
         assert url not in json.dumps(item)
+
+
+def test_report_context_is_required_for_new_reviews_and_separate_from_valuation():
+    previous = draft(ticker="1234")
+    assert "report_context" not in previous.model_dump(mode="json")
+    assert "report_context" not in cleared(previous).public_view()
+    with pytest.raises(ValueError, match="new reviewed assessment requires report_context"):
+        previous.require_new_reviewed_inputs()
+
+    context = {
+        "company_overview": "Sells inspection gear and earns recurring maintenance fees.",
+        "finance_and_growth": "Maintenance revenue rose and offset weaker equipment sales.",
+    }
+    a = draft(ticker="1234", report_context=context)
+    a.require_new_reviewed_inputs()
+    view = cleared(a).public_view()
+    assert view["report_context"] == context
+    assert view["rationale"] == cleared(previous).public_view()["rationale"]
+    assert a.digest() != previous.digest()
+    with pytest.raises(ValidationError, match="finance_and_growth"):
+        draft(report_context={"company_overview": context["company_overview"]})

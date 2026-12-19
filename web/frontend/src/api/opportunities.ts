@@ -124,6 +124,8 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
     .every(key => text(value[key]))
     && (venue == null || (spec.market === 'US' && typeof venue === 'string' && Object.hasOwn(PRIMARY_US_VENUES, venue)))
     && typeof value.conclusion === 'string' && Object.hasOwn(OPPORTUNITY_CONCLUSIONS, value.conclusion)
+    && optional(value.report_context, context => record(context)
+      && text(context.company_overview) && text(context.finance_and_growth))
     && (value.model_assessments === undefined || validModelAssessments(value.model_assessments))
     && Array.isArray(value.evidence) && value.evidence.every(source => record(source)
       && text(source.label) && optional(source.public_url, text))

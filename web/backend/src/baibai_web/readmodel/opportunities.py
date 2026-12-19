@@ -30,6 +30,11 @@ class OpportunityModelAssessment(BaseModel):
     summary: str = Field(min_length=1)
 
 
+class OpportunityReportContext(BaseModel):
+    company_overview: str = Field(min_length=1)
+    finance_and_growth: str = Field(min_length=1)
+
+
 class OpportunityItem(BaseModel):
     assessment_id: str
     market: Literal["JP", "US"]
@@ -46,6 +51,9 @@ class OpportunityItem(BaseModel):
     quote_price: str
     horizon_end: date
     conclusion: Literal["supported", "not_supported", "undetermined"]
+    report_context: OpportunityReportContext | None = Field(
+        default=None, exclude_if=lambda context: context is None
+    )
     rationale: str
     countercase: str
     revisit_when: str

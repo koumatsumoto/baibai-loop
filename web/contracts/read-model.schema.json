@@ -463,6 +463,17 @@
           "title": "Conclusion",
           "type": "string"
         },
+        "report_context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpportunityReportContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "rationale": {
           "title": "Rationale",
           "type": "string"
@@ -689,6 +700,26 @@
         "summary"
       ],
       "title": "OpportunityModelAssessment",
+      "type": "object"
+    },
+    "OpportunityReportContext": {
+      "properties": {
+        "company_overview": {
+          "minLength": 1,
+          "title": "Company Overview",
+          "type": "string"
+        },
+        "finance_and_growth": {
+          "minLength": 1,
+          "title": "Finance And Growth",
+          "type": "string"
+        }
+      },
+      "required": [
+        "company_overview",
+        "finance_and_growth"
+      ],
+      "title": "OpportunityReportContext",
       "type": "object"
     },
     "OpportunityScenario": {
