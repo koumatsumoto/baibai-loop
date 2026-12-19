@@ -171,10 +171,7 @@ def test_retained_original_bytes_require_the_matching_checkpoint_binding(
     unverified = tmp_path / "unverified.json"
     assert cli.main(_args(unverified, target), now=boundary) == 2
     assert tuple(capsys.readouterr()) == ("", "FAIL retained SEC filing\n")
-    assert store.get_keys[reads:] == [
-        SEC_INTAKE_CURRENT_KEY,
-        SEC_ORIGINAL_OBJECT_PREFIX + issuer.submissions.body_sha256,
-    ]
+    assert store.get_keys[reads:] == [SEC_INTAKE_CURRENT_KEY]
     assert not unverified.exists()
     assert positive.read_bytes() == verified_bytes
     assert wire.starts == requests
@@ -229,8 +226,16 @@ def test_absent_or_wrong_filing_never_returns_a_substitute(
         del store.values[SEC_ORIGINAL_OBJECT_PREFIX + cover.body_sha256]
     requests, writes = list(wire.starts), list(store.put_keys)
     out = tmp_path / "source.json"
+    reads = len(store.get_keys)
     assert cli.main(_args(out, target, **changes), now=target.price_close_at) == 2
     assert not out.exists()
+    if mismatch in {"issuer", "accession", "cutoff"}:
+        assert store.get_keys[reads:] == [SEC_INTAKE_CURRENT_KEY]
+    elif mismatch == "period":
+        assert store.get_keys[reads:] == [
+            SEC_INTAKE_CURRENT_KEY,
+            SEC_ORIGINAL_OBJECT_PREFIX + issuer.submissions.body_sha256,
+        ]
     assert wire.starts == requests
     assert store.put_keys == writes
     assert not store.delete_keys
