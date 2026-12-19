@@ -402,6 +402,15 @@ def read_retained_sec_filing(
     issuer = None if saved is None else saved.checkpoint.issuers.get(query.issuer_cik)
     if saved is None or issuer is None:
         raise ValueError("SEC Submissions not available at cutoff")
+    # An absent or too-late filing cannot become usable by reopening Submissions.
+    refs = issuer.filings.get(accession)
+    if (
+        refs is None
+        or refs.index is None
+        or refs.cover is None
+        or max(refs.index.received_at, refs.cover.received_at) > cutoff
+    ):
+        raise ValueError("SEC filing originals not available at cutoff")
     submissions = issuer.submissions
     if submissions is None or submissions.received_at > cutoff:
         # Only the current general-source receipt is eligible as an alternate.
@@ -413,14 +422,6 @@ def read_retained_sec_filing(
     filing = read_sec_periodic_submission_metadata(sub, accession, cutoff=cutoff)
     if filing is None or filing.report_end != period_end:
         raise ValueError("SEC filing or period differs from its Submissions original")
-    refs = issuer.filings.get(accession)
-    if (
-        refs is None
-        or refs.index is None
-        or refs.cover is None
-        or max(refs.index.received_at, refs.cover.received_at) > cutoff
-    ):
-        raise ValueError("SEC filing originals not available at cutoff")
     if not _index_matches(_read_saved_sec_archive(store, refs.index, query), filing, cutoff=cutoff):
         raise ValueError("SEC index differs from the selected filing period")
     primary = _read_saved_sec_archive(
