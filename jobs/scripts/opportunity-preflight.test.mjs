@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib'
 const engine = process.platform === 'win32'
   ? join('.venv', 'Scripts', 'baibai-engine.exe') : join('.venv', 'bin', 'baibai-engine')
 
-test('opportunity save rejects an unfinished review before opening its database', t => {
+test('opportunity save rejects invalid inputs before opening its database', t => {
   const dir = mkdtempSync(join(tmpdir(), 'opportunity-save-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const assessment = join(dir, 'assessment.json')
@@ -77,6 +77,20 @@ test('opportunity save rejects an unfinished review before opening its database'
     }
     assert.deepEqual(readFileSync(db), previous)
     assert.equal(existsSync(absent), false)
+  }
+
+  writeFileSync(review, JSON.stringify({
+    assessment_sha256: revised, reviewer: 'independent', reviewed_at: past,
+  }))
+  for (const [flag, path] of [['--assessment', assessment], ['--review', review]]) {
+    const complete = readFileSync(path)
+    writeFileSync(path, '{"broken": }\n')
+    const rejected = run('save', '--review', review, '--db', absent)
+    assert.equal(rejected.status, 1)
+    assert.equal(rejected.stdout, '')
+    assert.equal(rejected.stderr.trim(), `error: ${flag}: Expecting value: line 1 column 12 (char 11)`)
+    assert.equal(existsSync(absent), false)
+    writeFileSync(path, complete)
   }
 })
 

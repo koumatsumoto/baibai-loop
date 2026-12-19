@@ -178,9 +178,13 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         }
 
 
-def _read_authored_json(path: Path) -> object:
+def _read_authored_json(path: Path, *, flag: str) -> object:
     # 訂正前後の値が同じ原稿に残ると、後の値だけで旧査読が通り得る。
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+    text = path.read_text(encoding="utf-8")
+    try:
+        return json.loads(text, object_pairs_hook=unique_json_object)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{flag}: {error}") from None
 
 
 def main(argv: list[str] | None = None, /) -> int:
@@ -198,13 +202,17 @@ def main(argv: list[str] | None = None, /) -> int:
                 json.dumps([row.public_view() for row in rows], ensure_ascii=False, allow_nan=False)
             )
         else:
-            assessment = OpportunityAssessment.model_validate(_read_authored_json(args.assessment))
+            assessment = OpportunityAssessment.model_validate(
+                _read_authored_json(args.assessment, flag="--assessment")
+            )
             if args.command == "draft":
                 print(assessment.model_dump_json(indent=2))
             elif args.command == "digest":
                 print(assessment.digest())
             else:
-                review = OpportunityReview.model_validate(_read_authored_json(args.review))
+                review = OpportunityReview.model_validate(
+                    _read_authored_json(args.review, flag="--review")
+                )
                 reviewed = ReviewedOpportunity(assessment=assessment, review=review)
                 if reviewed.review.reviewed_at.astimezone(UTC) > datetime.now(UTC):
                     raise ValueError("reviewed_at is in the future")
