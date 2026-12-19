@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -15,9 +15,11 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
     read_current_jp_master,
 )
+from baibai_engine.portfolio.holdings.execution_matching import unresolved_sale_ids
 from baibai_engine.portfolio.holdings.valuation import (
     UnresolvedHoldingQuantityError,
     current_portfolio,
+    prepare_holding_history,
 )
 from baibai_engine.portfolio.ledger.events import (
     PortfolioLedgerDocument,
@@ -28,6 +30,7 @@ from baibai_engine.portfolio.ledger.read import load_ledger_document
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.read import read_store_if_written
+from baibai_engine.storage.sqlite.source_cache.read import connect_read_only as connect_market
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_web.sources.protocols import PortfolioRead
 
@@ -51,10 +54,33 @@ class DbLedgerSource:
         document = self._document()
         if document is None:
             return None
+        state = replay_events_through(document.events, now, include_executions=True)
+        unresolved = frozenset[str]()
         try:
-            snapshot = current_portfolio(document, sqlite_path=self._market_path, now=now)
+            with ExitStack() as reads:
+                connection = None
+                history = None
+                if state.executions and self._market_path.exists():
+                    connection = reads.enter_context(closing(connect_market(self._market_path)))
+                    connection.execute("BEGIN")
+                    history = prepare_holding_history(document, now=now)
+                    unresolved = unresolved_sale_ids(
+                        connection,
+                        executions=tuple(entry.event for entry in state.executions),
+                        closed_sale_ids=frozenset(
+                            row.last_trade.execution_id for row in history.closed_episodes
+                        ),
+                        conversions_by_ticker=history.conversions_by_ticker,
+                    )
+                snapshot = current_portfolio(
+                    document,
+                    sqlite_path=self._market_path,
+                    now=now,
+                    state=state,
+                    connection=connection,
+                    history=history,
+                )
         except UnresolvedHoldingQuantityError as error:
-            state = replay_events_through(document.events, now)
             snapshot = replace(
                 summarize_portfolio(document, state, {}),
                 holdings_market_value_yen=None,
@@ -63,15 +89,28 @@ class DbLedgerSource:
                 estimated_exit_tax_yen=None,
                 warnings=(),
             )
-            return PortfolioRead(snapshot, str(error), holding_quantity_unresolved=True)
+            return PortfolioRead(
+                snapshot,
+                str(error),
+                holding_quantity_unresolved=True,
+                executions=state.executions,
+                unresolved_sale_ids=unresolved,
+            )
         except (OSError, SQLiteSchemaError, sqlite3.Error, ValueError):
             # Only this presentation boundary may retain unvalued ledger facts on a
             # market read failure. Judgment readers still reject the broken store.
-            state = replay_events_through(document.events, now)
+            snapshot = summarize_portfolio(document, state, {})
+            if unresolved:
+                snapshot = replace(snapshot, realized_gross_pnl_yen=None)
             return PortfolioRead(
-                summarize_portfolio(document, state, {}), "市場評価を読み取れません。"
+                snapshot,
+                "市場評価を読み取れません。",
+                executions=state.executions,
+                unresolved_sale_ids=unresolved,
             )
-        return PortfolioRead(snapshot)
+        if unresolved:
+            snapshot = replace(snapshot, realized_gross_pnl_yen=None)
+        return PortfolioRead(snapshot, executions=state.executions, unresolved_sale_ids=unresolved)
 
 
 class CurrentJpMarketSource:

@@ -476,12 +476,6 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "market benchmark observation does not import storage"
-type = "forbidden"
-source_modules = ["baibai_engine.machine_analysis.observations.prices.benchmark_observation"]
-forbidden_modules = ["baibai_engine.storage"]
-
-[[tool.importlinter.contracts]]
 name = "portfolio decision references do not recheck research eligibility"
 type = "forbidden"
 source_modules = ["baibai_engine.portfolio.ledger.decision_references"]

@@ -12,9 +12,7 @@ import pytest
 import yaml
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
-from tests.helpers.outcome_publication import _publication
 
-from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -147,14 +145,10 @@ def test_real_materialize_protects_private_validation_and_preserves_success(
         app,
         load_portfolio_ledger(ROOT / "tests/fixtures/portfolio-ledger/representative.yaml"),
     )
-    PortfolioOutcomeStore(app).publish(_publication())
     if invalid_outcome:
         with closing(sqlite3.connect(app)) as connection, connection:
-            payload = json.loads(
-                connection.execute("SELECT payload FROM portfolio_outcome").fetchone()[0]
-            )
-            payload["portfolio_twr_pct"] = canary
-            connection.execute("UPDATE portfolio_outcome SET payload=?", (json.dumps(payload),))
+            connection.execute("CREATE TABLE portfolio_outcome (payload TEXT)")
+            connection.execute("INSERT INTO portfolio_outcome VALUES (?)", (canary,))
     market = tmp_path / "stores/market/market.sqlite"
     market.parent.mkdir(parents=True)
     with closing(open_connection(market)):
@@ -174,12 +168,7 @@ def test_real_materialize_protects_private_validation_and_preserves_success(
     dashboard = json.loads((tmp_path / "direct/views/portfolio-dashboard.json").read_text())
     assert dashboard["ledger_error"] is None
     assert dashboard["holdings"][0]["quantity"] == 200
-    outcomes = json.loads((tmp_path / "direct/views/outcomes.json").read_text())
-    if invalid_outcome:
-        assert outcomes == {"error": "保存済み運用成績を読み取れません。", "outcomes": []}
-    else:
-        assert outcomes["error"] is None
-        assert outcomes["outcomes"][0]["portfolio_twr_pct"] == 10.2
+    assert dashboard["executions"]
     results = _run_steps(steps, tmp_path, env)
     assert results[-1].returncode == direct.returncode
     assert canary not in "".join(item.stdout + item.stderr for item in results)
@@ -188,8 +177,7 @@ def test_real_materialize_protects_private_validation_and_preserves_success(
     commands = ["pull-app", "materialize", "upload-portfolio-views"]
     for directory in ("direct", "serving"):
         assert {source.name for source in (tmp_path / directory / "views").iterdir()} == {
-            "portfolio-dashboard.json",
-            "outcomes.json",
+            "portfolio-dashboard.json"
         }
     for source in (tmp_path / "direct/views").iterdir():
         assert canary not in source.read_text()

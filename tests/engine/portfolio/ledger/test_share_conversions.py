@@ -9,7 +9,6 @@ from fractions import Fraction
 import pytest
 import yaml
 from tests.engine.portfolio.holdings.test_current_quotes import _seed_calendar
-from tests.engine.portfolio.performance.test_calculate import _benchmark
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.screening_sqlite import seed_daily_bars
 
@@ -28,10 +27,6 @@ from baibai_engine.portfolio.ledger.events import (
     replay_events_through,
 )
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_engine.portfolio.performance.calculate import (
-    compute_portfolio_outcome,
-    outcome_to_payload,
-)
 from baibai_web.readmodel.builders import dashboard
 from baibai_web.sources.db_sources import CurrentJpMarketSource, DbLedgerSource
 
@@ -178,6 +173,14 @@ def test_consolidation_keeps_fractional_fifo_pieces_and_records_odd_lot_facts(tm
     _sell(service, 50, "second")
     assert _state(service).lots["1234"] == []
     assert _state(service).realized_gross_pnl_yen == 55000 - 300300
+    rows = replay_events_through(service.load().events, NOW, include_executions=True).executions
+    first, second = [row for row in rows if row.event.side == "sell"]
+    assert [lot.purchase.execution_id for lot in first.purchase_lots] == ["buy-0", "buy-1"]
+    assert [lot.quantity for lot in first.purchase_lots] == [Fraction(100, 3), Fraction(50, 3)]
+    assert all(lot.converted for lot in (*first.purchase_lots, *second.purchase_lots))
+    assert [lot.cost_yen for lot in first.purchase_lots] == [100000, 50050]
+    assert first.gross_pnl_yen == 27500 - 150050
+    assert second.gross_pnl_yen == 27500 - 150250
 
 
 @pytest.mark.parametrize("when", ["2026-10-02T00:00:00+09:00", "2026-10-02T14:00:00+09:00"])
@@ -364,34 +367,6 @@ def test_confirmation_does_not_hide_other_basis_or_price_gaps(tmp_path, damage):
     assert snapshot.available_cash_yen == 900000
 
 
-@pytest.mark.parametrize("received_factor", [0.5, 1.0])
-def test_conversion_is_not_external_flow_and_preserves_twr(tmp_path, received_factor):
-    raw = _ledger().model_dump(mode="json")
-    for event in raw["events"]:
-        event["occurred_at"] = event["occurred_at"].replace("2026-10-01", "2025-01-06")
-    service = _service(tmp_path, document=PortfolioLedgerDocument.model_validate(raw))
-    document = _apply(service, basis_date=date(2026, 1, 5))
-    bars = tuple(
-        JQuantsDailyBar("1234", day, price, None, adjustment_factor=factor, ex_right_type=kind)
-        for day, price, factor, kind in [
-            (date(2025, 1, 6), 1000, 1, None),
-            (date(2026, 1, 5), 500, received_factor, "1"),
-            (date(2026, 1, 6), 500, 1, None),
-        ]
-    )
-    result = compute_portfolio_outcome(
-        document, _benchmark(), business_days=tuple(bar.traded_at for bar in bars), bars=bars
-    )
-    if received_factor != 0.5:
-        assert result.status == "unresolved"
-        assert result.reason == "corporate_action_unresolved"
-        return
-    assert result.status == "resolved"
-    assert result.portfolio_twr_pct == 0
-    assert result.ending_holdings_market_value_yen == 100000
-    assert result.ending_cash_yen == 900000
-
-
 @pytest.mark.parametrize(
     ("second_quote", "total_mark", "emitted_mark"),
     [("400.1", "20005.0", 20005), ("400.2", "20007.5", 20008)],
@@ -414,8 +389,7 @@ def test_reference_marks_keep_sub_yen_precision_until_whole_yen_output(
     )
     _apply(app, **changes)
     ledger = _apply(app, **changes, ticker="5678", action_id="synthetic-other-consolidation")
-    benchmark = _benchmark()
-    start, end = benchmark.period_start_date, benchmark.period_end_date
+    start, end = date(2025, 1, 6), date(2026, 1, 6)
     market = tmp_path / "market.sqlite"
     days = tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
     business_days = tuple(day for day in days if day.weekday() < 5)
@@ -462,13 +436,6 @@ def test_reference_marks_keep_sub_yen_precision_until_whole_yen_output(
     assert held["1234"].market_value_yen == 10003
     assert held["1234"].unrealized_pnl_yen == 3
 
-    outcome = compute_portfolio_outcome(ledger, benchmark, business_days=business_days, bars=bars)
-    assert outcome.status == "resolved"
-    assert outcome.portfolio_twr_pct == pytest.approx(
-        float((Decimal(total_mark) - 20000) / 10_000), abs=1e-10
-    )
-    assert outcome_to_payload(outcome)["ending_holdings_market_value_yen"] == emitted_mark
-    assert type(outcome_to_payload(outcome)["ending_holdings_market_value_yen"]) is int
     with pytest.raises(PortfolioLedgerError, match="sell execution notional must reconcile"):
         build_sell_execution_draft(
             app, occurred_at=at, now=at, ticker="1234", quantity=25, price_yen=Decimal("400.1")

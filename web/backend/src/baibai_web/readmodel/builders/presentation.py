@@ -2,9 +2,14 @@
 
 from datetime import date, datetime, timedelta
 
-from baibai_engine.portfolio.ledger.events import HoldingSnapshot, ValuationYen, round_valuation_yen
+from baibai_engine.portfolio.ledger.events import (
+    ExecutionHistoryEntry,
+    HoldingSnapshot,
+    ValuationYen,
+    round_valuation_yen,
+)
 from baibai_engine.primitives.time import JST as _JST
-from baibai_web.readmodel.models import HoldingView
+from baibai_web.readmodel.models import ExecutionView, HoldingView, PurchaseLotView
 
 
 def reservation_last_valid_day(expires_at: datetime) -> date:
@@ -44,3 +49,31 @@ def percentage(
         return None
     ratio = float(numerator / denominator * 100)
     return ratio if digits is None else round(ratio, digits)
+
+
+def execution_view(
+    execution: ExecutionHistoryEntry, *, security_name: str | None, basis_unresolved: bool
+) -> ExecutionView:
+    event = execution.event
+    return ExecutionView(
+        ticker=event.ticker,
+        company_name=security_name,
+        side=event.side,
+        occurred_on=event.occurred_on or event.occurred_at.astimezone(_JST).date(),
+        quantity=event.quantity,
+        price_yen=format(event.price_yen, "f"),
+        gross_pnl_yen=None if basis_unresolved else execution.gross_pnl_yen,
+        purchase_lots=[]
+        if basis_unresolved
+        else [
+            PurchaseLotView(
+                occurred_on=lot.purchase.occurred_on
+                or lot.purchase.occurred_at.astimezone(_JST).date(),
+                price_yen=format(lot.purchase.price_yen, "f"),
+                quantity=str(lot.quantity),
+                cost_yen=lot.cost_yen,
+                converted=lot.converted,
+            )
+            for lot in execution.purchase_lots
+        ],
+    )

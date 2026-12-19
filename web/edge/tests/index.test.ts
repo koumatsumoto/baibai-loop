@@ -104,10 +104,11 @@ describe('view routing', () => {
     expect(await response.json()).toMatchObject(payload)
   })
 
-  it.each(['/api/proposal/latest', '/api/us-proposal/latest', '/api/proposal/history', '/api/tasks', '/api/screening/latest', '/api/market-context', '/api/operations', '/api/daily-delta', '/api/lake/current', '/api/lake/object?key=x', '/api/stock-assessments', '/api/investment-proposals', '/api/securities/7203'])('retires %s without reading R2', async path => {
+  it.each(['/api/proposal/latest', '/api/us-proposal/latest', '/api/proposal/history', '/api/tasks', '/api/screening/latest', '/api/market-context', '/api/operations', '/api/daily-delta', '/api/lake/current', '/api/lake/object?key=x', '/api/stock-assessments', '/api/investment-proposals', '/api/securities/7203', '/api/outcomes'])('retires %s without reading R2', async path => {
     const get = vi.fn()
-    const response = await handleRequest(request(path), environment(get))
-    expect(response.status).toBe(404)
+    const env = environment(get)
+    expect((await handleRequest(request(path, null), env)).status).toBe(401)
+    expect((await handleRequest(request(path), env)).status).toBe(404)
     expect(get).not.toHaveBeenCalled()
   })
 

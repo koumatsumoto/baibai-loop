@@ -1,4 +1,4 @@
-"""保有資産の評価と運用成績の計算に使う終値・株数の基準・取引日を読む。
+"""保有資産の評価に使う終値・株数の基準・取引日を読む。
 
 銘柄ごとに古い値で補うと評価日が混在するため、市場全体で観測した直近取引日の
 未調整終値だけを使う。価格や株数を期間内で比較できるかは、終値の取得とは別に判定する。
@@ -228,18 +228,18 @@ def market_basis_is_confirmed(
     return True
 
 
-def has_received_share_action(
+def unmatched_share_action_days(
     connection: sqlite3.Connection,
     *,
     ticker: str,
     after: date,
     through: date,
     conversions: tuple[ShareConversionEvent, ...] = (),
-) -> bool:
-    """Detect received unit changes during a closed holding, without inventing missing ones.
+) -> tuple[date, ...]:
+    """Read actual, unmatched unit-action observations without a quote or calendar.
 
-    Closed positions need no current quote or complete historical calendar. Only
-    received action evidence can contradict their reported zero balance.
+    A recorded missing or contradictory split ratio cannot confirm sold units.
+    No received unit signal is different from an unresolved received signal.
     """
     confirmed_days = {
         event.occurred_on.isoformat()
@@ -255,11 +255,15 @@ def has_received_share_action(
     rows = connection.execute(
         "SELECT traded_at, adjustment_factor, ex_right_type FROM jquants_daily_bars "  # nosec B608
         "WHERE ticker = ? AND traded_at > ? AND traded_at <= ? "
-        "AND (adjustment_factor != 1 OR ex_right_type IN ('1', '2')" + extra + ")",
+        "AND (adjustment_factor != 1 OR ex_right_type IN ('1', '2')"
+        + extra
+        + ") ORDER BY traded_at",
         (ticker, after.isoformat(), through.isoformat(), *sorted(confirmed_days)),
     ).fetchall()
-    return any(
-        not matches_share_conversion(
+    return tuple(
+        date.fromisoformat(str(traded_at))
+        for traded_at, factor, kind in rows
+        if not matches_share_conversion(
             conversions,
             ticker=ticker,
             day=date.fromisoformat(str(traded_at)),
@@ -282,5 +286,4 @@ def has_received_share_action(
             )
             != 1.0
         )
-        for traded_at, factor, kind in rows
     )

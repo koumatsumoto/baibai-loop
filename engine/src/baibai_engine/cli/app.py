@@ -63,7 +63,7 @@ DOMAINS: Mapping[str, Domain] = {
     ),
     "portfolio": Domain(
         module="baibai_engine.cli.portfolio",
-        summary="portfolio ledger, human-reported broker fact drafts, and portfolio outcomes",
+        summary="portfolio ledger and human-reported broker fact drafts",
     ),
     "investment-judgment": Domain(
         module="baibai_engine.cli.investment_judgment",
