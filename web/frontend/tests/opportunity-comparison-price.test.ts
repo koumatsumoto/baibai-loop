@@ -92,7 +92,8 @@ describe('dividend-excluded price comparison', () => {
     for (const html of [detail, list]) {
       expect(html.match(/比較未確認/g)).toHaveLength(1)
       expect(html).toContain('1,030 JPY')
-      expect(html).toContain('2026-12-09')
+      expect(html).toContain('評価日 <time dateTime="2026-12-10">2026-12-10</time>')
+      expect(html).not.toContain('2026-12-09')
       expect(html).not.toMatch(/割安度（価値比）|配当抜き|推定1株価値|9\.1%|比較価格（試算）/)
     }
     expect(detail).toContain('70 JPY（6.8%）')
