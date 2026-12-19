@@ -592,9 +592,11 @@ def test_comparison_does_not_replace_an_invalid_observed_price_basis():
         calculate(CalculationInput.model_validate(payload))
 
 
-def test_cli_comparison_does_not_change_input_or_create_files(tmp_path, capsys):
-    payload = inputs_payload()
-    payload["price_comparison"] = {"price_yen": 900, "hypothetical_quantity": 100}
+@pytest.mark.parametrize("with_waiting", [False, True], ids=["comparison", "waiting"])
+def test_cli_comparison_does_not_change_input_or_create_files(tmp_path, capsys, with_waiting):
+    payload = _waiting_input() if with_waiting else inputs_payload()
+    if not with_waiting:
+        payload["price_comparison"] = {"price_yen": 900, "hypothetical_quantity": 100}
     path = tmp_path / "inputs.json"
     path.write_text(json.dumps(payload))
     before = path.read_bytes()
@@ -603,9 +605,25 @@ def test_cli_comparison_does_not_change_input_or_create_files(tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.err == ""
     result = json.loads(captured.out)
-    assert result["projection_numbers"]["price_yen"] == 1000
-    assert result["price_comparison_numbers"]["hypothetical_outlay_yen"] == "90000"
+    assert result["projection_numbers"]["price_yen"] == (100 if with_waiting else 1000)
+    assert result["price_comparison_numbers"]["hypothetical_outlay_yen"] == (
+        "19000" if with_waiting else "90000"
+    )
+    assert ("waiting_paths" in result) == with_waiting
     assert path.read_bytes() == before
+    assert set(tmp_path.rglob("*")) == paths_before
+
+    price_source = next(
+        source for source in payload["input_snapshot"]["sources"] if source["source_id"] == "price"
+    )
+    price_source["ticker"] = "9876"
+    path.write_text(json.dumps(payload))
+    mismatched = path.read_bytes()
+    assert main([str(path)]) == 2
+    rejected = capsys.readouterr()
+    assert rejected.out == ""
+    assert rejected.err == "error: valuation price source ticker mismatch\n"
+    assert path.read_bytes() == mismatched
     assert set(tmp_path.rglob("*")) == paths_before
 
 
