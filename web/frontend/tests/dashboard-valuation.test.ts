@@ -41,6 +41,26 @@ function render(data: DashboardView): string {
 }
 
 describe('Dashboard valuation display', () => {
+  it('keeps the existing info buttons at the right of asset labels and wrapping header totals', () => {
+    const allocation = render(dashboard({ total_capital_yen: null }))
+    const holdings = (quantityUnresolved: boolean) => renderToStaticMarkup(
+      createElement(HoldingsTable, {
+        holdings: [], warnings: [], quantityUnresolved,
+        unrealizedPnlYen: 123_456_789, unrealizedPnlPct: 120.25,
+      }),
+    )
+    const pending = renderToStaticMarkup(createElement(PendingOrdersCard, {
+      reservations: [], generatedAt: '2026-09-24T20:00:00+09:00',
+    }))
+    const trigger = (label: string) => new RegExp(`<button[^>]*aria-label="${label}の説明"[^>]*class="[^"]*size-11[^"]*"[^>]*>`)
+    expect(allocation).toMatch(new RegExp(`justify-between[^>]*>[\\s\\S]*>資産と損益</div>${trigger('資産と損益').source}`))
+    expect(holdings(false)).toMatch(new RegExp(`flex min-w-0 flex-1 flex-wrap[^>]*>[\\s\\S]*>保有銘柄</div>[\\s\\S]*0 銘柄[\\s\\S]*評価損益 合計[\\s\\S]*123,456,789[\\s\\S]*</div></div>${trigger('保有銘柄').source}`))
+    expect(pending).toMatch(new RegExp(`>未約定注文</div>[\\s\\S]*0 件</span></div>${trigger('未約定注文').source}`))
+    expect(holdings(true)).toContain('台帳上の保有記録')
+    expect(holdings(true)).toContain('保有銘柄・株数は未照合です。')
+    expect(holdings(true)).not.toContain('の説明"')
+  })
+
   it('keeps the asset amounts readable if the optional chart fails to load', async () => {
     vi.resetModules()
     const load = vi.fn(() => { throw new Error('synthetic chart load error') })
@@ -117,8 +137,9 @@ describe('Dashboard valuation display', () => {
       createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
     ))
     expect(html).toContain('未約定注文')
-    expect(html).toMatch(/買[\s\S]*1111/)
-    expect(html).toMatch(/売[\s\S]*2222/)
+    expect(html).toMatch(/data-slot="table-container"[^>]*overflow-x-auto/)
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>買付<\/span><span[^>]*>1111<\/span>/)
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>売却<\/span><span[^>]*>2222<\/span>/)
     expect(html).toContain('￥200,000')
     expect(html).not.toContain('￥90,000')
     expect(html.match(/今週中/g)).toHaveLength(2)
@@ -221,16 +242,16 @@ describe('Dashboard valuation display', () => {
   })
 
   it.each([
-    ['40000', 100, 3_999_999, 4_000_000, 1, 100 / 3_999_999, '0%超'],
-    ['40000', 100, 4_000_001, 4_000_000, -1, -100 / 4_000_001, '0%未満'],
+    ['40000', 100, 3_999_999, 4_000_000, 1, 100 / 3_999_999, '0.0%超'],
+    ['40000', 100, 4_000_001, 4_000_000, -1, -100 / 4_000_001, '0.0%未満'],
     ['40000', 100, 4_000_000, 4_000_000, 0, -0, '0.0%'],
     ['79.9', 5, 400, 400, 0, -0.125, '-0.1%'],
     ['80.0', 5, 400, 400, 0, 0, '0.0%'],
     ['80.1', 5, 400, 401, 1, 0.125, '+0.1%'],
     ['2003', 100, 200_000, 200_300, 300, 0.15, '+0.2%'],
     ['1997', 100, 200_000, 199_700, -300, -0.15, '-0.2%'],
-    ['4001', 100, 400_000, 400_100, 100, 0.025, '+0.025%'],
-    ['3999', 100, 400_000, 399_900, -100, -0.025, '-0.025%'],
+    ['4001', 100, 400_000, 400_100, 100, 0.025, '0.0%超'],
+    ['3999', 100, 400_000, 399_900, -100, -0.025, '0.0%未満'],
     ['202.50', 25, 5_010, 5_063, 53, 1.0479041916167664, '+1.0%'],
     ['20209.8', 5, 100_000, 101_049, 1_049, 1.049, '+1.0%'],
   ] as const)('renders the supplied return without a second rounding at a %s yen mark', (price, quantity, cost, value, yen, pct, label) => {
@@ -344,7 +365,7 @@ describe('Dashboard valuation display', () => {
       })),
     ))
     expect(html).toContain('銘柄集中度 · 1234')
-    expect(html).toContain('保有時価＋買付予約額は総資産の30.00%（目安 20.00%）。')
+    expect(html).toContain('保有時価＋買付予約額は総資産の30.0%（目安 20.0%）。')
     expect(html).not.toContain('丸め前')
     expect(html).not.toContain('追加購入')
   })

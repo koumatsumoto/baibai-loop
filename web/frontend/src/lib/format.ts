@@ -97,67 +97,39 @@ export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): st
   return `約${formatLocalAmount(amount, currency)}`
 }
 
-const fractionPercentStyle = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 4 })
+const percentPrecision = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const
+const fractionPercent = new Intl.NumberFormat('ja-JP', { ...percentPrecision, style: 'percent' })
+const plainPercent = new Intl.NumberFormat('ja-JP', { ...percentPrecision, useGrouping: false })
+const signedPercent = new Intl.NumberFormat('ja-JP', {
+  ...percentPrecision, useGrouping: false, signDisplay: 'exceptZero',
+})
+const ZERO_PERCENT = '0.0%'
 
-/** Fraction in the published assessment, e.g. 0.2 is 20%, not 0.2%. */
-export function formatFraction(value: string): string {
-  return fractionPercentStyle.format(Number(value))
+function keepDirectionAtZero(formatted: string, sign: number): string {
+  if (formatted !== ZERO_PERCENT && formatted !== `-${ZERO_PERCENT}`) return formatted
+  return sign > 0 ? `${ZERO_PERCENT}超` : sign < 0 ? `${ZERO_PERCENT}未満` : ZERO_PERCENT
 }
 
-/** Signed comparisons distinguish a rounded zero from genuine parity. */
+/** Saved decimal fractions go straight to Intl so conversion to Number cannot change a rounding tie. */
 export function formatComparisonFraction(value: string): string {
-  const number = Number(value)
-  if (number === 0) return '0%'
-  const formatted = formatFraction(value)
-  if (formatted === '-0%') return '0%未満'
-  return formatted === '0%' ? '0%超' : formatted
+  const sign = !/[1-9]/.test(value) ? 0 : value.startsWith('-') ? -1 : 1
+  return keepDirectionAtZero(fractionPercent.format(value as `${number}`), sign)
 }
 
-const valueDiscountStyle = new Intl.NumberFormat('ja-JP', {
-  style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1,
-})
-
-/** 割安度は1桁。0.0%に丸められる増減も、価格と価値の一致とは区別する。 */
-export function formatValueDiscount(value: string): string {
-  const formatted = valueDiscountStyle.format(Number(value))
-  if (formatted !== '0.0%' && formatted !== '-0.0%') return formatted
-  if (!/[1-9]/.test(value)) return '0.0%'
-  return value.startsWith('-') ? '0%未満' : '0%超'
-}
-
-/** A rounded probability is not the same as an impossible or certain outcome. */
+/** Do not present a probability rounded to 0 or 100 as impossible or certain. */
 export function formatProbability(value: string): string {
-  if (/^-?0+(?:\.0+)?$/.test(value)) return '0%'
-  const formatted = formatFraction(value)
-  // The published value is a fixed decimal string; Number can round it to 1.
-  if (formatted === '0%') return '0.0001%未満'
-  return formatted === '100%' && !/^0*1(?:\.0+)?$/.test(value) ? '99.9999%超' : formatted
+  if (!/[1-9]/.test(value)) return ZERO_PERCENT
+  const formatted = fractionPercent.format(value as `${number}`)
+  if (formatted === ZERO_PERCENT) return '0.1%未満'
+  return formatted === '100.0%' && !/^0*1(?:\.0+)?$/.test(value) ? '99.9%超' : formatted
 }
 
-interface PctOptions {
-  readonly digits?: number
-  readonly sign?: boolean
-}
-
-const signedRate = (maximumFractionDigits: number) => new Intl.NumberFormat('ja-JP', {
-  minimumFractionDigits: 1, maximumFractionDigits, signDisplay: 'exceptZero', useGrouping: false,
-})
-const returnPct = signedRate(1)
-const smallReturnPct = signedRate(4)
-
-/** Format a value already in percent, e.g. 12.3 as `12.3%`. */
-export function formatPct(value: number, { digits = 1, sign = false }: PctOptions = {}): string {
-  // 1円の値動きが ±0.0% に見えないよう、0.1% 未満だけ桁を増やす。
-  if (sign && digits === 1) {
-    return `${(Math.abs(value) < 0.1 ? smallReturnPct : returnPct).format(value)}%`
-  }
-  const prefix = sign && value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(digits)}%`
+/** Dashboard rates are already in percent (12.3 means 12.3%). */
+export function formatPct(value: number, { sign = false }: { sign?: boolean } = {}): string {
+  return `${(sign ? signedPercent : plainPercent).format(value === 0 ? 0 : value)}%`
 }
 
 /** 実測の保有損益は、表示桁に満たない増減も横ばいと区別する。 */
 export function formatHoldingPnlPct(value: number): string {
-  const formatted = formatPct(value, { sign: true })
-  if (value === 0 || formatted !== '0.0%') return formatted
-  return value > 0 ? '0%超' : '0%未満'
+  return keepDirectionAtZero(formatPct(value, { sign: true }), value)
 }

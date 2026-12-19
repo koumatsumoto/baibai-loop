@@ -12,7 +12,7 @@ import type {
 import { useDashboard } from '../api/use-dashboard'
 import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
-import { LoadingPage } from '../components/LoadingIndicator'
+import { LoadingIndicator } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
 import { PctBadge } from '../components/PctBadge'
 import { SectionCard } from '../components/SectionCard'
@@ -24,6 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
 import { EXECUTION_HISTORY_PATH } from '../lib/nav'
+import { TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -69,7 +70,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
     <Card className="overflow-hidden py-0 shadow-sm">
       <div className="grid min-w-0 lg:grid-cols-[minmax(320px,0.8fr)_1.2fr]">
         <div className="flex min-w-0 flex-col border-b p-5 lg:border-r lg:border-b-0 sm:p-6">
-          <CardHeader className="flex flex-row items-center gap-1.5 px-0 pb-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 px-0 pb-2">
             <CardTitle aria-level={2} className="text-base" role="heading">資産と損益</CardTitle>
             <InfoHint label="資産と損益">{HINT.allocation}</InfoHint>
           </CardHeader>
@@ -152,8 +153,8 @@ const CONCENTRATION_LABEL = new Map([
 ])
 
 function warningCopy(warning: WarningView) {
-  const actual = formatPct(warning.actual_pct, { digits: 2 })
-  const threshold = formatPct(warning.warning_pct, { digits: 2 })
+  const actual = formatPct(warning.actual_pct)
+  const threshold = formatPct(warning.warning_pct)
   const label = CONCENTRATION_LABEL.get(warning.code)
   // 表示上は同じ値でも、警告は丸め前の比率で判定される。
   if (label) {
@@ -213,7 +214,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
       description={recordedOnly ? '保有銘柄・株数は未照合です。' : undefined}
       hint={recordedOnly ? undefined : HINT.holdings}
       meta={(
-        <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 text-xs">
           <Badge variant="secondary">{recordedOnly ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
           <span className="text-muted-foreground">{recordedOnly ? '記録行の評価損益' : '評価損益 合計'}</span>
           {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
@@ -287,7 +288,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
       </TableRow></TableHeader>
       <TableBody>{reservations.map((reservation) => <TableRow key={reservation.reservation_id}>
         <TableCell className="pl-5 sm:pl-6">
-          <span className="mr-2">{reservation.side === 'sell' ? '売' : '買'}</span>
+          <span className="mr-1">{TRADE_SIDE_LABELS[reservation.side]}</span>
           <span className="font-mono font-semibold text-foreground">{reservation.ticker}</span>
           {reservation.route_label && <span className="ml-2 text-xs text-muted-foreground">{reservation.route_label}</span>}
         </TableCell>
@@ -362,11 +363,9 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
 export function DashboardPage() {
   const { data, error } = useDashboard()
 
-  if (data === null && error === null) {
-    return <LoadingPage label="資産状況を読み込んでいます" />
-  }
   return (
     <PageShell title="資産状況">
+      {data === null && error === null && <LoadingIndicator label="資産状況を読み込んでいます" />}
       {error !== null && (
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       )}

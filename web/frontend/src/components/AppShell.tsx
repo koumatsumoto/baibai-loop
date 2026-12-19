@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router'
 import { Activity, ExternalLink, FileText, LayoutDashboard } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
+import { LoadingIndicator } from './LoadingIndicator'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { readSystemDates, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
@@ -19,7 +20,7 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="ml-auto tabular-nums whitespace-nowrap">
-        {value === undefined ? '読込中' : typeof value === 'string' ? DATE_STATUS[value] : (
+        {value === undefined ? <span aria-hidden="true">—</span> : typeof value === 'string' ? DATE_STATUS[value] : (
           <time dateTime={value.dateTime}>{formatJstDateTime(value.dateTime)}{value.dateTime.length > 10 && ' JST'}</time>
         )}
       </dd>
@@ -28,9 +29,13 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
 }
 
 export function SystemInfo({ dates }: { dates: SystemDates }) {
+  const pending = [dates.generated, dates.ledger, dates.valuation, dates.JP, dates.US].some(date => date === undefined)
   return (
     <>
-      <h2 className="text-sm font-semibold">システム情報</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold">システム情報</h2>
+        {pending && <LoadingIndicator compact label="システム情報を読み込んでいます" />}
+      </div>
       <dl aria-live="polite" className="mt-2 grid gap-2 text-xs leading-relaxed">
         <DateRow label="資産データ生成" value={dates.generated} />
         <DateRow label="台帳最終記録" value={dates.ledger} />

@@ -47,7 +47,7 @@ function modelRows(html: string) {
 describe('model chart in a published opportunity', () => {
   it('puts the labeled model figure after valuation, countercase and revisit conditions', () => {
     const html = renderReport(judgments)
-    expect(html).toMatch(/割安の根拠あり[\s\S]*20\.0%[\s\S]*25%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>/)
+    expect(html).toMatch(/割安の根拠あり[\s\S]*20\.0%[\s\S]*25\.0%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>/)
     const label = html.match(/<figure\b[^>]*aria-labelledby="([^"]+)"/)?.[1]
     expect(label).toBeTruthy()
     expect(html).toContain(`id="${label}">7モデルの評価</h3>`)

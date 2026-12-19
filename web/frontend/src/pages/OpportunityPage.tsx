@@ -9,7 +9,7 @@ import {
 import { pageReads } from '../api/page-reads'
 import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
 import type { OpportunityItem, OpportunityScenario, OpportunityView } from '../api/types'
-import { InfoHint } from '../components/InfoHint'
+import { LoadingIndicator } from '../components/LoadingIndicator'
 import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
@@ -17,7 +17,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatComparisonFraction, formatLocalAmount, formatProbability, formatValueDiscount } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { reportFocusTarget } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -92,14 +92,13 @@ function candidateList(items: OpportunityItem[]) {
   }
   const choices = rows.map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
-    const separateQuoteDate = item.quote_date !== item.as_of
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
     const comparisonReady = item.comparison_quote_price != null
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = comparisonReady && item.value_discount == null ? item.current_value_per_share : null
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
-      : comparisonReady && item.value_discount != null ? formatValueDiscount(item.value_discount) : null
+      : comparisonReady && item.value_discount != null ? formatComparisonFraction(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
@@ -134,11 +133,9 @@ function candidateList(items: OpportunityItem[]) {
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
           <span className={cn('grid min-h-10 content-center gap-1', chart && 'pr-10')}>
-            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}{separateQuoteDate && (
-              <>（価格日 <time dateTime={item.quote_date}>{item.quote_date}</time>）</>
-            )}</span>
+            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}</span>
             <span className="flex flex-wrap gap-x-1">
-              <span>{separateQuoteDate ? '評価' : '価格・評価日'} <time dateTime={item.as_of}>{item.as_of}</time></span>
+              <span>評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>
               <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
             </span>
           </span>
@@ -158,20 +155,19 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
     <SectionCard
       title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
       description={scale > 0 ? '条件別累計収益率' : undefined}
-      meta={items.length > 0 && (
-        <InfoHint label="レポート一覧" className="size-11">
-          <div className="grid gap-2">
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
-                <span className="inline-flex items-center gap-1" key={label}><Icon aria-hidden="true" className={`size-4 ${color}`} />{label}</span>
-              ))}
-            </div>
-            {scale > 0 && <p>棒の両端は、銘柄ごとの評価期間における累計収益率の最小値と最大値です。目盛りは一覧で共通で、中央は0%です。</p>}
-            {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</p>}
-            {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）：推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。</p>}
+      hint={items.length > 0 ? (
+        <div className="grid gap-2">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
+              <span className="inline-flex items-center gap-1" key={label}><Icon aria-hidden="true" className={`size-4 ${color}`} />{label}</span>
+            ))}
           </div>
-        </InfoHint>
-      )}
+          {scale > 0 && <p>棒の両端は、銘柄ごとの評価期間における累計収益率の最小値と最大値です。目盛りは一覧で共通で、中央は0.0%です。</p>}
+          {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</p>}
+          {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）：推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。</p>}
+        </div>
+      ) : undefined}
+      hintLabel="レポート一覧"
     >
       <ul className="divide-y [&>li]:relative">
         {choices.map(({ id, search, sectorIcon, chartButton, content }) => (
@@ -263,7 +259,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           </Link>
         ))}
       </nav>
-      {state.status === 'loading' && <p role="status">評価を読み込んでいます。</p>}
+      {state.status === 'loading' && <LoadingIndicator label="評価を読み込んでいます" />}
       {state.status === 'unpublished' && <p role="status">この市場の評価は未公開です。</p>}
       {state.status === 'unauthorized' && <p role="alert">認証が必要です。</p>}
       {state.status === 'error' && (
