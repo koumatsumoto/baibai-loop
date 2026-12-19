@@ -153,8 +153,8 @@ const CONCENTRATION_LABEL = new Map([
 ])
 
 function warningCopy(warning: WarningView) {
-  const actual = formatPct(warning.actual_pct, { digits: 2 })
-  const threshold = formatPct(warning.warning_pct, { digits: 2 })
+  const actual = formatPct(warning.actual_pct)
+  const threshold = formatPct(warning.warning_pct)
   const label = CONCENTRATION_LABEL.get(warning.code)
   // 表示上は同じ値でも、警告は丸め前の比率で判定される。
   if (label) {
