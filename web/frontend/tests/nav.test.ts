@@ -191,7 +191,8 @@ describe('deep links into the current market publication', () => {
       evidence: [{ label: '半期報告書', public_url: official }, { label: '保存資料' }],
     } satisfies OpportunityItem
     const html = await renderPublication('/opportunities/jp?assessment=current#sources', { ...view, market: 'JP', items: [jp] })
-    expect(html).toMatch(/評価の根拠<\/h3>[\s\S]*?href="#countercase">反証へ<\/a>[\s\S]*?href="#sources">出典へ<\/a>/)
+    expect(html).toMatch(/<div class="flex flex-wrap items-baseline justify-between gap-x-3"><h3 class="text-lg font-semibold">割安の判断は未確定<\/h3><a [^>]*href="#countercase">反証へ<\/a><\/div>/)
+    expect(html).toMatch(/評価の根拠<\/h3><a [^>]*href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/id="sources" tabindex="-1">出典<\/h3>[\s\S]*?href="https:\/\/disclosure2dl\.edinet-fsa\.go\.jp\/searchdocument\/pdf\/S100Z7NE\.pdf"[\s\S]*?>半期報告書<\/a>/)
     expect(html).toContain('<li>保存資料</li>')
     const evidenceLinks = [...html.matchAll(/<a\b([^>]*)>(反証へ|出典へ|半期報告書)<\/a>/g)]
