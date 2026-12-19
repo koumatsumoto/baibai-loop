@@ -7,6 +7,7 @@ import pytest
 from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
 
 from baibai_engine.cli.investment_judgment import main
+from baibai_engine.cli.opportunity import main as opportunity_main
 from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
@@ -59,29 +60,38 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
 
 
 @pytest.mark.parametrize(
-    ("operating_cash", "ppe_paid", "after_ppe"),
+    ("operating_cash", "ppe_paid", "intangible_paid", "after_ppe", "after_both"),
     [
-        (326_287_000_000, 166_436_000_000, 159_851_000_000),
-        (136_000_000, 12_532_000_000, -12_396_000_000),
-        (136_000_000, None, None),
+        (326_287_000_000, 166_436_000_000, 22, 159_851_000_000, 159_850_999_978),
+        (136_000_000, 12_532_000_000, 0, -12_396_000_000, -12_396_000_000),
+        (136_000_000, None, 22, None, None),
+        # 3834: published non-consolidated H1 S100ZFIH p.13, in JPY.
+        (1_416_000_000, 275_000_000, 1_171_000_000, 1_141_000_000, -30_000_000),
+        (100, 40, None, 60, None),
+        (100, 40, -7, 60, None),
+        (100, 40, False, 60, None),
+        (100, 40, "7", 60, None),
     ],
 )
 def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_unknown(
-    tmp_path, capsys, operating_cash, ppe_paid, after_ppe
+    tmp_path, capsys, operating_cash, ppe_paid, intangible_paid, after_ppe, after_both
 ):
     runs = tmp_path / "runs"
+    is_asahi_net_example = operating_cash == 1_416_000_000
+    source = "S100ZFIH" if is_asahi_net_example else "interim-fixture"
+    basis = "non_consolidated" if is_asahi_net_example else "consolidated"
     financial = {
         "financial": {
             "fcf_yield": None,
             "edinet_reported_flows": {
-                "source_doc_id": "interim-fixture",
+                "source_doc_id": source,
                 "amount_unit": "JPY",
                 "period_kind": "interim",
-                "consolidation_basis": "consolidated",
+                "consolidation_basis": basis,
                 "amounts": {
                     "operating_cash_flow": operating_cash,
                     "capex_ppe_reported": ppe_paid,
-                    "capex_intangible_reported": 22,
+                    "capex_intangible_reported": intangible_paid,
                 },
             },
         }
@@ -138,15 +148,37 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
     evidence = detail["model_inputs"]["securities"]["1234"]
     assert evidence["company_financials"] == financial
     note = evidence.get("reported_cash_after_ppe")
+    evidence_args = [
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        "JP",
+        "--generation-id",
+        gen.generation_id,
+        "--subject",
+        "1234",
+    ]
+    for model_args in ([], ["--model", "company_financials"]):
+        assert opportunity_main([*evidence_args, *model_args]) == 0
+        packet = json.loads(capsys.readouterr().out)
+        assert packet.get("reported_cash_after_ppe") == note
     if after_ppe is None:
         assert note is None
     else:
-        assert note["source_doc_id"] == "interim-fixture"
+        assert note["source_doc_id"] == source
         assert note["period_kind"] == "interim"
-        assert note["consolidation_basis"] == "consolidated"
+        assert note["consolidation_basis"] == basis
         assert note["amount_unit"] == "JPY"
         assert note["operating_cash_flow"] == operating_cash
         assert note["capex_ppe_reported"] == ppe_paid
         assert note["operating_cash_flow_after_ppe"] == after_ppe
         assert "FCF" in note["interpretation"]
+        if after_both is None:
+            assert "capex_intangible_reported" not in note
+            assert "operating_cash_flow_after_ppe_and_intangible" not in note
+        else:
+            assert note["capex_intangible_reported"] == intangible_paid
+            assert note["operating_cash_flow_after_ppe_and_intangible"] == after_both
+            assert "開示された有形・無形取得控除後の営業CF" in note["interpretation"]
     assert runs.read_bytes() == before

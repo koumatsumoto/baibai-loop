@@ -166,6 +166,13 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         if market == "JP":
             cash = result["reported_cash_after_ppe"]
             assert cash["operating_cash_flow_after_ppe"] == 20
+            assert cash["capex_intangible_reported"] == 20
+            assert cash["operating_cash_flow_after_ppe_and_intangible"] == 0
+            if "cash_flow_warning" in result:
+                assert result["cash_flow_warning"]["affected_amounts"] == [
+                    "operating_cash_flow_after_ppe",
+                    "operating_cash_flow_after_ppe_and_intangible",
+                ]
             assert cash["consolidation_basis"] == "non_consolidated"
             assert result["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
             assert result["valuation_scope_warning"]["affected_ratios"] == [
