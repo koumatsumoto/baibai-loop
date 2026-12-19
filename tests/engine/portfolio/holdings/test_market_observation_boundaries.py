@@ -60,7 +60,7 @@ def test_market_close_source_reports_schema_version_mismatch(tmp_path: Path) -> 
         )
 
 
-def test_market_close_source_never_uses_older_ticker_bar_when_market_wide_date_is_missing(
+def test_market_close_source_uses_latest_eligible_bar_per_ticker(
     tmp_path: Path,
 ) -> None:
     sqlite_path = tmp_path / "market.sqlite"
@@ -76,10 +76,10 @@ def test_market_close_source_never_uses_older_ticker_bar_when_market_wide_date_i
         sqlite_path=sqlite_path, ticker="2331", at=datetime(2026, 7, 13, 9, tzinfo=JST)
     )
 
-    assert resolved is None
+    assert resolved == UnadjustedCloseObservation(990.0, date(2026, 7, 9))
 
 
-def test_bulk_market_close_is_exact_and_reads_one_market_date_across_chunks(tmp_path):
+def test_bulk_market_close_is_exact_and_uses_one_snapshot_across_chunks(tmp_path):
     sqlite_path = tmp_path / "market.sqlite"
     day = date(2026, 7, 13)
     tickers = tuple(str(number) for number in range(5000, 5501))
@@ -108,14 +108,16 @@ def test_bulk_market_close_is_exact_and_reads_one_market_date_across_chunks(tmp_
         )
         assert reader.in_transaction
 
-    assert quotes == {ticker: UnadjustedCloseObservation(1000.0, day) for ticker in tickers}
-    assert len(statements) == 5
+    assert quotes == {
+        **{ticker: UnadjustedCloseObservation(1000.0, day) for ticker in tickers},
+        "2332": UnadjustedCloseObservation(800.0, date(2026, 7, 10)),
+    }
+    assert len(statements) == 4
     assert statements[0] == "PRAGMA user_version"
     assert "FROM source_coverage" in statements[1]
-    assert statements[2].startswith("SELECT MAX(traded_at)")
     assert all(
-        statement.startswith("SELECT ticker, close,") and "FROM jquants_daily_bars" in statement
-        for statement in statements[3:]
+        statement.startswith("WITH requested(ticker)") and "FROM jquants_daily_bars" in statement
+        for statement in statements[2:]
     )
 
 
