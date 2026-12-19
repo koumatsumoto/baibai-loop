@@ -88,7 +88,7 @@ _AMOUNT = (
 _PAR_FIRST_COMMON = re.compile(rf"{_AMOUNT} par value common stock\.?")
 _FRACTIONAL_CENTS = rf"(?:[0-9]+-)?{_FRACTION}\s+cents?"
 _PAR_CLAUSE = (
-    rf"(?:(?:no|without) par value(?: per share)?|"
+    rf"(?:(?:no|with no|without) par value(?: per share)?|"
     rf"(?:par|nominal) value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})"
     r"(?: per share| \(per share\)| each)?|"
     rf"(?:of\s+)?{_AMOUNT}(?:\s+(?:par|nominal) value)(?: per share| each)?|"
