@@ -22,10 +22,12 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
   return (
     <figure aria-labelledby={title} className="min-w-0 space-y-2">
       <figcaption>
-        <div className="flex items-center gap-1.5">
-          <h3 className="font-semibold" id={title}>7モデルの評価</h3>
-          <span className="text-sm tabular-nums text-muted-foreground">収録 {assessments.length}/7</span>
-          <InfoHint label="モデルの強さと信頼度" className="size-6">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            <h3 className="font-semibold" id={title}>7モデルの評価</h3>
+            <span className="text-sm tabular-nums text-muted-foreground">収録 {assessments.length}/7</span>
+          </div>
+          <InfoHint label="モデルの強さと信頼度">
             追い風は割安の仮説を支える材料、逆風はそれを弱める材料です。信頼度は根拠の確かさで、勝率ではありません。
             {assessments.length < 7 && ' 未収録は評価が掲載されていない状態で、中立や未調査を意味しません。'}
           </InfoHint>

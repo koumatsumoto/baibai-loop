@@ -41,6 +41,26 @@ function render(data: DashboardView): string {
 }
 
 describe('Dashboard valuation display', () => {
+  it('keeps the existing info buttons at the right of asset labels and wrapping header totals', () => {
+    const allocation = render(dashboard({ total_capital_yen: null }))
+    const holdings = (quantityUnresolved: boolean) => renderToStaticMarkup(
+      createElement(HoldingsTable, {
+        holdings: [], warnings: [], quantityUnresolved,
+        unrealizedPnlYen: 123_456_789, unrealizedPnlPct: 120.25,
+      }),
+    )
+    const pending = renderToStaticMarkup(createElement(PendingOrdersCard, {
+      reservations: [], generatedAt: '2026-09-24T20:00:00+09:00',
+    }))
+    const trigger = (label: string) => new RegExp(`<button[^>]*aria-label="${label}の説明"[^>]*class="[^"]*size-11[^"]*"[^>]*>`)
+    expect(allocation).toMatch(new RegExp(`justify-between[^>]*>[\\s\\S]*>資産と損益</div>${trigger('資産と損益').source}`))
+    expect(holdings(false)).toMatch(new RegExp(`flex min-w-0 flex-1 flex-wrap[^>]*>[\\s\\S]*>保有銘柄</div>[\\s\\S]*0 銘柄[\\s\\S]*評価損益 合計[\\s\\S]*123,456,789[\\s\\S]*</div></div>${trigger('保有銘柄').source}`))
+    expect(pending).toMatch(new RegExp(`>未約定注文</div>[\\s\\S]*0 件</span></div>${trigger('未約定注文').source}`))
+    expect(holdings(true)).toContain('台帳上の保有記録')
+    expect(holdings(true)).toContain('保有銘柄・株数は未照合です。')
+    expect(holdings(true)).not.toContain('の説明"')
+  })
+
   it('keeps the asset amounts readable if the optional chart fails to load', async () => {
     vi.resetModules()
     const load = vi.fn(() => { throw new Error('synthetic chart load error') })
