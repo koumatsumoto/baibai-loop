@@ -67,7 +67,7 @@ export function ExecutionHistoryCard({ value }: { value: unknown }) {
               </div>
               {item.purchase_lots.length > 0 && (
                 <div className="grid gap-1 border-l-2 pl-3 text-xs text-muted-foreground">
-                  <p>対応する買付</p>
+                  <p>対応する買付（台帳）</p>
                   <ul className="grid gap-1 tabular-nums">
                     {item.purchase_lots.map((lot, lotIndex) => (
                       <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
