@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from datetime import date
 
-from baibai_engine.portfolio.holdings.market_observations import unmatched_split_days
+from baibai_engine.portfolio.holdings.market_observations import unmatched_share_action_days
 from baibai_engine.portfolio.ledger.events import ExecutionEvent, ShareConversionEvent
 from baibai_engine.primitives.time import JST
 
@@ -27,7 +27,7 @@ def unresolved_sale_ids(
         last_sale = next((trade for trade in reversed(trades) if trade.side == "sell"), None)
         if last_sale is None:
             continue
-        days = unmatched_split_days(
+        days = unmatched_share_action_days(
             connection,
             ticker=ticker,
             after=trades[0].occurred_at.astimezone(JST).date(),

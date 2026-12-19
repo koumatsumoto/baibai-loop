@@ -14,9 +14,9 @@ from types import MappingProxyType
 
 from baibai_engine.portfolio.holdings.market_observations import (
     UnadjustedCloseObservation,
-    has_received_share_action,
     market_basis_is_confirmed,
     read_unadjusted_closes,
+    unmatched_share_action_days,
 )
 from baibai_engine.portfolio.ledger.events import (
     ExecutionEvent,
@@ -79,7 +79,7 @@ def require_closed_holding_basis(
     """Do not let a reported full sale erase a known unresolved share-unit change."""
     for episode in history.closed_episodes:
         ticker = episode.first_buy.ticker
-        if has_received_share_action(
+        if unmatched_share_action_days(
             connection,
             ticker=ticker,
             after=episode.first_buy.occurred_at.astimezone(JST).date(),

@@ -395,7 +395,7 @@ describe('dashboard wire and execution history', () => {
     ] })
     expect(html).toContain('<time class="shrink-0 text-xs tabular-nums text-muted-foreground" dateTime="2026-10-16">2026-10-16</time>')
     expect(html).toContain('売却 100株 × 1,234.56789123円')
-    expect(html).toMatch(/売却損益 <span[^>]*>\+￥14,321<\/span>/)
+    expect(html).toMatch(/売却損益（税・手数料前） <span[^>]*>\+￥14,321<\/span>/)
     expect(html).toMatch(/対応する買付[\s\S]*2026-10-01[\s\S]*40株[\s\S]*999.98765円／株[\s\S]*2026-10-08[\s\S]*60株[\s\S]*885.5円／株/)
     expect(html.match(/買付 100株 × 1,150.125円/g)).toHaveLength(2)
     expect(html.indexOf('売却 100株')).toBeLessThan(html.indexOf('買付 100株'))
@@ -419,6 +419,6 @@ describe('dashboard wire and execution history', () => {
       ...sale, gross_pnl_yen: null, purchase_lots: [],
     }] })
     expect(html).toContain('売却 100株 × 1,234.56789123円')
-    expect(html).not.toMatch(/対応する買付|売却損益 <|約定履歴を読み込めません/)
+    expect(html).not.toMatch(/対応する買付|売却損益（税・手数料前） <|約定履歴を読み込めません/)
   })
 })

@@ -63,7 +63,7 @@ export function ExecutionHistoryCard({ value }: { value: unknown }) {
               </div>
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
                 <span>{item.side === 'buy' ? '買付' : '売却'} {item.quantity.toLocaleString('ja-JP')}株 × {groupExact(item.price_yen)}円</span>
-                {item.gross_pnl_yen !== null && <span>売却損益 <YenAmount tone="pnl" value={item.gross_pnl_yen} /></span>}
+                {item.gross_pnl_yen !== null && <span>売却損益（税・手数料前） <YenAmount tone="pnl" value={item.gross_pnl_yen} /></span>}
               </div>
               {item.purchase_lots.length > 0 && (
                 <div className="grid gap-1 border-l-2 pl-3 text-xs text-muted-foreground">

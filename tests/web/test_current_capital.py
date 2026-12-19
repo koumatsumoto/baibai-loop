@@ -401,12 +401,8 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
     assert (sale.side, sale.ticker) == ("sell", "2331")
     assert (sale.price_yen, sale.quantity) == ("550", 200)
     if unresolved:
-        if kind == "1":
-            assert sale.gross_pnl_yen is None
-            assert sale.purchase_lots == []
-        else:
-            assert sale.gross_pnl_yen == -93000
-            assert [lot.price_yen for lot in sale.purchase_lots] == ["1040", "990"]
+        assert sale.gross_pnl_yen is None
+        assert sale.purchase_lots == []
         assert view.valuation_error is not None
         assert "2331" in view.valuation_error
         assert "株数変更" in view.valuation_error
@@ -480,7 +476,7 @@ def test_dashboard_and_current_ledger_bind_the_same_event_identity(
 
 @pytest.mark.parametrize(
     ("kind", "factor", "unmatched"),
-    [("1", 0.5, True), ("1", 0, True), ("1", None, True), ("3", 0.5, False)],
+    [("1", 0.5, True), ("1", 0, True), ("1", None, True), (None, 0.5, True), ("3", 0.5, False)],
 )
 def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_split(
     holding_case, tmp_path, mocker, kind, factor, unmatched
