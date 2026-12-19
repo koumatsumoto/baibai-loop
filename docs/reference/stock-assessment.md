@@ -182,7 +182,7 @@
 <a id="draft-calculation"></a>
 ### 計算資料
 
-円建ての [`investment-judgment calculate`](../../engine/src/baibai_engine/investment_judgment/stock_assessment/calculation.py) は、比率や期末の損益を試算する。価格比較では分配後の期末価値と期間内の受取分配を分ける。仮数量を指定した `price_comparison_numbers` の損益は、同じ評価時点・期間・受取分配で、仮の買値で全量成立した場合の費用控除前の試算。`pmax_raw_yen` は要求年率を満たす費用控除前・呼値丸め前の買値上限で、損益分岐や注文指値とは別。[待機の試算](../../engine/src/baibai_engine/investment_judgment/stock_assessment/wait_comparison.py) では、同じ元手と終期で、売買手数料と待機で逃す分配を反映する。`waiting_paths` の未約定・指定した一部・全量の該当行で、現金のままとの差は `difference_vs_cash_yen`、すぐ買う場合との差は `difference_vs_buy_now_yen` を見る。どちらの試算も観測価格や査読済み評価を変えず、実口座の余力や約定確率は判定しない。後日の実勢価格で判定する場合は[評価を更新する](#assessment-refresh)。
+円建ての [`investment-judgment calculate`](../../engine/src/baibai_engine/investment_judgment/stock_assessment/calculation.py) は、比率や期末の損益を試算する。価格比較では分配後の期末価値と期間内の受取分配を分ける。仮数量を指定した `price_comparison_numbers` の損益は、同じ評価時点・期間・受取分配で、仮の買値で全量成立した場合の費用控除前の試算。`pmax_raw_yen` は要求年率を満たす費用控除前・呼値丸め前の買値上限で、損益分岐や注文指値とは別。[待機の試算](../../engine/src/baibai_engine/investment_judgment/stock_assessment/wait_comparison.py) では、同じ元手と終期で、売買手数料と待機で逃す分配を反映する。`waiting_paths` の未約定・指定した一部・全量の該当行で、現金のままとの差は `difference_vs_cash_yen`、予定数量をすぐ全部買う場合との差は `difference_vs_buy_now_yen` を見る。どちらの試算も観測価格や査読済み評価を変えず、実口座の余力や約定確率は判定しない。後日の実勢価格で判定する場合は[評価を更新する](#assessment-refresh)。
 
 基本と下振れの二通りで比べる円建ての試算は任意で、割安判定や公開の前提ではない。この試算では、同じ一株の期末価値に分配を一度だけ加えた額を重み付けする。無利息の現金と、要求年率で増やした金額をそれぞれ下回らないために、基本ケースの重みがどの範囲ならよいかを示す。どちらが有利かは名前で決めない。両方で基準を満たすなら重みを問わず、両方で届かないなら達成できない。年率は平均しない。これは実際の勝率でも採否の基準でもない。分配の再投資、税、売買費用、スプレッド、市場への影響を含まず、期間や権利の異なる案には流用しない。
 
