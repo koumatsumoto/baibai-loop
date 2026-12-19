@@ -29,7 +29,7 @@ function validPublishedAt(value) {
 
 async function readExpectedIds(path) {
   try {
-    const ids = JSON.parse(await readFile(path, 'utf8'))
+    const ids = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path)))
     if (Array.isArray(ids) && ids.every(isDigest)) {
       const unique = new Set(ids)
       if (unique.size === ids.length) return unique
