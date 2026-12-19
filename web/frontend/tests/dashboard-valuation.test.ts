@@ -187,6 +187,12 @@ describe('Dashboard valuation display', () => {
     expect(html).toContain('￥110,000')
     expect(html).toContain('+￥10,000')
     expect(html).toMatch(/評価損益[\s\S]*累積確定損益[\s\S]*\+￥136,100/)
+    const overlay = html.match(/<div\b[^>]*class="[^"]*pointer-events-none absolute inset-0 grid place-content-center text-center"[^>]*>/)?.[0]
+    const breakdown = html.split('<div class="grid min-w-0 content-center divide-y">')[1]
+    expect(overlay).toContain('aria-hidden="true"')
+    expect(breakdown).toMatch(/>総資産<\/p>[\s\S]*?>￥210,000</)
+    expect(breakdown).toMatch(/>評価損益<\/p>[\s\S]*?>取得原価比 \+10\.0%<\/p>[\s\S]*?>\+￥10,000</)
+    expect(breakdown).toMatch(/>累積確定損益<\/p>[\s\S]*?>\+￥136,100</)
     expect(html).toContain('台帳開始以来の売却損益・税／手数料控除前')
     expect(html).not.toContain('配分データなし')
     expect(html).not.toContain('未評価')
