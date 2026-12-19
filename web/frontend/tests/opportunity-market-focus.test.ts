@@ -119,7 +119,7 @@ beforeEach(() => {
   fixture.view = null
   fixture.wide = true
   fixture.panelTop = 144
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: fixture.wide }) })
+  vi.stubGlobal('window', { innerHeight: 700, matchMedia: () => ({ matches: fixture.wide }) })
   vi.stubGlobal('getComputedStyle', () => ({ scrollMarginTop: '64px' }))
   vi.stubGlobal('document', { getElementById: () => null })
 })
@@ -180,8 +180,11 @@ const reportView = {
   items: [report, { ...report, assessment_id: 'next', ticker: '5079' }],
 } satisfies OpportunityView
 
-it('moves keyboard focus past the wide report list without scrolling, only on selection', async () => {
+it.each([
+  [144, true], [699, true], [700, false], [740, false],
+])('focuses the wide report without scrolling only when its top %i is visible (%s)', async (top, visible) => {
   fixture.view = reportView
+  fixture.panelTop = top
   const router = makeRouter('/opportunities/jp')
   try {
     mount(router)
@@ -190,14 +193,15 @@ it('moves keyboard focus past the wide report list without scrolling, only on se
     const html = mount(router)
     expect(html.indexOf('id="candidate-next"')).toBeLessThan(html.indexOf('href="#sources"'))
     expect(html).toMatch(/評価の根拠<\/h3><a[^>]*href="#countercase">反証へ/)
-    expect(fixture.detailFocus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
+    if (visible) expect(fixture.detailFocus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
+    else expect(fixture.detailFocus).not.toHaveBeenCalled()
     expect(fixture.detailScroll).not.toHaveBeenCalled()
 
     await router.navigate(-1)
     mount(router)
     await router.navigate(1)
     mount(router)
-    expect(fixture.detailFocus).toHaveBeenCalledTimes(1)
+    expect(fixture.detailFocus).toHaveBeenCalledTimes(visible ? 1 : 0)
     expect(fixture.detailScroll).not.toHaveBeenCalled()
   } finally { router.dispose() }
 })

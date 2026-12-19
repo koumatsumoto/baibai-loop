@@ -274,7 +274,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       const target = reportFocusTarget(panel, detailHash, navigation, previous === selected)
       // A visible wide report needs keyboard focus, not a second scroll.
       const keyboardSelection = !detailHash && navigation !== 'POP' && location.state?.focusAssessment === selected
-      const focusTarget = target ?? (keyboardSelection ? panel : null)
+      const focusTarget = target ?? (keyboardSelection && panel.getBoundingClientRect().top < window.innerHeight ? panel : null)
       focusTarget?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
