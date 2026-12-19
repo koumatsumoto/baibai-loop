@@ -506,6 +506,9 @@ describe('dashboard wire and execution history', () => {
     const disclosures = [...list.matchAll(/<details\b([^>]*)>([\s\S]*?)<\/details>/g)]
     expect(disclosures).toHaveLength(1)
     expect(disclosures[0][1]).not.toMatch(/\bopen(?:=|\s|$)/)
+    expect(disclosures[0][2].match(/^<summary class="([^"]+)">/)?.[1].split(' ')).toEqual(expect.arrayContaining([
+      'min-h-[44px]', 'min-w-[44px]', 'focus-visible:outline-ring',
+    ]))
     expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<\/summary><ul[\s\S]*2026-10-01[\s\S]*数量 40<\/span>[\s\S]*買付単価 999.98765円[\s\S]*2026-10-08[\s\S]*数量 60<\/span>[\s\S]*買付単価 885.5円/)
     expect(list.replace(disclosures[0][0], '')).not.toMatch(/買付明細|999\.98765円|885\.5円/)
     expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株|[0-9]株/)
