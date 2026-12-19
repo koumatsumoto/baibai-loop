@@ -77,6 +77,13 @@ function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem;
   ))
 }
 
+function RiskProse({ body }: { body: string }) {
+  // A blank line is a paragraph the author already chose. A single newline stays in its paragraph.
+  return body.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/).map((paragraph, index) => (
+    <p className={index === 0 ? 'report-prose' : 'report-prose mt-2'} key={index}>{paragraph}</p>
+  ))
+}
+
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency, comparison_quote_price: comparisonPrice } = item
   const code = `${item.ticker} · ${shareClass}`
@@ -155,8 +162,8 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           </details>
         )}
         <div className="grid gap-3 whitespace-pre-line">
-          <section><h3 className="scroll-mt-3 font-semibold md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
-          <section><h3 className="font-semibold">見直す条件</h3><p className="report-prose">{item.revisit_when}</p></section>
+          <section><h3 className="scroll-mt-3 font-semibold md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><RiskProse body={item.countercase} /></section>
+          <section><h3 className="font-semibold">見直す条件</h3><RiskProse body={item.revisit_when} /></section>
         </div>
         <OpportunityModelChart assessments={item.model_assessments} />
         {!item.report_context && item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
