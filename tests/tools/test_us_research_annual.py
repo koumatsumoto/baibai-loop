@@ -6,8 +6,8 @@ import json
 from datetime import date, timedelta
 
 import pytest
-from tests.tools.test_us_research_mvp import _public_index_bundle, _replace_body
-from tools.experiments.us_research_mvp import _compare_sec_report, _fixture, main
+from tests.tools.test_us_research_mvp import _fixture, _public_index_bundle, _replace_body
+from tools.experiments.us_research_mvp import _compare_sec_report, main
 
 
 def _annual_receipts(current_days=364, prior_days=364):

@@ -384,11 +384,11 @@ def test_documented_command_gate_checks_the_reference_owner_examples(tmp_path, r
 @pytest.mark.parametrize(
     ("suffix", "error"),
     [
-        ("", None),
+        ("", "omits required --bundle"),
         (" --bundle <MANIFEST> --accept-iex-session <DATE>", None),
         (" --bundle <MANIFEST> --compare-sec 320193 Q3 <A> <B> <C> <D>", None),
-        (" --removed-option", "has unknown options --removed-option"),
-        (" --accept-iex-session", "omits value for --accept-iex-session"),
+        (" --bundle <MANIFEST> --removed-option", "has unknown options --removed-option"),
+        (" --bundle <MANIFEST> --accept-iex-session", "omits value for --accept-iex-session"),
     ],
 )
 def test_us_research_runbook_checks_offline_entry_point(tmp_path, suffix, error):
