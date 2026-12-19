@@ -1,5 +1,5 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
@@ -146,6 +146,26 @@ function candidateList(items: OpportunityItem[]) {
   return { choices, scale }
 }
 
+function OpportunityChoiceLink({ id, search, current, children }: {
+  id: string; search: string; current: boolean; children: ReactNode
+}) {
+  const to = { search }
+  const keyboardClick = useLinkClickHandler(to, { state: { focusAssessment: id } })
+  return (
+    <Link
+      aria-current={current ? 'page' : undefined}
+      id={`candidate-${id}`}
+      className="route-choice grid min-w-0 gap-1.5 p-3 text-xs tabular-nums wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={event => {
+        if (!event.defaultPrevented && event.detail === 0) keyboardClick(event)
+      }}
+      to={to}
+    >
+      {children}
+    </Link>
+  )
+}
+
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   const { choices, scale } = useMemo(() => candidateList(items), [items])
   const showsDiscount = items.some(item => item.comparison_quote_price != null && item.value_discount != null)
@@ -173,14 +193,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
         {choices.map(({ id, search, sectorIcon, chartButton, content }) => (
           <li key={id}>
             <div className="absolute top-3 left-1">{sectorIcon}</div>
-            <Link
-              aria-current={id === selected ? 'page' : undefined}
-              id={`candidate-${id}`}
-              className="route-choice grid min-w-0 gap-1.5 p-3 text-xs tabular-nums wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
-              to={{ search }}
-            >
-              {content}
-            </Link>
+            <OpportunityChoiceLink id={id} search={search} current={id === selected}>{content}</OpportunityChoiceLink>
             {chartButton}
           </li>
         ))}
@@ -259,7 +272,10 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       const panel = detailPanel.current
       if (!panel) return
       const target = reportFocusTarget(panel, detailHash, navigation, previous === selected)
-      target?.focus({ preventScroll: true })
+      // A visible wide report needs keyboard focus, not a second scroll.
+      const keyboardSelection = !detailHash && navigation !== 'POP' && location.state?.focusAssessment === selected
+      const focusTarget = target ?? (keyboardSelection ? panel : null)
+      focusTarget?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
