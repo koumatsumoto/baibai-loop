@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from baibai_engine.storage.objects.json import (
+    SavedObject,
     put_private,
     read_fixed_private,
     read_write_once_private,
@@ -35,6 +36,8 @@ from baibai_jobs.acquisition.external_assessments.staging import (
     valid_state_counts,
 )
 from baibai_jobs.acquisition.receipts import ReceiptStore
+
+_ConfirmedStages = dict[str, tuple[CohortStage, SavedObject]]
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,9 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
     if not _is_current_source_plan(plan):
         raise ValueError("only a current external assessment source can enter integration")
     stages = []
-    acknowledged = acknowledged_bundles(store, plan) if item.cumulative else {}
+    acknowledged, confirmed_stages = (
+        _acknowledged_bundles(store, plan) if item.cumulative else ({}, {})
+    )
     for index, (stage, _) in sorted(item.stages.items()):
         if item.cumulative:
             for key in stage.raw_bundle_keys:
@@ -94,7 +99,9 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
         payload = stage_bytes(plan, stage)
         digest = hashlib.sha256(payload).hexdigest()
         key = prefix(plan.run_id) + f"/confirmed-stages/{digest}.json"
-        saved = read_write_once_private(store, key)
+        # Reuse the immutable object read while validating an ACK in this invocation.
+        confirmed = confirmed_stages.get(key)
+        saved = confirmed[1] if confirmed is not None else read_write_once_private(store, key)
         if saved is None:
             put_private(store, key, payload, previous_etag=None)
         elif saved.payload != payload:
@@ -155,7 +162,7 @@ def _prepare_ready(
     store: ObjectStore,
     value: dict[str, Any],
     plan: RunPlan,
-    confirmed_stages: dict[str, tuple[CohortStage, str]],
+    confirmed_stages: _ConfirmedStages,
 ) -> PreparedPlan:
     stages = {}
     if type(value["confirmed_partial"]) is not bool:
@@ -169,12 +176,12 @@ def _prepare_ready(
             saved = read_fixed_private(store, expected_key, sha256=stage_ref["sha256"])
             if saved is None:
                 raise ValueError("confirmed external cohort snapshot changed")
-            confirmed = (load_stage(plan, saved.payload), saved.etag)
+            confirmed = (load_stage(plan, saved.payload), saved)
             confirmed_stages[expected_key] = confirmed
-        stage, _ = confirmed
+        stage, saved = confirmed
         if stage.result.cohort_index != stage_ref["index"]:
             raise ValueError("confirmed external cohort index changed")
-        stages[stage_ref["index"]] = confirmed
+        stages[stage_ref["index"]] = (stage, saved.etag)
     mode = value.get("mode")
     if mode not in (None, "cumulative-v1"):
         raise ValueError("unknown external ready mode")
@@ -259,7 +266,7 @@ def _pending_ready(
     if not _is_current_source_plan(plan) or read_terminal(store, plan) is not None:
         return None
     entries: list[_ReadyEntry] = []
-    confirmed_stages: dict[str, tuple[CohortStage, str]] = {}
+    confirmed_stages: _ConfirmedStages = {}
     for key in keys:
         saved = read_write_once_private(store, key)
         if saved is None:
@@ -327,8 +334,17 @@ def acknowledged_bundles(
     store: ReceiptStore, plan: RunPlan, *, require_cumulative_ready: bool = False
 ) -> dict[str, dict[str, str]]:
     """既にcanonical L1へ読戻した原本を、短期bundleの期限と切り離して参照する。"""
+    bundles, _ = _acknowledged_bundles(
+        store, plan, require_cumulative_ready=require_cumulative_ready
+    )
+    return bundles
+
+
+def _acknowledged_bundles(
+    store: ReceiptStore, plan: RunPlan, *, require_cumulative_ready: bool = False
+) -> tuple[dict[str, dict[str, str]], _ConfirmedStages]:
     bundles: dict[str, dict[str, str]] = {}
-    confirmed_stages: dict[str, tuple[CohortStage, str]] = {}
+    confirmed_stages: _ConfirmedStages = {}
     saved_plan: RunPlan | None = None
     for key, _ in store.iter_objects(prefix(plan.run_id) + "/ack-"):
         saved = read_write_once_private(store, key)
@@ -359,4 +375,4 @@ def acknowledged_bundles(
             if bundle in bundles and bundles[bundle] != identities:
                 raise ValueError("acknowledged raw receipt identities conflict")
             bundles[bundle] = identities
-    return bundles
+    return bundles, confirmed_stages
