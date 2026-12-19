@@ -26,6 +26,21 @@ describe('shared primary navigation', () => {
     expect(css).toContain('padding-bottom: var(--nav-height, 0px)')
   })
 
+
+  it('keeps the system information target large on narrow layouts without changing the wide size', () => {
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(AppShell)))
+    const button = html.match(/<button\b[^>]*aria-label="システム情報"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? ''
+    const classes = button.match(/class="([^"]+)"/)?.[1].split(' ') ?? []
+    // Expand 8px on each side of the original centered 28px target.
+    expect(classes).toEqual(expect.arrayContaining(['-mr-2', 'ml-auto', 'size-11', 'md:mr-0', 'md:size-7']))
+    expect(classes).not.toContain('size-7')
+    expect(classes).toEqual(expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-ring']))
+    expect(button).toContain('aria-haspopup="dialog"')
+    expect(button).toMatch(/<svg[^>]*aria-hidden="true"[^>]*lucide-activity|<svg[^>]*lucide-activity[^>]*aria-hidden="true"/)
+    expect(html.indexOf('</nav>')).toBeLessThan(html.indexOf(button))
+    expect(html.match(/aria-label="システム情報"/g)).toHaveLength(1)
+  })
+
   it.each([
     [NavigationType.Push, '/portfolio', true],
     [NavigationType.Push, '/opportunities/us?assessment=123', false],

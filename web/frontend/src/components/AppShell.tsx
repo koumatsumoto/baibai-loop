@@ -79,7 +79,7 @@ function SystemInfoMenu({ displayed }: SystemInfoProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button aria-label="システム情報" className="ml-auto" size="icon-sm" variant="ghost">
+        <Button aria-label="システム情報" className="-mr-2 ml-auto size-11 md:mr-0 md:size-7" size="icon-sm" variant="ghost">
           <Activity aria-hidden="true" />
         </Button>
       </PopoverTrigger>
