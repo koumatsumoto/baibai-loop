@@ -57,7 +57,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                 </dl>
                 {!buy && item.purchase_lots.length > 0 && (
                   <details className="text-xs text-muted-foreground">
-                    <CardDisclosureSummary>買付明細</CardDisclosureSummary>
+                    <CardDisclosureSummary>買付明細<span className="sr-only">（{item.ticker}、{item.occurred_on}）</span></CardDisclosureSummary>
                     <ul className="grid gap-1 border-l-2 pl-3 tabular-nums">
                       {item.purchase_lots.map((lot, lotIndex) => (
                         <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
