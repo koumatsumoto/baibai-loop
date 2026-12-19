@@ -1,58 +1,18 @@
-import type { ExecutionView, PurchaseLotView } from '../api/types'
-import { isCalendarDay } from '../lib/format'
-import { SectionCard } from './SectionCard'
+import type { ExecutionView } from '../api/types'
 import { YenAmount } from './YenAmount'
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function integer(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-}
-
-function positiveDecimal(value: unknown): value is string {
-  return typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) && /[1-9]/.test(value)
-}
-
-function lotQuantity(value: unknown): boolean {
-  return positiveDecimal(value) || (typeof value === 'string' && /^[1-9]\d*\/[1-9]\d*$/.test(value))
-}
-
-function purchaseLot(value: unknown): value is PurchaseLotView {
-  return record(value) && isCalendarDay(value.occurred_on) && positiveDecimal(value.price_yen)
-    && lotQuantity(value.quantity) && integer(value.cost_yen) && value.cost_yen >= 0
-    && typeof value.converted === 'boolean'
-}
-
-function execution(value: unknown): value is ExecutionView {
-  if (!record(value) || typeof value.ticker !== 'string' || !value.ticker.trim()
-    || (value.company_name !== null && typeof value.company_name !== 'string')
-    || !isCalendarDay(value.occurred_on) || !integer(value.quantity) || value.quantity <= 0
-    || !positiveDecimal(value.price_yen) || !Array.isArray(value.purchase_lots)
-    || !value.purchase_lots.every(purchaseLot)) return false
-  const hasLots = value.purchase_lots.length > 0
-  if (value.side === 'buy') return !hasLots && value.gross_pnl_yen === null
-  return value.side === 'sell' && (hasLots ? integer(value.gross_pnl_yen) : value.gross_pnl_yen === null)
-}
+import { Card } from './ui/card'
 
 function groupExact(value: string): string {
   const [whole = '', fraction] = value.split('.')
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : `.${fraction}`)
 }
 
-export function ExecutionHistoryCard({ value }: { value: unknown }) {
-  // A previously published dashboard has no history. Keep its other sections usable.
-  if (value === undefined) return null
-  if (!Array.isArray(value) || !value.every(execution)) {
-    return <SectionCard title="約定履歴"><p className="text-sm text-muted-foreground" role="alert">約定履歴を読み込めません。</p></SectionCard>
-  }
-
+export function ExecutionHistoryCard({ executions }: { executions: ExecutionView[] }) {
   return (
-    <SectionCard title="約定履歴">
-      {value.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">約定の記録はありません。</p> : (
+    <Card className="gap-0 overflow-hidden py-0 shadow-sm">
+      {executions.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">約定の記録はありません。</p> : (
         <ol className="divide-y">
-          {value.map((item, index) => (
+          {executions.map((item, index) => (
             <li className="grid min-w-0 gap-2 px-5 py-3 text-sm sm:px-6" key={`${item.occurred_on}:${item.ticker}:${index}`}>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <p className="min-w-0 font-semibold wrap-anywhere">
@@ -84,6 +44,6 @@ export function ExecutionHistoryCard({ value }: { value: unknown }) {
           ))}
         </ol>
       )}
-    </SectionCard>
+    </Card>
   )
 }

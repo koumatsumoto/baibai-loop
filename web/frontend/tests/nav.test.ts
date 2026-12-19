@@ -46,6 +46,8 @@ describe('shared primary navigation', () => {
     ['/opportunities/jp', '割安評価 · 日本株'],
     ['/opportunities/us', '割安評価 · 米国株'],
     ['/portfolio', '資産状況を読み込んでいます'],
+    ['/portfolio/executions', '約定履歴を読み込んでいます'],
+    ['/portfolio/not-a-page', 'ページが見つかりません。'],
     ['/proposal', 'ページが見つかりません。'],
     ['/us-proposal', 'ページが見つかりません。'],
   ])('renders the real page at %s independently', async (entry, label) => {
@@ -59,10 +61,33 @@ describe('shared primary navigation', () => {
     router.dispose()
   })
 
+  it('loads the execution history as a child destination in browser history and retains a direct return link', async () => {
+    const router = createMemoryRouter(applicationRoutes, { initialEntries: ['/portfolio'] })
+    try {
+      await router.navigate('/portfolio/executions')
+      expect(router.state.location.pathname).toBe('/portfolio/executions')
+      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      await stream.allReady
+      const html = await new Response(stream).text()
+      expect(html).toMatch(/<h1[^>]*>約定履歴<\/h1>/)
+      const backLink = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
+        .find(([, , contents]) => contents.endsWith('資産状況に戻る'))
+      expect(backLink?.[1]).toContain('href="/portfolio"')
+      expect(html).not.toContain('資産状況を読み込んでいます')
+      await router.navigate(-1)
+      expect(router.state.location.pathname).toBe('/portfolio')
+    } finally {
+      router.dispose()
+    }
+  })
+
   it.each([
     ['/', '/portfolio'],
     ['/portfolio', '/portfolio'],
     ['/portfolio/', '/portfolio'],
+    ['/portfolio/executions', '/portfolio'],
+    ['/portfolio/executions/', '/portfolio'],
+    ['/portfolio/not-a-page', null],
     ['/nowhere', null],
     ['/tasks', null],
     ['/opportunities/jp', '/opportunities/jp'],
