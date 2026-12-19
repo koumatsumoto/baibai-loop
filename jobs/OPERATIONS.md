@@ -217,6 +217,7 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 ## 日米の候補を調べ、銘柄評価を保存・公開する
 
 新しい候補を探すときは[現在のRuns](#fixed-release-read)を使う。`pull-machine` で取得した場合は `PINNED_RUNS=stores/screening/runs.sqlite`。`MARKET` は `JP` または `US`。台帳DBは使わない。
+候補が読めないときは、未公開と判断する前に、`--runs-path` が手元のファイルを指し、[世代・選抜ID](#fixed-release-read)が対象の発行分と一致することを確認する。
 
 ```bash
 uv run baibai-engine investment-judgment selection-context \
