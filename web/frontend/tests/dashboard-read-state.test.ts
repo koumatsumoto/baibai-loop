@@ -139,7 +139,7 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
   })
   const html = render()
   expect(html).toContain('保有銘柄はありません。')
-  expect(html).toContain('未約定注文')
+  expect(html).toContain('>注文状況</div>')
   expect(html).toContain('銘柄集中度 · 8929')
   expect(html).toContain('業種集中度 · 不動産業')
   expect(html).toContain('共通要因の集中度 · 不動産')
@@ -439,8 +439,15 @@ describe('dashboard wire and execution history', () => {
     expect(link).toContain('3件')
     expect(link).toContain('最新 <time dateTime="2026-10-16">2026-10-16</time>')
     expect(html).toContain('合成保有')
-    expect(html).toContain('未約定注文')
+    expect(html).toContain('>注文状況</div>')
     expect(html).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|買付明細|1,150\.125/)
+  })
+
+  it('shows a recorded full fill in history instead of counting it in order status', async () => {
+    const filled = { ...buy, ticker: pendingBuy.ticker, price_yen: pendingBuy.price_guard_yen, occurred_on: '2026-07-31' }
+    const html = await loadWire({ ...validDashboard, reservations: [], reserved_cash_yen: 0, executions: [filled] })
+    expect(html).not.toMatch(/注文状況|期限経過・結果未確認/)
+    expect(html).toMatch(/href="\/portfolio\/executions"[^>]*>[\s\S]*?約定履歴[\s\S]*?1件[\s\S]*?2026-07-31/)
   })
 
   it.each([
@@ -453,7 +460,7 @@ describe('dashboard wire and execution history', () => {
     const backLink = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
       .find(([, , contents]) => contents.endsWith('資産状況に戻る'))
     expect(backLink?.[1]).toContain('href="/portfolio"')
-    expect(html).not.toMatch(/合成保有|未約定注文|最新/)
+    expect(html).not.toMatch(/合成保有|注文状況|最新/)
   })
 
   it.each([null, {}, [null], [{ ...buy, occurred_on: '2026-02-30' }],
@@ -502,7 +509,7 @@ describe('dashboard wire and execution history', () => {
     const html = await loadWire({ ...validDashboard, executions: [
       { ...sale, execution_id: 'not-for-the-dom' }, buy, buy,
     ] }, ExecutionHistoryPage)
-    expect(html).not.toMatch(/合成保有|未約定注文/)
+    expect(html).not.toMatch(/合成保有|注文状況/)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
     const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
     expect(list).not.toMatch(/<button\b|<a\b/)
