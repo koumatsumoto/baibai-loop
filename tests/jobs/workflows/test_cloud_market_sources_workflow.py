@@ -544,7 +544,7 @@ def _ready_probe_case(changed_at, *, receipt_time="未確認"):
         ((100.0,), "ok", {"adopted": "private-id"}, None, 0, "ok", False, None),
         ((100.0,), "ok", {}, None, 0, "ok", False, None),
         ((None,), "ok", {"adopted": "private-id"}, "private-id", 0, "ok", True, "未確認"),
-        ((), "ok", {"adopted": "private-id"}, "private-id", 0, "empty", False, None),
+        ((), "ok", {"adopted": "private-id"}, "private-id", 0, "投影行なし", False, None),
         ((), "unavailable", {}, None, 0, "unavailable", False, None),
         ((100.0,), "partial", {"adopted": "private-id"}, "private-id", 0, "partial", False, None),
         (
