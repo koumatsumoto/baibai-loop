@@ -12,7 +12,7 @@ import { Button } from '../components/ui/button'
 export function ExecutionHistoryPage() {
   const { data, error } = useDashboard()
   const executions = parseExecutions(data?.executions)
-  const unpublished = <p className="text-sm text-muted-foreground" role="status">約定履歴は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
+  const unpublished = <p className="type-body text-muted-foreground" role="status">約定履歴は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
   return (
     <PageShell title="約定履歴" width="reading">
       <Button asChild className="h-11 w-fit" variant="ghost">
@@ -25,7 +25,7 @@ export function ExecutionHistoryPage() {
       ) : !data.ledger_exists ? (
         <ExecutionHistoryCard executions={[]} />
       ) : executions === undefined ? unpublished : executions === null ? (
-        <p className="text-sm text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
+        <p className="type-body text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
       ) : (
         <ExecutionHistoryCard executions={executions} />
       )}

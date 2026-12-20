@@ -1,5 +1,4 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
@@ -8,6 +7,7 @@ import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { OpportunityList } from '../src/pages/OpportunityPage'
+import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
 const assessed = {
   assessment_id: 'assessment-1', market: 'JP', ticker: 'TEST', share_class: 'ordinary',

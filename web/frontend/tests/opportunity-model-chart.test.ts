@@ -1,9 +1,10 @@
 import { Children, createElement, type ComponentProps } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderToStaticMarkup as renderRawMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { parseOpportunityView } from '../src/api/opportunities'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
+import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
 const hintText = vi.hoisted(() => vi.fn())
 
@@ -25,7 +26,7 @@ const judgments = [
   { model_id: 'company_growth', strength: 0, confidence: 'medium', summary: '増収と利益率低下が相殺する。' },
   { model_id: 'company_financials', strength: 2, confidence: 'low', summary: '維持投資後の現金は増えたが、継続性は不明。' },
 ]
-function renderReport(model_assessments?: typeof judgments) {
+function renderReport(model_assessments?: typeof judgments, render = renderToStaticMarkup) {
   const data = parseOpportunityView({
     schema_version: 1, status: 'ready', market: 'JP',
     generation: 'f'.repeat(64), published_at: '2026-12-10T01:00:00Z',
@@ -38,7 +39,7 @@ function renderReport(model_assessments?: typeof judgments) {
       ...(model_assessments ? { model_assessments } : {}),
     }],
   }, 'jp')
-  return renderToStaticMarkup(createElement(OpportunityDetail, { item: data.items[0] }))
+  return render(createElement(OpportunityDetail, { item: data.items[0] }))
 }
 function modelRows(html: string) {
   return new Map(Array.from(html.matchAll(/<li\b[^>]*data-model-id="([^"]+)"[^>]*>([\s\S]*?)<\/li>/g), m => [m[1], m[2]]))
@@ -50,7 +51,8 @@ describe('model chart in a published opportunity', () => {
     expect(html).toMatch(/割安の根拠あり[\s\S]*20\.0%[\s\S]*25\.0%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>/)
     const label = html.match(/<figure\b[^>]*aria-labelledby="([^"]+)"/)?.[1]
     expect(label).toBeTruthy()
-    expect(html).toContain(`id="${label}">7モデルの評価</h3>`)
+    expect(html).toContain(`<h3 class="type-heading" id="${label}">7モデルの評価</h3>`)
+    expect(renderReport(judgments, renderRawMarkup)).toContain('<span class="type-meta type-numeric text-muted-foreground">収録 3/7</span>')
     expect(html).toMatch(/<ol\b[^>]*aria-label="モデル別の評価"[^>]*role="list"/)
     const factorNames = [...html.matchAll(/<h4 class="font-semibold">([^<]+)<\/h4>/g)].map(([, name]) => name)
     expect(factorNames).toEqual(['企業財務', '企業成長', 'テクニカル', '外部評価', '市場環境', '社会動向', '産業動向'])
@@ -67,6 +69,7 @@ describe('model chart in a published opportunity', () => {
     ]) {
       const row = rows.get(id)!
       for (const visible of [direction, `信頼度：${confidence}`, summary]) expect(row).toContain(`>${visible}<`)
+      expect(row).toContain('<span class="type-meta text-muted-foreground">信頼度：')
       expect(row).toMatch(/<svg\b[^>]*aria-hidden="true"/)
     }
     expect(rows.get('technical_analysis')).toContain('>未収録<')
@@ -125,7 +128,7 @@ describe('model chart in a published opportunity', () => {
     hintText.mockClear()
     for (const html of [renderReport(), renderReport([])]) {
       expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
-      expect(html).toContain('<h3 class="text-sm text-muted-foreground">7モデルの評価は未収録です。</h3>')
+      expect(html).toContain('<h3 class="type-body text-muted-foreground">7モデルの評価は未収録です。</h3>')
       expect(html).not.toContain('<h4')
       expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|<li\b[^>]*data-model-id=|中立|信頼度：|収録 \d\/7/)
     }

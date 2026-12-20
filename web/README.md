@@ -21,15 +21,15 @@
 
 | 優先度と意味 | 共通ロール | 主な適用面 |
 | --- | --- | --- |
-| 主：ページ名 | `type-page`、20px／広幅24px、行間1.375、太字 | [ページ共通](frontend/src/components/PageShell.tsx) |
+| 主：ページ名 | `type-page`、20px／広幅24px、行間1.375、太字 | [ページ共通](frontend/src/components/PageShell.tsx)、[空・未公開の画面](frontend/src/components/PageState.tsx) |
 | 主：セクション見出し・銘柄名 | `type-heading`、16px、行間1.375、太字 | [セクション](frontend/src/components/SectionCard.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)、[約定](frontend/src/components/ExecutionHistoryCard.tsx) |
-| 主：金額・割安度などの判断値 | `NumericText`、画面で決めたサイズ・太さを継承 | [資産の全体額と損益](frontend/src/pages/DashboardPage.tsx)、[評価一覧と詳細](frontend/src/components/OpportunityDetail.tsx) |
-| 次：本文・比較の補助となる値 | `type-body`、14px、行間1.5。長文は `report-prose` の行間1.75と行幅 | 保有の実価格と平均取得、約定単価、比較価格、条件別損益。観測値は元の精度、試算は既存の丸めと注記を維持 |
-| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報・ナビゲーション](frontend/src/components/AppShell.tsx)、[ページ状態](frontend/src/components/PageState.tsx)、表や明細の項目名。日付や銘柄コードは全桁のまま |
+| 主：金額・割安度などの判断値 | `NumericText`、画面で決めたサイズ・太さを継承 | [資産の全体額と損益](frontend/src/pages/DashboardPage.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)と[詳細](frontend/src/components/OpportunityDetail.tsx) |
+| 次：本文・比較の補助となる値 | `type-body`、14px、行間1.5。長文は `report-prose` の行間1.75と行幅 | [保有](frontend/src/pages/DashboardPage.tsx)の実価格と平均取得、[約定・買付明細](frontend/src/components/ExecutionHistoryCard.tsx)の単価、[評価詳細](frontend/src/components/OpportunityDetail.tsx)の比較価格と条件別損益。実値は既存の精度、試算は既存の丸めと注記を保持 |
+| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報・ナビゲーション](frontend/src/components/AppShell.tsx)、[ページ状態](frontend/src/components/PageState.tsx)、[認証](frontend/src/components/PasswordGate.tsx)、[保有の銘柄コード](frontend/src/components/HoldingIdentity.tsx)、表や明細の項目名。日付や銘柄コードは全桁のまま |
 
 複数の値を並べる場面では、`type-numeric` の等幅数字・通常の字間と、各列の既存の整列を使う。金額や率は既存フォーマッタで整形してから単一の値を `NumericText` に渡す。小数点の後の数字だけを75%で表示し、符号・点・通貨・単位・「未満」などはそのまま読む。%は既存の小数第一位、実価格の精度や試算・欠測の意味は変えない。日付、銘柄コード、分数、原典やレポート本文の引用に小数の装飾はかけない。
 
-アイコンは文字と別の役割で使う。[業種表示](frontend/src/components/SectorIcon.tsx)や配分図の色は整理の目印、[情報](frontend/src/components/InfoHint.tsx)や[チャート](frontend/src/components/TradingViewButton.tsx)は操作、判定やエラーの記号は状態。既存の主文字・補助文字のコントラスト、操作名、押せる範囲を保つ。状態は色だけで伝えず、文字や符号も維持する。チャートの目盛りと配置は文字サイズの変更対象としない。
+アイコンは文字と別の役割で使う。[業種表示](frontend/src/components/SectorIcon.tsx)や配分図の色は整理の目印、[情報](frontend/src/components/InfoHint.tsx)や[チャート](frontend/src/components/TradingViewButton.tsx)は操作、判定やエラーの記号は状態。既存の主文字・補助文字のコントラスト、操作名、押せる範囲を保つ。状態は色だけで伝えず、文字や符号も維持する。[7モデル](frontend/src/components/OpportunityModelChart.tsx)は見出し・本文・補助の文字ロールを使う。強さの整数と収録数（例：3/7）は小数表示にしない。[割安評価の棒](frontend/src/components/OpportunityBar.tsx)・目盛り・読み上げ用の範囲は維持。資産の[配分リング](frontend/src/components/AllocationChart.tsx)の厚さは26px（半径100pxと74pxの差）、[情報アイコン](frontend/src/components/InfoHint.tsx)は16pxでタップ範囲は44pxのまま。
 
 ## データの流れ
 

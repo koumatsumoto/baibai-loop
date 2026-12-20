@@ -1,6 +1,7 @@
 import { cn } from '../lib/utils'
 import { EMPTY, formatYen } from '../lib/format'
 import { pnlTone } from '../lib/portfolio'
+import { NumericText } from './NumericText'
 
 interface YenAmountProps {
   value: number | null
@@ -13,8 +14,6 @@ export function YenAmount({ value, tone = 'plain', className }: YenAmountProps) 
   const pnl = tone === 'pnl'
   const prefix = pnl && value > 0 ? '+' : ''
   return (
-    <span className={cn('font-mono tabular-nums', pnl && pnlTone(value), className)}>
-      {prefix}{formatYen(value)}
-    </span>
+    <NumericText className={cn(pnl && pnlTone(value), className)} text={prefix + formatYen(value)} />
   )
 }

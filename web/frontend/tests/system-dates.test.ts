@@ -73,6 +73,8 @@ it('keeps the five independent clocks in settings and does not use a quote or a 
   const { render, update, fetch } = start(Response.json(dashboard), Response.json(jp), Response.json(us))
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard', '/api/opportunities/jp', '/api/opportunities/us'])
   const pending = render()
+  expect(pending).toContain('<h2 class="type-heading">システム情報</h2>')
+  expect(pending).toContain('<dl aria-live="polite" class="mt-2 grid gap-2 type-meta">')
   expect(pending.match(/aria-hidden="true">—<\/span>/g)).toHaveLength(5)
   expect(pending.match(/role="status"/g)).toHaveLength(1)
   expect(pending).not.toMatch(/読込中|読み込んでいます/)

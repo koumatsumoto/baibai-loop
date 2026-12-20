@@ -18,7 +18,7 @@ export function PageShell({ title, width = 'wide', children }: PageShellProps) {
   return (
     <main className={cn('mx-auto grid gap-4 px-4 py-4 sm:gap-6 sm:px-6 sm:py-6 lg:px-8 lg:py-8', WIDTH_CLASS[width])}>
       <header className="min-w-0">
-        <h1 className="text-xl leading-snug font-semibold sm:text-2xl">{title}</h1>
+        <h1 className="type-page">{title}</h1>
       </header>
       {children}
     </main>

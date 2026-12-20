@@ -19,16 +19,16 @@ export function PasswordForm({ value, notice, onValueChange, onSubmit }: Passwor
     <main className="grid min-h-screen place-items-center bg-background px-6">
       <form className="grid w-full max-w-sm gap-5 rounded-2xl border bg-card p-6 shadow-sm" onSubmit={onSubmit}>
         <div className="grid gap-4">
-          <div className="flex items-center gap-2.5 font-semibold tracking-tight">
+          <div className="flex items-center gap-2.5 type-heading tracking-tight">
             <BrandMark />
             <span>Baibai Loop</span>
           </div>
           <div className="grid gap-1.5">
-            <div className="flex items-center gap-2 font-medium">
+            <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-primary-ink" aria-hidden="true" />
-              <label htmlFor="view-password">閲覧パスワード</label>
+              <label className="type-heading" htmlFor="view-password">閲覧パスワード</label>
             </div>
-            <p className="text-sm text-muted-foreground">閲覧を続けるにはパスワードを入力してください。</p>
+            <p className="type-body text-muted-foreground">閲覧を続けるにはパスワードを入力してください。</p>
           </div>
         </div>
         <Input
@@ -39,7 +39,7 @@ export function PasswordForm({ value, notice, onValueChange, onSubmit }: Passwor
           type="password"
           value={value}
         />
-        {notice !== null && <p className="text-sm text-destructive" role="alert">{notice}</p>}
+        {notice !== null && <p className="type-body text-destructive" role="alert">{notice}</p>}
         <Button disabled={value.trim() === ''} type="submit">続行</Button>
       </form>
     </main>

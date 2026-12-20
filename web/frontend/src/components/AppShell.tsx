@@ -33,10 +33,10 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
   return (
     <>
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold">システム情報</h2>
+        <h2 className="type-heading">システム情報</h2>
         {pending && <LoadingIndicator compact label="システム情報を読み込んでいます" />}
       </div>
-      <dl aria-live="polite" className="mt-2 grid gap-2 text-xs leading-relaxed">
+      <dl aria-live="polite" className="mt-2 grid gap-2 type-meta">
         <DateRow label="資産データ生成" value={dates.generated} />
         <DateRow label="台帳最終記録" value={dates.ledger} />
         <DateRow label={dates.mixedPrices ? '保有株の価格基準（銘柄別・最古）' : '保有株の価格基準'} value={dates.valuation} />
@@ -108,7 +108,7 @@ export function AppShell({ displayed }: SystemInfoProps) {
   return (
     <header className="border-b bg-surface md:sticky md:top-0 md:z-40 md:bg-surface/95 md:backdrop-blur md:supports-[backdrop-filter]:bg-surface/88">
       <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-2 px-4 sm:gap-6 sm:px-6 lg:px-8">
-        <Link aria-label="Baibai Loop ホーム" className="flex shrink-0 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to="/">
+        <Link aria-label="Baibai Loop ホーム" className="flex shrink-0 items-center gap-2.5 rounded-md type-heading tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to="/">
           <BrandMark />
           <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
@@ -120,7 +120,7 @@ export function AppShell({ displayed }: SystemInfoProps) {
             return (
               <Link
                 aria-current={activeHref ? 'page' : undefined}
-                className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
+                className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 type-body font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
                 to={activeHref ?? inactiveHref}
               >

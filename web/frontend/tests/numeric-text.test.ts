@@ -28,7 +28,7 @@ it.each([
 })
 
 it.each([
-  formatYen(1234567), '—', '未算出', '2026-12-17', 'TAP.B', '41/2', '1.25%程度を想定', '2.0% ～ 7.5%',
+  formatYen(1234567), '6.1%\n', '—', '未算出', '2026-12-17', 'TAP.B', '41/2', '1.25%程度を想定', '2.0% ～ 7.5%',
 ])('does not split an integer, absence, identifier, date, label, or composite value (%s)', text => {
   const html = renderToStaticMarkup(createElement(NumericText, { text }))
   expect(html).toBe(`<span class="type-numeric">${text}</span>`)
