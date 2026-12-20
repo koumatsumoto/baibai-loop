@@ -81,7 +81,9 @@ function candidateList(items: OpportunityItem[]) {
   const byTicker = new Map<string, OpportunityItem[]>()
   // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
   let scale = 0
-  const rows = items.map(item => ({ item, range: scenarioRange(item) }))
+  // 評価日が同じレポートは配信順を保つ。
+  const rows = [...items].sort((a, b) => b.as_of.localeCompare(a.as_of))
+    .map(item => ({ item, range: scenarioRange(item) }))
   for (const { item, range } of rows) {
     const peers = byTicker.get(item.ticker)
     if (peers) peers.push(item)
@@ -173,7 +175,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
-      title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
+      title={`公開レポート · ${items.length}件`}
       description={scale > 0 ? '条件別累計収益率' : undefined}
       hint={items.length > 0 ? (
         <div className="grid gap-2">
