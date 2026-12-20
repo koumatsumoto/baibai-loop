@@ -468,11 +468,11 @@ describe('Dashboard valuation display', () => {
       expect(headers[0][1]).toContain(`>${company}</span>`)
       expect(row).toContain(`href="https://www.tradingview.com/chart/?symbol=TSE%3A${ticker}"`)
     }
-    expect(rows[0]).toContain('終値</span>￥1,100')
-    expect(rows[1]).toContain('終値</span>未評価')
+    const priceLines = (row: string) => [...row.matchAll(/>(終値|平均取得)<\/span>([^<]+)<\/span>/g)]
+      .map(([, label, amount]) => [label, amount])
+    expect(priceLines(rows[0])).toEqual([['終値', '￥1,100'], ['平均取得', '￥1,000']])
+    expect(priceLines(rows[1])).toEqual([['終値', '未評価'], ['平均取得', '￥1,000']])
     expect(body).not.toMatch(/株価基準|<time|2026-09-24/)
-    expect(html).toContain('平均取得')
-    expect(html).toContain('終値')
     expect(html).not.toContain('現在')
     expect(html).toContain('￥1,000')
     expect(html).toMatch(/評価損益 合計<\/span><span[^>]*>未評価/)
