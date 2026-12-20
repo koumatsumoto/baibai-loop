@@ -1,6 +1,6 @@
 import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability } from '../lib/format'
+import { formatComparisonFraction, formatEstimatedAmount, formatExpectedProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
@@ -120,7 +120,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <dd>
                 {formatLocalAmount(item.quote_price, currency)}
                 {comparisonPrice != null && comparisonKey(comparisonPrice) !== comparisonKey(item.quote_price) && (
-                  <span className="block text-xs font-normal text-muted-foreground">比較価格（試算） {formatLocalAmount(comparisonPrice, currency)}</span>
+                  <span className="block text-xs font-normal text-muted-foreground">比較価格（試算） {formatEstimatedAmount(comparisonPrice, currency)}</span>
                 )}
               </dd>
             </div>
@@ -132,7 +132,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                   <dt>推定1株価値（{OPPORTUNITY_COMPARISON_BASIS}）</dt>
                   <dd>{item.current_value_per_share == null
                     ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
-                    : formatLocalAmount(item.current_value_per_share, currency)}</dd>
+                    : formatEstimatedAmount(item.current_value_per_share, currency)}</dd>
                 </div>
                 {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd>{formatComparisonFraction(item.value_discount)}</dd></div>}
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
