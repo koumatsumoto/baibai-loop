@@ -27,15 +27,15 @@ interface NavTab {
   readonly activeHref: (pathname: string) => string | undefined
 }
 
-export const NAV_TABS: readonly NavTab[] = [
-  {
+export const NAV_TABS = {
+  portfolio: {
     to: '/portfolio', label: '資産状況', activeHref: (pathname) =>
       pathname === '/' || matchPath('/portfolio', pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
         ? '/portfolio' : undefined,
   },
-  {
+  opportunities: {
     to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>
       matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
         : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
-]
+} as const satisfies Record<'portfolio' | 'opportunities', NavTab>
