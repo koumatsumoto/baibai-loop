@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { ExecutionView } from '../api/types'
 import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { cn } from '../lib/utils'
+import { NumericText } from './NumericText'
 import { YenAmount } from './YenAmount'
 import { Badge } from './ui/badge'
 import { Card, CardDisclosureSummary } from './ui/card'
@@ -15,8 +16,8 @@ function groupExact(value: string): string {
 function ExecutionMetric({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
     <div className={cn('grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] content-start items-baseline gap-x-2 md:grid-cols-1', className)}>
-      <dt className="text-muted-foreground md:text-right">{label}</dt>
-      <dd className="min-w-0 text-right text-sm">{children}</dd>
+      <dt className="type-meta text-muted-foreground md:text-right">{label}</dt>
+      <dd className="min-w-0 text-right type-body type-numeric">{children}</dd>
     </div>
   )
 }
@@ -25,48 +26,51 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
   return (
     <Card className="gap-0 overflow-hidden py-0 shadow-sm">
       {executions.some(item => item.side === 'sell') && (
-        <p className="border-b px-3 py-2 text-xs text-muted-foreground">売却損益は税・手数料前</p>
+        <p className="border-b px-3 py-2 type-meta text-muted-foreground">売却損益は税・手数料前</p>
       )}
-      {executions.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">約定の記録はありません。</p> : (
+      {executions.length === 0 ? <p className="py-6 text-center type-body text-muted-foreground">約定の記録はありません。</p> : (
         <ol className="divide-y">
           {executions.map((item, index) => {
             const buy = item.side === 'buy'
             return (
-              <li className="grid min-w-0 gap-1.5 p-3 text-xs tabular-nums wrap-anywhere" key={`${item.occurred_on}:${item.ticker}:${index}`}>
+              <li className="grid min-w-0 gap-1.5 p-3 wrap-anywhere" key={`${item.occurred_on}:${item.ticker}:${index}`}>
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
                   <div>
                     <dt className="sr-only">銘柄</dt>
                     <dd className="grid min-w-0 justify-items-start gap-1">
                       <Badge className={pnlTone(buy ? null : item.gross_pnl_yen)} variant="outline">{TRADE_SIDE_LABELS[item.side]}</Badge>
-                      <span className="text-base leading-snug font-semibold text-foreground">{item.company_name || item.ticker}</span>
-                      {item.company_name && <span className="font-mono text-muted-foreground">{item.ticker}</span>}
+                      <span className="type-heading text-foreground">{item.company_name || item.ticker}</span>
+                      {item.company_name && <span className="type-meta type-numeric text-muted-foreground">{item.ticker}</span>}
                     </dd>
                   </div>
-                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><span className="font-medium">{groupExact(item.price_yen)}円</span></ExecutionMetric>
+                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><NumericText className="font-medium" text={`${groupExact(item.price_yen)}円`} /></ExecutionMetric>
                   <ExecutionMetric label="数量">{item.quantity.toLocaleString('ja-JP')}</ExecutionMetric>
                   {!buy && (
                     <ExecutionMetric label="損益">
                       {item.gross_pnl_yen === null
-                        ? <span className="text-xs text-muted-foreground">未確定</span>
-                        : <YenAmount tone="pnl" value={item.gross_pnl_yen} />}
+                        ? <span className="type-meta text-muted-foreground">未確定</span>
+                        : <YenAmount className="font-medium" tone="pnl" value={item.gross_pnl_yen} />}
                     </ExecutionMetric>
                   )}
                   <ExecutionMetric className={buy ? 'md:col-span-2' : undefined} label="約定日">
-                    <time className="text-xs" dateTime={item.occurred_on}>{item.occurred_on}</time>
+                    <time className="type-meta type-numeric text-muted-foreground" dateTime={item.occurred_on}>{item.occurred_on}</time>
                   </ExecutionMetric>
                 </dl>
                 {!buy && item.purchase_lots.length > 0 && (
-                  <details className="text-xs text-muted-foreground">
+                  <details className="type-meta text-muted-foreground">
                     <CardDisclosureSummary>買付明細<span className="sr-only">（{item.ticker}、{item.occurred_on}）</span></CardDisclosureSummary>
-                    <ul className="grid gap-1 border-l-2 pl-3 tabular-nums">
-                      {item.purchase_lots.map((lot, lotIndex) => (
-                        <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
-                          <time dateTime={lot.occurred_on}>{lot.occurred_on}</time>
-                          <span>数量 {lot.quantity.split('/').map(groupExact).join('/')}{lot.converted && '（売却時換算）'}</span>
-                          <span>買付単価 {groupExact(lot.price_yen)}円{lot.converted && '（買付時）'}</span>
-                          {lot.converted && <span>取得額 <YenAmount value={lot.cost_yen} /></span>}
-                        </li>
-                      ))}
+                    <ul className="grid gap-1 border-l-2 pl-3">
+                      {item.purchase_lots.map((lot, lotIndex) => {
+                        const quantity = lot.quantity.split('/').map(groupExact).join('/')
+                        return (
+                          <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
+                            <time className="type-numeric" dateTime={lot.occurred_on}>{lot.occurred_on}</time>
+                            <span>数量 {lot.quantity.includes('/') ? <span className="type-numeric">{quantity}</span> : <NumericText text={quantity} />}{lot.converted && '（売却時換算）'}</span>
+                            <span>買付単価 <NumericText text={`${groupExact(lot.price_yen)}円`} />{lot.converted && '（買付時）'}</span>
+                            {lot.converted && <span>取得額 <YenAmount value={lot.cost_yen} /></span>}
+                          </li>
+                        )
+                      })}
                     </ul>
                   </details>
                 )}

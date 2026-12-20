@@ -1,6 +1,7 @@
 import { Pie, PieChart, Tooltip, type TooltipContentProps } from 'recharts'
 
 import { formatYen } from '../lib/format'
+import { NumericText } from './NumericText'
 
 const allocationLabels: Record<string, string> = {
   holdings: '保有株式',
@@ -17,11 +18,11 @@ export function AllocationTooltip({ active, payload }: Pick<TooltipContentProps,
   )
   if (rows.length === 0) return null
   return (
-    <div className="grid min-w-32 items-start gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+    <div className="grid min-w-32 items-start gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 type-meta shadow-xl">
       {rows.map(({ name, value }, index) => (
         <div className="flex w-full min-w-40 items-center justify-between gap-4" key={index}>
           <span className="text-muted-foreground">{allocationLabels[name] ?? name}</span>
-          <span className="font-mono font-medium tabular-nums">{formatYen(value)}</span>
+          <NumericText className="font-medium" text={formatYen(value)} />
         </div>
       ))}
     </div>

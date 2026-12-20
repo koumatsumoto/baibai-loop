@@ -13,6 +13,7 @@ import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboar
 import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingIndicator } from '../components/LoadingIndicator'
+import { NumericText } from '../components/NumericText'
 import { PageShell } from '../components/PageShell'
 import { PctBadge } from '../components/PctBadge'
 import { SectionCard } from '../components/SectionCard'
@@ -40,7 +41,7 @@ const HINT = {
 
 // Keep the totals and holding/return tables available if the optional chart chunk is unavailable.
 const AllocationChart = lazy(() => import('../components/AllocationChart').catch(() => ({
-  default: () => <p className="absolute inset-x-0 bottom-0 text-center text-xs text-muted-foreground">配分図を読み込めません。金額は内訳で確認できます。</p>,
+  default: () => <p className="absolute inset-x-0 bottom-0 text-center type-meta text-muted-foreground">配分図を読み込めません。金額は内訳で確認できます。</p>,
 })))
 
 export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
@@ -71,7 +72,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
       <div className="grid min-w-0 lg:grid-cols-[minmax(320px,0.8fr)_1.2fr]">
         <div className="flex min-w-0 flex-col border-b p-5 lg:border-r lg:border-b-0 sm:p-6">
           <CardHeader className="flex flex-row items-center justify-between gap-2 px-0 pb-2">
-            <CardTitle aria-level={2} className="text-base" role="heading">資産と損益</CardTitle>
+            <CardTitle aria-level={2} role="heading">資産と損益</CardTitle>
             <InfoHint label="資産と損益">{HINT.allocation}</InfoHint>
           </CardHeader>
           {data.valuation_error !== null && (
@@ -84,7 +85,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             />
           )}
           {unvaluedHoldings.length > 0 && (
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground" role="status">
+            <p className="mt-2 type-body text-muted-foreground" role="status">
               未評価: {unvaluedHoldings.map((holding) => holding.ticker).join('、')}。総資産・評価損益・資産配分を表示できません。
             </p>
           )}
@@ -94,17 +95,17 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
                 <AllocationChart allocation={allocation} />
               </Suspense>
             ) : (
-              <div className="grid h-full place-items-center text-sm text-muted-foreground">
+              <div className="grid h-full place-items-center type-body text-muted-foreground">
                 {noAllocation ? '配分対象なし' : '配分データなし'}
               </div>
             )}
             {hasAllocation && (
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-                <span className="text-xs text-muted-foreground">総資産</span>
-                <YenAmount className="mt-1 text-lg font-semibold tracking-tight" value={total} />
+                <span className="type-meta text-muted-foreground">総資産</span>
+                <YenAmount className="mt-1 text-lg font-semibold" value={total} />
                 {hasPnl && (
                   <div className="mt-1.5 grid justify-items-center gap-0.5">
-                    <span className="text-[11px] text-muted-foreground">評価損益</span>
+                    <span className="type-meta text-muted-foreground">評価損益</span>
                     <YenAmount
                       className="text-sm font-semibold"
                       tone="pnl"
@@ -120,10 +121,10 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
         <div className="grid min-w-0 content-center divide-y">
           {[
             { label: '総資産', value: total, priceBased: true, detail: holdingDetail, color: 'bg-foreground' },
-            { label: '保有株式', value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : `総資産の ${formatPct(data.deployed_pct)}`, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
-            { label: '現金', value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : `総資産の ${formatPct(data.cash_pct)}・受渡未照合`, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
-            { label: '予約', value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : `総資産の ${formatPct(data.reserved_pct)}`, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
-            { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : `取得原価比 ${formatHoldingPnlPct(unrealizedPnlPct)}`, color: null, tone: 'pnl' as const },
+            { label: '保有株式', value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : <>総資産の <NumericText text={formatPct(data.deployed_pct)} /></>, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
+            { label: '現金', value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
+            { label: '予約', value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
+            { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : <>取得原価比 <NumericText text={formatHoldingPnlPct(unrealizedPnlPct)} /></>, color: null, tone: 'pnl' as const },
             { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const },
           ].map((metric) => (
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-5 sm:px-6" key={metric.label}>
@@ -131,13 +132,13 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
                 {/* P&L is not a slice of the allocation chart. */}
                 <span className={cn('size-2.5 shrink-0 rounded-sm', metric.color)} aria-hidden="true" />
                 <div>
-                  <p className="text-sm font-medium">{metric.label}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{metric.detail}</p>
+                  <p className="type-body font-medium">{metric.label}</p>
+                  <p className="mt-0.5 type-meta text-muted-foreground">{metric.detail}</p>
                 </div>
               </div>
               {metric.priceBased && metric.value === null && unvaluedHoldings.length > 0
-                ? <span className="shrink-0 text-sm font-semibold text-muted-foreground">未評価</span>
-                : <YenAmount className="shrink-0 text-sm font-semibold tracking-tight sm:text-base" tone={metric.tone} value={metric.value} />}
+                ? <span className="shrink-0 type-body font-semibold text-muted-foreground">未評価</span>
+                : <YenAmount className="shrink-0 type-body font-semibold sm:text-base" tone={metric.tone} value={metric.value} />}
             </div>
           ))}
         </div>
@@ -160,18 +161,18 @@ function warningCopy(warning: WarningView) {
   if (label) {
     return {
       title: `${label} · ${warning.key}`,
-      description: `保有時価＋買付予約額は総資産の${actual}（目安 ${threshold}）。${actual === threshold ? '丸め前は目安を超過。' : ''}`,
+      description: <>保有時価＋買付予約額は総資産の<NumericText text={actual} />（目安 <NumericText text={threshold} />）。{actual === threshold ? '丸め前は目安を超過。' : ''}</>,
     }
   }
   if (warning.code === 'portfolio.dry-powder') {
     return {
       title: '台帳の未予約現金',
-      description: `総資産の${actual}（目安 ${threshold}）。${actual === threshold ? '丸め前は目安未満。' : ''}発注可能額は証券会社で確認してください。`,
+      description: <>総資産の<NumericText text={actual} />（目安 <NumericText text={threshold} />）。{actual === threshold ? '丸め前は目安未満。' : ''}発注可能額は証券会社で確認してください。</>,
     }
   }
   return {
     title: 'ポートフォリオ確認事項',
-    description: `${warning.key}: ${actual}（目安 ${threshold}）`,
+    description: <>{warning.key}: <NumericText text={actual} />（目安 <NumericText text={threshold} />）</>,
   }
 }
 
@@ -183,14 +184,14 @@ function PortfolioWarnings({ warnings }: { warnings: WarningView[] }) {
         {warnings.map((warning) => {
           const copy = warningCopy(warning)
           return (
-            <div className="flex gap-3 text-sm text-warning-ink" key={`${warning.code}-${warning.scope}-${warning.key}`}>
+            <div className="flex gap-3 type-body text-warning-ink" key={`${warning.code}-${warning.scope}-${warning.key}`}>
               <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <strong className="font-medium">{copy.title}</strong>
                   {warning.overridden && <Badge className="border-warning-ink/40 bg-transparent text-warning-ink" variant="outline">確認済み</Badge>}
                 </div>
-                <p className="mt-0.5 text-xs leading-relaxed text-warning-ink/80">{copy.description}</p>
+                <p className="mt-0.5 type-meta text-warning-ink/80">{copy.description}</p>
               </div>
             </div>
           )
@@ -212,19 +213,19 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
       description={recordedOnly ? '保有銘柄・株数は未照合です。' : undefined}
       hint={recordedOnly ? undefined : HINT.holdings}
       meta={(
-        <div className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 type-meta">
           <Badge variant="secondary">{recordedOnly ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
           <span className="text-muted-foreground">{recordedOnly ? '記録行の評価損益' : '評価損益 合計'}</span>
           {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
             ? <span className="font-semibold text-muted-foreground">未評価</span>
             : <YenAmount className="font-semibold" tone="pnl" value={unrealizedPnlYen} />}
-          <PctBadge className="text-xs" tone="pnl" value={unrealizedPnlPct} />
+          <PctBadge tone="pnl" value={unrealizedPnlPct} />
         </div>
       )}
       title={recordedOnly ? '台帳上の保有記録' : '保有銘柄'}
     >
       <Table>
-        <TableHeader className="bg-muted/60">
+        <TableHeader className="bg-muted/60 type-body">
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-px pl-3 sm:pl-5">銘柄</TableHead>
             <TableHead className="text-right">評価額 / 損益</TableHead>
@@ -244,18 +245,26 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                 </TableHead>
                 <TableCell className="text-right">
                   {holding.market_value_yen === null
-                    ? <span className="text-sm font-medium text-muted-foreground">未評価</span>
-                    : <YenAmount className="text-sm font-medium" value={holding.market_value_yen} />}
-                  <span className="mt-1 flex items-center justify-end gap-2 text-xs">
+                    ? <span className="type-meta text-muted-foreground">未評価</span>
+                    : <YenAmount className="type-body font-medium" value={holding.market_value_yen} />}
+                  <span className="mt-1 flex items-center justify-end gap-2 type-meta">
                     <YenAmount tone="pnl" value={holding.unrealized_pnl_yen} />
-                    <PctBadge className="text-xs" tone="pnl" value={holding.unrealized_pnl_pct} />
+                    <PctBadge tone="pnl" value={holding.unrealized_pnl_pct} />
                   </span>
                 </TableCell>
                 <TableCell className="text-right">
-                  <span className="flex items-baseline justify-end gap-2 font-mono text-sm font-medium tabular-nums"><span className="text-[10px] font-medium text-muted-foreground">終値</span>{holding.market_price_yen === null ? '未評価' : formatUnitPriceYen(Number(holding.market_price_yen))}</span>
-                  <span className="mt-1 flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">平均取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
+                  <span className="flex items-baseline justify-end gap-2">
+                    <span className="type-meta text-muted-foreground">終値</span>
+                    {holding.market_price_yen === null
+                      ? <span className="type-meta text-muted-foreground">未評価</span>
+                      : <NumericText className="type-body font-medium" text={formatUnitPriceYen(Number(holding.market_price_yen))} />}
+                  </span>
+                  <span className="mt-1 flex items-baseline justify-end gap-2 type-meta text-muted-foreground">
+                    <span>平均取得</span>
+                    {averageCostYen === null ? EMPTY : <NumericText text={formatUnitPriceYen(averageCostYen)} />}
+                  </span>
                 </TableCell>
-                <TableCell className="text-right font-mono tabular-nums">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
+                <TableCell className="text-right type-numeric">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
                 {/* Move 8px of padding on each side into the existing hit area. */}
                 <TableCell className={cn('text-right', chart ? 'py-0 pl-0 pr-3 sm:pr-4' : 'pr-5 sm:pr-6')}>
                   <TradingViewButton ticker={holding.ticker} link={chart} className="size-11" />
@@ -277,7 +286,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   const generatedTime = toInstant(generatedAt).getTime()
   return <SectionCard hint={HINT.reservations} meta={<Badge variant="secondary">{reservations.length} 件</Badge>} title="注文状況">
     <Table>
-      <TableHeader className="bg-muted/60"><TableRow className="hover:bg-transparent">
+      <TableHeader className="bg-muted/60 type-body"><TableRow className="hover:bg-transparent">
         <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
         <TableHead className="text-right">数量 / 指値</TableHead>
         <TableHead className="text-right">予約額</TableHead>
@@ -285,19 +294,19 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
       </TableRow></TableHeader>
       <TableBody>{reservations.map((reservation) => <TableRow key={reservation.reservation_id}>
         <TableCell className="pl-5 sm:pl-6">
-          <span className="mr-1">{TRADE_SIDE_LABELS[reservation.side]}</span>
-          <span className="font-mono font-semibold text-foreground">{reservation.ticker}</span>
-          {reservation.route_label && <span className="ml-2 text-xs text-muted-foreground">{reservation.route_label}</span>}
+          <span className="mr-1 type-meta">{TRADE_SIDE_LABELS[reservation.side]}</span>
+          <span className="type-numeric font-semibold text-foreground">{reservation.ticker}</span>
+          {reservation.route_label && <span className="ml-2 type-meta text-muted-foreground">{reservation.route_label}</span>}
         </TableCell>
-        <TableCell className="text-right font-mono tabular-nums">
-          {reservation.remaining_quantity.toLocaleString('ja-JP')} 株
-          <span className="ml-2 text-xs text-muted-foreground">× {formatUnitPriceYen(Number(reservation.price_guard_yen))}</span>
+        <TableCell className="text-right">
+          <span className="type-numeric">{reservation.remaining_quantity.toLocaleString('ja-JP')}</span> 株
+          <span className="ml-2 type-meta text-muted-foreground">× <NumericText text={formatUnitPriceYen(Number(reservation.price_guard_yen))} /></span>
         </TableCell>
-        <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="font-medium" value={reservation.reserved_yen} />}</TableCell>
-        <TableCell className="pr-5 text-right sm:pr-6">
+        <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="type-body font-medium" value={reservation.reserved_yen} />}</TableCell>
+        <TableCell className="pr-5 text-right type-meta sm:pr-6">
           {reservation.expiry_label ?? '未指定'}
           {reservation.expires_at !== null && toInstant(reservation.expires_at).getTime() <= generatedTime && (
-            <span className="mt-1 block whitespace-normal text-xs text-muted-foreground">期限経過・結果未確認</span>
+            <span className="mt-1 block whitespace-normal type-meta text-muted-foreground">期限経過・結果未確認</span>
           )}
         </TableCell>
       </TableRow>)}</TableBody>
@@ -308,7 +317,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
 function ExecutionHistorySummary({ value }: { value: unknown }) {
   const executions = parseExecutions(value)
   if (executions === undefined) return null
-  if (executions === null) return <p className="text-sm text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
+  if (executions === null) return <p className="type-body text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
 
   // The dashboard publishes the ledger executions newest first.
   const latest = executions[0]?.occurred_on
@@ -319,10 +328,10 @@ function ExecutionHistorySummary({ value }: { value: unknown }) {
         to={EXECUTION_HISTORY_PATH}
       >
         <span>
-          <span className="block text-base font-medium">約定履歴</span>
-          <span className="mt-0.5 block text-xs text-muted-foreground">
+          <span className="block type-heading">約定履歴</span>
+          <span className="mt-0.5 block type-meta text-muted-foreground">
             {executions.length.toLocaleString('ja-JP')}件
-            {latest && <> · 最新 <time dateTime={latest}>{latest}</time></>}
+            {latest && <> · 最新 <time className="type-numeric" dateTime={latest}>{latest}</time></>}
           </span>
         </span>
         <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -336,7 +345,7 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
     return <Alert title="資産状況を読み込めません。" />
   }
   if (!data.ledger_exists) {
-    return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
+    return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center type-body text-muted-foreground">資産台帳がありません。</CardContent></Card>
   }
   return (
     <>
@@ -345,7 +354,7 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
         <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
       ) : (
         <Card className="gap-0 overflow-hidden border-dashed py-0 shadow-none">
-          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+          <CardContent className="py-8 text-center type-body text-muted-foreground">
             {holdingQuantityNotice(data.holding_quantity_unresolved) ?? '保有銘柄はありません。'}
           </CardContent>
           <PortfolioWarnings warnings={data.warnings} />
@@ -364,7 +373,7 @@ export function DashboardPage() {
     <PageShell title="資産状況">
       {data === null && error === null && <LoadingIndicator label="資産状況を読み込んでいます" />}
       {error === DASHBOARD_UNPUBLISHED_MESSAGE ? (
-        <p className="text-sm text-muted-foreground" role="status">資産状況は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
+        <p className="type-body text-muted-foreground" role="status">資産状況は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
       ) : error !== null && (
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       )}
