@@ -432,6 +432,29 @@ describe('published opportunities', () => {
     }
   })
 
+  it('links only canonical archived Census advance retail release PDFs', () => {
+    const directory = 'https://www2.census.gov/retail/releases/historical/marts'
+    const october = directory + '/adv2610.pdf'
+    const september = directory + '/adv2609.pdf'
+    const spreadsheet = directory + '/rs2609.xlsx'
+    const evidence = [
+      { label: '10月小売速報 表2', public_url: october },
+      { label: '9月小売速報', public_url: september },
+      { label: '他の資料', public_url: spreadsheet },
+    ]
+    const saved = parseOpportunityView({ ...frame, items: [{ ...item, evidence }] }, 'us')
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    expect(html).toContain('href="' + october + '" rel="noreferrer noopener" target="_blank">10月小売速報 表2</a>')
+    expect(html).toContain('href="' + september + '"')
+    expect(html).toContain('<li>他の資料</li>')
+    for (const invalid of [spreadsheet, directory + '/adv2613.pdf', directory + '/other/../adv2610.pdf',
+      october + '?format=pdf', october + '#page=5', october + '?', october + '#',
+      october.replace('.gov/', '.gov:443/'), october.replace('www2.', 'user@www2.'),
+      october.replace('www2.', 'www.'), 'https://www.census.gov/retail/marts/www/marts_current.pdf']) {
+      expect(publicOpportunityEvidence(invalid)).toBeUndefined()
+    }
+  })
+
   it('shows the two current-value ratios independently of the forward return', () => {
     const assessed = {
       ...item, quote_price: '80', comparison_quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
