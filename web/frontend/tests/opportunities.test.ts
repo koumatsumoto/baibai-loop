@@ -740,7 +740,7 @@ describe('published opportunities', () => {
     expect(noCases).not.toContain('次の定期開示')
   })
 
-  it('names the evaluation-date order without changing the input order on the same day', () => {
+  it('shows only the report count in the heading and keeps the input order on the same day', () => {
     const render = (items: OpportunityItem[]) => renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(OpportunityList, { items, selected: null })))
     const fixed = (terminal: string, profit: string, rate: string, gain: string) => ({
@@ -755,9 +755,9 @@ describe('published opportunities', () => {
       { ...fixed('70', '-30', '-0.3', '0'), assessment_id: 'loss', ticker: 'CCC' },
     ]
     const html = render(rows)
-    expect(html).toMatch(/role="heading"[^>]*>公開レポート · 4件（評価日が新しい順）</)
+    expect(html).toMatch(/role="heading"[^>]*>公開レポート · 4件</)
     expect([...html.matchAll(/id="candidate-([^"]+)"/g)].map(match => match[1])).toEqual(['flat', 'gain', 'unweighted', 'loss'])
-    expect(render(rows.slice(0, 1))).not.toContain('評価日が新しい順')
+    expect(render(rows.slice(0, 1))).toMatch(/role="heading"[^>]*>公開レポート · 1件</)
   })
 
   it('shows different downside exposures even when two assessments have the same weighted return', () => {

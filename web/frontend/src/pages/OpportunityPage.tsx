@@ -175,7 +175,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
-      title={`公開レポート · ${items.length}件${items.length > 1 ? '（評価日が新しい順）' : ''}`}
+      title={`公開レポート · ${items.length}件`}
       description={scale > 0 ? '条件別累計収益率' : undefined}
       hint={items.length > 0 ? (
         <div className="grid gap-2">
