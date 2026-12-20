@@ -33,6 +33,7 @@ describe('report information controls', () => {
     expect(html).toMatch(/<button[^>]+aria-label="モデルの強さと信頼度の説明"/)
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('type="button"')
+    expect(html).toMatch(/<svg\b(?=[^>]*aria-hidden="true")(?=[^>]*class="[^"]*\bsize-4\b)[^>]*>/)
     expect(captureTrigger.mock.calls[0][0].className).toContain('size-11')
     const props = captureTrigger.mock.calls[0][0] as ComponentProps<'button'>
     const preventDefault = vi.fn()

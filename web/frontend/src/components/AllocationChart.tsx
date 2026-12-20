@@ -35,7 +35,7 @@ export default function AllocationChart({ allocation }: { allocation: { key: str
         <Tooltip content={AllocationTooltip} wrapperStyle={{ zIndex: 1 }} />
         <Pie
           data={allocation} dataKey="value" nameKey="key" rootTabIndex={-1}
-          startAngle={90} endAngle={-270} innerRadius={80} outerRadius={100}
+          startAngle={90} endAngle={-270} innerRadius={74} outerRadius={100}
           stroke="var(--chart-edge)" strokeLinejoin="round" strokeWidth={1}
           isAnimationActive={false}
         />
