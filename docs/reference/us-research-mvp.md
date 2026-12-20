@@ -14,6 +14,8 @@
 
 **通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。このコマンドは指定日が最新かを判定しない。`--cutoff` には評価締切を指定する。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
 
+日次ログの `sip_prices.status=already_saved` や `sip_prices.unverified=0` は保存範囲の状態で、その銘柄の終値があるとは限らない。個社評価に使う原値は上のコマンドで確認し、選抜への採用を待たない。無調整・調整済みの両方が選抜で使えるかは[同じRuns・世代の選抜確認](../../jobs/OPERATIONS.md#reviewed-opportunities)で別に調べる。
+
 ## SECの原本と市場の材料を照合する
 
 SECのCIKは発行体の識別子で、株式クラスは特定しない。日次は `company_tickers_exchange.json` にあるCIK・ティッカー・上場先の組を、同じCIKの `Submissions` に照らす。`tickers` と `exchanges` は配列の位置で組にしない。提出書類の表紙で対象のティッカー・上場先と株式クラスを照合する。証券名だけで普通株か判断できない場合は、個別調査でそのクラスの権利を原典の注記から確かめる。過去の取扱銘柄一覧は突合しない。
