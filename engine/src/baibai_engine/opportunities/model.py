@@ -142,6 +142,13 @@ class Evidence(_Record):
                         link,
                     )
                 )
+            elif url.hostname == "www2.census.gov":
+                public_path = link == f"https://www2.census.gov{url.path}" and bool(
+                    re.fullmatch(
+                        r"/retail/releases/historical/marts/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf",
+                        url.path,
+                    )
+                )
             elif url.hostname == "www.federalregister.gov":
                 public_path = link == f"https://www.federalregister.gov{url.path}" and bool(
                     re.fullmatch(

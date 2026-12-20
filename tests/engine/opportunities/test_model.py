@@ -342,6 +342,8 @@ def test_incompatible_measurements_and_non_research_contracts_are_rejected(chang
         "https://www.sec.gov/file?X-Amz-Signature=secret",
         "http://www.sec.gov/file",
         "https://www.sec.gov/file#token=secret",
+        "https://www2.census.gov/retail/releases/historical/marts/adv2610.pdf?format=pdf",
+        "https://www2.census.gov/retail/releases/historical/marts/adv2610.pdf#page=5",
         (
             "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/"
             "202610/stq_20261022.pdf#page=28"
@@ -448,6 +450,7 @@ def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases
 
 
 _JPX_DAILY_PDF_DIR = "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files"
+_CENSUS_MARTS_DIR = "https://www2.census.gov/retail/releases/historical/marts"
 
 
 @pytest.mark.parametrize(
@@ -495,6 +498,15 @@ _JPX_DAILY_PDF_DIR = "https://www.jpx.co.jp/automation/markets/statistics-equiti
             "https://www.federalregister.gov/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program/",
             False,
         ),
+        (f"{_CENSUS_MARTS_DIR}/adv2610.pdf", True),
+        (f"{_CENSUS_MARTS_DIR}/adv2609.pdf", True),
+        (f"{_CENSUS_MARTS_DIR}/adv2613.pdf", False),
+        (f"{_CENSUS_MARTS_DIR}/rs2609.xlsx", False),
+        (f"{_CENSUS_MARTS_DIR}/other/../adv2610.pdf", False),
+        (f"{_CENSUS_MARTS_DIR}/adv2610.pdf?", False),
+        (f"{_CENSUS_MARTS_DIR}/adv2610.pdf#", False),
+        ("https://www2.census.gov:443/retail/releases/historical/marts/adv2610.pdf", False),
+        ("https://www.census.gov/retail/marts/www/marts_current.pdf", False),
         ("https://www.sec.gov/private/report", False),
         ("https://www.sec.gov/Archives/edgar/data/../../private/path", False),
         ("https://example.com/opaque/document-id", False),
