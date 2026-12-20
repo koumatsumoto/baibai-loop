@@ -139,7 +139,6 @@ function candidateList(items: OpportunityItem[]) {
             <span>基準価格 <NumericText text={formatLocalAmount(item.quote_price, item.currency)} /></span>
             <span className="flex flex-wrap gap-x-1">
               <span>評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>
-              <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
             </span>
           </span>
         </>
