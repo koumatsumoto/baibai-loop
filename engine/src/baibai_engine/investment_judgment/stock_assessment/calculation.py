@@ -163,6 +163,11 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
         raise ValueError("price requires a numeric unadjusted market_price in JPY_per_share")
     if price_fact.as_of > snapshot.as_of:
         raise ValueError("reference price follows the valuation date")
+    if any(
+        source.source_id in price_fact.source_ids and source.ticker != snapshot.ticker
+        for source in snapshot.sources
+    ):
+        raise ValueError("valuation price source ticker mismatch")
     price = finite_decimal(price_fact.value)
     assert valuation.horizon_months is not None
     assert valuation.required_annual_return_pct is not None

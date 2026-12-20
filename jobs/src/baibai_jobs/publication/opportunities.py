@@ -226,7 +226,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         now = datetime.now(UTC)
         if args.store is not None and not args.stage_reviewed:
-            print(encode_json(project_current(args.store, args.market, published_at=now)))
+            try:
+                view = project_current(args.store, args.market, published_at=now)
+            except (OSError, sqlite3.Error) as exc:
+                print(
+                    "opportunity publication failed: could not read the local preview database "
+                    f"specified by --store ({type(exc).__name__})",
+                    file=sys.stderr,
+                )
+                return 1
+            print(encode_json(view))
             return 0
         with ExitStack() as stack:
             private = Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")

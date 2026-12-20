@@ -3,9 +3,10 @@ import { Link, useLocation } from 'react-router'
 import { Activity, ExternalLink, FileText, LayoutDashboard } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
+import { LoadingIndicator } from './LoadingIndicator'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
-import { readSystemDates, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
+import { readSystemDateSource, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
 import { formatJstDateTime } from '../lib/format'
 import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
 
@@ -19,7 +20,7 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="ml-auto tabular-nums whitespace-nowrap">
-        {value === undefined ? '読込中' : typeof value === 'string' ? DATE_STATUS[value] : (
+        {value === undefined ? <span aria-hidden="true">—</span> : typeof value === 'string' ? DATE_STATUS[value] : (
           <time dateTime={value.dateTime}>{formatJstDateTime(value.dateTime)}{value.dateTime.length > 10 && ' JST'}</time>
         )}
       </dd>
@@ -28,10 +29,14 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
 }
 
 export function SystemInfo({ dates }: { dates: SystemDates }) {
+  const pending = [dates.generated, dates.ledger, dates.valuation, dates.JP, dates.US].some(date => date === undefined)
   return (
     <>
-      <h2 className="text-sm font-semibold">システム情報</h2>
-      <dl aria-live="polite" className="mt-2 grid gap-2 text-xs leading-relaxed">
+      <div className="flex items-center justify-between">
+        <h2 className="type-heading">システム情報</h2>
+        {pending && <LoadingIndicator compact label="システム情報を読み込んでいます" />}
+      </div>
+      <dl aria-live="polite" className="mt-2 grid gap-2 type-meta">
         <DateRow label="資産データ生成" value={dates.generated} />
         <DateRow label="台帳最終記録" value={dates.ledger} />
         <DateRow label={dates.mixedPrices ? '保有株の価格基準（銘柄別・最古）' : '保有株の価格基準'} value={dates.valuation} />
@@ -51,18 +56,30 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
 
 type SystemInfoProps = { displayed?: DisplayedDates }
 
+function useSystemDateSource(source: DisplayedDates['source'], pageOwnsSource: boolean) {
+  const [dates, setDates] = useState<SystemDates>()
+  // Discard any earlier menu value as soon as the page takes over this source.
+  if (pageOwnsSource && dates !== undefined) setDates(undefined)
+  useEffect(() => {
+    if (!pageOwnsSource) return readSystemDateSource(source, setDates)
+  }, [source, pageOwnsSource])
+  return pageOwnsSource ? undefined : dates
+}
+
 function SystemInfoContent({ displayed }: SystemInfoProps) {
-  const [dates, setDates] = useState<SystemDates>({})
   const active = displayed?.source
-  useEffect(() => readSystemDates(patch => setDates(current => ({ ...current, ...patch })), active), [active])
-  return <SystemInfo dates={{ ...dates, ...displayed?.dates }} />
+  // When a lazy page mounts, cancel only the feed it takes over.
+  const dashboard = useSystemDateSource('dashboard', active === 'dashboard')
+  const japan = useSystemDateSource('JP', active === 'JP')
+  const america = useSystemDateSource('US', active === 'US')
+  return <SystemInfo dates={{ ...dashboard, ...japan, ...america, ...displayed?.dates }} />
 }
 
 function SystemInfoMenu({ displayed }: SystemInfoProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button aria-label="システム情報" className="ml-auto" size="icon-sm" variant="ghost">
+        <Button aria-label="システム情報" className="-mr-2 ml-auto size-11 md:mr-0 md:size-7" size="icon-sm" variant="ghost">
           <Activity aria-hidden="true" />
         </Button>
       </PopoverTrigger>
@@ -72,7 +89,7 @@ function SystemInfoMenu({ displayed }: SystemInfoProps) {
         className="max-h-(--radix-popover-content-available-height) w-[23rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
         collisionPadding={12}
       >
-        <SystemInfoContent key={displayed?.source} displayed={displayed} />
+        <SystemInfoContent displayed={displayed} />
       </PopoverContent>
     </Popover>
   )
@@ -80,26 +97,34 @@ function SystemInfoMenu({ displayed }: SystemInfoProps) {
 
 export function AppShell({ displayed }: SystemInfoProps) {
   const { pathname } = useLocation()
+  const portfolioHref = NAV_TABS.portfolio.activeHref(pathname)
+  const opportunityHref = NAV_TABS.opportunities.activeHref(pathname)
+  const [lastMarketHref, setLastMarketHref] = useState<string>(NAV_TABS.opportunities.to)
+  // Remember only the market while this shell is mounted, not the report or its fragment.
+  if (opportunityHref && pathname.replace(/\/+$/, '') === opportunityHref && opportunityHref !== lastMarketHref) {
+    setLastMarketHref(opportunityHref)
+  }
 
   return (
     <header className="border-b bg-surface md:sticky md:top-0 md:z-40 md:bg-surface/95 md:backdrop-blur md:supports-[backdrop-filter]:bg-surface/88">
       <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-2 px-4 sm:gap-6 sm:px-6 lg:px-8">
-        <Link aria-label="Baibai Loop ホーム" className="flex shrink-0 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to="/">
+        <Link aria-label="Baibai Loop ホーム" className="flex shrink-0 items-center gap-2.5 rounded-md type-heading tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to="/">
           <BrandMark />
           <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
         <nav className="primary-nav grid min-w-0 grid-cols-2 gap-1 md:w-60 md:flex-none" aria-label="メインナビゲーション">
-          {NAV_TABS.map((item) => {
-            const activeHref = item.activeHref(pathname)
-            const active = activeHref !== undefined
+          {Object.values(NAV_TABS).map((item) => {
+            const isPortfolio = item === NAV_TABS.portfolio
+            const activeHref = isPortfolio ? portfolioHref : opportunityHref
+            const inactiveHref = !isPortfolio && portfolioHref ? lastMarketHref : item.to
             return (
               <Link
-                aria-current={active ? 'page' : undefined}
-                className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
+                aria-current={activeHref ? 'page' : undefined}
+                className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 type-body font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
-                to={activeHref ?? item.to}
+                to={activeHref ?? inactiveHref}
               >
-                {item.to === '/portfolio' ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
+                {isPortfolio ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
                 {item.label}
               </Link>
             )

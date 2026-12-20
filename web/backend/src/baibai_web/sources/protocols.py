@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from baibai_engine.portfolio.ledger.events import PortfolioSnapshot
+from baibai_engine.portfolio.ledger.events import ExecutionHistoryEntry, PortfolioSnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,6 +13,8 @@ class PortfolioRead:
     snapshot: PortfolioSnapshot
     valuation_error: str | None = None
     holding_quantity_unresolved: bool = False
+    executions: tuple[ExecutionHistoryEntry, ...] = ()
+    unresolved_sale_ids: frozenset[str] = frozenset()
 
 
 class LedgerSource(Protocol):

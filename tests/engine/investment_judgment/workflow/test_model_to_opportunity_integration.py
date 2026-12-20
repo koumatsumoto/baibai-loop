@@ -229,6 +229,10 @@ def test_daily_observations_and_separately_sourced_gi_reach_reviewed_per_share_v
         "share_class": "common",
         "author": "synthetic-analyst",
         "horizon_end": "2027-10-14",
+        "report_context": {
+            "company_overview": "小売業者へ製品を卸し、販売数量で稼ぐ。",
+            "finance_and_growth": "売上は伸びたが、原価上昇で利益率は低下した。",
+        },
         "conclusion": "not_supported",
         "rationale": f"増収でも報告営業利益率は{changes['operating_margin']['margin_points']:.0f}ポイント。外部目標のまま終価を置かない。",
         "countercase": "利益率の回復時は上値余地がある。",

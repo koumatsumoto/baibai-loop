@@ -244,18 +244,6 @@ CREATE TABLE ledger_meta (
         OR estimated_exit_tax_rate_bps BETWEEN 0 AND 10000
     )
 ) STRICT;
-
-CREATE TABLE portfolio_outcome (
-    outcome_id TEXT PRIMARY KEY,
-    horizon TEXT NOT NULL CHECK (horizon IN ('1y', '3y', '5y')),
-    period_start_date TEXT NOT NULL,
-    period_end_date TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('resolved', 'unresolved')),
-    payload TEXT NOT NULL CHECK (json_valid(payload)),
-    CHECK (period_end_date >= period_start_date)
-) STRICT;
-CREATE INDEX portfolio_outcome_period_idx
-ON portfolio_outcome(period_end_date, horizon, outcome_id);
 """
     + COMPANY_RESEARCH_SCHEMA_SQL
     + JUDGMENT_RETROSPECTIVE_SCHEMA_SQL

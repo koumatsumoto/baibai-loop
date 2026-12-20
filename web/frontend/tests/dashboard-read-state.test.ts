@@ -3,10 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, fetchJson } from '../src/api/client'
+import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
+import { ExecutionHistoryPage } from '../src/pages/ExecutionHistoryPage'
 
 const hooks = vi.hoisted(() => ({
   setDisplayed: vi.fn(),
@@ -29,6 +30,11 @@ vi.mock('react', async original => ({
 }))
 vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
 
+// Separate DOM-role assertions from the visually styled text.
+function renderedText(html: string): string {
+  return html.replace(/<[^>]+>/g, '')
+}
+
 function dashboard(): DashboardView {
   return {
     generated_at: '2026-10-16T09:00:00+09:00', ledger_exists: true,
@@ -38,7 +44,7 @@ function dashboard(): DashboardView {
     holdings_market_value_yen: null, deployed_cost_yen: null,
     unrealized_pnl_yen: null, unrealized_pnl_pct: null,
     realized_gross_pnl_yen: null, cash_pct: null, reserved_pct: null, deployed_pct: null,
-    holdings: [], reservations: [], warnings: [],
+    holdings: [], reservations: [], warnings: [], executions: [],
   }
 }
 const pendingBuy: DashboardView['reservations'][number] = {
@@ -47,16 +53,16 @@ const pendingBuy: DashboardView['reservations'][number] = {
   expires_at: '2026-07-31T15:30:00+09:00', expiry_label: '2026-07-31', route_label: null,
 }
 
-function render(): string {
-  const page = DashboardPage()
+function render(Page = DashboardPage): string {
+  const page = Page()
   return renderToStaticMarkup(createElement(TooltipProvider, null,
     createElement(MemoryRouter, null, page),
   ))
 }
 // Exercise the page's read effects and rerender with their results, without depending
 // on whether a read's error and response share a React state slot.
-async function renderAfterReads(settled = 2): Promise<string> {
-  render()
+async function renderAfterReads(Page = DashboardPage, settled = 1): Promise<string> {
+  render(Page)
   hooks.effects[0]()
   await vi.waitFor(() => {
     expect(hooks.setters.reduce((n, setter) => n + setter.mock.calls.length, 0)).toBe(settled)
@@ -66,12 +72,7 @@ async function renderAfterReads(settled = 2): Promise<string> {
   })
   hooks.setters = []
   hooks.effects = []
-  return render()
-}
-
-function failOutcomes(source: string, message: string) {
-  if (source === 'request') vi.mocked(fetchJson).mockRejectedValueOnce(new Error(message))
-  else vi.mocked(fetchJson).mockResolvedValueOnce({ error: message, outcomes: [] })
+  return render(Page)
 }
 
 afterEach(() => {
@@ -82,18 +83,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(['invalid ledger', ''])('does not describe an unreadable ledger as an empty portfolio (%s)', ledgerError => {
+it.each(['保存済み台帳を読み取れません。', 'invalid ledger', ''])('does not describe an unreadable ledger as an empty portfolio (%s)', ledgerError => {
   hooks.values.set(0, { ...dashboard(), ledger_error: ledgerError })
   const html = render()
-  expect(html).toContain('資産・保有・未約定注文を確認できません')
-  expect(html).toContain(ledgerError)
+  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">資産状況を読み込めません。<\/div><\/div>/)
+  if (ledgerError) expect(html).not.toContain(ledgerError)
   expect(html).not.toContain('保有銘柄はありません')
   expect(html).not.toContain('銘柄を保有')
   expect(html).not.toContain('資産と損益')
   expect(html).not.toContain('前回実行からの変化')
 })
 
-it.each(['obsolete market SQLite schema', 'file is not a database'])(
+it.each(['市場評価を読み取れません。', 'obsolete market SQLite schema', 'file is not a database'])(
   'keeps ledger facts visible and labels only market valuation as unreadable (%s)', valuationError => {
     const data: DashboardView = {
       ...dashboard(), valuation_error: valuationError,
@@ -108,15 +109,15 @@ it.each(['obsolete market SQLite schema', 'file is not a database'])(
     }
     hooks.values.set(0, data)
     const html = render()
-    expect(html).toContain('市場評価を読み込めません')
-    expect(html).toContain(valuationError)
+    expect(html).toContain('class="font-medium">' + valuationError + '</div></div>')
+    expect(html).not.toContain('市場評価を読み込めません')
     expect(html).toContain('資産と損益')
     expect(html).toContain('￥10,190,500')
     expect(html).toContain('￥119,000')
     expect(html).toContain('+￥6,000')
     expect(html).toContain('2331')
     expect(html).toContain('8929')
-    expect(html).toContain('100 株')
+    expect(renderedText(html)).toContain('100 株')
     expect(html).toContain('￥990')
     expect(html).not.toContain('>業種</th>')
     expect(html).toContain('aria-label="2331 の業種：サービス業"')
@@ -129,26 +130,33 @@ it.each(['obsolete market SQLite schema', 'file is not a database'])(
   },
 )
 
+it('keeps the market valuation alert readable when its supplied message is blank', () => {
+  hooks.values.set(0, { ...dashboard(), valuation_error: '  ' })
+  const html = render()
+  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">市場評価を読み取れません。<\/div><\/div>/)
+  expect(html).not.toContain('配分対象なし')
+})
+
 it('shows a rounded threshold breach caused by a pending buy, not a confirmed holding', () => {
-  // Ledger: 100 shares reserved at 1000.01 against 1M cash, no fill or shares held.
+  // Ledger: 100 shares reserved at 1004 against 1M cash, no fill or shares held.
   hooks.values.set(0, {
-    ...dashboard(), total_capital_yen: 1_000_000, available_cash_yen: 899_999,
-    holdings_market_value_yen: 0, reserved_cash_yen: 100_001, holdings: [],
-    reservations: [{ ...pendingBuy, price_guard_yen: '1000.01', reserved_yen: 100_001 }],
+    ...dashboard(), total_capital_yen: 1_000_000, available_cash_yen: 899_600,
+    holdings_market_value_yen: 0, reserved_cash_yen: 100_400, holdings: [],
+    reservations: [{ ...pendingBuy, price_guard_yen: '1004', reserved_yen: 100_400 }],
     warnings: [
       ...[['ticker', '8929'], ['sector', '不動産業'], ['common_factor', '不動産']].map(([scope, key]) =>
-        ({ code: `portfolio.${scope}-concentration`, scope, key, actual_pct: 10, warning_pct: 10, overridden: false })),
-      { code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio', actual_pct: 90, warning_pct: 90, overridden: false },
+        ({ code: `portfolio.${scope}-concentration`, scope, key, actual_pct: 10.04, warning_pct: 10, overridden: false })),
+      { code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio', actual_pct: 89.96, warning_pct: 90, overridden: false },
     ],
   })
   const html = render()
   expect(html).toContain('保有銘柄はありません。')
-  expect(html).toContain('未約定注文')
+  expect(html).toContain('>注文状況</div>')
   expect(html).toContain('銘柄集中度 · 8929')
   expect(html).toContain('業種集中度 · 不動産業')
   expect(html).toContain('共通要因の集中度 · 不動産')
-  expect(html.match(/保有時価＋買付予約額は総資産の10\.00%（目安 10\.00%）。丸め前は目安を超過。/g)).toHaveLength(3)
-  expect(html).toContain('総資産の90.00%（目安 90.00%）。丸め前は目安未満。')
+  expect(renderedText(html).match(/保有時価＋買付予約額は総資産の10\.0%（目安 10\.0%）。丸め前は目安を超過。/g)).toHaveLength(3)
+  expect(renderedText(html)).toContain('総資産の90.0%（目安 90.0%）。丸め前は目安未満。')
 })
 
 it.each(['normal', 'unresolved', 'other-holding'])(
@@ -168,18 +176,13 @@ it.each(['normal', 'unresolved', 'other-holding'])(
       }] : [],
     }
     hooks.values.set(0, data)
-    hooks.values.set(1, { error: null, outcomes: [{
-      outcome_id: 'retained-outcome', horizon: '1y', period_start_date: '2025-01-01',
-      period_end_date: '2025-12-31', status: 'resolved', reason: null,
-      portfolio_twr_pct: 10.2, benchmark_cumulative_return_pct: 8.2,
-    }] })
     const html = render()
     expect(html).toContain('￥10,190,500')
     expect(html).toContain('￥119,000')
     expect(html).toContain('8929')
-    expect(html).toContain('+10.2%')
     if (unresolved) {
       expect(html).toContain('全売却後の保有株数を確認できません')
+      expect(html).toContain('2331: 保有中の株数変更を照合できません。')
       expect(html).toContain('保有株数は未照合')
       expect(html).not.toContain('保有銘柄はありません')
       expect(html).not.toContain('銘柄を保有')
@@ -199,18 +202,16 @@ it.each(['normal', 'unresolved', 'other-holding'])(
 it.each([
   'holding_quantity_unresolved', 'realized_gross_pnl_yen', 'unrealized_pnl_yen', 'unrealized_pnl_pct',
 ] as const)(
-  'rejects a dashboard missing the required %s without hiding outcomes', async field => {
+  'rejects a dashboard missing the required %s', async field => {
     const payload: Partial<DashboardView> = dashboard()
     delete payload[field]
-    const outcomes = { error: null, outcomes: [] }
-    vi.mocked(fetchJson).mockResolvedValueOnce(payload).mockResolvedValueOnce(outcomes)
+    vi.mocked(fetchJson).mockResolvedValueOnce(payload)
     const html = await renderAfterReads()
     expect(html).toContain('資産状況の表示データが不正です。')
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
       source: 'dashboard', dates: { generated: 'error', ledger: 'error', valuation: 'error' },
     })
     expect(html).toContain('資産・保有・未約定注文を読み込めません')
-    expect(html).toContain('運用成績はまだありません')
     expect(html).not.toContain('保有銘柄はありません')
   },
 )
@@ -255,87 +256,11 @@ it.each(['unresolved-reentry', 'quote-missing', 'normal'])(
   },
 )
 
-it('keeps portfolio information visible when the independent outcomes request fails', async () => {
-  vi.mocked(fetchJson).mockResolvedValueOnce(dashboard())
-  failOutcomes('request', 'outcomes unavailable')
-  const html = await renderAfterReads()
-  expect(html).toContain('資産と損益')
-  expect(html).toContain('保有銘柄はありません')
-  expect(html).not.toContain('運用成績を読み込んでいます')
-  expect(html).toContain('運用成績を読み込めません')
-  expect(html).not.toContain('Dashboard read error')
-  expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
-    source: 'dashboard', dates: { generated: { dateTime: dashboard().generated_at }, ledger: 'missing', valuation: 'missing', mixedPrices: false },
-  })
-})
-
-it('keeps the initial loading state while both requests are pending', () => {
+it('keeps the portfolio heading and one quiet status while the single dashboard request is pending', () => {
   const html = render()
-  expect(html).toContain('資産状況を読み込んでいます')
-  expect(html).not.toContain('資産と損益')
-  expect(html).not.toContain('運用成績はまだありません')
-})
-
-it('keeps portfolio information visible while outcomes are pending', () => {
-  hooks.values.set(0, dashboard())
-  const html = render()
-  expect(html).toContain('資産と損益')
-  expect(html).toContain('保有銘柄はありません')
-  expect(html).toMatch(/role="status"[^>]*>運用成績を読み込んでいます/)
-  expect(html).not.toContain('運用成績はまだありません')
-})
-
-it.each([{ outcomes: [] }, { outcomes: [{
-  outcome_id: 'retained-outcome', horizon: '1y', period_start_date: '2025-01-01',
-  period_end_date: '2025-12-31', status: 'resolved', reason: null,
-  portfolio_twr_pct: 10.2, benchmark_cumulative_return_pct: 8.2,
-}] }])('keeps readable outcomes visible while the portfolio request is pending (%j)', ({ outcomes }) => {
-  hooks.values.set(1, { error: null, outcomes })
-  const html = render()
-  expect(html).toContain(outcomes.length ? '+10.2%' : '運用成績はまだありません')
-  expect(html).toMatch(/role="status"[^>]*>資産状況を読み込んでいます/)
-  expect(html).not.toContain('資産と損益')
-  expect(html).not.toContain('保有銘柄はありません')
-})
-
-it.each(['request', 'saved-view'])('shows an outcomes %s error while the portfolio request is pending', async failure => {
-  vi.mocked(fetchJson).mockImplementationOnce(() => new Promise(() => {}))
-  failOutcomes(failure, 'outcomes unavailable')
-  const html = await renderAfterReads(1)
-  expect(html).toContain('運用成績を読み込めません')
-  expect(html).toContain(failure === 'request' ? '再読み込みしてください。' : 'outcomes unavailable')
-  expect(html).toMatch(/role="status"[^>]*>資産状況を読み込んでいます/)
-  expect(html).not.toContain('資産と損益')
-  expect(html).not.toContain('運用成績はまだありません')
-})
-
-it.each([{ outcomes: [] }, { outcomes: [{
-  outcome_id: 'retained-outcome', horizon: '1y', period_start_date: '2025-01-01',
-  period_end_date: '2025-12-31', status: 'resolved', reason: null,
-  portfolio_twr_pct: 10.2, benchmark_cumulative_return_pct: 8.2,
-}] }])('keeps readable outcomes visible when the portfolio request fails (%j)', async ({ outcomes }) => {
-  vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'Service Unavailable'))
-    .mockResolvedValueOnce({ error: null, outcomes })
-  const html = await renderAfterReads()
-  expect(html).toContain('資産・保有・未約定注文を読み込めません')
-  expect(html).toContain('HTTP 503')
-  expect(html).not.toContain('Service Unavailable')
-  expect(html).toContain(outcomes.length ? '+10.2%' : '運用成績はまだありません')
-  if (outcomes.length) expect(html).toContain('<time dateTime="2025-01-01">2025-01-01</time> ～ <time dateTime="2025-12-31">2025-12-31</time>')
-  expect(html).not.toContain('資産と損益')
-  expect(html).not.toContain('保有銘柄はありません')
-})
-
-it.each(['request', 'saved-view'])('shows both independent errors when the portfolio and outcomes %s fail', async source => {
-  vi.mocked(fetchJson).mockRejectedValueOnce(new Error('portfolio unavailable'))
-  failOutcomes(source, 'outcomes unavailable')
-  const html = await renderAfterReads()
-  expect(html).toContain('資産・保有・未約定注文を読み込めません')
-  expect(html).toContain('運用成績を読み込めません')
-  expect(html).not.toContain('portfolio unavailable')
-  expect(html.includes('outcomes unavailable')).toBe(source === 'saved-view')
-  expect(html).not.toContain('運用成績はまだありません')
-  expect(html).not.toContain('保有銘柄はありません')
+  expect(html).toContain('>資産状況</h1>')
+  expect(html.match(/role="status"/g)).toHaveLength(1)
+  expect(html).not.toMatch(/読み込んでいます|animate-spin|資産と損益|約定履歴/)
 })
 
 it('keeps the system timestamps out of portfolio content', () => {
@@ -360,55 +285,7 @@ it('does not label an absent or unreadable ledger as an empty portfolio', () => 
   }
 })
 
-it.each(['request', 'saved-view'])('keeps assets visible during an outcomes %s error', async failure => {
-  vi.mocked(fetchJson).mockResolvedValueOnce(dashboard())
-  failOutcomes(failure, '保存済み運用成績を読み取れません。')
-  const html = await renderAfterReads()
-  expect(html).toContain('資産と損益')
-  expect(html).toContain('運用成績を読み込めません')
-  expect(html).toContain(failure === 'request' ? '再読み込みしてください。' : '保存済み運用成績を読み取れません。')
-  expect(html).not.toContain('運用成績はまだありません')
-})
-
-it('describes a readable empty outcome store as no outcomes', () => {
-  hooks.values.set(0, dashboard())
-  hooks.values.set(1, { error: null, outcomes: [] })
-  const html = render()
-  expect(html).not.toContain('運用成績を読み込んでいます')
-  expect(html).toContain('運用成績はまだありません')
-  expect(html).not.toContain('運用成績を読み込めません')
-})
-
-
-it.each([
-  { mode: 'retained-period', start: '2024-12-31', end: '2025-12-31' },
-  { mode: 'current-period', start: '2025-10-15', end: '2026-10-15' },
-])('shows the saved outcome period with the current portfolio ($mode)', ({ start, end }) => {
-  hooks.values.set(0, { ...dashboard(), total_capital_yen: 12_345_678 })
-  hooks.values.set(1, {
-    error: null,
-    outcomes: [{
-      outcome_id: 'synthetic-outcome', horizon: '1y', period_start_date: start,
-      period_end_date: end, status: 'resolved', reason: null,
-      portfolio_twr_pct: 10.2, benchmark_cumulative_return_pct: 8.2,
-    }],
-  })
-  const html = render()
-  expect(html).toContain('￥12,345,678')
-  expect(html).toContain('期間累計（税・費用は記録分のみ）')
-  expect(html).toContain(`<time dateTime="${start}">${start}</time> ～ <time dateTime="${end}">${end}</time>`)
-  expect(html).not.toContain('synthetic-outcome')
-  expect(html).toContain('10.2%')
-  expect(html).not.toContain('運用成績を読み込めません')
-})
-
-describe('wire-level read failures stay local to each saved view', () => {
-  const validRow = {
-    outcome_id: 'saved-fixture', horizon: '1y', period_start_date: '2025-01-01',
-    period_end_date: '2025-12-31', status: 'resolved', reason: null,
-    portfolio_twr_pct: 0, benchmark_cumulative_return_pct: null,
-  }
-
+describe('dashboard wire and execution history', () => {
   const validDashboard = {
     ...dashboard(), available_cash_yen: 123_456, reserved_cash_yen: 119_000,
     holdings: [{
@@ -418,21 +295,65 @@ describe('wire-level read failures stay local to each saved view', () => {
     }],
     reservations: [pendingBuy],
   } satisfies DashboardView
+  const buy = {
+    ticker: '2331', company_name: '合成銘柄', side: 'buy', occurred_on: '2026-10-15',
+    quantity: 100, price_yen: '1150.125', gross_pnl_yen: null, purchase_lots: [],
+  } satisfies DashboardView['executions'][number]
+  const sale = {
+    ...buy, company_name: null, side: 'sell', occurred_on: '2026-10-16', price_yen: '1234.56789123',
+    gross_pnl_yen: 14_321,
+    purchase_lots: [
+      { occurred_on: '2026-10-01', price_yen: '999.98765', quantity: '40', cost_yen: 30_000, converted: false },
+      { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '60', cost_yen: 45_000, converted: false },
+    ],
+  } satisfies DashboardView['executions'][number]
 
-  async function loadWireViews(outcomesWire: string, dashboardPayload: unknown = validDashboard): Promise<string> {
-    // Keep the real JSON parser and its response→effect→render path. Only fetch is local.
+  async function loadWire(payload: unknown = validDashboard, Page = DashboardPage): Promise<string> {
+    // Keep JSON parsing and the page effect; only fetch is local.
     const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
     vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
     vi.stubGlobal('localStorage', { getItem: () => null })
-    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
-      if (path === '/api/dashboard') return Response.json(dashboardPayload)
-      if (path === '/api/outcomes') return new Response(outcomesWire, {
-        status: 200, headers: { 'Content-Type': 'application/json' },
-      })
+    const fetchFixture = vi.fn(async (path: string) => {
+      if (path === '/api/dashboard') return Response.json(payload)
       throw new Error('unexpected fixture request')
-    }))
-    return renderAfterReads()
+    })
+    vi.stubGlobal('fetch', fetchFixture)
+    const html = await renderAfterReads(Page)
+    expect(fetchFixture.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard'])
+    return html
   }
+
+  it.each([
+    ['Android', 'symbols/TSE-2331/', '銘柄ページ'],
+    ['Windows', 'chart/?symbol=TSE%3A2331', 'チャート'],
+  ])('keeps the %s holdings chart link independent of the neighboring quantity', async (userAgent, path, destination) => {
+    vi.stubGlobal('navigator', { userAgent })
+    const html = await loadWire({
+      ...validDashboard,
+      holdings: [
+        { ...validDashboard.holdings[0], quantity: 12_345, market_price_yen: '654321.1234', market_price_as_of: '2026-10-16' },
+        { ...validDashboard.holdings[0], ticker: 'TEST', company_name: '未対応銘柄' },
+      ],
+    })
+    const rows = [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map(row => row[0])
+    expect(html).toMatch(/data-slot="table-container"[^>]*\boverflow-x-auto\b/)
+    const linked = rows.find(row => row.includes('合成保有'))!
+    const unlinked = rows.find(row => row.includes('未対応銘柄'))!
+    const cell = linked.match(/<td[^>]*>(?=<a\b)[\s\S]*?<\/td><\/tr>$/)?.[0]
+    expect(cell).toMatch(/py-0\b[^"]*\bpl-0\b[^"]*\bpr-3\b[^"]*\bsm:pr-4\b/)
+    expect(cell).toMatch(/<a\b[^>]*class="[^"]*\bsize-11\b/)
+    expect(cell).not.toContain('size-7')
+    expect(cell).toContain('href="https://www.tradingview.com/' + path + '"')
+    expect(cell).toContain('aria-label="2331 の TradingView ' + destination + 'を開く"')
+    expect(cell).toContain('target="_blank"')
+    expect(cell).toContain('rel="noopener noreferrer"')
+    expect(cell).toContain('focus-visible:outline-ring')
+    expect(cell).toContain('<svg')
+    expect(linked).toContain('￥654,321.<span class="numeric-fraction">1234</span>')
+    expect(linked).toMatch(/type-numeric">12,345<\/td><td/)
+    expect(unlinked).toMatch(/\bpr-5\b[^"]*\bsm:pr-6"><\/td><\/tr>$/)
+    expect(unlinked).not.toContain('tradingview.com')
+  })
 
   it.each([
     ['ledger_exists', undefined], ['ledger_exists', 'false'],
@@ -445,90 +366,270 @@ describe('wire-level read failures stay local to each saved view', () => {
     ['holdings', undefined], ['holdings', {}], ['holdings', [null]],
     ['warnings', undefined], ['warnings', null], ['warnings', [null]],
     ['reservations', undefined], ['reservations', ''], ['reservations', [null]],
-  ] as const)('preserves saved outcomes after HTTP 200 with dashboard %s=%s', async (field, value) => {
-    // Response.json omits properties set to undefined, just as an incomplete stored view does.
-    const html = await loadWireViews(JSON.stringify({ error: null, outcomes: [validRow] }), {
-      ...validDashboard, [field]: value,
-    })
+  ] as const)('does not accept malformed portfolio facts after HTTP 200 (%s=%s)', async (field, value) => {
+    const html = await loadWire({ ...validDashboard, [field]: value })
     expect(html).toContain('資産・保有・未約定注文を読み込めません')
     expect(html).toContain('資産状況の表示データが不正です。')
     expect(html).not.toContain('資産台帳がありません。')
     expect(html).not.toContain('保有銘柄はありません。')
-    expect(html).not.toMatch(/NaN|￥|資産と損益/)
-    expect(html).toContain('<time dateTime="2025-12-31">2025-12-31</time>')
-    expect(html).toContain('0.0%')
-    expect(html).not.toContain('運用成績を読み込めません')
+    expect(html).not.toMatch(/NaN|￥|資産と損益|約定履歴/)
   })
 
-  it('keeps an unpublished dashboard distinct from a broken response and never prints either response body', async () => {
+  it('keeps an unpublished dashboard distinct from a broken response and never prints response bodies', async () => {
     const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
     vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
     vi.stubGlobal('localStorage', { getItem: () => null })
-    vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/dashboard'
-      ? Response.json({ detail: 'view not found' }, { status: 404 })
-      : new Response('<html>gateway</html>')))
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'view not found' }, { status: 404 })))
     const html = await renderAfterReads()
-    expect(html).toContain('まだ公開されていません。')
+    expect(html).toContain('>資産状況</h1>')
+    expect(html).toMatch(/role="status"[^>]*>資産状況はまだ公開されていません。<\/p>/)
+    expect(html.match(/role="status"/g)).toHaveLength(1)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
       source: 'dashboard', dates: { generated: 'unpublished', ledger: 'unpublished', valuation: 'unpublished' },
     })
-    expect(html).toContain('運用成績を読み込めません')
-    expect(html).toContain('再読み込みしてください。')
-    expect(html).not.toMatch(/資産台帳がありません|運用成績はまだありません|HTTP 404|gateway|Unexpected token/)
+    expect(html).not.toMatch(/role="alert"|読み込めません|資産台帳がありません|保有銘柄はありません|HTTP 404|Unexpected token/)
+  })
+
+  it.each([404, 503])('still reports an ordinary HTTP %i as a read failure', async status => {
+    const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
+    vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
+    vi.stubGlobal('localStorage', { getItem: () => null })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'fixture upstream detail' }, { status })))
+    const html = await renderAfterReads()
+    expect(html).toMatch(/role="alert"[^>]*>[\s\S]*資産・保有・未約定注文を読み込めません/)
+    expect(html).toContain(`HTTP ${status}`)
+    expect(html).not.toMatch(/未公開|公開されていません|保有銘柄はありません|fixture upstream detail/)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
+      source: 'dashboard', dates: { generated: 'error', ledger: 'error', valuation: 'error' },
+    })
+  })
+
+  it('keeps a published empty portfolio distinct from an unpublished one', async () => {
+    const html = await loadWire({
+      ...dashboard(), total_capital_yen: 0, holdings_market_value_yen: 0, available_cash_yen: 0, reserved_cash_yen: 0,
+    })
+    expect(html).toContain('配分対象なし')
+    expect(html).toContain('保有銘柄はありません。')
+    expect(html).not.toMatch(/公開されていません|資産台帳がありません|読み込めません/)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({
+      dates: expect.objectContaining({ ledger: 'missing', valuation: 'missing' }),
+    }))
   })
 
   it('keeps explicit gaps distinct from a measured zero', async () => {
-    const html = await loadWireViews(JSON.stringify({ error: null, outcomes: [validRow] }), {
+    const html = await loadWire({
       ...validDashboard, available_cash_yen: 0, cash_pct: null, reserved_cash_yen: 100_001,
       reservations: [{ ...pendingBuy, price_guard_yen: '1000.01', reserved_yen: 100_001 }],
     })
     expect(html).toContain('￥0')
-    expect(html).toContain('￥1,000.01')
+    expect(renderedText(html)).toContain('￥1,000.01')
     expect(html).toContain('未評価: 2331')
-    expect(html).toContain('<time dateTime="2025-12-31">2025-12-31</time>')
     expect(html).not.toMatch(/不正です|NaN/)
   })
 
   it('keeps an explicitly absent ledger distinct from an unreadable dashboard', async () => {
-    const html = await loadWireViews(JSON.stringify({ error: null, outcomes: [validRow] }), {
-      ...dashboard(), ledger_exists: false,
-    })
+    const html = await loadWire({ ...dashboard(), ledger_exists: false })
     expect(html).toContain('資産台帳がありません。')
-    expect(html).not.toMatch(/配分データなし|資産と損益|台帳なし|総資産/)
+    expect(html).not.toMatch(/配分データなし|資産と損益|台帳なし|総資産|約定履歴|公開されていません|保有銘柄はありません/)
     expect(html).not.toContain('資産・保有・未約定注文を読み込めません')
-    expect(html).toContain('<time dateTime="2025-12-31">2025-12-31</time>')
   })
 
-  it.each([
-    ['null envelope', 'null'],
-    ['the other view', '{"generated_at":"2026-11-22T18:00:00+09:00","holdings":[]}'],
-    ['null row', '{"error":null,"outcomes":[null]}'],
-    ['missing error in empty envelope', '{"outcomes":[]}'],
-    ['missing error in nonempty envelope', JSON.stringify({ outcomes: [validRow] })],
-    ['invalid return', JSON.stringify({ error: null, outcomes: [{ ...validRow, portfolio_twr_pct: '0' }] })],
-    ['overflowing JSON number', JSON.stringify({ error: null, outcomes: [validRow] }).replace('"portfolio_twr_pct":0', '"portfolio_twr_pct":1e999')],
-    ['invalid error shape', '{"error":{"invalid":true},"outcomes":[]}'],
-  ])('preserves the other view after HTTP 200 with %s', async (_name, wire) => {
-    const html = await loadWireViews(wire)
-    expect(html).toContain('資産と損益')
+  it('opens an older dashboard without history and does not present an invented empty list', async () => {
+    const previous: Partial<DashboardView> = { ...validDashboard }
+    delete previous.executions
+    const html = await loadWire(previous)
     expect(html).toContain('￥123,456')
     expect(html).toContain('合成保有')
     expect(html).toContain('8929')
-    expect(html).toContain('運用成績を読み込めません')
-    expect(html).toContain('保存済み運用成績の表示データが不正です。')
-    expect(html).not.toContain('運用成績はまだありません')
-    expect(html).not.toContain('資産・保有・未約定注文を読み込めません')
+    expect(html).not.toMatch(/約定履歴|約定の記録はありません|運用成績|表示データが不正/)
+  })
+
+  it('shows a compact linked empty count on the assets page, not the history body', async () => {
+    const html = await loadWire()
+    expect(html).toMatch(/<a\b[^>]*href="\/portfolio\/executions"[^>]*>[\s\S]*?約定履歴[\s\S]*?0件[\s\S]*?<\/a>/)
+    expect(html).not.toMatch(/約定の記録はありません|約定履歴を読み込めません|最新/)
+  })
+
+  it('shows only the count and newest execution date on assets with a real link to detail', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [sale, buy, buy] })
+    const link = html.match(/<a\b[^>]*href="\/portfolio\/executions"[^>]*>([\s\S]*?)<\/a>/)?.[1]
+    expect(link).toContain('約定履歴')
+    expect(link).toContain('3件')
+    expect(link).toMatch(/最新 <time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
+    expect(html).toContain('合成保有')
+    expect(html).toContain('>注文状況</div>')
+    expect(renderedText(html)).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|買付明細|1,150\.125/)
+  })
+
+  it('shows a recorded full fill in history instead of counting it in order status', async () => {
+    const filled = { ...buy, ticker: pendingBuy.ticker, price_yen: pendingBuy.price_guard_yen, occurred_on: '2026-07-31' }
+    const html = await loadWire({ ...validDashboard, reservations: [], reserved_cash_yen: 0, executions: [filled] })
+    expect(html).not.toMatch(/注文状況|期限経過・結果未確認/)
+    expect(html).toMatch(/href="\/portfolio\/executions"[^>]*>[\s\S]*?約定履歴[\s\S]*?1件[\s\S]*?2026-07-31/)
   })
 
   it.each([
-    { payload: { error: null, outcomes: [] }, text: '運用成績はまだありません' },
-    { payload: { error: null, outcomes: [validRow] }, text: '0.0%' },
-    { payload: { error: null, outcomes: [{ ...validRow, status: 'constructor' }] }, text: 'constructor' },
-    { payload: { error: '保存済み運用成績を読み取れません。', outcomes: [] }, text: '保存済み運用成績を読み取れません。' },
-  ])('keeps the current good envelope and a declared read error ($text)', async ({ payload, text }) => {
-    const html = await loadWireViews(JSON.stringify(payload))
-    expect(html).toContain(text)
+    [undefined, '約定履歴はまだ公開されていません。'],
+    [null, '約定履歴を読み込めません。'],
+    [[], '約定の記録はありません。'],
+  ])('distinguishes missing, malformed and empty history on direct entry (%s)', async (executions, label) => {
+    const html = await loadWire({ ...validDashboard, executions }, ExecutionHistoryPage)
+    expect(html).toContain(label)
+    const backLink = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
+      .find(([, , contents]) => contents.endsWith('資産状況に戻る'))
+    expect(backLink?.[1]).toContain('href="/portfolio"')
+    expect(html).not.toMatch(/合成保有|注文状況|最新/)
+  })
+
+  it.each([null, {}, [null], [{ ...buy, occurred_on: '2026-02-30' }],
+    [{ ...buy, price_yen: '0' }], [{ ...buy, quantity: 0 }], [{ ...sale, purchase_lots: [] }],
+    [{ ...sale, purchase_lots: [{ ...sale.purchase_lots[0], quantity: '5/0' }] }],
+  ].map(history => ({ history })))('keeps holdings and reservations when only history is malformed ($history)', async ({ history }) => {
+    const html = await loadWire({ ...validDashboard, executions: history })
+    expect(html).toContain('約定履歴を読み込めません。')
     expect(html).toContain('￥123,456')
-    expect(html).not.toContain('保存済み運用成績の表示データが不正です。')
+    expect(html).toContain('合成保有')
+    expect(html).toContain('8929')
+    expect(html).not.toMatch(/約定の記録はありません|資産・保有・未約定注文を読み込めません/)
+  })
+
+  it('shows the same empty history when there is no recording source', async () => {
+    const html = await loadWire({ ...validDashboard, ledger_exists: false, executions: [buy] }, ExecutionHistoryPage)
+    expect(html).toContain('約定の記録はありません。')
+    expect(html).not.toMatch(/台帳|FIFO|合成銘柄|買付明細|読み込めません/)
+  })
+
+  it('distinguishes unpublished delivery from an empty or failed history on direct entry', async () => {
+    vi.mocked(fetchJson).mockRejectedValueOnce(new UnpublishedViewError(404, 'internal status text'))
+    const html = await renderAfterReads(ExecutionHistoryPage)
+    expect(html).toMatch(/role="status"[^>]*>約定履歴はまだ公開されていません。<\/p>/)
+    expect(html).not.toMatch(/読み込めません|約定の記録はありません|internal status text|HTTP 404/)
+  })
+
+  it.each(['record', 'request'])('keeps %s read failure distinct from empty history without exposing internal details', async source => {
+    if (source === 'request') vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'private upstream'))
+    const html = source === 'record'
+      ? await loadWire({ ...validDashboard, ledger_error: '台帳 FIFO private-reference', executions: [buy] }, ExecutionHistoryPage)
+      : await renderAfterReads(ExecutionHistoryPage)
+    expect(html).toContain('約定履歴を読み込めません。')
+    expect(html).toContain('時間をおいて再読み込みしてください。')
+    expect(html).not.toMatch(/台帳|FIFO|private-reference|private upstream|HTTP 503|合成銘柄|約定の記録はありません/)
+  })
+
+  function executionRows(html: string) {
+    return [...html.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => (
+      [...row.matchAll(/<dt\b[^>]*>([^<]+)<\/dt><dd\b[^>]*>([\s\S]*?)<\/dd>/g)]
+        .map(([, label, value]) => [label, value] as const)
+    ))
+  }
+
+  it('keeps buy and sell fields in producer order with no empty buy P&L cell', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [
+      { ...sale, execution_id: 'not-for-the-dom' }, buy, buy,
+    ] }, ExecutionHistoryPage)
+    expect(html).not.toMatch(/合成保有|注文状況/)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
+    const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
+    expect(list).not.toMatch(/<button\b|<a\b/)
+    expect(html.match(/data-slot="card"/g)).toHaveLength(1)
+    expect(html.match(/税・手数料前/g)).toHaveLength(1)
+    const rows = executionRows(list)
+    expect(rows).toHaveLength(3)
+    const rawRows = [...list.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => row)
+    for (const [i, row] of rows.entries()) {
+      expect(row.map(([label]) => label)).toEqual(i === 0 ? ['銘柄', '売却単価', '数量', '損益', '約定日'] : ['銘柄', '買付単価', '数量', '約定日'])
+      // The divs are the metric wrappers; a blank placeholder also adds one.
+      expect(rawRows[i].match(/<div\b/g)).toHaveLength(i === 0 ? 5 : 4)
+    }
+    const [identity, price, quantity, gain, date] = rows[0].map(([, value]) => value)
+    expect(identity).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-profit\b[^"]*">売却<\/span><span[^>]*>2331</)
+    expect(identity).not.toContain('<svg')
+    expect(renderedText(price)).toBe('1,234.56789123円')
+    expect(price).toMatch(/>1,234\.<span class="numeric-fraction">56789123<\/span>円<\/span>$/)
+    expect(quantity).toBe('100')
+    expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥14,321<\/span>/)
+    expect(date).toMatch(/<time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
+    for (const row of rows.slice(1)) {
+      expect(row[0][1]).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">買付<\/span><span[^>]*>合成銘柄<\/span><span[^>]*>2331</)
+      expect(row[0][1]).not.toMatch(/<svg|text-(profit|loss)|買う|売る/)
+      expect(renderedText(row[1][1])).toBe('1,150.125円')
+      expect(row[2][1]).toBe('100')
+      expect(row[3][1]).toMatch(/<time[^>]*dateTime="2026-10-15">2026-10-15<\/time>/)
+    }
+    const disclosures = [...list.matchAll(/<details\b([^>]*)>([\s\S]*?)<\/details>/g)]
+    expect(disclosures).toHaveLength(1)
+    expect(disclosures[0][1]).not.toMatch(/\bopen(?:=|\s|$)/)
+    expect(disclosures[0][2].match(/^<summary class="([^"]+)">/)?.[1].split(' ')).toEqual(expect.arrayContaining([
+      'min-h-[44px]', 'min-w-[44px]', 'focus-visible:outline-ring',
+    ]))
+    expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<span class="sr-only">（2331、2026-10-16）<\/span><\/summary><ul/)
+    expect(renderedText(disclosures[0][2])).toMatch(/2026-10-01数量 40買付単価 999\.98765円2026-10-08数量 60買付単価 885\.5円/)
+    expect(renderedText(list.replace(disclosures[0][0], ''))).not.toMatch(/買付明細|999\.98765円|885\.5円/)
+    expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株/)
+    expect(renderedText(list)).not.toMatch(/[0-9]株/)
+    expect(list.match(/md:col-span-2/g)).toHaveLength(2)
+    expect(list).toMatch(/<div[^>]*md:col-span-2[^>]*><dt[^>]*>約定日<\/dt>/)
+  })
+
+  it('shows original lot price and sale-time share quantity without using the price to invent the split-adjusted cost', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [{
+      ...sale, purchase_lots: [
+        { occurred_on: '2026-10-01', price_yen: '1000.25', quantity: '41/2', cost_yen: 4_007, converted: true },
+        { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '79.5', cost_yen: 45_000, converted: true },
+      ],
+    }] }, ExecutionHistoryPage)
+    expect(renderedText(html)).toContain('数量 41/2（売却時換算）買付単価 1,000.25円（買付時）取得額 ￥4,007')
+    expect(html).toMatch(/class="type-numeric">41\/2<\/span>/)
+    expect(renderedText(html)).toContain('数量 79.5（売却時換算）買付単価 885.5円（買付時）')
+    expect(html).not.toContain('￥20,505')
+  })
+
+  it('keeps recorded history independent of the market valuation status', async () => {
+    const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
+    expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.125円')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('売却損益は税・手数料前')
+    expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
+  })
+
+  it('keeps a known zero and a loss distinct from the two nonnumeric states', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [
+      { ...sale, gross_pnl_yen: 0 },
+      { ...sale, ticker: '8929', occurred_on: '2026-10-15', gross_pnl_yen: -1_234 },
+      { ...sale, gross_pnl_yen: null, purchase_lots: [] },
+      { ...buy, quantity: 1_234 },
+    ] }, ExecutionHistoryPage)
+    const rows = executionRows(html)
+    const [flat, loss, unresolved] = rows.slice(0, 3).map(row => row[3][1])
+    const [flatLabel, lossLabel, unresolvedLabel] = rows.map(row => row[0][1])
+    for (const neutralSale of [flatLabel, unresolvedLabel]) {
+      expect(neutralSale).toMatch(/<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">売却<\/span>/)
+      expect(neutralSale).not.toMatch(/text-(profit|loss)/)
+    }
+    expect(lossLabel).toMatch(/<span data-slot="badge"[^>]*class="[^"]*\btext-loss\b[^"]*">売却<\/span>/)
+    expect(flat).toMatch(/class="[^"]*\btext-muted-foreground\b[^"]*">￥0<\/span>/)
+    expect(loss).toMatch(/class="[^"]*\btext-loss\b[^"]*">-￥1,234<\/span>/)
+    expect(unresolved).toContain('未確定')
+    expect(rows[3].map(([label]) => label)).not.toContain('損益')
+    expect(unresolved).not.toContain('￥0')
+    expect(rows[3][2][1]).toBe('1,234')
+    const summaries = [...html.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/g)].map(([, name]) => name)
+    expect(summaries).toEqual([
+      '買付明細<span class="sr-only">（2331、2026-10-16）</span>',
+      '買付明細<span class="sr-only">（8929、2026-10-15）</span>',
+    ])
+  })
+
+  it('keeps a reported sale visible when an unresolved split prevents matching and computing gain', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [{
+      ...sale, gross_pnl_yen: null, purchase_lots: [],
+    }] }, ExecutionHistoryPage)
+    const [identity, price, quantity, pnl] = executionRows(html)[0].map(([, value]) => value)
+    expect(identity).toContain('売却')
+    expect(renderedText(price)).toBe('1,234.56789123円')
+    expect(quantity).toBe('100')
+    expect(pnl).toContain('未確定')
+    expect(pnl).not.toContain('￥')
+    expect(html).not.toMatch(/<details|買付明細|約定履歴を読み込めません/)
   })
 })

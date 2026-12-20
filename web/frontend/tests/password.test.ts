@@ -51,7 +51,7 @@ describe('noticeForAuthRequired', () => {
 describe('PasswordForm rendering', () => {
   it('associates the visible password label with its input', () => {
     const markup = renderForm(null)
-    expect(markup).toContain('<label for="view-password">閲覧パスワード</label>')
+    expect(markup).toContain('<label class="type-heading" for="view-password">閲覧パスワード</label>')
     expect(markup).toMatch(/<input\b[^>]*id="view-password"/)
   })
 
@@ -68,7 +68,7 @@ describe('PasswordForm rendering', () => {
   it('shows the invalid-input notice when validation fails', () => {
     const markup = renderForm(PASSWORD_INVALID_NOTICE)
     expect(markup).toContain(PASSWORD_INVALID_NOTICE)
-    expect(markup).toContain('role="alert"')
+    expect(markup).toMatch(/<p class="type-body text-destructive" role="alert">/)
   })
 
   it('shows the rejected notice when the gate reappears after a 401', () => {

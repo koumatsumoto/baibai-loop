@@ -14,6 +14,8 @@
 
 **通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。このコマンドは指定日が最新かを判定しない。`--cutoff` には評価締切を指定する。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
 
+日次ログの `sip_prices.status=already_saved` や `sip_prices.unverified=0` は保存範囲の状態で、その銘柄の終値があるとは限らない。個社評価に使う原値は上のコマンドで確認し、選抜への採用を待たない。無調整・調整済みの両方が選抜で使えるかは[同じRuns・世代の選抜確認](../../jobs/OPERATIONS.md#reviewed-opportunities)で別に調べる。
+
 ## SECの原本と市場の材料を照合する
 
 SECのCIKは発行体の識別子で、株式クラスは特定しない。日次は `company_tickers_exchange.json` にあるCIK・ティッカー・上場先の組を、同じCIKの `Submissions` に照らす。`tickers` と `exchanges` は配列の位置で組にしない。提出書類の表紙で対象のティッカー・上場先と株式クラスを照合する。証券名だけで普通株か判断できない場合は、個別調査でそのクラスの権利を原典の注記から確かめる。過去の取扱銘柄一覧は突合しない。
@@ -31,6 +33,8 @@ SECのCIKは発行体の識別子で、株式クラスは特定しない。日�
 倍率が結論を左右する場合は、[評価モデルと期間](stock-assessment.md#valuation-model-choice)に従い、期末の利益や簿価、分配とその取得権、評価期間末をそろえ、倍率だけを変えて同額の米ドル現金との差を比べる。起点の倍率を据え置くなら、分母の定義、実績・予想の別、対象期間の取り方と長さをそろえる。そろわない場合は、起点の倍率とは呼ばず、基本ケースなどで仮定した倍率を固定した試算と明記する。
 買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。現金と株数の変化を終価にどう反映したかを示す。保有を続ける株主への分配に買戻し額を加えない。
 集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
+
+同じ世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を確認する。`reported_cash_after_ppe` は10-Qの期首累計または10-Kの報告通期で、単独四半期・直近12か月ではない。財務モデルがなければ、同じ財務選抜版の `selection-context --market US --discovery-question input_gap` で対象の `instrument_id` の不足理由を探す。対象行が見つからないだけでは、不足がないとは言えない。金額や期間が確認できないときはゼロで補わず、該当する提出書類の原表を確かめる。
 
 指定した提出番号・期末に対応するSubmissions・提出索引・本文を現在の保存情報で照合でき、いずれも締切までに受領していれば、CompanyFactsの反映を待たず、10-Q・10-Kまたはその訂正の本文を1件だけ新しい私有ファイルに取り出せる。
 
@@ -146,7 +150,7 @@ uv run --offline python -m tools.experiments.us_research_mvp --bundle "$MANIFEST
 
 ## 許可済みの実受領を束ねる
 
-IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。どちらも調査を続けるための状態で、割安かどうかの結論ではない。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
+IEX＋SECは固定原本の診断と調査の下調べに限る。`us_research_mvp` は `--bundle "$MANIFEST"` で固定した私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。束の指定がなければ終了2となり、候補は出さない。どちらも調査を続けるための状態で、割安かどうかの結論ではない。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
 
 - [Alpaca v2の日足](https://docs.alpaca.markets/us/reference/stockbars)は `DailyBarsQuery` の固定IEX要求と対応する全ページを整形せず保存する。実要求・応答URL、実際の全文受領・日時・SHAを記録し、終端欠落、部分応答、再保存時刻で補った束を使わない。
 - [SEC Submissions / CompanyFacts](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)と提出証拠を別受領。CIK・symbolの対応、提出書表紙の市場・株式クラス、実際に使用した提出の対象列を照合する。公表時刻不明なら受付時刻で埋めず、締切までに実受領した正規提出索引で確認できた事実だけを使う。索引のcontent系ヘッダーは実応答にある値をそのまま保存し、本文や長さの後付けはしない。

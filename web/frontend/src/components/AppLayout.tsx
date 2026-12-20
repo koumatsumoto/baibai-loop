@@ -4,7 +4,7 @@ import { Outlet, useLocation, useNavigationType } from 'react-router'
 import type { DisplayedDates } from '../api/system-dates'
 import { shouldStartAtTop } from '../lib/nav'
 import { AppShell } from './AppShell'
-import { LoadingPage } from './LoadingIndicator'
+import { LoadingPage, RouteLoadingScope } from './LoadingIndicator'
 import { RouteErrorBoundary } from './RouteErrorBoundary'
 
 // Navigation must remain usable when a page fails.
@@ -24,9 +24,11 @@ export function AppLayout() {
     <>
       <AppShell displayed={displayed} />
       <RouteErrorBoundary key={location.pathname}>
-        <Suspense fallback={<LoadingPage label="Baibai Loop を読み込んでいます" />}>
-          <Outlet context={setDisplayed} />
-        </Suspense>
+        <RouteLoadingScope>
+          <Suspense fallback={<LoadingPage label="Baibai Loop を読み込んでいます" />}>
+            <Outlet context={setDisplayed} />
+          </Suspense>
+        </RouteLoadingScope>
       </RouteErrorBoundary>
     </>
   )

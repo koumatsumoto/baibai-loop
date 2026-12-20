@@ -62,7 +62,10 @@ from baibai_engine.storage.objects.r2 import (
     R2OperationStopped,
 )
 from baibai_jobs.integration.us_daily_handoff import receive_us_daily_calendar, write_calendar_proof
-from baibai_jobs.integration.us_sec_source import read_retained_sec_filing
+from baibai_jobs.integration.us_sec_source import (
+    RetainedSecFilingUnavailable,
+    read_retained_sec_filing,
+)
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
 
 
@@ -466,6 +469,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                         period_end=args.period_end,
                         cutoff=cutoff,
                     )
+            except RetainedSecFilingUnavailable as error:
+                print(f"FAIL retained SEC filing: {error.reason}", file=sys.stderr)
+                return 2
             except R2Error:
                 # A read failure says nothing about whether the issuer filed.
                 stage = "retained SEC storage read"

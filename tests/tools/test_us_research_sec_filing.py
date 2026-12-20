@@ -170,7 +170,10 @@ def test_retained_original_bytes_require_the_matching_checkpoint_binding(
     requests, writes = wire.starts[:], store.put_keys[:]
     unverified = tmp_path / "unverified.json"
     assert cli.main(_args(unverified, target), now=boundary) == 2
-    assert tuple(capsys.readouterr()) == ("", "FAIL retained SEC filing\n")
+    assert tuple(capsys.readouterr()) == (
+        "",
+        "FAIL retained SEC filing: checkpoint_binding_missing\n",
+    )
     assert store.get_keys[reads:] == [SEC_INTAKE_CURRENT_KEY]
     assert not unverified.exists()
     assert positive.read_bytes() == verified_bytes
@@ -184,9 +187,13 @@ def test_retained_original_bytes_require_the_matching_checkpoint_binding(
     [
         (R2Error("private object rejected", http_status=403), "FAIL retained SEC storage read\n"),
         (R2OperationStopped("private denial marker"), "FAIL R2 reads stopped\n"),
+        (
+            LakePublishError("private checkpoint marker"),
+            "FAIL retained SEC filing: checkpoint_unverified\n",
+        ),
     ],
 )
-def test_storage_read_failure_is_not_a_failed_filing_check(
+def test_storage_and_checkpoint_failures_do_not_expose_exception_bodies(
     error, expected, monkeypatch, target, tmp_path, capsys
 ):
     store, wire, _, _ = _pending(monkeypatch, target, 503)
@@ -207,9 +214,18 @@ def test_storage_read_failure_is_not_a_failed_filing_check(
     assert not store.delete_keys
 
 
-@pytest.mark.parametrize("mismatch", ["issuer", "accession", "period", "cutoff", "missing_body"])
+@pytest.mark.parametrize(
+    ("mismatch", "reason"),
+    [
+        ("issuer", "checkpoint_binding_missing"),
+        ("accession", "checkpoint_binding_missing"),
+        ("period", "filing_mismatch"),
+        ("cutoff", "filing_after_cutoff"),
+        ("missing_body", "original_unverified"),
+    ],
+)
 def test_absent_or_wrong_filing_never_returns_a_substitute(
-    mismatch, monkeypatch, target, tmp_path, capsys
+    mismatch, reason, monkeypatch, target, tmp_path, capsys
 ):
     store, wire, issuer, _ = _pending(monkeypatch, target, 503)
     cover = issuer.filings[sec._ACC_A].cover
@@ -241,7 +257,7 @@ def test_absent_or_wrong_filing_never_returns_a_substitute(
     assert not store.delete_keys
     captured = capsys.readouterr()
     assert not captured.out
-    assert captured.err == "FAIL retained SEC filing\n"
+    assert captured.err == f"FAIL retained SEC filing: {reason}\n"
 
 
 @pytest.mark.parametrize(
@@ -301,6 +317,8 @@ def test_retained_filing_respects_submissions_refresh_time(
         assert json.loads(out.read_text())["body_sha256"] == sha256(original).hexdigest()
     else:
         assert len(reads) == 2  # A conflicting/missing row cannot substitute another filing.
-    assert capsys.readouterr().err == ("FAIL retained SEC filing\n" if expected else "")
+    assert capsys.readouterr().err == (
+        "FAIL retained SEC filing: filing_mismatch\n" if expected else ""
+    )
     assert wire.starts == requests
     assert store.put_keys == writes

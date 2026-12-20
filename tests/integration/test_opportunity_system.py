@@ -68,6 +68,10 @@ def _save(
             "quote_date": day,
             "quote_price": price,
             "horizon_end": "2027-12-10",
+            "report_context": {
+                "company_overview": "Supplies components to domestic manufacturers.",
+                "finance_and_growth": "Renewal revenue lifted the operating margin.",
+            },
             "revisit_when": "Review the next filing.",
             **valuation,
             "evidence": [{"label": "Public issuer filing"}],
@@ -285,6 +289,9 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     )
     release("JP", stage("JP"))
     [updated] = json.loads(serving.values[jp_key].body)["items"]
+    assert updated["report_context"]["company_overview"] == (
+        "Supplies components to domestic manufacturers."
+    )
     assert updated["assessment_id"] == revised
     assert updated["model_assessments"] == neutral_only
     assert updated["conclusion"] == "not_supported"

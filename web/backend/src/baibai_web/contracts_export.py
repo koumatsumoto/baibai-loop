@@ -1,6 +1,6 @@
 """二つの表示生成元に共通のJSON SchemaとUIの型を生成する。
 
-保有・成績はAppの表示生成、銘柄評価は市場別のJobsが書く。
+保有・約定履歴はAppの表示生成、銘柄評価は市場別のJobsが書く。
 配信項目の必須・省略可は各表示モデルのserialization schemaで決まり、
 TypeScriptでは表せない値の制約もJSON Schemaには残る。
 """
@@ -16,17 +16,16 @@ from pathlib import Path
 from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
-from baibai_web.readmodel.models import DashboardView, OutcomesView
+from baibai_web.readmodel.models import DashboardView
 from baibai_web.readmodel.opportunities import OpportunityView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
-CONTRACT_SCHEMA_VERSION = 21
+CONTRACT_SCHEMA_VERSION = 22
 
 # Artifacts written by the App materializer, keyed by their public serving paths.
 ROOT_VIEWS: Mapping[str, type[BaseModel]] = {
     "views/portfolio-dashboard.json": DashboardView,
-    "views/outcomes.json": OutcomesView,
 }
 
 # Jobs publishes these views independently of the App exporter.

@@ -8,7 +8,11 @@ import type { DashboardView, HoldingView, ReservationView } from '../src/api/typ
 import { AllocationTooltip } from '../src/components/AllocationChart'
 import { HoldingIdentity } from '../src/components/HoldingIdentity'
 import { TooltipProvider } from '../src/components/ui/tooltip'
-import { HoldingsTable, OutcomeCard, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
+import { HoldingsTable, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
+
+function renderedText(html: string): string {
+  return html.replace(/<[^>]+>/g, '')
+}
 
 function holding(ticker: string): HoldingView {
   return {
@@ -31,7 +35,7 @@ function dashboard(overrides: Partial<DashboardView> = {}): DashboardView {
     deployed_cost_yen: 100_000, unrealized_pnl_yen: 10_000, unrealized_pnl_pct: 10,
     cash_pct: 47.62, reserved_pct: 0,
     deployed_pct: 52.38, holdings: [holding('8255')],
-    reservations: [], warnings: [],
+    reservations: [], warnings: [], executions: [],
     ...overrides,
   }
 }
@@ -41,6 +45,26 @@ function render(data: DashboardView): string {
 }
 
 describe('Dashboard valuation display', () => {
+  it('keeps the existing info buttons at the right of asset labels and wrapping header totals', () => {
+    const allocation = render(dashboard({ total_capital_yen: null }))
+    const holdings = (quantityUnresolved: boolean) => renderToStaticMarkup(
+      createElement(HoldingsTable, {
+        holdings: [], warnings: [], quantityUnresolved,
+        unrealizedPnlYen: 123_456_789, unrealizedPnlPct: 120.25,
+      }),
+    )
+    const pending = renderToStaticMarkup(createElement(PendingOrdersCard, {
+      reservations: [], generatedAt: '2026-09-24T20:00:00+09:00',
+    }))
+    const trigger = (label: string) => new RegExp(`<button[^>]*aria-label="${label}の説明"[^>]*class="[^"]*size-11[^"]*"[^>]*>`)
+    expect(allocation).toMatch(new RegExp(`justify-between[^>]*>[\\s\\S]*>資産と損益</div>${trigger('資産と損益').source}`))
+    expect(holdings(false)).toMatch(new RegExp(`flex min-w-0 flex-1 flex-wrap[^>]*>[\\s\\S]*>保有銘柄</div>[\\s\\S]*0 銘柄[\\s\\S]*評価損益 合計[\\s\\S]*123,456,789[\\s\\S]*</div></div>${trigger('保有銘柄').source}`))
+    expect(pending).toMatch(new RegExp(`>注文状況</div>[\\s\\S]*0 件</span></div>${trigger('注文状況').source}`))
+    expect(holdings(true)).toContain('台帳上の保有記録')
+    expect(holdings(true)).toContain('保有銘柄・株数は未照合です。')
+    expect(holdings(true)).not.toContain('の説明"')
+  })
+
   it('keeps the asset amounts readable if the optional chart fails to load', async () => {
     vi.resetModules()
     const load = vi.fn(() => { throw new Error('synthetic chart load error') })
@@ -100,44 +124,12 @@ describe('Dashboard valuation display', () => {
     expect(renderToStaticMarkup(createElement(AllocationTooltip, { active: true, payload: invalid }))).toBe('')
   })
 
-  it('labels ledger cash and returns without claiming settlement or unreported costs', () => {
+  it('labels ledger cash without claiming settlement or buying power', () => {
     const allocation = render(dashboard())
-    const outcomes = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [] }))
     expect(allocation).toMatch(/<p[^>]*>現金<\/p>/)
     expect(allocation).not.toContain('台帳の未予約現金')
     expect(allocation).toContain('受渡未照合')
     expect(allocation).not.toContain('購入余力')
-    expect(outcomes).not.toContain('期間累計')
-    expect(outcomes).toContain('公開済みの運用成績はまだありません。')
-  })
-
-  it('labels multi-year time-weighted and benchmark returns as cumulative, not annualized', () => {
-    const html = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [{
-      outcome_id: 'synthetic-outcome', horizon: '3y',
-      period_start_date: '2023-09-24', period_end_date: '2026-09-24',
-      status: 'resolved', reason: null,
-      portfolio_twr_pct: 33.1, benchmark_cumulative_return_pct: -2.5,
-    }] }))
-    expect(html).toMatch(/時間加重収益率<\/dt>\s*<dd[^>]*><span[^>]*>\+33\.1%/)
-    expect(html).toMatch(/配当込み TOPIX<\/dt>\s*<dd[^>]*><span[^>]*>-2\.5%/)
-    expect(html).toContain('期間累計（税・費用は記録分のみ）')
-    expect(html).not.toMatch(/text-(?:profit|loss)\b/)
-  })
-
-  it.each([
-    ['insufficient_portfolio_history', '比較期間の運用履歴が足りません。'],
-    ['missing_market_price', '期間中の評価に必要な株価がありません。'],
-    ['unrecognized_reason', '記録された理由の詳細は表示できません。'],
-  ])('explains an unresolved outcome without turning missing returns into zero (%s)', (reason, explanation) => {
-    const html = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [{
-      outcome_id: 'sample', horizon: '1y', period_start_date: '2025-09-24', period_end_date: '2026-09-24',
-      status: 'unresolved', reason, portfolio_twr_pct: null, benchmark_cumulative_return_pct: 0,
-    }] }))
-    expect(html).toContain('未確定')
-    expect(html).toContain(explanation)
-    expect(html).not.toContain(reason)
-    expect(html).toMatch(/時間加重収益率<\/dt>\s*<dd[^>]*><span[^>]*>—</)
-    expect(html).toMatch(/配当込み TOPIX<\/dt>\s*<dd[^>]*><span[^>]*>0.0%</)
   })
 
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {
@@ -148,9 +140,10 @@ describe('Dashboard valuation display', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
     ))
-    expect(html).toContain('未約定注文')
-    expect(html).toMatch(/買[\s\S]*1111/)
-    expect(html).toMatch(/売[\s\S]*2222/)
+    expect(html).toContain('>注文状況</div>')
+    expect(html).toMatch(/data-slot="table-container"[^>]*overflow-x-auto/)
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>買付<\/span><span[^>]*>1111<\/span>/)
+    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>売却<\/span><span[^>]*>2222<\/span>/)
     expect(html).toContain('￥200,000')
     expect(html).not.toContain('￥90,000')
     expect(html.match(/今週中/g)).toHaveLength(2)
@@ -174,6 +167,11 @@ describe('Dashboard valuation display', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(
       PendingOrdersCard, { reservations, generatedAt: '2026-10-16T15:30:00+09:00' },
     )))
+    expect(html).toContain('>注文状況</div>')
+    expect(html).toContain('aria-label="注文状況の説明"')
+    expect(html).toContain('>6 件</span>')
+    expect(html).not.toContain('未約定注文')
+    expect(html).not.toMatch(/06:30|15:30/)
     const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
     const row = (ticker: string) => rows.find(value => value.includes('>' + ticker + '<'))
     expect(row('1111')).toContain('期限経過・結果未確認')
@@ -198,25 +196,30 @@ describe('Dashboard valuation display', () => {
     expect(html).toContain('￥110,000')
     expect(html).toContain('+￥10,000')
     expect(html).toMatch(/評価損益[\s\S]*累積確定損益[\s\S]*\+￥136,100/)
+    const overlay = html.match(/<div\b[^>]*class="[^"]*pointer-events-none absolute inset-0 grid place-content-center text-center"[^>]*>/)?.[0]
+    const breakdown = html.split('<div class="grid min-w-0 content-center divide-y">')[1]
+    expect(overlay).toContain('aria-hidden="true"')
+    expect(breakdown).toMatch(/>総資産<\/p>[\s\S]*?>￥210,000</)
+    expect(renderedText(breakdown)).toMatch(/評価損益取得原価比 \+10\.0%\+￥10,000/)
+    expect(breakdown).toMatch(/>累積確定損益<\/p>[\s\S]*?>\+￥136,100</)
     expect(html).toContain('台帳開始以来の売却損益・税／手数料控除前')
     expect(html).not.toContain('配分データなし')
     expect(html).not.toContain('未評価')
   })
 
-  it.each([false, true])('keeps each close date on its own holding when dates differ (reverse: %s)', reverse => {
-    const rows = [holding('1234'), { ...holding('8255'), market_price_as_of: '2026-09-25' }]
+  it.each([false, true])('keeps each close but omits dates in mixed holding rows (reverse: %s)', reverse => {
+    const rows = [holding('1234'), { ...holding('8255'), market_price_yen: '1088.5', market_price_as_of: '2026-09-25',
+      market_value_yen: 108_850, unrealized_pnl_yen: 8_850, unrealized_pnl_pct: 8.85 }]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, {
         holdings: reverse ? rows.reverse() : rows, warnings: [], quantityUnresolved: false,
-        unrealizedPnlYen: 20_000, unrealizedPnlPct: 10,
+        unrealizedPnlYen: 18_850, unrealizedPnlPct: 9.425,
       })),
     ))
-    expect(html).not.toContain('終値 <time')
+    expect(html).not.toMatch(/株価基準|<time|2026-09-2[45]/)
     const rendered = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
-    for (const { ticker, market_price_as_of: date } of rows) {
-      const row = rendered.find(value => value.includes(`>${ticker}<`))
-      expect(row).toContain(`株価基準 <time dateTime="${date}">${date}</time>`)
-    }
+    expect(renderedText(rendered.find(row => row.includes('>1234<')) ?? '')).toContain('終値￥1,100')
+    expect(renderedText(rendered.find(row => row.includes('>8255<')) ?? '')).toContain('終値￥1,088.5')
   })
 
   it('keeps the server total rather than summing individually rounded positions', () => {
@@ -239,30 +242,30 @@ describe('Dashboard valuation display', () => {
       })),
     ))
     expect(positions.match(/￥10,003/g)).toHaveLength(2)
-    expect(positions).toContain('￥400.1')
+    expect(renderedText(positions)).toContain('￥400.1')
     const headers = [...positions.matchAll(/<th\b[^>]*>(.*?)<\/th>/g)].map(match => match[1])
     expect(headers.slice(0, 4)).toEqual(['銘柄', '評価額 / 損益', '価格', '数量'])
     expect(positions).not.toContain('2026-09-24')
     const row = positions.match(/<tbody[^>]*><tr[^>]*>(.*?)<\/tr>/)?.[1] ?? ''
     const cells = [...row.matchAll(/<td\b[^>]*>(.*?)<\/td>/g)].map(match => match[1])
     expect(cells[0]).toContain('￥10,003')
-    expect(cells[1]).toContain('￥400.1')
+    expect(renderedText(cells[1])).toContain('￥400.1')
     expect(cells[2]).toBe('25')
     expect(positions).toContain('+￥5')
     expect(positions).not.toContain('+￥6')
   })
 
   it.each([
-    ['40000', 100, 3_999_999, 4_000_000, 1, 100 / 3_999_999, '0%超'],
-    ['40000', 100, 4_000_001, 4_000_000, -1, -100 / 4_000_001, '0%未満'],
+    ['40000', 100, 3_999_999, 4_000_000, 1, 100 / 3_999_999, '0.0%超'],
+    ['40000', 100, 4_000_001, 4_000_000, -1, -100 / 4_000_001, '0.0%未満'],
     ['40000', 100, 4_000_000, 4_000_000, 0, -0, '0.0%'],
     ['79.9', 5, 400, 400, 0, -0.125, '-0.1%'],
     ['80.0', 5, 400, 400, 0, 0, '0.0%'],
     ['80.1', 5, 400, 401, 1, 0.125, '+0.1%'],
     ['2003', 100, 200_000, 200_300, 300, 0.15, '+0.2%'],
     ['1997', 100, 200_000, 199_700, -300, -0.15, '-0.2%'],
-    ['4001', 100, 400_000, 400_100, 100, 0.025, '+0.025%'],
-    ['3999', 100, 400_000, 399_900, -100, -0.025, '-0.025%'],
+    ['4001', 100, 400_000, 400_100, 100, 0.025, '0.0%超'],
+    ['3999', 100, 400_000, 399_900, -100, -0.025, '0.0%未満'],
     ['202.50', 25, 5_010, 5_063, 53, 1.0479041916167664, '+1.0%'],
     ['20209.8', 5, 100_000, 101_049, 1_049, 1.049, '+1.0%'],
   ] as const)('renders the supplied return without a second rounding at a %s yen mark', (price, quantity, cost, value, yen, pct, label) => {
@@ -275,17 +278,17 @@ describe('Dashboard valuation display', () => {
         market_price_yen: price, market_value_yen: value, unrealized_pnl_yen: yen, unrealized_pnl_pct: pct,
       }],
     }
-    expect(render(data)).toContain(`取得原価比 ${label}`)
+    expect(renderedText(render(data))).toContain(`取得原価比 ${label}`)
     const table = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, {
         holdings: data.holdings, warnings: [], quantityUnresolved: false,
         unrealizedPnlYen: data.unrealized_pnl_yen, unrealizedPnlPct: data.unrealized_pnl_pct,
       })),
     ))
-    const aggregate = table.match(/評価損益 合計<\/span><span[^>]*>[^<]+<\/span><span[^>]*>([^<]+)</)
-    expect(aggregate?.[1]).toBe(label)
+    const aggregate = table.match(/評価損益 合計<\/span><span[^>]*>[^<]+<\/span><span[^>]*>(.*?%[^<]*)<\/span>/)
+    expect(renderedText(aggregate?.[1] ?? '')).toBe(label)
     const rows = table.match(/<tbody[^>]*>(.*)<\/tbody>/)?.[1]
-    expect(rows).toContain(`>${label}</span>`)
+    expect(renderedText(rows ?? '')).toContain(label)
   })
 
   it('places tappable sector icons before each ticker without a separate sector column', () => {
@@ -376,7 +379,7 @@ describe('Dashboard valuation display', () => {
       })),
     ))
     expect(html).toContain('銘柄集中度 · 1234')
-    expect(html).toContain('保有時価＋買付予約額は総資産の30.00%（目安 20.00%）。')
+    expect(renderedText(html)).toContain('保有時価＋買付予約額は総資産の30.0%（目安 20.0%）。')
     expect(html).not.toContain('丸め前')
     expect(html).not.toContain('追加購入')
   })
@@ -445,7 +448,7 @@ describe('Dashboard valuation display', () => {
     }
   })
 
-  it('gives each held stock a native row header across dated and unvalued prices', () => {
+  it('gives each held stock a native row header across priced and unvalued rows', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, {
         quantityUnresolved: false,
@@ -469,11 +472,11 @@ describe('Dashboard valuation display', () => {
       expect(headers[0][1]).toContain(`>${company}</span>`)
       expect(row).toContain(`href="https://www.tradingview.com/chart/?symbol=TSE%3A${ticker}"`)
     }
-    expect(rows[0]).toContain('株価基準 <time dateTime="2026-09-24">2026-09-24</time>')
-    expect(rows[1]).toContain('終値</span>未評価')
-    expect(rows[1]).not.toContain('<time')
-    expect(html).toContain('平均取得')
-    expect(html).toContain('終値')
+    const priceLines = (row: string) => [...row.matchAll(/>(終値|平均取得)<\/span><span[^>]*>([^<]+)<\/span>/g)]
+      .map(([, label, amount]) => [label, amount])
+    expect(priceLines(rows[0])).toEqual([['終値', '￥1,100'], ['平均取得', '￥1,000']])
+    expect(priceLines(rows[1])).toEqual([['終値', '未評価'], ['平均取得', '￥1,000']])
+    expect(body).not.toMatch(/株価基準|<time|2026-09-24/)
     expect(html).not.toContain('現在')
     expect(html).toContain('￥1,000')
     expect(html).toMatch(/評価損益 合計<\/span><span[^>]*>未評価/)
@@ -499,9 +502,10 @@ it('preserves fractional holding prices and order guards while notionals remain 
       }] }),
     ),
   ))
-  expect(html.match(/￥1,052\.5/g)).toHaveLength(3)
+  expect(renderedText(html).match(/￥1,052\.5/g)).toHaveLength(3)
+  expect(html.match(/￥1,052\.<span class="numeric-fraction">5<\/span>/g)).toHaveLength(3)
   expect(html).toContain('￥210,500')
   expect(html).toContain('￥105,250')
   expect(html).not.toContain('￥1,053')
-  expect(html).not.toContain('￥105,250.0')
+  expect(renderedText(html)).not.toContain('￥105,250.0')
 })

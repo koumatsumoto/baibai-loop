@@ -1,6 +1,6 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
   OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
@@ -9,7 +9,8 @@ import {
 import { pageReads } from '../api/page-reads'
 import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
 import type { OpportunityItem, OpportunityScenario, OpportunityView } from '../api/types'
-import { InfoHint } from '../components/InfoHint'
+import { LoadingIndicator } from '../components/LoadingIndicator'
+import { NumericText } from '../components/NumericText'
 import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
@@ -17,7 +18,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatComparisonFraction, formatLocalAmount, formatProbability, formatValueDiscount } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { reportFocusTarget } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -52,7 +53,7 @@ function ScenarioOutcomes({ range, currency, scale }: {
 }) {
   const { low, high, count } = range
   const lowRate = formatComparisonFraction(low.return_fraction)
-  if (low === high && count > 1) return <span>全{count}条件で同じ累計収益率 {lowRate}</span>
+  if (low === high && count > 1) return <span>全{count}条件で同じ累計収益率 <NumericText text={lowRate} /></span>
   const highRate = high === low ? lowRate : formatComparisonFraction(high.return_fraction)
   const accessibleLabel = low === high ? 'シナリオ別の1株損益（期間累計）' : '条件別の1株損益（累計の最小・最大）'
   const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, currency)}（${rate}）`
@@ -61,16 +62,16 @@ function ScenarioOutcomes({ range, currency, scale }: {
     <span>
       <span className="sr-only">{accessibleLabel} {describe(low, lowRate)}{high !== low && ` ／ ${describe(high, highRate)}`}</span>
       {low === high ? (
-        <span aria-hidden="true">試算（累計） {low.label}：{lowRate}</span>
+        <span aria-hidden="true">試算（累計） {low.label}：<NumericText text={lowRate} /></span>
       ) : (
         <span aria-hidden="true" className="grid grid-cols-[4rem_minmax(0,1fr)_4rem] items-center gap-x-1">
-          <span>{lowRate}</span>
+          <NumericText text={lowRate} />
           <svg className="h-3 w-full" focusable="false" preserveAspectRatio="none" viewBox="0 0 100 12">
             <path className="stroke-border" d="M0 6h100" strokeWidth="2" />
             <line className="stroke-primary-ink" x1={x(low)} x2={x(high)} y1="6" y2="6" strokeWidth="5" />
             <path className="stroke-foreground" d="M50 0v12" vectorEffect="non-scaling-stroke" />
           </svg>
-          <span className="text-right">{highRate}</span>
+          <NumericText className="text-right" text={highRate} />
         </span>
       )}
     </span>
@@ -81,7 +82,9 @@ function candidateList(items: OpportunityItem[]) {
   const byTicker = new Map<string, OpportunityItem[]>()
   // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
   let scale = 0
-  const rows = items.map(item => ({ item, range: scenarioRange(item) }))
+  // 評価日が同じレポートは配信順を保つ。
+  const rows = [...items].sort((a, b) => b.as_of.localeCompare(a.as_of))
+    .map(item => ({ item, range: scenarioRange(item) }))
   for (const { item, range } of rows) {
     const peers = byTicker.get(item.ticker)
     if (peers) peers.push(item)
@@ -92,14 +95,13 @@ function candidateList(items: OpportunityItem[]) {
   }
   const choices = rows.map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
-    const separateQuoteDate = item.quote_date !== item.as_of
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
     const comparisonReady = item.comparison_quote_price != null
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = comparisonReady && item.value_discount == null ? item.current_value_per_share : null
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
-      : comparisonReady && item.value_discount != null ? formatValueDiscount(item.value_discount) : null
+      : comparisonReady && item.value_discount != null ? formatComparisonFraction(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
@@ -110,7 +112,7 @@ function candidateList(items: OpportunityItem[]) {
         <>
           <span className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10">
             <span>
-              <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || code}</span>
+              <span className="block type-heading text-foreground">{item.company_name || code}</span>
               {item.company_name && <span>{code}</span>}
             </span>
             <span className="text-right">
@@ -120,26 +122,23 @@ function candidateList(items: OpportunityItem[]) {
                 {valueOnly != null ? '推定1株価値' : <>割安度{comparisonReady && <span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span>}</>}
               </span>
               {metric == null
-                ? <span className="block text-xs font-normal text-muted-foreground">{comparisonReady ? '未算出' : '比較未確認'}</span>
-                : <span className="block text-base font-semibold text-foreground">{metric}</span>}
+                ? <span className="block type-meta font-normal text-muted-foreground">{comparisonReady ? '未算出' : '比較未確認'}</span>
+                : <NumericText className="block type-heading text-foreground" text={metric} />}
             </span>
           </span>
           {item.expected_return != null && (
             <span className="flex flex-wrap gap-x-3">
-              <span>期待収益率（期間累計） {formatComparisonFraction(item.expected_return)}</span>
+              <span>期待収益率（期間累計） <NumericText text={formatComparisonFraction(item.expected_return)} /></span>
               {kind && <span>{item.probability_of_gain == null
                 ? `確率：${kind}`
-                : `利益確率 ${formatProbability(item.probability_of_gain)}（${kind}）`}</span>}
+                : <>利益確率 <NumericText text={formatProbability(item.probability_of_gain)} />（{kind}）</>}</span>}
             </span>
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
           <span className={cn('grid min-h-10 content-center gap-1', chart && 'pr-10')}>
-            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}{separateQuoteDate && (
-              <>（価格日 <time dateTime={item.quote_date}>{item.quote_date}</time>）</>
-            )}</span>
+            <span>基準価格 <NumericText text={formatLocalAmount(item.quote_price, item.currency)} /></span>
             <span className="flex flex-wrap gap-x-1">
-              <span>{separateQuoteDate ? '評価' : '価格・評価日'} <time dateTime={item.as_of}>{item.as_of}</time></span>
-              <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
+              <span>評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>
             </span>
           </span>
         </>
@@ -149,41 +148,54 @@ function candidateList(items: OpportunityItem[]) {
   return { choices, scale }
 }
 
+function OpportunityChoiceLink({ id, search, current, children }: {
+  id: string; search: string; current: boolean; children: ReactNode
+}) {
+  const to = { search }
+  const keyboardClick = useLinkClickHandler(to, { state: { focusAssessment: id } })
+  return (
+    <Link
+      aria-current={current ? 'page' : undefined}
+      id={`candidate-${id}`}
+      className="route-choice grid min-w-0 gap-1.5 p-3 type-meta wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={event => {
+        if (!event.defaultPrevented && event.detail === 0) keyboardClick(event)
+      }}
+      to={to}
+    >
+      {children}
+    </Link>
+  )
+}
+
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   const { choices, scale } = useMemo(() => candidateList(items), [items])
+  const showsDiscount = items.some(item => item.comparison_quote_price != null && item.value_discount != null)
+  const showsReturns = items.some(item => item.expected_return != null || item.scenarios.length > 0)
   const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
-      title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
-      meta={items.some(item => item.comparison_quote_price != null && item.value_discount != null) && (
-        <InfoHint label={`割安度（${OPPORTUNITY_COMPARISON_BASIS}）`} className="size-6">
-          配当抜きの推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。
-        </InfoHint>
-      )}
-      description={(
-        <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-          {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
-            <span aria-hidden="true" className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
-          ))}
-          {scale > 0 && <span>条件別累計収益率 最小〜最大（銘柄別の期間） 共通軸・中央0%</span>}
-          {items.some(item => item.expected_return != null || item.scenarios.length > 0) && (
-            <span>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</span>
-          )}
-        </span>
-      )}
+      title={`公開レポート · ${items.length}件`}
+      description={scale > 0 ? '条件別累計収益率' : undefined}
+      hint={items.length > 0 ? (
+        <div className="grid gap-2">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
+              <span className="inline-flex items-center gap-1" key={label}><Icon aria-hidden="true" className={`size-4 ${color}`} />{label}</span>
+            ))}
+          </div>
+          {scale > 0 && <p>棒の両端は、試算した条件での累計収益率の最小・最大で、実際の収益率の上下限ではありません。目盛りは一覧で共通で、中央は0.0%です。</p>}
+          {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</p>}
+          {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）：推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。</p>}
+        </div>
+      ) : undefined}
+      hintLabel="レポート一覧"
     >
       <ul className="divide-y [&>li]:relative">
         {choices.map(({ id, search, sectorIcon, chartButton, content }) => (
           <li key={id}>
             <div className="absolute top-3 left-1">{sectorIcon}</div>
-            <Link
-              aria-current={id === selected ? 'page' : undefined}
-              id={`candidate-${id}`}
-              className="route-choice grid min-w-0 gap-1.5 p-3 text-xs tabular-nums wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
-              to={{ search }}
-            >
-              {content}
-            </Link>
+            <OpportunityChoiceLink id={id} search={search} current={id === selected}>{content}</OpportunityChoiceLink>
             {chartButton}
           </li>
         ))}
@@ -204,6 +216,26 @@ function shareClassName(item: OpportunityItem, items: OpportunityItem[]) {
   return ambiguous ? `${name}（${item.share_class}）` : name
 }
 
+function MarketLink({ market, current, activeLink }: {
+  market: OpportunityMarket; current: boolean; activeLink: Ref<HTMLAnchorElement>
+}) {
+  const to = `/opportunities/${market}`
+  const keyboardClick = useLinkClickHandler(to, { state: { focusMarket: market } })
+  return (
+    <Link
+      aria-current={current ? 'page' : undefined}
+      className="route-choice flex min-h-11 items-center justify-center px-2 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={current ? undefined : event => {
+        if (!event.defaultPrevented && event.detail === 0) keyboardClick(event)
+      }}
+      ref={current ? activeLink : undefined}
+      to={to}
+    >
+      {OPPORTUNITY_MARKETS[market].label}
+    </Link>
+  )
+}
+
 function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const setDisplayed = useOutletContext<SetDisplayedDates>()
   const location = useLocation()
@@ -211,6 +243,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const selected = new URLSearchParams(location.search).get('assessment')
   const previousSelection = useRef(selected)
   const detailPanel = useRef<HTMLElement>(null)
+  const activeMarketLink = useRef<HTMLAnchorElement>(null)
   const [state, setState] = useState<ReadState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
   const current = OPPORTUNITY_MARKETS[market]
@@ -241,33 +274,32 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       const panel = detailPanel.current
       if (!panel) return
       const target = reportFocusTarget(panel, detailHash, navigation, previous === selected)
-      target?.focus({ preventScroll: true })
+      // A visible wide report needs keyboard focus, not a second scroll.
+      const keyboardSelection = !detailHash && navigation !== 'POP' && location.state?.focusAssessment === selected
+      const focusTarget = target ?? (keyboardSelection && panel.getBoundingClientRect().top < window.innerHeight ? panel : null)
+      focusTarget?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
+    } else if (navigation === 'PUSH' && location.state?.focusMarket === market) {
+      // The market route remounts the link that the user just activated.
+      activeMarketLink.current?.focus({ preventScroll: true })
     }
-  }, [location, navigation, selected, detailHash])
+  }, [location, navigation, selected, detailHash, market])
 
   return (
     <PageShell title={`割安評価 · ${current.label}`} width="reading">
       <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
-        {Object.entries(OPPORTUNITY_MARKETS).map(([id, tab]) => (
-          <Link
-            aria-current={id === market ? 'page' : undefined}
-            className="route-choice flex min-h-11 items-center justify-center px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
-            key={id}
-            to={`/opportunities/${id}`}
-          >
-            {tab.label}
-          </Link>
+        {(Object.keys(OPPORTUNITY_MARKETS) as OpportunityMarket[]).map(id => (
+          <MarketLink activeLink={activeMarketLink} current={id === market} key={id} market={id} />
         ))}
       </nav>
-      {state.status === 'loading' && <p role="status">評価を読み込んでいます。</p>}
-      {state.status === 'unpublished' && <p role="status">この市場の評価は未公開です。</p>}
-      {state.status === 'unauthorized' && <p role="alert">認証が必要です。</p>}
+      {state.status === 'loading' && <LoadingIndicator fromRouteStart={retry === 0} label="評価を読み込んでいます" />}
+      {state.status === 'unpublished' && <p className="type-body" role="status">この市場の評価は未公開です。</p>}
+      {state.status === 'unauthorized' && <p className="type-body" role="alert">認証が必要です。</p>}
       {state.status === 'error' && (
         <div className="space-y-3">
-          <p role="alert">評価を読み込めませんでした。</p>
+          <p className="type-body" role="alert">評価を読み込めませんでした。</p>
           <Button onClick={() => {
             setState({ status: 'loading' })
             setRetry(value => value + 1)
@@ -275,10 +307,10 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
         </div>
       )}
       {view?.status === 'ready' && selected !== null && detail === undefined && (
-        <p className="text-sm text-muted-foreground" role="status">この評価は現在公開されていません。</p>
+        <p className="type-body text-muted-foreground" role="status">この評価は現在公開されていません。</p>
       )}
       {view?.status === 'empty' && (
-        <p role="status">
+        <p className="type-body" role="status">
           {selected === null ? '公開された評価は0件です。' : 'この市場の公開レポートは0件のため、指定の評価は表示できません。'}
         </p>
       )}
@@ -289,7 +321,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           </div>
           {detail && (
             <section aria-label={`${current.label}、${detail.ticker}、${shareClass}の評価詳細`} className="grid min-w-0 scroll-mt-3 gap-2 md:scroll-mt-16" ref={detailPanel} tabIndex={-1}>
-              <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
+              <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 type-body underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
               <OpportunityDetail item={detail} shareClass={shareClass} />
             </section>
           )}

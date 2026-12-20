@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { gzipSync } from 'node:zlib'
 
 const engine = process.platform === 'win32'
   ? join('.venv', 'Scripts', 'baibai-engine.exe') : join('.venv', 'bin', 'baibai-engine')
 
-test('opportunity save rejects an unfinished review before opening its database', t => {
+test('opportunity save rejects invalid inputs before opening its database', t => {
   const dir = mkdtempSync(join(tmpdir(), 'opportunity-save-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const assessment = join(dir, 'assessment.json')
@@ -55,6 +56,13 @@ test('opportunity save rejects an unfinished review before opening its database'
     assert.equal(saved.stdout.trim(), original)
   }
   const previous = readFileSync(db)
+  for (const path of [':memory:', './:memory:']) {
+    const rejected = save(original, past, path)
+    assert.equal(rejected.status, 1, rejected.error?.message ?? rejected.stderr)
+    assert.equal(rejected.stdout, '')
+    assert.match(rejected.stderr, /an opportunity store requires a file path; :memory: is not persistent/)
+  }
+  assert.equal(existsSync(':memory:'), false)
   const revised = digest({ ...draft, quote_price: '101' })
   const futureOffset = zoned(now + 3_600_000, -5, '-05:00')
   for (const [reviewedAt, expected] of [
@@ -70,6 +78,20 @@ test('opportunity save rejects an unfinished review before opening its database'
     assert.deepEqual(readFileSync(db), previous)
     assert.equal(existsSync(absent), false)
   }
+
+  writeFileSync(review, JSON.stringify({
+    assessment_sha256: revised, reviewer: 'independent', reviewed_at: past,
+  }))
+  for (const [flag, path] of [['--assessment', assessment], ['--review', review]]) {
+    const complete = readFileSync(path)
+    writeFileSync(path, '{"broken": }\n')
+    const rejected = run('save', '--review', review, '--db', absent)
+    assert.equal(rejected.status, 1)
+    assert.equal(rejected.stdout, '')
+    assert.equal(rejected.stderr.trim(), `error: ${flag}: Expecting value: line 1 column 12 (char 11)`)
+    assert.equal(existsSync(absent), false)
+    writeFileSync(path, complete)
+  }
 })
 
 const jobs = process.platform === 'win32'
@@ -84,6 +106,27 @@ test('opportunity publication diagnoses an invalid source digest without R2 conf
     assert.equal(result.stdout, '')
     assert.equal(result.stderr.trim(), 'opportunity publication failed: --source-sha256 requires 64 lowercase hexadecimal characters')
   }
+})
+
+test('local opportunity preview identifies a failed --store without exposing its path', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opportunity-preview-store-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const missing = join(dir, 'not-yet-saved.sqlite')
+  const foreign = join(dir, 'unrelated.sqlite')
+  const sqlite = new DatabaseSync(foreign)
+  sqlite.exec('CREATE TABLE unrelated (id INTEGER PRIMARY KEY)')
+  sqlite.close()
+  const original = readFileSync(foreign)
+  for (const [path, type] of [[missing, 'FileNotFoundError'], [foreign, 'OperationalError']]) {
+    const result = spawnSync(jobs, ['publish-opportunities', '--store', path, '--market', 'JP'],
+      { encoding: 'utf8' })
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr)
+    assert.equal(result.stdout, '')
+    assert.equal(result.stderr.trim(),
+      'opportunity publication failed: could not read the local preview database specified by --store (' + type + ')')
+  }
+  assert.equal(existsSync(missing), false)
+  assert.deepEqual(readFileSync(foreign), original)
 })
 
 test('the reviewed comparison removes the same rights without changing trade returns', t => {
@@ -142,6 +185,7 @@ test('the reviewed comparison removes the same rights without changing trade ret
   const oldBytes = readFileSync(oldDb)
   const oldView = preview(oldDb)
   assert.equal(oldView.assessment_id, oldHash)
+  assert.equal(Object.hasOwn(oldView, 'report_context'), false)
   assert.equal(oldView.comparison_quote_price, null)
   assert.equal(oldView.value_discount, null)
   assert.equal(oldView.value_upside, null)
@@ -161,6 +205,16 @@ test('the reviewed comparison removes the same rights without changing trade ret
     assert.equal(rejected.stdout, '')
     assert.match(rejected.stderr, reason)
   }
+  writeFileSync(assessment, JSON.stringify({ ...legacy, ex_distribution_comparison: comparison('30') }))
+  const missingContext = save(ok(run('digest')).trim(), newDb)
+  assert.equal(missingContext.status, 1)
+  assert.match(missingContext.stderr, /a valued assessment requires report_context/)
+  assert.equal(existsSync(newDb), false)
+
+  const reportContext = {
+    company_overview: 'Makes inspection equipment for manufacturers.',
+    finance_and_growth: 'Maintenance sales lifted operating profit.',
+  }
   // A J-Quants issue code is not a separate listed ticker, even with an otherwise valid review.
   writeFileSync(assessment, JSON.stringify({
     ...legacy, ticker: '12340', ex_distribution_comparison: comparison('30'),
@@ -177,13 +231,14 @@ test('the reviewed comparison removes the same rights without changing trade ret
   for (const [n, pv, price] of [['1234', '0', '1030'], ['156A', '30', '1000']]) {
     const db = join(dir, n + '.sqlite')
     writeFileSync(assessment, JSON.stringify({
-      ...legacy, ticker: n, ex_distribution_comparison: comparison(pv),
+      ...legacy, ticker: n, ex_distribution_comparison: comparison(pv), report_context: reportContext,
     }))
     const hash = ok(run('digest')).trim()
     assert.notEqual(hash, oldHash)
     assert.equal(ok(save(hash, db)).trim(), hash)
     const item = preview(db)
     assert.equal(item.assessment_id, hash)
+    assert.deepEqual(item.report_context, reportContext)
     assert.equal(item.quote_price, '1030')
     assert.equal(item.comparison_quote_price, price)
     assert.equal(item.current_value_per_share, '1100')
@@ -198,4 +253,86 @@ test('the reviewed comparison removes the same rights without changing trade ret
     }
     assert.equal(item.probability_of_gain, '1')
   }
+})
+
+test('US selection checks company evidence independently of shared research context', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'us-candidate-evidence-'))
+  const db = join(dir, 'runs.sqlite')
+  const app = join(dir, 'unused-app.sqlite')
+  const day = '2025-11-28'
+  const at = day + 'T20:00:00+00:00'
+  const generation = 'fixture-stock-evidence'
+  const method = 'us-multi-path-discovery-v1'
+  const selection = 'selection-' + generation + '-' + method
+  const subject = 'us:alpaca:00000000-0000-0000-0000-000000000001'
+  const stock = { market: 'US', primary_mic: 'XNYS', ticker: 'EX.A' }
+  const modelIds = ['company_financials', 'technical_analysis']
+  const zip = data => gzipSync(JSON.stringify(data))
+  const sqlite = new DatabaseSync(db)
+  t.after(() => {
+    sqlite.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  sqlite.exec(`
+    PRAGMA user_version=8;
+    CREATE TABLE model_generation (generation_id TEXT PRIMARY KEY, as_of TEXT, evaluation_time TEXT, header TEXT);
+    CREATE TABLE generated_model (generation_id TEXT, model_id TEXT, subject TEXT, calculation_revision TEXT,
+      payload_gzip BLOB, PRIMARY KEY(generation_id, model_id, subject)) WITHOUT ROWID;
+    CREATE TABLE screening_selection (selection_id TEXT PRIMARY KEY, generation_id TEXT, published_at TEXT, payload_gzip BLOB);
+  `)
+  sqlite.prepare('INSERT INTO model_generation VALUES (?, ?, ?, ?)').run(generation, day, at, JSON.stringify({
+    schema_version: 2, market: stock.market, generation_id: generation, as_of: day, evaluation_time: at,
+    inputs: { fixture: { kind: 'sqlite_snapshot', reference: 'test', sha256: 'a'.repeat(64) } },
+    subject_plan: {
+      [subject]: { scope: 'stock', model_ids: modelIds },
+      market: { scope: 'market', model_ids: ['market_context'] },
+    },
+  }))
+  sqlite.prepare('INSERT INTO screening_selection VALUES (?, ?, ?, ?)').run(selection, generation, at, zip({
+    generation_id: generation, universe_tickers: [subject],
+    result: { policy: { method }, rows: [{
+      instrument_id: subject, symbol: stock.ticker, primary_mic: stock.primary_mic,
+      technical_state: 'matched', price_ready: true, missing_current: false,
+      financial: {
+        common_stock: true, operating_recovery: null,
+        growth: { state: 'research_candidate', matched_paths: ['profit_growth'], missing: [] },
+      },
+    }] },
+  }))
+  const insert = sqlite.prepare('INSERT INTO generated_model VALUES (?, ?, ?, ?, ?)')
+  const finance = zip({ ...stock, source: 'sec_edgar' })
+  const technical = zip({ ...stock, price_source: 'alpaca_sip_daily_split' })
+  insert.run(generation, modelIds[0], subject, 'test', finance)
+  insert.run(generation, modelIds[1], subject, 'test', technical)
+  insert.run(generation, 'market_context', 'market', 'test', zip({}))
+  const run = (...args) => spawnSync(engine, [...args, '--market', stock.market, '--runs-path', db,
+    '--generation-id', generation], { encoding: 'utf8' })
+  const shortlist = () => run('investment-judgment', 'selection-context', '--scope', 'discover_new',
+    '--request', 'Inspect the saved candidate', '--known-at', at, '--screening-selection-id', selection, '--db', app)
+  const baseline = shortlist()
+  assert.equal(baseline.status, 0, baseline.stderr + baseline.stdout)
+  assert.equal(JSON.parse(baseline.stdout).candidates[0].instrument_id, subject)
+
+  const update = sqlite.prepare('UPDATE generated_model SET payload_gzip=? WHERE model_id=?')
+  const invalid = Buffer.from([0])
+  update.run(invalid, 'market_context')
+  const sameSelection = shortlist()
+  assert.equal(sameSelection.status, 0, sameSelection.stderr + sameSelection.stdout)
+  assert.equal(sameSelection.stdout, baseline.stdout)
+  assert.equal(run('opportunity', 'evidence', '--subject', subject).status, 1)
+  assert.equal(run('opportunity', 'evidence', '--subject', subject, '--model', modelIds[0]).status, 0)
+  for (const [index, valid] of [finance, technical].entries()) {
+    update.run(invalid, modelIds[index])
+    const failed = shortlist()
+    assert.equal(failed.status, 3)
+    assert.equal(JSON.parse(failed.stdout).status, 'invalid_source')
+    update.run(valid, modelIds[index])
+  }
+  const header = JSON.parse(sqlite.prepare('SELECT header FROM model_generation').get().header)
+  header.subject_plan[subject].related_subjects = ['missing-sector']
+  sqlite.prepare('UPDATE model_generation SET header=?').run(JSON.stringify(header))
+  const mismatch = shortlist()
+  assert.equal(mismatch.status, 3)
+  assert.match(JSON.parse(mismatch.stdout).reason, /fixed model input is missing its shared subject context/)
+  assert.equal(existsSync(app), false)
 })

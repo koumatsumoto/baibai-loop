@@ -6,7 +6,6 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.jp_portfolio_inputs import seed_portfolio_inputs
-from tests.helpers.outcome_publication import _publication
 from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
@@ -18,7 +17,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     CurrentListingMarket,
     encode_current_listing_master,
 )
-from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_web import materialize
@@ -45,11 +43,10 @@ from baibai_web.sources import db_sources
         "invalid",
     ],
 )
-def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
+def test_pinned_current_jp_master_changes_only_the_listing_display_name(
     tmp_path, mocker, caplog, state
 ):
     case = seed_portfolio_inputs(tmp_path, holding=True)
-    PortfolioOutcomeStore(case.app).publish(_publication())
     if state == "closed_jst":
         # 00:30 Saturday in Tokyo, yet still Friday in UTC.
         now = datetime(2026, 10, 16, 15, 30, tzinfo=UTC)
@@ -135,6 +132,8 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     expected["holdings"][0]["company_name"] = (
         row.security_name if state in {"current", "closed_jst", "stale"} else None
     )
+    assert len(expected["executions"]) == 1
+    expected["executions"][0]["company_name"] = expected["holdings"][0]["company_name"]
     assert current_dashboard == expected
     del baseline["portfolio-dashboard.json"]
     assert current == baseline  # The independent outcomes view is unchanged.

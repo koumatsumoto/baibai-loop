@@ -58,7 +58,7 @@ PDFの損益組替は同じ期の営業CFや資産まで組替済みの証拠で
 
 年度そのものと同期間のTTM比較は、検証済みの同じ年次PDF比較欄へ揃える。旧nativeの前年値へ戻して成長方向を変えず、過去観測は原文書のまま保つ。中間期TTMや後発の額不変訂正へ比較欄の確認を拡張しない。 後発訂正で比較欄が未確認なら、既存の組替比較と明確に矛盾し、それより公表時点も古い前年値から成長を復活させず、その科目の比較を保留する。当期額・無関係な科目・元の過去観測は残す。
 
-日本基準の連結中間期では、表紙の百万円表示・当期/前年同期の累計行・同じ前年中間期に対する遡及注記が揃うときに限り、その比較を読む。期中の比較だけを裏付ける資料であり、同日・同じ会社の参考年度でも同一方針の確認にならないため、中間期TTMには使わない。詳細損益表の千円値とも混ぜない。
+日本基準の連結中間期では、表紙の百万円表示・当期/前年同期の累計行・同じ前年中間期に対する遡及注記が揃うときに限り、中間累計（`reported`）の比較を確認済みとする。単独四半期の前年比を使うときは、差し引く当年・前年のQ1と中間累計が同じ表示基準か、原表で確かめる。同日・同じ会社の参考年度でも同一方針の確認にならないため、中間期TTMには使わない。詳細損益表の千円値とも混ぜない。
 
 後続の中間期PDFが未受領でも、同じ直前年度・連結範囲の明示的な再表示と旧年度operandの既知矛盾を忘れてTTMを復活させない。参考年度だけで新しい中間期比較を補作せず、当期の原観測と元の比較は残す。PDF欠測や変更flagだけでは保留せず、表示丸めの一単位差を確定矛盾にしない。
 
@@ -227,7 +227,7 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 
 同じ出典・尺度で比べる。初回の観測、欠測の解消、予想人数の変化を業績の改善とみなさない。保存済みの最新値だけでは、直近の取得成功も現在値も分からない。受領間の変化は自分の評価との差ではない。人数・年表示・過去欄から未記載の期末・EPS・履歴を補わず、銘柄を特定できない404や「情報なし」を正常な欠測としない。
 
-マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。同じ保存HTMLの「参考EPS」を個社で確認するときは、`uv run --offline --no-sync baibai-engine external-assessment show --db "${LOCAL_MARKET_COPY:?}" --ticker "${TICKER:?}" --cutoff "${CUTOFF:?}" --monex-eps-receipt-id "${RECEIPT_ID:?}"` で、締切までに受領したその銘柄の原本を1件読む。`CUTOFF` はUTCオフセット付きの日時。原本が未指定なら `selected_monex_eps_receipt` は出力せず、指定した原本がないか受領が締切後なら読取に失敗する。原本を読めても表を特定できなければ `selected_monex_eps_receipt.reference_eps` は `null` で、明記された0円とは異なる。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。既存Selectionや評価へ遡及する操作ではない。
+マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。固定世代の参考EPSは個社の `opportunity evidence --model external_assessment` の `monex_fiscal_eps` で確認する。保存原本を明示して参考EPSを確認するときは、`uv run --offline --no-sync baibai-engine external-assessment show --db "${LOCAL_MARKET_COPY:?}" --ticker "${TICKER:?}" --cutoff "${CUTOFF:?}" --monex-eps-receipt-id "${RECEIPT_ID:?}"` を使う。指定原本に対応するのは `selected_monex_eps_receipt` だけで、併記の `model_valuations` は固定世代や指定原本にはひも付かない。`CUTOFF` はUTCオフセット付きの日時。原本が未指定なら `selected_monex_eps_receipt` は出力せず、指定した原本がないか受領が締切後なら読取に失敗する。原本を読めても表を特定できなければ `selected_monex_eps_receipt.reference_eps` は `null` で、明記された0円とは異なる。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。既存Selectionや評価へ遡及する操作ではない。
 
 latest/previousは隣接した保存受領で、連続した営業日の観測とは限らない。両方の受領時計と、scoreでは両方の基準日を読んで、欠けた過去情報の回復を当日の改訂としない。受領間隔は提供元の改訂時刻を確定しない。
 
@@ -259,4 +259,4 @@ latest/previousは隣接した保存受領で、連続した営業日の観測�
 
 [根拠の確認](stock-assessment.md#観測と根拠)に従い、実績などの事実・会社説明/計画・著者の独自見解を分け、sponsor調査を独立した裏付けに数えない。公表時点・実読ページ/本文範囲と採用HTTPS原本を残し、古い見解は現況を示す一次資料等と照合する。毎社/全媒体の必読・毎回取得/日次crawlerは要求しない。届かなければ一次資料へ戻る。
 
-保有quoteはJ-Quantsを使い、公開quoteの台帳転記で補わない。補助値には時点/basisを示す。Outcomeは[Ledger](../../.agents/skills/ledger-record/SKILL.md#historical-outcome)、世界経済の解釈/発行履歴は[市場判断skill](../../.agents/skills/market-context-assessment/SKILL.md)へ。
+保有quoteはJ-Quantsを使い、公開quoteの台帳転記で補わない。補助値には時点/basisを示す。世界経済の解釈/発行履歴は[市場判断skill](../../.agents/skills/market-context-assessment/SKILL.md)へ。

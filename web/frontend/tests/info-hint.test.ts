@@ -20,7 +20,6 @@ vi.mock('../src/components/ui/popover', async original => {
 const reportHint: ComponentProps<typeof InfoHint> = {
   label: 'モデルの強さと信頼度',
   children: '信頼度は勝率ではありません。',
-  className: 'size-6',
 }
 
 describe('report information controls', () => {
@@ -34,6 +33,8 @@ describe('report information controls', () => {
     expect(html).toMatch(/<button[^>]+aria-label="モデルの強さと信頼度の説明"/)
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('type="button"')
+    expect(html).toMatch(/<svg\b(?=[^>]*aria-hidden="true")(?=[^>]*class="[^"]*\bsize-4\b)[^>]*>/)
+    expect(captureTrigger.mock.calls[0][0].className).toContain('size-11')
     const props = captureTrigger.mock.calls[0][0] as ComponentProps<'button'>
     const preventDefault = vi.fn()
     // A pointer can still be on the button when the native popover closes on Escape.

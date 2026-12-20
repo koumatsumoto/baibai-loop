@@ -8,6 +8,7 @@ from datetime import datetime
 from baibai_engine.portfolio.ledger.events import round_valuation_yen
 from baibai_engine.primitives.time import JST
 from baibai_web.readmodel.builders.presentation import (
+    execution_view,
     holding_view,
     percentage,
     reservation_last_valid_day,
@@ -48,13 +49,13 @@ def build_dashboard(
         )
 
     snapshot = portfolio.snapshot
-    security_names = (
-        market.security_names(
-            at=now, tickers=tuple(holding.ticker for holding in snapshot.holdings)
+    ticks = tuple(
+        dict.fromkeys(
+            [holding.ticker for holding in snapshot.holdings]
+            + [entry.event.ticker for entry in portfolio.executions]
         )
-        if snapshot.holdings
-        else {}
     )
+    security_names = market.security_names(at=now, tickers=ticks) if ticks else {}
     holdings = [
         holding_view(
             holding,
@@ -142,6 +143,14 @@ def build_dashboard(
         holdings=holdings,
         reservations=reservations,
         warnings=warnings,
+        executions=[
+            execution_view(
+                entry,
+                security_name=security_names.get(entry.event.ticker),
+                basis_unresolved=entry.event.execution_id in portfolio.unresolved_sale_ids,
+            )
+            for entry in reversed(portfolio.executions)
+        ],
     )
 
 
@@ -173,4 +182,5 @@ def _empty_dashboard(
         holdings=[],
         reservations=[],
         warnings=[],
+        executions=[],
     )

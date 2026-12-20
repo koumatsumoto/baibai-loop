@@ -67,7 +67,7 @@ export function SectorIcon({ ticker, sector }: { ticker: string; sector?: string
         </svg>
       </PopoverTrigger>
       <PopoverContent
-        aria-label="業種" className="w-auto max-w-64 px-3 py-2 text-sm font-medium wrap-anywhere" side="top"
+        aria-label="業種" className="w-auto max-w-64 px-3 py-2 type-body font-medium wrap-anywhere" side="top"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         {label}

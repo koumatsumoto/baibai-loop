@@ -1,10 +1,9 @@
-"""保有・運用成績の表示契約。"""
+"""資産状況と約定履歴の表示契約。"""
 
 from datetime import date, datetime
-from math import isfinite
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class _MaterializedView(BaseModel):
@@ -48,6 +47,25 @@ class WarningView(_MaterializedView):
     overridden: bool
 
 
+class PurchaseLotView(_MaterializedView):
+    occurred_on: date
+    price_yen: str
+    quantity: str
+    cost_yen: int
+    converted: bool
+
+
+class ExecutionView(_MaterializedView):
+    ticker: str
+    company_name: str | None
+    side: Literal["buy", "sell"]
+    occurred_on: date
+    quantity: int
+    price_yen: str
+    gross_pnl_yen: int | None
+    purchase_lots: list[PurchaseLotView]
+
+
 class DashboardView(_MaterializedView):
     generated_at: datetime
     ledger_exists: bool
@@ -76,35 +94,4 @@ class DashboardView(_MaterializedView):
     holdings: list[HoldingView]
     reservations: list[ReservationView]
     warnings: list[WarningView]
-
-
-class PortfolioOutcomeView(_MaterializedView):
-    outcome_id: str
-    horizon: str
-    period_start_date: date
-    period_end_date: date
-    status: str
-    reason: str | None = None
-    portfolio_twr_pct: float | None = Field(
-        default=None,
-        description="記録済みの税・費用を反映した期間return。未報告の税・費用をゼロ確定とみなさない。",
-    )
-    benchmark_cumulative_return_pct: float | None = None
-
-    @field_validator("portfolio_twr_pct", "benchmark_cumulative_return_pct", mode="before")
-    @classmethod
-    def _return_or_unrecorded(cls, value: object) -> float | None:
-        # Retained outcomes can lack a usable metric. Do not turn text or a flag
-        # into a return, or hide the other verified metrics on this display.
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        try:
-            result = float(value)
-        except OverflowError:
-            return None
-        return result if isfinite(result) else None
-
-
-class OutcomesView(_MaterializedView):
-    error: str | None
-    outcomes: list[PortfolioOutcomeView]
+    executions: list[ExecutionView]

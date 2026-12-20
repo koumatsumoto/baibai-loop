@@ -142,6 +142,21 @@ class Evidence(_Record):
                         link,
                     )
                 )
+            elif url.hostname == "www2.census.gov":
+                public_path = link == f"https://www2.census.gov{url.path}" and bool(
+                    re.fullmatch(
+                        r"/retail/releases/historical/marts/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf",
+                        url.path,
+                    )
+                )
+            elif url.hostname == "www.federalregister.gov":
+                public_path = link == f"https://www.federalregister.gov{url.path}" and bool(
+                    re.fullmatch(
+                        r"/documents/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/"
+                        r"[0-9]{4}-[0-9]{5}/[a-z0-9]+(?:-[a-z0-9]+)*",
+                        url.path,
+                    )
+                )
             else:
                 public_path = url.path.startswith(_PUBLIC_SOURCE_PATHS.get(url.hostname or "", ()))
             if not public_path or ".." in unquote(url.path).split("/"):
@@ -177,6 +192,15 @@ class ExDistributionComparison(_Record):
     evidence_label: Text
 
 
+class ReportContext(_Record):
+    """評価の前に事業と稼ぐ力を伝える。価格や売買判断はここに書かない。"""
+
+    # 誰に何を売って稼ぐ会社か。業種名の言い換えではなく、収益源を伝える。
+    company_overview: Text
+    # 稼ぐ力がどう変わったか。実績と見通しを区別し、判断に効く事実を残す。
+    finance_and_growth: Text
+
+
 class OpportunityAssessment(_Record):
     """A new research finding, not a migration of an order label or a position."""
 
@@ -193,10 +217,15 @@ class OpportunityAssessment(_Record):
     horizon_end: date
     author: Text
     conclusion: Literal["supported", "not_supported", "undetermined"]
+    report_context: ReportContext | None = Field(
+        default=None, exclude_if=lambda context: context is None
+    )
+    # 現在の価格で割安の仮説を支持できるか。その判断を変える理由。
     rationale: Text
     countercase: Text
     revisit_when: Text
     evidence: tuple[Evidence, ...]
+    # 世界・業界の変化がこの企業の需要・費用・資金調達に効く経路。
     gi_effect: Text | None = None
     # Missing perspectives are not neutral marks; keep a report without marks byte-identical.
     model_assessments: tuple[ModelAssessment, ...] = Field(
@@ -242,6 +271,7 @@ class OpportunityAssessment(_Record):
             raise ValueError("model_assessments must contain at most one assessment per model")
         if not self.evidence and (
             self.conclusion != "undetermined"
+            or self.report_context is not None
             or self.company_name is not None
             or self.sector is not None
             or self.primary_mic is not None
@@ -283,8 +313,11 @@ class OpportunityAssessment(_Record):
     def require_new_reviewed_inputs(self) -> None:
         if self.market == "JP":
             normalize_ticker(self.ticker)
-        if self.current_value_per_share is not None and self.ex_distribution_comparison is None:
-            raise ValueError("a valued assessment requires ex_distribution_comparison")
+        if self.current_value_per_share is not None:
+            if self.ex_distribution_comparison is None:
+                raise ValueError("a valued assessment requires ex_distribution_comparison")
+            if self.report_context is None:
+                raise ValueError("a valued assessment requires report_context")
 
     def digest(self) -> str:
         canonical = encode_json(self.model_dump(mode="json"))
@@ -335,6 +368,7 @@ class ReviewedOpportunity(_Record):
                 "quote_price",
                 "horizon_end",
                 "conclusion",
+                "report_context",
                 "rationale",
                 "countercase",
                 "revisit_when",

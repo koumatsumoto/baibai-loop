@@ -342,6 +342,8 @@ def test_incompatible_measurements_and_non_research_contracts_are_rejected(chang
         "https://www.sec.gov/file?X-Amz-Signature=secret",
         "http://www.sec.gov/file",
         "https://www.sec.gov/file#token=secret",
+        "https://www2.census.gov/retail/releases/historical/marts/adv2610.pdf?format=pdf",
+        "https://www2.census.gov/retail/releases/historical/marts/adv2610.pdf#page=5",
         (
             "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/"
             "202610/stq_20261022.pdf#page=28"
@@ -448,6 +450,7 @@ def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases
 
 
 _JPX_DAILY_PDF_DIR = "https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files"
+_CENSUS_MARTS_DIR = "https://www2.census.gov/retail/releases/historical/marts"
 
 
 @pytest.mark.parametrize(
@@ -474,6 +477,36 @@ _JPX_DAILY_PDF_DIR = "https://www.jpx.co.jp/automation/markets/statistics-equiti
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf", True),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/latest.pdf", False),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/list/S100Z7NE.pdf", False),
+        (
+            "https://www.federalregister.gov/documents/2024/02/08/2024-00895/medicare-and-medicaid-programs-patient-protection-and-affordable-care-act-advancing-interoperability",
+            True,
+        ),
+        (
+            "https://www.federalregister.gov/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program",
+            True,
+        ),
+        ("https://www.federalregister.gov/d/2026-23960", False),
+        (
+            "https://www.federalregister.gov/documents/full_text/html/2026/11/25/2026-23960.html",
+            False,
+        ),
+        (
+            "https://www.federalregister.gov:443/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program",
+            False,
+        ),
+        (
+            "https://www.federalregister.gov/documents/2026/11/25/2026-23960/medicare-program-contract-year-2028-policy-and-technical-changes-to-the-medicare-advantage-program/",
+            False,
+        ),
+        (f"{_CENSUS_MARTS_DIR}/adv2610.pdf", True),
+        (f"{_CENSUS_MARTS_DIR}/adv2609.pdf", True),
+        (f"{_CENSUS_MARTS_DIR}/adv2613.pdf", False),
+        (f"{_CENSUS_MARTS_DIR}/rs2609.xlsx", False),
+        (f"{_CENSUS_MARTS_DIR}/other/../adv2610.pdf", False),
+        (f"{_CENSUS_MARTS_DIR}/adv2610.pdf?", False),
+        (f"{_CENSUS_MARTS_DIR}/adv2610.pdf#", False),
+        ("https://www2.census.gov:443/retail/releases/historical/marts/adv2610.pdf", False),
+        ("https://www.census.gov/retail/marts/www/marts_current.pdf", False),
         ("https://www.sec.gov/private/report", False),
         ("https://www.sec.gov/Archives/edgar/data/../../private/path", False),
         ("https://example.com/opaque/document-id", False),
@@ -490,3 +523,30 @@ def test_public_evidence_projects_only_known_document_links_and_preserves_author
     assert a.evidence[0].public_url == url
     if not share:
         assert url not in json.dumps(item)
+
+
+def test_report_context_is_required_for_new_reviews_and_separate_from_valuation():
+    draft(ticker="1234").require_new_reviewed_inputs()  # Unvalued research remains saveable.
+    valuation = {
+        "ticker": "1234",
+        "current_value_per_share": "120",
+        "ex_distribution_comparison": _UNCHANGED_COMPARISON_QUOTE,
+    }
+    previous = draft(**valuation)
+    assert "report_context" not in previous.model_dump(mode="json")
+    assert "report_context" not in cleared(previous).public_view()
+    with pytest.raises(ValueError, match="valued assessment requires report_context"):
+        previous.require_new_reviewed_inputs()
+
+    context = {
+        "company_overview": "Sells inspection gear and earns recurring maintenance fees.",
+        "finance_and_growth": "Maintenance revenue rose and offset weaker equipment sales.",
+    }
+    a = draft(**valuation, report_context=context)
+    a.require_new_reviewed_inputs()
+    view = cleared(a).public_view()
+    assert view["report_context"] == context
+    assert view["rationale"] == cleared(previous).public_view()["rationale"]
+    assert a.digest() != previous.digest()
+    with pytest.raises(ValidationError, match="finance_and_growth"):
+        draft(report_context={"company_overview": context["company_overview"]})

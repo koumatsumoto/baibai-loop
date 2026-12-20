@@ -2,6 +2,7 @@ import { lazy, type ComponentType } from 'react'
 import { Navigate, type RouteObject } from 'react-router'
 
 import { AppLayout } from './components/AppLayout'
+import { EXECUTION_HISTORY_PATH } from './lib/nav'
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   const Page = lazy(load)
@@ -14,6 +15,7 @@ export const applicationRoutes: RouteObject[] = [{
     { index: true, element: <Navigate replace to="/portfolio" /> },
     { path: '/opportunities/:market', element: lazyPage(() => import('./pages/OpportunityPage').then((m) => ({ default: m.OpportunityPage }))) },
     { path: '/portfolio', element: lazyPage(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))) },
-    { path: '*', element: <main className="p-6">ページが見つかりません。</main> },
+    { path: EXECUTION_HISTORY_PATH, element: lazyPage(() => import('./pages/ExecutionHistoryPage').then((m) => ({ default: m.ExecutionHistoryPage }))) },
+    { path: '*', element: <main className="p-6"><h1 className="type-page">ページが見つかりません。</h1></main> },
   ],
 }]

@@ -1,37 +1,41 @@
 import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatExpectedProfit, formatLocalAmount, formatProbability, formatValueDiscount } from '../lib/format'
+import { formatComparisonFraction, formatEstimatedAmount, formatExpectedProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
+import { NumericText } from './NumericText'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
 import { SectorIcon } from './SectorIcon'
+import { CardDisclosureSummary } from './ui/card'
 
-const EVIDENCE_LINK_CLASS = 'underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+const EVIDENCE_LINK_CLASS = 'type-body underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const { scenarios, currency } = item
   const unweighted = scenarios.every(s => s.probability == null)
-  const includesDistributions = scenarios.some(s => Number(s.distributions) > 0)
+  const distributionCases = scenarios.filter(s => Number(s.distributions) > 0).length
+  const allIncludeDistributions = distributionCases === scenarios.length
+  const mixedDistributionBasis = distributionCases > 0 && !allIncludeDistributions ? '一部の条件は分配込み、' : ''
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
   const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.return_fraction)))) || 1
   return (
     <figure className="min-w-0 space-y-2">
       <figcaption>
-        <h3 className="font-semibold">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
-        <p className="text-sm text-muted-foreground">
-          {`${includesDistributions ? '分配込みの' : ''}累計収益率（${OPPORTUNITY_RETURN_BASIS}）`} <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span>
+        <h3 className="type-heading">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
+        <p className="type-meta text-muted-foreground">
+          {`${allIncludeDistributions ? '分配込みの' : ''}累計収益率（${mixedDistributionBasis}${OPPORTUNITY_RETURN_BASIS}）`} <span className="whitespace-nowrap">中央<NumericText text="0.0%" />・銘柄別目盛り</span>
         </p>
       </figcaption>
-      <ul className="grid gap-2 text-sm">
+      <ul className="grid gap-2 type-body">
         {scenarios.map((s, index) => (
           <li className="grid min-w-0 gap-1" key={`${index}:${s.label}`}>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <div className="flex flex-wrap items-baseline gap-x-3">
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span>{s.label}</span>
-                {s.probability != null && <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">発生確率 {formatProbability(s.probability)}</span>}
+                {s.probability != null && <span className="type-meta whitespace-nowrap text-muted-foreground">発生確率 <NumericText text={formatProbability(s.probability)} /></span>}
               </span>
-              <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatComparisonFraction(s.return_fraction)}）</span>
+              <span className="ms-auto font-semibold"><NumericText text={formatLocalAmount(s.profit_per_share, currency)} />（<NumericText text={formatComparisonFraction(s.return_fraction)} />）</span>
             </div>
             <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
           </li>
@@ -42,10 +46,9 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
 }
 
 function AssessmentPeriod({ item }: { item: OpportunityItem }) {
-  const label = item.quote_date === item.as_of ? '価格・評価日' : '評価基準日'
   return (
-    <span className="flex flex-wrap gap-x-3 text-muted-foreground">
-      <span>{label} <time dateTime={item.as_of}>{item.as_of}</time></span>
+    <span className="flex flex-wrap gap-x-3 type-meta text-muted-foreground">
+      <span>評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>
       <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
     </span>
   )
@@ -57,13 +60,46 @@ function comparisonKey(amount: string) {
   return `${integer.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`
 }
 
+function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem; hasEvidenceLinks: boolean }) {
+  const { report_context: context } = item
+  // Keep the reader's order explicit: business → external effects → performance → value.
+  const sections = context ? [
+    { title: '企業概要', body: context.company_overview },
+    ...(item.gi_effect ? [{ title: 'マクロ・業界', body: item.gi_effect }] : []),
+    { title: '財務と成長', body: context.finance_and_growth },
+    { title: '評価の根拠', body: item.rationale },
+  ] : [{ title: '企業と評価', body: item.rationale }]
+  return sections.map(({ title, body }, index) => (
+    <section className="grid gap-2 whitespace-pre-line" key={title}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="type-heading">{title}</h3>
+        {index === 0 && hasEvidenceLinks && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
+        {context && index === sections.length - 1 && item.countercase.trim() !== '' && (
+          <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+        )}
+      </div>
+      {context && index === sections.length - 1 && (
+        <p className="border-l-2 border-primary-action pl-3 type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</p>
+      )}
+      <p className="report-prose">{body}</p>
+    </section>
+  ))
+}
+
+function RiskProse({ body }: { body: string }) {
+  // A blank line is a paragraph the author already chose. A single newline stays in its paragraph.
+  return body.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/).map((paragraph, index) => (
+    <p className={index === 0 ? 'report-prose' : 'report-prose mt-2'} key={index}>{paragraph}</p>
+  ))
+}
+
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency, comparison_quote_price: comparisonPrice } = item
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
   const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
   const chartLink = link && (
-    <a className="inline-flex min-h-11 items-center text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
+    <a className="inline-flex min-h-11 items-center type-body underline" href={link.href} rel="noopener noreferrer" target="_blank">
       TradingViewの{link.destination}
     </a>
   )
@@ -74,81 +110,74 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
       meta={chartLink}
       padded
     >
-      <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
+      <div className="grid min-w-0 gap-5 type-body [overflow-wrap:anywhere]">
+        <ReportIntroduction item={item} hasEvidenceLinks={evidence.some(source => source.url)} />
         <section className="grid gap-3">
-          <div className="border-l-2 border-primary-action pl-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-              <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
-            </div>
+          <div className={item.report_context ? undefined : 'border-l-2 border-primary-action pl-3'}>
+            {!item.report_context && (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <h3 className="type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
+                <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+              </div>
+            )}
             <AssessmentPeriod item={item} />
           </div>
-          <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
+          <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 [&_dt]:type-meta [&_dd]:font-semibold">
             <div>
               <dt>基準価格（1株）</dt>
               <dd>
-                {formatLocalAmount(item.quote_price, currency)}
-                {item.quote_date !== item.as_of && (
-                  <time className="block text-xs font-normal" dateTime={item.quote_date}>価格日 {item.quote_date}</time>
-                )}
+                <NumericText text={formatLocalAmount(item.quote_price, currency)} />
                 {comparisonPrice != null && comparisonKey(comparisonPrice) !== comparisonKey(item.quote_price) && (
-                  <span className="block text-xs font-normal text-muted-foreground">比較価格（試算） {formatLocalAmount(comparisonPrice, currency)}</span>
+                  <span className="block type-meta font-normal text-muted-foreground">比較価格（試算） <NumericText text={formatEstimatedAmount(comparisonPrice, currency)} /></span>
                 )}
               </dd>
             </div>
             {comparisonPrice == null ? (
-              <div><dt>割安度</dt><dd className="text-xs font-normal text-muted-foreground">比較未確認</dd></div>
+              <div><dt>割安度</dt><dd className="type-meta font-normal text-muted-foreground">比較未確認</dd></div>
             ) : (
               <>
                 <div>
                   <dt>推定1株価値（{OPPORTUNITY_COMPARISON_BASIS}）</dt>
                   <dd>{item.current_value_per_share == null
-                    ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
-                    : formatLocalAmount(item.current_value_per_share, currency)}</dd>
+                    ? <span className="type-meta font-normal text-muted-foreground">未算出</span>
+                    : <NumericText text={formatEstimatedAmount(item.current_value_per_share, currency)} />}</dd>
                 </div>
-                {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd>{formatValueDiscount(item.value_discount)}</dd></div>}
-                {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd>{formatComparisonFraction(item.value_upside)}</dd></div>}
+                {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd><NumericText text={formatComparisonFraction(item.value_discount)} /></dd></div>}
+                {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd><NumericText text={formatComparisonFraction(item.value_upside)} /></dd></div>}
               </>
             )}
-            {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatExpectedProfit(item.expected_profit_per_share, currency)}</dd></div>}
-            {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatComparisonFraction(item.expected_return)}</dd></div>}
+            {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd><NumericText text={formatExpectedProfit(item.expected_profit_per_share, currency)} /></dd></div>}
+            {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd><NumericText text={formatComparisonFraction(item.expected_return)} /></dd></div>}
             {item.probability_of_gain != null && (
               <div>
                 <dt>利益となる確率（税・売買費用控除前{item.probability_kind && `、${PROBABILITY_KINDS[item.probability_kind]}`}）</dt>
-                <dd>{formatProbability(item.probability_of_gain)}</dd>
+                <dd><NumericText text={formatProbability(item.probability_of_gain)} /></dd>
               </div>
             )}
           </dl>
         </section>
         {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
         {item.scenarios.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer font-medium">試算の内訳（1株）{item.probability_basis && '・確率の根拠'}</summary>
+          <details className="type-body">
+            <CardDisclosureSummary>試算の内訳（1株）{item.probability_basis && '・確率の根拠'}</CardDisclosureSummary>
             {item.scenarios.map((s, index) => (
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>
-                <p>期間末価値 {formatLocalAmount(s.terminal_value, currency)} · 分配 {formatLocalAmount(s.distributions, currency)}</p>
+                <p>期間末価値 <NumericText text={formatLocalAmount(s.terminal_value, currency)} /> · 分配 <NumericText text={formatLocalAmount(s.distributions, currency)} /></p>
               </div>
             ))}
             {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
           </details>
         )}
         <div className="grid gap-3 whitespace-pre-line">
-          <section>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 className="font-semibold">評価の根拠</h3>
-              {evidence.some(source => source.url) && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
-            </div>
-            <p className="report-prose">{item.rationale}</p>
-          </section>
-          <section><h3 className="scroll-mt-3 font-semibold md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
-          <section><h3 className="font-semibold">見直す条件</h3><p className="report-prose">{item.revisit_when}</p></section>
+          <section><h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><RiskProse body={item.countercase} /></section>
+          <section><h3 className="type-heading">見直す条件</h3><RiskProse body={item.revisit_when} /></section>
         </div>
         <OpportunityModelChart assessments={item.model_assessments} />
-        {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
+        {!item.report_context && item.gi_effect && <section><h3 className="type-heading">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
         {evidence.length > 0 && (
           <section className="grid gap-2">
-            <h3 className="scroll-mt-3 font-medium md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>
+            <h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>
             <ul className="grid gap-1">
               {evidence.map(({ label, url }, index) => (
                 <li key={`${index}:${label}`}>

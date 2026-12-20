@@ -11,10 +11,8 @@ from pathlib import Path
 import pytest
 from tests.helpers.jp_portfolio_inputs import seed_portfolio_inputs
 from tests.helpers.lake_policy import narrow_release_policy
-from tests.helpers.outcome_publication import _publication
 from tests.helpers.screening_sqlite import add_source_coverage, seed_daily_bars
 
-from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key
 from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
@@ -47,7 +45,6 @@ NOW = datetime.fromisoformat("2026-10-16T18:00:00+09:00")
 @pytest.fixture
 def portfolio_lake(tmp_path, monkeypatch, request):
     case = seed_portfolio_inputs(tmp_path / "source", holding=True)
-    PortfolioOutcomeStore(case.app).publish(_publication())
     missing = getattr(request, "param", "none")
     seed_daily_bars(
         case.market,
@@ -168,7 +165,7 @@ def test_scoped_and_full_hydration_produce_identical_serving_views(
     assert current["holdings"][0]["company_name"] == "合成企業"
     assert current["holdings"][0]["quantity"] == 100
     assert current["holdings"][0]["market_value_yen"] == (110000 if missing == "none" else None)
-    assert json.loads(views[1]["outcomes.json"])["outcomes"][0]["portfolio_twr_pct"] == 10.2
+    assert current["executions"]
     assert case.app.read_bytes() == app_before
 
 

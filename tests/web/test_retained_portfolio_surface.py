@@ -1,9 +1,8 @@
-"""保有・運用Webを維持し、旧研究UIやrunを要求しない。"""
+"""保有・約定履歴を表示し、旧研究UIやrunを要求しない。"""
 
 import json
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -11,7 +10,6 @@ from pathlib import Path
 import pytest
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
-from tests.helpers.outcome_publication import _publication
 
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import (
     JPXEarningsCalendarEntry,
@@ -31,7 +29,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.portfolio.holdings.valuation import current_portfolio
 from baibai_engine.portfolio.ledger.drafts import apply_draft, build_sell_execution_draft
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
 from baibai_engine.storage.sqlite.application.write import initialize_database
@@ -46,7 +43,6 @@ def test_export_reads_retained_sources_without_recreating_legacy_stores(tmp_path
     app = tmp_path / APPLICATION_DB_PATH
     ledger = load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
     seed_ledger(app, ledger)
-    PortfolioOutcomeStore(app).publish(_publication())
     before = app.read_bytes()
     output = tmp_path / "export"
     old_dashboard = output / "views/dashboard.json"
@@ -56,19 +52,15 @@ def test_export_reads_retained_sources_without_recreating_legacy_stores(tmp_path
     paths = export_read_models(tmp_path, output)
     assert document_read.call_count == 1  # Dashboard is the only ledger view.
     assert old_dashboard.read_text() == '{"legacy": true}\n'
-    assert {path.name for path in paths} == {
-        "portfolio-dashboard.json",
-        "outcomes.json",
-    }
+    assert {path.name for path in paths} == {"portfolio-dashboard.json"}
     dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
     assert dashboard["ledger_exists"] is True
     assert dashboard["holdings"][0]["quantity"] == 200
     assert dashboard["holdings"][0]["market_value_yen"] is None
     assert dashboard["total_capital_yen"] is None
     assert dashboard["available_cash_yen"] is not None
-    outcomes = json.loads((output / "views/outcomes.json").read_text())
-    assert outcomes["outcomes"][0]["portfolio_twr_pct"] == 10.2
-    assert outcomes["outcomes"][0]["benchmark_cumulative_return_pct"] == 8.2
+    assert dashboard["executions"]
+    assert not (output / "views/outcomes.json").exists()
     assert before == app.read_bytes()
     assert not (tmp_path / MARKET_DB_PATH).exists()
     assert not (tmp_path / "stores/screening").exists()
@@ -79,7 +71,6 @@ def test_retired_task_data_remains_untouched_and_cannot_block_portfolio_views(tm
     app = tmp_path / APPLICATION_DB_PATH
     ledger = load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
     seed_ledger(app, ledger)
-    PortfolioOutcomeStore(app).publish(_publication())
     # An upgraded store can still contain private, invalid Task payloads.
     # Retiring the feature neither parses them nor runs a destructive migration.
     with closing(sqlite3.connect(app)) as connection, connection:
@@ -118,10 +109,7 @@ def test_retired_task_data_remains_untouched_and_cannot_block_portfolio_views(tm
 
     paths = export_read_models(tmp_path, output)
 
-    assert {path.name for path in paths} == {
-        "portfolio-dashboard.json",
-        "outcomes.json",
-    }
+    assert {path.name for path in paths} == {"portfolio-dashboard.json"}
     assert old_view.read_text() == '{"retired_private_view":true}\n'
     assert all("SYNTHETIC_RETIRED_TASK" not in path.read_text() for path in paths)
     dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
@@ -271,14 +259,13 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     service = LedgerStoreService(app)
     draft = build_sell_execution_draft(
         service,
-        occurred_at=datetime.fromisoformat("2026-07-12T10:00:00+09:00"),
+        occurred_on=date(2026, 7, 12),
         ticker="2331",
         quantity=100,
         price_yen=Decimal("1100"),
         decision_reference="synthetic-human-sale-note",
     )
     apply_draft(service, draft, human_confirmed=True)
-    PortfolioOutcomeStore(app).publish(_publication())
     store_jpx_earnings_calendar_snapshot(
         market,
         JPXEarningsCalendarSnapshot(
@@ -351,10 +338,7 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     output = tmp_path / "export"
     paths = export_read_models(tmp_path, output, current_jp_listing=listing)
 
-    assert {path.name for path in paths} == {
-        "portfolio-dashboard.json",
-        "outcomes.json",
-    }
+    assert {path.name for path in paths} == {"portfolio-dashboard.json"}
     dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
     assert dashboard["ledger_error"] is None
     assert dashboard["holdings"][0]["quantity"] == 100
@@ -383,105 +367,40 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
         assert "tickerで表示します" not in caplog.text
     assert "SYNTHETIC_MARKET_PATH" not in caplog.text
     assert all("SYNTHETIC_MARKET_PATH" not in path.read_text() for path in paths)
-    outcomes = json.loads((output / "views/outcomes.json").read_text())
-    assert outcomes["outcomes"][0]["portfolio_twr_pct"] == 10.2
+    sale = dashboard["executions"][0]
+    assert sale["side"] == "sell"
+    assert [row["side"] for row in dashboard["executions"]] == ["sell", "buy", "buy"]
+    assert sale["occurred_on"] == "2026-07-12"
+    assert "occurred_at" not in sale
+    assert "execution_id" not in sale
+    assert "reservation_id" not in sale
+    assert sale["price_yen"] == "1100"
+    assert sale["quantity"] == 100
+    assert sale["gross_pnl_yen"] == 6000
+    assert [
+        (lot["price_yen"], lot["quantity"], lot["cost_yen"]) for lot in sale["purchase_lots"]
+    ] == [("1040", "100", 104000)]
+    assert "synthetic-human-sale-note" not in json.dumps(dashboard)
     assert (app.read_bytes(), market.read_bytes()) == before
 
 
-@pytest.mark.parametrize(
-    "damage",
-    [
-        "invalid_payload",
-        "missing_table",
-        "wrong_id",
-        "wrong_period",
-        "wrong_metrics",
-        "overflow_float",
-        "overflow_integer",
-        "duplicate_period",
-        "overflow_legacy_float",
-    ],
-)
-def test_outcome_read_failure_does_not_block_independent_views(tmp_path, damage):
+def test_retired_outcome_payload_is_not_read_or_deleted(tmp_path):
     app = tmp_path / APPLICATION_DB_PATH
     ledger = load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
     seed_ledger(app, ledger)
-    PortfolioOutcomeStore(app).publish(_publication())
     with closing(sqlite3.connect(app)) as connection, connection:
-        if damage == "invalid_payload":
-            connection.execute("UPDATE portfolio_outcome SET payload = '{}' ")
-        elif damage == "missing_table":
-            connection.execute("DROP TABLE portfolio_outcome")
-        elif damage.startswith("overflow_"):
-            # These values are legal JSON text but cannot describe a finite return.
-            version = 1 if damage == "overflow_legacy_float" else 2
-            number = "9" * 315 if damage == "overflow_integer" else "1e309"
-            connection.execute(
-                "UPDATE portfolio_outcome SET payload = json_set(payload, "
-                "'$.schema_version', ?, '$.portfolio_twr_pct', json(?), "
-                "'$.excess_percentage_points', json(?))",
-                (version, number, number),
-            )
-        elif damage == "duplicate_period":
-            connection.execute(
-                "UPDATE portfolio_outcome SET payload = substr(payload, 1, length(payload) - 1) || ?",
-                (',"period_end_date":"2099-01-01","period_end_date":"2025-12-31"}',),
-            )
-        else:
-            field, value = {
-                "wrong_id": ("outcome_id", "not-the-sqlite-row-id"),
-                "wrong_period": ("period_end_date", "2099-01-01"),
-                "wrong_metrics": ("portfolio_twr_pct", 91.0),
-            }[damage]
-            connection.execute(
-                "UPDATE portfolio_outcome SET payload = json_set(payload, ?, ?)",
-                (f"$.{field}", value),
-            )
+        connection.execute("CREATE TABLE portfolio_outcome (payload TEXT)")
+        connection.execute("INSERT INTO portfolio_outcome VALUES ('SYNTHETIC_RETIRED_OUTCOME')")
     before = app.read_bytes()
 
-    output = tmp_path / "export"
-    paths = export_read_models(tmp_path, output)
+    paths = export_read_models(tmp_path, tmp_path / "export")
 
-    assert len(paths) == 2
-    dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
+    assert {path.name for path in paths} == {"portfolio-dashboard.json"}
+    dashboard = json.loads(paths[0].read_text())
     assert dashboard["ledger_error"] is None
-    assert dashboard["holdings"][0]["quantity"] == 200
-    outcomes = json.loads((output / "views/outcomes.json").read_text())
-    assert outcomes == {"error": "保存済み運用成績を読み取れません。", "outcomes": []}
+    assert dashboard["executions"]
+    assert "SYNTHETIC_RETIRED_OUTCOME" not in json.dumps(dashboard)
     assert app.read_bytes() == before
-
-
-def test_outcomes_distinguish_absent_store_and_valid_empty_store(tmp_path):
-    from baibai_web.readmodel.builders.outcomes import build_outcomes
-
-    app = tmp_path / "app.sqlite"
-    assert build_outcomes(app).error == "保存済み運用成績のstoreがありません。"
-    assert not app.exists()
-    app.touch()
-    assert build_outcomes(app).error == "保存済み運用成績のstoreがありません。"
-    assert app.stat().st_size == 0
-    initialize_database(app)
-    assert build_outcomes(app).model_dump() == {"error": None, "outcomes": []}
-
-
-def test_outcomes_belong_to_one_opened_app(tmp_path, monkeypatch):
-    from baibai_web.readmodel.builders.outcomes import build_outcomes
-
-    app, next_app = tmp_path / "app.sqlite", tmp_path / "next.sqlite"
-    publication = _publication()
-    PortfolioOutcomeStore(app).publish(publication)
-    next_app.touch()
-    # Emulate a local snapshot replacement between opens without replacing an open file.
-    connect, first = sqlite3.connect, iter([app])
-    monkeypatch.setattr(
-        sqlite3,
-        "connect",
-        lambda *_, **kw: connect(f"{next(first, next_app).as_uri()}?mode=ro", **kw),
-    )
-
-    result = build_outcomes(app)
-    assert result.error is None
-    assert [row.outcome_id for row in result.outcomes] == [publication.outcome_id]
 
 
 @pytest.mark.parametrize("problem", ["directory", "ancestor_file", "denied", "wrong_schema"])
@@ -510,65 +429,12 @@ def test_materialize_unreadable_app_is_not_an_unwritten_store(tmp_path, monkeypa
         paths = export_read_models(tmp_path, tmp_path / "export")
 
     exported = {path.name: json.loads(path.read_text()) for path in paths}
-    assert len(exported) == 2
+    assert set(exported) == {"portfolio-dashboard.json"}
     ledger = exported["portfolio-dashboard.json"]
     assert ledger["ledger_exists"] is True
     assert ledger["ledger_error"] == "保存済み台帳を読み取れません。"
     assert ledger["available_cash_yen"] is ledger["total_capital_yen"] is None
     assert ledger["holdings"] == []
-    assert exported["outcomes.json"] == {
-        "error": "保存済み運用成績を読み取れません。",
-        "outcomes": [],
-    }
+    assert ledger["executions"] == []
     assert "SYNTHETIC_PRIVATE_PATH" not in json.dumps(exported)
     assert not (tmp_path / MARKET_DB_PATH).exists()
-
-
-@pytest.mark.parametrize(
-    ("mutations", "expected"),
-    [
-        ({"portfolio_twr_pct": '"0"'}, (None, 8.2)),
-        ({"benchmark_cumulative_return_pct": "false"}, (10.2, None)),
-        ({"portfolio_twr_pct": "0", "benchmark_cumulative_return_pct": None}, (0.0, None)),
-    ],
-)
-def test_retained_outcome_projects_only_numeric_returns_without_losing_a_sibling(
-    tmp_path, mutations, expected
-):
-    app = tmp_path / APPLICATION_DB_PATH
-    current = _publication()
-    retained = replace(current, outcome_id="synthetic-retained")
-    store = PortfolioOutcomeStore(app)
-    store.publish(current)
-    store.publish(retained)
-    with closing(sqlite3.connect(app)) as connection, connection:
-        connection.execute(
-            "UPDATE portfolio_outcome SET payload = json_set(payload, '$.schema_version', 1)"
-            " WHERE outcome_id=?",
-            (retained.outcome_id,),
-        )
-        for field, encoded in mutations.items():
-            if encoded is None:
-                connection.execute(
-                    "UPDATE portfolio_outcome SET payload = json_remove(payload, ?)"
-                    " WHERE outcome_id=?",
-                    (f"$.{field}", retained.outcome_id),
-                )
-            else:
-                connection.execute(
-                    "UPDATE portfolio_outcome SET payload = json_set(payload, ?, json(?))"
-                    " WHERE outcome_id=?",
-                    (f"$.{field}", encoded, retained.outcome_id),
-                )
-    before = app.read_bytes()
-
-    output = tmp_path / "export"
-    export_read_models(tmp_path, output)
-
-    shown = json.loads((output / "views/outcomes.json").read_text())
-    assert shown["error"] is None
-    assert {
-        row["outcome_id"]: (row["portfolio_twr_pct"], row["benchmark_cumulative_return_pct"])
-        for row in shown["outcomes"]
-    } == {current.outcome_id: (10.2, 8.2), retained.outcome_id: expected}
-    assert app.read_bytes() == before

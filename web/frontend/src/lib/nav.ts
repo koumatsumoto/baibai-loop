@@ -4,6 +4,8 @@ import { matchPath, type Location, type NavigationType } from 'react-router'
 export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
+export const EXECUTION_HISTORY_PATH = '/portfolio/executions'
+
 // History restoration, report selection and fragment links each own their scroll position.
 export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'>, navigation: NavigationType) {
   return navigation === 'PUSH' && previousPath !== next.pathname && !next.hash
@@ -25,14 +27,15 @@ interface NavTab {
   readonly activeHref: (pathname: string) => string | undefined
 }
 
-export const NAV_TABS: readonly NavTab[] = [
-  {
+export const NAV_TABS = {
+  portfolio: {
     to: '/portfolio', label: '資産状況', activeHref: (pathname) =>
-      pathname === '/' || matchPath('/portfolio', pathname) ? '/portfolio' : undefined,
+      pathname === '/' || matchPath('/portfolio', pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
+        ? '/portfolio' : undefined,
   },
-  {
+  opportunities: {
     to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>
       matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
         : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
-]
+} as const satisfies Record<'portfolio' | 'opportunities', NavTab>

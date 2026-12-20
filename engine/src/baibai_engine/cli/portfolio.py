@@ -1,6 +1,6 @@
 """Command-line entry for application-DB portfolio records.
 
-Composes ledger, human-reported broker facts, and outcome inputs. This entry point owns
+Composes the ledger and human-reported broker facts. This entry point owns
 SQLite composition while position core modules remain free of screening
 dependencies.
 """
@@ -8,30 +8,17 @@ dependencies.
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import sys
-from datetime import date, datetime, time
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
 
 import yaml
 
-from baibai_engine.machine_analysis.observations.prices.benchmark_observation import (
-    BenchmarkObservation,
-)
-from baibai_engine.machine_analysis.observations.prices.calendar_reader import read_market_calendar
-from baibai_engine.machine_analysis.observations.prices.jpx_total_return import (
-    BenchmarkObservationError,
-    load_benchmark_observation,
-)
-from baibai_engine.machine_analysis.observations.prices.price_reader import read_ticker_bars
-from baibai_engine.portfolio.holdings.market_observations import market_basis_is_confirmed
 from baibai_engine.portfolio.holdings.valuation import (
     UnresolvedHoldingQuantityError,
     current_portfolio,
-    prepare_holding_history,
-    require_closed_holding_basis,
 )
 from baibai_engine.portfolio.ledger.broker_facts import BrokerFactRecordingError
 from baibai_engine.portfolio.ledger.decision_references import resolve_buy_reference
@@ -58,26 +45,12 @@ from baibai_engine.portfolio.ledger.events import (
     PortfolioLedgerDocument,
     PortfolioLedgerError,
     WithdrawalEvent,
-    replay_events_through,
-    require_resolved_expiries,
     snapshot_to_payload,
 )
 from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_engine.portfolio.performance.calculate import (
-    OutcomePeriod,
-    outcome_close_instant,
-    outcome_to_payload,
-)
-from baibai_engine.portfolio.performance.store import (
-    PortfolioOutcomePublication,
-    PortfolioOutcomeStore,
-)
 from baibai_engine.primitives.time import JST
-from baibai_engine.storage.filesystem import write_text_new
-from baibai_engine.storage.paths import DEFAULT_SQLITE_CACHE_DIR, MARKET_DB_PATH
-from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
-from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
+from baibai_engine.storage.paths import MARKET_DB_PATH
 
 
 def _datetime_argument(value: str) -> datetime:
@@ -116,38 +89,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="reconcile available cash, reservations, holdings, income, costs, and warnings",
     )
     ledger_parser.add_argument("--db", type=Path)
-    outcome_parser = subparsers.add_parser(
-        "outcome",
-        help=(
-            "report a portfolio outcome only from a canonical ledger and JPX "
-            "gross-total-return observation"
-        ),
-    )
-    outcome_parser.add_argument("--root", type=Path, default=Path.cwd())
-    outcome_parser.add_argument("--db", type=Path)
-    outcome_parser.add_argument("--benchmark-observation", type=Path, required=True)
-    outcome_parser.add_argument(
-        "--outcome-id",
-        help="immutable publication ID; defaults to outcome-<horizon>-<period-end-date>",
-    )
-    outcome_parser.add_argument(
-        "--sqlite",
-        type=Path,
-        default=DEFAULT_SQLITE_CACHE_DIR / "market.sqlite",
-        help="market SQLite path, relative to --root unless absolute",
-    )
-    outcome_parser.add_argument(
-        "--out",
-        type=Path,
-        help="write an optional outcome YAML export; existing paths are never overwritten",
-    )
-    outcome_get = subparsers.add_parser(
-        "outcome-get", help="read an exact saved outcome without recalculation"
-    )
-    outcome_get.add_argument("outcome_id")
-    outcome_get.add_argument("--db", type=Path)
-    outcome_get.add_argument("--sha256", help="require this exact stored payload digest")
-    outcome_get.add_argument("--out", type=Path, help="create a new outcome YAML export")
     broker_fact_parser = subparsers.add_parser(
         "broker-fact-draft",
         help="turn a human-reported open/filled/cancelled/expired broker fact into a ledger draft",
@@ -344,19 +285,6 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         return _run_override_draft(args)
     if args.command == "meta-draft":
         return _run_meta_draft(args)
-    if args.command == "outcome-get":
-        return _get_outcome(args)
-    if args.command == "outcome":
-        benchmark_path = _root_path(args.root, args.benchmark_observation)
-        sqlite_path = _root_path(args.root, args.sqlite)
-        out_path = None if args.out is None else _root_path(args.root, args.out)
-        return _run_outcome(
-            benchmark_path,
-            sqlite_path,
-            out_path,
-            db_path=args.db,
-            outcome_id=args.outcome_id,
-        )
     raise AssertionError(f"unreachable command: {args.command!r}")
 
 
@@ -466,171 +394,6 @@ def _emit_ledger(document: PortfolioLedgerDocument, *, now: datetime) -> int:
         default_flow_style=False,
     )
     return 0
-
-
-def _get_outcome(args: argparse.Namespace) -> int:
-    try:
-        saved = PortfolioOutcomeStore(args.db).get(args.outcome_id)
-        if saved is None:
-            raise ValueError("saved portfolio outcome not found")
-        if args.sha256 is not None and args.sha256 != saved.payload_sha256:
-            raise ValueError("saved portfolio outcome payload digest mismatch")
-        content = yaml.safe_dump(saved.payload, sort_keys=False, allow_unicode=True)
-        if args.out is not None:
-            write_text_new(args.out, content)
-    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
-        print(f"error: failed to read or export saved portfolio outcome: {error}", file=sys.stderr)
-        return 2
-    sys.stdout.write(content)
-    return 0
-
-
-def _run_outcome(
-    benchmark_path: Path,
-    sqlite_path: Path,
-    out_path: Path | None,
-    *,
-    db_path: Path | None = None,
-    outcome_id: str | None = None,
-) -> int:
-    """Emit TWR from one market snapshot without fetching data at runtime."""
-
-    try:
-        benchmark = load_benchmark_observation(benchmark_path)
-    except BenchmarkObservationError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    try:
-        ledger = LedgerStoreService(db_path).load()
-        # Later terminal reports can resolve a period's lapsed orders. A newer
-        # unrelated expiry must not block that historical result or an exact retry.
-        require_resolved_expiries(
-            replay_events_through(ledger.events, ledger.as_of),
-            expired_by=outcome_close_instant(benchmark.period_end_date),
-        )
-    except (LedgerConflictError, PortfolioLedgerError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    connection = None
-    try:
-        period = None
-        bars = None
-        if sqlite_path.exists():
-            connection = connect_read_only(sqlite_path)
-            connection.execute("BEGIN")
-            start, end = benchmark.period_start_date, benchmark.period_end_date
-            calendar_days = read_market_calendar(sqlite_path, start, end, connection=connection)
-            if calendar_days is not None:
-                period = OutcomePeriod(
-                    ledger,
-                    tuple(day.day for day in calendar_days if day.is_business_day),
-                    start,
-                    end,
-                )
-                bars = read_ticker_bars(connection, period.close_marks_by_session())
-        if period is None:
-            payload = _outcome_unresolved_payload(benchmark, "market_calendar_unavailable")
-        elif bars is None:
-            payload = _outcome_unresolved_payload(benchmark, "missing_market_price")
-        else:
-            assert connection is not None
-            outcome = period.compute(
-                benchmark,
-                bars=tuple(bars),
-                confirm_price_basis=lambda ticker, first, last: market_basis_is_confirmed(
-                    basis="price",
-                    sqlite_path=sqlite_path,
-                    ticker=ticker,
-                    from_date=first,
-                    through_date=last,
-                    conversions=period.recorded_share_conversions,
-                    connection=connection,
-                ),
-            )
-            payload = outcome_to_payload(outcome)
-            if outcome.status == "resolved":
-                try:
-                    require_closed_holding_basis(
-                        prepare_holding_history(
-                            period.ledger_at_close(),
-                            now=datetime.combine(period.end, time.max, tzinfo=JST),
-                        ),
-                        connection=connection,
-                    )
-                except UnresolvedHoldingQuantityError:
-                    payload = _outcome_unresolved_payload(benchmark, "corporate_action_unresolved")
-    except (OSError, sqlite3.Error, SQLiteSchemaError) as error:
-        print(f"error: failed to read outcome market data: {error}", file=sys.stderr)
-        return 2
-    finally:
-        if connection is not None:
-            connection.close()
-    payload.update(
-        benchmark_id=benchmark.benchmark_id,
-        market_data_ref=str(sqlite_path),
-        market_data_coverage_start_date=benchmark.period_start_date.isoformat(),
-        market_data_coverage_end_date=benchmark.period_end_date.isoformat(),
-    )
-    payload["benchmark_observation"] = benchmark.model_dump(mode="json")
-    if outcome_id is None:
-        outcome_id = f"outcome-{benchmark.horizon}-{benchmark.period_end_date.isoformat()}"
-    if out_path is not None and out_path.exists():
-        print(f"error: refusing to overwrite existing outcome: {out_path}", file=sys.stderr)
-        return 2
-    receipt = None
-    if payload["status"] == "resolved":
-        try:
-            receipt = PortfolioOutcomeStore(db_path).publish(
-                PortfolioOutcomePublication(
-                    outcome_id=outcome_id,
-                    horizon=benchmark.horizon,
-                    period_start_date=benchmark.period_start_date.isoformat(),
-                    period_end_date=benchmark.period_end_date.isoformat(),
-                    status="resolved",
-                    payload=payload,
-                )
-            )
-        except (ValueError, sqlite3.Error) as error:
-            print(f"error: failed to publish portfolio outcome: {error}", file=sys.stderr)
-            return 2
-        payload = {**payload, "outcome_id": receipt.outcome_id}
-    content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
-    if out_path is not None:
-        try:
-            write_text_new(out_path, content)
-        except OSError as error:
-            if receipt is None:
-                print(f"error: failed to export portfolio outcome: {error}", file=sys.stderr)
-            else:
-                print(
-                    "error: failed to export portfolio outcome (application DB publication "
-                    f"retained; use portfolio outcome-get): {error}",
-                    file=sys.stderr,
-                )
-                yaml.safe_dump(
-                    {
-                        "status": "saved_output_failed",
-                        "outcome_id": receipt.outcome_id,
-                        "payload_sha256": receipt.payload_sha256,
-                    },
-                    sys.stdout,
-                    sort_keys=False,
-                )
-            return 2
-    sys.stdout.write(content)
-    return 0
-
-
-def _outcome_unresolved_payload(benchmark: BenchmarkObservation, reason: str) -> dict[str, object]:
-    return {
-        "schema_version": 2,
-        "kind": "portfolio_outcome",
-        "status": "unresolved",
-        "reason": reason,
-        "horizon": benchmark.horizon,
-        "period_start_date": benchmark.period_start_date.isoformat(),
-        "period_end_date": benchmark.period_end_date.isoformat(),
-    }
 
 
 def _run_record_broker_fact(args: argparse.Namespace, *, now: datetime | None) -> int:

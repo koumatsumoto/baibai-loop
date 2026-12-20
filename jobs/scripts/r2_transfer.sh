@@ -322,32 +322,29 @@ pull_app() {
 
 # Only refresh the current views; a serving upload does not clean up other keys.
 upload_portfolio_views() {
-  local directory="$1" bucket="${R2_SERVING_BUCKET:-baibai-serving}" name key view_file verified=0 result=0
+  local directory="$1" bucket="${R2_SERVING_BUCKET:-baibai-serving}"
+  local name="portfolio-dashboard" verified=0 result=0
+  local view_file="${directory}/views/${name}.json" key="views/${name}.json"
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
-  for name in portfolio-dashboard outcomes; do
-    view_file="${directory}/views/${name}.json"
-    key="views/${name}.json"
-    verify_publication_lease || return 1
-    if [[ ! -f "${view_file}" || ! -s "${view_file}" ]]; then
-      printf 'missing portfolio view: %s\n' "${name}" >&2
-      result=2
-    elif ! aws s3 cp "${view_file}" "s3://${bucket}/${key}" --content-type application/json --cache-control no-store \
-        --endpoint-url "${endpoint}" --only-show-errors --no-progress >> "${transfer_staging}/transfer.log" 2>&1; then
-      printf 'portfolio view upload failed: %s\n' "${name}" >&2
-      # Transfer failure may be authentication rejection or an ambiguous PUT; stop.
-      return 1
-    elif ! aws s3api get-object --bucket "${bucket}" --key "${key}" --endpoint-url "${endpoint}" \
-        "${transfer_staging}/${name}.json" >/dev/null 2>> "${transfer_staging}/transfer.log"; then
-      printf 'portfolio view readback failed: %s\n' "${name}" >&2
-      return 1
-    elif ! cmp -s "${view_file}" "${transfer_staging}/${name}.json"; then
-      printf 'portfolio view readback mismatch: %s\n' "${name}" >&2
-      if [[ "${result}" -eq 0 ]]; then result=1; fi
-    else
-      verified=$((verified + 1))
-      continue
-    fi
-  done
+  verify_publication_lease || return 1
+  if [[ ! -f "${view_file}" || ! -s "${view_file}" ]]; then
+    printf 'missing portfolio view: %s\n' "${name}" >&2
+    result=2
+  elif ! aws s3 cp "${view_file}" "s3://${bucket}/${key}" --content-type application/json --cache-control no-store \
+      --endpoint-url "${endpoint}" --only-show-errors --no-progress >> "${transfer_staging}/transfer.log" 2>&1; then
+    printf 'portfolio view upload failed: %s\n' "${name}" >&2
+    # Transfer failure may be authentication rejection or an ambiguous PUT; stop.
+    return 1
+  elif ! aws s3api get-object --bucket "${bucket}" --key "${key}" --endpoint-url "${endpoint}" \
+      "${transfer_staging}/${name}.json" >/dev/null 2>> "${transfer_staging}/transfer.log"; then
+    printf 'portfolio view readback failed: %s\n' "${name}" >&2
+    return 1
+  elif ! cmp -s "${view_file}" "${transfer_staging}/${name}.json"; then
+    printf 'portfolio view readback mismatch: %s\n' "${name}" >&2
+    result=1
+  else
+    verified=1
+  fi
   cleanup_staging
   transfer_staging=""
   verify_publication_lease || return 1

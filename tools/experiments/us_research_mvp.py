@@ -6,7 +6,7 @@ import argparse
 import json
 import re
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
@@ -569,15 +569,11 @@ def _accept_iex_session(bundle: _Record, load: _Loader, *, expected: date) -> tu
     return "\n".join(lines) + "\n", all_matched
 
 
-def render_research(bundle: _Record, load: _Loader, *, synthetic: bool) -> str:
+def render_research(bundle: _Record, load: _Loader) -> str:
     """Compose actual provider adapters without executing a provider request or writing state."""
     subjects, symbols, cutoff = _fixed_scope(bundle, max_subjects=3)
     observations, problem = _alpaca(bundle["alpaca"], symbols, load, cutoff)
-    origin = (
-        "合成fixture。実データ・売買判断ではない。"
-        if synthetic
-        else "指定された固定受領と銘柄対応によるリサーチ。元の取得・公開事実を再認証しない。"
-    )
+    origin = "指定された固定受領と銘柄対応によるリサーチ。元の取得・公開事実を再認証しない。"
     lines = ["# 米国株 リサーチ候補（発注なし）", "", origin, f"評価cutoff: {cutoff.isoformat()}"]
     for subject in subjects:
         symbol = subject["symbol"]
@@ -608,132 +604,6 @@ def render_research(bundle: _Record, load: _Loader, *, synthetic: bool) -> str:
             "一株価値・保有資金・執行条件を判断できない。"
         )
     return "\n".join(lines) + "\n"
-
-
-def _fixture() -> tuple[_Record, dict[str, bytes]]:
-    files: dict[str, bytes] = {}
-    at = "2026-11-21T06:00:00Z"
-    start = date(2026, 10, 22)
-    days = [
-        start + timedelta(days=i) for i in range(30) if (start + timedelta(days=i)).weekday() < 5
-    ]
-    bars = [
-        {
-            "t": datetime(day.year, day.month, day.day, tzinfo=_NY).astimezone(UTC).isoformat(),
-            "o": 90 + i,
-            "h": 92 + i,
-            "l": 89 + i,
-            "c": 91 + i,
-            "v": 700 + i,
-        }
-        for i, day in enumerate(days)
-    ]
-
-    def add(name: str, body: object, **meta: object) -> _Record:
-        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        files[name] = raw
-        return {
-            "file": name,
-            "sha256": sha256(raw).hexdigest(),
-            "status": 200,
-            "received_at": at,
-            **meta,
-        }
-
-    def submissions(symbol: str, cik: str, attempt: int) -> _Record:
-        url = SecEdgarQuery("submissions", cik).url
-        return add(
-            f"{symbol}-submissions.json",
-            {
-                "cik": cik,
-                "tickers": [symbol],
-                "filings": {
-                    "recent": {"accessionNumber": [], "form": [], "acceptanceDateTime": []},
-                    "files": [],
-                },
-            },
-            request_url=url,
-            response_url=url,
-            attempt_id=str(UUID(int=attempt)),
-            complete=True,
-            redirected=False,
-        )
-
-    query = DailyBarsQuery(("AAPL", "NVDA"), start, days[-1], "-", "split")
-    page = add(
-        "alpaca.json",
-        # The native terminal-page cursor is JSON null, not a credential.
-        {"bars": {"AAPL": bars, "NVDA": bars[-1:]}, "next_page_token": None},  # nosec B105
-        request_url=query.url(),
-        response_url=query.url(),
-        complete=True,
-        redirected=False,
-    )
-    accession = "0000000000-26-000001"
-    fact = {
-        "accn": accession,
-        "form": "10-Q",
-        "start": "2026-07-01",
-        "end": "2026-09-30",
-        "val": 1234567890,
-    }
-    companyfacts_url = SecEdgarQuery("companyfacts", "0000320193").url
-    companyfacts = add(
-        "apple.json",
-        {
-            "cik": 320193,
-            "facts": {
-                "us-gaap": {
-                    "RevenueFromContractWithCustomerExcludingAssessedTax": {
-                        "units": {"USD": [fact]}
-                    }
-                }
-            },
-        },
-        attempt_id="00000000-0000-0000-0000-000000000001",
-        request_url=companyfacts_url,
-        response_url=companyfacts_url,
-        complete=True,
-        redirected=False,
-    )
-    period = {"period_start": fact["start"], "period_end": fact["end"]}
-    return {
-        "schema": _SCHEMA,
-        "cutoff": "2026-11-21T06:00:00Z",
-        "alpaca": {
-            "request_id": "fixture-us-mvp",
-            "start": start.isoformat(),
-            "end": days[-1].isoformat(),
-            "pages": [page],
-        },
-        "subjects": [
-            {
-                "symbol": "AAPL",
-                "cik": "0000320193",
-                "submissions": submissions("AAPL", "320193", 2),
-                **period,
-                "companyfacts": companyfacts,
-                "filing": {
-                    "issuer_cik": "0000320193",
-                    "accession": accession,
-                    "form": "10-Q",
-                    "receipt_id": "fixture-filing",
-                    "accepted_at": "2026-11-04T20:45:00Z",
-                    "published_at": "2026-11-04T21:00:00Z",
-                    "publication_ref": "fixture-publication",
-                    "received_at": "2026-11-04T21:02:00Z",
-                },
-            },
-            {
-                "symbol": "NVDA",
-                "cik": "0001045810",
-                "submissions": submissions("NVDA", "1045810", 3),
-                **period,
-                "companyfacts": None,
-                "filing": None,
-            },
-        ],
-    }, files
 
 
 def _compare_sec_report(bundle: _Record, load: _Loader, args: Sequence[str]) -> str:
@@ -788,7 +658,10 @@ def _compare_sec_report(bundle: _Record, load: _Loader, args: Sequence[str]) -> 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--bundle", type=Path, help="fixed JSON manifest and adjacent original response byte files"
+        "--bundle",
+        type=Path,
+        required=True,
+        help="fixed JSON manifest and adjacent original response byte files",
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
@@ -826,30 +699,22 @@ def _adjacent_loader(manifest: Path) -> _Loader:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    manifest: Path | None = args.bundle
-    if args.compare_sec is not None and manifest is None:
-        parser.error("--compare-sec requires --bundle")
-    if args.accept_iex_session is not None and manifest is None:
-        parser.error("--accept-iex-session requires --bundle")
+    manifest: Path = args.bundle
     exit_code = 0
     try:
-        if manifest is None:
-            bundle, fixtures = _fixture()
-            report = render_research(bundle, fixtures.__getitem__, synthetic=True)
-        else:
-            read_native = _adjacent_loader(manifest)
-            bundle = json.loads(
-                manifest.read_text(encoding="utf-8"), object_pairs_hook=_unique_manifest_object
+        read_native = _adjacent_loader(manifest)
+        bundle = json.loads(
+            manifest.read_text(encoding="utf-8"), object_pairs_hook=_unique_manifest_object
+        )
+        if args.accept_iex_session is not None:
+            report, matched = _accept_iex_session(
+                bundle, read_native, expected=args.accept_iex_session
             )
-            if args.accept_iex_session is not None:
-                report, matched = _accept_iex_session(
-                    bundle, read_native, expected=args.accept_iex_session
-                )
-                exit_code = 0 if matched else 1
-            elif args.compare_sec is not None:
-                report = _compare_sec_report(bundle, read_native, args.compare_sec)
-            else:
-                report = render_research(bundle, read_native, synthetic=False)
+            exit_code = 0 if matched else 1
+        elif args.compare_sec is not None:
+            report = _compare_sec_report(bundle, read_native, args.compare_sec)
+        else:
+            report = render_research(bundle, read_native)
     except (KeyError, TypeError, ValueError, OSError, ArithmeticError):
         parser.error("invalid fixed US research receipt bundle")
     print(report, end="")

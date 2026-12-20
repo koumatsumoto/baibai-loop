@@ -210,13 +210,13 @@ describe('auth signal before the password gate subscribes', () => {
     const unsubscribe = subscribeAuthRequired(listener)
     try {
       const dashboard = fetchJson('/api/dashboard')
-      const outcomes = fetchJson('/api/outcomes')
+      const jpReports = fetchJson('/api/opportunities/jp')
       responses[0](jsonResponse({}, 401))
       await expect(dashboard).rejects.toMatchObject({ status: 401 })
       expect(listener).toHaveBeenCalledExactlyOnceWith('required')
       // The user may already be typing in the prompt opened by the first response.
       responses[1](jsonResponse({}, 401))
-      await expect(outcomes).rejects.toMatchObject({ status: 401 })
+      await expect(jpReports).rejects.toMatchObject({ status: 401 })
       expect(listener).toHaveBeenCalledExactlyOnceWith('required')
     } finally {
       unsubscribe()
@@ -230,7 +230,7 @@ describe('auth signal before the password gate subscribes', () => {
     try {
       await expect(fetchJson('/api/dashboard')).rejects.toMatchObject({ status: 401 })
       fetchMock.mockResolvedValue(jsonResponse({}, 401))
-      await expect(fetchJson('/api/outcomes')).rejects.toMatchObject({ status: 401 })
+      await expect(fetchJson('/api/opportunities/jp')).rejects.toMatchObject({ status: 401 })
       expect(listener).toHaveBeenCalledExactlyOnceWith('rejected')
     } finally {
       unsubscribe()

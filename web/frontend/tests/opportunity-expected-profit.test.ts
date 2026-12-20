@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
 import { formatExpectedProfit } from '../src/lib/format'
+import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
 describe('derived per-share expected profit', () => {
   it.each([
@@ -27,7 +27,7 @@ describe('derived per-share expected profit', () => {
     expect(formatExpectedProfit(value, currency)).toBe(expected)
   })
 
-  it('leaves source amounts, conditional P/L and expectation rates unchanged', () => {
+  it('leaves the observed quote, conditional P/L and expectation rates unchanged', () => {
     const item = {
       assessment_id: 'expectation-example', market: 'US', ticker: 'TEST', share_class: 'common',
       currency: 'USD', as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100.000001', comparison_quote_price: '100.000001',
@@ -44,11 +44,11 @@ describe('derived per-share expected profit', () => {
 
     const report = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
     expect(report).toContain('期待損益（1株）</dt><dd>約5 USD</dd>')
-    expect(report).toContain('期待収益率（期間累計）</dt><dd>5%</dd>')
-    expect(report).toContain('主観推定）</dt><dd>100%</dd>')
+    expect(report).toContain('期待収益率（期間累計）</dt><dd>5.0%</dd>')
+    expect(report).toContain('主観推定）</dt><dd>100.0%</dd>')
     expect(report).toContain('100.000001 USD')
-    expect(report).toContain('110.000002 USD')
-    expect(report).toContain('4.999999 USD（5%）')
+    expect(report).toContain('推定1株価値（配当抜き）</dt><dd>約110 USD</dd>')
+    expect(report).toContain('4.999999 USD（5.0%）')
     expect(report).toContain('期間末価値 105.000000 USD')
     expect(item.expected_profit_per_share).toBe('4.999999')
   })
