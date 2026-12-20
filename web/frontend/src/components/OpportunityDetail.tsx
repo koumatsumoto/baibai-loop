@@ -75,6 +75,9 @@ function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem;
           <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
         )}
       </div>
+      {context && index === sections.length - 1 && (
+        <p className="border-l-2 border-primary-action pl-3 text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</p>
+      )}
       <p className="report-prose">{body}</p>
     </section>
   ))
@@ -107,11 +110,13 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
         <ReportIntroduction item={item} hasEvidenceLinks={evidence.some(source => source.url)} />
         <section className="grid gap-3">
-          <div className="border-l-2 border-primary-action pl-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-              {!item.report_context && <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>}
-            </div>
+          <div className={item.report_context ? undefined : 'border-l-2 border-primary-action pl-3'}>
+            {!item.report_context && (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
+                <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
+              </div>
+            )}
             <AssessmentPeriod item={item} />
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
