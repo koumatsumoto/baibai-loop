@@ -25,7 +25,7 @@
 | 主：セクション見出し・銘柄名 | `type-heading`、16px、行間1.375、太字 | [セクション](frontend/src/components/SectionCard.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)、[約定](frontend/src/components/ExecutionHistoryCard.tsx)、[認証ラベル](frontend/src/components/PasswordGate.tsx) |
 | 主：金額・割安度などの判断値 | `NumericText`、画面で決めたサイズ・太さを継承 | [資産の全体額と損益](frontend/src/pages/DashboardPage.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)と[詳細](frontend/src/components/OpportunityDetail.tsx) |
 | 次：本文・比較の補助となる値 | `type-body`、14px、行間1.5。長文は `report-prose` の行間1.75と行幅 | [保有](frontend/src/pages/DashboardPage.tsx)の終値、[約定](frontend/src/components/ExecutionHistoryCard.tsx)の主行の単価、[評価詳細](frontend/src/components/OpportunityDetail.tsx)の条件別損益、[ナビゲーション](frontend/src/components/AppShell.tsx)と[認証案内](frontend/src/components/PasswordGate.tsx)。実値は既存の精度、試算は既存の丸めと注記を保持 |
-| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報](frontend/src/components/AppShell.tsx)、[比較価格（試算）](frontend/src/components/OpportunityDetail.tsx)、[保有](frontend/src/pages/DashboardPage.tsx)の平均取得と[銘柄コード](frontend/src/components/HoldingIdentity.tsx)、[買付明細](frontend/src/components/ExecutionHistoryCard.tsx)の単価と日付。日付や銘柄コードは全桁のまま |
+| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報](frontend/src/components/AppShell.tsx)、[比較価格（試算）](frontend/src/components/OpportunityDetail.tsx)、[保有](frontend/src/pages/DashboardPage.tsx)の平均取得と[保有銘柄の社名](frontend/src/components/HoldingIdentity.tsx)、[買付明細](frontend/src/components/ExecutionHistoryCard.tsx)の単価と日付。日付や銘柄コードは全桁のまま |
 
 複数の値を並べる場面では、`type-numeric` の等幅数字・通常の字間と、各列の既存の整列を使う。金額や率は既存フォーマッタで整形してから単一の値を `NumericText` に渡す。小数点の後の数字だけを75%で表示し、符号・点・通貨・単位・「未満」などはそのまま読む。%は既存の小数第一位、実価格の精度や試算・欠測の意味は変えない。日付、銘柄コード、分数、原典やレポート本文の引用に小数の装飾はかけない。
 
