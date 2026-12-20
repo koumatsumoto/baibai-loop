@@ -184,7 +184,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
               <span className="inline-flex items-center gap-1" key={label}><Icon aria-hidden="true" className={`size-4 ${color}`} />{label}</span>
             ))}
           </div>
-          {scale > 0 && <p>棒の両端は、試算した条件での累計収益率の最小・最大で、実際の収益率の上下限ではありません。目盛りは一覧で共通で、中央は0.0%です。</p>}
+          {scale > 0 && <p>棒は条件別累計収益率の最小・最大で、実際の上下限ではありません。目盛りは共通（中央0.0%）。試算期間は銘柄によって異なります。詳細で確認できます。</p>}
           {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</p>}
           {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）：推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。</p>}
         </div>
