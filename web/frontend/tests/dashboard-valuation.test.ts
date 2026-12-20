@@ -55,7 +55,7 @@ describe('Dashboard valuation display', () => {
     const trigger = (label: string) => new RegExp(`<button[^>]*aria-label="${label}の説明"[^>]*class="[^"]*size-11[^"]*"[^>]*>`)
     expect(allocation).toMatch(new RegExp(`justify-between[^>]*>[\\s\\S]*>資産と損益</div>${trigger('資産と損益').source}`))
     expect(holdings(false)).toMatch(new RegExp(`flex min-w-0 flex-1 flex-wrap[^>]*>[\\s\\S]*>保有銘柄</div>[\\s\\S]*0 銘柄[\\s\\S]*評価損益 合計[\\s\\S]*123,456,789[\\s\\S]*</div></div>${trigger('保有銘柄').source}`))
-    expect(pending).toMatch(new RegExp(`>未約定注文</div>[\\s\\S]*0 件</span></div>${trigger('未約定注文').source}`))
+    expect(pending).toMatch(new RegExp(`>注文状況</div>[\\s\\S]*0 件</span></div>${trigger('注文状況').source}`))
     expect(holdings(true)).toContain('台帳上の保有記録')
     expect(holdings(true)).toContain('保有銘柄・株数は未照合です。')
     expect(holdings(true)).not.toContain('の説明"')
@@ -136,7 +136,7 @@ describe('Dashboard valuation display', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
     ))
-    expect(html).toContain('未約定注文')
+    expect(html).toContain('>注文状況</div>')
     expect(html).toMatch(/data-slot="table-container"[^>]*overflow-x-auto/)
     expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>買付<\/span><span[^>]*>1111<\/span>/)
     expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>売却<\/span><span[^>]*>2222<\/span>/)
@@ -163,6 +163,11 @@ describe('Dashboard valuation display', () => {
     const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(
       PendingOrdersCard, { reservations, generatedAt: '2026-10-16T15:30:00+09:00' },
     )))
+    expect(html).toContain('>注文状況</div>')
+    expect(html).toContain('aria-label="注文状況の説明"')
+    expect(html).toContain('>6 件</span>')
+    expect(html).not.toContain('未約定注文')
+    expect(html).not.toMatch(/06:30|15:30/)
     const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
     const row = (ticker: string) => rows.find(value => value.includes('>' + ticker + '<'))
     expect(row('1111')).toContain('期限経過・結果未確認')
