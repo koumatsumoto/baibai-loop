@@ -78,18 +78,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(['invalid ledger', ''])('does not describe an unreadable ledger as an empty portfolio (%s)', ledgerError => {
+it.each(['保存済み台帳を読み取れません。', 'invalid ledger', ''])('does not describe an unreadable ledger as an empty portfolio (%s)', ledgerError => {
   hooks.values.set(0, { ...dashboard(), ledger_error: ledgerError })
   const html = render()
-  expect(html).toContain('資産・保有・未約定注文を確認できません')
-  expect(html).toContain(ledgerError)
+  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">資産状況を読み込めません。<\/div><\/div>/)
+  if (ledgerError) expect(html).not.toContain(ledgerError)
   expect(html).not.toContain('保有銘柄はありません')
   expect(html).not.toContain('銘柄を保有')
   expect(html).not.toContain('資産と損益')
   expect(html).not.toContain('前回実行からの変化')
 })
 
-it.each(['obsolete market SQLite schema', 'file is not a database'])(
+it.each(['市場評価を読み取れません。', 'obsolete market SQLite schema', 'file is not a database'])(
   'keeps ledger facts visible and labels only market valuation as unreadable (%s)', valuationError => {
     const data: DashboardView = {
       ...dashboard(), valuation_error: valuationError,
@@ -104,8 +104,8 @@ it.each(['obsolete market SQLite schema', 'file is not a database'])(
     }
     hooks.values.set(0, data)
     const html = render()
-    expect(html).toContain('市場評価を読み込めません')
-    expect(html).toContain(valuationError)
+    expect(html).toContain('class="font-medium">' + valuationError + '</div></div>')
+    expect(html).not.toContain('市場評価を読み込めません')
     expect(html).toContain('資産と損益')
     expect(html).toContain('￥10,190,500')
     expect(html).toContain('￥119,000')
@@ -124,6 +124,13 @@ it.each(['obsolete market SQLite schema', 'file is not a database'])(
     expect(html).not.toContain('株価基準')
   },
 )
+
+it('keeps the market valuation alert readable when its supplied message is blank', () => {
+  hooks.values.set(0, { ...dashboard(), valuation_error: '  ' })
+  const html = render()
+  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">市場評価を読み取れません。<\/div><\/div>/)
+  expect(html).not.toContain('配分対象なし')
+})
 
 it('shows a rounded threshold breach caused by a pending buy, not a confirmed holding', () => {
   // Ledger: 100 shares reserved at 1004 against 1M cash, no fill or shares held.
@@ -170,6 +177,7 @@ it.each(['normal', 'unresolved', 'other-holding'])(
     expect(html).toContain('8929')
     if (unresolved) {
       expect(html).toContain('全売却後の保有株数を確認できません')
+      expect(html).toContain('2331: 保有中の株数変更を照合できません。')
       expect(html).toContain('保有株数は未照合')
       expect(html).not.toContain('保有銘柄はありません')
       expect(html).not.toContain('銘柄を保有')

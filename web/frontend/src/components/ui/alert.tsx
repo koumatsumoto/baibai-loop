@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils"
 
 interface AlertProps {
   title: string
-  description: string
+  description?: string
   className?: string
 }
 
@@ -17,9 +17,9 @@ export function Alert({ title, description, className }: AlertProps) {
         className
       )}
     >
-      <CircleAlert aria-hidden="true" className="row-span-2 size-4 translate-y-0.5" />
+      <CircleAlert aria-hidden="true" className={cn(description !== undefined && "row-span-2", "size-4 translate-y-0.5")} />
       <div className="font-medium">{title}</div>
-      <div className="text-balance text-destructive/90 md:text-pretty">{description}</div>
+      {description !== undefined && <div className="text-balance text-destructive/90 md:text-pretty">{description}</div>}
     </div>
   )
 }

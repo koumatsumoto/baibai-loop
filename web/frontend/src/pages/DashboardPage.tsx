@@ -79,8 +79,8 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
               className="mt-2"
               title={data.holding_quantity_unresolved
                 ? '全売却後の保有株数を確認できません。'
-                : '市場評価を読み込めません。'}
-              description={data.valuation_error}
+                : (data.valuation_error.trim() ? data.valuation_error : '市場評価を読み取れません。')}
+              description={data.holding_quantity_unresolved ? data.valuation_error : undefined}
             />
           )}
           {unvaluedHoldings.length > 0 && (
@@ -333,7 +333,7 @@ function ExecutionHistorySummary({ value }: { value: unknown }) {
 
 const PortfolioSection = memo(function PortfolioSection({ data }: { data: DashboardView }) {
   if (data.ledger_error !== null) {
-    return <Alert title="台帳を読み込めません。資産・保有・未約定注文を確認できません。" description={data.ledger_error} />
+    return <Alert title="資産状況を読み込めません。" />
   }
   if (!data.ledger_exists) {
     return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
