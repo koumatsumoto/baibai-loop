@@ -97,6 +97,13 @@ function SystemInfoMenu({ displayed }: SystemInfoProps) {
 
 export function AppShell({ displayed }: SystemInfoProps) {
   const { pathname } = useLocation()
+  const portfolioHref = NAV_TABS.portfolio.activeHref(pathname)
+  const opportunityHref = NAV_TABS.opportunities.activeHref(pathname)
+  const [lastMarketHref, setLastMarketHref] = useState<string>(NAV_TABS.opportunities.to)
+  // Remember only the market while this shell is mounted, not the report or its fragment.
+  if (opportunityHref && pathname.replace(/\/+$/, '') === opportunityHref && opportunityHref !== lastMarketHref) {
+    setLastMarketHref(opportunityHref)
+  }
 
   return (
     <header className="border-b bg-surface md:sticky md:top-0 md:z-40 md:bg-surface/95 md:backdrop-blur md:supports-[backdrop-filter]:bg-surface/88">
@@ -106,17 +113,18 @@ export function AppShell({ displayed }: SystemInfoProps) {
           <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
         <nav className="primary-nav grid min-w-0 grid-cols-2 gap-1 md:w-60 md:flex-none" aria-label="メインナビゲーション">
-          {NAV_TABS.map((item) => {
-            const activeHref = item.activeHref(pathname)
-            const active = activeHref !== undefined
+          {Object.values(NAV_TABS).map((item) => {
+            const isPortfolio = item === NAV_TABS.portfolio
+            const activeHref = isPortfolio ? portfolioHref : opportunityHref
+            const inactiveHref = !isPortfolio && portfolioHref ? lastMarketHref : item.to
             return (
               <Link
-                aria-current={active ? 'page' : undefined}
+                aria-current={activeHref ? 'page' : undefined}
                 className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
-                to={activeHref ?? item.to}
+                to={activeHref ?? inactiveHref}
               >
-                {item.to === '/portfolio' ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
+                {isPortfolio ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
                 {item.label}
               </Link>
             )

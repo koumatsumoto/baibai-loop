@@ -139,6 +139,80 @@ describe('shared primary navigation', () => {
       expect(contents).not.toMatch(/class="[^"]*\bhidden\b/)
     }
   })
+  it.each([
+    ['us', '/portfolio'], ['us', '/portfolio/executions'],
+    ['jp', '/portfolio'], ['jp', '/portfolio/executions'],
+  ] as const)('returns from %s via %s to that market list without replacing report history', async (market, assetRoute) => {
+    // SSR mounts a fresh tree for each route snapshot. Preserve just the
+    // AppShell state slot between snapshots to model its mounted lifetime.
+    let mountedMarket: string | undefined
+    const remembered: string[] = []
+    vi.resetModules()
+    vi.doMock('react', async original => {
+      const react = await original<typeof import('react')>()
+      return { ...react, useState: (initial: unknown) => {
+        if (initial !== '/opportunities/jp') return react.useState(initial)
+        const [value, set] = react.useState(mountedMarket ?? initial)
+        return [value, (next: string) => { remembered.push(next); mountedMarket = next; set(next) }]
+      } }
+    })
+    const { applicationRoutes: routes } = await import('../src/routes')
+    const marketRoute = `/opportunities/${market}`
+    const report = marketRoute + '/?assessment=sample#countercase'
+    const readNav = async (router: ReturnType<typeof createMemoryRouter>, label: string) => {
+      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      await stream.allReady
+      const html = await new Response(stream).text()
+      const nav = html.match(/<nav\b[^>]*aria-label="メインナビゲーション"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? ''
+      const link = [...nav.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
+        .find(([, , contents]) => contents.replace(/<[^>]*>/g, '') === label)
+      return [link?.[1].match(/href="([^"]*)"/)?.[1], link?.[1].includes('aria-current="page"')] as const
+    }
+
+    const router = createMemoryRouter(routes, { initialEntries: [report] })
+    try {
+      const [portfolio] = await readNav(router, '資産状況')
+      expect(portfolio).toBe('/portfolio')
+      const beforeFragment = remembered.length
+      await router.navigate(marketRoute + '/?assessment=other#sources')
+      expect(await readNav(router, '割安評価')).toEqual([marketRoute, true])
+      expect(remembered).toHaveLength(beforeFragment)
+      await router.navigate(-1)
+      await router.navigate(portfolio!)
+      if (assetRoute !== portfolio) {
+        await readNav(router, '資産状況')
+        await router.navigate(assetRoute)
+      }
+      const [target, active] = await readNav(router, '割安評価')
+      expect(target).toBe(marketRoute)
+      expect(active).toBe(false)
+      await router.navigate(target!)
+      expect(await readNav(router, '割安評価')).toEqual([marketRoute, true])
+      expect(router.state.location).toMatchObject({ pathname: marketRoute, search: '', hash: '' })
+
+      const hops = assetRoute === '/portfolio' ? 2 : 3
+      for (let i = 0; i < hops; i++) await router.navigate(-1)
+      expect(router.state.location).toMatchObject({ pathname: marketRoute + '/', search: '?assessment=sample', hash: '#countercase' })
+      for (let i = 0; i < hops; i++) await router.navigate(1)
+      expect(router.state.location).toMatchObject({ pathname: marketRoute, search: '', hash: '' })
+
+      const beforeInvalid = remembered.length
+      // Preserve the old active-link semantics even though a capitalized market is not a report route.
+      await router.navigate('/opportunities/JP')
+      expect(await readNav(router, '割安評価')).toEqual(['/opportunities/jp', true])
+      await router.navigate('/opportunities/invalid')
+      expect(await readNav(router, '割安評価')).toEqual(['/opportunities/jp', false])
+      expect(remembered).toHaveLength(beforeInvalid)
+      await router.navigate(assetRoute)
+      expect(await readNav(router, '割安評価')).toEqual([marketRoute, false])
+      mountedMarket = undefined // Fresh shell, as at a reload or after the auth gate unmounts it.
+      expect(await readNav(router, '割安評価')).toEqual(['/opportunities/jp', false])
+    } finally {
+      router.dispose()
+      vi.doUnmock('react')
+    }
+  })
+
 })
 
 describe('ACTIONS_URL', () => {
