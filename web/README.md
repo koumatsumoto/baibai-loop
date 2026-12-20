@@ -15,6 +15,22 @@
 
 右上のシステム情報で、資産表示データの生成時刻、台帳の最終記録、株価基準日、市場別の一覧公開時刻を確認できる。公開時刻は、個々の評価に使った価格の日付とは異なる。
 
+## 文字と数値
+
+既存の Geist（欧文・数字）と Noto Sans JP（和文）を使用する。狭幅は資産画面の密度を基準とし、情報の重要度に応じて親の大きさと太さを決める。寸法は既定文字サイズでの目安。
+
+| 優先度と意味 | 共通ロール | 主な適用面 |
+| --- | --- | --- |
+| 主：ページ名 | `type-page`、20px／広幅24px、行間1.375、太字 | [ページ共通](frontend/src/components/PageShell.tsx) |
+| 主：セクション見出し・銘柄名 | `type-heading`、16px、行間1.375、太字 | [セクション](frontend/src/components/SectionCard.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)、[約定](frontend/src/components/ExecutionHistoryCard.tsx) |
+| 主：金額・割安度などの判断値 | `NumericText`、画面で決めたサイズ・太さを継承 | [資産の全体額と損益](frontend/src/pages/DashboardPage.tsx)、[評価一覧と詳細](frontend/src/components/OpportunityDetail.tsx) |
+| 次：本文・比較の補助となる値 | `type-body`、14px、行間1.5。長文は `report-prose` の行間1.75と行幅 | 保有の実価格と平均取得、約定単価、比較価格、条件別損益。観測値は元の精度、試算は既存の丸めと注記を維持 |
+| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報・ナビゲーション](frontend/src/components/AppShell.tsx)、[ページ状態](frontend/src/components/PageState.tsx)、表や明細の項目名。日付や銘柄コードは全桁のまま |
+
+複数の値を並べる場面では、`type-numeric` の等幅数字・通常の字間と、各列の既存の整列を使う。金額や率は既存フォーマッタで整形してから単一の値を `NumericText` に渡す。小数点の後の数字だけを75%で表示し、符号・点・通貨・単位・「未満」などはそのまま読む。%は既存の小数第一位、実価格の精度や試算・欠測の意味は変えない。日付、銘柄コード、分数、原典やレポート本文の引用に小数の装飾はかけない。
+
+アイコンは文字と別の役割で使う。[業種表示](frontend/src/components/SectorIcon.tsx)や配分図の色は整理の目印、[情報](frontend/src/components/InfoHint.tsx)や[チャート](frontend/src/components/TradingViewButton.tsx)は操作、判定やエラーの記号は状態。既存の主文字・補助文字のコントラスト、操作名、押せる範囲を保つ。状態は色だけで伝えず、文字や符号も維持する。チャートの目盛りと配置は文字サイズの変更対象としない。
+
 ## データの流れ
 
 - **銘柄評価**：Jobs が市場別の査読済み正本から日米それぞれの配信物を作る。一覧と詳細は同じ版を読む。公開中の評価へのリンクは、末尾に `#countercase` があれば反証から開く。評価の生成・保存・再公開は[運用手順](../jobs/OPERATIONS.md#reviewed-opportunities)を参照。

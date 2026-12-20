@@ -118,6 +118,43 @@
   }
 }
 
+/* Semantic roles keep Japanese prose legible without enlarging the compact data surfaces. */
+@utility type-page {
+  font-size: 1.25rem;
+  line-height: 1.375;
+  font-weight: 600;
+
+  @variant sm {
+    font-size: 1.5rem;
+  }
+}
+
+@utility type-heading {
+  font-size: 1rem;
+  line-height: 1.375;
+  font-weight: 600;
+}
+
+@utility type-body {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+@utility type-meta {
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+@utility type-numeric {
+  font-family: var(--font-sans);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0;
+}
+
+@utility numeric-fraction {
+  font-size: 0.75em;
+}
+
 /* Only continuous prose needs a reading measure; tables and charts use the full card. */
 @utility report-prose {
   max-inline-size: 40em;
