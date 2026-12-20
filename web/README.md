@@ -9,7 +9,7 @@
 | 画面 | 表示するもの |
 | --- | --- |
 | 資産状況 `/portfolio` | [本人の報告を記録した台帳](../.agents/skills/ledger-record/SKILL.md)から保有・現金・未約定注文と約定履歴の件数・最新約定日を表示する。明細は `/portfolio/executions` で開く。約定履歴は約定した事実だけを示し、売却には台帳の先入先出で対応する買付を示す。証券口座別の取得単価や税務上の損益とは別。時価は未調整終値と株式単位が揃う場合だけを使い、未確認の約定を補わない。 |
-| 割安評価 `/opportunities/jp`・`/opportunities/us` | 一覧は評価日が新しい順。同じ評価日は銘柄コード・ティッカー順（同じなら株式クラス順）で、割安順ではない。社名（収録時）とコード、判定、基準価格・評価日・期間末を示し、割安度と期間累計の期待収益率を分ける。確率を置いた評価では、期待収益率と利益確率を並べ、確率が観測か主観推定かを示す。一覧に載るのは[推定一株価値の算出済み評価](../jobs/OPERATIONS.md#reviewed-opportunities)だけ。推定値がゼロの場合も掲載し、その金額を示す（割安度は定義できない）。シナリオの収益率に幅があるときは一覧内で中央0.0%の共通目盛りを使い、詳細の棒は銘柄内で比べる。[損益と七モデルの読み方](../docs/reference/stock-assessment.md#opportunity-report)を参照。未公開・公開済み0件・読取不能も区別する。 |
+| 割安評価 `/opportunities/jp`・`/opportunities/us` | 一覧は評価日が新しい順。同じ評価日は銘柄コード・ティッカー順（同じなら株式クラス順）で、割安順ではない。社名（収録時）とコード、判定、基準価格・評価日を示し、割安度と期間累計の期待収益率を分ける。期間末は詳細で確認できる。確率を置いた評価では、期待収益率と利益確率を並べ、確率が観測か主観推定かを示す。一覧に載るのは[推定一株価値の算出済み評価](../jobs/OPERATIONS.md#reviewed-opportunities)だけ。推定値がゼロの場合も掲載し、その金額を示す（割安度は定義できない）。シナリオの収益率に幅があるときは一覧内で中央0.0%の共通目盛りを使い、詳細の棒は銘柄内で比べる。[損益と七モデルの読み方](../docs/reference/stock-assessment.md#opportunity-report)を参照。未公開・公開済み0件・読取不能も区別する。 |
 
 [業種アイコン](frontend/src/components/SectorIcon.tsx)を押すと、保有欄では台帳の分類名、割安評価の一覧と詳細では各レポートの分類名が分かる。米国株は日本株と同じ図柄でも元の分類名を示す。
 
@@ -27,7 +27,7 @@
 | 次：本文・比較の補助となる値 | `type-body`、14px、行間1.5。長文は `report-prose` の行間1.75と行幅 | [保有](frontend/src/pages/DashboardPage.tsx)の終値、[約定](frontend/src/components/ExecutionHistoryCard.tsx)の主行の単価、[評価詳細](frontend/src/components/OpportunityDetail.tsx)の条件別損益、[ナビゲーション](frontend/src/components/AppShell.tsx)と[認証案内](frontend/src/components/PasswordGate.tsx)。実値は既存の精度、試算は既存の丸めと注記を保持 |
 | 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報](frontend/src/components/AppShell.tsx)、[比較価格（試算）](frontend/src/components/OpportunityDetail.tsx)、[保有](frontend/src/pages/DashboardPage.tsx)の平均取得と[保有銘柄の社名](frontend/src/components/HoldingIdentity.tsx)、[買付明細](frontend/src/components/ExecutionHistoryCard.tsx)の単価と日付。日付や銘柄コードは全桁のまま |
 
-複数の値を並べる場面では、`type-numeric` の等幅数字・通常の字間と、各列の既存の整列を使う。金額や率は既存フォーマッタで整形してから単一の値を `NumericText` に渡す。小数点の後の数字だけを75%で表示し、符号・点・通貨・単位・「未満」などはそのまま読む。%は既存の小数第一位、実価格の精度や試算・欠測の意味は変えない。日付、銘柄コード、分数、原典やレポート本文の引用に小数の装飾はかけない。
+複数の値を並べる場面では、`type-numeric` の等幅数字・通常の字間と、各列の既存の整列を使う。金額や率は既存フォーマッタで整形してから単一の値を `NumericText` に渡す。小数点の後の数字だけを90%で表示し、符号・点・通貨・単位・「未満」などはそのまま読む。%は既存の小数第一位、実価格の精度や試算・欠測の意味は変えない。日付、銘柄コード、分数、原典やレポート本文の引用に小数の装飾はかけない。
 
 アイコンは文字と別の役割で使う。[業種表示](frontend/src/components/SectorIcon.tsx)や配分図の色は整理の目印、[情報](frontend/src/components/InfoHint.tsx)や[チャート](frontend/src/components/TradingViewButton.tsx)は操作、判定やエラーの記号は状態。既存の主文字・補助文字のコントラスト、操作名、押せる範囲を保つ。状態は色だけで伝えず、文字や符号も維持する。[7モデル](frontend/src/components/OpportunityModelChart.tsx)は見出し・本文・補助の文字ロールを使う。強さの整数と収録数（例：3/7）は小数表示にしない。[割安評価の棒](frontend/src/components/OpportunityBar.tsx)・目盛り・読み上げ用の範囲は維持。資産の[配分リング](frontend/src/components/AllocationChart.tsx)の厚さは26px（半径100pxと74pxの差）、[情報アイコン](frontend/src/components/InfoHint.tsx)は16pxでタップ範囲は44pxのまま。
 
