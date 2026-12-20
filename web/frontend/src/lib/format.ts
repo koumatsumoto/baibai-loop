@@ -70,10 +70,8 @@ export function formatLocalAmount(value: string, currency: 'JPY' | 'USD'): strin
   return `${amount}${decimals === undefined ? '' : `.${decimals}`} ${currency}`
 }
 
-/** Display only a derived per-share expectation at whole-yen or cent precision.
- * Exact source amounts use formatLocalAmount; this does not round the saved result.
- */
-export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): string {
+/** Round a modeled per-share amount for display only: whole yen or cents. */
+function formatDerivedAmount(value: string, currency: 'JPY' | 'USD', kind: 'estimate' | 'profit'): string {
   const places = currency === 'USD' ? 2 : 0
   const negative = value.startsWith('-')
   const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.')
@@ -86,7 +84,8 @@ export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): st
   const units = BigInt(whole + fraction.slice(0, places))
   if (units === 0n) {
     const limit = currency === 'USD' ? '0.01' : '1'
-    return `${formatLocalAmount(limit, currency)}未満の${negative ? '損失' : '利益'}`
+    const bound = `${formatLocalAmount(limit, currency)}未満`
+    return kind === 'estimate' ? bound : `${bound}の${negative ? '損失' : '利益'}`
   }
   // Compare the original decimal digit so half-unit ties round symmetrically.
   const rounded = (units + (Number(fraction[places]) >= 5 ? 1n : 0n))
@@ -95,6 +94,14 @@ export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): st
   const rest = places ? rounded.slice(-places).replace(/0+$/, '') : ''
   const amount = `${negative ? '-' : ''}${integer}${rest ? `.${rest}` : ''}`
   return `約${formatLocalAmount(amount, currency)}`
+}
+
+export function formatEstimatedAmount(value: string, currency: 'JPY' | 'USD'): string {
+  return formatDerivedAmount(value, currency, 'estimate')
+}
+
+export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): string {
+  return formatDerivedAmount(value, currency, 'profit')
 }
 
 const percentPrecision = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const
