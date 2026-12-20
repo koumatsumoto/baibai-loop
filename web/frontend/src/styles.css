@@ -152,7 +152,7 @@
 }
 
 @utility numeric-fraction {
-  font-size: 0.75em;
+  font-size: 0.9em;
 }
 
 /* Only continuous prose needs a reading measure; tables and charts use the full card. */

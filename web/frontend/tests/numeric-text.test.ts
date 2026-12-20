@@ -38,5 +38,5 @@ it('owns a single fractional size while leaving the font stack and baseline avai
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8')
   expect(css).toContain("--font-sans: 'Geist Variable', 'Noto Sans JP Variable', sans-serif")
   expect(css).toMatch(/@utility type-numeric\s*\{[^}]*font-variant-numeric:\s*lining-nums tabular-nums;[^}]*letter-spacing:\s*0;/)
-  expect(css).toMatch(/@utility numeric-fraction\s*\{\s*font-size:\s*0\.75em;\s*\}/)
+  expect(css).toMatch(/@utility numeric-fraction\s*\{\s*font-size:\s*0\.9em;\s*\}/)
 })
