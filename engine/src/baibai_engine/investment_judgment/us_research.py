@@ -505,12 +505,24 @@ def sip_daily_close_fields(
     raise ValueError("daily close requires the target bar received after the session close")
 
 
-def _require_matching_direct_nasdaq_link(draft: ReportDraft, close: _OfficialClose) -> None:
-    if close.source_url.host not in {"nasdaq.com", "www.nasdaq.com"}:
-        return
+def _require_matching_direct_close_link(draft: ReportDraft, close: _OfficialClose) -> None:
+    host = close.source_url.host
     path = (close.source_url.path or "").removesuffix("/")
     # Split before decoding so an encoded slash cannot become a route separator.
     parts = tuple(unquote(part) for part in path.split("/"))
+    if host in {"nyse.com", "www.nyse.com"}:
+        if len(parts) == 3 and parts[:2] == ("", "quote"):
+            mic, _, symbol = parts[2].partition(":")
+            if (
+                mic == "XNYS"
+                and len(symbol) <= _TICKER_MAX_LENGTH
+                and re.fullmatch(_TICKER_PATTERN, symbol)
+                and symbol != draft.ticker
+            ):
+                raise ValueError("direct NYSE stock link does not match the report ticker")
+        return
+    if host not in {"nasdaq.com", "www.nasdaq.com"}:
+        return
     if parts[:3] != ("", "market-activity", "stocks") or len(parts) < 4:
         return
     ticker, section = parts[3], parts[4:]
@@ -615,7 +627,7 @@ def require_close_receipt(draft: ReportDraft, sip_proof: CloseProof | None = Non
         if sip_proof is not None:
             raise ValueError("SIP receipt requires the explicit relayed close variant")
         if isinstance(close, _OfficialClose):
-            _require_matching_direct_nasdaq_link(draft, close)
+            _require_matching_direct_close_link(draft, close)
         return
     if not isinstance(sip_proof, SipCloseProof):
         raise ValueError("relayed close requires its original SIP auction receipt")
