@@ -1,5 +1,6 @@
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { UnpublishedViewError } from './client'
+import { readableDashboard } from './dashboard'
 import { OPPORTUNITY_MARKETS, parseOpportunityView } from './opportunities'
 import { pageReads } from './page-reads'
 import type { DashboardView, OpportunityView } from './types'
@@ -63,7 +64,10 @@ export function marketDates(market: OpportunityView['market'], view: Opportunity
 export function readSystemDateSource(source: DisplayedDates['source'], update: (dates: SystemDates) => void) {
   const { read, cancel } = pageReads()
   if (source === 'dashboard') {
-    read<DashboardView>('/api/dashboard', view => update(dashboardDates(view)), reason => update(dashboardDateFailure(reason)))
+    read<DashboardView>('/api/dashboard',
+      view => update(readableDashboard(view) ? dashboardDates(view) : dashboardDateFailure()),
+      reason => update(dashboardDateFailure(reason)),
+    )
   } else {
     const route = source === 'JP' ? 'jp' : 'us'
     read<unknown>(OPPORTUNITY_MARKETS[route].path,

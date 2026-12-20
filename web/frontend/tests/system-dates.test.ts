@@ -3,13 +3,23 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { readSystemDateSource, type DisplayedDates, type SystemDates } from '../src/api/system-dates'
+import type { DashboardView } from '../src/api/types'
 import { SystemInfo } from '../src/components/AppShell'
 import { ACTIONS_URL } from '../src/lib/nav'
 
+const pricedHolding = {
+  ticker: '2331', company_name: null, sector: 'サービス業', quantity: 100, deployed_cost_yen: 100_000,
+  market_price_yen: '1200', market_price_as_of: '2026-12-10', market_value_yen: 120_000,
+  unrealized_pnl_yen: 20_000, unrealized_pnl_pct: 20,
+} satisfies DashboardView['holdings'][number]
 const dashboard = {
   generated_at: '2026-12-11T15:44:00Z', ledger_as_of: '2026-12-02T00:00:00+09:00',
-  valuation_as_of: '2026-12-10', holdings: [{ market_price_as_of: '2026-12-10' }],
-}
+  ledger_exists: true, ledger_error: null, valuation_error: null, holding_quantity_unresolved: false,
+  valuation_as_of: '2026-12-10', holdings: [pricedHolding], reservations: [], warnings: [], executions: [],
+  total_capital_yen: 120_000, holdings_market_value_yen: 120_000, available_cash_yen: 0, reserved_cash_yen: 0,
+  deployed_cost_yen: 100_000, realized_gross_pnl_yen: 0, unrealized_pnl_yen: 20_000, unrealized_pnl_pct: 20,
+  cash_pct: 0, reserved_pct: 0, deployed_pct: 83.3,
+} satisfies DashboardView
 const publication = { schema_version: 1, generation: 'd'.repeat(64) }
 const jp = { ...publication, market: 'JP', published_at: '2026-12-12T04:06:00Z', status: 'empty', items: [] }
 const assessment = {
@@ -91,7 +101,7 @@ it('keeps the data-generation clock when no ledger exists', async () => {
 })
 
 it('keeps the oldest quote day separate and only labels a verified missing view unpublished', async () => {
-  const mixed = { ...dashboard, ledger_as_of: null, holdings: [...dashboard.holdings, { market_price_as_of: '2026-12-11' }] }
+  const mixed = { ...dashboard, ledger_as_of: null, holdings: [...dashboard.holdings, { ...pricedHolding, ticker: '5678', market_price_as_of: '2026-12-11' }] }
   const { render, update } = start(Response.json(mixed), Response.json({ detail: 'view not found' }, { status: 404 }), new Response(null, { status: 404 }))
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   const text = render().replace(/<[^>]*>/g, '')
@@ -107,7 +117,10 @@ it.each([
   { days: [null], expected: '未評価' },
   { days: [], expected: '記録なし' },
 ])('distinguishes missing quotes from no holdings without inventing a common date ($days)', async ({ days, expected }) => {
-  const holdings = days.map(day => ({ market_price_as_of: day, market_price_yen: day ? '1200' : null }))
+  const holdings = days.map(day => day ? pricedHolding : {
+    ...pricedHolding, ticker: '5678', market_price_as_of: null, market_price_yen: null,
+    market_value_yen: null, unrealized_pnl_yen: null, unrealized_pnl_pct: null,
+  })
   const assets = { ...dashboard, valuation_as_of: null, holdings }
   const { render, update } = start(Response.json(assets), Response.json(jp), Response.json(us))
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
@@ -126,12 +139,30 @@ it('does not infer an invalid clock, swap markets, or hide good dates when a led
   expect(render()).not.toMatch(/private|記録なし|未公開|1970/)
 })
 
-it.each(['ledger_error', 'valuation_error'])('treats a %s without a message as an error, not an absent record', async field => {
-  const broken = { ...dashboard, [field]: '', valuation_as_of: null }
+it.each([
+  ['ledger_error', ''], ['ledger_error', '保存済み台帳を読み取れません。'],
+  ['valuation_error', ''], ['valuation_error', '市場評価を読み取れません。'],
+])('preserves valid generation and per-source dates when %s is reported (%s)', async (field, message) => {
+  const broken = { ...dashboard, [field]: message, valuation_as_of: null }
   const { dates, update } = start(Response.json(broken), Response.json(jp), Response.json(us))
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates.generated).toEqual({ dateTime: dashboard.generated_at })
   expect(dates.ledger).toEqual(field === 'ledger_error' ? 'error' : { dateTime: dashboard.ledger_as_of })
   expect(dates.valuation).toBe('error')
+})
+
+it('does not show dashboard dates from an HTTP 200 body the assets page cannot read', async () => {
+  const malformed: Partial<DashboardView> = { ...dashboard }
+  delete malformed.unrealized_pnl_pct // Required by the assets page; the three timestamps themselves still parse.
+  const { dates, fetch, update, render } = start(Response.json(malformed), Response.json(jp), Response.json(us))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard', '/api/opportunities/jp', '/api/opportunities/us'])
+  expect(dates).toMatchObject({
+    generated: 'error', ledger: 'error', valuation: 'error',
+    JP: { dateTime: jp.published_at }, US: { dateTime: us.published_at },
+  })
+  const info = render().replace(/<[^>]*>/g, '')
+  expect(info).toContain('資産データ生成取得できません台帳最終記録取得できません保有株の価格基準取得できません')
 })
 
 it.each([
