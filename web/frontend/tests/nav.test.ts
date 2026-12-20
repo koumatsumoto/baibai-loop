@@ -133,6 +133,7 @@ describe('shared primary navigation', () => {
       const selected = attributes.includes(`href="${activeHref}"`)
       expect(attributes.includes('aria-current="page"')).toBe(selected)
       expect(attributes).toContain('route-choice')
+      expect(attributes).toContain('type-body')
       expect(attributes).not.toMatch(/underline|bg-primary|before:/)
       expect(contents).toContain('aria-hidden="true"')
       expect(contents).toContain('size-4')
@@ -309,7 +310,7 @@ describe('deep links into the current market publication', () => {
       evidence: [{ label: '半期報告書', public_url: official }, { label: '保存資料' }],
     } satisfies OpportunityItem
     const html = await renderPublication('/opportunities/jp?assessment=current#sources', { ...view, market: 'JP', items: [jp] })
-    expect(html).toMatch(/<div class="flex flex-wrap items-baseline justify-between gap-x-3"><h3 class="text-lg font-semibold">割安の判断は未確定<\/h3><a [^>]*href="#countercase">反証へ<\/a><\/div>/)
+    expect(html).toMatch(/<div class="flex flex-wrap items-baseline justify-between gap-x-3"><h3 class="type-heading text-lg">割安の判断は未確定<\/h3><a [^>]*href="#countercase">反証へ<\/a><\/div>/)
     expect(html).toMatch(/企業と評価<\/h3><a [^>]*href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/id="sources" tabindex="-1">出典<\/h3>[\s\S]*?href="https:\/\/disclosure2dl\.edinet-fsa\.go\.jp\/searchdocument\/pdf\/S100Z7NE\.pdf"[\s\S]*?>半期報告書<\/a>/)
     expect(html).toContain('<li>保存資料</li>')
@@ -363,7 +364,7 @@ describe('deep links into the current market publication', () => {
     ['error', 'alert', '評価を読み込めませんでした。'],
   ] as const)('preserves the %s message when visiting an old link', async (state, role, message) => {
     const html = await renderPublication('/opportunities/us?assessment=removed', state)
-    expect(html).toContain('<p role="' + role + '">' + message + '</p>')
+    expect(html).toContain('<p class="type-body" role="' + role + '">' + message + '</p>')
     expect(html).not.toMatch(/0件|現在公開されていません/)
   })
 })

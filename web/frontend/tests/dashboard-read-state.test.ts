@@ -30,6 +30,11 @@ vi.mock('react', async original => ({
 }))
 vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
 
+// Separate DOM-role assertions from the visually styled text.
+function renderedText(html: string): string {
+  return html.replace(/<[^>]+>/g, '')
+}
+
 function dashboard(): DashboardView {
   return {
     generated_at: '2026-10-16T09:00:00+09:00', ledger_exists: true,
@@ -112,7 +117,7 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
     expect(html).toContain('+￥6,000')
     expect(html).toContain('2331')
     expect(html).toContain('8929')
-    expect(html).toContain('100 株')
+    expect(renderedText(html)).toContain('100 株')
     expect(html).toContain('￥990')
     expect(html).not.toContain('>業種</th>')
     expect(html).toContain('aria-label="2331 の業種：サービス業"')
@@ -150,8 +155,8 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
   expect(html).toContain('銘柄集中度 · 8929')
   expect(html).toContain('業種集中度 · 不動産業')
   expect(html).toContain('共通要因の集中度 · 不動産')
-  expect(html.match(/保有時価＋買付予約額は総資産の10\.0%（目安 10\.0%）。丸め前は目安を超過。/g)).toHaveLength(3)
-  expect(html).toContain('総資産の90.0%（目安 90.0%）。丸め前は目安未満。')
+  expect(renderedText(html).match(/保有時価＋買付予約額は総資産の10\.0%（目安 10\.0%）。丸め前は目安を超過。/g)).toHaveLength(3)
+  expect(renderedText(html)).toContain('総資産の90.0%（目安 90.0%）。丸め前は目安未満。')
 })
 
 it.each(['normal', 'unresolved', 'other-holding'])(
@@ -325,9 +330,13 @@ describe('dashboard wire and execution history', () => {
     vi.stubGlobal('navigator', { userAgent })
     const html = await loadWire({
       ...validDashboard,
-      holdings: [...validDashboard.holdings, { ...validDashboard.holdings[0], ticker: 'TEST', company_name: '未対応銘柄' }],
+      holdings: [
+        { ...validDashboard.holdings[0], quantity: 12_345, market_price_yen: '654321.1234', market_price_as_of: '2026-10-16' },
+        { ...validDashboard.holdings[0], ticker: 'TEST', company_name: '未対応銘柄' },
+      ],
     })
     const rows = [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map(row => row[0])
+    expect(html).toMatch(/data-slot="table-container"[^>]*\boverflow-x-auto\b/)
     const linked = rows.find(row => row.includes('合成保有'))!
     const unlinked = rows.find(row => row.includes('未対応銘柄'))!
     const cell = linked.match(/<td[^>]*>(?=<a\b)[\s\S]*?<\/td><\/tr>$/)?.[0]
@@ -340,7 +349,8 @@ describe('dashboard wire and execution history', () => {
     expect(cell).toContain('rel="noopener noreferrer"')
     expect(cell).toContain('focus-visible:outline-ring')
     expect(cell).toContain('<svg')
-    expect(linked).toMatch(/tabular-nums">100<\/td><td/)
+    expect(linked).toContain('￥654,321.<span class="numeric-fraction">1234</span>')
+    expect(linked).toMatch(/type-numeric">12,345<\/td><td/)
     expect(unlinked).toMatch(/\bpr-5\b[^"]*\bsm:pr-6"><\/td><\/tr>$/)
     expect(unlinked).not.toContain('tradingview.com')
   })
@@ -412,7 +422,7 @@ describe('dashboard wire and execution history', () => {
       reservations: [{ ...pendingBuy, price_guard_yen: '1000.01', reserved_yen: 100_001 }],
     })
     expect(html).toContain('￥0')
-    expect(html).toContain('￥1,000.01')
+    expect(renderedText(html)).toContain('￥1,000.01')
     expect(html).toContain('未評価: 2331')
     expect(html).not.toMatch(/不正です|NaN/)
   })
@@ -445,10 +455,10 @@ describe('dashboard wire and execution history', () => {
     const link = html.match(/<a\b[^>]*href="\/portfolio\/executions"[^>]*>([\s\S]*?)<\/a>/)?.[1]
     expect(link).toContain('約定履歴')
     expect(link).toContain('3件')
-    expect(link).toContain('最新 <time dateTime="2026-10-16">2026-10-16</time>')
+    expect(link).toMatch(/最新 <time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
     expect(html).toContain('合成保有')
     expect(html).toContain('>注文状況</div>')
-    expect(html).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|買付明細|1,150\.125/)
+    expect(renderedText(html)).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|買付明細|1,150\.125/)
   })
 
   it('shows a recorded full fill in history instead of counting it in order status', async () => {
@@ -534,14 +544,15 @@ describe('dashboard wire and execution history', () => {
     const [identity, price, quantity, gain, date] = rows[0].map(([, value]) => value)
     expect(identity).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-profit\b[^"]*">売却<\/span><span[^>]*>2331</)
     expect(identity).not.toContain('<svg')
-    expect(price).toMatch(/>1,234\.56789123円<\/span>$/)
+    expect(renderedText(price)).toBe('1,234.56789123円')
+    expect(price).toMatch(/>1,234\.<span class="numeric-fraction">56789123<\/span>円<\/span>$/)
     expect(quantity).toBe('100')
     expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥14,321<\/span>/)
     expect(date).toMatch(/<time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
     for (const row of rows.slice(1)) {
       expect(row[0][1]).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">買付<\/span><span[^>]*>合成銘柄<\/span><span[^>]*>2331</)
       expect(row[0][1]).not.toMatch(/<svg|text-(profit|loss)|買う|売る/)
-      expect(row[1][1]).toMatch(/>1,150\.125円<\/span>$/)
+      expect(renderedText(row[1][1])).toBe('1,150.125円')
       expect(row[2][1]).toBe('100')
       expect(row[3][1]).toMatch(/<time[^>]*dateTime="2026-10-15">2026-10-15<\/time>/)
     }
@@ -551,9 +562,11 @@ describe('dashboard wire and execution history', () => {
     expect(disclosures[0][2].match(/^<summary class="([^"]+)">/)?.[1].split(' ')).toEqual(expect.arrayContaining([
       'min-h-[44px]', 'min-w-[44px]', 'focus-visible:outline-ring',
     ]))
-    expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<span class="sr-only">（2331、2026-10-16）<\/span><\/summary><ul[\s\S]*2026-10-01[\s\S]*数量 40<\/span>[\s\S]*買付単価 999.98765円[\s\S]*2026-10-08[\s\S]*数量 60<\/span>[\s\S]*買付単価 885.5円/)
-    expect(list.replace(disclosures[0][0], '')).not.toMatch(/買付明細|999\.98765円|885\.5円/)
-    expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株|[0-9]株/)
+    expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<span class="sr-only">（2331、2026-10-16）<\/span><\/summary><ul/)
+    expect(renderedText(disclosures[0][2])).toMatch(/2026-10-01数量 40買付単価 999\.98765円2026-10-08数量 60買付単価 885\.5円/)
+    expect(renderedText(list.replace(disclosures[0][0], ''))).not.toMatch(/買付明細|999\.98765円|885\.5円/)
+    expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株/)
+    expect(renderedText(list)).not.toMatch(/[0-9]株/)
     expect(list.match(/md:col-span-2/g)).toHaveLength(2)
     expect(list).toMatch(/<div[^>]*md:col-span-2[^>]*><dt[^>]*>約定日<\/dt>/)
   })
@@ -565,14 +578,15 @@ describe('dashboard wire and execution history', () => {
         { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '79.5', cost_yen: 45_000, converted: true },
       ],
     }] }, ExecutionHistoryPage)
-    expect(html).toMatch(/数量 41\/2（売却時換算）<\/span>[\s\S]*買付単価 1,000.25円（買付時）[\s\S]*取得額 [\s\S]*￥4,007/)
-    expect(html).toMatch(/数量 79.5（売却時換算）<\/span>[\s\S]*買付単価 885.5円（買付時）/)
+    expect(renderedText(html)).toContain('数量 41/2（売却時換算）買付単価 1,000.25円（買付時）取得額 ￥4,007')
+    expect(html).toMatch(/class="type-numeric">41\/2<\/span>/)
+    expect(renderedText(html)).toContain('数量 79.5（売却時換算）買付単価 885.5円（買付時）')
     expect(html).not.toContain('￥20,505')
   })
 
   it('keeps recorded history independent of the market valuation status', async () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
-    expect(executionRows(html)[0][1][1]).toContain('1,150.125円')
+    expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.125円')
     expect(html).not.toContain('<details')
     expect(html).not.toContain('売却損益は税・手数料前')
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
@@ -612,7 +626,7 @@ describe('dashboard wire and execution history', () => {
     }] }, ExecutionHistoryPage)
     const [identity, price, quantity, pnl] = executionRows(html)[0].map(([, value]) => value)
     expect(identity).toContain('売却')
-    expect(price).toContain('1,234.56789123円')
+    expect(renderedText(price)).toBe('1,234.56789123円')
     expect(quantity).toBe('100')
     expect(pnl).toContain('未確定')
     expect(pnl).not.toContain('￥')

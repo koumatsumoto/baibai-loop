@@ -16,6 +16,6 @@ export const applicationRoutes: RouteObject[] = [{
     { path: '/opportunities/:market', element: lazyPage(() => import('./pages/OpportunityPage').then((m) => ({ default: m.OpportunityPage }))) },
     { path: '/portfolio', element: lazyPage(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))) },
     { path: EXECUTION_HISTORY_PATH, element: lazyPage(() => import('./pages/ExecutionHistoryPage').then((m) => ({ default: m.ExecutionHistoryPage }))) },
-    { path: '*', element: <main className="p-6">ページが見つかりません。</main> },
+    { path: '*', element: <main className="p-6"><h1 className="type-page">ページが見つかりません。</h1></main> },
   ],
 }]

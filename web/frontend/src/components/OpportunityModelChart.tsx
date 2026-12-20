@@ -18,14 +18,14 @@ const CONFIDENCE = { low: '低', medium: '中', high: '高' } as const
 
 export function OpportunityModelChart({ assessments }: { assessments: Assessments }) {
   const title = useId()
-  if (!assessments?.length) return <h3 className="text-sm text-muted-foreground">7モデルの評価は未収録です。</h3>
+  if (!assessments?.length) return <h3 className="type-body text-muted-foreground">7モデルの評価は未収録です。</h3>
   return (
     <figure aria-labelledby={title} className="min-w-0 space-y-2">
       <figcaption>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-            <h3 className="font-semibold" id={title}>7モデルの評価</h3>
-            <span className="text-sm tabular-nums text-muted-foreground">収録 {assessments.length}/7</span>
+            <h3 className="type-heading" id={title}>7モデルの評価</h3>
+            <span className="type-meta type-numeric text-muted-foreground">収録 {assessments.length}/7</span>
           </div>
           <InfoHint label="モデルの強さと信頼度">
             追い風は割安の仮説を支える材料、逆風はそれを弱める材料です。信頼度は根拠の確かさで、勝率ではありません。
@@ -37,13 +37,13 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
         {Object.entries(OPPORTUNITY_MODEL_LABELS).map(([id, label]) => {
           const row = assessments.find(entry => entry.model_id === id)
           return (
-            <li className="grid min-w-0 gap-1 py-2.5 text-sm" data-model-id={id} key={id}>
+            <li className="grid min-w-0 gap-1 py-2.5 type-body" data-model-id={id} key={id}>
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <h4 className="font-semibold">{label}</h4>
                 {row ? (
                   <span className="flex flex-wrap items-baseline gap-x-3">
-                    <span className="font-medium tabular-nums">{STRENGTH[row.strength]}</span>
-                    <span className="text-xs text-muted-foreground">信頼度：{CONFIDENCE[row.confidence]}</span>
+                    <span className="font-medium type-numeric">{STRENGTH[row.strength]}</span>
+                    <span className="type-meta text-muted-foreground">信頼度：{CONFIDENCE[row.confidence]}</span>
                   </span>
                 ) : <span className="text-muted-foreground">未収録</span>}
               </div>

@@ -1,10 +1,10 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
 import { formatExpectedProfit } from '../src/lib/format'
+import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
 describe('derived per-share expected profit', () => {
   it.each([

@@ -1,6 +1,6 @@
 import { Children, createElement, isValidElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useRoutes } from 'react-router'
 import { expect, it, vi } from 'vitest'
 
 import { AppLayout } from '../src/components/AppLayout'
@@ -10,6 +10,7 @@ import { PageShell } from '../src/components/PageShell'
 import { PageState } from '../src/components/PageState'
 import { RouteErrorBoundary } from '../src/components/RouteErrorBoundary'
 import { DashboardPage } from '../src/pages/DashboardPage'
+import { applicationRoutes } from '../src/routes'
 
 function renderInLayout(page: ReactNode, pathname = '/'): string {
   return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [pathname] },
@@ -34,6 +35,15 @@ it.each<[string, ReactNode, string]>([
   expect(html).not.toContain('href="/tasks"')
   expect(html).toContain('href="/portfolio"')
   expect(html).toContain(content)
+  expect(html).toMatch(/<h1\b[^>]*class="[^"]*\btype-page\b[^"]*"/)
+})
+
+it('gives an unknown route the shared page title without replacing navigation', () => {
+  function RoutedPage() { return useRoutes(applicationRoutes) }
+  const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ['/not-a-page'] }, createElement(RoutedPage)))
+  expect(html.match(/<nav\b/g)).toHaveLength(1)
+  expect(html.match(/<main\b/g)).toHaveLength(1)
+  expect(html).toContain('<h1 class="type-page">ページが見つかりません。</h1>')
 })
 
 it('reserves one status region for the route fallback without an initial message or spinner', () => {

@@ -20,7 +20,7 @@ export function InfoHint({ label, children }: InfoHintProps) {
         className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         type="button"
       >
-        <Info aria-hidden="true" className="size-3.5" />
+        <Info aria-hidden="true" className="size-4" />
       </PopoverTrigger>
       <PopoverContent
         aria-label={name}
