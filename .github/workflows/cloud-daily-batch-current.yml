@@ -262,7 +262,8 @@ jobs:
             args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
           fi
           private_step materialize uv run python -m baibai_web.materialize "${args[@]}"
-          private_step upload-portfolio-views jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" --require-current-main
+          PORTFOLIO_VIEWS_PHASE_LOG=1 private_step upload-portfolio-views \
+            jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" --require-current-main 3>&1
           printf 'portfolio_views_exit_code=0\n'
 
       - name: Release publication lease

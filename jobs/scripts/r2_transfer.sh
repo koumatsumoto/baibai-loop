@@ -330,13 +330,15 @@ upload_portfolio_views() {
   if [[ ! -f "${view_file}" || ! -s "${view_file}" ]]; then
     printf 'missing portfolio view: %s\n' "${name}" >&2
     result=2
-  elif ! aws s3 cp "${view_file}" "s3://${bucket}/${key}" --content-type application/json --cache-control no-store \
-      --endpoint-url "${endpoint}" --only-show-errors --no-progress >> "${transfer_staging}/transfer.log" 2>&1; then
+  elif { portfolio_view_phase=put; ! aws s3 cp "${view_file}" "s3://${bucket}/${key}" \
+      --content-type application/json --cache-control no-store --endpoint-url "${endpoint}" \
+      --only-show-errors --no-progress >> "${transfer_staging}/transfer.log" 2>&1; }; then
     printf 'portfolio view upload failed: %s\n' "${name}" >&2
     # Transfer failure may be authentication rejection or an ambiguous PUT; stop.
     return 1
-  elif ! aws s3api get-object --bucket "${bucket}" --key "${key}" --endpoint-url "${endpoint}" \
-      "${transfer_staging}/${name}.json" >/dev/null 2>> "${transfer_staging}/transfer.log"; then
+  elif { portfolio_view_phase=readback; ! aws s3api get-object --bucket "${bucket}" \
+      --key "${key}" --endpoint-url "${endpoint}" "${transfer_staging}/${name}.json" \
+      >/dev/null 2>> "${transfer_staging}/transfer.log"; }; then
     printf 'portfolio view readback failed: %s\n' "${name}" >&2
     return 1
   elif ! cmp -s "${view_file}" "${transfer_staging}/${name}.json"; then
@@ -344,6 +346,7 @@ upload_portfolio_views() {
     result=1
   else
     verified=1
+    portfolio_view_phase=after-readback
   fi
   cleanup_staging
   transfer_staging=""
@@ -402,6 +405,14 @@ validate_command "$@" || { usage >&2; exit 2; }
 if [[ "$1" == upload-portfolio-views && "${GITHUB_ACTIONS:-}" != true ]]; then
   printf 'refusing serving upload outside GitHub Actions\n' >&2
   exit 2
+fi
+# Only the retained portfolio workflow opts in. FD 3 carries fixed labels, never command output.
+if [[ "$1" == upload-portfolio-views && "${PORTFOLIO_VIEWS_PHASE_LOG:-}" == 1 ]]; then
+  portfolio_view_phase=before-put
+  trap 'if (( $? != 0 )); then
+    printf "portfolio_views_failed_phase=%s\n" "$portfolio_view_phase" >&3 || :
+  fi
+  cleanup_staging' EXIT
 fi
 # Daily pins checkout to GITHUB_SHA. A rerun must not replace views from a newer revision.
 if [[ "$1" == upload-portfolio-views && "${3:-}" == --require-current-main ]]; then
