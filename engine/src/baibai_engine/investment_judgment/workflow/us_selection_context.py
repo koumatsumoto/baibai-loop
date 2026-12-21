@@ -330,7 +330,8 @@ def _check_selected_filing_clock(
     raw: JsonValue,
     citations: tuple[tuple[str, datetime], ...],
 ) -> None:
-    # Only the exact selected SEC archive documents have a known lower time bound.
+    # A fragment locates text inside the same exact selected SEC archive document.
+    citations = tuple((source.partition("#")[0], at) for source, at in citations)
     if not isinstance(raw, dict) or raw.get("issuer_cik") != issuer_cik:
         return
     accession = raw.get("periodic_accession")

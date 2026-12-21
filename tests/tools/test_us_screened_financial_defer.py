@@ -132,6 +132,9 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
     for url, observed, expected in (
         (fact["source_url"], before, 2),
         (fact["source_url"], accepted, 0),
+        (fact["source_url"] + "#:~:text=Operating%20Income", before, 2),
+        (fact["source_url"] + "#:~:text=Operating%20Income", accepted, 0),
+        (sec_filing_index_url(cik, "0000000001-25-000001") + "#financial", before, 0),
         (sec_filing_index_url(cik, "0000000001-25-000001"), before, 0),
         (sec_filing_index_url("0000123456", issuer["periodic_accession"]), before, 0),
         ("https://issuer.example/investors/earnings", before, 0),
@@ -141,6 +144,8 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
         assert main(["draft-digest", cited, *flags], now=report_prepared) == expected
         captured = capsys.readouterr()
         assert captured.err == ("FAIL draft\n" if expected else "")
+        if expected:
+            assert not captured.out
     draft = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", draft, *flags], now=report_prepared) == 0
     report_binding = json.loads(capsys.readouterr().out)
@@ -197,6 +202,7 @@ def test_screened_report_checks_only_the_exact_year_end_release_acceptance(retai
     for url in (
         sec_filing_index_url(issuer.issuer_cik, release.release_accession),
         release.exhibit_url,
+        release.exhibit_url + "#financial",
     ):
         if retained:
             with pytest.raises(ValueError, match="SEC filing citation precedes EDGAR acceptance"):
