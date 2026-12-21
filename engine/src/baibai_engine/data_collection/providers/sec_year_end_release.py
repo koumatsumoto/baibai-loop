@@ -17,8 +17,10 @@ from baibai_engine.data_collection.providers.sec_filing_archive import (
 from baibai_engine.data_collection.providers.sec_filing_index import SecIndexDocument
 
 _INCOME_TITLE = "consolidated statements of income"
+_OPERATIONS_TITLE = "condensed consolidated statements of operations"
 _QUARTER = "three months ended"
 _YEAR = "twelve months ended"
+_FISCAL_YEAR = "fiscal year ended"
 _MONTHS = (
     "january",
     "february",
@@ -265,7 +267,8 @@ def _reported_comparison(
     headings = [
         (i, tuple(c.text.lower() for c in row if c.text))
         for i, row in enumerate(rows)
-        if tuple(c.text.lower() for c in row if c.text) in ((_QUARTER,), (_QUARTER, _YEAR))
+        if tuple(c.text.lower() for c in row if c.text)
+        in ((_QUARTER,), (_QUARTER, _YEAR), (_QUARTER, _FISCAL_YEAR))
     ]
     if len(headings) != 1:
         return None
@@ -273,7 +276,9 @@ def _reported_comparison(
     if i + 1 == len(rows):
         return None
     title = " ".join((table.prelude, *(_text([c.text for c in row]) for row in rows[:i])))
-    prefix, income_title, title = title.lower().rpartition(_INCOME_TITLE)
+    fiscal_year_layout = header == (_QUARTER, _FISCAL_YEAR)
+    statement_title = _OPERATIONS_TITLE if fiscal_year_layout else _INCOME_TITLE
+    prefix, income_title, title = title.lower().rpartition(statement_title)
     excluded = ("non-gaap", "non gaap", "adjusted", "segment")
     if not income_title:
         return None
@@ -293,9 +298,8 @@ def _reported_comparison(
     pair = (current_end, prior_end)
     if ends != (pair if len(header) == 1 else pair + pair):
         return None
-    revenues = [
-        row for row in rows[i + 2 :] if row and row[0].text.lower() in {"revenue", "net sales"}
-    ]
+    revenue_labels = {"net revenue"} if fiscal_year_layout else {"revenue", "net sales"}
+    revenues = [row for row in rows[i + 2 :] if row and row[0].text.lower() in revenue_labels]
     profits = [
         row
         for row in rows[i + 2 :]
@@ -313,7 +317,9 @@ def _reported_comparison(
         and revenue[2:] == expected_revenue_usd
         and profit[2:] == expected_operating_income_usd
     )
-    if require_usd and not (explicit_usd or tied_to_annual_usd):
+    # The fiscal-year layout needs the same audited annual revenue and operating
+    # income columns, even if the exhibit states USD explicitly.
+    if require_usd and not (tied_to_annual_usd or (explicit_usd and not fiscal_year_layout)):
         return None
     return revenue[0], revenue[1], profit[0], profit[1]
 
