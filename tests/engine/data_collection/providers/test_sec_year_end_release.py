@@ -252,3 +252,47 @@ def test_competing_current_filing_or_release_is_not_a_fetch_lead(extra):
         read_sec_year_end_release_lead(sub, annual, cutoff=_CUTOFF, has_complete_quarter=False)
         is None
     )
+
+
+# JBL uses this exact GAAP presentation in its Aug. 31, 2026 results:
+# SEC accession 0001628280-26-063890, jbl-20260930ex991.htm.
+# Use the same fixed annuals and clock as the ADI transport fixture.
+_JBL_OPERATIONS_SHAPE = (
+    _EXHIBIT.replace(
+        b"CONSOLIDATED STATEMENTS OF INCOME", b"CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS"
+    )
+    .replace(b"Twelve Months Ended", b"Fiscal Year Ended")
+    .replace(b">Revenue</td>", b">Net revenue</td>")
+)
+
+
+def test_jbl_operations_shape_requires_unchanged_audited_usd_annuals():
+    value = _read(exhibit_body=_JBL_OPERATIONS_SHAPE)
+    original = _read()
+    assert value is not None
+    assert original is not None
+    assert value == replace(
+        original, exhibit_receipt_id=value.exhibit_receipt_id, exhibit_sha256=value.exhibit_sha256
+    )
+
+    explicit_usd = _JBL_OPERATIONS_SHAPE.replace(b"(In thousands,", b"(In thousands of USD,")
+    assert _read(exhibit_body=explicit_usd, expected_annual_operating_income_usd=None) is None
+    assert _read(exhibit_body=explicit_usd.replace(b"15,179,047", b"15,179,046")) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS", b"Adjusted Results"),
+        (
+            b"CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS",
+            b"NON-GAAP CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS",
+        ),
+        (b"Fiscal Year Ended", b"Fiscal Year Ended October 31"),
+        (b"Net revenue", b"Segment net revenue"),
+        (b"Three Months Ended", b"Nine Months Ended"),
+        (b"Nov. 1, 2025", b"Oct. 31, 2025"),
+    ],
+)
+def test_jbl_operations_shape_does_not_substitute_near_matches(before, after):
+    assert _read(exhibit_body=_JBL_OPERATIONS_SHAPE.replace(before, after)) is None
