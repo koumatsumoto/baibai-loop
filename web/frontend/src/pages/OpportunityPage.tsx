@@ -1,5 +1,5 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react'
 import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
@@ -19,7 +19,7 @@ import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
 import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
-import { reportFocusTarget } from '../lib/nav'
+import { REPORT_WIDE_VIEW, reportFocusTarget } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -204,6 +204,32 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   )
 }
 
+function subscribeReportWidth(onChange: () => void) {
+  const media = window.matchMedia(REPORT_WIDE_VIEW)
+  media.addEventListener('change', onChange)
+  return () => media.removeEventListener('change', onChange)
+}
+
+const readReportWidth = () => window.matchMedia(REPORT_WIDE_VIEW).matches
+const observeNoWidth = () => () => {}
+const showReportList = () => true
+
+function OpportunityListPane({ items, selected, withDetail }: {
+  items: OpportunityItem[]; selected: string | null; withDetail: boolean
+}) {
+  // A direct narrow detail does not need the list, but keep it once the reader has opened it.
+  const [mount, setMount] = useState<'kept-report-list' | 'deferred-report-list'>(withDetail ? 'deferred-report-list' : 'kept-report-list')
+  const kept = mount === 'kept-report-list'
+  const wide = useSyncExternalStore(kept ? observeNoWidth : subscribeReportWidth, kept ? showReportList : readReportWidth, showReportList)
+  if (withDetail && !wide) return null
+  if (!kept) setMount('kept-report-list')
+  return (
+    <div className={withDetail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
+      <OpportunityList items={items} selected={selected} />
+    </div>
+  )
+}
+
 const SHARE_CLASS_NAMES = new Map([
   ['common', '普通株'], ['ordinary', '普通株'], ['adr', 'ADR'], ['preferred', '優先株'],
 ])
@@ -316,9 +342,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       )}
       {view?.status === 'ready' && (
         <div className={detail ? 'grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]' : 'max-w-2xl'}>
-          <div className={detail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
-            <OpportunityList items={view.items} selected={selected} />
-          </div>
+          <OpportunityListPane items={view.items} selected={selected} withDetail={detail !== undefined} />
           {detail && (
             <section aria-label={`${current.label}、${detail.ticker}、${shareClass}の評価詳細`} className="grid min-w-0 scroll-mt-3 gap-2 md:scroll-mt-16" ref={detailPanel} tabIndex={-1}>
               <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 type-body underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
