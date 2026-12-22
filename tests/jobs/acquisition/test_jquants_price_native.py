@@ -60,7 +60,8 @@ class Client:
 def test_named_close_observes_one_unadjusted_provider_row(
     monkeypatch, capsys, tmp_path, ticker, close, volume
 ):
-    from baibai_jobs.acquisition import jquants_price_native as price
+    from baibai_jobs.acquisition import jquants_observe_close as price
+    from baibai_jobs.acquisition import jquants_price_native as batch
     from baibai_jobs.cli import main
 
     # Known values in synthetic envelopes, not retained provider originals.
@@ -78,14 +79,12 @@ def test_named_close_observes_one_unadjusted_provider_row(
     monkeypatch.setattr(price, "datetime", Clock)
     monkeypatch.setattr(requests, "Session", lambda: session)
     monkeypatch.setattr(
-        price, "Boto3R2Store", lambda **_: pytest.fail("named observation opened R2")
+        batch, "Boto3R2Store", lambda **_: pytest.fail("named observation opened R2")
     )
     (tmp_path / "pyproject.toml").touch()
     (tmp_path / "engine/src/baibai_engine").mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
-    assert (
-        main(["jquants-price-native", "observe-close", "--ticker", ticker, "--session", day]) == 0
-    )
+    assert main(["jquants-observe-close", "--ticker", ticker, "--session", day]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
     assert json.loads(captured.out) == {
@@ -129,7 +128,7 @@ def test_named_close_observes_one_unadjusted_provider_row(
 def test_named_close_never_falls_back_or_retries(
     monkeypatch, capsys, status, edits, cursor, row_mode, message
 ):
-    from baibai_jobs.acquisition import jquants_price_native as price
+    from baibai_jobs.acquisition import jquants_price_native as batch
     from baibai_jobs.cli import main
 
     row = {"Date": DAY.isoformat(), "Code": "24360", "C": 451, "Vo": 29_200, **edits}
@@ -145,13 +144,12 @@ def test_named_close_never_falls_back_or_retries(
     monkeypatch.setenv("JQUANTS_API_KEY", "fixture-key")
     monkeypatch.setattr(requests, "Session", lambda: session)
     monkeypatch.setattr(
-        price, "Boto3R2Store", lambda **_: pytest.fail("named observation opened R2")
+        batch, "Boto3R2Store", lambda **_: pytest.fail("named observation opened R2")
     )
     assert (
         main(
             [
-                "jquants-price-native",
-                "observe-close",
+                "jquants-observe-close",
                 "--ticker",
                 "2436",
                 "--session",
@@ -168,7 +166,7 @@ def test_named_close_never_falls_back_or_retries(
 
 
 def test_named_close_rejects_incomplete_session_before_network(monkeypatch, capsys):
-    from baibai_jobs.acquisition import jquants_price_native as price
+    from baibai_jobs.acquisition import jquants_observe_close as price
     from baibai_jobs.cli import main
 
     class Clock(datetime):
@@ -183,8 +181,7 @@ def test_named_close_rejects_incomplete_session_before_network(monkeypatch, caps
     with pytest.raises(SystemExit, match="2"):
         main(
             [
-                "jquants-price-native",
-                "observe-close",
+                "jquants-observe-close",
                 "--ticker",
                 "2436",
                 "--session",
@@ -192,6 +189,16 @@ def test_named_close_rejects_incomplete_session_before_network(monkeypatch, caps
             ]
         )
     assert "not reached the scheduled close" in capsys.readouterr().err
+
+
+def test_native_batch_plan_still_requires_a_directory(capsys):
+    from baibai_jobs.cli import main
+
+    with pytest.raises(SystemExit, match="2"):
+        main(["jquants-price-native", "plan", "--start", DAY.isoformat(), "--end", DAY.isoformat()])
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "the following arguments are required: --directory" in captured.err
 
 
 def test_price_acquires_and_reads_confirmations_corrections_and_withdrawal(tmp_path):

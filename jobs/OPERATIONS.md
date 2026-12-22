@@ -273,7 +273,7 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
   --session 2026-12-16 --market-path "$PINNED_MARKET"
 ```
 
-照合済みの固定Marketが手元にない場合は、東証の同一普通株と対象立会日を別の一次資料で確認し、承認済みのJ-Quants利用範囲で引け後に `uv run --offline --no-sync baibai-jobs jquants-price-native observe-close --ticker 7131 --session 2026-12-16` を使う。指定銘柄・立会日を1回だけ照会し、無調整終値（円/株）・出来高（株）・応答の受領UTC・本文SHA-256を返す。本文は保存せず、再試行や前日値での代用もしない。立会日と受領時刻は別で、応答の受領は固定Marketや選抜への採用・評価の公開・約定の証明ではない。
+照合済みの固定Marketが手元にない場合は、東証の同一普通株と対象立会日を別の一次資料で確認し、承認済みのJ-Quants利用範囲で引け後に `uv run --offline --no-sync baibai-jobs jquants-observe-close --ticker 7131 --session 2026-12-16` を使う。指定銘柄・立会日を1回だけ照会し、無調整終値（円/株）・出来高（株）・応答の受領UTC・本文SHA-256を返す。本文は保存せず、再試行や前日値での代用もしない。立会日と受領時刻は別で、応答の受領は固定Marketや選抜への採用・評価の公開・約定の証明ではない。
 
 <a id="shared-observations"></a>
 **共有観測を調べる。** 個社の `opportunity evidence` にある共有本文は読み直さない。別の本文や入力の識別情報・未生成モデルを確認するには、同じ市場・Runs・世代の `uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` に `--subject` で対象IDを渡す。IDが不明なときだけ `--subject` なしで一覧を読み、`subjects[].subject` から選ぶ。次の一覧ページに進むときだけ `next_after_subject` を `--after-subject` に渡す。
