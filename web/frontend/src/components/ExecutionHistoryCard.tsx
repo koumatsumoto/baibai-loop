@@ -1,17 +1,13 @@
 import type { ReactNode } from 'react'
 
 import type { ExecutionView } from '../api/types'
+import { formatGroupedDecimal } from '../lib/format'
 import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { cn } from '../lib/utils'
 import { NumericText } from './NumericText'
 import { YenAmount } from './YenAmount'
 import { Badge } from './ui/badge'
 import { Card, CardDisclosureSummary } from './ui/card'
-
-function groupExact(value: string): string {
-  const [whole = '', fraction] = value.split('.')
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : `.${fraction}`)
-}
 
 function ExecutionMetric({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
@@ -43,7 +39,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                       {item.company_name && <span className="type-meta type-numeric text-muted-foreground">{item.ticker}</span>}
                     </dd>
                   </div>
-                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><NumericText className="font-medium" text={`${groupExact(item.price_yen)}円`} /></ExecutionMetric>
+                  <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><NumericText className="font-medium" text={`${formatGroupedDecimal(item.price_yen)}円`} /></ExecutionMetric>
                   <ExecutionMetric label="数量">{item.quantity.toLocaleString('ja-JP')}</ExecutionMetric>
                   {!buy && (
                     <ExecutionMetric label="損益">
@@ -61,12 +57,12 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                     <CardDisclosureSummary>買付明細<span className="sr-only">（{item.ticker}、{item.occurred_on}）</span></CardDisclosureSummary>
                     <ul className="grid gap-1 border-l-2 pl-3">
                       {item.purchase_lots.map((lot, lotIndex) => {
-                        const quantity = lot.quantity.split('/').map(groupExact).join('/')
+                        const quantity = lot.quantity.split('/').map(formatGroupedDecimal).join('/')
                         return (
                           <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1" key={`${lot.occurred_on}:${lotIndex}`}>
                             <time className="type-numeric" dateTime={lot.occurred_on}>{lot.occurred_on}</time>
                             <span>数量 {lot.quantity.includes('/') ? <span className="type-numeric">{quantity}</span> : <NumericText text={quantity} />}{lot.converted && '（売却時換算）'}</span>
-                            <span>買付単価 <NumericText text={`${groupExact(lot.price_yen)}円`} />{lot.converted && '（買付時）'}</span>
+                            <span>買付単価 <NumericText text={`${formatGroupedDecimal(lot.price_yen)}円`} />{lot.converted && '（買付時）'}</span>
                             {lot.converted && <span>取得額 <YenAmount value={lot.cost_yen} /></span>}
                           </li>
                         )
