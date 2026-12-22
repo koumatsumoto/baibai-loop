@@ -64,10 +64,15 @@ export function formatUnitPriceYen(value: number): string {
   return unitPriceFormatter.format(value)
 }
 
-export function formatLocalAmount(value: string, currency: 'JPY' | 'USD'): string {
+/** Group the integer digits without rounding or removing any fractional digits. */
+export function formatGroupedDecimal(value: string): string {
   const [whole, decimals] = value.split('.')
   const amount = (whole ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return `${amount}${decimals === undefined ? '' : `.${decimals}`} ${currency}`
+  return `${amount}${decimals === undefined ? '' : `.${decimals}`}`
+}
+
+export function formatLocalAmount(value: string, currency: 'JPY' | 'USD'): string {
+  return `${formatGroupedDecimal(value)} ${currency}`
 }
 
 /** Round a modeled per-share amount for display only: whole yen or cents. */
