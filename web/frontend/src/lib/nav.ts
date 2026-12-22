@@ -7,9 +7,13 @@ export const ACTIONS_URL =
 export const EXECUTION_HISTORY_PATH = '/portfolio/executions'
 export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
 
+export function startsMarketListAtTop(location: Partial<Pick<Location, 'state'>>, navigation: NavigationType) {
+  return navigation !== 'POP' && location.state?.marketListTop === true
+}
+
 // History restoration, report selection and fragment links each own their scroll position.
-export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'>, navigation: NavigationType) {
-  return navigation === 'PUSH' && previousPath !== next.pathname && !next.hash
+export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'> & Partial<Pick<Location, 'state'>>, navigation: NavigationType) {
+  return !next.hash && (startsMarketListAtTop(next, navigation) || (navigation === 'PUSH' && previousPath !== next.pathname))
 }
 
 export function reportFocusTarget(panel: HTMLElement, hash: string, navigation: NavigationType, sameSelection: boolean) {
