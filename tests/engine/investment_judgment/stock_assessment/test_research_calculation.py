@@ -109,6 +109,94 @@ def _waiting_input():
     return payload
 
 
+@pytest.mark.parametrize(
+    ("market", "currency", "ticker", "price", "terminal", "cases", "against_ten"),
+    [
+        ("US", "USD", "DECK", "75.68", "83.7828470371", [("D0", "0")], [True]),
+        (
+            "JP",
+            "JPY",
+            "6267",
+            "4325",
+            "4735.15",
+            [("D0", "0"), ("D50 条件付き", "50")],
+            [False, False],
+        ),
+    ],
+)
+def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
+    tmp_path, capsys, market, currency, ticker, price, terminal, cases, against_ten
+):
+    path = tmp_path / "assessment.json"
+    path.write_text(
+        json.dumps(
+            {
+                "market": market,
+                "currency": currency,
+                "ticker": ticker,
+                "share_class": "common",
+                "quote_date": "2026-12-21" if market == "US" else "2026-12-22",
+                "as_of": "2026-12-22",
+                "horizon_end": "2027-06-30",
+                "quote_price": price,
+                "author": "author",
+                "conclusion": "undetermined",
+                "rationale": "test case",
+                "countercase": "test case",
+                "revisit_when": "next filing",
+                "current_value_per_share": "10",
+                "ex_distribution_comparison": {
+                    "excluded_eligible_distribution_pv_per_share": "1",
+                    "evidence_label": "fixture",
+                },
+                "evidence": [{"label": "fixture"}],
+                "scenarios": [
+                    {"label": label, "terminal_value": terminal, "distributions": dist}
+                    for label, dist in cases
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    original = path.read_bytes()
+    command = ["calculate", "--opportunity-fees", str(path)]
+    for buy, sell in [("0", "0"), ("30", "30"), ("59.5", "200")]:
+        assert workspace_cli.main([*command, buy, sell]) == 0
+        output = json.loads(capsys.readouterr().out)
+        assert (output["market"], output["currency"], output["ticker"]) == (
+            market,
+            currency,
+            ticker,
+        )
+        assert output["quote_price"] == price
+        assert output["quote_date"] == ("2026-12-21" if market == "US" else "2026-12-22")
+        assert output["horizon_end"] == "2027-06-30"
+        assert (output["entry_fee_bps"], output["terminal_sale_fee_bps"]) == (buy, sell)
+        assert len(output["scenarios"]) == len(cases)
+        for row, (label, dist), exceeds_ten in zip(
+            output["scenarios"], cases, against_ten, strict=True
+        ):
+            assert (row["label"], row["distributions"]) == (label, dist)
+            entry_factor = 1 + Decimal(buy) / 10000
+            net = Decimal(terminal) * (1 - Decimal(sell) / 10000) + Decimal(dist)
+            actual = Decimal(row["return_fraction_after_fees"])
+            expected = (net - Decimal(price) * entry_factor) / (Decimal(price) * entry_factor)
+            assert abs(actual - expected) < Decimal("1e-26")
+            assert abs(Decimal(row["break_even_entry_price"]) - net / entry_factor) < Decimal(
+                "1e-22"
+            )
+            if (buy, sell) == ("30", "30"):
+                assert (actual > Decimal("0.1")) is exceeds_ten
+                if label != "D0" or market == "US":
+                    assert f"{actual * 100:.1f}" == "10.0"
+    for buy, sell in [("-1", "0"), ("0", "10000"), ("NaN", "0")]:
+        assert workspace_cli.main([*command, buy, sell]) == 2
+        error = capsys.readouterr()
+        assert not error.out
+        assert error.err.startswith("error: ")
+    assert path.read_bytes() == original
+
+
 def test_waiting_paths_compare_same_cash_after_release_fees_and_eligible_distributions(
     tmp_path, capsys
 ):
