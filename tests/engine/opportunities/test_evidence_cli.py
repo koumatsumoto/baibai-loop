@@ -1,6 +1,7 @@
 """L3 reads one issuer and its L2 industry/macro context from the same Runs snapshot."""
 
 import json
+from datetime import UTC, date, datetime
 from hashlib import sha256
 
 import pytest
@@ -349,3 +350,83 @@ def test_optional_edinet_storage_stop_preserves_saved_issuer_context(
     assert calls == [f"fixed-inputs/edinet/v1/selections/{selection}.json", "closed"]
     assert "R2OperationStopped" in captured.err
     assert "private test sentinel" not in captured.err
+
+
+@pytest.mark.parametrize(
+    ("submitted", "book_date", "book_scope", "has_ratio", "expected"),
+    [
+        ("2026-05-14 15:45", "2026-09-30", "consolidated", True, True),
+        ("2026-09-30 00:01", "2026-09-30", "consolidated", True, False),
+        ("2026-09-29T15:01:00+00:00", "2026-09-30", "consolidated", True, False),
+        ("2026-10-01 15:45", "2026-09-30", "consolidated", True, False),
+        ("unknown", "2026-09-30", "consolidated", True, False),
+        (None, "2026-09-30", "consolidated", True, False),
+        ("2026-05-14 15:45", None, "consolidated", True, False),
+        ("2026-05-14 15:45", "2026-09-30", "nonconsolidated", True, False),
+        ("2026-05-14 15:45", "2026-09-30", "consolidated", False, False),
+    ],
+)
+def test_older_same_scope_interim_balance_filing_is_identified_in_named_evidence(
+    tmp_path, capsys, submitted, book_date, book_scope, has_ratio, expected
+):
+    # 7505: the May EDINET half-year filing and the November earnings release
+    # share a fiscal year and consolidation scope, but not a balance sheet.
+    seed = generation()
+    financial = seed.result("company_financials", "1234").model_copy(update={"subject": "7505"})
+    ratio = 4_092_301_000 / 18_708_099_200 if has_ratio else None
+    financial.payload["financial"] = {
+        "net_cash_to_market_cap": ratio,
+        "edinet_reported_balances": {
+            "document_type": "160",
+            "source_doc_id": "S100Y3LN",
+            "source_submit_datetime": submitted,
+            "consolidation_basis": "consolidated",
+            "filing_fiscal_period": {"start": "2025-10-01", "end": "2026-09-30"},
+            "measurement_date": {"date": None, "reason": "fact_date_not_retained"},
+            "amounts": {"cash": 5_347_380_000, "debt": 1_255_079_000, "net_cash": 4_092_301_000},
+        },
+        "book_equity": {
+            "statement_basis": book_scope,
+            "measurement_date": book_date,
+            "disclosure_number": "20261110572093",
+            "disclosed_at": "2026-11-11",
+        },
+    }
+    fixed = seed.model_copy(
+        update={
+            "as_of": date(2026, 11, 27),
+            "evaluation_time": datetime(2026, 11, 28, tzinfo=UTC),
+            "models": (financial,),
+        }
+    )
+    runs = tmp_path / "runs.sqlite"
+    assert publish_generation(fixed, path=runs)
+    before = runs.read_bytes()
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        "JP",
+        "--generation-id",
+        fixed.generation_id,
+        "--subject",
+        "7505",
+    ]
+    for options in ([], ["--model", "company_financials"]):
+        assert main([*args, *options]) == 0
+        result = json.loads(capsys.readouterr().out)
+        if expected:
+            assert result["reported_balance_filing"] == {
+                "edinet_source_doc_id": "S100Y3LN",
+                "edinet_source_submit_date": "2026-05-14",
+                "jquants_book_measurement_date": "2026-09-30",
+                "ratios": ["net_cash_to_market_cap"],
+            }
+            assert "valuation_scope_warning" not in result
+        else:
+            assert "reported_balance_filing" not in result
+        observed = result["observation"] if options else result["models"][0]
+        assert observed == financial.model_dump(mode="json")
+    assert runs.read_bytes() == before

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Set
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 from typing import cast
 
@@ -117,30 +117,61 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
 
 
 def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object] | None:
-    """Identify the older annual balance filing without inferring individual fact dates."""
+    """Identify an older balance filing without inferring individual fact dates."""
     balances, book = financial.get("edinet_reported_balances"), financial.get("book_equity")
     if (
         not isinstance(balances, dict)
-        or balances.get("document_type") not in ("120", "130")
         or not isinstance(book, dict)
         or not (ratios := _edinet_balance_ratios(financial))
     ):
         return None
-    period, doc_id = balances.get("filing_fiscal_period"), balances.get("source_doc_id")
-    if not isinstance(period, dict) or not isinstance(doc_id, str) or not doc_id:
-        return None
-    fiscal_end, book_date = period.get("end"), book.get("measurement_date")
-    if not isinstance(fiscal_end, str) or not isinstance(book_date, str):
+    doc_id, book_date = balances.get("source_doc_id"), book.get("measurement_date")
+    if not isinstance(doc_id, str) or not doc_id or not isinstance(book_date, str):
         return None
     try:
-        fiscal_day, book_day = date.fromisoformat(fiscal_end), date.fromisoformat(book_date)
+        book_day = date.fromisoformat(book_date)
     except ValueError:
         return None
-    if fiscal_day >= book_day:
+
+    document_type = balances.get("document_type")
+    if document_type == "160":
+        edinet_scope, book_scope = balances.get("consolidation_basis"), book.get("statement_basis")
+        if edinet_scope == "non_consolidated":
+            edinet_scope = "nonconsolidated"
+        submitted_at = balances.get("source_submit_datetime")
+        if (
+            edinet_scope not in ("consolidated", "nonconsolidated")
+            or edinet_scope != book_scope
+            or not isinstance(submitted_at, str)
+        ):
+            return None
+        try:
+            submitted = datetime.fromisoformat(submitted_at)
+        except ValueError:
+            return None
+        # The filing day bounds its actual balances; it is not their measurement date.
+        source_day = (
+            submitted.astimezone(JST).date() if submitted.tzinfo is not None else submitted.date()
+        )
+        date_key = "edinet_source_submit_date"
+    elif document_type in ("120", "130"):
+        period = balances.get("filing_fiscal_period")
+        fiscal_end = period.get("end") if isinstance(period, dict) else None
+        if not isinstance(fiscal_end, str):
+            return None
+        try:
+            source_day = date.fromisoformat(fiscal_end)
+        except ValueError:
+            return None
+        date_key = "edinet_fiscal_year_end"
+    else:
+        return None
+
+    if source_day >= book_day:
         return None
     return {
         "edinet_source_doc_id": doc_id,
-        "edinet_fiscal_year_end": fiscal_day.isoformat(),
+        date_key: source_day.isoformat(),
         "jquants_book_measurement_date": book_day.isoformat(),
         "ratios": ratios,
     }
