@@ -952,7 +952,7 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
     if missing in {"facts_row", "prior_index"}:
         checkpoint = read_sec_intake_current(store).checkpoint
         assert (_CIK, _ACC_A) in checkpoint.pending
-        primary = read_retained_sec_filing(
+        primary, _ = read_retained_sec_filing(
             store,
             cik=_CIK,
             accession=_ACC_A,

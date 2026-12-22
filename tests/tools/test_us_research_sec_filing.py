@@ -2,7 +2,7 @@
 
 import json
 import stat
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
 
@@ -96,11 +96,13 @@ def test_reads_the_complete_primary_filing_while_companyfacts_is_still_pending(
         "accession": sec._ACC_A,
         "period_end": "2026-09-30",
         "source_url": refs.cover.url,
+        "accepted_at": datetime.fromisoformat(sec._ACCEPTED).isoformat(),
         "received_at": refs.cover.received_at.isoformat(),
         "body_sha256": sha256(original).hexdigest(),
         "original_html": original.decode(),
     }
     assert out.read_bytes() == (canonical_json(saved) + "\n").encode()
+    assert datetime.fromisoformat(saved["accepted_at"]) < refs.cover.received_at
     assert "Reported operating income: 0 USD" in saved["original_html"]
     out.write_text("prior private work")
     reads = len(store.get_keys), len(store.head_keys)

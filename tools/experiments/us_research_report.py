@@ -363,7 +363,7 @@ def build_parser() -> _Parser:
     close.add_argument("--ticker", required=True)
     close.add_argument("--cutoff", required=True)
     filing = commands.add_parser(
-        "sec-filing", help="read one retained SEC primary filing into a private file"
+        "sec-filing", help="read one retained SEC filing with separate acceptance and receipt times"
     )
     filing.add_argument("--cik", required=True)
     filing.add_argument("--accession", required=True)
@@ -462,7 +462,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             stage = "retained SEC filing"
             try:
                 with closing(store):
-                    raw = read_retained_sec_filing(
+                    raw, accepted_at = read_retained_sec_filing(
                         store,
                         cik=args.cik,
                         accession=args.accession,
@@ -482,6 +482,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     "accession": raw.query.accession,
                     "period_end": args.period_end,
                     "source_url": raw.query.url,
+                    "accepted_at": accepted_at,
                     "received_at": raw.received_at,
                     "body_sha256": raw.body_sha256,
                     "original_html": raw.body.decode("utf-8"),
