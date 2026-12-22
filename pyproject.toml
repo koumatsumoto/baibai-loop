@@ -20,7 +20,7 @@ dependencies = [
   "pydantic>=2.13.4",
   "pyarrow>=25.0.1",
   # PDF読取の既知脆弱性を解消したpatchを下限に保つ（#1696）。
-  "pypdf[crypto]>=6.21.4",
+  "pypdf[crypto]>=7.2.0",
   "python-dotenv>=1.0.0",
   "pyyaml>=6.0.0",
   "requests>=2.34.2",
