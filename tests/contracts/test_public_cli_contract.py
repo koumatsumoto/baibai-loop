@@ -31,7 +31,8 @@ def test_research_cli_exposes_research_inputs_without_trade_instructions() -> No
 
 
 def test_opportunity_cli_exposes_evidence_and_reviewed_assessments() -> None:
-    assert _choices(build_opportunity_parser()) == {"evidence", "draft", "digest", "save", "list"}
+    expected = {"evidence", "draft", "digest", "save", "list", "retained-jp-close"}
+    assert _choices(build_opportunity_parser()) == expected
 
 
 @pytest.mark.parametrize(

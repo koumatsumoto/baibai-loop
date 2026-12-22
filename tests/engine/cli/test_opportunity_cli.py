@@ -12,12 +12,19 @@ from tests.helpers.model_generation import (
     publish_generation,
     publish_machine_generation,
 )
+from tests.helpers.price_native import project_price_records
 
 from baibai_engine.cli.app import main
 from baibai_engine.cli.investment_judgment import main as judgment_main
 from baibai_engine.machine_analysis.generation.contracts import GenerationSubject
+from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
+from baibai_engine.storage.sqlite.source_cache import read as market_read
+from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+    LakeStoreOrigin,
+    write_lake_store_origin,
+)
 
 
 @pytest.mark.parametrize(
@@ -77,6 +84,102 @@ def test_selected_l2_observation_is_not_an_assessment_or_an_execution_quote(
     output = capsys.readouterr()
     assert output.out == ""
     assert reason in output.err
+
+
+def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
+    tmp_path, capsys, monkeypatch
+):
+    market = tmp_path / "fixed-market.sqlite"
+    # JPX Dec 16 public ordinary close ¥3,540 (p. 103); the other rows/actions are synthetic.
+    project_price_records(
+        market,
+        [
+            {
+                "Code": ticker + "0",
+                "Date": session,
+                **dict.fromkeys(("O", "H", "L", "C"), close),
+                "Vo": 1_000,
+                "Va": 1_000 * close,
+                "AdjFactor": factor,
+                "ExRT": action,
+            }
+            for ticker, session, close, factor, action in [
+                ("7131", "2026-12-16", 3540, 1, None),
+                ("7131", "2026-12-17", 1775, 0.5, "1"),
+                ("285A", "2026-12-16", 99.6, 1, None),
+                ("285A", "2026-12-18", 99.9, 1, None),
+            ]
+        ],
+    )
+    adjusted = read_price_bars(
+        market, start=date(2026, 12, 16), end=date(2026, 12, 17), tickers=("7131",)
+    )
+    assert adjusted["7131"][0].price == 1770
+
+    args = ["opportunity", "retained-jp-close", "--market-path", str(market)]
+    request = ["--ticker", "7131", "--session", "20261216"]
+    assert main([*args, *request]) == 1
+    missing_origin = capsys.readouterr()
+    assert not missing_origin.out
+    assert "market_origin_not_recorded" in missing_origin.err
+
+    origin = LakeStoreOrigin("fixture-jp-20261218", "a" * 64)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        write_lake_store_origin(connection, origin)
+        # An old or partial projected row does not establish the session's retained coverage.
+        connection.execute(
+            "INSERT INTO jquants_daily_bars(ticker,traded_at,close) VALUES ('7131','2026-12-19',1700)"
+        )
+        connection.execute(
+            "INSERT INTO jquants_daily_bars(ticker,traded_at,close,volume) "
+            "VALUES ('9948','2026-12-18',100,0)"
+        )
+    before = market.read_bytes()
+    trace = []
+    connect = market_read.connect_read_only
+
+    def traced(path):
+        connection = connect(path)
+        assert connection.execute("PRAGMA query_only").fetchone()[0] == 1
+        connection.set_trace_callback(trace.append)
+        return connection
+
+    monkeypatch.setattr(market_read, "connect_read_only", traced)
+    assert main([*args, *request]) == 0
+    output = capsys.readouterr()
+    assert not output.err
+    assert json.loads(output.out) == {
+        "market": "JP",
+        "ticker": "7131",
+        "session": "2026-12-16",
+        "close_yen": 3540.0,
+        "volume": 1000.0,
+        "price_basis": "unadjusted_daily_close",
+        "source": "jquants.daily_bars",
+        "release_id": origin.release_id,
+        "release_manifest_sha256": origin.release_manifest_sha256,
+    }
+    origin_read = next(
+        i for i, statement in enumerate(trace) if "FROM lake_store_origin" in statement
+    )
+    quote_read = next(
+        i for i, statement in enumerate(trace) if "JOIN jquants_daily_bars" in statement
+    )
+    assert trace.index("BEGIN") < origin_read < quote_read
+    assert main([*args, "--ticker", "285a", "--session", "2026-12-16"]) == 0
+    fractional = json.loads(capsys.readouterr().out)
+    assert (fractional["ticker"], fractional["close_yen"]) == ("285A", 99.6)
+
+    for ticker, session, reason in (
+        ("7131", "2026-12-18", "retained_jp_close_not_found"),
+        ("9948", "2026-12-18", "retained_jp_close_not_found"),
+        ("7131", "2026-12-19", "retained_jp_price_coverage_unavailable"),
+    ):
+        assert main([*args, "--ticker", ticker, "--session", session]) == 1
+        rejected = capsys.readouterr()
+        assert not rejected.out
+        assert reason in rejected.err
+    assert market.read_bytes() == before
 
 
 def test_legacy_jp_evidence_keeps_market_observation_with_issuer_only(tmp_path, capsys):

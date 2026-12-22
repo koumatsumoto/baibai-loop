@@ -266,6 +266,13 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で選抜は変えない。
 
+日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。
+
+```bash
+uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 7131 \
+  --session 2026-12-16 --market-path "$PINNED_MARKET"
+```
+
 <a id="shared-observations"></a>
 **共有観測を調べる。** 個社の `opportunity evidence` にある共有本文は読み直さない。別の本文や入力の識別情報・未生成モデルを確認するには、同じ市場・Runs・世代の `uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` に `--subject` で対象IDを渡す。IDが不明なときだけ `--subject` なしで一覧を読み、`subjects[].subject` から選ぶ。次の一覧ページに進むときだけ `next_after_subject` を `--after-subject` に渡す。
 
