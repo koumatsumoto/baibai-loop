@@ -71,13 +71,19 @@ def test_seal_done_means_ready_not_context_closed(tmp_path, monkeypatch, progres
     market = market_store(tmp_path / CANARY / "market.sqlite")
     backup = writer.backup_to_new_file
     digest = writer.sha256_file
+    calls = []
 
     def observed_backup(*args, **kwargs):
         assert_started(progress, "seal")
+        assert_started(progress, "seal.backup")
+        calls.append("backup")
         return backup(*args, **kwargs)
 
     def observed_digest(*args, **kwargs):
         assert_started(progress, "seal")
+        assert "phase=seal.backup state=done elapsed_seconds=" in progress.flushed
+        assert_started(progress, "seal.sha256")
+        calls.append("sha256")
         if failure:
             raise ValueError(CANARY)
         return digest(*args, **kwargs)
@@ -91,12 +97,15 @@ def test_seal_done_means_ready_not_context_closed(tmp_path, monkeypatch, progres
         ):
             pytest.fail("failed seal must not be yielded")
         assert_started(progress, "seal")
+        assert_started(progress, "seal.sha256")
     else:
         with writer.sealed_sqlite_snapshot(
             sqlite_path=market, mirror_root=tmp_path / "mirror"
         ) as sealed:
             assert sealed.path.is_file()
+            assert "phase=seal.sha256 state=done elapsed_seconds=" in progress.flushed
             assert "phase=seal state=done elapsed_seconds=" in progress.flushed
+    assert calls == ["backup", "sha256"]
     assert CANARY not in progress.getvalue()
 
 

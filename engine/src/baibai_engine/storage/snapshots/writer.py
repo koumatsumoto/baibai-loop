@@ -173,12 +173,16 @@ def sealed_sqlite_snapshot(
             )
             if free_bytes < required:
                 raise LakeBuildError("insufficient disk space for a sealed SQLite snapshot")
+            backup_started = _phase_progress("seal.backup")
             schema_version = backup_to_new_file(sqlite_path, sealed)
+            _phase_progress("seal.backup", backup_started)
             if schema_version != SQLITE_SCHEMA_VERSION:
                 raise LakeBuildError(
                     f"market SQLite schema: {schema_version}; expected {SQLITE_SCHEMA_VERSION}"
                 )
+            hash_started = _phase_progress("seal.sha256")
             digest = sha256_file(sealed)
+            _phase_progress("seal.sha256", hash_started)
             ref = SQLiteSnapshotSourceRef(
                 kind="sqlite_snapshot",
                 source_id=f"market-v{schema_version}-{digest[:24]}",
