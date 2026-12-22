@@ -118,10 +118,6 @@ class USDiscoverySelection:
     def includes_financial_screening(self) -> bool:
         return isinstance(self.policy, USMultiPathPolicy)
 
-    @property
-    def tickers(self) -> tuple[str, ...]:
-        return tuple(row.instrument_id for row in self.rows if row.admits_research)
-
 
 type ScreeningResult = DiscoverySelection | USDiscoverySelection
 

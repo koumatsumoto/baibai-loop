@@ -251,7 +251,9 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     financial = saved.generation.inputs["financial"]
     assert financial.descriptor["financial_inputs_sha256"] == digest.hexdigest()
     assert financial.sha256 in saved.selection.generation_id
-    assert saved.selection.result.tickers == (candidate["instrument_id"],)
+    assert [row.instrument_id for row in saved.selection.result.rows if row.admits_research] == [
+        candidate["instrument_id"]
+    ]
 
 
 def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
@@ -361,7 +363,9 @@ def test_roster_provenance_does_not_change_short_close_or_research_readback(tmp_
     (candidate,) = _read(restored)["candidates"]
     assert candidate["symbol"] == "GOOG"
     assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
-    assert saved.selection.result.tickers == (candidate["instrument_id"],)
+    assert [row.instrument_id for row in saved.selection.result.rows if row.admits_research] == [
+        candidate["instrument_id"]
+    ]
 
 
 def test_financial_match_can_publish_with_current_targets_observed_at_the_close(tmp_path):
