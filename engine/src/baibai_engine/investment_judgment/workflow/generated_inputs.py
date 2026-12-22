@@ -178,6 +178,19 @@ def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object
     }
 
 
+def _reported_lease_adjustment(
+    amounts: dict[str, JsonValue], after_capex: float
+) -> dict[str, float]:
+    lease = amounts.get("financing_lease_repayments_cash_effect")
+    # The signed outflow is separately reported in financing CF; add it once.
+    if (type(lease) is int or (type(lease) is float and isfinite(lease))) and lease <= 0:
+        return {
+            "financing_lease_repayments_cash_effect": lease,
+            _AFTER_REPORTED_LEASE: after_capex + lease,
+        }
+    return {}
+
+
 def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, object]]:
     # 中間報告の書類年度は実測期間とは限らない。同じ原表内の報告額だけで差を示す。
     flows = values.get("edinet_reported_flows")
@@ -215,14 +228,22 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
             and cast(float, capex) >= 0
             and after_capex == cast(float, ocf) - cast(float, capex)
         ):
+            lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
+            scope = (
+                "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
+                "借入金・社債の元本は含めない。"
+                if lease
+                else "取得の内訳、リース・借入返済を示すものではない。"
+            )
             return {
                 "reported_cash_after_capex": {
                     **basis,
                     "capex_ppe_and_intangible_reported": capex,
                     _AFTER_PPE_AND_INTANGIBLE: after_capex,
+                    **lease,
                     "interpretation": (
                         "営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
-                        "取得の内訳、リース・借入返済を示すものではない。"
+                        f"{scope}"
                         "維持投資額の推定・年率換算・FCF・分配余力ではない。"
                     ),
                 },
@@ -256,13 +277,11 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         after_capex = ocf - ppe - intangible
         measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
         excluded = ""
-        lease = amounts.get("financing_lease_repayments_cash_effect")
-        # The signed outflow is separately reported in financing CF; add it once.
-        if (type(lease) is int or (type(lease) is float and isfinite(lease))) and lease <= 0:
-            result["financing_lease_repayments_cash_effect"] = lease
-            result[_AFTER_REPORTED_LEASE] = after_capex + lease
+        lease = _reported_lease_adjustment(amounts, after_capex)
+        if lease:
             measures += "と、財務CFに別掲のリース返済後の額"
             excluded = "借入金・社債の元本は含めない。"
+        result.update(lease)
         result.update(
             {
                 "capex_intangible_reported": intangible,
