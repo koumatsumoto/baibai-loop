@@ -284,13 +284,13 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
 
 **日本株の調査を途中で保存する場合**は、`baibai-engine investment-judgment company-research` を使う。手元だけで新しく始めるなら `APP_DB` に未作成の私有パスを指定し、続きは同じDBを使う。本番Appの調査を引き継ぐ場合は[Appの作業コピー](#application-db-を反映する)を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
-**日米共通の評価を書く。** 株式クラスと権利を確かめ、`quote_date` は無調整価格の現地立会日、`as_of` は評価日とする。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。下の `digest` は保存時と同じ原稿の必須項目を査読前に検証し、査読用のSHA-256を返す。一株価値を付けた新規・更新稿には、`report_context`（企業概要、財務と成長）と `ex_distribution_comparison` が必要。`draft` は本文を整形して手元で読むときだけ使う。
+**日米共通の評価を書く。** 株式クラスと権利を確かめ、`quote_date` は無調整価格の現地立会日、`as_of` は評価日とする。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。下の `digest --for-review` は保存時と同じ原稿の必須項目を査読前に検証し、査読用のSHA-256を返す。一株価値を付けた新規・更新稿には、`report_context`（企業概要、財務と成長）と `ex_distribution_comparison` が必要。`draft` は本文を整形して手元で読むときだけ使う。
 
 ```bash
-uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
+uv run baibai-engine opportunity digest --for-review --assessment "$ASSESSMENT"
 ```
 
-**独立に査読して保存する。** 別の担当が[独立に検証した原稿](../docs/reference/stock-assessment.md#independent-second-pass)について、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
+**独立に査読して保存する。** 別の担当が[独立に検証した原稿](../docs/reference/stock-assessment.md#independent-second-pass)について、`digest --for-review` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
 
 ```bash
 (

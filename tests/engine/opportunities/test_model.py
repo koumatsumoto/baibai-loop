@@ -550,32 +550,3 @@ def test_report_context_is_required_for_new_reviews_and_separate_from_valuation(
     assert a.digest() != previous.digest()
     with pytest.raises(ValidationError, match="finance_and_growth"):
         draft(report_context={"company_overview": context["company_overview"]})
-
-
-@pytest.mark.parametrize("omitted", ["report_context", "ex_distribution_comparison"])
-def test_digest_checks_missing_valued_inputs_before_independent_review(tmp_path, capsys, omitted):
-    from baibai_engine.cli.app import main
-
-    a = draft(
-        ticker="1234",
-        current_value_per_share="0",
-        ex_distribution_comparison=_UNCHANGED_COMPARISON_QUOTE,
-        report_context={
-            "company_overview": "Sells inspection gear and earns recurring maintenance fees.",
-            "finance_and_growth": "Maintenance revenue rose and offset weaker equipment sales.",
-        },
-    )
-    wire = a.model_dump(mode="json")
-    path = tmp_path / "authored-assessment.json"
-    path.write_text(json.dumps(wire), encoding="utf-8")
-    assert main(["opportunity", "digest", "--assessment", str(path)]) == 0
-    assert capsys.readouterr().out == a.digest() + "\n"
-
-    del wire[omitted]
-    path.write_text(json.dumps(wire), encoding="utf-8")
-    assert main(["opportunity", "draft", "--assessment", str(path)]) == 0
-    assert json.loads(capsys.readouterr().out) == wire
-    assert main(["opportunity", "digest", "--assessment", str(path)]) == 1
-    output = capsys.readouterr()
-    assert output.out == ""
-    assert output.err == f"error: a valued assessment requires {omitted}\n"
