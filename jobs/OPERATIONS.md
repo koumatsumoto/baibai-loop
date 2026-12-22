@@ -304,6 +304,8 @@ uv run baibai-engine opportunity digest --for-review --assessment "$ASSESSMENT"
 
 **正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。
 
+**保存・起動の直前。** 現行の `main`、対象市場の正本、稼働中・待機中のwriter（旧SHAを含む全実行元）を照合し、writerがあれば待つ。例外は、原稿・独立査読の署名・対象市場を固定済みで、唯一のwriterが現行`main`から起動した `cloud-external-assessment.yml` の一実行であり、実行名ではなく実際の操作が `collect` で、その実行元と呼び出し先の定義からKabumap・Monexの取得と引渡し（同一実行内の既知の `acquire` / `handoff` ジョブ）に限ると確認できた場合。`stage_confirmed_partial` や操作不明は対象外とし、外部評価の処理中のデータは原稿に取り込まない。共通統合・Market/Runsの切替・mainの更新やWeb配備・同市場の別writer・範囲不明の実行があれば待ち、市場別排他・正本SHA・旧行保持・読戻しは省略しない。
+
 ```bash
 unset SOURCE_SHA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
