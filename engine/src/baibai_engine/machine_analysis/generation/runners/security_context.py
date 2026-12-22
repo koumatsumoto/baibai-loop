@@ -20,6 +20,8 @@ from baibai_engine.machine_analysis.models.market_context.snapshot import (
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import PriceCalendar
 
+type SectorPeerSamples = dict[str, tuple[tuple[date, date], dict[str, float]]]
+
 
 def build_security_market_contexts(
     *,
@@ -30,6 +32,7 @@ def build_security_market_contexts(
     prepared: PreparedMarketContext,
     price_bars_by_ticker: Mapping[str, Sequence[PriceBar]],
     calendar: PriceCalendar,
+    peer_samples: SectorPeerSamples | None = None,
 ) -> dict[str, dict[str, object]]:
     """同じ生成で固定したmaster・共有価格だけから個別状態を返す。"""
     if (
@@ -41,9 +44,9 @@ def build_security_market_contexts(
         raise ValueError("prepared market context does not match the requested scope")
     start = asof_date - timedelta(days=SECURITY_LOOKBACK_CALENDAR_DAYS)
 
-    # Bound retained peer values by the master population even when illiquid
-    # targets have many different pairs of endpoints. A miss recomputes exactly.
-    samples: dict[str, tuple[tuple[date, date], dict[str, float]]] = {}
+    # Keep just the last exact window per sector in this prepared generation.
+    # Illiquid subjects with other endpoints still recompute the peer values.
+    samples = {} if peer_samples is None else peer_samples
     contexts: dict[str, dict[str, object]] = {}
     for ticker in tickers:
         bars = [

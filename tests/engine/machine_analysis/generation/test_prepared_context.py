@@ -8,6 +8,7 @@ import pytest
 from tests.helpers.market_context import fixture_market_master
 from tests.helpers.screening_sqlite import insert_daily_bars_from_closes
 
+from baibai_engine.machine_analysis.generation import inputs as generation_inputs
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     build_market_snapshot,
     prepare_market_context_from_bars,
@@ -15,7 +16,11 @@ from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
 from baibai_engine.machine_analysis.generation.runners.security_context import (
     build_security_market_contexts,
 )
-from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
+from baibai_engine.machine_analysis.models.market_context.activity import MarketConditions
+from baibai_engine.machine_analysis.observations.prices.adjusted_prices import (
+    price_ticker_batches,
+    read_price_bars,
+)
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
@@ -151,6 +156,89 @@ def test_sector_candidates_keep_common_peers_and_each_tickers_exact_endpoints(
             assert sector["peer_median_return_20d"] == pytest.approx(
                 (100 + 349**2) / (100 + 329**2) - 1
             )
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_issuer_batches_reuse_only_the_current_sector_window(tmp_path, monkeypatch, sparse):
+    path = tmp_path / "market.sqlite"
+    tickers = tuple(str(index) for index in range(1000, 1197))
+    bars = {
+        ticker: [
+            PriceBar(ASOF - timedelta(days=23 - day), 100.0 + index + day * (1 + index % 4), None)
+            for day in range(23)
+        ]
+        for index, ticker in enumerate(tickers)
+    }
+    if sparse:
+        bars[tickers[-3]].pop(2)  # Different exact 20-trade start; no substitute price.
+        bars[tickers[-1]] = []
+    master = fixture_market_master(
+        LATEST, tuple((ticker, ticker, "プライム", "機械", "011") for ticker in tickers)
+    )
+    prepared = prepare_market_context_from_bars(
+        sqlite_path=path,
+        asof_date=ASOF,
+        master=master,
+        bars_by_ticker=bars.items(),
+        subjects=tickers,
+    )
+    calendar = price_calendar({}, as_of=ASOF)
+    shared = generation_inputs._MarketPriceInputs(
+        calendar=calendar,
+        adjustment_events={},
+        day_states={},
+        turnover_values={},
+        prepared=prepared,
+        benchmark_prices={},
+        market_conditions=MarketConditions(benchmark_prices={}, calendar=calendar),
+    )
+    batches = tuple(price_ticker_batches(tickers))
+    assert [len(batch) for batch in batches] == [64, 64, 64, 5]
+    monkeypatch.setattr(
+        generation_inputs,
+        "iter_price_bar_batches",
+        lambda *_args, **_kwargs: ((batch, {key: bars[key] for key in batch}) for batch in batches),
+    )
+    series_type = type(next(iter(prepared.series_by_ticker.values())))
+    original_price_on = series_type.price_on
+    calls = 0
+
+    def count(self, day):
+        nonlocal calls
+        calls += 1
+        return original_price_on(self, day)
+
+    monkeypatch.setattr(series_type, "price_on", count)
+    baseline = {
+        ticker: context["relative"] and context["relative"]["sector"]
+        for batch in batches
+        for ticker, context in build_security_market_contexts(
+            sqlite_path=path,
+            tickers=batch,
+            asof_date=ASOF,
+            prepared=prepared,
+            price_bars_by_ticker=bars,
+            calendar=calendar,
+        ).items()
+    }
+    assert calls == (2352 if sparse else 1576)
+
+    # A fresh stream over the same fixture is a separate generation, never a cache hit.
+    for _ in range(2):
+        calls = 0
+        result = list(generation_inputs._issuer_prices(path, subjects=tickers, shared=shared))
+        assert tuple(row.ticker for row in result) == tickers
+        assert {
+            row.ticker: row.context["relative"] and row.context["relative"]["sector"]
+            for row in result
+        } == baseline
+        assert calls == (1176 if sparse else 394)
+    if sparse:
+        assert baseline[tickers[-1]] is None
+        assert (
+            baseline[tickers[-3]]["comparison_start_date"]
+            != baseline[tickers[0]]["comparison_start_date"]
+        )
 
 
 def test_prepared_scope_cannot_change_dates(context_store: Path) -> None:
