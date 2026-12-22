@@ -288,7 +288,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
     <Table>
       <TableHeader className="bg-muted/60 type-body"><TableRow className="hover:bg-transparent">
         <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
-        <TableHead className="text-right">数量 / 指値</TableHead>
+        <TableHead className="text-right">残数量 / 指値</TableHead>
         <TableHead className="text-right">予約額</TableHead>
         <TableHead className="pr-5 text-right sm:pr-6">期限</TableHead>
       </TableRow></TableHeader>

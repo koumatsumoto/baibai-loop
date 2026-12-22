@@ -150,6 +150,27 @@ describe('Dashboard valuation display', () => {
     expect(html.match(/取引所（自動振分）/g)).toHaveLength(2)
   })
 
+  it('distinguishes the remaining order quantity from the original quantity after a partial fill', () => {
+    // The 2331 broker-fact fixture opens a sale of 200, fills 100 and keeps 100 outstanding.
+    const sale: ReservationView = {
+      reservation_id: 'partial-sale', side: 'sell', ticker: '2331', sector: 'サービス業',
+      remaining_quantity: 100, price_guard_yen: '1000', reserved_yen: 0,
+      expires_at: '2026-07-20T15:30:00+09:00', expiry_label: '本日中', route_label: null,
+    }
+    const orders = (reservations: ReservationView[]) => renderToStaticMarkup(createElement(PendingOrdersCard, {
+      reservations, generatedAt: '2026-07-20T12:00:00+09:00',
+    }))
+    const partial = orders([sale])
+    expect(partial).toContain('>残数量 / 指値</th>')
+    expect(partial).toContain('>1 件</span>')
+    expect(renderedText(partial)).toContain('売却2331')
+    expect(renderedText(partial)).toContain('100 株× ￥1,000')
+    expect(renderedText(partial)).not.toContain('200 株')
+    const fullyFilled = orders([])
+    expect(fullyFilled).toContain('>0 件</span>')
+    expect(fullyFilled).not.toContain('>2331<')
+  })
+
   it('distinguishes passed deadlines using the generated view, not now or a reported expiry label', () => {
     const base: ReservationView = {
       reservation_id: 'base', side: 'buy', ticker: '1111', sector: '合成',
