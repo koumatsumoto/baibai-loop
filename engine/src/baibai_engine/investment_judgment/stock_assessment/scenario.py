@@ -59,6 +59,13 @@ class ReturnProjection:
     annualized_return_pct: Decimal
 
 
+def proportional_fee_factors(entry_bps: Decimal, sale_bps: Decimal) -> tuple[Decimal, Decimal]:
+    """Convert explicit buy and sale fees from basis points to amount factors."""
+    if not (0 <= entry_bps < 10000 and 0 <= sale_bps < 10000):
+        raise ValueError("entry and terminal sale fees must be at least 0 and below 10000 bps")
+    return 1 + entry_bps / 10000, 1 - sale_bps / 10000
+
+
 def _terminal_wealth(projection: Projection) -> Decimal:
     return projection.terminal_value_per_share_yen + projection.cash_distribution_per_share_yen
 

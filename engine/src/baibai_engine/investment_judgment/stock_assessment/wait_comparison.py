@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from baibai_engine.investment_judgment.contracts import _date
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
     Projection,
+    proportional_fee_factors,
     required_total_value,
     required_value_over_years,
 )
@@ -107,8 +108,9 @@ def waiting_paths(
                 years=Decimal(days) / 365,
                 required_annual_return_pct=required_annual_return_pct,
             )
-        entry_factor = 1 + terms.entry_fee_bps / 10000
-        exit_factor = 1 - terms.terminal_sale_fee_bps / 10000
+        entry_factor, exit_factor = proportional_fee_factors(
+            terms.entry_fee_bps, terms.terminal_sale_fee_bps
+        )
         now_outlay = quantity * reference_price * entry_factor
         limit_outlay = quantity * limit * entry_factor
         if limit_outlay > cash:
