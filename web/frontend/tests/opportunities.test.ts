@@ -36,7 +36,8 @@ const frame = {
 function renderListWithHint(items: OpportunityItem[]) {
   const info = vi.spyOn(infoHint, 'InfoHint')
   try {
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items, selected: null }))))
     const hint = info.mock.calls
       .filter(([props]) => props.label === 'レポート一覧')
       .map(([props]) => renderToStaticMarkup(props.children)).join('')
@@ -119,6 +120,28 @@ describe('published opportunities', () => {
     expect(renderListWithHint([]).html).not.toContain('aria-label="レポート一覧の説明"')
   })
 
+  it.each([
+    ['jp', { market: 'JP', currency: 'JPY', ticker: '2436',
+      quote_price: '451', comparison_quote_price: '443.22', current_value_per_share: '445.53',
+      value_discount: '0.005184836037977240589859268736', value_upside: '0.005211858670637606606200081224',
+      rationale: '予想配当8円の現在価値7.78円を比較に用いる。' }, '0.5%', '約443 JPY'],
+    ['us', { market: 'US', currency: 'USD', ticker: 'EBF', primary_mic: 'XNYS',
+      quote_price: '18.31', comparison_quote_price: '17.26', current_value_per_share: '19.55',
+      value_discount: '0.1171355498721227621483375959', value_upside: '0.1326767091541135573580533024',
+      rationale: '配当の額面合計1.05 USDを比較に用い、時間価値は織り込まない。' }, '11.7%', '17.26 USD'],
+  ] as const)('explains the shared comparison without replacing the published dividend basis (%s)', (route, comparison, discount, price) => {
+    const saved = parseOpportunityView({ ...frame, market: comparison.market, items: [{ ...item, ...comparison }] }, route)
+    const { html, hint } = renderListWithHint(saved.items)
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+
+    expect(hint).toContain('そのレポートで見込む配当分（現行方式では現在価値）')
+    expect(html).toContain(`>${discount}</span>`)
+    expect(html).not.toContain('現行方式では現在価値')
+    expect(detail).toContain(`比較価格（試算） ${price}`)
+    expect(detail).toContain(comparison.rationale)
+    expect(saved.items[0].comparison_quote_price).toBe(comparison.comparison_quote_price)
+  })
+
   describe.each([
     ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
   ] as const)('%s conclusion contract', (route, market, currency) => {
@@ -172,8 +195,8 @@ describe('published opportunities', () => {
       expect(rows[0]).toContain('>0.5%</span>')
       expect(rows[1]).toContain('>0.0%</span>')
       expect(html).not.toContain('現地通貨、税・売買費用控除前')
-      expect(html).not.toContain('受け取ると見込む配当')
-      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、受け取ると見込む配当の現在価値を基準価格から引いた金額です。収益率や利益確率とは別です。')
+      expect(html).not.toContain('そのレポートで見込む配当分')
+      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、基準価格からそのレポートで見込む配当分（現行方式では現在価値）を引いた試算です。収益率や利益確率とは別です。')
       expect(hint).toContain('収益率：現地通貨、税・売買費用控除前')
       expect(hint).not.toContain('目盛りは一覧で共通')
       for (const label of ['割安を支持', '不支持', '未確定']) expect(hint).toContain(`>${label}</span>`)
