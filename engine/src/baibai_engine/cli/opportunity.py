@@ -8,7 +8,7 @@ import os
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -49,6 +49,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also resolve retained Japanese single-company cash-flow sources; optional R2 read",
     )
+    jp_close = commands.add_parser(
+        "retained-jp-close",
+        help="read one unadjusted J-Quants close from an explicit fixed Market store",
+        description=(
+            "Read only the requested ticker and session from an already verified Market copy. "
+            "This is not proof of screening adoption, a first receipt, or a trade."
+        ),
+    )
+    jp_close.add_argument("--ticker", required=True, help="four-character JP code")
+    jp_close.add_argument("--session", type=date.fromisoformat, required=True)
+    jp_close.add_argument("--market-path", type=Path, required=True, help="fixed Market SQLite")
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
@@ -64,6 +75,46 @@ def build_parser() -> argparse.ArgumentParser:
             "--db", type=Path, required=True, help="dedicated opportunity database"
         )
     return parser
+
+
+def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
+    from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
+    from baibai_engine.machine_analysis.observations.prices.price_reader import read_ticker_bars
+    from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+        LakeStoreOriginError,
+        read_lake_store_origin_from_connection,
+    )
+    from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
+    from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
+
+    ticker = normalize_ticker(args.ticker)
+    try:
+        with closing(connect_read_only(args.market_path)) as connection:
+            connection.execute("BEGIN")
+            origin = read_lake_store_origin_from_connection(connection)
+            if origin is None:
+                raise ValueError("market_origin_not_recorded")
+            bars = read_ticker_bars(connection, {args.session: {ticker}})
+    except LakeStoreOriginError as exc:
+        raise ValueError("market_origin_invalid") from exc
+    except (JQuantsProviderError, SQLiteSchemaError, sqlite3.Error) as exc:
+        raise ValueError("fixed_market_read_failed") from exc
+    if bars is None:
+        raise ValueError("retained_jp_price_coverage_unavailable")
+    if not bars or bars[0].close <= 0:
+        raise ValueError("retained_jp_close_not_found")
+    bar = bars[0]
+    return {
+        "market": "JP",
+        "ticker": bar.ticker,
+        "session": bar.traded_at.isoformat(),
+        "close_yen": bar.close,
+        "volume": bar.volume,
+        "price_basis": "unadjusted_daily_close",
+        "source": "jquants.daily_bars",
+        "release_id": origin.release_id,
+        "release_manifest_sha256": origin.release_manifest_sha256,
+    }
 
 
 def _cash_flow_evidence(
@@ -194,6 +245,8 @@ def main(argv: list[str] | None = None, /) -> int:
             if args.market == "JP":
                 args.subject = normalize_ticker(args.subject)
             print(json.dumps(_evidence(args), ensure_ascii=False, allow_nan=False))
+        elif args.command == "retained-jp-close":
+            print(json.dumps(_retained_jp_close(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "list":
             rows = read_current(args.db, market=args.market)
             print(
