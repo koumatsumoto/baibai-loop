@@ -461,11 +461,11 @@ describe('Dashboard valuation display', () => {
     }
   })
 
-  it('distinguishes negative and zero realized amounts from explicit unknown', () => {
-    for (const [value, expected] of [[-3_000, '-￥3,000'], [0, '￥0'], [null, '—']] as const) {
+  it('distinguishes confirmed realized amounts from an unresolved total', () => {
+    for (const [value, expected] of [[-3_000, '-￥3,000'], [0, '￥0'], [3_000, '+￥3,000'], [null, '未確定']] as const) {
       const html = render(dashboard({ realized_gross_pnl_yen: value }))
-      expect(html).toContain('累積確定損益')
-      expect(html).toContain(expected)
+      const amount = html.match(/>累積確定損益<\/p><p[^>]*>[^<]+<\/p><\/div><\/div><span[^>]*>([^<]+)<\/span>/)?.[1]
+      expect(amount).toBe(expected)
     }
   })
 

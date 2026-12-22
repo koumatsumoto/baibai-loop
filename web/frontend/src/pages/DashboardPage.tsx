@@ -125,7 +125,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             { label: '現金', value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
             { label: '予約', value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
             { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : <>取得原価比 <NumericText text={formatHoldingPnlPct(unrealizedPnlPct)} /></>, color: null, tone: 'pnl' as const },
-            { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const },
+            { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const, unresolvedLabel: '未確定' },
           ].map((metric) => (
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-5 sm:px-6" key={metric.label}>
               <div className="flex min-w-0 items-center gap-3">
@@ -136,9 +136,11 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
                   <p className="mt-0.5 type-meta text-muted-foreground">{metric.detail}</p>
                 </div>
               </div>
-              {metric.priceBased && metric.value === null && unvaluedHoldings.length > 0
-                ? <span className="shrink-0 type-body font-semibold text-muted-foreground">未評価</span>
-                : <YenAmount className="shrink-0 type-body font-semibold sm:text-base" tone={metric.tone} value={metric.value} />}
+              {metric.value === null && metric.unresolvedLabel
+                ? <span className="text-muted-foreground shrink-0 type-body font-semibold sm:text-base">{metric.unresolvedLabel}</span>
+                : metric.priceBased && metric.value === null && unvaluedHoldings.length > 0
+                  ? <span className="shrink-0 type-body font-semibold text-muted-foreground">未評価</span>
+                  : <YenAmount className="shrink-0 type-body font-semibold sm:text-base" tone={metric.tone} value={metric.value} />}
             </div>
           ))}
         </div>
