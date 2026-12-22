@@ -196,6 +196,28 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
         assert error.err.startswith("error: ")
     assert path.read_bytes() == original
 
+    authored = json.loads(original)
+    authored["evidence"][0]["label"] = "Corrected private comparison evidence"
+    path.write_text(json.dumps(authored), encoding="utf-8")
+    assert workspace_cli.main([*command, "30", "30"]) == 2
+    error = capsys.readouterr()
+    assert not error.out
+    assert error.err == (
+        "error: Value error, ex_distribution_comparison must identify one existing evidence label\n"
+    )
+
+    # Field-level exception text can contain the input; it remains undisclosed here.
+    authored["evidence"][0] = {"label": "fixture", "public_url": "https://example.com:private-data"}
+    path.write_text(json.dumps(authored), encoding="utf-8")
+    assert workspace_cli.main([*command, "30", "30"]) == 2
+    error = capsys.readouterr()
+    assert not error.out
+    assert error.err == "error: invalid opportunity assessment; check it with opportunity draft\n"
+
+    missing = tmp_path / "private-filename.json"
+    assert workspace_cli.main(["calculate", "--opportunity-fees", str(missing), "30", "30"]) == 2
+    assert capsys.readouterr() == ("", "error: could not read assessment JSON\n")
+
 
 def test_waiting_paths_compare_same_cash_after_release_fees_and_eligible_distributions(
     tmp_path, capsys

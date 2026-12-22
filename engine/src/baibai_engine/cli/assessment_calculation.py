@@ -57,13 +57,26 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _opportunity_fees(path: Path, entry_bps: str, terminal_sale_bps: str) -> dict[str, object]:
-    raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise ValueError("could not read assessment JSON") from None
+    raw = json.loads(text, object_pairs_hook=unique_json_object)
     try:
         assessment = OpportunityAssessment.model_validate(raw)
-    except ValidationError:
-        raise ValueError(
-            "invalid opportunity assessment; check it with opportunity draft"
-        ) from None
+    except ValidationError as error:
+        # Cross-field rules use fixed model messages; field errors may contain raw input.
+        reason = next(
+            (
+                item["msg"]
+                for item in error.errors(
+                    include_input=False, include_context=False, include_url=False
+                )
+                if not item["loc"] and item["type"] == "value_error"
+            ),
+            "invalid opportunity assessment; check it with opportunity draft",
+        )
+        raise ValueError(reason) from None
 
     entry, sale = finite_decimal(entry_bps), finite_decimal(terminal_sale_bps)
     scenarios: list[dict[str, object]] = []
