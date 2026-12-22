@@ -63,7 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
-    digest = commands.add_parser("digest", help="print the exact assessment digest for review")
+    digest = commands.add_parser("digest", help="print the exact assessment digest")
+    digest.add_argument(
+        "--for-review", action="store_true", help="check new assessment requirements before hashing"
+    )
     save = commands.add_parser("save", help="save the assessment and its independent review")
     for command in (draft, digest, save):
         command.add_argument("--assessment", type=Path, required=True)
@@ -259,6 +262,8 @@ def main(argv: list[str] | None = None, /) -> int:
             if args.command == "draft":
                 print(assessment.model_dump_json(indent=2))
             elif args.command == "digest":
+                if args.for_review:
+                    assessment.require_new_reviewed_inputs()
                 print(assessment.digest())
             else:
                 review = OpportunityReview.model_validate(
