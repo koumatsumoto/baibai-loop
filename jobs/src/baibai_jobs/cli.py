@@ -27,6 +27,7 @@ _COMMANDS = {
     "jquants-calendar-native": "baibai_jobs.acquisition.jquants_calendar_native",
     "jquants-master-native": "baibai_jobs.acquisition.jquants_master_native",
     "jquants-price-native": "baibai_jobs.acquisition.jquants_price_native",
+    "jquants-observe-close": "baibai_jobs.acquisition.jquants_observe_close",
     "jquants-margin-alerts-native": "baibai_jobs.acquisition.jquants_margin_alerts_native",
     "jquants-short-sale-reports-native": (
         "baibai_jobs.acquisition.jquants_short_sale_reports_native"
