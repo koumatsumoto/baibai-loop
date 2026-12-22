@@ -95,7 +95,7 @@ function candidateList(items: OpportunityItem[]) {
   }
   const choices = rows.map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
-    const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
+    const { Icon, color, label } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
     const comparisonReady = item.comparison_quote_price != null
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
@@ -118,6 +118,7 @@ function candidateList(items: OpportunityItem[]) {
             <span className="text-right">
               <span className="flex items-center justify-end gap-1">
                 <Icon aria-hidden="true" className={`size-4 ${color}`} />
+                <span aria-hidden="true">{item.conclusion === 'supported' ? '支持' : label}</span>
                 <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
                 {valueOnly != null ? '推定1株価値' : <>割安度{comparisonReady && <span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span>}</>}
               </span>
