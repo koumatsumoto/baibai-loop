@@ -123,6 +123,7 @@ export function AppShell({ displayed }: SystemInfoProps) {
                 className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 type-body font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
                 to={activeHref ?? inactiveHref}
+                state={!isPortfolio && activeHref ? { marketListTop: true } : undefined}
               >
                 {isPortfolio ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
                 {item.label}

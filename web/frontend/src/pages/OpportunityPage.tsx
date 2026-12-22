@@ -19,7 +19,7 @@ import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
 import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
-import { REPORT_WIDE_VIEW, reportFocusTarget } from '../lib/nav'
+import { REPORT_WIDE_VIEW, reportFocusTarget, startsMarketListAtTop } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -306,7 +306,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       focusTarget?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
-      document.getElementById(`candidate-${previous}`)?.focus()
+      if (!startsMarketListAtTop(location, navigation)) document.getElementById(`candidate-${previous}`)?.focus()
     } else if (navigation === 'PUSH' && location.state?.focusMarket === market) {
       // The market route remounts the link that the user just activated.
       activeMarketLink.current?.focus({ preventScroll: true })
