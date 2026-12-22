@@ -323,6 +323,10 @@ class OpportunityAssessment(_Record):
         canonical = encode_json(self.model_dump(mode="json"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    def draft_public_view(self) -> dict[str, Any]:
+        """Show an unsigned preview of this assessment's public fields."""
+        return _public_assessment_view(self, self.digest())
+
 
 class OpportunityReview(_Record):
     assessment_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -351,66 +355,69 @@ class ReviewedOpportunity(_Record):
 
     def public_view(self) -> dict[str, Any]:
         """Project only public fields; percentage-like results are fractional decimal strings."""
-        a = self.assessment
-        quote = a.quote_price
-        out = a.model_dump(
-            mode="json",
-            include={
-                "market",
-                "ticker",
-                "company_name",
-                "sector",
-                "share_class",
-                "primary_mic",
-                "currency",
-                "as_of",
-                "quote_date",
-                "quote_price",
-                "horizon_end",
-                "conclusion",
-                "report_context",
-                "rationale",
-                "countercase",
-                "revisit_when",
-                "gi_effect",
-                "model_assessments",
-                "current_value_per_share",
-                "probability_kind",
-                "probability_basis",
-            },
+        return _public_assessment_view(self.assessment, self.assessment_id)
+
+
+def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> dict[str, Any]:
+    quote = a.quote_price
+    out = a.model_dump(
+        mode="json",
+        include={
+            "market",
+            "ticker",
+            "company_name",
+            "sector",
+            "share_class",
+            "primary_mic",
+            "currency",
+            "as_of",
+            "quote_date",
+            "quote_price",
+            "horizon_end",
+            "conclusion",
+            "report_context",
+            "rationale",
+            "countercase",
+            "revisit_when",
+            "gi_effect",
+            "model_assessments",
+            "current_value_per_share",
+            "probability_kind",
+            "probability_basis",
+        },
+    )
+    values = []
+    weighted_profit = Decimal(0)
+    gain_probability = Decimal(0)
+    for scenario in a.scenarios:
+        profit = scenario.profit_per_share(quote)
+        values.append(
+            {
+                **scenario.model_dump(mode="json"),
+                "profit_per_share": _number(profit),
+                "return_fraction": _number(profit / quote),
+            }
         )
-        values = []
-        weighted_profit = Decimal(0)
-        gain_probability = Decimal(0)
-        for scenario in a.scenarios:
-            profit = scenario.profit_per_share(quote)
-            values.append(
-                {
-                    **scenario.model_dump(mode="json"),
-                    "profit_per_share": _number(profit),
-                    "return_fraction": _number(profit / quote),
-                }
-            )
-            if scenario.probability is not None:
-                weighted_profit += scenario.probability * profit
-                if profit > 0:  # breaking even is not a gain
-                    gain_probability += scenario.probability
-        weighted = a.probability_kind is not None
-        v = a.current_value_per_share
-        comparison = a.comparison_quote_price
-        return {
-            **out,
-            "assessment_id": self.assessment_id,
-            "evidence": [source.public_view() for source in a.evidence],
-            "scenarios": values,
-            "comparison_quote_price": _number(comparison) if comparison is not None else None,
-            "value_discount": _number((v - comparison) / v)
-            if comparison is not None and v is not None and v > 0
-            else None,
-            "value_upside": _number((v - comparison) / comparison)
-            if comparison is not None and v is not None
-            else None,
-            "expected_profit_per_share": _number(weighted_profit) if weighted else None,
-            "expected_return": _number(weighted_profit / quote) if weighted else None,
-            "probability_of_gain": _number(gain_probability) if weighted else None,
-        }
+        if scenario.probability is not None:
+            weighted_profit += scenario.probability * profit
+            if profit > 0:  # breaking even is not a gain
+                gain_probability += scenario.probability
+    weighted = a.probability_kind is not None
+    v = a.current_value_per_share
+    comparison = a.comparison_quote_price
+    return {
+        **out,
+        "assessment_id": assessment_id,
+        "evidence": [source.public_view() for source in a.evidence],
+        "scenarios": values,
+        "comparison_quote_price": _number(comparison) if comparison is not None else None,
+        "value_discount": _number((v - comparison) / v)
+        if comparison is not None and v is not None and v > 0
+        else None,
+        "value_upside": _number((v - comparison) / comparison)
+        if comparison is not None and v is not None
+        else None,
+        "expected_profit_per_share": _number(weighted_profit) if weighted else None,
+        "expected_return": _number(weighted_profit / quote) if weighted else None,
+        "probability_of_gain": _number(gain_probability) if weighted else None,
+    }
