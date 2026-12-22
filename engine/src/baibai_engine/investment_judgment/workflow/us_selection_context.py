@@ -19,6 +19,7 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
 from baibai_engine.machine_analysis.generation.query import read_research_slice
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
+    SecReportedDuration,
     SecRevenueAmbiguity,
     sec_filing_index_url,
 )
@@ -256,8 +257,38 @@ def _read_page(
     }
 
 
+def _reported_cash_amounts(
+    ocf: object, ppe: object, period: SecReportedDuration, *, source: SecIssuerUsdObservation
+) -> dict[str, int] | None:
+    if (
+        not isinstance(ocf, SecIssuerUsdObservation)
+        or not isinstance(ppe, SecIssuerUsdObservation)
+        or ocf.concept != "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+        or ppe.concept != "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"
+    ):
+        return None
+    for fact in (ocf, ppe):
+        if (
+            (fact.period_start, fact.period_end) != (period.start, period.end)
+            or fact.companyfacts_receipt_id != source.companyfacts_receipt_id
+            or fact.companyfacts_body_sha256 != source.companyfacts_body_sha256
+            or fact.filing != source.filing
+            or not fact.amount.is_finite()
+            or fact.amount != fact.amount.to_integral_value()
+        ):
+            return None
+    operating, acquisition = int(ocf.amount), int(ppe.amount)
+    if acquisition < 0:
+        return None
+    return {
+        "operating_cash_flow": operating,
+        "capex_ppe_reported": acquisition,
+        "operating_cash_flow_after_ppe": operating - acquisition,
+    }
+
+
 def reported_issuer_cash_after_ppe(payload: dict[str, JsonValue]) -> dict[str, object] | None:
-    """10-Q は期首累計のまま。同じ SEC 原表の当期実測額だけを使う。"""
+    """同じ SEC 原表の通期または期首累計で、設備取得後の営業CFを示す。"""
     if payload.get("source") != "sec_edgar" or payload.get("market") != "US":
         return None
     try:
@@ -279,34 +310,21 @@ def reported_issuer_cash_after_ppe(payload: dict[str, JsonValue]) -> dict[str, o
     if cash is None or paid is None or cash.basis != paid.basis:
         return None
     period = cash.current_period
-    ocf, ppe = cash.current, paid.current
+    ocf = cash.current
     if (
         paid.current_period != period
         or period.end != issuer.periodic_period_end
         or not isinstance(ocf, SecIssuerUsdObservation)
-        or not isinstance(ppe, SecIssuerUsdObservation)
-        or ocf.concept != "us-gaap:NetCashProvidedByUsedInOperatingActivities"
-        or ppe.concept != "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"
         or not ocf.companyfacts_receipt_id
-        or ocf.companyfacts_receipt_id != ppe.companyfacts_receipt_id
-        or ocf.companyfacts_body_sha256 != ppe.companyfacts_body_sha256
-        or ocf.filing != ppe.filing
         or ocf.filing.issuer_cik != issuer.issuer_cik
         or ocf.filing.accession != issuer.periodic_accession
         or cash.basis != ("annual" if ocf.filing.form == "10-K" else "year_to_date")
     ):
         return None
-    for fact in (ocf, ppe):
-        if (
-            (fact.period_start, fact.period_end) != (period.start, period.end)
-            or not fact.amount.is_finite()
-            or fact.amount != fact.amount.to_integral_value()
-        ):
-            return None
-    operating, acquisition = int(ocf.amount), int(ppe.amount)
-    if acquisition < 0:
+    current = _reported_cash_amounts(ocf, paid.current, period, source=ocf)
+    if current is None:
         return None
-    return {
+    result: dict[str, object] = {
         "source_doc_id": issuer.periodic_accession,
         "issuer_cik": issuer.issuer_cik,
         "period_kind": cash.basis,
@@ -314,15 +332,23 @@ def reported_issuer_cash_after_ppe(payload: dict[str, JsonValue]) -> dict[str, o
         "period_end": period.end.isoformat(),
         "scope": ocf.scope,
         "amount_unit": ocf.unit,
-        "operating_cash_flow": operating,
-        "capex_ppe_reported": acquisition,
-        "operating_cash_flow_after_ppe": operating - acquisition,
+        **current,
         "interpretation": (
             "発行体全体の営業CFから、有形固定資産の取得として報告された科目を控除。"
             "内訳は発行体の開示に従う。"
             "単独四半期への変換・年率換算はせず、FCFや分配余力を表さない。"
         ),
     }
+    prior_period = cash.prior_period
+    if prior_period == paid.prior_period and prior_period.end < period.start:
+        prior = _reported_cash_amounts(cash.prior, paid.prior, prior_period, source=ocf)
+        if prior is not None:
+            result["prior"] = {
+                "period_start": prior_period.start.isoformat(),
+                "period_end": prior_period.end.isoformat(),
+                **prior,
+            }
+    return result
 
 
 def _check_selected_filing_clock(
