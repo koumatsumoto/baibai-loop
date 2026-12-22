@@ -390,15 +390,15 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toMatch(/role="alert"|読み込めません|資産台帳がありません|保有銘柄はありません|HTTP 404|Unexpected token/)
   })
 
-  it.each([404, 503])('still reports an ordinary HTTP %i as a read failure', async status => {
+  it.each([404, 503])('gives a recovery step for an ordinary HTTP %i without mistaking it for an unpublished view', async status => {
     const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
     vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
     vi.stubGlobal('localStorage', { getItem: () => null })
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'fixture upstream detail' }, { status })))
     const html = await renderAfterReads()
     expect(html).toMatch(/role="alert"[^>]*>[\s\S]*資産・保有・未約定注文を読み込めません/)
-    expect(html).toContain(`HTTP ${status}`)
-    expect(html).not.toMatch(/未公開|公開されていません|保有銘柄はありません|fixture upstream detail/)
+    expect(html).toContain('時間をおいて再読み込みしてください。')
+    expect(html).not.toMatch(/HTTP (404|503)|未公開|公開されていません|保有銘柄はありません|fixture upstream detail/)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
       source: 'dashboard', dates: { generated: 'error', ledger: 'error', valuation: 'error' },
     })
