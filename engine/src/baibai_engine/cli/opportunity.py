@@ -63,6 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
+    draft.add_argument(
+        "--public-view",
+        action="store_true",
+        help="preview the public row from this unsigned draft; does not review or publish",
+    )
     digest = commands.add_parser("digest", help="print the exact assessment digest")
     digest.add_argument(
         "--for-review", action="store_true", help="check new assessment requirements before hashing"
@@ -260,7 +265,17 @@ def main(argv: list[str] | None = None, /) -> int:
                 _read_authored_json(args.assessment, flag="--assessment")
             )
             if args.command == "draft":
-                print(assessment.model_dump_json(indent=2))
+                if args.public_view:
+                    print(
+                        json.dumps(
+                            {"draft_public_view": assessment.draft_public_view()},
+                            ensure_ascii=False,
+                            allow_nan=False,
+                            indent=2,
+                        )
+                    )
+                else:
+                    print(assessment.model_dump_json(indent=2))
             elif args.command == "digest":
                 if args.for_review:
                     assessment.require_new_reviewed_inputs()
