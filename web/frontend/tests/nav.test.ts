@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createElement, isValidElement } from 'react'
 import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
-import { createMemoryRouter, matchRoutes, MemoryRouter, Navigate, NavigationType, RouterProvider } from 'react-router'
+import { createMemoryRouter, createPath, matchRoutes, MemoryRouter, Navigate, NavigationType, RouterProvider, type NavigateProps } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { OpportunityItem, OpportunityView } from '../src/api/types'
@@ -55,6 +55,39 @@ describe('shared primary navigation', () => {
     const element = matchRoutes(applicationRoutes, '/')?.at(-1)?.route.element
     expect(isValidElement(element) && element.type).toBe(Navigate)
     expect(isValidElement(element) && element.props).toMatchObject({ replace: true, to: '/portfolio' })
+  })
+
+  it.each([
+    ['/portfolio', ['/portfolio']],
+    ['/portfolio/executions', ['/portfolio/executions', '/portfolio']],
+    ['/opportunities/us?assessment=sample#countercase', ['/opportunities/us', '/portfolio']],
+  ] as const)('opens the portfolio directly from the home logo at %s', async (entry, expectedPathKeys) => {
+    const back = entry === '/portfolio' ? '/opportunities/jp' : entry
+    const initialEntries = back === entry ? [entry] : [back, entry]
+    const router = createMemoryRouter(applicationRoutes, { initialEntries })
+    const pathKeys = [router.state.location.pathname]
+    const stop = router.subscribe(({ location: { pathname } }) => {
+      if (pathKeys.at(-1) !== pathname) pathKeys.push(pathname)
+    })
+    try {
+      const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [entry] }, createElement(AppShell)))
+      const href = html.match(/<a\b[^>]*aria-label="Baibai Loop ホーム"[^>]*href="([^"]+)"/)?.[1]
+      expect(href).toBeDefined()
+      await router.navigate(href!, { replace: href === entry })
+      // SSR does not run the effect of the root alias. Follow its actual redirect options.
+      const leaf = router.state.matches.at(-1)?.route.element
+      if (isValidElement<NavigateProps>(leaf) && leaf.type === Navigate) {
+        await router.navigate(leaf.props.to, { replace: leaf.props.replace })
+      }
+      // AppLayout's read and loading scope remount when this key changes.
+      expect(pathKeys).toEqual(expectedPathKeys)
+      expect(router.state.location.pathname).toBe('/portfolio')
+      await router.navigate(-1)
+      expect(createPath(router.state.location)).toBe(back)
+    } finally {
+      stop()
+      router.dispose()
+    }
   })
 
   it.each([
