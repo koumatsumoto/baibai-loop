@@ -309,7 +309,19 @@ unset SOURCE_SHA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
 ```
 
-**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。その `review.assessment_sha256` を重複のないJSON配列として私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。算出済み全件の `review.assessment_sha256` は、`SOURCE_SHA` 照合済みの私有コピー `PINNED_SOURCE_FILE` から下の例のように抽出し、新規の私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+
+```bash
+node -e 'const fs = require("node:fs");
+try {
+  const {schema_version, market, records} = JSON.parse(fs.readFileSync(0, "utf8"));
+  if (schema_version !== 1 || market !== process.argv[1] || !records?.length) throw Error();
+  const ids = records.filter(r => r.assessment.current_value_per_share !== null)
+    .map(({assessment, review}) => typeof assessment.current_value_per_share === "string" ? review.assessment_sha256 : null);
+  if (ids.some(id => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) || new Set(ids).size !== ids.length) throw Error();
+  fs.writeFileSync(process.argv[2], JSON.stringify(ids) + "\n", {flag: "wx", mode: 0o600});
+} catch { console.error("固定正本から期待IDを作成できません"); process.exitCode = 1; }' -- "${MARKET:?}" "${EXPECTED_IDS_FILE:?}" < "${PINNED_SOURCE_FILE:?}"
+```
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
