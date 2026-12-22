@@ -60,25 +60,58 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
 
 
 @pytest.mark.parametrize(
-    ("operating_cash", "ppe_paid", "intangible_paid", "after_ppe", "after_both"),
+    (
+        "operating_cash",
+        "ppe_paid",
+        "intangible_paid",
+        "lease",
+        "after_ppe",
+        "after_both",
+        "after_lease",
+    ),
     [
-        (326_287_000_000, 166_436_000_000, 22, 159_851_000_000, 159_850_999_978),
-        (136_000_000, 12_532_000_000, 0, -12_396_000_000, -12_396_000_000),
-        (136_000_000, None, 22, None, None),
+        (326_287_000_000, 166_436_000_000, 22, None, 159_851_000_000, 159_850_999_978, None),
+        (136_000_000, 12_532_000_000, 0, 0, -12_396_000_000, -12_396_000_000, -12_396_000_000),
+        (136_000_000, None, 22, -4, None, None, None),
         # 3834: published non-consolidated H1 S100ZFIH p.13, in JPY.
-        (1_416_000_000, 275_000_000, 1_171_000_000, 1_141_000_000, -30_000_000),
-        (100, 40, None, 60, None),
-        (100, 40, -7, 60, None),
-        (100, 40, False, 60, None),
-        (100, 40, "7", 60, None),
+        (1_416_000_000, 275_000_000, 1_171_000_000, None, 1_141_000_000, -30_000_000, None),
+        # 7466: consolidated H1 S100ZDLR p.14, displayed millions converted to JPY.
+        (
+            2_026_000_000,
+            226_000_000,
+            166_000_000,
+            -76_000_000,
+            1_800_000_000,
+            1_634_000_000,
+            1_558_000_000,
+        ),
+        # 9709: issuer consolidated H1 CF, displayed thousands converted to JPY.
+        (964_024_000, 27_214_000, 224_304_000, -7_054_000, 936_810_000, 712_506_000, 705_452_000),
+        (100, 40, None, -7, 60, None, None),
+        (100, 40, -7, None, 60, None, None),
+        (100, 40, False, None, 60, None, None),
+        (100, 40, "7", None, 60, None, None),
+        (100, 40, 10, 7, 60, 50, None),
+        (100, 40, 10, False, 60, 50, None),
+        (100, 40, 10, "-7", 60, 50, None),
     ],
 )
 def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_unknown(
-    tmp_path, capsys, operating_cash, ppe_paid, intangible_paid, after_ppe, after_both
+    tmp_path,
+    capsys,
+    operating_cash,
+    ppe_paid,
+    intangible_paid,
+    lease,
+    after_ppe,
+    after_both,
+    after_lease,
 ):
     runs = tmp_path / "runs"
     is_asahi_net_example = operating_cash == 1_416_000_000
-    source = "S100ZFIH" if is_asahi_net_example else "interim-fixture"
+    source = {1_416_000_000: "S100ZFIH", 2_026_000_000: "S100ZDLR"}.get(
+        operating_cash, "interim-fixture"
+    )
     basis = "non_consolidated" if is_asahi_net_example else "consolidated"
     financial = {
         "financial": {
@@ -92,6 +125,7 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
                     "operating_cash_flow": operating_cash,
                     "capex_ppe_reported": ppe_paid,
                     "capex_intangible_reported": intangible_paid,
+                    "financing_lease_repayments_cash_effect": lease,
                 },
             },
         }
@@ -148,6 +182,14 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
     evidence = detail["model_inputs"]["securities"]["1234"]
     assert evidence["company_financials"] == financial
     note = evidence.get("reported_cash_after_ppe")
+    after_lease_key = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
+    lease_key = "financing_lease_repayments_cash_effect"
+    if after_lease is None:
+        assert note is None or (after_lease_key not in note and lease_key not in note)
+    else:
+        assert note[lease_key] == lease
+        assert note[after_lease_key] == after_lease
+        assert "借入金・社債の元本" in note["interpretation"]
     evidence_args = [
         "evidence",
         "--runs-path",
@@ -163,6 +205,10 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
         assert opportunity_main([*evidence_args, *model_args]) == 0
         packet = json.loads(capsys.readouterr().out)
         assert packet.get("reported_cash_after_ppe") == note
+        if "cash_flow_warning" in packet:
+            assert (after_lease_key in packet["cash_flow_warning"]["affected_amounts"]) is (
+                after_lease is not None
+            )
     if after_ppe is None:
         assert note is None
     else:

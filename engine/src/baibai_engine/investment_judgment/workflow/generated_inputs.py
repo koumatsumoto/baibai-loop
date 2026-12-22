@@ -32,6 +32,7 @@ _LEGACY_COMPANY_MODELS = (
     "market_context",
 )
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
+_AFTER_REPORTED_LEASE = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
 
 
 def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | None:
@@ -222,12 +223,22 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
         and (isinstance(intangible, int) or isfinite(intangible))
         and intangible >= 0
     ):
+        after_capex = ocf - ppe - intangible
+        measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
+        excluded = ""
+        lease = amounts.get("financing_lease_repayments_cash_effect")
+        # The signed outflow is separately reported in financing CF; add it once.
+        if (type(lease) is int or (type(lease) is float and isfinite(lease))) and lease <= 0:
+            result["financing_lease_repayments_cash_effect"] = lease
+            result[_AFTER_REPORTED_LEASE] = after_capex + lease
+            measures += "と、財務CFに別掲のリース返済後の額"
+            excluded = "借入金・社債の元本は含めない。"
         result.update(
             {
                 "capex_intangible_reported": intangible,
-                _AFTER_PPE_AND_INTANGIBLE: ocf - ppe - intangible,
+                _AFTER_PPE_AND_INTANGIBLE: after_capex,
                 "interpretation": (
-                    "有形のみの差と、開示された有形・無形取得控除後の営業CFを同じ原本から示す。"
+                    f"{measures}を同じ原本から示す。{excluded}"
                     "維持投資額の推定・年率換算・FCF・分配余力ではない。"
                 ),
             }
@@ -271,7 +282,11 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
             if after_ppe is not None:
                 warning["affected_amounts"] = [
                     key
-                    for key in ("operating_cash_flow_after_ppe", _AFTER_PPE_AND_INTANGIBLE)
+                    for key in (
+                        "operating_cash_flow_after_ppe",
+                        _AFTER_PPE_AND_INTANGIBLE,
+                        _AFTER_REPORTED_LEASE,
+                    )
                     if key in after_ppe
                 ]
             warnings["cash_flow_warning"] = warning
