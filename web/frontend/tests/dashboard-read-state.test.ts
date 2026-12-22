@@ -532,7 +532,7 @@ describe('dashboard wire and execution history', () => {
     const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
     expect(list).not.toMatch(/<button\b|<a\b/)
     expect(html.match(/data-slot="card"/g)).toHaveLength(1)
-    expect(html.match(/税・手数料前/g)).toHaveLength(1)
+    expect(html.match(/売却損益は税・手数料前。税務上の損益とは別/g)).toHaveLength(1)
     const rows = executionRows(list)
     expect(rows).toHaveLength(3)
     const rawRows = [...list.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => row)
@@ -588,7 +588,7 @@ describe('dashboard wire and execution history', () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
     expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.125円')
     expect(html).not.toContain('<details')
-    expect(html).not.toContain('売却損益は税・手数料前')
+    expect(html).not.toMatch(/売却損益は税・手数料前|税務上の損益/)
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
   })
 
