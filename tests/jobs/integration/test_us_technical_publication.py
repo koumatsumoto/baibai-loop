@@ -112,7 +112,9 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     us_publication_id = us_technical_publication_id(_US_ID)
     (target,) = admitted.candidate_targets()
     assert target.instrument_id == f"us:alpaca:{UUID(int=1)}"
-    assert us_result.tickers == (target.instrument_id,)
+    assert [row.instrument_id for row in us_result.rows if row.admits_research] == [
+        target.instrument_id
+    ]
     assert len(admitted.missing_current) == 2
 
     jp_publication_id = discovery_publication_id(_JP_ID)
@@ -163,8 +165,8 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     # 保存は採用候補を再計算せず、全行をそのまま市場の母集団と照合する。
     with monkeypatch.context() as patch:
         patch.setattr(
-            USDiscoverySelection,
-            "tickers",
+            USSelectionRow,
+            "admits_research",
             property(lambda self: pytest.fail("storage recomputed candidates")),
         )
         patch.setattr(
@@ -300,9 +302,9 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     )
     prior_result = read_publication(path=prior, market="US")
     assert prior_result is not None
-    assert prior_result.selection.result.tickers == tuple(
-        member.instrument_id for member in ready.technical.candidate_targets()
-    )
+    assert [
+        row.instrument_id for row in prior_result.selection.result.rows if row.admits_research
+    ] == [member.instrument_id for member in ready.technical.candidate_targets()]
     assert len(ready.technical.models) == 1
     publish_machine_generation(prior, release_id="obsolete-jp", release_sha256="0" * 64)
     before = _us_wire(prior)
@@ -354,7 +356,7 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     if next_input == "zero":
         assert disposition == "published"
         latest = read_publication(path=next_runs, market="US")
-        assert latest.selection.result.tickers == ()
+        assert not any(row.admits_research for row in latest.selection.result.rows)
         assert latest.generation.generation_id != prior_result.generation.generation_id
         assert _persisted_generation_ids(next_runs) == {latest.generation.generation_id}
     else:
@@ -564,7 +566,9 @@ def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
     result = read_publication(path=kwargs["runs"], market="US")
     assert result is not None
     assert result.generation.as_of == _FRI
-    assert result.selection.result.tickers == (f"us:alpaca:{UUID(int=1)}",)
+    assert [row.instrument_id for row in result.selection.result.rows if row.admits_research] == [
+        f"us:alpaca:{UUID(int=1)}"
+    ]
     assert result.generation.inputs["split"].descriptor["listing_session"] == _MON.isoformat()
     assert (
         result.generation.inputs["split"].descriptor["listing_received_at"]
