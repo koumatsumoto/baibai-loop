@@ -259,6 +259,7 @@ def main(argv: list[str] | None = None, /) -> int:
             if args.command == "draft":
                 print(assessment.model_dump_json(indent=2))
             elif args.command == "digest":
+                assessment.require_new_reviewed_inputs()
                 print(assessment.digest())
             else:
                 review = OpportunityReview.model_validate(
