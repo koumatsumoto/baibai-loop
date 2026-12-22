@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router'
 
-import { ApiError, UnpublishedViewError } from './client'
+import { UnpublishedViewError } from './client'
 import { readableDashboard } from './dashboard'
 import { pageReads } from './page-reads'
 import { dashboardDates, dashboardDateFailure, type SetDisplayedDates } from './system-dates'
@@ -11,8 +11,7 @@ export const DASHBOARD_UNPUBLISHED_MESSAGE = 'まだ公開されていません�
 
 function readFailure(reason: unknown): string {
   if (reason instanceof UnpublishedViewError) return DASHBOARD_UNPUBLISHED_MESSAGE
-  if (reason instanceof ApiError) return `HTTP ${reason.status}`
-  return '再読み込みしてください。'
+  return '時間をおいて再読み込みしてください。'
 }
 
 export function useDashboard() {
