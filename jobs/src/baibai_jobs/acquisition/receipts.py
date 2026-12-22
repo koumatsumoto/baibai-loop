@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
+from threading import Event
 from typing import Protocol
 
 from baibai_engine.data_collection.providers.tradingview.market_models import MARKET_GROUP
@@ -17,6 +18,7 @@ from baibai_engine.storage.objects.r2 import (
     LakePublishError,
     ObjectStore,
     R2Error,
+    R2OperationStopped,
 )
 from baibai_jobs.acquisition.economic_staging import (
     FRED_HANDOFF_NAMESPACE,
@@ -69,10 +71,13 @@ def available_handoffs(
     ready: list[dict[str, object]] = []
     watermarks: dict[str, datetime] = {}
     disputed_through: dict[str, datetime] = {}
+    stopped = Event()
 
     def inspect(
         item: tuple[bool, str, str],
     ) -> tuple[dict[str, object] | None, tuple[str, datetime] | None, tuple[str, datetime] | None]:
+        if stopped.is_set():
+            return None, None, None
         market, namespace, key = item
         fred = namespace == FRED_HANDOFF_NAMESPACE
         scope = {"namespace": namespace} if fred else {}
@@ -115,6 +120,8 @@ def available_handoffs(
             date.fromisoformat(report["asof"])
             # Other L1 owners recover these authenticated receipts separately.
             if market and source_name in excluded_market_sources:
+                return None, None, None
+            if stopped.is_set():
                 return None, None, None
             terminal = read_write_once_private(
                 store,
@@ -163,7 +170,10 @@ def available_handoffs(
                 watermark,
                 None,
             )
-        except (R2Error, LakeCASConflict):
+        except (R2Error, R2OperationStopped, LakeCASConflict):
+            # A failed Future may not have reached the ordered consumer yet.
+            # Join admitted reads, but start no further receipt or marker reads.
+            stopped.set()
             raise
         except (LakePublishError, ValueError, KeyError, TypeError) as error:
             return (
