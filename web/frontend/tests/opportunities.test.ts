@@ -319,6 +319,9 @@ describe('published opportunities', () => {
     ['US', 'USD', '5331 Retail-Variety Stores', '小売業'],
     ['US', 'USD', '7372 Services-Prepackaged Software', '情報・通信業'],
     ['US', 'USD', 'Other', '未分類'],
+    ['JP', 'JPY', 'その他', '未分類'],
+    ['JP', 'JPY', '0', '未分類'],
+    ['JP', 'JPY', '未分類', '未分類'],
     ['JP', 'JPY', undefined, '未分類'],
   ] as const)('keeps the %s sector control (%s, %s) separate from report navigation', (market, currency, sector, glyph) => {
     const entry = { ...item, market, currency, company_name: '架空企業', sector }
@@ -338,16 +341,33 @@ describe('published opportunities', () => {
   })
 
   it('distinguishes an unmapped SIC from a missing sector without changing the label', () => {
-    function glyph(sector?: string) {
+    function glyph(sector?: string | null) {
       const html = renderToStaticMarkup(createElement(SectorIcon, { ticker: item.ticker, sector }))
-      expect(html).toContain(`aria-label="XXXX の業種：${sector ?? '未分類'}"`)
+      expect(html).toContain(`aria-label="XXXX の業種：${sector?.trim() || '未分類'}"`)
       return html.match(/<svg.*?<\/svg>/)?.[0]
     }
     const tag = glyph('4213 Trucking, Except Local')
     expect(tag).toBeDefined()
     expect(tag).toBe(glyph('4700 Transportation Services'))
     expect(tag).not.toBe(glyph())
+    expect(glyph(null)).toBe(glyph())
+    expect(glyph('   ')).toBe(glyph())
     expect(tag).not.toBe(glyph('7372 Services-Prepackaged Software'))
+  })
+
+  it('uses the classification tag for DECK’s recorded sector without a SIC prefix', () => {
+    const sector = 'Rubber & Plastics Footwear'
+    const entry = { ...item, ticker: 'DECK', company_name: 'Deckers Outdoor', sector, primary_mic: 'XNYS' } satisfies OpportunityItem
+    const identified = renderToStaticMarkup(createElement(SectorIcon, { ticker: entry.ticker, sector: '3021 ' + sector }))
+    const namedTag = identified.match(/<svg.*?<\/svg>/)![0]
+    const list = renderToStaticMarkup(createElement(TooltipProvider, null,
+      createElement(MemoryRouter, null, createElement(OpportunityList, { items: [entry], selected: null }))))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
+    for (const html of [list, detail]) {
+      expect(html).toContain('aria-label="DECK の業種：Rubber &amp; Plastics Footwear"')
+      expect(html).toContain('aria-haspopup="dialog"')
+      expect(html).toContain(namedTag)
+    }
   })
 
   it.each([
