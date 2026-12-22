@@ -240,28 +240,71 @@ def _read_named_cash_views(tmp_path, capsys, financial):
 
 
 @pytest.mark.parametrize(
-    ("doc_id", "period", "ocf", "capex", "observed", "variation", "expected"),
+    (
+        "doc_id",
+        "period",
+        "ocf",
+        "capex",
+        "observed",
+        "variation",
+        "expected",
+        "lease",
+        "after_lease",
+    ),
     [
         # 2436: EDINET S100YWEZ p.14, latest H1, combined acquisition costs only.
-        ("S100YWEZ", "interim", 808_371_000, 69_670_000, 738_701_000, None, 738_701_000),
+        (
+            "S100YWEZ",
+            "interim",
+            808_371_000,
+            69_670_000,
+            738_701_000,
+            None,
+            738_701_000,
+            None,
+            None,
+        ),
         # 4231: same exact original annual cash figures used in the EDINET TSV regression.
-        ("S100YK4M", "annual", 2_416_413_000, 3_577_928_000, -1_161_515_000, None, -1_161_515_000),
-        ("fixture", "interim", 12, 0, 12, None, 12),
-        ("fixture", "interim", 12, 12, 0, None, 0),
-        ("fixture", "interim", 12, None, None, None, None),
-        ("fixture", "interim", 12, -1, 13, None, None),
-        ("fixture", "interim", 12, True, 11, None, None),
-        ("fixture", "interim", 12, 4, 9, None, None),
-        ("fixture", "interim", 12, 4, 8, "missing_components", None),
-        ("fixture", "interim", 12, 4, 8, "intangible_only", None),
-        ("fixture", "interim", 12, 4, 8, "different_source", None),
-        ("fixture", "interim", 12, 4, 8, "unverified_source", None),
-        ("fixture", "interim", 12, 4, 8, "usd", None),
-        ("fixture", "year_to_date", 12, 4, 8, None, None),
+        (
+            "S100YK4M",
+            "annual",
+            2_416_413_000,
+            3_577_928_000,
+            -1_161_515_000,
+            None,
+            -1_161_515_000,
+            None,
+            None,
+        ),
+        # 3374: the H1 cash statement S100ZFSO p.15, displayed thousands converted to JPY.
+        (
+            "S100ZFSO",
+            "interim",
+            3_329_622_000,
+            131_650_000,
+            3_197_972_000,
+            None,
+            3_197_972_000,
+            -27_350_000,
+            3_170_622_000,
+        ),
+        ("fixture", "annual", 12, 4, 8, None, 8, 0, 8),
+        ("fixture", "interim", 12, 0, 12, "absent_lease", 12, None, None),
+        ("fixture", "interim", 12, 12, 0, None, 0, 1, None),
+        ("fixture", "interim", 12, None, None, None, None, -1, None),
+        ("fixture", "interim", 12, -1, 13, None, None, -1, None),
+        ("fixture", "interim", 12, True, 11, None, None, -1, None),
+        ("fixture", "interim", 12, 4, 9, None, None, -1, None),
+        ("fixture", "interim", 12, 4, 8, "missing_components", None, -1, None),
+        ("fixture", "interim", 12, 4, 8, "intangible_only", None, -1, None),
+        ("fixture", "interim", 12, 4, 8, "different_source", None, -1, None),
+        ("fixture", "interim", 12, 4, 8, "unverified_source", None, -1, None),
+        ("fixture", "interim", 12, 4, 8, "usd", None, -1, None),
+        ("fixture", "year_to_date", 12, 4, 8, None, None, -1, None),
     ],
 )
 def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
-    tmp_path, capsys, doc_id, period, ocf, capex, observed, variation, expected
+    tmp_path, capsys, doc_id, period, ocf, capex, observed, variation, expected, lease, after_lease
 ):
     amounts = {
         "operating_cash_flow": ocf,
@@ -269,12 +312,14 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
         "free_cash_flow": observed,
         "capex_ppe_reported": None,
         "capex_intangible_reported": None,
-        "financing_lease_repayments_cash_effect": -1,
+        "financing_lease_repayments_cash_effect": lease,
     }
     if variation == "missing_components":
         amounts.pop("capex_ppe_reported")
     if variation == "intangible_only":
         amounts["capex_intangible_reported"] = 1
+    if variation == "absent_lease":
+        amounts.pop("financing_lease_repayments_cash_effect")
     financial = {
         "financial": {
             "fcf_yield": None,
@@ -292,6 +337,7 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
         }
     }
     evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    after_lease_key = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
     for view in [evidence, *packets]:
         assert "reported_cash_after_ppe" not in view
         note = view.get("reported_cash_after_capex")
@@ -307,8 +353,19 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
         assert note["capex_ppe_and_intangible_reported"] == capex
         assert note["operating_cash_flow_after_ppe_and_intangible"] == expected
         assert "capex_ppe_reported" not in note
-        assert "operating_cash_flow_after_ppe_intangible_and_lease_repayments" not in note
+        assert "capex_intangible_reported" not in note
+        lease_key = "financing_lease_repayments_cash_effect"
+        if after_lease is None:
+            assert after_lease_key not in note
+            assert lease_key not in note
+        else:
+            assert note[lease_key] == lease
+            assert note[after_lease_key] == after_lease
+            assert "借入金・社債の元本" in note["interpretation"]
         assert "FCF" in note["interpretation"]
     for packet in packets:
         if warning := packet.get("cash_flow_warning"):
-            assert warning["affected_amounts"] == ["operating_cash_flow_after_ppe_and_intangible"]
+            affected = ["operating_cash_flow_after_ppe_and_intangible"]
+            if after_lease is not None:
+                affected.append(after_lease_key)
+            assert warning["affected_amounts"] == affected
