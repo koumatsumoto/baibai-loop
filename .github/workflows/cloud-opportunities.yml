@@ -1,4 +1,5 @@
 name: cloud-opportunities
+run-name: cloud-opportunities ${{ inputs.market }}
 
 on:
   workflow_dispatch:
