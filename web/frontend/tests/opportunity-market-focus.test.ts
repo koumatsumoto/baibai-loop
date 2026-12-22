@@ -19,6 +19,9 @@ const fixture = vi.hoisted(() => ({
   fragmentScroll: vi.fn(),
   view: null as OpportunityView | null,
   wide: true,
+  listMount: null as null | string,
+  widthSubscription: null as null | ((change: () => void) => () => void),
+  widthListeners: new Set<() => void>(),
   panelTop: 144,
   router: null as ReturnType<typeof createMemoryRouter> | null,
   status: 'unpublished',
@@ -27,11 +30,27 @@ vi.mock('react', async original => {
   const react = await original<typeof import('react')>()
   return {
     ...react,
-    useState: (initial: unknown) => react.useState(
-      typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
-        ? (fixture.view ? { status: 'loaded', view: fixture.view } : { status: fixture.status })
-        : initial,
-    ),
+    useState: (initial: unknown) => {
+      if (initial === 'kept-report-list' || initial === 'deferred-report-list') {
+        // Keep the pane's state across snapshots of this one router.
+        const pair = react.useState(fixture.listMount ?? initial)
+        fixture.listMount = pair[0]
+        return pair
+      }
+      return react.useState(
+        typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
+          ? (fixture.view ? { status: 'loaded', view: fixture.view } : { status: fixture.status })
+          : initial,
+      )
+    },
+    useSyncExternalStore: (subscribe: (change: () => void) => () => void, read: () => unknown, server?: () => unknown) => {
+      if (read.name === 'readReportWidth') {
+        fixture.widthSubscription = subscribe
+        // Only sample the real viewport store in the non-browser route fixture.
+        return react.useSyncExternalStore(subscribe, read, read)
+      }
+      return react.useSyncExternalStore(subscribe, read, server)
+    },
     // SSR is only the tree reader here; the test invokes the actual focus effect.
     useEffect: (run: Effect['run'], deps?: readonly unknown[]) => { fixture.effects.push({ run, deps }) },
   }
@@ -87,7 +106,7 @@ vi.mock('react-router', async original => {
   }
 })
 
-function mount(router: ReturnType<typeof createMemoryRouter>) {
+function mount(router: ReturnType<typeof createMemoryRouter>, runFocus = true) {
   fixture.router = router
   fixture.links.clear()
   fixture.effects.length = 0
@@ -98,10 +117,13 @@ function mount(router: ReturnType<typeof createMemoryRouter>) {
       deps?.[1] === router.state.historyAction
   ))
   if (!focusEffect) throw new Error('Missing market navigation effect')
-  focusEffect.run()
+  if (runFocus) focusEffect.run()
   return html
 }
 function makeRouter(path: string) {
+  fixture.listMount = null
+  fixture.widthSubscription = null
+  fixture.widthListeners.clear()
   return createMemoryRouter([{ path: '/opportunities/:market', element: createElement(OpportunityPage) }], { initialEntries: [path] })
 }
 function click(to: string, detail: number, modifiers: Partial<MouseEvent<HTMLAnchorElement>> = {}) {
@@ -119,7 +141,11 @@ beforeEach(() => {
   fixture.view = null
   fixture.wide = true
   fixture.panelTop = 144
-  vi.stubGlobal('window', { innerHeight: 700, matchMedia: () => ({ matches: fixture.wide }) })
+  vi.stubGlobal('window', { innerHeight: 700, matchMedia: () => ({
+    matches: fixture.wide,
+    addEventListener: (_name: string, listener: () => void) => fixture.widthListeners.add(listener),
+    removeEventListener: (_name: string, listener: () => void) => fixture.widthListeners.delete(listener),
+  }) })
   vi.stubGlobal('getComputedStyle', () => ({ scrollMarginTop: '64px' }))
   vi.stubGlobal('document', { getElementById: () => null })
 })
@@ -249,4 +275,58 @@ it('retains report pointer clicks, modified and cancelled links, narrow scroll, 
     expect(fixture.fragmentFocus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
     expect(fixture.fragmentScroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
   } finally { deep.dispose() }
+})
+
+it('does not mount a hidden list for a cold narrow direct report, but keeps it once shown', async () => {
+  fixture.view = { ...reportView, items: [report, ...Array.from({ length: 38 }, (_, i) => ({ ...report, assessment_id: 'row-' + i }))] }
+  fixture.wide = false
+  const router = makeRouter('/opportunities/jp?assessment=current#countercase')
+  const listCount = (html: string) => (html.match(/id="candidate-/g) ?? []).length
+  try {
+    const direct = mount(router)
+    expect(listCount(direct)).toBe(0)
+    expect(direct).toContain('>一覧に戻る</a>')
+    expect(direct).toContain('id="countercase"')
+    expect(fixture.fragmentFocus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
+    expect(fixture.fragmentScroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
+    const notified = vi.fn()
+    const stop = fixture.widthSubscription!(notified)
+    fixture.wide = true
+    fixture.widthListeners.forEach(change => change())
+    expect(notified).toHaveBeenCalledOnce()
+    expect(listCount(mount(router, false))).toBe(39)
+    stop()
+    expect(fixture.widthListeners.size).toBe(0)
+    fixture.wide = false
+    const narrowed = mount(router, false)
+    expect(listCount(narrowed)).toBe(39)
+    expect(narrowed).toContain('class="hidden min-w-0 md:block"')
+    expect(fixture.fragmentFocus).toHaveBeenCalledOnce()
+    expect(fixture.fragmentScroll).toHaveBeenCalledOnce()
+  } finally { router.dispose() }
+})
+
+it('retains normal narrow list visits, shows the list on return from a cold detail, and preserves POP', async () => {
+  fixture.view = reportView
+  fixture.wide = false
+  const consecutive = makeRouter('/opportunities/jp')
+  try {
+    expect(mount(consecutive)).toContain('id="candidate-current"')
+    expect(click('?assessment=current', 1)).toBe(true)
+    await vi.waitFor(() => expect(consecutive.state.location.search).toBe('?assessment=current'))
+    expect(mount(consecutive)).toContain('id="candidate-current"')
+    expect(fixture.widthSubscription).toBeNull()
+    await consecutive.navigate(-1)
+    expect(mount(consecutive)).toContain('id="candidate-current"')
+  } finally { consecutive.dispose() }
+
+  const cold = makeRouter('/opportunities/jp?assessment=current#sources')
+  try {
+    expect(mount(cold)).not.toContain('id="candidate-current"')
+    await cold.navigate('/opportunities/jp')
+    expect(mount(cold)).toContain('id="candidate-current"')
+    await cold.navigate(-1)
+    expect(cold.state.location.hash).toBe('#sources')
+    expect(mount(cold)).toContain('id="candidate-current"')
+  } finally { cold.dispose() }
 })

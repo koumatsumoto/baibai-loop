@@ -5,6 +5,7 @@ export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
 export const EXECUTION_HISTORY_PATH = '/portfolio/executions'
+export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
 
 // History restoration, report selection and fragment links each own their scroll position.
 export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'>, navigation: NavigationType) {
@@ -16,7 +17,7 @@ export function reportFocusTarget(panel: HTMLElement, hash: string, navigation: 
   if (hash === '#countercase' || hash === '#sources') return panel.querySelector<HTMLElement>(hash)
   // A candidate can be reselected while its report is off screen.
   if (sameSelection && (hash || navigation === 'POP')) return null
-  if (window.matchMedia('(min-width: 48rem)').matches
+  if (window.matchMedia(REPORT_WIDE_VIEW).matches
     && panel.getBoundingClientRect().top >= parseFloat(getComputedStyle(panel).scrollMarginTop)) return null
   return panel
 }
