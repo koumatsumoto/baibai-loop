@@ -151,11 +151,12 @@ describe('published opportunities', () => {
       expect(hint).not.toContain('収益率：')
     })
 
-    it('offers the discount denominator and reading conditions in one header hint', () => {
-      const valuation = { ...item, market, currency }
+    it('explains how the base price may exceed value even with a positive discount', () => {
+      const valuation = { ...item, market, currency, comparison_quote_price: '99', current_value_per_share: '99.5',
+        value_discount: '0.0050251256', value_upside: '0.0050505051' }
       const { items } = parseOpportunityView({ ...frame, market, items: [
         valuation,
-        { ...valuation, assessment_id: 'second', ticker: 'YYYY', current_value_per_share: '100', value_discount: '0', value_upside: '0' },
+        { ...valuation, assessment_id: 'second', ticker: 'YYYY', comparison_quote_price: '100', current_value_per_share: '100', value_discount: '0', value_upside: '0' },
       ] }, route)
       const { html, hint } = renderListWithHint(items)
       const [header, ...rows] = html.split('<li>')
@@ -164,8 +165,12 @@ describe('published opportunities', () => {
       expect(header).toMatch(/<button type="button"[^>]+aria-label="レポート一覧の説明"/)
       expect(rows).toHaveLength(2)
       expect(rows.every(row => !row.includes(control))).toBe(true)
+      expect(rows[0]).toContain(`基準価格 100.00 ${currency}`)
+      expect(rows[0]).toContain('>0.5%</span>')
+      expect(rows[1]).toContain('>0.0%</span>')
       expect(html).not.toContain('現地通貨、税・売買費用控除前')
-      expect(hint).toContain('割安度（配当抜き）：推定1株価値と比較価格の差を、推定1株価値で割っています。')
+      expect(html).not.toContain('受け取ると見込む配当')
+      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、受け取ると見込む配当の現在価値を基準価格から引いた金額です。収益率や利益確率とは別です。')
       expect(hint).toContain('収益率：現地通貨、税・売買費用控除前')
       expect(hint).not.toContain('目盛りは一覧で共通')
       for (const label of ['割安を支持', '不支持', '未確定']) expect(hint).toContain(`>${label}</span>`)
