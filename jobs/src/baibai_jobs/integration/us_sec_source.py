@@ -426,8 +426,8 @@ def _verify_retained_filing_read[T, **P](
 
 def read_retained_sec_filing(
     store: SecOriginalStore, *, cik: str, accession: str, period_end: date, cutoff: datetime
-) -> SecFilingDocumentReceipt:
-    """Reopen one issuer filing for Research, independent of CompanyFacts readiness."""
+) -> tuple[SecFilingDocumentReceipt, datetime]:
+    """Return the retained primary body and SEC acceptance clock for this exact filing."""
     query = SecFilingDocumentQuery(cik, accession)
     if cutoff.utcoffset() is None:
         raise ValueError("SEC filing cutoff requires an offset")
@@ -472,7 +472,7 @@ def read_retained_sec_filing(
     )
     if not _primary_matches(primary, filing, cutoff=cutoff):
         raise RetainedSecFilingUnavailable("filing_mismatch")
-    return primary
+    return primary, filing.accepted_at
 
 
 def read_retained_sec_year_end_release(
