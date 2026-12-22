@@ -4,7 +4,8 @@ import { matchPath, type Location, type NavigationType } from 'react-router'
 export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
-export const EXECUTION_HISTORY_PATH = '/portfolio/executions'
+const PORTFOLIO_PATH = '/portfolio'
+export const EXECUTION_HISTORY_PATH = `${PORTFOLIO_PATH}/executions`
 export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
 
 export function startsMarketListAtTop(location: Partial<Pick<Location, 'state'>>, navigation: NavigationType) {
@@ -34,9 +35,9 @@ interface NavTab {
 
 export const NAV_TABS = {
   portfolio: {
-    to: '/portfolio', label: '資産状況', activeHref: (pathname) =>
-      pathname === '/' || matchPath('/portfolio', pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
-        ? '/portfolio' : undefined,
+    to: PORTFOLIO_PATH, label: '資産状況', activeHref: (pathname) =>
+      pathname === '/' || matchPath(PORTFOLIO_PATH, pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
+        ? PORTFOLIO_PATH : undefined,
   },
   opportunities: {
     to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>
