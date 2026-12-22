@@ -123,13 +123,16 @@ describe('published opportunities', () => {
     ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
   ] as const)('%s conclusion contract', (route, market, currency) => {
     it.each([
-      ['supported', '割安の根拠あり'], ['not_supported', '割安の仮説を支持せず'], ['undetermined', '割安の判断は未確定'],
-    ])('shows the published conclusion in both the list and detail (%s)', (conclusion, label) => {
+      ['supported', '支持', '割安の根拠あり'],
+      ['not_supported', '不支持', '割安の仮説を支持せず'],
+      ['undetermined', '未確定', '割安の判断は未確定'],
+    ])('shows the published conclusion separately from positive discount in the list and detail (%s)', (conclusion, shortLabel, label) => {
       const view = parseOpportunityView({ ...frame, market, items: [{ ...item, market, currency, conclusion }] }, route)
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items: view.items, selected: null })))
       const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
-      expect(list).toContain(label)
+      expect(list).toContain(`<span aria-hidden="true">${shortLabel}</span><span class="sr-only">${label}</span>割安度`)
+      expect(list).toContain('>20.0%</span>')
       expect(detail).toContain(label)
     })
 
