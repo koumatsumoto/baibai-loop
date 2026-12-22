@@ -219,7 +219,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
           {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
             ? <span className="font-semibold text-muted-foreground">未評価</span>
             : <YenAmount className="font-semibold" tone="pnl" value={unrealizedPnlYen} />}
-          <PctBadge tone="pnl" value={unrealizedPnlPct} />
+          <PctBadge value={unrealizedPnlPct} />
         </div>
       )}
       title={recordedOnly ? '台帳上の保有記録' : '保有銘柄'}
@@ -249,7 +249,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                     : <YenAmount className="type-body font-medium" value={holding.market_value_yen} />}
                   <span className="mt-1 flex items-center justify-end gap-2 type-meta">
                     <YenAmount tone="pnl" value={holding.unrealized_pnl_yen} />
-                    <PctBadge tone="pnl" value={holding.unrealized_pnl_pct} />
+                    <PctBadge value={holding.unrealized_pnl_pct} />
                   </span>
                 </TableCell>
                 <TableCell className="text-right">
