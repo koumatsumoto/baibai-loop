@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
 import { EXECUTION_HISTORY_PATH } from '../lib/nav'
-import { TRADE_SIDE_LABELS } from '../lib/portfolio'
+import { ALLOCATION_LABELS, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -121,9 +121,9 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
         <div className="grid min-w-0 content-center divide-y">
           {[
             { label: '総資産', value: total, priceBased: true, detail: holdingDetail, color: 'bg-foreground' },
-            { label: '保有株式', value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : <>総資産の <NumericText text={formatPct(data.deployed_pct)} /></>, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
-            { label: '現金', value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
-            { label: '予約', value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
+            { label: ALLOCATION_LABELS.holdings, value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : <>総資産の <NumericText text={formatPct(data.deployed_pct)} /></>, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
+            { label: ALLOCATION_LABELS.available, value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
+            { label: ALLOCATION_LABELS.reserved, value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
             { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : <>取得原価比 <NumericText text={formatHoldingPnlPct(unrealizedPnlPct)} /></>, color: null, tone: 'pnl' as const },
             { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const, unresolvedLabel: '未確定' },
           ].map((metric) => (
