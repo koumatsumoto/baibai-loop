@@ -1461,6 +1461,100 @@ def test_failed_jp_daily_job_still_alerts_after_reading_the_attempt(tmp_path, mo
 
 
 @pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("portfolio-only", STATE_HEALTHY),
+        ("machine-failed", STATE_MISSING),
+        ("seal-skipped", STATE_MISSING),
+        ("lease-failed", STATE_MISSING),
+        ("notice-failed", STATE_MISSING),
+        ("notice-skipped", STATE_MISSING),
+        ("wrong-day", STATE_MISSING),
+        ("duplicate-notice", STATE_MISSING),
+        ("unrelated-failure", STATE_MISSING),
+        ("duplicated-machine-step", STATE_MISSING),
+        ("outside-window", STATE_MISSING),
+        ("no-daily-completion-time", STATE_MISSING),
+    ],
+)
+def test_watchdog_distinguishes_published_machine_from_portfolio_only_failure(case, expected):
+    # 50659776593: the 12/20 release was visible, but the subsequent
+    # watchdog sent a missing alert after the independent portfolio step failed.
+    opened = datetime(2026, 12, 20, 17, 56, 22, tzinfo=UTC)
+    finished = datetime(2026, 12, 20, 18, 59, 20, tzinfo=UTC)
+    check = datetime(2026, 12, 20, 19, 46, 46, tzinfo=UTC)
+    machine = "Generate models and candidates, then publish one current Machine and Lake release"
+    seal = "Seal canonical market handoffs"
+    portfolio = "Publish retained portfolio views"
+    lease = "Release publication lease"
+    notice = RESULT_STEP_PREFIX + ("2026-12-19" if case == "wrong-day" else "2026-12-20")
+    if case == "portfolio-only":
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/cloud-daily-batch-current.yml").read_text()
+        )
+        names = {step.get("name") for step in workflow["jobs"]["daily"]["steps"]}
+        assert {machine, seal, portfolio, lease} <= names
+        assert any(isinstance(name, str) and name.startswith(RESULT_STEP_PREFIX) for name in names)
+    results = {
+        machine: "failure" if case == "machine-failed" else "success",
+        seal: "skipped" if case == "seal-skipped" else "success",
+        portfolio: "failure",
+        lease: "failure" if case == "lease-failed" else "success",
+        notice: {"notice-failed": "failure", "notice-skipped": "skipped"}.get(case, "success"),
+        "Verify explicitly requested EDINET metric acceptance before core publication": "skipped",
+        "Post Run actions/checkout": "success",
+    }
+    if case == "unrelated-failure":
+        results["Other failure"] = "failure"
+    steps = [
+        {"name": name, "status": "completed", "conclusion": result}
+        for name, result in results.items()
+    ]
+    if case == "duplicate-notice":
+        steps.append(
+            {
+                "name": RESULT_STEP_PREFIX + "2026-12-19",
+                "status": "completed",
+                "conclusion": "success",
+            }
+        )
+    if case == "duplicated-machine-step":
+        steps.append(steps[0].copy())
+    job = {
+        "name": "daily",
+        "status": "completed",
+        "conclusion": "failure",
+        "completed_at": (
+            None
+            if case == "no-daily-completion-time"
+            else (
+                check + timedelta(seconds=1) if case == "outside-window" else finished
+            ).isoformat()
+        ),
+        "steps": steps,
+    }
+    failed_run = _run(
+        number=50659776593,
+        created_at=opened,
+        updated_at=finished,
+        conclusion="failure",
+        batch_asof=None,
+        display_title="daily",
+    )
+    runs = resolve_run_results(
+        parse_runs(_listing(failed_run)),
+        repository="owner/repo",
+        window_end=check,
+        window_hours=20,
+        read_jobs=lambda *_: {"jobs": [job]},
+        result_job="daily",
+    )
+    verdict = evaluate(runs, window_end=check, window_hours=20)
+    assert verdict.state == expected
+    assert runs[0].succeeded is False
+
+
+@pytest.mark.parametrize(
     ("attempt2_result", "verdict", "read_attempts"),
     [
         ("success", STATE_HEALTHY, [2]),

@@ -59,6 +59,12 @@ DAILY_QUEUED_ALERT_AFTER = timedelta(minutes=210)
 # In-flight runs use explicit recovery inputs or the original run clock.
 # Success is bound to the notice as-of carried by the actual terminal step result.
 RESULT_STEP_PREFIX = "Notify Discord #batch-runs for "
+_PORTFOLIO_STEP = "Publish retained portfolio views"
+_MACHINE_PUBLICATION_STEPS = (
+    "Generate models and candidates, then publish one current Machine and Lake release",
+    "Seal canonical market handoffs",
+    "Release publication lease",
+)
 US_ONLY_RUN_TITLE = "us-market-only"
 
 
@@ -104,6 +110,7 @@ class WorkflowRun:
     run_id: int
     run_attempt: int
     display_title: str = ""
+    published_with_portfolio_failure: bool = False
 
     @property
     def succeeded(self) -> bool:
@@ -286,6 +293,28 @@ def _result_jobs(
     return []
 
 
+def _only_portfolio_failed(steps: object) -> bool:
+    """Prove the core was published without making the workflow successful."""
+    if not isinstance(steps, list):
+        return False
+    conclusions: dict[str, object] = {}
+    for step in steps:
+        if not isinstance(step, Mapping):
+            return False
+        name, conclusion = step.get("name"), step.get("conclusion")
+        if (
+            not isinstance(name, str)
+            or name in conclusions
+            or step.get("status") != "completed"
+            or conclusion not in ("success", "failure", "skipped")
+        ):
+            return False
+        conclusions[name] = conclusion
+    return {name for name, conclusion in conclusions.items() if conclusion == "failure"} == {
+        _PORTFOLIO_STEP
+    } and all(conclusions.get(name) == "success" for name in _MACHINE_PUBLICATION_STEPS)
+
+
 def resolve_run_results(
     runs: Sequence[WorkflowRun],
     *,
@@ -310,6 +339,7 @@ def resolve_run_results(
             resolved.append(run)
             continue
         jobs = _result_jobs(run, repository=repository, read_jobs=read_jobs, result_job=result_job)
+        portfolio_only = False
         if result_job is not None:
             job = jobs[0] if jobs else {}
             status = str(job.get("status") or run.status)
@@ -330,7 +360,13 @@ def resolve_run_results(
             run = replace(
                 run, status=status, conclusion=str(job.get("conclusion") or ""), updated_at=updated
             )
-            if not run.succeeded or run.updated_at < window_start:
+            portfolio_only = (
+                result_job == "daily"
+                and finished is not None
+                and run.conclusion == "failure"
+                and _only_portfolio_failed(job.get("steps"))
+            )
+            if not (run.succeeded or portfolio_only) or run.updated_at < window_start:
                 resolved.append(run)
                 continue
         targets: list[date] = []
@@ -342,7 +378,11 @@ def resolve_run_results(
                 if not isinstance(step, Mapping):
                     raise WatchdogInputError("attempt step must be an object")
                 name = str(step.get("name") or "")
-                if name.startswith(result_prefix) and step.get("status") == "completed":
+                if (
+                    name.startswith(result_prefix)
+                    and step.get("status") == "completed"
+                    and (not portfolio_only or step.get("conclusion") == "success")
+                ):
                     value = name[len(result_prefix) :]
                     try:
                         target = date.fromisoformat(value)
@@ -363,8 +403,13 @@ def resolve_run_results(
                 continue
             targets = sorted(set(targets))
         if len(targets) != 1:
+            if portfolio_only:
+                resolved.append(run)
+                continue
             raise WatchdogInputError("successful daily attempt has no unique reported as-of")
-        resolved.append(replace(run, target_date=targets[0]))
+        resolved.append(
+            replace(run, target_date=targets[0], published_with_portfolio_failure=portfolio_only)
+        )
     return tuple(resolved)
 
 
@@ -402,7 +447,7 @@ def evaluate(
         and run.run_attempt == 1
         and window_end - run.created_at > queued_delay_after
     )
-    if any(run.succeeded for run in answering):
+    if any(run.succeeded or run.published_with_portfolio_failure for run in answering):
         state = STATE_HEALTHY
     elif delayed:
         state = STATE_DELAYED
