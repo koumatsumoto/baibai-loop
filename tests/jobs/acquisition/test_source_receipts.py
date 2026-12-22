@@ -234,6 +234,71 @@ def test_receipt_reads_are_parallel_and_remain_deterministic(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("market", [False, True])
+def test_fatal_handoff_read_stops_queued_reads_and_active_followups(monkeypatch, market):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import baibai_jobs.acquisition.receipts as receipts
+
+    store = MemoryR2Store()
+    namespace = "market-sources" if market else "economic-sources"
+    source = "jpx-earnings" if market else "boj"
+    keys = [f"coordination/{namespace}/{source}-{i:02d}/handoff.json" for i in range(18)]
+    result = {"source" if market else "group": source, "asof": "2026-10-24"}
+    result["started_at"] = "2026-10-24T07:43:00+00:00"
+    for key in keys:
+        store.store_object(key, json.dumps({"result": result}).encode())
+    first_read, overlapping_read, fatal_seen, tail_finished = (Event() for _ in range(4))
+    fault = R2Error("receipt read rejected", http_status=429)
+    reads = []
+    original = receipts.read_write_once_private
+
+    def read(target, key):
+        if key == keys[0]:
+            reads.append(key)
+            first_read.set()
+            assert overlapping_read.wait(5)
+            raise fault
+        if key == keys[1]:
+            assert first_read.wait(5)
+            reads.append(key)
+            overlapping_read.set()
+            assert fatal_seen.wait(5)
+        else:
+            reads.append(key)
+        return original(target, key)
+
+    class OrderedFixturePool(ThreadPoolExecutor):
+        def map(self, fn, items):
+            def scheduled(item):
+                key = item[2]
+                if key not in keys[:2]:
+                    assert fatal_seen.wait(5)
+                try:
+                    return fn(item)
+                except R2Error:
+                    if key == keys[0]:
+                        fatal_seen.set()
+                    raise
+                finally:
+                    if key == keys[-1]:
+                        tail_finished.set()
+
+            results = super().map(scheduled, items)
+            # A busy result consumer has not yet observed the failed Future.
+            assert tail_finished.wait(5)
+            return results
+
+    monkeypatch.setattr(receipts, "ThreadPoolExecutor", OrderedFixturePool)
+    monkeypatch.setattr(receipts, "read_write_once_private", read)
+    with pytest.raises(R2Error) as raised:
+        available_handoffs(store, market=market)
+
+    assert raised.value is fault
+    assert reads == keys[:2]
+
+
+@pytest.mark.parametrize("market", [False, True])
 @pytest.mark.parametrize(
     "damage",
     [
