@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   EMPTY,
+  formatGroupedDecimal,
+  formatLocalAmount,
   formatJstDateTime,
   formatPct,
   formatProbability,
@@ -41,6 +43,14 @@ describe('formatYen', () => {
   it('rounds to whole yen', () => {
     expect(formatYen(1234.6)).toBe('￥1,235')
   })
+})
+
+it('groups recorded decimal strings without coercion, rounding, or trimming trailing zeros', () => {
+  const recorded = '-12345678901234567890.0000123400'
+  const grouped = '-12,345,678,901,234,567,890.0000123400'
+  expect(formatGroupedDecimal(recorded)).toBe(grouped)
+  expect(formatLocalAmount(recorded, 'JPY')).toBe(grouped + ' JPY')
+  expect(formatLocalAmount(recorded, 'USD')).toBe(grouped + ' USD')
 })
 
 describe('formatComparisonFraction', () => {

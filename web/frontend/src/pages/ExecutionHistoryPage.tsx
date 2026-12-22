@@ -8,6 +8,7 @@ import { ExecutionHistoryCard } from '../components/ExecutionHistoryCard'
 import { PageShell } from '../components/PageShell'
 import { Alert } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
+import { NAV_TABS } from '../lib/nav'
 
 export function ExecutionHistoryPage() {
   const { data, error } = useDashboard()
@@ -16,7 +17,7 @@ export function ExecutionHistoryPage() {
   return (
     <PageShell title="約定履歴" width="reading">
       <Button asChild className="h-11 w-fit" variant="ghost">
-        <Link to="/portfolio"><ArrowLeft aria-hidden="true" />資産状況に戻る</Link>
+        <Link to={NAV_TABS.portfolio.to}><ArrowLeft aria-hidden="true" />資産状況に戻る</Link>
       </Button>
       {error === DASHBOARD_UNPUBLISHED_MESSAGE ? unpublished : error !== null || data?.ledger_error != null ? (
         <Alert title="約定履歴を読み込めません。" description="時間をおいて再読み込みしてください。" />

@@ -1,10 +1,12 @@
 """Independent daily price acquisition survives unrelated projection/publication failures."""
 
 import gzip
+import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 from tests.helpers.jquants_receipts import Session, body
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -49,6 +51,269 @@ class Client:
             )
         if self.partial or self.no_pages:
             raise JQuantsAcquisitionError("provider interrupted")
+
+
+@pytest.mark.parametrize(
+    ("ticker", "close", "volume"),
+    [("9906", 3950, 3900), ("2436", 451, 29_200), ("2436", 451.5, 29_200.0)],
+)
+def test_named_close_observes_one_unadjusted_provider_row(
+    monkeypatch, capsys, tmp_path, ticker, close, volume
+):
+    from baibai_jobs.acquisition import jquants_observe_close as price
+    from baibai_jobs.acquisition import jquants_price_native as batch
+    from baibai_jobs.cli import main
+
+    # Known values in synthetic envelopes, not retained provider originals.
+    day = "2026-12-22"
+    at = datetime(2026, 12, 22, 10, 32, 21, 690000, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at.astimezone(tz)
+
+    raw = body([{"Date": day, "Code": ticker + "0", "C": close, "Vo": volume, "AdjC": close / 2}])
+    session = Session(raw)
+    monkeypatch.setenv("JQUANTS_API_KEY", "fixture-key")
+    monkeypatch.setattr(price, "datetime", Clock)
+    monkeypatch.setattr(requests, "Session", lambda: session)
+    monkeypatch.setattr(
+        batch, "Boto3R2Store", lambda **_: pytest.fail("named observation opened R2")
+    )
+    (tmp_path / "pyproject.toml").touch()
+    (tmp_path / "engine/src/baibai_engine").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    assert main(["jquants-observe-close", "--ticker", ticker, "--session", day]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {
+        "market": "JP",
+        "ticker": ticker,
+        "source_code": ticker + "0",
+        "session": day,
+        "close_yen": close,
+        "volume": volume,
+        "price_basis": "unadjusted_daily_close",
+        "source": "jquants.daily_bars",
+        "received_at_utc": at.isoformat(),
+        "response_body_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    assert len(session.calls) == 1
+    url, kwargs = session.calls[0]
+    assert url == "https://api.jquants.com/v2/equities/bars/daily"
+    assert kwargs["params"] == {"code": ticker, "date": day}
+    assert kwargs["headers"] == {"x-api-key": "fixture-key"}
+    assert kwargs["allow_redirects"] is False
+    assert session.get_adapter(url).max_retries.total == 0
+    assert {p.name for p in tmp_path.iterdir()} == {"pyproject.toml", "engine"}
+    assert not list((tmp_path / "engine/src/baibai_engine").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("status", "edits", "cursor", "row_mode", "message"),
+    [
+        (200, {"Date": "2026-12-21"}, None, "one", "exact requested row"),
+        (200, {"Code": "24365"}, None, "one", "exact requested row"),
+        (200, {"C": None, "Vo": None}, None, "one", "no usable close"),
+        (200, {"Vo": 0}, None, "one", "no usable close"),
+        (200, {"Vo": 29_200.5}, None, "one", "no usable close"),
+        (200, {}, None, "empty", "no row"),
+        (200, {}, None, "duplicate", "exact requested row"),
+        (200, {}, "next-page", "one", "request is incomplete"),
+        (302, {}, None, "one", "HTTP status 302"),
+        (429, {}, None, "one", "HTTP 429"),
+    ],
+)
+def test_named_close_never_falls_back_or_retries(
+    monkeypatch, capsys, status, edits, cursor, row_mode, message
+):
+    from baibai_jobs.acquisition import jquants_price_native as batch
+    from baibai_jobs.cli import main
+
+    row = {"Date": DAY.isoformat(), "Code": "24360", "C": 451, "Vo": 29_200, **edits}
+    rows = {"one": [row], "empty": [], "duplicate": [row, row]}[row_mode]
+
+    class Wire(Session):
+        def get(self, url, **kwargs):
+            response = super().get(url, **kwargs)
+            response.status_code = status
+            return response
+
+    session = Wire(body(rows, cursor=cursor))
+    monkeypatch.setenv("JQUANTS_API_KEY", "fixture-key")
+    monkeypatch.setattr(requests, "Session", lambda: session)
+    monkeypatch.setattr(
+        batch, "Boto3R2Store", lambda **_: pytest.fail("named observation opened R2")
+    )
+    assert (
+        main(
+            [
+                "jquants-observe-close",
+                "--ticker",
+                "2436",
+                "--session",
+                DAY.isoformat(),
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+    assert "fixture-key" not in captured.err
+    assert len(session.calls) == 1
+
+
+def test_named_close_rejects_incomplete_session_before_network(monkeypatch, capsys):
+    from baibai_jobs.acquisition import jquants_observe_close as price
+    from baibai_jobs.cli import main
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 2, 6, 29, 59, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(price, "datetime", Clock)
+    monkeypatch.setattr(
+        requests, "Session", lambda: pytest.fail("pre-close observation opened HTTP")
+    )
+    with pytest.raises(SystemExit, match="2"):
+        main(
+            [
+                "jquants-observe-close",
+                "--ticker",
+                "2436",
+                "--session",
+                DAY.isoformat(),
+            ]
+        )
+    assert "not reached the scheduled close" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("two-pages", None),
+        ("later-page", None),
+        ("one-page", None),
+        ("midnight-row", None),
+        ("hash", "retained attempt does not match its pinned SHA-256"),
+        ("day", "successful full-day attempt for the requested session"),
+        ("query", "successful full-day attempt for the requested session"),
+        ("failed", "successful full-day attempt for the requested session"),
+        ("pre-close", "crossed the cash-equity close"),
+        ("partial", "request is incomplete"),
+        ("duplicate", "exact requested row"),
+        ("wrong-date", "date outside the requested day"),
+        ("neighbor-wrong-date", "date outside the requested day"),
+        ("midday-row", "exact requested row"),
+        ("missing", "no row"),
+        ("null", "no usable close"),
+    ],
+)
+def test_named_close_reuses_pinned_native_attempt_without_io(
+    monkeypatch, capsys, tmp_path, case, message
+):
+    from baibai_jobs.acquisition import jquants_price_native as batch
+    from baibai_jobs.cli import main
+
+    ticker = "9441"
+    day = DAY.isoformat()
+    when = datetime(2026, 11, 2, 13, 57, 2, 465368, tzinfo=UTC)
+    start = when - timedelta(seconds=4)
+    if case == "pre-close":
+        start = datetime(2026, 11, 2, 6, 29, 59, tzinfo=UTC)
+    q = {"date": DAY.strftime("%Y%m%d")}
+    if case == "query":
+        q["code"] = ticker
+    row = {"Date": day, "Code": ticker + "0", "C": 3200, "Vo": 3600, "AdjC": 1600}
+    if case == "wrong-date":
+        row["Date"] = "2026-11-01"
+    elif case == "midnight-row":
+        row["Date"] += "T00:00:00"
+    elif case == "midday-row":
+        row["Date"] += "T12:00:00"
+    if case == "missing":
+        row["Code"] = "94415"
+    if case == "null":
+        row.update(C=None, Vo=None)
+    other = {"Date": day, "Code": "13010", "C": 100, "Vo": 100, "private_fixture": "not emitted"}
+    if case == "one-page":
+        a = body([other, row])
+        pages = (JQuantsPage("daily_bars", q, when, a),)
+        final = when
+    else:
+        a = body([other] if case == "later-page" else [other, row], cursor="next")
+        final = when + timedelta(seconds=2)
+        neighbor = {**other, "Date": "2026-11-01"} if case == "neighbor-wrong-date" else other
+        b = body([row] if case in {"later-page", "duplicate"} else [neighbor])
+        pages = (JQuantsPage("daily_bars", q, when, a),)
+        if case != "partial":
+            pages += (JQuantsPage("daily_bars", {**q, "pagination_key": "next"}, final, b),)
+    attempt = PriceAttempt(
+        "full-day-fixture",
+        DAY - timedelta(days=1) if case == "day" else DAY,
+        start,
+        pages,
+        "ProviderError" if case == "failed" else None,
+    )
+    blob = json.dumps(attempt.value()).encode()
+    file = tmp_path / "attempt-full-day-fixture.json"
+    file.write_bytes(blob)
+    pin = hashlib.sha256(blob).hexdigest()
+    monkeypatch.delenv("JQUANTS_API_KEY", raising=False)
+    monkeypatch.setattr(
+        requests, "Session", lambda: pytest.fail("retained observation opened HTTP")
+    )
+    monkeypatch.setattr(
+        batch, "Boto3R2Store", lambda **_: pytest.fail("retained observation opened R2")
+    )
+    assert main(
+        [
+            "jquants-observe-close",
+            "--ticker",
+            ticker,
+            "--session",
+            day,
+            "--retained-attempt",
+            str(file),
+            "0" * 64 if case == "hash" else pin,
+        ]
+    ) == (1 if message else 0)
+    output = capsys.readouterr()
+    assert "private_fixture" not in output.out + output.err
+    assert file.read_bytes() == blob
+    assert list(tmp_path.iterdir()) == [file]
+    if message:
+        assert output.out == ""
+        assert message in output.err
+    else:
+        assert output.err == ""
+        assert json.loads(output.out) == {
+            "market": "JP",
+            "ticker": ticker,
+            "source_code": ticker + "0",
+            "session": day,
+            "close_yen": 3200,
+            "volume": 3600,
+            "price_basis": "unadjusted_daily_close",
+            "source": "jquants.daily_bars",
+            "received_at_utc": (final if case == "later-page" else when).isoformat(),
+            "response_body_sha256": hashlib.sha256(b if case == "later-page" else a).hexdigest(),
+            "retained_attempt_sha256": pin,
+            "request_completed_at_utc": final.isoformat(),
+        }
+
+
+def test_native_batch_plan_still_requires_a_directory(capsys):
+    from baibai_jobs.cli import main
+
+    with pytest.raises(SystemExit, match="2"):
+        main(["jquants-price-native", "plan", "--start", DAY.isoformat(), "--end", DAY.isoformat()])
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "the following arguments are required: --directory" in captured.err
 
 
 def test_price_acquires_and_reads_confirmations_corrections_and_withdrawal(tmp_path):

@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
 import { EXECUTION_HISTORY_PATH } from '../lib/nav'
-import { TRADE_SIDE_LABELS } from '../lib/portfolio'
+import { ALLOCATION_LABELS, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -121,11 +121,11 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
         <div className="grid min-w-0 content-center divide-y">
           {[
             { label: '総資産', value: total, priceBased: true, detail: holdingDetail, color: 'bg-foreground' },
-            { label: '保有株式', value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : <>総資産の <NumericText text={formatPct(data.deployed_pct)} /></>, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
-            { label: '現金', value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
-            { label: '予約', value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
+            { label: ALLOCATION_LABELS.holdings, value: holdingsValue, priceBased: true, detail: data.deployed_pct === null ? '評価額' : <>総資産の <NumericText text={formatPct(data.deployed_pct)} /></>, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset' },
+            { label: ALLOCATION_LABELS.available, value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
+            { label: ALLOCATION_LABELS.reserved, value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
             { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : <>取得原価比 <NumericText text={formatHoldingPnlPct(unrealizedPnlPct)} /></>, color: null, tone: 'pnl' as const },
-            { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const },
+            { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const, unresolvedLabel: '未確定' },
           ].map((metric) => (
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-5 sm:px-6" key={metric.label}>
               <div className="flex min-w-0 items-center gap-3">
@@ -136,9 +136,11 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
                   <p className="mt-0.5 type-meta text-muted-foreground">{metric.detail}</p>
                 </div>
               </div>
-              {metric.priceBased && metric.value === null && unvaluedHoldings.length > 0
-                ? <span className="shrink-0 type-body font-semibold text-muted-foreground">未評価</span>
-                : <YenAmount className="shrink-0 type-body font-semibold sm:text-base" tone={metric.tone} value={metric.value} />}
+              {metric.value === null && metric.unresolvedLabel
+                ? <span className="text-muted-foreground shrink-0 type-body font-semibold sm:text-base">{metric.unresolvedLabel}</span>
+                : metric.priceBased && metric.value === null && unvaluedHoldings.length > 0
+                  ? <span className="shrink-0 type-body font-semibold text-muted-foreground">未評価</span>
+                  : <YenAmount className="shrink-0 type-body font-semibold sm:text-base" tone={metric.tone} value={metric.value} />}
             </div>
           ))}
         </div>
@@ -219,7 +221,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
           {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
             ? <span className="font-semibold text-muted-foreground">未評価</span>
             : <YenAmount className="font-semibold" tone="pnl" value={unrealizedPnlYen} />}
-          <PctBadge tone="pnl" value={unrealizedPnlPct} />
+          <PctBadge value={unrealizedPnlPct} />
         </div>
       )}
       title={recordedOnly ? '台帳上の保有記録' : '保有銘柄'}
@@ -249,7 +251,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                     : <YenAmount className="type-body font-medium" value={holding.market_value_yen} />}
                   <span className="mt-1 flex items-center justify-end gap-2 type-meta">
                     <YenAmount tone="pnl" value={holding.unrealized_pnl_yen} />
-                    <PctBadge tone="pnl" value={holding.unrealized_pnl_pct} />
+                    <PctBadge value={holding.unrealized_pnl_pct} />
                   </span>
                 </TableCell>
                 <TableCell className="text-right">
@@ -288,7 +290,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
     <Table>
       <TableHeader className="bg-muted/60 type-body"><TableRow className="hover:bg-transparent">
         <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
-        <TableHead className="text-right">数量 / 指値</TableHead>
+        <TableHead className="text-right">残数量 / 指値</TableHead>
         <TableHead className="text-right">予約額</TableHead>
         <TableHead className="pr-5 text-right sm:pr-6">期限</TableHead>
       </TableRow></TableHeader>

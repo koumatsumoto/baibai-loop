@@ -273,6 +273,8 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
   --session 2026-12-16 --market-path "$PINNED_MARKET"
 ```
 
+照合済みの固定Marketが手元にない場合は、東証の同一普通株と対象立会日を別の一次資料で確認する。取得済みの全日足原本と照合したローカルの作業ファイルがあるなら、`uv run --offline --no-sync baibai-jobs jquants-observe-close --ticker 7131 --session 2026-12-16 --retained-attempt "$PINNED_JQ_ATTEMPT" "$PINNED_JQ_ATTEMPT_SHA"` を使う（取得時の `attempt-*.json` と確認済みファイルSHA-256）。指定銘柄を含む原応答ページの受領UTC・本文SHA-256と、全ページの受領終了UTCを返す。原本を追加取得せず、失敗しても照会し直さない。固定Marketも照合済み作業ファイルもなく新規観測が必要な場合は、承認済みのJ-Quants利用範囲で引け後に同じコマンドを `--retained-attempt` なしで使う。指定銘柄・立会日を1回だけ照会し、原応答を保存しない。どちらも無調整終値（円/株）・出来高（株）を返すが、固定Marketや選抜への採用・評価の公開・約定の証明ではない。
+
 <a id="shared-observations"></a>
 **共有観測を調べる。** 個社の `opportunity evidence` にある共有本文は読み直さない。別の本文や入力の識別情報・未生成モデルを確認するには、同じ市場・Runs・世代の `uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` に `--subject` で対象IDを渡す。IDが不明なときだけ `--subject` なしで一覧を読み、`subjects[].subject` から選ぶ。次の一覧ページに進むときだけ `next_after_subject` を `--after-subject` に渡す。
 
@@ -282,13 +284,13 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
 
 **日本株の調査を途中で保存する場合**は、`baibai-engine investment-judgment company-research` を使う。手元だけで新しく始めるなら `APP_DB` に未作成の私有パスを指定し、続きは同じDBを使う。本番Appの調査を引き継ぐ場合は[Appの作業コピー](#application-db-を反映する)を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
-**日米共通の評価を書く。** 株式クラスと権利を確かめ、`quote_date` は無調整価格の現地立会日、`as_of` は評価日とする。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。下の `digest` で形式を検証し、査読用のSHA-256を受け取る。`draft` は整形した本文を手元で確認したいときだけ使う。一株価値を付けた新規・更新稿は、`report_context`（企業概要、財務と成長）と `ex_distribution_comparison` が必要。`digest` が通っても不足していれば保存できないため、査読前に確認する。
+**日米共通の評価を書く。** 株式クラスと権利を確かめ、米国株では[原典で確認できた主上場市場](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)も `primary_mic` に記す。`quote_date` は無調整価格の現地立会日、`as_of` は公開日ではなく評価日とし、旧稿の初回公開日を手元の配信記録で確認できない場合は評価日だけを記す。休場日に評価しても価格の日付は変えない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。下の `digest --for-review` は保存時と同じ原稿の必須項目を査読前に検証し、査読用のSHA-256を返す。一株価値を付けた新規・更新稿には、`report_context`（企業概要、財務と成長）と `ex_distribution_comparison` が必要。`draft` は本文を整形して手元で読むときだけ使う。`draft --public-view --assessment "$ASSESSMENT"` では公開時と同じ一銘柄分の表示用データを確認できるが、査読・保存・発行は行わない。
 
 ```bash
-uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
+uv run baibai-engine opportunity digest --for-review --assessment "$ASSESSMENT"
 ```
 
-**独立に査読して保存する。** 別の担当が[独立に検証した原稿](../docs/reference/stock-assessment.md#independent-second-pass)について、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
+**独立に査読して保存する。** 別の担当が[独立に検証した原稿](../docs/reference/stock-assessment.md#independent-second-pass)について、`digest --for-review` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
 
 ```bash
 (
@@ -307,13 +309,25 @@ unset SOURCE_SHA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
 ```
 
-**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。その `review.assessment_sha256` を重複のないJSON配列として私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。算出済み全件の `review.assessment_sha256` は、`SOURCE_SHA` 照合済みの私有コピー `PINNED_SOURCE_FILE` から下の例のように抽出し、新規の私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+
+```bash
+node -e 'const fs = require("node:fs");
+try {
+  const {schema_version, market, records} = JSON.parse(fs.readFileSync(0, "utf8"));
+  if (schema_version !== 1 || market !== process.argv[1] || !records?.length) throw Error();
+  const ids = records.filter(r => r.assessment.current_value_per_share !== null)
+    .map(({assessment, review}) => typeof assessment.current_value_per_share === "string" ? review.assessment_sha256 : null);
+  if (ids.some(id => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) || new Set(ids).size !== ids.length) throw Error();
+  fs.writeFileSync(process.argv[2], JSON.stringify(ids) + "\n", {flag: "wx", mode: 0o600});
+} catch { console.error("固定正本から期待IDを作成できません"); process.exitCode = 1; }' -- "${MARKET:?}" "${EXPECTED_IDS_FILE:?}" < "${PINNED_SOURCE_FILE:?}"
+```
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
 ```
 
-**配信を確認する。** 成功した `Publish the reviewed market and verify the serving readback` ステップが標準出力に返す生成IDを `VIEW_GENERATION` に使う（入力 `SOURCE_SHA256` ではない）。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](scripts/verify-opportunity-release.mjs)を実行する。同じ `SOURCE_SHA` で配信前に控えた `EXPECTED_IDS_FILE` をそのまま使う。
+**配信を確認する。** 起動応答で返った実行URLを、起動に指定した市場・`SOURCE_SHA` と一緒に控えてその実行だけを確認し、応答が不明でも依頼を再送しない。成功した `Publish the reviewed market and verify the serving readback` ステップが標準出力に返す生成IDを `VIEW_GENERATION` に使う（入力 `SOURCE_SHA256` ではない）。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](scripts/verify-opportunity-release.mjs)を実行する。同じ `SOURCE_SHA` で配信前に控えた `EXPECTED_IDS_FILE` をそのまま使う。
 
 ```bash
 node jobs/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID" \
@@ -642,7 +656,7 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 | 状況 | 次にすること |
 | --- | --- |
 | 保存済み日足の有無を確かめたい | 下の読取専用 `jquants-price-probe` で、指定日とその前6暦日の投影行数・受領状態を確認する。提供元への照会もR2への書込みもしない。 |
-| 引け後の対象立会の日足がまだ届いていない | 同じ取得が進行中でなければ、[市場取得](../.github/workflows/cloud-market-sources.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-market -f "asof=${ASOF:?対象日を指定}"` で起動する。これは通常の市場取得枠で、日足1日だけを照会する診断ではない。 |
+| 引け後の対象立会の日足がまだ届いていない | 正本の日足 `head.json` で対象日（`ASOF=YYYY-MM-DD`）の受領がなく、同日・同ソースの待機中・実行中の取得と、競合する書込みがないことを確認する。日足だけが必要なら、既存の許可と準備済みの環境で新規作業先 `WORK` を使い `uv run --offline --no-sync baibai-jobs jquants-price-native acquire --start "${ASOF:?対象日を指定}" --end "$ASOF" --revision-overlap-days 0 --directory "${WORK:?新規作業先を指定}"`。対象日の日足を最後のページまで取得して正本R2に保存するだけで、Marketやモデルへの採用は別。通常の市場入力一式が必要なら、[市場取得](../.github/workflows/cloud-market-sources.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-market -f "asof=${ASOF:?対象日を指定}"` で起動する。 |
 | 日足は受領済みだが選抜は更新前 | 取得を繰り返さず、到着後の[共通統合](#daily)で反映する。米国入力を取り直す必要がなければ `scope=saved-inputs` を選ぶ。 |
 
 読取専用の確認例（`ASOF` はモデルの基準日ではなく、確認する日足の立会日）：

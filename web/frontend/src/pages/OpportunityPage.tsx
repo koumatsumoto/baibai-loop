@@ -1,5 +1,5 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react'
 import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
@@ -19,7 +19,7 @@ import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
 import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
-import { reportFocusTarget } from '../lib/nav'
+import { REPORT_WIDE_VIEW, reportFocusTarget, startsMarketListAtTop } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -95,7 +95,7 @@ function candidateList(items: OpportunityItem[]) {
   }
   const choices = rows.map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
-    const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
+    const { Icon, color, label } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
     const comparisonReady = item.comparison_quote_price != null
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
@@ -118,6 +118,7 @@ function candidateList(items: OpportunityItem[]) {
             <span className="text-right">
               <span className="flex items-center justify-end gap-1">
                 <Icon aria-hidden="true" className={`size-4 ${color}`} />
+                <span aria-hidden="true">{item.conclusion === 'supported' ? '支持' : label}</span>
                 <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
                 {valueOnly != null ? '推定1株価値' : <>割安度{comparisonReady && <span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span>}</>}
               </span>
@@ -186,7 +187,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           </div>
           {scale > 0 && <p>棒は条件別累計収益率の最小・最大で、実際の上下限ではありません。目盛りは共通（中央0.0%）。試算期間は銘柄によって異なります。詳細で確認できます。</p>}
           {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}</p>}
-          {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）：推定1株価値と比較価格の差を、推定1株価値で割っています。将来の収益率や利益確率とは別です。</p>}
+          {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、基準価格からそのレポートで見込む配当分（現行方式では現在価値）を引いた試算です。収益率や利益確率とは別です。</p>}
         </div>
       ) : undefined}
       hintLabel="レポート一覧"
@@ -201,6 +202,32 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
         ))}
       </ul>
     </SectionCard>
+  )
+}
+
+function subscribeReportWidth(onChange: () => void) {
+  const media = window.matchMedia(REPORT_WIDE_VIEW)
+  media.addEventListener('change', onChange)
+  return () => media.removeEventListener('change', onChange)
+}
+
+const readReportWidth = () => window.matchMedia(REPORT_WIDE_VIEW).matches
+const observeNoWidth = () => () => {}
+const showReportList = () => true
+
+function OpportunityListPane({ items, selected, withDetail }: {
+  items: OpportunityItem[]; selected: string | null; withDetail: boolean
+}) {
+  // A direct narrow detail does not need the list, but keep it once the reader has opened it.
+  const [mount, setMount] = useState<'kept-report-list' | 'deferred-report-list'>(withDetail ? 'deferred-report-list' : 'kept-report-list')
+  const kept = mount === 'kept-report-list'
+  const wide = useSyncExternalStore(kept ? observeNoWidth : subscribeReportWidth, kept ? showReportList : readReportWidth, showReportList)
+  if (withDetail && !wide) return null
+  if (!kept) setMount('kept-report-list')
+  return (
+    <div className={withDetail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
+      <OpportunityList items={items} selected={selected} />
+    </div>
   )
 }
 
@@ -280,7 +307,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       focusTarget?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
-      document.getElementById(`candidate-${previous}`)?.focus()
+      if (!startsMarketListAtTop(location, navigation)) document.getElementById(`candidate-${previous}`)?.focus()
     } else if (navigation === 'PUSH' && location.state?.focusMarket === market) {
       // The market route remounts the link that the user just activated.
       activeMarketLink.current?.focus({ preventScroll: true })
@@ -316,9 +343,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       )}
       {view?.status === 'ready' && (
         <div className={detail ? 'grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]' : 'max-w-2xl'}>
-          <div className={detail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
-            <OpportunityList items={view.items} selected={selected} />
-          </div>
+          <OpportunityListPane items={view.items} selected={selected} withDetail={detail !== undefined} />
           {detail && (
             <section aria-label={`${current.label}、${detail.ticker}、${shareClass}の評価詳細`} className="grid min-w-0 scroll-mt-3 gap-2 md:scroll-mt-16" ref={detailPanel} tabIndex={-1}>
               <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 type-body underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>

@@ -4,11 +4,17 @@ import { matchPath, type Location, type NavigationType } from 'react-router'
 export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
-export const EXECUTION_HISTORY_PATH = '/portfolio/executions'
+const PORTFOLIO_PATH = '/portfolio'
+export const EXECUTION_HISTORY_PATH = `${PORTFOLIO_PATH}/executions`
+export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
+
+export function startsMarketListAtTop(location: Partial<Pick<Location, 'state'>>, navigation: NavigationType) {
+  return navigation !== 'POP' && location.state?.marketListTop === true
+}
 
 // History restoration, report selection and fragment links each own their scroll position.
-export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'>, navigation: NavigationType) {
-  return navigation === 'PUSH' && previousPath !== next.pathname && !next.hash
+export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'> & Partial<Pick<Location, 'state'>>, navigation: NavigationType) {
+  return !next.hash && (startsMarketListAtTop(next, navigation) || (navigation === 'PUSH' && previousPath !== next.pathname))
 }
 
 export function reportFocusTarget(panel: HTMLElement, hash: string, navigation: NavigationType, sameSelection: boolean) {
@@ -16,7 +22,7 @@ export function reportFocusTarget(panel: HTMLElement, hash: string, navigation: 
   if (hash === '#countercase' || hash === '#sources') return panel.querySelector<HTMLElement>(hash)
   // A candidate can be reselected while its report is off screen.
   if (sameSelection && (hash || navigation === 'POP')) return null
-  if (window.matchMedia('(min-width: 48rem)').matches
+  if (window.matchMedia(REPORT_WIDE_VIEW).matches
     && panel.getBoundingClientRect().top >= parseFloat(getComputedStyle(panel).scrollMarginTop)) return null
   return panel
 }
@@ -29,9 +35,9 @@ interface NavTab {
 
 export const NAV_TABS = {
   portfolio: {
-    to: '/portfolio', label: '資産状況', activeHref: (pathname) =>
-      pathname === '/' || matchPath('/portfolio', pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
-        ? '/portfolio' : undefined,
+    to: PORTFOLIO_PATH, label: '資産状況', activeHref: (pathname) =>
+      pathname === '/' || matchPath(PORTFOLIO_PATH, pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
+        ? PORTFOLIO_PATH : undefined,
   },
   opportunities: {
     to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>

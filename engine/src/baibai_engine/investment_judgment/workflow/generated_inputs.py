@@ -178,11 +178,24 @@ def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object
     }
 
 
-def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] | None:
+def _reported_lease_adjustment(
+    amounts: dict[str, JsonValue], after_capex: float
+) -> dict[str, float]:
+    lease = amounts.get("financing_lease_repayments_cash_effect")
+    # The signed outflow is separately reported in financing CF; add it once.
+    if (type(lease) is int or (type(lease) is float and isfinite(lease))) and lease <= 0:
+        return {
+            "financing_lease_repayments_cash_effect": lease,
+            _AFTER_REPORTED_LEASE: after_capex + lease,
+        }
+    return {}
+
+
+def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, object]]:
     # 中間報告の書類年度は実測期間とは限らない。同じ原表内の報告額だけで差を示す。
     flows = values.get("edinet_reported_flows")
     if not isinstance(flows, dict) or flows.get("amount_unit") != "JPY":
-        return None
+        return {}
     amounts = flows.get("amounts")
     if (
         not isinstance(amounts, dict)
@@ -191,8 +204,51 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
         or flows.get("period_kind") not in ("annual", "interim")
         or flows.get("consolidation_basis") not in ("consolidated", "non_consolidated")
     ):
-        return None
+        return {}
     ocf, ppe = amounts.get("operating_cash_flow"), amounts.get("capex_ppe_reported")
+    intangible = amounts.get("capex_intangible_reported")
+    basis = {
+        "source_doc_id": flows["source_doc_id"],
+        "period_kind": flows["period_kind"],
+        "consolidation_basis": flows["consolidation_basis"],
+        "amount_unit": "JPY",
+        "operating_cash_flow": ocf,
+    }
+    if ppe is None and intangible is None:
+        capex, after_capex = amounts.get("capex"), amounts.get("free_cash_flow")
+        # EDINET's aggregate is a combined line or a sum of both components, never PPE alone.
+        if (
+            {"capex_ppe_reported", "capex_intangible_reported"} <= amounts.keys()
+            and values.get("edinet_source_doc_id") == flows["source_doc_id"]
+            and values.get("edinet_capex_source") == "purchase_of_fixed_assets"
+            and all(
+                type(value) is int or (type(value) is float and isfinite(value))
+                for value in (ocf, capex, after_capex)
+            )
+            and cast(float, capex) >= 0
+            and after_capex == cast(float, ocf) - cast(float, capex)
+        ):
+            lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
+            scope = (
+                "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
+                "借入金・社債の元本は含めない。"
+                if lease
+                else "取得の内訳、リース・借入返済を示すものではない。"
+            )
+            return {
+                "reported_cash_after_capex": {
+                    **basis,
+                    "capex_ppe_and_intangible_reported": capex,
+                    _AFTER_PPE_AND_INTANGIBLE: after_capex,
+                    **lease,
+                    "interpretation": (
+                        "営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
+                        f"{scope}"
+                        "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                    ),
+                },
+            }
+        return {}
     if (
         not isinstance(ocf, (int, float))
         or isinstance(ocf, bool)
@@ -200,13 +256,9 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
         or isinstance(ppe, bool)
         or ppe < 0
     ):
-        return None
+        return {}
     result: dict[str, object] = {
-        "source_doc_id": flows["source_doc_id"],
-        "period_kind": flows["period_kind"],
-        "consolidation_basis": flows["consolidation_basis"],
-        "amount_unit": "JPY",
-        "operating_cash_flow": ocf,
+        **basis,
         "capex_ppe_reported": ppe,
         "operating_cash_flow_after_ppe": ocf - ppe,
         "interpretation": (
@@ -214,7 +266,6 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
             "別掲の取得支出は加味していない。年率換算・FCF・分配余力ではない。"
         ),
     }
-    intangible = amounts.get("capex_intangible_reported")
     # The three amounts come from the same selected filing, in reported JPY.
     # Unlike a separately reported zero, a missing/invalid component completes nothing.
     if (
@@ -226,13 +277,11 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
         after_capex = ocf - ppe - intangible
         measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
         excluded = ""
-        lease = amounts.get("financing_lease_repayments_cash_effect")
-        # The signed outflow is separately reported in financing CF; add it once.
-        if (type(lease) is int or (type(lease) is float and isfinite(lease))) and lease <= 0:
-            result["financing_lease_repayments_cash_effect"] = lease
-            result[_AFTER_REPORTED_LEASE] = after_capex + lease
+        lease = _reported_lease_adjustment(amounts, after_capex)
+        if lease:
             measures += "と、財務CFに別掲のリース返済後の額"
             excluded = "借入金・社債の元本は含めない。"
+        result.update(lease)
         result.update(
             {
                 "capex_intangible_reported": intangible,
@@ -243,7 +292,7 @@ def reported_cash_after_ppe(values: dict[str, JsonValue]) -> dict[str, object] |
                 ),
             }
         )
-    return result
+    return {"reported_cash_after_ppe": result}
 
 
 def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> dict[str, object]:
@@ -262,10 +311,9 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
     if not isinstance(values, dict):
         return warnings
     cash_ratios = [k for k in ("fcf_yield", "ocf_yield", "pcfr") if values.get(k) is not None]
-    after_ppe = reported_cash_after_ppe(values)
-    if after_ppe is not None:
-        warnings["reported_cash_after_ppe"] = after_ppe
-    if cash_ratios or after_ppe is not None:
+    cash_notes = reported_cash_notes(values)
+    warnings.update(cash_notes)
+    if cash_ratios or cash_notes:
         # --model 単独では個社の業種を取得しない。市場共通の観測で代用しない。
         issuer = (
             scope.result("market_context", model.subject)
@@ -279,7 +327,7 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
         )
         if limit is not None:
             warning = {**limit.explanation(), "affected_ratios": cash_ratios}
-            if after_ppe is not None:
+            if cash_notes:
                 warning["affected_amounts"] = [
                     key
                     for key in (
@@ -287,7 +335,7 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
                         _AFTER_PPE_AND_INTANGIBLE,
                         _AFTER_REPORTED_LEASE,
                     )
-                    if key in after_ppe
+                    if any(key in note for note in cash_notes.values())
                 ]
             warnings["cash_flow_warning"] = warning
     if (basis := annual_flow_basis(values)) is not None:

@@ -1,3 +1,7 @@
+import type { OpportunityItem } from '../api/types'
+
+type ReportCurrency = OpportunityItem['currency']
+
 // Saved timestamps use their own offsets; display is anchored to Asia/Tokyo.
 
 export const EMPTY = '—'
@@ -64,14 +68,19 @@ export function formatUnitPriceYen(value: number): string {
   return unitPriceFormatter.format(value)
 }
 
-export function formatLocalAmount(value: string, currency: 'JPY' | 'USD'): string {
+/** Group the integer digits without rounding or removing any fractional digits. */
+export function formatGroupedDecimal(value: string): string {
   const [whole, decimals] = value.split('.')
   const amount = (whole ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return `${amount}${decimals === undefined ? '' : `.${decimals}`} ${currency}`
+  return `${amount}${decimals === undefined ? '' : `.${decimals}`}`
+}
+
+export function formatLocalAmount(value: string, currency: ReportCurrency): string {
+  return `${formatGroupedDecimal(value)} ${currency}`
 }
 
 /** Round a modeled per-share amount for display only: whole yen or cents. */
-function formatDerivedAmount(value: string, currency: 'JPY' | 'USD', kind: 'estimate' | 'profit'): string {
+function formatDerivedAmount(value: string, currency: ReportCurrency, kind: 'estimate' | 'profit'): string {
   const places = currency === 'USD' ? 2 : 0
   const negative = value.startsWith('-')
   const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.')
@@ -96,11 +105,11 @@ function formatDerivedAmount(value: string, currency: 'JPY' | 'USD', kind: 'esti
   return `約${formatLocalAmount(amount, currency)}`
 }
 
-export function formatEstimatedAmount(value: string, currency: 'JPY' | 'USD'): string {
+export function formatEstimatedAmount(value: string, currency: ReportCurrency): string {
   return formatDerivedAmount(value, currency, 'estimate')
 }
 
-export function formatExpectedProfit(value: string, currency: 'JPY' | 'USD'): string {
+export function formatExpectedProfit(value: string, currency: ReportCurrency): string {
   return formatDerivedAmount(value, currency, 'profit')
 }
 

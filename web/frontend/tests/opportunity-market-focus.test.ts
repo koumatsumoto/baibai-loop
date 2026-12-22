@@ -1,16 +1,20 @@
-import { createElement, type ComponentProps, type MouseEvent } from 'react'
+import { createElement, Fragment, type ComponentProps, type MouseEvent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { OpportunityView } from '../src/api/types'
 
+import { AppShell } from '../src/components/AppShell'
 import { TooltipProvider } from '../src/components/ui/tooltip'
+import { shouldStartAtTop } from '../src/lib/nav'
 import { OpportunityPage } from '../src/pages/OpportunityPage'
 
 type Effect = { run: () => unknown; deps?: readonly unknown[] }
 const fixture = vi.hoisted(() => ({
   links: new Map<string, (event: MouseEvent<HTMLAnchorElement>) => void>(),
+  selection: null as { current: string | null } | null,
+  selectionRefNext: false,
   effects: [] as Effect[],
   focus: vi.fn(),
   detailFocus: vi.fn(),
@@ -19,6 +23,9 @@ const fixture = vi.hoisted(() => ({
   fragmentScroll: vi.fn(),
   view: null as OpportunityView | null,
   wide: true,
+  listMount: null as null | string,
+  widthSubscription: null as null | ((change: () => void) => () => void),
+  widthListeners: new Set<() => void>(),
   panelTop: 144,
   router: null as ReturnType<typeof createMemoryRouter> | null,
   status: 'unpublished',
@@ -27,11 +34,33 @@ vi.mock('react', async original => {
   const react = await original<typeof import('react')>()
   return {
     ...react,
-    useState: (initial: unknown) => react.useState(
-      typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
-        ? (fixture.view ? { status: 'loaded', view: fixture.view } : { status: fixture.status })
-        : initial,
-    ),
+    useRef: (initial: unknown) => {
+      const ref = react.useRef(initial)
+      if (!fixture.selectionRefNext) return ref
+      fixture.selectionRefNext = false
+      return fixture.selection ?? ref
+    },
+    useState: (initial: unknown) => {
+      if (initial === 'kept-report-list' || initial === 'deferred-report-list') {
+        // Keep the pane's state across snapshots of this one router.
+        const pair = react.useState(fixture.listMount ?? initial)
+        fixture.listMount = pair[0]
+        return pair
+      }
+      return react.useState(
+        typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
+          ? (fixture.view ? { status: 'loaded', view: fixture.view } : { status: fixture.status })
+          : initial,
+      )
+    },
+    useSyncExternalStore: (subscribe: (change: () => void) => () => void, read: () => unknown, server?: () => unknown) => {
+      if (read.name === 'readReportWidth') {
+        fixture.widthSubscription = subscribe
+        // Only sample the real viewport store in the non-browser route fixture.
+        return react.useSyncExternalStore(subscribe, read, read)
+      }
+      return react.useSyncExternalStore(subscribe, read, server)
+    },
     // SSR is only the tree reader here; the test invokes the actual focus effect.
     useEffect: (run: Effect['run'], deps?: readonly unknown[]) => { fixture.effects.push({ run, deps }) },
   }
@@ -62,17 +91,23 @@ vi.mock('react-router', async original => {
   const dispatch: typeof router.useLinkClickHandler = (to, options) => event => {
     if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     event.preventDefault()
-    void fixture.router!.navigate(to, { state: options?.state })
+    void fixture.router!.navigate(to, { state: options?.state, replace: options?.replace })
   }
   return {
     ...router,
+    useOutletContext: () => {
+      fixture.selectionRefNext = fixture.selection !== null
+      return router.useOutletContext()
+    },
     useLinkClickHandler: dispatch,
     Link: (props: ComponentProps<typeof router.Link>) => {
-      const ordinaryClick = dispatch(props.to, { state: props.state })
+      const isPrimaryAssessment = Array.isArray(props.children) && props.children.includes('割安評価')
+      const replace = isPrimaryAssessment && props.to === router.createPath(fixture.router!.state.location) ? true : undefined
+      const ordinaryClick = dispatch(props.to, { state: props.state, replace })
       const selection = typeof props.to === 'object' ? new URLSearchParams(props.to.search).get('assessment') : null
-      const link = selection
-        ? `?assessment=${selection}`
-        : typeof props.to === 'string' && /^\/opportunities\/(jp|us)$/.test(props.to) ? props.to : null
+      const link = isPrimaryAssessment ? 'primary-assessment' : props.children === '一覧に戻る' ? 'detail-return'
+        : selection ? `?assessment=${selection}`
+          : typeof props.to === 'string' && /^\/opportunities\/(jp|us)$/.test(props.to) ? props.to : null
       if (link) {
         fixture.links.set(link, event => {
           props.onClick?.(event)
@@ -87,7 +122,7 @@ vi.mock('react-router', async original => {
   }
 })
 
-function mount(router: ReturnType<typeof createMemoryRouter>) {
+function mount(router: ReturnType<typeof createMemoryRouter>, runFocus = true) {
   fixture.router = router
   fixture.links.clear()
   fixture.effects.length = 0
@@ -98,11 +133,16 @@ function mount(router: ReturnType<typeof createMemoryRouter>) {
       deps?.[1] === router.state.historyAction
   ))
   if (!focusEffect) throw new Error('Missing market navigation effect')
-  focusEffect.run()
+  if (runFocus) focusEffect.run()
   return html
 }
-function makeRouter(path: string) {
-  return createMemoryRouter([{ path: '/opportunities/:market', element: createElement(OpportunityPage) }], { initialEntries: [path] })
+function makeRouter(path: string, withPrimaryTab = false) {
+  fixture.listMount = null
+  fixture.widthSubscription = null
+  fixture.widthListeners.clear()
+  const page = createElement(OpportunityPage)
+  const element = withPrimaryTab ? createElement(Fragment, null, createElement(AppShell), page) : page
+  return createMemoryRouter([{ path: '/opportunities/:market', element }], { initialEntries: [path] })
 }
 function click(to: string, detail: number, modifiers: Partial<MouseEvent<HTMLAnchorElement>> = {}) {
   const event = { detail, button: 0, defaultPrevented: false, ...modifiers, preventDefault() { this.defaultPrevented = true } }
@@ -115,11 +155,17 @@ beforeEach(() => {
   fixture.detailScroll.mockClear()
   fixture.fragmentFocus.mockClear()
   fixture.fragmentScroll.mockClear()
+  fixture.selection = null
+  fixture.selectionRefNext = false
   fixture.status = 'unpublished'
   fixture.view = null
   fixture.wide = true
   fixture.panelTop = 144
-  vi.stubGlobal('window', { innerHeight: 700, matchMedia: () => ({ matches: fixture.wide }) })
+  vi.stubGlobal('window', { innerHeight: 700, matchMedia: () => ({
+    matches: fixture.wide,
+    addEventListener: (_name: string, listener: () => void) => fixture.widthListeners.add(listener),
+    removeEventListener: (_name: string, listener: () => void) => fixture.widthListeners.delete(listener),
+  }) })
   vi.stubGlobal('getComputedStyle', () => ({ scrollMarginTop: '64px' }))
   vi.stubGlobal('document', { getElementById: () => null })
 })
@@ -179,6 +225,52 @@ const reportView = {
   schema_version: 1, status: 'ready', market: 'JP', generation: 'a'.repeat(64), published_at: '2026-12-09T12:00:00Z',
   items: [report, { ...report, assessment_id: 'next', ticker: '5079' }],
 } satisfies OpportunityView
+
+it('starts the newest list on primary assessment reselect but restores the report on return', async () => {
+  const base = '/opportunities/jp'
+  const oldId = 'current'
+  const selection = '?assessment=' + oldId
+  const oldCard = vi.fn()
+  fixture.view = { ...reportView, items: [report, { ...report, assessment_id: 'newer', as_of: '2026-12-22' }] }
+  fixture.wide = false
+  fixture.selection = { current: oldId }
+  vi.stubGlobal('document', { getElementById: (id: string) => id === 'candidate-' + oldId ? { focus: oldCard } : null })
+  const router = makeRouter(base + selection + '#countercase', true)
+  const startsAtTop = () => shouldStartAtTop(base, router.state.location, router.state.historyAction)
+  try {
+    expect(mount(router)).toContain('id="countercase"')
+    expect(click('primary-assessment', 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(router.state.historyAction).toBe('PUSH')
+    expect(startsAtTop()).toBe(true)
+    const list = mount(router)
+    expect(list.indexOf('id="candidate-newer"')).toBeLessThan(list.indexOf('id="candidate-current"'))
+    expect(oldCard).not.toHaveBeenCalled()
+    expect(fixture.focus).not.toHaveBeenCalled()
+
+    expect(click('primary-assessment', 0)).toBe(true)
+    await vi.waitFor(() => expect(router.state.historyAction).toBe('REPLACE'))
+    expect(startsAtTop()).toBe(true)
+    mount(router)
+
+    expect(click(selection, 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe(selection))
+    mount(router)
+    await router.navigate(-1)
+    expect(startsAtTop()).toBe(false)
+    mount(router)
+    expect(oldCard).toHaveBeenCalledTimes(1)
+
+    await router.navigate(-1)
+    expect(router.state.location.hash).toBe('#countercase')
+    mount(router)
+    expect(click('detail-return', 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(startsAtTop()).toBe(false)
+    mount(router)
+    expect(oldCard).toHaveBeenCalledTimes(2)
+  } finally { router.dispose() }
+})
 
 it.each([
   [144, true], [699, true], [700, false], [740, false],
@@ -249,4 +341,58 @@ it('retains report pointer clicks, modified and cancelled links, narrow scroll, 
     expect(fixture.fragmentFocus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
     expect(fixture.fragmentScroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
   } finally { deep.dispose() }
+})
+
+it('does not mount a hidden list for a cold narrow direct report, but keeps it once shown', async () => {
+  fixture.view = { ...reportView, items: [report, ...Array.from({ length: 38 }, (_, i) => ({ ...report, assessment_id: 'row-' + i }))] }
+  fixture.wide = false
+  const router = makeRouter('/opportunities/jp?assessment=current#countercase')
+  const listCount = (html: string) => (html.match(/id="candidate-/g) ?? []).length
+  try {
+    const direct = mount(router)
+    expect(listCount(direct)).toBe(0)
+    expect(direct).toContain('>一覧に戻る</a>')
+    expect(direct).toContain('id="countercase"')
+    expect(fixture.fragmentFocus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
+    expect(fixture.fragmentScroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
+    const notified = vi.fn()
+    const stop = fixture.widthSubscription!(notified)
+    fixture.wide = true
+    fixture.widthListeners.forEach(change => change())
+    expect(notified).toHaveBeenCalledOnce()
+    expect(listCount(mount(router, false))).toBe(39)
+    stop()
+    expect(fixture.widthListeners.size).toBe(0)
+    fixture.wide = false
+    const narrowed = mount(router, false)
+    expect(listCount(narrowed)).toBe(39)
+    expect(narrowed).toContain('class="hidden min-w-0 md:block"')
+    expect(fixture.fragmentFocus).toHaveBeenCalledOnce()
+    expect(fixture.fragmentScroll).toHaveBeenCalledOnce()
+  } finally { router.dispose() }
+})
+
+it('retains normal narrow list visits, shows the list on return from a cold detail, and preserves POP', async () => {
+  fixture.view = reportView
+  fixture.wide = false
+  const consecutive = makeRouter('/opportunities/jp')
+  try {
+    expect(mount(consecutive)).toContain('id="candidate-current"')
+    expect(click('?assessment=current', 1)).toBe(true)
+    await vi.waitFor(() => expect(consecutive.state.location.search).toBe('?assessment=current'))
+    expect(mount(consecutive)).toContain('id="candidate-current"')
+    expect(fixture.widthSubscription).toBeNull()
+    await consecutive.navigate(-1)
+    expect(mount(consecutive)).toContain('id="candidate-current"')
+  } finally { consecutive.dispose() }
+
+  const cold = makeRouter('/opportunities/jp?assessment=current#sources')
+  try {
+    expect(mount(cold)).not.toContain('id="candidate-current"')
+    await cold.navigate('/opportunities/jp')
+    expect(mount(cold)).toContain('id="candidate-current"')
+    await cold.navigate(-1)
+    expect(cold.state.location.hash).toBe('#sources')
+    expect(mount(cold)).toContain('id="candidate-current"')
+  } finally { cold.dispose() }
 })

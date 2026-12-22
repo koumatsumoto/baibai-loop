@@ -390,15 +390,15 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toMatch(/role="alert"|読み込めません|資産台帳がありません|保有銘柄はありません|HTTP 404|Unexpected token/)
   })
 
-  it.each([404, 503])('still reports an ordinary HTTP %i as a read failure', async status => {
+  it.each([404, 503])('gives a recovery step for an ordinary HTTP %i without mistaking it for an unpublished view', async status => {
     const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
     vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
     vi.stubGlobal('localStorage', { getItem: () => null })
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'fixture upstream detail' }, { status })))
     const html = await renderAfterReads()
     expect(html).toMatch(/role="alert"[^>]*>[\s\S]*資産・保有・未約定注文を読み込めません/)
-    expect(html).toContain(`HTTP ${status}`)
-    expect(html).not.toMatch(/未公開|公開されていません|保有銘柄はありません|fixture upstream detail/)
+    expect(html).toContain('時間をおいて再読み込みしてください。')
+    expect(html).not.toMatch(/HTTP (404|503)|未公開|公開されていません|保有銘柄はありません|fixture upstream detail/)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
       source: 'dashboard', dates: { generated: 'error', ledger: 'error', valuation: 'error' },
     })
@@ -532,7 +532,7 @@ describe('dashboard wire and execution history', () => {
     const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
     expect(list).not.toMatch(/<button\b|<a\b/)
     expect(html.match(/data-slot="card"/g)).toHaveLength(1)
-    expect(html.match(/税・手数料前/g)).toHaveLength(1)
+    expect(html.match(/売却損益は税・手数料前。税務上の損益とは別/g)).toHaveLength(1)
     const rows = executionRows(list)
     expect(rows).toHaveLength(3)
     const rawRows = [...list.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => row)
@@ -588,7 +588,7 @@ describe('dashboard wire and execution history', () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
     expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.125円')
     expect(html).not.toContain('<details')
-    expect(html).not.toContain('売却損益は税・手数料前')
+    expect(html).not.toMatch(/売却損益は税・手数料前|税務上の損益/)
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
   })
 
@@ -618,6 +618,29 @@ describe('dashboard wire and execution history', () => {
       '買付明細<span class="sr-only">（2331、2026-10-16）</span>',
       '買付明細<span class="sr-only">（8929、2026-10-15）</span>',
     ])
+  })
+
+  it.each([
+    ['asset total', DashboardPage],
+    ['individual sales', ExecutionHistoryPage],
+  ] as const)('keeps the unmatched sale distinct from missing market prices in %s', async (_scope, Page) => {
+    // Mirror the unmatched split case in tests/web/test_current_capital.py.
+    const html = await loadWire({ ...validDashboard, realized_gross_pnl_yen: null, executions: [
+      { ...sale, occurred_on: '2026-07-24', price_yen: '600', gross_pnl_yen: null, purchase_lots: [] },
+      { ...sale, occurred_on: '2026-07-12', price_yen: '1100', gross_pnl_yen: 6_000, purchase_lots: [
+        { occurred_on: '2026-07-01', price_yen: '1040', quantity: '100', cost_yen: 104_000, converted: false },
+      ] },
+    ] }, Page)
+    if (Page === DashboardPage) {
+      expect(html).toMatch(/>累積確定損益<\/p><p[^>]*>[^<]+<\/p><\/div><\/div><span[^>]*>未確定<\/span>/)
+      expect(html).toContain('未評価: 2331')
+      expect(html).toMatch(/2件 · 最新 <time[^>]*>2026-07-24<\/time>/)
+    } else {
+      const [late, early] = executionRows(html)
+      expect(renderedText(late[1][1])).toBe('600円')
+      expect(renderedText(late[3][1])).toBe('未確定')
+      expect(renderedText(early[3][1])).toBe('+￥6,000')
+    }
   })
 
   it('keeps a reported sale visible when an unresolved split prevents matching and computing gain', async () => {

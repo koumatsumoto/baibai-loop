@@ -36,7 +36,8 @@ const frame = {
 function renderListWithHint(items: OpportunityItem[]) {
   const info = vi.spyOn(infoHint, 'InfoHint')
   try {
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items, selected: null }))))
     const hint = info.mock.calls
       .filter(([props]) => props.label === 'レポート一覧')
       .map(([props]) => renderToStaticMarkup(props.children)).join('')
@@ -119,17 +120,42 @@ describe('published opportunities', () => {
     expect(renderListWithHint([]).html).not.toContain('aria-label="レポート一覧の説明"')
   })
 
+  it.each([
+    ['jp', { market: 'JP', currency: 'JPY', ticker: '2436',
+      quote_price: '451', comparison_quote_price: '443.22', current_value_per_share: '445.53',
+      value_discount: '0.005184836037977240589859268736', value_upside: '0.005211858670637606606200081224',
+      rationale: '予想配当8円の現在価値7.78円を比較に用いる。' }, '0.5%', '約443 JPY'],
+    ['us', { market: 'US', currency: 'USD', ticker: 'EBF', primary_mic: 'XNYS',
+      quote_price: '18.31', comparison_quote_price: '17.26', current_value_per_share: '19.55',
+      value_discount: '0.1171355498721227621483375959', value_upside: '0.1326767091541135573580533024',
+      rationale: '配当の額面合計1.05 USDを比較に用い、時間価値は織り込まない。' }, '11.7%', '17.26 USD'],
+  ] as const)('explains the shared comparison without replacing the published dividend basis (%s)', (route, comparison, discount, price) => {
+    const saved = parseOpportunityView({ ...frame, market: comparison.market, items: [{ ...item, ...comparison }] }, route)
+    const { html, hint } = renderListWithHint(saved.items)
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+
+    expect(hint).toContain('そのレポートで見込む配当分（現行方式では現在価値）')
+    expect(html).toContain(`>${discount}</span>`)
+    expect(html).not.toContain('現行方式では現在価値')
+    expect(detail).toContain(`比較価格（試算） ${price}`)
+    expect(detail).toContain(comparison.rationale)
+    expect(saved.items[0].comparison_quote_price).toBe(comparison.comparison_quote_price)
+  })
+
   describe.each([
     ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
   ] as const)('%s conclusion contract', (route, market, currency) => {
     it.each([
-      ['supported', '割安の根拠あり'], ['not_supported', '割安の仮説を支持せず'], ['undetermined', '割安の判断は未確定'],
-    ])('shows the published conclusion in both the list and detail (%s)', (conclusion, label) => {
+      ['supported', '支持', '割安の根拠あり'],
+      ['not_supported', '不支持', '割安の仮説を支持せず'],
+      ['undetermined', '未確定', '割安の判断は未確定'],
+    ])('shows the published conclusion separately from positive discount in the list and detail (%s)', (conclusion, shortLabel, label) => {
       const view = parseOpportunityView({ ...frame, market, items: [{ ...item, market, currency, conclusion }] }, route)
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items: view.items, selected: null })))
       const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
-      expect(list).toContain(label)
+      expect(list).toContain(`<span aria-hidden="true">${shortLabel}</span><span class="sr-only">${label}</span>割安度`)
+      expect(list).toContain('>20.0%</span>')
       expect(detail).toContain(label)
     })
 
@@ -151,11 +177,12 @@ describe('published opportunities', () => {
       expect(hint).not.toContain('収益率：')
     })
 
-    it('offers the discount denominator and reading conditions in one header hint', () => {
-      const valuation = { ...item, market, currency }
+    it('explains how the base price may exceed value even with a positive discount', () => {
+      const valuation = { ...item, market, currency, comparison_quote_price: '99', current_value_per_share: '99.5',
+        value_discount: '0.0050251256', value_upside: '0.0050505051' }
       const { items } = parseOpportunityView({ ...frame, market, items: [
         valuation,
-        { ...valuation, assessment_id: 'second', ticker: 'YYYY', current_value_per_share: '100', value_discount: '0', value_upside: '0' },
+        { ...valuation, assessment_id: 'second', ticker: 'YYYY', comparison_quote_price: '100', current_value_per_share: '100', value_discount: '0', value_upside: '0' },
       ] }, route)
       const { html, hint } = renderListWithHint(items)
       const [header, ...rows] = html.split('<li>')
@@ -164,8 +191,12 @@ describe('published opportunities', () => {
       expect(header).toMatch(/<button type="button"[^>]+aria-label="レポート一覧の説明"/)
       expect(rows).toHaveLength(2)
       expect(rows.every(row => !row.includes(control))).toBe(true)
+      expect(rows[0]).toContain(`基準価格 100.00 ${currency}`)
+      expect(rows[0]).toContain('>0.5%</span>')
+      expect(rows[1]).toContain('>0.0%</span>')
       expect(html).not.toContain('現地通貨、税・売買費用控除前')
-      expect(hint).toContain('割安度（配当抜き）：推定1株価値と比較価格の差を、推定1株価値で割っています。')
+      expect(html).not.toContain('そのレポートで見込む配当分')
+      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、基準価格からそのレポートで見込む配当分（現行方式では現在価値）を引いた試算です。収益率や利益確率とは別です。')
       expect(hint).toContain('収益率：現地通貨、税・売買費用控除前')
       expect(hint).not.toContain('目盛りは一覧で共通')
       for (const label of ['割安を支持', '不支持', '未確定']) expect(hint).toContain(`>${label}</span>`)
@@ -314,6 +345,9 @@ describe('published opportunities', () => {
     ['US', 'USD', '5331 Retail-Variety Stores', '小売業'],
     ['US', 'USD', '7372 Services-Prepackaged Software', '情報・通信業'],
     ['US', 'USD', 'Other', '未分類'],
+    ['JP', 'JPY', 'その他', '未分類'],
+    ['JP', 'JPY', '0', '未分類'],
+    ['JP', 'JPY', '未分類', '未分類'],
     ['JP', 'JPY', undefined, '未分類'],
   ] as const)('keeps the %s sector control (%s, %s) separate from report navigation', (market, currency, sector, glyph) => {
     const entry = { ...item, market, currency, company_name: '架空企業', sector }
@@ -333,16 +367,33 @@ describe('published opportunities', () => {
   })
 
   it('distinguishes an unmapped SIC from a missing sector without changing the label', () => {
-    function glyph(sector?: string) {
+    function glyph(sector?: string | null) {
       const html = renderToStaticMarkup(createElement(SectorIcon, { ticker: item.ticker, sector }))
-      expect(html).toContain(`aria-label="XXXX の業種：${sector ?? '未分類'}"`)
+      expect(html).toContain(`aria-label="XXXX の業種：${sector?.trim() || '未分類'}"`)
       return html.match(/<svg.*?<\/svg>/)?.[0]
     }
     const tag = glyph('4213 Trucking, Except Local')
     expect(tag).toBeDefined()
     expect(tag).toBe(glyph('4700 Transportation Services'))
     expect(tag).not.toBe(glyph())
+    expect(glyph(null)).toBe(glyph())
+    expect(glyph('   ')).toBe(glyph())
     expect(tag).not.toBe(glyph('7372 Services-Prepackaged Software'))
+  })
+
+  it('uses the classification tag for DECK’s recorded sector without a SIC prefix', () => {
+    const sector = 'Rubber & Plastics Footwear'
+    const entry = { ...item, ticker: 'DECK', company_name: 'Deckers Outdoor', sector, primary_mic: 'XNYS' } satisfies OpportunityItem
+    const identified = renderToStaticMarkup(createElement(SectorIcon, { ticker: entry.ticker, sector: '3021 ' + sector }))
+    const namedTag = identified.match(/<svg.*?<\/svg>/)![0]
+    const list = renderToStaticMarkup(createElement(TooltipProvider, null,
+      createElement(MemoryRouter, null, createElement(OpportunityList, { items: [entry], selected: null }))))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
+    for (const html of [list, detail]) {
+      expect(html).toContain('aria-label="DECK の業種：Rubber &amp; Plastics Footwear"')
+      expect(html).toContain('aria-haspopup="dialog"')
+      expect(html).toContain(namedTag)
+    }
   })
 
   it.each([

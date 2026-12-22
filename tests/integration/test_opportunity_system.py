@@ -53,7 +53,7 @@ def _save(
     price: str,
     perspectives: list[dict[str, object]],
     valuation: dict[str, object],
-) -> str:
+) -> tuple[str, dict[str, object]]:
     assessment = _write(
         root / f"{ticker}-assessment.json",
         {
@@ -74,17 +74,45 @@ def _save(
             },
             "revisit_when": "Review the next filing.",
             **valuation,
-            "evidence": [{"label": "Public issuer filing"}],
+            "evidence": [
+                {
+                    "label": "Public issuer filing",
+                    "public_url": "https://www.sec.gov/Archives/edgar/data/123/filing.htm",
+                },
+                {
+                    "label": "Secondary material",
+                    "public_url": "https://example.org/material",
+                },
+            ],
             "ex_distribution_comparison": {
-                "excluded_eligible_distribution_pv_per_share": "0",
+                "excluded_eligible_distribution_pv_per_share": "20" if ticker == "1001" else "0",
                 "evidence_label": "Public issuer filing",
             },
             "author": "fixture-author",
             "model_assessments": perspectives,
         },
     )
+    submitted_bytes = assessment.read_bytes()
+    files_before = set(root.iterdir())
+    assert (
+        engine_main(["opportunity", "draft", "--public-view", "--assessment", str(assessment)]) == 0
+    )
+    output = capsys.readouterr()
+    assert output.err == ""
+    unsigned = json.loads(output.out)
+    assert list(unsigned) == ["draft_public_view"]
+    draft_view = unsigned["draft_public_view"]
+    assert set(root.iterdir()) == files_before
+    assert assessment.read_bytes() == submitted_bytes
+    assert "author" not in draft_view
+    assert "reviewer" not in draft_view
+    assert [entry["public_url"] for entry in draft_view["evidence"]] == [
+        "https://www.sec.gov/Archives/edgar/data/123/filing.htm",
+        None,
+    ]
     assert engine_main(["opportunity", "digest", "--assessment", str(assessment)]) == 0
     digest = capsys.readouterr().out.strip()
+    assert draft_view["assessment_id"] == digest
     review = _write(
         root / f"{ticker}-review.json",
         {
@@ -109,7 +137,7 @@ def _save(
         == 0
     )
     capsys.readouterr()
-    return digest
+    return digest, draft_view
 
 
 def test_cli_to_serving_both_markets_without_any_app_database(
@@ -130,11 +158,11 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         "rationale": "Operating cash recovery supports the valuation.",
         "countercase": "Margin recovery may not follow demand.",
         "scenarios": [
-            {"label": "Example upside", "terminal_value": "130", "distributions": "0"},
+            {"label": "Example upside", "terminal_value": "130", "distributions": "25"},
             downside,
         ],
     }
-    jp_id = _save(
+    jp_id, jp_draft_view = _save(
         tmp_path,
         capsys,
         db,
@@ -145,7 +173,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         perspectives=_PERSPECTIVES,
         valuation=unweighted,
     )
-    us_id = _save(
+    us_id, us_draft_view = _save(
         tmp_path,
         capsys,
         db,
@@ -215,6 +243,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     checked_preview = OpportunityView.model_validate(preview)
     assert checked_preview.model_dump(mode="json")["items"] == preview["items"]
     assert [item["assessment_id"] for item in preview["items"]] == [jp_id]
+    assert preview["items"] == [jp_draft_view]
     assert preview["items"][0]["expected_return"] is None
     assert preview["items"][0]["probability_of_gain"] is None
     assert preview["items"][0]["model_assessments"] == _PERSPECTIVES
@@ -237,8 +266,9 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     [jp] = jp_view.items
     assert jp.conclusion == "supported"
     assert jp.current_value_per_share == "125"
-    assert (jp.value_discount, jp.value_upside) == ("0.2", "0.25")
-    assert [case.return_fraction for case in jp.scenarios] == ["0.3", "-0.2"]
+    assert (jp.quote_price, jp.comparison_quote_price) == ("100", "80")
+    assert (jp.value_discount, jp.value_upside) == ("0.36", "0.5625")
+    assert [case.return_fraction for case in jp.scenarios] == ["0.55", "-0.2"]
     [us] = us_view.items
     assert us.quote_date == date(2026, 12, 8)
     assert us.as_of == date(2026, 12, 9)
@@ -247,7 +277,11 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert us.company_name == "Example, Inc."
     assert us.primary_mic == "XNAS"
     assert us.sector == "7372 Services-Prepackaged Software"
-    assert us_view.model_dump(mode="json")["items"] == json.loads(us_before)["items"]
+    assert (
+        us_view.model_dump(mode="json")["items"]
+        == json.loads(us_before)["items"]
+        == [us_draft_view]
+    )
     # Both markets have identical confidence marks. Only authored weights yield a gain
     # probability, and even 80% can mean a loss: 0.8 * (104 + 1 - 100) + 0.2 * (70 - 100).
     assert [row.model_dump() for row in us.model_assessments] == _PERSPECTIVES
@@ -269,7 +303,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     neutral_only = [row for row in _PERSPECTIVES if row["strength"] == 0]
     countercase = "新規受注で利益が上振れする余地はあるが、採算は未開示。"
     revisit = "次の四半期決算で粗利率が回復すれば、減益の見通しを見直す。"
-    revised = _save(
+    revised, revised_draft_view = _save(
         tmp_path,
         capsys,
         db,
@@ -292,6 +326,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert updated["report_context"]["company_overview"] == (
         "Supplies components to domestic manufacturers."
     )
+    assert updated == revised_draft_view
     assert updated["assessment_id"] == revised
     assert updated["model_assessments"] == neutral_only
     assert updated["conclusion"] == "not_supported"

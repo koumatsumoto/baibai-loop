@@ -29,6 +29,7 @@ from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     prepare_market_context_from_bars,
 )
 from baibai_engine.machine_analysis.generation.runners.security_context import (
+    SectorPeerSamples,
     build_security_market_contexts,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import TTMRules
@@ -271,6 +272,7 @@ def _issuer_prices(
     path: Path, *, subjects: Sequence[str], shared: _MarketPriceInputs
 ) -> Iterator[_IssuerPrices]:
     as_of = shared.calendar.as_of
+    peer_samples: SectorPeerSamples = {}
     for batch, prices in iter_price_bar_batches(path, start=date.min, end=as_of, tickers=subjects):
         contexts = build_security_market_contexts(
             sqlite_path=path,
@@ -279,6 +281,7 @@ def _issuer_prices(
             prepared=shared.prepared,
             price_bars_by_ticker=prices,
             calendar=shared.calendar,
+            peer_samples=peer_samples,
         )
         for ticker in batch:
             bars: Sequence[PriceBar] = prices.get(ticker, [])

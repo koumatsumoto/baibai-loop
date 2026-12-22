@@ -87,9 +87,12 @@ def _declares_other_day(value: object, requested: str) -> bool:
         return False
 
 
-def full_day_content_facts(item: FullDayAttempt, contract: FullDayContract) -> tuple[str, int]:
-    """Count and hash only complete, unfiltered receipts for the attempted day."""
-    request, rows, extras = item.complete()
+def complete_full_day_content(
+    item: FullDayAttempt, contract: FullDayContract
+) -> tuple[str, JQuantsContent]:
+    """Return complete unfiltered content for the attempted day."""
+    content = item.complete()
+    request, rows, _ = content
     day = _day(request, contract)
     if day != item.day.isoformat():
         raise ValueError("full-day request differs from its attempted day")
@@ -97,6 +100,12 @@ def full_day_content_facts(item: FullDayAttempt, contract: FullDayContract) -> t
         _declares_other_day(row.get(key), day) for row in rows
     ):
         raise JQuantsAcquisitionError("J-Quants response declares a date outside the requested day")
+    return day, content
+
+
+def full_day_content_facts(item: FullDayAttempt, contract: FullDayContract) -> tuple[str, int]:
+    """Count and hash only complete, unfiltered receipts for the attempted day."""
+    day, (_, rows, extras) = complete_full_day_content(item, contract)
     return _digest(_json([contract.format, day, rows, extras])), len(rows)
 
 

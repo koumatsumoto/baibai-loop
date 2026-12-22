@@ -48,6 +48,9 @@ test('opportunity save rejects invalid inputs before opening its database', t =>
   }
 
   const original = digest(draft)
+  const reviewable = run('digest', '--for-review')
+  assert.equal(reviewable.status, 0, reviewable.error?.message ?? reviewable.stderr)
+  assert.equal(reviewable.stdout.trim(), original)
   const past = stamp(now - 60_000)
   const pastOffset = zoned(now - 60_000, 9, '+09:00')
   for (const reviewedAt of [past, pastOffset]) {
@@ -170,6 +173,10 @@ test('the reviewed comparison removes the same rights without changing trade ret
   // This signed digest is from the native writer before the comparison field existed.
   const oldHash = ok(run('digest')).trim()
   assert.equal(oldHash, 'cc64c2ba2a5543bcb66101376a279c0764a62ccb426a0e0de12be494a4916a0f')
+  const missingComparisonDigest = run('digest', '--for-review')
+  assert.equal(missingComparisonDigest.status, 1)
+  assert.equal(missingComparisonDigest.stdout, '')
+  assert.match(missingComparisonDigest.stderr, /a valued assessment requires ex_distribution_comparison/)
   const oldDraft = JSON.parse(ok(run('draft')))
   assert.equal(Object.hasOwn(oldDraft, 'ex_distribution_comparison'), false)
   const missing = save(oldHash, newDb)
@@ -206,6 +213,10 @@ test('the reviewed comparison removes the same rights without changing trade ret
     assert.match(rejected.stderr, reason)
   }
   writeFileSync(assessment, JSON.stringify({ ...legacy, ex_distribution_comparison: comparison('30') }))
+  const missingContextDigest = run('digest', '--for-review')
+  assert.equal(missingContextDigest.status, 1)
+  assert.equal(missingContextDigest.stdout, '')
+  assert.match(missingContextDigest.stderr, /a valued assessment requires report_context/)
   const missingContext = save(ok(run('digest')).trim(), newDb)
   assert.equal(missingContext.status, 1)
   assert.match(missingContext.stderr, /a valued assessment requires report_context/)
@@ -233,7 +244,8 @@ test('the reviewed comparison removes the same rights without changing trade ret
     writeFileSync(assessment, JSON.stringify({
       ...legacy, ticker: n, ex_distribution_comparison: comparison(pv), report_context: reportContext,
     }))
-    const hash = ok(run('digest')).trim()
+    const hash = ok(run('digest', '--for-review')).trim()
+    assert.equal(ok(run('digest')).trim(), hash)
     assert.notEqual(hash, oldHash)
     assert.equal(ok(save(hash, db)).trim(), hash)
     const item = preview(db)
