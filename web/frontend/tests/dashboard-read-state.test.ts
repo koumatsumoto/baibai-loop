@@ -620,6 +620,29 @@ describe('dashboard wire and execution history', () => {
     ])
   })
 
+  it.each([
+    ['asset total', DashboardPage],
+    ['individual sales', ExecutionHistoryPage],
+  ] as const)('keeps the unmatched sale distinct from missing market prices in %s', async (_scope, Page) => {
+    // Mirror the unmatched split case in tests/web/test_current_capital.py.
+    const html = await loadWire({ ...validDashboard, realized_gross_pnl_yen: null, executions: [
+      { ...sale, occurred_on: '2026-07-24', price_yen: '600', gross_pnl_yen: null, purchase_lots: [] },
+      { ...sale, occurred_on: '2026-07-12', price_yen: '1100', gross_pnl_yen: 6_000, purchase_lots: [
+        { occurred_on: '2026-07-01', price_yen: '1040', quantity: '100', cost_yen: 104_000, converted: false },
+      ] },
+    ] }, Page)
+    if (Page === DashboardPage) {
+      expect(html).toMatch(/>累積確定損益<\/p><p[^>]*>[^<]+<\/p><\/div><\/div><span[^>]*>未確定<\/span>/)
+      expect(html).toContain('未評価: 2331')
+      expect(html).toMatch(/2件 · 最新 <time[^>]*>2026-07-24<\/time>/)
+    } else {
+      const [late, early] = executionRows(html)
+      expect(renderedText(late[1][1])).toBe('600円')
+      expect(renderedText(late[3][1])).toBe('未確定')
+      expect(renderedText(early[3][1])).toBe('+￥6,000')
+    }
+  })
+
   it('keeps a reported sale visible when an unresolved split prevents matching and computing gain', async () => {
     const html = await loadWire({ ...validDashboard, executions: [{
       ...sale, gross_pnl_yen: null, purchase_lots: [],
