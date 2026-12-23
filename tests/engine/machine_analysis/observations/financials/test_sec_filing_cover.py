@@ -136,6 +136,14 @@ def _observe(
         ("6.25% Junior Subordinated Notes due 85", None),
         ("6.25% Junior Subordinated Notes due 2085 and Common Stock", None),
         ("6.25% Junior Subordinated Notes ETF", None),
+        ("Rights", None),
+        ("Rights, each right convertible into common stock", None),
+        ("Rights, each right convertible into one-tenth of one share of common stock", None),
+        (
+            "Rights, each right convertible into one-twentieth of one share of common stock ETF",
+            None,
+        ),
+        ("Common Stock, par value $0.0001 per share and subscription rights", None),
         ("Preferred Stock ($1.00 par value)", False),
         ("Common Stock, par value 1-2/3 cents per share", True),
         ("Ordinary Shares, par value of 3/4 cent each", True),
@@ -267,6 +275,36 @@ def test_xelll_cover_subordinated_notes_do_not_classify_the_common_stock():
         "no_matching_context"
     )
     assert _observe(receipt, symbol="XELM", venue="XNAS") == "no_matching_context"
+
+
+def test_ibacr_cover_keeps_conversion_rights_out_of_the_ordinary_listing():
+    # SEC 0001493152-26-056241: visible DEI facts 30-32 (IBAC) and 33-35 (IBACR).
+    ordinary = "Common Stock, par value $0.0001 per share"
+    rights = "Rights, each right convertible into one-twentieth of one share of common stock"
+    exchange = "The NASDAQ Stock Market LLC"
+    receipt = _capture(
+        _row(ordinary, "IBAC", exchange, "ordinary") + _row(rights, "IBACR", exchange, "rights"),
+        contexts=_context("ordinary") + _context("rights"),
+    )
+    stock = _observe(receipt, symbol="IBAC", venue="XNAS")
+    assert isinstance(stock, SecCoverSecurity)
+    assert (stock.context_ref, stock.security_title, stock.common_stock) == (
+        "ordinary",
+        ordinary,
+        True,
+    )
+    right = _observe(receipt, symbol="IBACR", venue="XNAS")
+    assert isinstance(right, SecCoverSecurity)
+    assert (right.context_ref, right.security_title, right.common_stock) == (
+        "rights",
+        rights,
+        False,
+    )
+    assert _observe(receipt, symbol="IBACR", venue="XNYS") == "no_matching_context"
+    assert _observe(receipt, symbol="IBACR", venue="XNAS", association_cik="0000123455") == (
+        "no_matching_context"
+    )
+    assert _observe(receipt, symbol="IBACU", venue="XNAS") == "no_matching_context"
 
 
 def test_ndaq_dual_listing_uses_exact_exchange_context_not_nasdaq_brand():
