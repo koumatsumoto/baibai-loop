@@ -169,6 +169,49 @@ def test_optional_scratch_setup_is_bounded_and_a_second_owner_is_not_advertised(
         assert models._external_readback_options(prepared, other, changed) == {}
 
 
+def test_optional_budget_counts_only_successfully_retained_readbacks(tmp_path, monkeypatch):
+    owner = daily_external_readback_dir(tmp_path, bucket="stores", run="1-1")
+    release = "c" * 64
+    instances = (
+        ("already.parquet", b"old data"),
+        ("denied/part.parquet", b"bad sink"),
+        ("kept.parquet", b"new data"),
+        ("above-limit.parquet", b"next day"),
+        ("outside.parquet", b"other mo"),
+    )
+    items = [
+        (_item(body).model_copy(update={"key": "lake/scope/" + name}), body)
+        for name, body in instances
+    ]
+    partitions = (
+        SimpleNamespace(
+            values={"year": 2026, "month": 11}, objects=tuple(item for item, _ in items[:-1])
+        ),
+        SimpleNamespace(values={"year": 2026, "month": 10}, objects=(items[-1][0],)),
+    )
+    dataset = SimpleNamespace(manifest=SimpleNamespace(partitions=partitions))
+    prepared = SimpleNamespace(
+        release_sha256=release, export=SimpleNamespace(datasets={"raw": dataset})
+    )
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda _: SimpleNamespace(free=16 * 8))
+    options = models._external_readback_options(prepared, owner, frozenset({("raw", 2026, 11)}))
+    # The first potential readback cannot be kept; it should not spend the quota.
+    denied = owner / release / "lake/scope/denied"
+    denied.parent.mkdir(parents=True)
+    denied.write_text("not an output directory", encoding="utf-8")
+    remote = _Remote(b"")
+    publisher = _RemotePublication(store=remote, **options)
+    seal = _SealReadback(remote, tmp_path / "mandatory", owner / release)
+    # The already-existing object only has a HEAD during publication.
+    for n, (item, body) in enumerate(items[1:]):
+        remote.body = body
+        publisher._require_bytes(
+            key=item.key, expected_sha256=item.sha256, expected_size=item.bytes
+        )
+        assert seal.materialize(item).read_bytes() == body
+        assert remote.downloads.count((item.key, item.bytes)) == (1 if n == 1 else 2)
+
+
 @pytest.mark.parametrize("drop", [False, True])
 def test_only_successful_current_notice_allows_retained_readback(tmp_path, monkeypatch, drop):
     monkeypatch.setattr(sources, "current_daily_run", lambda: "1-2")
