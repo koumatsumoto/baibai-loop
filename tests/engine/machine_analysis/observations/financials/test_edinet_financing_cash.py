@@ -27,6 +27,7 @@ OCF = "jppfs_cor:NetCashProvidedByUsedInOperatingActivities"
 
 
 LEASE = "jppfs_cor:RepaymentsOfLeaseObligationsFinCF"
+FINANCE_LEASE = "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF"
 NCI = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
 IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 IFRS_NCI = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
@@ -108,6 +109,9 @@ def test_cash_effects_do_not_change_any_previous_metric(kind, context):
     ("tag", "context", "unit", "value"),
     [
         (LEASE, "Prior1InterimDuration", "JPY", "-12"),
+        (FINANCE_LEASE, "Prior1InterimDuration", "JPY", "-12"),
+        (FINANCE_LEASE, "InterimDuration_NonConsolidatedMember", "JPY", "-12"),
+        (FINANCE_LEASE, "InterimDuration", "USD", "-12"),
         (LEASE, "CurrentYearDuration", "JPY", "-12"),
         (LEASE, "InterimInstant", "JPY", "-12"),
         (LEASE, "InterimDuration_NonConsolidatedMember", "JPY", "-12"),
@@ -121,6 +125,44 @@ def test_cash_effects_do_not_change_any_previous_metric(kind, context):
 def test_no_cross_scope_currency_balance_or_guessed_alias(tag, context, unit, value):
     rec = parse([(tag, context, unit, value)])
     assert all(getattr(rec, k) is None for k in FIELDS)
+
+
+def test_kamei_interim_finance_lease_is_a_separate_reported_cash_effect():
+    # S100ZGM8, Kamei E02682, reviewed interim consolidated cash-flow statement.
+    current, prior = "InterimDuration", "Prior1InterimDuration"
+    record = parse(
+        [
+            (OCF, current, "JPY", "28049000000"),
+            ("jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF", current, "JPY", "-6233000000"),
+            ("jppfs_cor:PurchaseOfIntangibleAssetsInvCF", current, "JPY", "-114000000"),
+            (FINANCE_LEASE, prior, "JPY", "-2029000000"),
+            (FINANCE_LEASE, current, "JPY", "-2470000000"),
+            (NCI, current, "JPY", "-99000000"),
+        ],
+        core=False,
+    )
+    amounts = _reported_flows(record)["amounts"]
+    assert amounts["free_cash_flow"] == 21_702_000_000
+    assert amounts["financing_lease_repayments_cash_effect"] == -2_470_000_000
+    assert amounts["financing_noncontrolling_dividends_cash_effect"] == -99_000_000
+
+
+@pytest.mark.parametrize(
+    ("general_rows", "expected"),
+    [
+        ([("JPY", "-31")], -31),
+        ([("JPY", "-")], 0),
+        ([("JPY", "-31"), ("JPY", "-32")], None),
+        ([("USD", "-31")], None),
+    ],
+)
+def test_general_lease_precedes_finance_detail_without_summing_or_falling_back(
+    general_rows, expected
+):
+    current = "InterimDuration"
+    rows = [(FINANCE_LEASE, current, "JPY", "-12")]
+    rows.extend((LEASE, current, unit, value) for unit, value in general_rows)
+    assert parse(rows).financing_lease_repayments_cash_effect == expected
 
 
 @pytest.mark.parametrize(

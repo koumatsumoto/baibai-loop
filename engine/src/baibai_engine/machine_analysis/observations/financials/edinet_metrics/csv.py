@@ -291,9 +291,12 @@ def _decode_csv(content: bytes) -> str:
 
 # These details must not establish or change the scope of the existing metrics.
 _FINANCING_CASH_TAGS = {
-    "financing_lease_repayments_cash_effect": "jppfs_cor:RepaymentsOfLeaseObligationsFinCF",
+    "financing_lease_repayments_cash_effect": (
+        "jppfs_cor:RepaymentsOfLeaseObligationsFinCF",
+        "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF",
+    ),
     "financing_noncontrolling_dividends_cash_effect": (
-        "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
+        "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF",
     ),
 }
 _IFRS_FINANCING_CASH_TAGS = {
@@ -321,8 +324,8 @@ def _financing_cash_flow_details(
     selected = [row for row in rows if _row_context(row) == context]
     # Reported financing cash effects, not debt balances, NCI earnings, or new FCF.
     return {
-        name: _single_metric(selected, (tag,))
-        for name, tag in _FINANCING_CASH_TAGS.items()
+        name: _single_metric(selected, tags)
+        for name, tags in _FINANCING_CASH_TAGS.items()
         if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
     }
 
