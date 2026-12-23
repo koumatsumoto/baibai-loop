@@ -1,4 +1,4 @@
-import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -150,7 +150,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd><NumericText text={formatComparisonFraction(item.expected_return)} /></dd></div>}
             {item.probability_of_gain != null && (
               <div>
-                <dt>利益となる確率（税・売買費用控除前{item.probability_kind && `、${PROBABILITY_KINDS[item.probability_kind]}`}）</dt>
+                <dt>利益となる確率（{OPPORTUNITY_INVESTOR_COST_BASIS}{item.probability_kind && `、${PROBABILITY_KINDS[item.probability_kind]}`}）</dt>
                 <dd><NumericText text={formatProbability(item.probability_of_gain)} /></dd>
               </div>
             )}

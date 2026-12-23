@@ -2,7 +2,8 @@ import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import type { OpportunityItem, OpportunityView, PrimaryUSVenue } from './types'
 import { ApiError, UnpublishedViewError } from './client'
 
-export const OPPORTUNITY_RETURN_BASIS = '現地通貨、税・売買費用控除前'
+export const OPPORTUNITY_INVESTOR_COST_BASIS = '投資家の税・売買費用控除前'
+export const OPPORTUNITY_RETURN_BASIS = `現地通貨、${OPPORTUNITY_INVESTOR_COST_BASIS}`
 export const OPPORTUNITY_COMPARISON_BASIS = '配当抜き'
 
 export const OPPORTUNITY_MARKETS = {
