@@ -139,6 +139,13 @@ def _observe(
         ("Common Stock with no par value", True),  # CKX 2026 Q3 SEC cover.
         ("Common Stock with no par value and warrants", None),
         ("Common Stock, no par value per share and warrants", None),
+        ("Common Stock, $0.10 Par Value(voting) and warrants", None),
+        ("Preferred Stock, $0.10 Par Value(voting)", False),
+        ("Common Stock (voting)", None),
+        ("No par value preferred stock", False),
+        ("No par value common stock and warrants", None),
+        ("No par value common stock or preferred stock", False),
+        ("No par value common shares", None),
         ("Common Stock and warrants", None),
         ("Common Stock, par value 1-2/3 cents per share and warrants", None),
         ("Common Stock, par value 1-2/0 cents per share", None),
@@ -208,6 +215,26 @@ def test_nasdaq_cover_venue_alias_does_not_infer_stock_class(symbol, exchange, t
         common,
     )
     assert _observe(receipt, symbol=symbol, venue="XNYS") == "no_matching_context"
+
+
+def test_adp_cover_par_value_voting_suffix():
+    # SEC 0000008670-26-000044: the voting annotation follows the par value.
+    title = "Common Stock, $0.10 Par Value(voting)"
+    receipt = _capture(_row(title, "ADP", "NASDAQ Global Select Market"))
+    security = _observe(receipt, symbol="ADP", venue="XNAS")
+    assert isinstance(security, SecCoverSecurity)
+    assert (security.security_title, security.common_stock) == (title, True)
+    assert _observe(receipt, symbol="ADP", venue="TXSE") == "no_matching_context"
+
+
+def test_son_cover_no_par_value_prefix():
+    # SEC 0000091767-26-000051 uses this exact Section 12(b) title.
+    title = "No par value common stock"
+    receipt = _capture(_row(title, "SON", "New York Stock Exchange"))
+    security = _observe(receipt, symbol="SON", venue="XNYS")
+    assert isinstance(security, SecCoverSecurity)
+    assert (security.security_title, security.common_stock) == (title, True)
+    assert _observe(receipt, symbol="SON", venue="TXSE") == "no_matching_context"
 
 
 def test_ndaq_dual_listing_uses_exact_exchange_context_not_nasdaq_brand():

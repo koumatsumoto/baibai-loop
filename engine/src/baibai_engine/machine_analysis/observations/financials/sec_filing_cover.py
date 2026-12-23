@@ -98,7 +98,7 @@ _PAR_CLAUSE = (
 )
 _PAR_VALUE = re.compile(
     r"(?:class [a-z0-9]+(?:-[a-z0-9]+)?(?:\s*[,;:–—-]?\s+|$))?"
-    rf"(?:{_PAR_CLAUSE}|\({_PAR_CLAUSE}\))?\.?"
+    rf"(?:{_PAR_CLAUSE}(?:\s*\(voting\))?|\({_PAR_CLAUSE}\))?\.?"
 )
 
 type SecCoverUnavailable = Literal[
@@ -223,7 +223,7 @@ def _common_stock(title: str) -> bool | None:
     # A subordinate voting class remains an equity class; this is not evidence of equal rights.
     if re.fullmatch(r"class [a-z0-9]+(?:-[a-z0-9]+)? subordinate voting shares", label):
         return True
-    if _PAR_FIRST_COMMON.fullmatch(label):
+    if label == "no par value common stock" or _PAR_FIRST_COMMON.fullmatch(label):
         return True
     if match := _COMMON.match(label):
         suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
