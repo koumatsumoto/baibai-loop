@@ -9,6 +9,7 @@ from baibai_engine.machine_analysis.observations.financials.metric_quality impor
 from baibai_engine.machine_analysis.observations.scalars import JpTicker, ObservedFloat
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
+REPORTED_DEBT_LOWER_BOUND = "reported_debt_components_lower_bound"
 
 
 @dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
@@ -52,6 +53,14 @@ class EdinetMetricRecord:
     source_period_end: date | None = None
     capex_source: str | None = None
     failure_reasons: tuple[str, ...] = ()
+
+    @property
+    def debt_is_lower_bound(self) -> bool:
+        return REPORTED_DEBT_LOWER_BOUND in self.failure_reasons
+
+    @property
+    def reported_debt_lower_bound(self) -> float | None:
+        return self.debt if self.debt_is_lower_bound else None
 
     @field_validator("investment_securities")
     @classmethod
