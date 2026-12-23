@@ -34,7 +34,9 @@ SECのCIKは発行体の識別子で、株式クラスは特定しない。日�
 買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。現金と株数の変化を終価にどう反映したかを示す。保有を続ける株主への分配に買戻し額を加えない。
 集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
 
-同じ世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を確認する。`reported_cash_after_ppe` は10-Qの期首累計または10-Kの報告通期で、単独四半期・直近12か月ではない。財務モデルがなければ、同じ財務選抜版の `selection-context --market US --discovery-question input_gap` で対象の `instrument_id` の不足理由を探す。対象行が見つからないだけでは、不足がないとは言えない。金額や期間が確認できないときはゼロで補わず、該当する提出書類の原表を確かめる。設備後の現金を評価するときは同じ期間のCF原表を照合し、標準PPEに含まれていないと確認できた別掲の事業設備取得支出だけを、設備投資額に一度加える。
+固定した選抜で銘柄だけを探すときは、`selection-context --market US --scope discover_new --request "selected US listing" --discovery-question universe --screening-selection-id "$SELECTION_ID" --ticker "$TICKER"` を使う。複数のティッカーは `--ticker` を繰り返す。同じ記号で主上場市場が異なる行も別に出るので、原典と合う `primary_mic` の `instrument_id` を読む。探索候補に入れ直したり、無調整の終値を読み出したりする操作ではない。
+
+同じ世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を確認する。`reported_cash_after_ppe` は10-Qの期首累計または10-Kの報告通期で、単独四半期・直近12か月ではない。財務モデルがなければ、固定選抜の対象行にある `financial.growth.missing` などの不足理由を読む。対象行が見つからないだけでは、不足がないとは言えない。金額や期間が確認できないときはゼロで補わず、該当する提出書類の原表を確かめる。設備後の現金を評価するときは同じ期間のCF原表を照合し、標準PPEに含まれていないと確認できた別掲の事業設備取得支出だけを、設備投資額に一度加える。
 
 指定した提出番号・期末に対応するSubmissions・提出索引・本文を現在の保存情報で照合でき、いずれも締切までに受領していれば、CompanyFactsの反映を待たず、10-Q・10-Kまたはその訂正の本文を1件だけ新しい私有ファイルに取り出せる。
 

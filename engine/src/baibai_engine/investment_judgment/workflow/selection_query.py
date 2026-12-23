@@ -42,6 +42,7 @@ def load_generated_selection_context(
     discovery_question: str | None = None,
     price_coordinate_min: PriceCoordinateMinimum | None = None,
     reported_pbr_max: float | None = None,
+    us_inspection_symbols: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """保存された政策結果と同じ生成を読む。contextの取得で再選定しない。"""
     from baibai_engine.machine_analysis.generation.query import (
@@ -79,6 +80,7 @@ def load_generated_selection_context(
             selection_id=screening_selection_id,
             page=screening_page,
             question=discovery_question,
+            inspection_symbols=us_inspection_symbols,
         )
     comparison_tickers = tuple(normalize_ticker(ticker) for ticker in comparison_tickers)
     validate_japanese_research_codes((*request.requested_tickers, *comparison_tickers))

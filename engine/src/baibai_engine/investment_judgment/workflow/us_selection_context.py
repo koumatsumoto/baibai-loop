@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
     read_latest_us_discovery_id_from_connection,
@@ -80,6 +81,7 @@ def read_us_discovery_context(
     selection_id: str | None,
     page: int,
     question: str | None = None,
+    inspection_symbols: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     if question not in (
         None,
@@ -90,6 +92,11 @@ def read_us_discovery_context(
         "universe",
     ):
         raise ValueError("unsupported US discovery question")
+    if inspection_symbols:
+        if question != "universe" or selection_id is None or page:
+            raise ValueError("US --ticker requires a pinned universe inspection without paging")
+        if not all(is_alpaca_symbol(symbol) for symbol in inspection_symbols):
+            raise ValueError("US --ticker requires an exact Alpaca symbol")
     cutoff_day = known_at.astimezone(_NY).date()
     as_of = as_of or cutoff_day
     if as_of > cutoff_day:
@@ -112,7 +119,10 @@ def read_us_discovery_context(
                 expected_generation_id=generation_id,
             )
             if saved is not None:
-                return {**base, **_read_page(connection, saved, page, question)}
+                return {
+                    **base,
+                    **_read_page(connection, saved, page, question, frozenset(inspection_symbols)),
+                }
     if selection_id is not None:
         raise ValueError("unknown or not yet published US screening selection")
     return {
@@ -124,7 +134,11 @@ def read_us_discovery_context(
 
 
 def _read_page(
-    connection: Connection, saved: SavedUSDiscoverySelection, page: int, question: str | None
+    connection: Connection,
+    saved: SavedUSDiscoverySelection,
+    page: int,
+    question: str | None,
+    inspection_symbols: frozenset[str],
 ) -> dict[str, Any]:
     multi = saved.result.includes_financial_screening
     inspection = question in ("input_gap", "universe")
@@ -132,7 +146,11 @@ def _read_page(
         raise ValueError("the saved US selection contains no financial screening")
     admitted = (row for row in saved.result.rows if row.admits_research)
     if question == "universe":
-        matched = saved.result.rows
+        matched = (
+            tuple(row for row in saved.result.rows if row.symbol in inspection_symbols)
+            if inspection_symbols
+            else saved.result.rows
+        )
     elif question == "input_gap":
         # An ordinary negative is not missing data. A technical-only publication
         # never promised any financial inputs; do not turn that into a per-stock gap.
@@ -165,7 +183,7 @@ def _read_page(
     start = page * _PAGE_SIZE
     if page and start >= len(matched):
         raise ValueError("US discovery page exceeds the saved selection")
-    rows = matched[start : start + _PAGE_SIZE]
+    rows = matched if inspection_symbols else matched[start : start + _PAGE_SIZE]
     fixed_page = {
         "generation_id": saved.metadata.generation_id,
         "screening_selection_id": saved.selection_id,
@@ -186,7 +204,11 @@ def _read_page(
             "purpose": "screening_input_inspection",
             "discovery_question": question,
             "financial_screening_included": multi,
-            **({"financial_coverage": _financial_coverage(connection, saved)} if multi else {}),
+            **(
+                {"financial_coverage": _financial_coverage(connection, saved)}
+                if multi and not inspection_symbols
+                else {}
+            ),
             "subject_count": len(matched),
             "subjects": [
                 {**row.model_dump(mode="json"), "admits_research": row.admits_research}

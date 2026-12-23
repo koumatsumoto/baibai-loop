@@ -57,7 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="read saved inputs for AI target selection",
         description=(
             "discover_new defaults to counts by question for JP and a page of candidates for US. "
-            "US supports discover_new only. Ticker, PBR and price coordinate options are JP-only."
+            "US supports discover_new only. With --discovery-question universe, "
+            "--ticker filters a pinned US selection. PBR and price coordinate options are JP-only."
         ),
         epilog=(
             "For a US stock: baibai-engine opportunity evidence --market US "
@@ -74,7 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="JP",
         help="market of the saved selection (default JP)",
     )
-    context_parser.add_argument("--ticker", action="append", default=[])
+    context_parser.add_argument(
+        "--ticker", action="append", default=[], help="JP code or exact US symbol (pinned universe)"
+    )
     context_parser.add_argument(
         "--compare-ticker",
         action="append",
@@ -127,8 +130,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     out = sys.stdout
     resolved_now = now or datetime.now(JST)
     try:
-        if args.market == "US" and (args.scope != "discover_new" or args.ticker):
-            raise ValueError("US selection-context supports discover_new without --ticker")
+        is_us = args.market == "US"
+        if is_us and args.scope != "discover_new":
+            raise ValueError("US selection-context supports discover_new only")
         if (
             args.market == "JP"
             and args.scope == "discover_new"
@@ -139,7 +143,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             raise ValueError("pin --screening-selection-id for a later page")
         try:
             request = ResearchRequest(
-                text=args.request, scope=args.scope, requested_tickers=tuple(args.ticker)
+                text=args.request,
+                scope=args.scope,
+                requested_tickers=() if is_us else tuple(args.ticker),
             )
         except ValidationError as error:
             parser.error(str(error))
@@ -169,6 +175,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             discovery_question=args.discovery_question,
             price_coordinate_min=minimum,
             reported_pbr_max=args.reported_pbr_max,
+            us_inspection_symbols=tuple(args.ticker) if is_us else (),
         )
         content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
         if args.out is not None:
