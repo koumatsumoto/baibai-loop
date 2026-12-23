@@ -37,6 +37,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write
     store_edinet_metrics,
 )
 from baibai_engine.storage.objects import r2
+from baibai_jobs.integration import sources
 from baibai_jobs.integration.edinet_list_native import materialize_lists
 from baibai_jobs.integration.edinet_metric_acceptance import (
     decode_acceptance,
@@ -339,3 +340,63 @@ def test_acceptance_validates_with_only_the_system_standard_library(compared):
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.decode() == f"{DAY.isoformat()}\n"
+
+
+@pytest.mark.parametrize("field", ["list_sha256", "archive_sha256"])
+def test_mismatched_input_stops_before_projection(compared, tmp_path, monkeypatch, capsys, field):
+    store, database, expected, report = compared
+    expected[field] = "0" * 64
+    (tmp_path / "plan.json").write_text(
+        json.dumps({"handoffs": [], "edinet_input": report["edinet_input"]})
+    )
+    monkeypatch.setenv("EDINET_METRICS_ACCEPTANCE", json.dumps(expected))
+    monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
+    before = database.read_bytes()
+    argv = ["apply", "--directory", str(tmp_path), "--market", str(database), "--asof", str(DAY)]
+    assert sources.main(argv) == 1
+    assert capsys.readouterr().err == "common source integration failed: ValueError\n"
+    assert database.read_bytes() == before
+    assert not (tmp_path / "applied.json").exists()
+    assert len(store.get_keys) == 3  # Read the frozen metadata, not any original body.
+    assert not store.put_keys
+
+
+def test_exact_input_and_no_condition_apply_the_same_projection(
+    compared, tmp_path, monkeypatch, capsys
+):
+    store, database, expected, report = compared
+    (tmp_path / "plan.json").write_text(
+        json.dumps({"handoffs": [], "edinet_input": report["edinet_input"]})
+    )
+    monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
+    extract = sources.extract_saved_edinet
+    monkeypatch.setattr(
+        sources, "extract_saved_edinet", lambda *a, **kw: extract(*a, **kw, lookback_days=0)
+    )
+    initial = database.read_bytes()
+    argv = ["apply", "--directory", str(tmp_path), "--market", str(database), "--asof", str(DAY)]
+    monkeypatch.setenv("EDINET_METRICS_ACCEPTANCE", "")
+    assert sources.main(argv) == 0
+    first_reads = store.get_keys.copy()
+    first_result = (tmp_path / "applied.json").read_bytes()
+    first_out = capsys.readouterr().out
+    database.write_bytes(initial)
+    store.get_keys.clear()
+    monkeypatch.setenv("EDINET_METRICS_ACCEPTANCE", json.dumps(expected))
+    assert sources.main(argv) == 0
+    assert store.get_keys == first_reads
+    assert not store.put_keys
+    assert (tmp_path / "applied.json").read_bytes() == first_result
+    assert capsys.readouterr().out == first_out
+    final_report = json.loads(first_result)
+    assert (
+        verify_acceptance(
+            raw=json.dumps(expected), report=final_report, database=database, store=store
+        )["status"]
+        == "accepted"
+    )
+    expected["samples"][0]["metric_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="sample"):
+        verify_acceptance(
+            raw=json.dumps(expected), report=final_report, database=database, store=store
+        )
