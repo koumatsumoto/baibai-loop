@@ -174,6 +174,62 @@ def test_old_month_and_new_days_keep_receipts_parent_clock_body_and_hydration(tm
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_daily_binary_sort_reads_keys_before_bodies(tmp_path, monkeypatch):
+    database = tmp_path / "market.sqlite"
+    open_connection(database).close()
+    import_responses(
+        database,
+        (
+            response(50, 2, body=b"later"),
+            response(90, 0, body=b"same-day-last"),
+            response(10, 0, body=b""),
+        ),
+    )
+
+    with closing(sqlite3.connect(database)) as connection:
+        expected = connection.execute(
+            "SELECT * FROM equity_web_source_responses ORDER BY received_on, receipt_id"
+        ).fetchall()
+        native_refs = connection.execute(
+            "SELECT sqlite_compileoption_used('ENABLE_SORTER_REFERENCES')"
+        ).fetchone()[0]
+        statements = []
+        connection.set_trace_callback(statements.append)
+        rows = list(writer._period_rows(connection, DATASET, (2026, 10), date_first=True))
+        assert rows == expected
+        ordered = [sql for sql in statements if "ORDER BY" in sql]
+        assert len(ordered) == 1
+        assert ("body_gzip" in ordered[0]) == bool(native_refs)
+
+        # Missing periods are empty, while changed-day and plain primary-key reads
+        # still use the previous one-query path.
+        assert list(writer._period_rows(connection, DATASET, (2026, 11), date_first=True)) == []
+        statements.clear()
+        assert list(writer._period_rows(connection, DATASET, (2026, 10), on="2026-10-03")) == [
+            expected[-1]
+        ]
+        assert list(writer._period_rows(connection, DATASET, (2026, 10))) == sorted(expected)
+        assert len(statements) == 2
+        assert all("body_gzip" in sql for sql in statements)
+
+    reader = writer._period_rows
+    with monkeypatch.context() as patch:
+        # Keep the export's daily object layout, but make the row reader use
+        # the old single query by selecting its ordinary SQL path.
+        patch.setattr(
+            writer,
+            "_period_rows",
+            lambda connection, dataset, period, **options: reader(
+                connection, replace(dataset, object_date_grain=None), period, **options
+            ),
+        )
+        _, ordinary = build(database, tmp_path / "ordinary", "ordinary-reader")
+    _, ordered = build(database, tmp_path / "ordered", "ordered-reader")
+    ordinary_parts = ordinary.dataset_manifest(DATASET.name).partitions
+    ordered_parts = ordered.dataset_manifest(DATASET.name).partitions
+    assert [part.objects for part in ordinary_parts] == [part.objects for part in ordered_parts]
+
+
 def test_next_day_and_late_receipts_only_rewrite_their_day_and_keep_old_input(tmp_path):
     database, mirror = tmp_path / "market.sqlite", tmp_path / "mirror"
     open_connection(database).close()

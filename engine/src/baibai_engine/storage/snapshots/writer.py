@@ -876,18 +876,38 @@ def _period_rows(
     on: str | None = None,
 ) -> Iterator[_SQLiteRow]:
     columns = ", ".join(column.name for column in dataset.columns)
+    primary_keys = dataset.primary_key
     order = ", ".join(
-        dict.fromkeys((dataset.date_column, *dataset.primary_key))
-        if date_first
-        else dataset.primary_key
+        dict.fromkeys((dataset.date_column, *primary_keys)) if date_first else primary_keys
     )
     # Numeric calendar prefixes need no case folding; GLOB can use the date's BINARY index.
     match, value = ("=", on) if on is not None else ("GLOB", f"{period_label(period)}-*")
-    query = (
-        f"SELECT {columns} FROM {dataset.sqlite_table} "  # nosec B608
-        f"WHERE {dataset.date_column} {match} ? ORDER BY {order}"
-    )
-    for row in connection.execute(query, (value,)):
+    scope = f"FROM {dataset.sqlite_table} WHERE {dataset.date_column} {match} ? ORDER BY {order}"
+    if (
+        date_first
+        and on is None
+        and dataset.object_date_grain == "day"
+        and dataset.has_binary_payload
+        and len(primary_keys) == 1
+        and primary_keys[0] != dataset.date_column
+        and not connection.execute(
+            "SELECT sqlite_compileoption_used('ENABLE_SORTER_REFERENCES')"
+        ).fetchone()[0]
+    ):
+        # Date order can spill a whole month of BLOBs into SQLite's temp sorter.
+        # Sort only the unique key, then read the row on the same sealed connection.
+        (primary_key,) = primary_keys
+        ordered_keys = f"SELECT {primary_key} {scope}"
+        full_row = f"SELECT {columns} FROM {dataset.sqlite_table} WHERE {primary_key}=?"  # nosec B608
+        keys = connection.execute(ordered_keys, (value,))
+        lookup = connection.cursor()
+        for key in keys:
+            row = lookup.execute(full_row, key).fetchone()
+            if row is None:
+                raise LakeBuildError("sealed SQLite partition lost its primary-key row")
+            yield tuple(row)
+        return
+    for row in connection.execute(f"SELECT {columns} {scope}", (value,)):
         yield tuple(row)
 
 
