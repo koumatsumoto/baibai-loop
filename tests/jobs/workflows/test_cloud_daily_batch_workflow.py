@@ -77,6 +77,10 @@ def test_optional_edinet_acceptance_is_before_any_model_publication(workflow, st
     assert declaration["type"] == "string"
     assert declaration["required"] == "false"
     gate = by_id["edinet-metrics-acceptance"]
+    assert (
+        by_id["source-integration"]["env"]["EDINET_METRICS_ACCEPTANCE"]
+        == gate["env"]["EDINET_METRICS_ACCEPTANCE"]
+    )
     assert gate["if"] == "${{ inputs.edinet_metrics_acceptance != '' }}"
     ids = [step.get("id") for step in steps]
     assert (

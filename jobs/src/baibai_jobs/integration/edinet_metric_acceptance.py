@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelInput
     from baibai_engine.machine_analysis.observations.financials.edinet_models import (
         EdinetMetricRecord,
     )
@@ -77,6 +78,23 @@ def decode_acceptance(raw: str) -> dict[str, Any]:
     return value
 
 
+def require_acceptance_context(expected: dict[str, Any], *, asof: object) -> None:
+    from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
+        EDINET_METRIC_REVISION,
+    )
+
+    if asof != expected["as_of"] or expected["extractor_revision"] != EDINET_METRIC_REVISION:
+        raise ValueError("EDINET acceptance differs from the integration date or current revision")
+
+
+def require_fixed_pair(expected: dict[str, Any], fixed: EdinetModelInput) -> None:
+    if (
+        fixed.lists.identity != expected["list_sha256"]
+        or fixed.archives.identity != expected["archive_sha256"]
+    ):
+        raise ValueError("EDINET fixed original membership changed since comparison")
+
+
 def metric_result_sha256(record: EdinetMetricRecord) -> str:
     from baibai_engine.primitives.json import canonical_json
 
@@ -88,20 +106,13 @@ def verify_acceptance(
 ) -> dict[str, object]:
     from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
     from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
-    from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
-        EDINET_METRIC_REVISION,
-    )
     from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
         read_edinet_metric_baseline,
     )
 
     expected = decode_acceptance(raw)
     asof = date.fromisoformat(expected["as_of"])
-    if (
-        report.get("asof") != expected["as_of"]
-        or expected["extractor_revision"] != EDINET_METRIC_REVISION
-    ):
-        raise ValueError("EDINET acceptance differs from the integration date or current revision")
+    require_acceptance_context(expected, asof=report.get("asof"))
     extraction = report.get("extractions", {}).get("edinet-metrics", {})
     if (
         extraction.get("status") not in {"completed", "unchanged"}
@@ -116,15 +127,11 @@ def verify_acceptance(
     if baseline is None or baseline.asof_date != asof:
         raise ValueError("EDINET accepted metric baseline is absent")
     if baseline.coverage_status != "ok" or any(
-        row.extractor_revision != EDINET_METRIC_REVISION for row in baseline.rows.values()
+        row.extractor_revision != expected["extractor_revision"] for row in baseline.rows.values()
     ):
         raise ValueError("EDINET accepted baseline is partial or has a different revision")
     fixed = read_edinet_input(store, InputSnapshot.model_validate(report["edinet_input"]))
-    if (
-        fixed.lists.identity != expected["list_sha256"]
-        or fixed.archives.identity != expected["archive_sha256"]
-    ):
-        raise ValueError("EDINET fixed original membership changed since comparison")
+    require_fixed_pair(expected, fixed)
     for sample in expected["samples"]:
         row = baseline.rows.get(sample["ticker"])
         archive = fixed.archives.metadata(sample["source_doc_id"], 5)
@@ -140,7 +147,7 @@ def verify_acceptance(
     return {
         "status": "accepted",
         "as_of": asof.isoformat(),
-        "extractor_revision": EDINET_METRIC_REVISION,
+        "extractor_revision": expected["extractor_revision"],
         "metric_count": len(baseline.rows),
         "sample_count": len(expected["samples"]),
         "conditions_sha256": hashlib.sha256(raw.encode()).hexdigest(),
