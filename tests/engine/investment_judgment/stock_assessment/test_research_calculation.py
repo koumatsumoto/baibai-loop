@@ -160,9 +160,11 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
     )
     original = path.read_bytes()
     command = ["calculate", "--opportunity-fees", str(path)]
-    for buy, sell in [("0", "0"), ("30", "30"), ("59.5", "200")]:
+    hypothetical = "72.50" if market == "US" else "4200"
+    for buy, sell in [("0", "0"), ("30", "30"), ("59.5", "200"), ("200", "200")]:
         assert workspace_cli.main([*command, buy, sell]) == 0
-        output = json.loads(capsys.readouterr().out)
+        original_stdout = capsys.readouterr().out
+        output = json.loads(original_stdout)
         assert (output["market"], output["currency"], output["ticker"]) == (
             market,
             currency,
@@ -189,6 +191,30 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
                 assert (actual > Decimal("0.1")) is exceeds_ten
                 if label != "D0" or market == "US":
                     assert f"{actual * 100:.1f}" == "10.0"
+
+        assert (
+            workspace_cli.main([*command, buy, sell, "--hypothetical-d0-entry-price", hypothetical])
+            == 0
+        )
+        comparison = json.loads(capsys.readouterr().out)
+        assert comparison.pop("hypothetical_d0_entry_price") == hypothetical
+        assert comparison.pop("hypothetical_distributions_per_share") == "0"
+        reference_outlay = Decimal(hypothetical) * (1 + Decimal(buy) / 10000)
+        sale = Decimal(terminal) * (1 - Decimal(sell) / 10000)
+        expected_d0 = (sale - reference_outlay) / reference_outlay
+        for row in comparison["scenarios"]:
+            actual_d0 = Decimal(row.pop("hypothetical_d0_return_fraction_after_fees"))
+            assert abs(actual_d0 - expected_d0) < Decimal("1e-26")
+        # Even the original conditional-distribution label, cash and price stay intact.
+        assert json.dumps(comparison, ensure_ascii=False, indent=2) + "\n" == original_stdout
+    for invalid in ("0", "-1", "NaN", "Infinity"):
+        assert (
+            workspace_cli.main([*command, "30", "30", "--hypothetical-d0-entry-price", invalid])
+            == 2
+        )
+        error = capsys.readouterr()
+        assert not error.out
+        assert error.err.startswith("error: ")
     for buy, sell in [("-1", "0"), ("0", "10000"), ("NaN", "0")]:
         assert workspace_cli.main([*command, buy, sell]) == 2
         error = capsys.readouterr()
@@ -217,6 +243,19 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
     missing = tmp_path / "private-filename.json"
     assert workspace_cli.main(["calculate", "--opportunity-fees", str(missing), "30", "30"]) == 2
     assert capsys.readouterr() == ("", "error: could not read assessment JSON\n")
+
+
+def test_hypothetical_entry_price_requires_opportunity_fees(tmp_path, capsys):
+    assert (
+        workspace_cli.main(
+            ["calculate", str(tmp_path / "not-read"), "--hypothetical-d0-entry-price", "10"]
+        )
+        == 2
+    )
+    assert capsys.readouterr() == (
+        "",
+        "error: --hypothetical-d0-entry-price requires --opportunity-fees\n",
+    )
 
 
 def test_waiting_paths_compare_same_cash_after_release_fees_and_eligible_distributions(

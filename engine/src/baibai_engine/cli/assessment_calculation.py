@@ -53,10 +53,21 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("ASSESSMENT_JSON", "ENTRY_BPS", "TERMINAL_SALE_BPS"),
         help="Hypothetical proportional fees for each authored scenario (JPY/USD, before tax)",
     )
+    parser.add_argument(
+        "--hypothetical-d0-entry-price",
+        metavar="PRICE",
+        help="Compare a hypothetical entry in the same currency and horizon without distributions",
+    )
     return parser
 
 
-def _opportunity_fees(path: Path, entry_bps: str, terminal_sale_bps: str) -> dict[str, object]:
+def _opportunity_fees(
+    path: Path,
+    entry_bps: str,
+    terminal_sale_bps: str,
+    *,
+    hypothetical_d0_entry_price: str | None = None,
+) -> dict[str, object]:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -79,21 +90,33 @@ def _opportunity_fees(path: Path, entry_bps: str, terminal_sale_bps: str) -> dic
         raise ValueError(reason) from None
 
     entry, sale = finite_decimal(entry_bps), finite_decimal(terminal_sale_bps)
+    hypothetical = (
+        finite_decimal(hypothetical_d0_entry_price)
+        if hypothetical_d0_entry_price is not None
+        else None
+    )
+    if hypothetical is not None and hypothetical <= 0:
+        raise ValueError("hypothetical D0 entry price must be positive")
     scenarios: list[dict[str, object]] = []
     with localcontext() as arithmetic:
         arithmetic.prec = 50
         entry_factor, sale_factor = proportional_fee_factors(entry, sale)
         outlay = assessment.quote_price * entry_factor
+        hypothetical_outlay = hypothetical * entry_factor if hypothetical is not None else None
         for case in assessment.scenarios:
-            proceeds = case.terminal_value * sale_factor + case.distributions
-            scenarios.append(
-                {
-                    **case.model_dump(mode="json", exclude={"probability"}),
-                    "return_fraction_after_fees": str((proceeds - outlay) / outlay),
-                    "break_even_entry_price": str(proceeds / entry_factor),
-                }
-            )
-    return {
+            net_sale = case.terminal_value * sale_factor
+            proceeds = net_sale + case.distributions
+            row: dict[str, object] = {
+                **case.model_dump(mode="json", exclude={"probability"}),
+                "return_fraction_after_fees": str((proceeds - outlay) / outlay),
+                "break_even_entry_price": str(proceeds / entry_factor),
+            }
+            if hypothetical_outlay is not None:
+                row["hypothetical_d0_return_fraction_after_fees"] = str(
+                    (net_sale - hypothetical_outlay) / hypothetical_outlay
+                )
+            scenarios.append(row)
+    result: dict[str, object] = {
         **assessment.model_dump(
             mode="json",
             include={
@@ -112,12 +135,20 @@ def _opportunity_fees(path: Path, entry_bps: str, terminal_sale_bps: str) -> dic
         "terminal_sale_fee_bps": str(sale),
         "scenarios": scenarios,
     }
+    if hypothetical is not None:
+        result["hypothetical_d0_entry_price"] = str(hypothetical)
+        result["hypothetical_distributions_per_share"] = "0"
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     paths = (args.inputs, args.cash_share_cb, args.earnings_sensitivity)
     fees = args.opportunity_fees
+    hypothetical = args.hypothetical_d0_entry_price
+    if hypothetical is not None and fees is None:
+        print("error: --hypothetical-d0-entry-price requires --opportunity-fees", file=sys.stderr)
+        return 2
     if sum(path is not None for path in (*paths, fees)) != 1:
         print(
             "error: supply exactly one of inputs, --cash-share-cb, --earnings-sensitivity "
@@ -128,7 +159,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if fees is not None:
             path_text, entry, terminal_sale = fees
-            result = _opportunity_fees(Path(path_text), entry, terminal_sale)
+            result = _opportunity_fees(
+                Path(path_text), entry, terminal_sale, hypothetical_d0_entry_price=hypothetical
+            )
         else:
             path = next(path for path in paths if path is not None)
             raw = parse_authored_yaml(path.read_text(encoding="utf-8"), label="calculation inputs")
