@@ -123,6 +123,77 @@ def _run(db, *args, cutoff=_PUBLISHED):
     )
 
 
+def test_us_named_universe_preserves_each_listing_and_read_only(mixed, capsys, tmp_path):
+    _, replay = mixed
+    db = tmp_path / "named.sqlite"
+    gen = "us-named"
+    rows = tuple(
+        USSelectionRow(
+            instrument_id=f"us:alpaca:{UUID(int=n)}",
+            symbol=symbol,
+            primary_mic=mic,
+            technical_state=state,
+            price_ready=state != "unavailable",
+            missing_current=state == "unavailable",
+        )
+        for n, (symbol, mic, state) in enumerate(
+            (
+                ("RUSHA", "XNAS", "not_matched"),
+                ("RUSHB", "XNAS", "matched"),
+                ("RUSHA", "XNYS", "unavailable"),
+                ("BRK.B", "XNYS", "unavailable"),
+            ),
+            start=1,
+        )
+    )
+    fixture = replay.models[0]
+    models = (
+        fixture.model_copy(
+            update={
+                "subject": row.instrument_id,
+                "payload": {
+                    **fixture.payload,
+                    "primary_mic": row.primary_mic,
+                    "ticker": row.symbol,
+                },
+            }
+        )
+        for row in rows
+        if row.price_ready
+    )
+    _publish(db, gen, replay.price_session, rows, models)
+    before = sha256(db.read_bytes()).digest()
+    pin = ("--market", "US", "--screening-selection-id", us_technical_publication_id(gen))
+    inspect = (*pin, "--generation-id", gen, "--discovery-question", "universe")
+    assert _run(db, *inspect) == 0
+    universe = json.loads(capsys.readouterr().out)
+
+    assert _run(db, *inspect, "--ticker", "BRK.B", "--ticker", "RUSHA", "--ticker", "ABSENT") == 0
+    rows_only = json.loads(capsys.readouterr().out)
+    expected = [universe["subjects"][i] for i in (0, 2, 3)]
+    assert rows_only == {**universe, "subject_count": 3, "subjects": expected}
+    assert "candidates" not in rows_only
+
+    assert _run(db, *inspect, "--ticker", "ABSENT") == 0
+    assert json.loads(capsys.readouterr().out) == {**universe, "subject_count": 0, "subjects": []}
+
+    for flags in (
+        (*pin, "--ticker", "RUSHA"),
+        ("--market", "US", "--discovery-question", "universe", "--ticker", "RUSHA"),
+        (*pin, "--discovery-question", "input_gap", "--ticker", "RUSHA"),
+        (*inspect, "--screening-page", "1", "--ticker", "RUSHA"),
+        (*inspect, "--ticker", "rusha"),
+    ):
+        assert _run(db, *flags) == 3, flags
+        assert json.loads(capsys.readouterr().out)["status"] == "invalid_source"
+    assert (
+        _run(db, *inspect, "--ticker", "RUSHA", cutoff=_PUBLISHED - timedelta(microseconds=1)) == 3
+    )
+    assert json.loads(capsys.readouterr().out)["status"] == "invalid_source"
+    assert sha256(db.read_bytes()).digest() == before
+    assert not (db.parent / "no-app.sqlite").exists()
+
+
 def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys, monkeypatch):
     db, replay = mixed
     capsys.readouterr()
