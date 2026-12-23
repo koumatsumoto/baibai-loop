@@ -1,6 +1,6 @@
 import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatEstimatedAmount, formatExpectedProfit, formatLocalAmount, formatProbability } from '../lib/format'
+import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { NumericText } from './NumericText'
 import { OpportunityBar } from './OpportunityBar'
@@ -35,7 +35,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
                 <span>{s.label}</span>
                 {s.probability != null && <span className="type-meta whitespace-nowrap text-muted-foreground">発生確率 <NumericText text={formatProbability(s.probability)} /></span>}
               </span>
-              <span className="ms-auto font-semibold"><NumericText text={formatLocalAmount(s.profit_per_share, currency)} />（<NumericText text={formatComparisonFraction(s.return_fraction)} />）</span>
+              <span className="ms-auto font-semibold"><NumericText text={formatModeledProfit(s.profit_per_share, currency)} />（<NumericText text={formatComparisonFraction(s.return_fraction)} />）</span>
             </div>
             <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
           </li>
@@ -146,7 +146,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd><NumericText text={formatComparisonFraction(item.value_upside)} /></dd></div>}
               </>
             )}
-            {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd><NumericText text={formatExpectedProfit(item.expected_profit_per_share, currency)} /></dd></div>}
+            {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd><NumericText text={formatModeledProfit(item.expected_profit_per_share, currency)} /></dd></div>}
             {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd><NumericText text={formatComparisonFraction(item.expected_return)} /></dd></div>}
             {item.probability_of_gain != null && (
               <div>
