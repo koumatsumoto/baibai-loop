@@ -211,11 +211,16 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             ),
         }
 
+    model_ids = (
+        (args.model, "market_context")
+        if args.market == "JP" and args.model == "company_financials"
+        else (args.model,)
+    )
     with stream_generation_subjects(
         args.generation_id,
         market=args.market,
         subjects=(args.subject,),
-        model_ids=(args.model,),
+        model_ids=model_ids,
         path=args.runs_path,
     ) as saved:
         if saved is None:
@@ -223,16 +228,17 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         metadata, rows = saved
         metadata.require_stock_target(args.subject)
         row = next(rows, None)
-        if row is None:
+        models = {item.model_id: item for item in row[1]} if row is not None else {}
+        model = models.get(args.model)
+        if model is None:
             raise ValueError("no saved observation for this subject and model")
-        _, (model,) = row
         return {
             "market": metadata.market,
             "generation_id": metadata.generation_id,
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
             "observation": model.model_dump(mode="json"),
-            **evidence_notes(metadata, model),
+            **evidence_notes(metadata, model, issuer_market_context=models.get("market_context")),
             **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
         }
 
