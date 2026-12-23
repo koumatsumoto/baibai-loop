@@ -204,7 +204,7 @@ def _external_readback_options(
         root.mkdir(mode=0o700, parents=True)
     except OSError:  # Includes a second invocation in the same attempt.
         return {}
-    keys: set[str] = set()
+    eligible: dict[str, int] = {}
     for name, year, month in sorted(partitions):
         if (dataset := prepared.export.datasets.get(name)) is None:
             continue
@@ -212,18 +212,24 @@ def _external_readback_options(
             if partition.values != {"year": year, "month": month}:
                 continue
             for obj in partition.objects:
-                if obj.key not in keys and obj.bytes <= remaining:
-                    keys.add(obj.key)
-                    remaining -= obj.bytes
-    if not keys:
+                if obj.bytes <= remaining:
+                    eligible.setdefault(obj.key, obj.bytes)
+    if not eligible:
         return {}
 
     def retain(key: str, sealed: Path) -> None:
-        if key in keys:
-            with suppress(LakeObjectError):
-                destination = mirror_path(root, key)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                sealed.replace(destination)
+        nonlocal remaining
+        size = eligible.get(key)
+        if size is None or size > remaining:
+            return
+        # Only a successful publisher readback move spends the scratch budget.
+        # Existing remote objects get no publisher readback and reserve nothing.
+        with suppress(LakeObjectError):
+            destination = mirror_path(root, key)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            sealed.replace(destination)
+            remaining -= size
+            del eligible[key]
 
     return {"retain_verified_readback": retain}
 
