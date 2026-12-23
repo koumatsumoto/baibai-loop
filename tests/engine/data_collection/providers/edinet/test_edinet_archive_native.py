@@ -283,6 +283,64 @@ def test_mutable_head_still_requires_stable_head_get_head(tmp_path, monkeypatch)
     assert store.get_keys == [HEAD_KEY]
 
 
+def test_next_append_reuses_only_its_own_last_confirmed_head(tmp_path):
+    writer, store = owner(tmp_path)
+    first = archive("S100ONE", body=b"one")
+    second = archive("S100TWO", body=b"two")
+    other = EdinetArchiveL1(store, tmp_path / "other")
+
+    store.get_keys.clear()
+    writer.publish([first])
+    assert store.get_keys.count(HEAD_KEY) == 2  # Cold base and confirmed append.
+
+    store.get_keys.clear()
+    fixed = writer.publish([second])
+    assert fixed.archive_keys == frozenset({first.metadata.key, second.metadata.key})
+    assert store.get_keys.count(HEAD_KEY) == 1  # Still full readback of the new write.
+    assert canonical_json(fixed.value()) == store.values[HEAD_KEY].body
+
+    store.get_keys.clear()
+    third = archive("S100NEXT", body=b"three")
+    other.publish([third])
+    assert store.get_keys.count(HEAD_KEY) == 2  # No hand-off across owners.
+
+    store.get_keys.clear()
+    fourth = archive("S100LAST", body=b"four")
+    fixed = writer.publish([fourth])
+    assert store.get_keys.count(HEAD_KEY) == 2  # Intervening append changes the head.
+    assert fixed.archive_keys == frozenset(
+        item.metadata.key for item in (first, second, third, fourth)
+    )
+    assert canonical_json(fixed.value()) == store.values[HEAD_KEY].body
+
+
+@pytest.mark.parametrize("change", ["etag", "sha256", "size"])
+def test_warm_head_change_uses_complete_verification_before_append(tmp_path, change):
+    writer, store = owner(tmp_path)
+    original = archive("S100ONE", body=b"one")
+    writer.publish([original])
+    head = store.values[HEAD_KEY]
+    next_item = archive("S100TWO", body=b"two")
+    store.get_keys.clear()
+    if change == "etag":
+        head.etag = "some-other-object-version"
+        assert writer.publish([next_item]).archive_keys == frozenset(
+            {original.metadata.key, next_item.metadata.key}
+        )
+        assert store.get_keys.count(HEAD_KEY) == 2
+    else:
+        if change == "sha256":
+            head.metadata["sha256"] = "0" * 64
+        else:
+            head.body += b" "
+        put_keys = tuple(store.put_keys)
+        with pytest.raises(LakePublishError, match="object failed integrity"):
+            writer.publish([next_item])
+        assert store.get_keys == [HEAD_KEY]
+        assert tuple(store.put_keys) == put_keys
+        assert (writer.directory / "pending.json").exists()
+
+
 def test_publication_still_checks_immutable_body_remote_integrity(tmp_path):
     writer, store = owner(tmp_path)
     fixed = writer.publish([archive()])
@@ -343,8 +401,23 @@ def test_failed_or_uncertain_put_keeps_original_and_resumes(tmp_path, target, co
     assert fixed.read_xbrl_zip("S100ONE") == original.content
 
 
+@pytest.mark.parametrize("target", ["body", "head"])
+def test_reconciled_uncertain_put_does_not_seed_another_append(tmp_path, target):
+    writer, store = owner(tmp_path, FailedStore())
+    writer.publish([archive("S100ONE", body=b"one")])
+    store.failure = target, True
+    writer.publish([archive("S100TWO", body=b"two")])
+    assert not (writer.directory / "pending.json").exists()
+
+    store.get_keys.clear()
+    fixed = writer.publish([archive("S100NEXT", body=b"three")])
+    assert store.get_keys.count(HEAD_KEY) == 2
+    assert len(fixed.archive_keys) == 3
+
+
 def test_competing_head_join_is_explicit_safe_retry(tmp_path):
     writer, store = owner(tmp_path / "first")
+    writer.publish([archive("S100PREV", body=b"previous")])
     other = EdinetArchiveL1(store, tmp_path / "other")
     put_file = store.put_file
     triggered = False
@@ -359,9 +432,12 @@ def test_competing_head_join_is_explicit_safe_retry(tmp_path):
     store.put_file = compete
     with pytest.raises(LakeCASConflict):
         writer.publish([archive()], scope=FactsScope(doc_ids=frozenset({"S100ONE"})))
+    store.get_keys.clear()
     fixed = writer.resume_work()
-    assert fixed.archive_keys == frozenset({("S100ONE", 1), ("S100TWO", 1)})
+    assert store.get_keys.count(HEAD_KEY) == 2
+    assert fixed.archive_keys == frozenset({("S100PREV", 1), ("S100ONE", 1), ("S100TWO", 1)})
     assert fixed.scope == FactsScope(date(2025, 1, 1), frozenset({"S100ONE"}))
+    assert not (writer.directory / "pending.json").exists()
 
 
 def test_lost_canonical_head_cannot_be_recreated_from_partial_work(tmp_path):
