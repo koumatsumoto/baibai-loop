@@ -542,6 +542,78 @@ def project_financial_documents(
     return sorted(projected, key=disclosure_revision)
 
 
+def _is_reprinted_next_forecast(
+    row: JQuantsFinancialSummary,
+    rows: Sequence[JQuantsFinancialSummary],
+    fields: tuple[str, ...],
+    status_field: str,
+) -> bool:
+    """An unchanged prior annual forecast on a republished FY is not a new forecast."""
+    target_start = row.forecast_period_start
+    if (
+        row.fiscal_period != "FY"
+        or not is_financial_statement(row)
+        or accounting_standard(row) is None
+        or row.period_start is None
+        or row.period_end is None
+        or row.period_end != row.fiscal_year_end
+        or target_start is None
+        or (target_start - row.period_end).days != 1
+        or getattr(row, status_field) != "confirmed"
+    ):
+        return False
+
+    def target_key(candidate: JQuantsFinancialSummary) -> tuple[object, ...]:
+        return (
+            candidate.ticker,
+            candidate.forecast_period_start,
+            candidate.forecast_period_end,
+            candidate.forecast_basis,
+            candidate.forecast_target_basis,
+        )
+
+    def values(candidate: JQuantsFinancialSummary) -> tuple[object, ...]:
+        return tuple(getattr(candidate, field) for field in fields)
+
+    target = target_key(row)
+    forecast_period = (target_start, row.forecast_period_end)
+    record = _payload(row)
+    if _period(record, "next") != forecast_period or _period(record, "current") == forecast_period:
+        return False
+    annual_period = accounting_period_identity(row)
+    previous = [
+        earlier
+        for earlier in rows
+        if earlier.disclosed_at < row.disclosed_at
+        and earlier.document_type == row.document_type
+        and accounting_period_identity(earlier) == annual_period
+        and target_key(earlier) == target
+        and _period(_payload(earlier), "next") == forecast_period
+    ]
+    repeated = values(row)
+    if (
+        not previous
+        or all(value is None for value in repeated)
+        or any(
+            getattr(earlier, status_field) != "confirmed" or values(earlier) != repeated
+            for earlier in previous
+        )
+    ):
+        return False
+    original_day = min(earlier.disclosed_at for earlier in previous)
+    # Same-day ordering alone cannot identify a republication. Require a separate
+    # current-year forecast made between the original FY disclosure and its copy.
+    return any(
+        original_day < intervening.disclosed_at < row.disclosed_at
+        and intervening.period_start == target_start
+        and target_key(intervening) == target
+        and _period(_payload(intervening), "current") == forecast_period
+        and getattr(intervening, status_field) == "confirmed"
+        and any(value is not None for value in values(intervening))
+        for intervening in rows
+    )
+
+
 def latest_forecast_source(
     rows: Sequence[JQuantsFinancialSummary], *, dividend: bool = False
 ) -> JQuantsFinancialSummary | None:
@@ -552,7 +624,13 @@ def latest_forecast_source(
         candidates = [row for row in rows if getattr(row, status_field) == "missing"]
     if not candidates:
         return None
-    latest = latest_disclosure_candidates(candidates)
+    fields = ("dps_forecast_annual",) if dividend else _EARNINGS_FIELDS
+    eligible = [
+        row
+        for row in candidates
+        if not _is_reprinted_next_forecast(row, rows, fields, status_field)
+    ]
+    latest = latest_disclosure_candidates(eligible)
     if not dividend:
         # At the same known time, the actual standalone disclosure answers the
         # question. With unknown order the consolidated-only barrier still counts.
@@ -594,7 +672,6 @@ def latest_forecast_source(
             )
             not in annual_keys
         ]
-    fields = ("dps_forecast_annual",) if dividend else _EARNINGS_FIELDS
     source = max(
         latest,
         key=lambda row: (

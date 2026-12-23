@@ -88,6 +88,184 @@ def test_asof_excludes_later_revision() -> None:
     assert dividend.dps_forecast_annual == 7
 
 
+def _yamato_forecast_reprint_documents(
+    *, corrected_income: str = "47000000000", corrected_dps: str = "400"
+) -> list[dict[str, Any]]:
+    original = document(
+        "20260428513638",
+        Code="54440",
+        day="2026-04-30",
+        time="13:00:00",
+        DocType="FYFinancialStatements_Consolidated_JP",
+        CurFYSt="2025-04-01",
+        CurFYEn="2026-03-31",
+        CurPerSt="2025-04-01",
+        CurPerEn="2026-03-31",
+        NxtFYSt="2026-04-01",
+        NxtFYEn="2027-03-31",
+        CFO="52035000000",
+        NP="62389000000",
+        NxFEPS="786.58",
+        NxFNp="47000000000",
+        NxFOdP="68000000000",
+        NxFDivAnn="400",
+    )
+    prior_interim = document(
+        "20251030583128",
+        Code="54440",
+        day="2025-10-31",
+        time="13:00:00",
+        DocType="2QFinancialStatements_Consolidated_JP",
+        CurPerType="2Q",
+        CurFYSt="2025-04-01",
+        CurFYEn="2026-03-31",
+        CurPerSt="2025-04-01",
+        CurPerEn="2025-09-30",
+        CFO="37569000000",
+        NP="19133000000",
+    )
+    latest_interim = document(
+        "20261030560482",
+        Code="54440",
+        day="2026-11-02",
+        time="13:00:00",
+        DocType="2QFinancialStatements_Consolidated_JP",
+        CurPerType="2Q",
+        CurFYSt="2026-04-01",
+        CurFYEn="2027-03-31",
+        CurPerSt="2026-04-01",
+        CurPerEn="2026-09-30",
+        CFO="44983000000",
+        NP="27556000000",
+        ShOutFY="62000000",
+        TrShFY="2246091",
+        FEPS="1037.59",
+        FNP="62000000000",
+        FOdP="95500000000",
+        FDivAnn="420",
+    )
+    correction = {
+        **original,
+        "DiscNo": "20261222501092",
+        "DiscDate": "2026-12-23",
+        "DiscTime": "09:00:00",
+        "CFO": "47381000000",
+        "NxFEPS": "794.95" if corrected_income != "47000000000" else original["NxFEPS"],
+        "NxFNp": corrected_income,
+        "NxFDivAnn": corrected_dps,
+    }
+    return [original, prior_interim, latest_interim, correction]
+
+
+@pytest.mark.parametrize(
+    ("corrected_income", "corrected_dps", "income_updated", "dps_updated"),
+    [
+        ("47000000000", "400", False, False),
+        ("47500000000", "400", True, False),
+        ("47000000000", "410", False, True),
+    ],
+)
+def test_prior_fy_correction_changes_actual_cash_without_reprinting_later_guidance(
+    corrected_income: str, corrected_dps: str, income_updated: bool, dps_updated: bool
+) -> None:
+    rows = decode(
+        _yamato_forecast_reprint_documents(
+            corrected_income=corrected_income, corrected_dps=corrected_dps
+        )
+    )
+    expected = "20261030560482"
+    corrected = "20261222501092"
+    for day, ocf in [(22, 59_449_000_000), (23, 54_795_000_000)]:
+        state = build_financial_snapshot(
+            11_365,
+            rows,
+            None,
+            DEFAULT_TTM_RULES,
+            adjustment_events=(),
+            asof_date=date(2026, 12, day),
+        )
+        assert state.ocf_ttm == ocf
+        assert state.ocf_ttm_period is not None
+        components = state.ocf_ttm_period["components"]
+        assert isinstance(components, list)
+        assert components[1]["disclosure_number"] == (corrected if day == 23 else "20260428513638")
+        assert state.per_trailing == 11_365 * 59_753_909 / 70_812_000_000
+        income_changes = day == 23 and income_updated
+        dps_changes = day == 23 and dps_updated
+        assert state.forecast_profit_yen == (float(corrected_income) if income_changes else 62e9)
+        assert state.per_forward == 11_365 / (794.95 if income_changes else 1037.59)
+        assert state.dps_forecast_annual == (float(corrected_dps) if dps_changes else 420)
+        assert state.earnings_forecast_source is not None
+        assert state.dividend_forecast_source is not None
+        assert state.earnings_forecast_source["disclosure_number"] == (
+            corrected if income_changes else expected
+        )
+        assert state.dividend_forecast_source["disclosure_number"] == (
+            corrected if dps_changes else expected
+        )
+
+
+@pytest.mark.parametrize(
+    "intervening",
+    ["missing", "same_day_unordered", "unproven_original", "other_scope", "other_target"],
+)
+def test_previous_fy_next_forecast_keeps_its_order_without_an_intervening_current_forecast(
+    intervening: str,
+) -> None:
+    original, prior_interim, latest_interim, correction = _yamato_forecast_reprint_documents()
+    records = [original, prior_interim, correction]
+    if intervening == "same_day_unordered":
+        records.append({**latest_interim, "DiscDate": correction["DiscDate"], "DiscTime": ""})
+    elif intervening == "unproven_original":
+        records = [prior_interim, latest_interim, correction]
+    elif intervening == "other_scope":
+        records[0] = {**original, "DocType": "FYFinancialStatements_NonConsolidated_JP"}
+        records.append(latest_interim)
+    elif intervening == "other_target":
+        records[0] = {**original, "NxtFYEn": "2027-03-30"}
+        records.append(latest_interim)
+    rows = project_financial_documents(decode(records), date(2026, 12, 23))
+    income = latest_forecast_source(rows)
+    dividend = latest_forecast_source(rows, dividend=True)
+    assert income is not None
+    assert dividend is not None
+    if intervening == "same_day_unordered":
+        assert income.forecast_status == dividend.dividend_forecast_status == "unresolved"
+    else:
+        assert income.disclosure_number == dividend.disclosure_number == correction["DiscNo"]
+        assert income.forecast_profit == 47e9
+        assert dividend.dps_forecast_annual == 400
+
+
+def test_explicit_annual_revision_can_restore_the_original_forecast() -> None:
+    original, prior_interim, latest_interim, correction = _yamato_forecast_reprint_documents()
+    explicit = document(
+        "explicit",
+        Code="54440",
+        day="2026-12-23",
+        time="09:00:00",
+        CurFYSt="2026-04-01",
+        CurFYEn="2027-03-31",
+        CurPerSt="2026-04-01",
+        CurPerEn="2027-03-31",
+        FEPS=original["NxFEPS"],
+        FNP=original["NxFNp"],
+        FOdP=original["NxFOdP"],
+    )
+    rows = project_financial_documents(
+        decode([original, prior_interim, latest_interim, correction, explicit]),
+        date(2026, 12, 23),
+    )
+    income = latest_forecast_source(rows)
+    dividend = latest_forecast_source(rows, dividend=True)
+    assert income is not None
+    assert dividend is not None
+    assert income.disclosure_number == explicit["DiscNo"]
+    assert income.forecast_profit == 47e9
+    assert dividend.disclosure_number == latest_interim["DiscNo"]
+    assert dividend.dps_forecast_annual == 420
+
+
 @pytest.mark.parametrize("fields", [{"FEPS": "20"}, {"FEPS": "20", "FNP": "100"}])
 def test_eps_does_not_require_ordinary_profit(fields: dict[str, str]) -> None:
     rows = decode([document("eps-only", **fields)])
