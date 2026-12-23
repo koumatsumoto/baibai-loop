@@ -144,6 +144,7 @@ jobs:
       - name: Apply fixed original receipts and common offline extraction
         id: source-integration
         env:
+          EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

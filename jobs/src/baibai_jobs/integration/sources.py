@@ -53,6 +53,11 @@ from baibai_jobs.acquisition.receipts import (
     seal_integrated,
 )
 from baibai_jobs.acquisition.source_inputs import GuardedInputStore
+from baibai_jobs.integration.edinet_metric_acceptance import (
+    decode_acceptance,
+    require_acceptance_context,
+    require_fixed_pair,
+)
 from baibai_jobs.integration.external_assessment_ready import available_ready
 from baibai_jobs.integration.external_assessments import merge_ready, verify_and_seal
 from baibai_jobs.integration.source_handoff import _JPX_COLLECTION, _replay
@@ -141,6 +146,7 @@ def _apply_plan(
     market: Path,
     asof: date,
     plan: dict[str, Any],
+    raw_acceptance: str | None = None,
 ) -> dict[str, object]:
     if any(
         entry.get("source") in {"jquants-market", "jquants-financial"} for entry in plan["handoffs"]
@@ -151,6 +157,10 @@ def _apply_plan(
     if plan.get("edinet_input") is None:
         raise ValueError("fixed EDINET input is absent; create a new integration plan")
     edinet_input = read_edinet_input(store, InputSnapshot.model_validate(plan["edinet_input"]))
+    if raw_acceptance:
+        expected = decode_acceptance(raw_acceptance)
+        require_acceptance_context(expected, asof=asof.isoformat())
+        require_fixed_pair(expected, edinet_input)
     # Only this owner's canonical corruption is global and fatal.
     with closing(sqlite3.connect(market.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         validate_market_schema(conn)
@@ -506,7 +516,12 @@ def main(argv: list[str] | None = None) -> int:
                 assert plan is not None
                 assert args.asof is not None
                 report = _apply_plan(
-                    store, directory, market=args.market, asof=args.asof, plan=plan
+                    store,
+                    directory,
+                    market=args.market,
+                    asof=args.asof,
+                    plan=plan,
+                    raw_acceptance=os.environ.get("EDINET_METRICS_ACCEPTANCE"),
                 )
                 if args.summary:
                     print(json.dumps(_apply_summary(report), sort_keys=True), flush=True)
