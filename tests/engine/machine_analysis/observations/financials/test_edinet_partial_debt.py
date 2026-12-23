@@ -384,9 +384,7 @@ def test_unverified_debt_does_not_become_a_lower_bound(bank_rows, standard):
     assert record.net_cash is None
 
 
-@pytest.mark.parametrize(
-    ("short", "due"), [("10", "NaN"), ("10", "Infinity"), ("1e308", "1e308")]
-)
+@pytest.mark.parametrize(("short", "due"), [("10", "NaN"), ("10", "Infinity"), ("1e308", "1e308")])
 def test_invalid_or_overflowing_bank_debt_keeps_the_observation(short, due):
     record = parse_reported_bank_debt(
         [(SHORT, "JPY", short), (DUE, "JPY", due), (LONG, "JPY", "－")]
