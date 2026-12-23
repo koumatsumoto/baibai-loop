@@ -186,11 +186,12 @@ def build_financial_snapshot(
     # EDINETと短信の大きな規模差を検出する。通過しても同一時点・範囲の証明にはならない。
     edinet_usable = _edinet_passes_entity_scale_check(edinet, total_assets)
     edinet_metrics = edinet if edinet_usable else None
-    debt = edinet_metrics.debt if edinet_metrics else None
+    debt_is_lower_bound = bool(edinet_metrics and edinet_metrics.debt_is_lower_bound)
+    debt = edinet_metrics.debt if edinet_metrics and not debt_is_lower_bound else None
     cash = edinet_metrics.cash if edinet_metrics else None
     ebitda_ttm = edinet_metrics.ebitda_ttm if edinet_metrics else None
     fcf_ttm = edinet_metrics.fcf_ttm if edinet_metrics else None
-    net_cash = edinet_metrics.net_cash if edinet_metrics else None
+    net_cash = edinet_metrics.net_cash if edinet_metrics and not debt_is_lower_bound else None
     investment_securities = edinet_metrics.investment_securities if edinet_metrics else None
     edinet_failure_reasons = (
         ",".join((*edinet.failure_reasons, *(() if edinet_usable else (ENTITY_SCALE_MISMATCH,))))

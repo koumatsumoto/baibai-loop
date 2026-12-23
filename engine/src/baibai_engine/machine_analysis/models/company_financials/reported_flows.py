@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
+from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
+    ENTITY_SCALE_MISMATCH,
+)
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     FinancialSnapshot,
 )
@@ -30,11 +33,17 @@ def _reported_balances(
 ) -> dict[str, object] | None:
     if record is None:
         return None
+    lower_bound = (
+        record.reported_debt_lower_bound
+        if ENTITY_SCALE_MISMATCH not in (snapshot.edinet_failure_reasons or "").split(",")
+        else None
+    )
     return {
         "amount_unit": "JPY",
         "amounts": {
             "cash": snapshot.cash,
             "debt": snapshot.debt,
+            **({"reported_debt_lower_bound": lower_bound} if lower_bound is not None else {}),
             "net_cash": snapshot.net_cash,
             "investment_securities": snapshot.investment_securities,
         },
@@ -49,7 +58,11 @@ def _reported_balances(
             "end": record.source_period_end,
         },
         "failure_reasons": snapshot.edinet_failure_reasons,
-        "interpretation": "selected_debt_components_not_proof_of_total_debt_or_distributable_cash",
+        "interpretation": (
+            "reported_debt_components_lower_bound_not_total_debt"
+            if lower_bound is not None
+            else "selected_debt_components_not_proof_of_total_debt_or_distributable_cash"
+        ),
     }
 
 

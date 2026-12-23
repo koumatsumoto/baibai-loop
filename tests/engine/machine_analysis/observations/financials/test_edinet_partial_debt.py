@@ -203,3 +203,205 @@ def test_declared_ifrs_ignores_japanese_gaap_reference_balances():
     assert record.debt == 80
     assert record.net_cash == 20
     assert record.ttm_quality_net_cash == "exact"
+
+
+def parse_reported_bank_debt(
+    bank_rows,
+    *,
+    kind="160",
+    instant="InterimInstant",
+    consolidated=True,
+    standard="Japan GAAP",
+):
+    suffix = "" if consolidated else "_NonConsolidatedMember"
+    ctx = instant + suffix
+    duration = ("CurrentYearDuration" if kind == "120" else "InterimDuration") + suffix
+    rows = [
+        ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", standard),
+        (
+            "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI",
+            "FilingDateInstant",
+            "－",
+            "true" if consolidated else "false",
+        ),
+        ("jppfs_cor:CashAndDeposits", ctx, "JPY", "2000000000"),
+        ("jppfs_cor:Assets", ctx, "JPY", "20000000000"),
+        ("jppfs_cor:NetSales", duration, "JPY", "340000000"),
+        (
+            "jppfs_cor:ShortTermLoansPayable",
+            "Prior1YearInstant",
+            "JPY",
+            "987654321000",
+        ),
+        *(("jppfs_cor:" + tag, ctx, unit, value) for tag, unit, value in bank_rows),
+    ]
+    return parse_csv_zip_metric_record(
+        ticker="1234",
+        doc_id="S100TEST",
+        doc_type_code=kind,
+        content=csv_archive(
+            "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(r) for r in rows)
+        ),
+        submit_datetime="2026-12-10 15:39",
+        period_start=date(2026, 5, 1),
+        period_end=date(2026, 5, 8) if kind == "120" else date(2026, 10, 31),
+    )
+
+
+SHORT = "ShortTermLoansPayable"
+DUE = "CurrentPortionOfLongTermLoansPayable"
+LONG = "LongTermLoansPayable"
+
+
+@pytest.mark.parametrize(
+    ("kind", "instant", "consolidated", "bank_rows", "expected"),
+    [
+        pytest.param(
+            "120",
+            "CurrentYearInstant",
+            True,
+            [
+                (SHORT, "JPY", "13644617000"),
+                (DUE, "JPY", "－"),
+                (LONG, "JPY", "－"),
+                ("LeaseObligationsCL", "JPY", "155862000"),
+                ("LeaseObligationsNCL", "JPY", "407521000"),
+            ],
+            14_208_000_000,
+            id="9444-stub-year-consolidated",
+        ),
+        pytest.param(
+            "160",
+            "InterimInstant",
+            False,
+            [(SHORT, "JPY", "400000000"), (DUE, "JPY", "－")],
+            400_000_000,
+            id="5367-interim-standalone",
+        ),
+        pytest.param(
+            "160",
+            "InterimInstant",
+            True,
+            [
+                (SHORT, "JPY", "－"),
+                (DUE, "JPY", "6160031000"),
+                (LONG, "JPY", "8093126000"),
+                ("LeaseObligationsNCL", "JPY", "254139000"),
+            ],
+            14_507_296_000,
+            id="3843-interim-consolidated",
+        ),
+    ],
+)
+def test_reported_native_bank_debt_remains_visible_but_does_not_feed_ratios(
+    kind, instant, consolidated, bank_rows, expected
+):
+    record = parse_reported_bank_debt(
+        bank_rows, kind=kind, instant=instant, consolidated=consolidated
+    )
+    assert record.debt == expected
+    assert record.reported_debt_lower_bound == expected
+    assert record.debt_is_lower_bound
+    assert "metric_unavailable:debt" not in record.failure_reasons
+    assert record.net_cash is None
+    assert record.ttm_quality_net_cash == TTMQuality.UNAVAILABLE
+    if kind == "120":
+        assert record.ttm_quality_p_s == TTMQuality.APPROXIMATED
+
+    # The model has market capitalization, cash and explicit annual EBITDA.
+    # These must not accidentally re-enable the ordinary EV or net cash formula.
+    record = replace(record, ebitda_ttm=1e9, ttm_quality_ev_ebitda=TTMQuality.EXACT)
+    statement = JQuantsFinancialSummary(
+        ticker="1234",
+        disclosed_at=date(2026, 11, 12),
+        fiscal_period="FY",
+        fiscal_year_end=date(2026, 10, 31),
+        period_start=date(2025, 11, 1),
+        period_end=date(2026, 10, 31),
+        document_type=(
+            "FYFinancialStatements_Consolidated_JP"
+            if consolidated
+            else "FYFinancialStatements_NonConsolidated_JP"
+        ),
+        total_assets=20e9,
+        shares_outstanding=10_000_000.0,
+        treasury_shares=0.0,
+    )
+    snapshot = build_financial_snapshot(
+        1000,
+        [statement],
+        record,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=date(2026, 12, 22),
+    )
+    assert snapshot.market_cap == 10e9
+    payload = financial_observation_payload(snapshot, record)
+    assert payload["debt"] is None
+    amounts = payload["edinet_reported_balances"]["amounts"]
+    assert amounts["debt"] is amounts["net_cash"] is None
+    assert amounts["reported_debt_lower_bound"] == expected
+    assert payload["edinet_reported_balances"]["interpretation"] == (
+        "reported_debt_components_lower_bound_not_total_debt"
+    )
+    assert payload["net_cash"] is payload["net_cash_to_market_cap"] is payload["ev_ebitda"] is None
+
+    rejected = build_financial_snapshot(
+        1000,
+        [replace(statement, total_assets=2e9)],
+        record,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=date(2026, 12, 22),
+    )
+    rejected_payload = financial_observation_payload(rejected, record)
+    assert "entity_scale_mismatch" in rejected_payload["edinet_failure_reasons"]
+    assert (
+        "reported_debt_lower_bound" not in rejected_payload["edinet_reported_balances"]["amounts"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("bank_rows", "standard"),
+    [
+        ([(SHORT, "JPY", "－"), (LONG, "JPY", "－")], "Japan GAAP"),
+        ([(SHORT, "JPY", "10"), (LONG, "JPY", "")], "Japan GAAP"),
+        ([(SHORT, "JPY", "10"), (LONG, "USD", "－")], "Japan GAAP"),
+        ([(SHORT, "JPY", "10"), (LONG, "JPY", "－"), (LONG, "JPY", "11")], "Japan GAAP"),
+        ([(SHORT, "JPY", "10"), (LONG, "JPY", "－"), (DUE, "JPY", "-11")], "Japan GAAP"),
+        ([(SHORT, "JPY", "10"), ("LeaseObligationsCL", "JPY", "－")], "Japan GAAP"),
+        (
+            [(SHORT, "JPY", "10"), (LONG, "JPY", "－"), ("ShortTermBondsPayable", "JPY", "5")],
+            "Japan GAAP",
+        ),
+        ([(SHORT, "JPY", "10"), (LONG, "JPY", "－")], "IFRS"),
+    ],
+)
+def test_unverified_debt_does_not_become_a_lower_bound(bank_rows, standard):
+    record = parse_reported_bank_debt(bank_rows, standard=standard)
+    assert record.debt is None
+    assert not record.debt_is_lower_bound
+    assert record.net_cash is None
+
+
+@pytest.mark.parametrize(
+    ("short", "due"), [("10", "NaN"), ("10", "Infinity"), ("1e308", "1e308")]
+)
+def test_invalid_or_overflowing_bank_debt_keeps_the_observation(short, due):
+    record = parse_reported_bank_debt(
+        [(SHORT, "JPY", short), (DUE, "JPY", due), (LONG, "JPY", "－")]
+    )
+    assert record.debt is None
+    assert record.reported_debt_lower_bound is None
+    assert record.net_cash is None
+    assert "metric_unavailable:debt" in record.failure_reasons
+
+
+def test_numeric_and_explicit_zero_bank_debt_keep_the_existing_calculation():
+    record = parse_reported_bank_debt(
+        [(SHORT, "JPY", "10000000"), (DUE, "JPY", "-"), (LONG, "JPY", "20000000")]
+    )
+    assert record.debt == 30_000_000
+    assert not record.debt_is_lower_bound
+    assert record.net_cash == 1_970_000_000
+    assert record.ttm_quality_net_cash == TTMQuality.EXACT

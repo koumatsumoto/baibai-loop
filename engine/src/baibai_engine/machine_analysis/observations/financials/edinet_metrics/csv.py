@@ -18,6 +18,7 @@ from typing import Literal
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import to_float
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    REPORTED_DEBT_LOWER_BOUND,
     EdinetMetricRecord,
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
@@ -72,7 +73,7 @@ def parse_csv_zip_metric_record(
     investment_securities = _single_metric(rows, _TAGS["investment_securities"])
     equity = _single_metric(rows, _TAGS["equity"])
     total_assets = _single_metric(rows, _TAGS["total_assets"])
-    debt, debt_failures = _debt_metric(rows)
+    debt, debt_failures = _debt_metric(rows, accounting_standard=accounting_standard)
     failures.extend(debt_failures)
     depreciation = _depreciation_metric(rows)
     capex = _capex_metric(rows)
@@ -110,7 +111,11 @@ def parse_csv_zip_metric_record(
         else None
     )
     fcf = ocf - capex_abs if ocf is not None and capex_abs is not None else None
-    net_cash = cash - debt if cash is not None and debt is not None else None
+    net_cash = (
+        cash - debt
+        if cash is not None and debt is not None and REPORTED_DEBT_LOWER_BOUND not in debt_failures
+        else None
+    )
 
     for name, value in (
         ("sales", sales),
@@ -205,6 +210,13 @@ _IFRS_DEBT_COMPONENTS = (
 _IFRS_ELEMENTS = _IFRS_ALIASES.keys() | set(_IFRS_DEBT_COMPONENTS)
 
 
+_JP_BANK_LOAN_COMPONENTS = (
+    "jppfs_cor:ShortTermLoansPayable",
+    "jppfs_cor:CurrentPortionOfLongTermLoansPayable",
+    "jppfs_cor:LongTermLoansPayable",
+)
+
+
 # Exact qualified standard concepts. Issuer local-name homonyms are not aliases.
 _TAGS: dict[str, tuple[str, ...]] = {
     "sales": (
@@ -221,13 +233,11 @@ _TAGS: dict[str, tuple[str, ...]] = {
     "equity": ("jppfs_cor:NetAssets",),
     "total_assets": ("jppfs_cor:Assets",),
     "debt_components": (
-        "jppfs_cor:ShortTermLoansPayable",
+        *_JP_BANK_LOAN_COMPONENTS,
         "jppfs_cor:CommercialPapersLiabilities",
-        "jppfs_cor:CurrentPortionOfLongTermLoansPayable",
         "jppfs_cor:CurrentPortionOfBonds",
         "jppfs_cor:BondsPayable",
         "jppfs_cor:ConvertibleBondTypeBondsWithSubscriptionRightsToShares",
-        "jppfs_cor:LongTermLoansPayable",
         "jppfs_cor:LeaseObligationsCL",
         "jppfs_cor:LeaseObligationsNCL",
     ),
@@ -514,7 +524,9 @@ def _sum_metric(rows: Sequence[Mapping[str, str]], tags: tuple[str, ...]) -> flo
     return sum(value for value in values.values() if value is not None)
 
 
-def _debt_metric(rows: Sequence[Mapping[str, str]]) -> tuple[float | None, tuple[str, ...]]:
+def _debt_metric(
+    rows: Sequence[Mapping[str, str]], *, accounting_standard: _DeclaredAccountingStandard | None
+) -> tuple[float | None, tuple[str, ...]]:
     values = _metric_values(rows, _IFRS_DEBT_COMPONENTS)
     if values:
         # IFRS may put leases in other financial liabilities. Borrowings alone
@@ -540,7 +552,34 @@ def _debt_metric(rows: Sequence[Mapping[str, str]]) -> tuple[float | None, tuple
         # Ignoring a known nonzero/unresolved balance would turn a supported
         # subtotal into complete debt and an exact cash-minus-debt result.
         return None, failures
-    return _sum_metric(rows, _TAGS["debt_components"]), ()
+    reported_debt = _sum_metric(rows, _TAGS["debt_components"])
+    if reported_debt is not None or accounting_standard != "Japan GAAP":
+        return reported_debt, ()
+
+    # EDINET's full-width bar is nil, not a numeric zero. A positive amount
+    # in another standard bank-loan line still establishes reported debt.
+    # Retain only a lower bound; an empty, foreign or conflicting amount
+    # does not qualify for this handling.
+    debt_tags = _TAGS["debt_components"]
+    facts = [row for row in balances if _row_element(row) in debt_tags]
+    if any(row.get("ユニットID") != "JPY" for row in facts):
+        return None, ()
+    reported = _metric_values(facts, debt_tags)
+    missing = {tag for tag, amount in reported.items() if amount is None}
+    if (
+        not missing
+        or not missing.issubset(_JP_BANK_LOAN_COMPONENTS)
+        or any(
+            (row.get("値") or "").strip() != "－" for row in facts if _row_element(row) in missing
+        )
+        or not any((reported.get(tag) or 0) > 0 for tag in _JP_BANK_LOAN_COMPONENTS)
+    ):
+        return None, ()
+    amounts = [amount for amount in reported.values() if amount is not None]
+    if any(not isfinite(amount) or amount < 0 for amount in amounts):
+        return None, ()
+    lower_bound = sum(amounts)
+    return (lower_bound, (REPORTED_DEBT_LOWER_BOUND,)) if isfinite(lower_bound) else (None, ())
 
 
 def _depreciation_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
