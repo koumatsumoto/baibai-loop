@@ -231,6 +231,8 @@ def _common_stock(title: str) -> bool | None:
     if match := _COMMON.match(label):
         suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
         return True if _PAR_VALUE.fullmatch(suffix) else None
+    if label == "rights, each right convertible into one-twentieth of one share of common stock":
+        return False
     if _JUNIOR_SUBORDINATED_NOTES.fullmatch(label):
         return False
     return False if _WARRANT_CLASS.match(label) or _NON_COMMON.search(label) else None

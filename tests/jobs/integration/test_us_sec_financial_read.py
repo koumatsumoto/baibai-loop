@@ -321,14 +321,23 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v29", "Common Stock", True),
         (":recipe:native-fiscal-v30", "No par value common stock", True),
         (":recipe:native-fiscal-v31", "6.25% Junior Subordinated Notes due 2085", False),
+        (
+            ":recipe:native-fiscal-v32",
+            "Rights, each right convertible into one-twentieth of one share of common stock",
+            False,
+        ),
     ],
-    ids=["legacy", "v29", "v30-cover", "v31-debt-cover"],
+    ids=["legacy", "v29", "v30-cover", "v31-debt-cover", "v32-rights-cover"],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe, quarter_cover_title, current_common
 ):
     store, period, cover, cutoff = originals
-    legacy_title = previous_recipe in {":recipe:native-fiscal-v30", ":recipe:native-fiscal-v31"}
+    legacy_title = previous_recipe in {
+        ":recipe:native-fiscal-v30",
+        ":recipe:native-fiscal-v31",
+        ":recipe:native-fiscal-v32",
+    }
     with monkeypatch.context() as old_recipe:
         # The current native proof still uses the original bundle wire profile.
         old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", previous_recipe)
@@ -351,7 +360,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v32"
+    assert result.reference == bundle + ":recipe:native-fiscal-v33"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
