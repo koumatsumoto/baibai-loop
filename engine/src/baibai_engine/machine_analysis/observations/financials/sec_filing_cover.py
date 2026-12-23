@@ -42,7 +42,9 @@ _FIELD_NAMES = frozenset({"Security12bTitle", "TradingSymbol", "SecurityExchange
 _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "nasdaq": "XNAS",
     "the nasdaq stock market": "XNAS",
+    "nasdaq stock market": "XNAS",
     "nasdaq global select market": "XNAS",
+    "the nasdaq global select market": "XNAS",
     "the nasdaq stock market llc": "XNAS",
     "nasdaq stock market llc": "XNAS",
     "nyse": "XNYS",
