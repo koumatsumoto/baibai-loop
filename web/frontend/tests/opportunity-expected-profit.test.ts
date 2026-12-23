@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest'
 
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
-import { formatExpectedProfit } from '../src/lib/format'
+import { formatModeledProfit } from '../src/lib/format'
 import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
-describe('derived per-share expected profit', () => {
+describe('modeled per-share profit', () => {
   it.each([
     ['USD', '-29.99998285', '約-30 USD'],
     ['USD', '4.99998285', '約5 USD'],
@@ -24,10 +24,10 @@ describe('derived per-share expected profit', () => {
     ['JPY', '-0.9', '1 JPY未満の損失'],
     ['JPY', '0', '0 JPY'],
   ] as const)('renders %s %s as %s', (currency, value, expected) => {
-    expect(formatExpectedProfit(value, currency)).toBe(expected)
+    expect(formatModeledProfit(value, currency)).toBe(expected)
   })
 
-  it('leaves the observed quote, conditional P/L and expectation rates unchanged', () => {
+  it('keeps the source quote and scenario breakdown exact while shortening modeled profit', () => {
     const item = {
       assessment_id: 'expectation-example', market: 'US', ticker: 'TEST', share_class: 'common',
       currency: 'USD', as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100.000001', comparison_quote_price: '100.000001',
@@ -48,7 +48,8 @@ describe('derived per-share expected profit', () => {
     expect(report).toContain('主観推定）</dt><dd>100.0%</dd>')
     expect(report).toContain('100.000001 USD')
     expect(report).toContain('推定1株価値（配当抜き）</dt><dd>約110 USD</dd>')
-    expect(report).toContain('4.999999 USD（5.0%）')
+    expect(report).toContain('約5 USD（5.0%）')
+    expect(report).not.toContain('4.999999 USD（5.0%）')
     expect(report).toContain('期間末価値 105.000000 USD')
     expect(item.expected_profit_per_share).toBe('4.999999')
   })

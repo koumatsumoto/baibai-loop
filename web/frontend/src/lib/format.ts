@@ -109,7 +109,7 @@ export function formatEstimatedAmount(value: string, currency: ReportCurrency): 
   return formatDerivedAmount(value, currency, 'estimate')
 }
 
-export function formatExpectedProfit(value: string, currency: ReportCurrency): string {
+export function formatModeledProfit(value: string, currency: ReportCurrency): string {
   return formatDerivedAmount(value, currency, 'profit')
 }
 
