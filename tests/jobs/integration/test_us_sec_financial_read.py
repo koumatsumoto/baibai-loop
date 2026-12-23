@@ -315,19 +315,20 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
 
 
 @pytest.mark.parametrize(
-    ("previous_recipe", "quarter_cover_title"),
+    ("previous_recipe", "quarter_cover_title", "current_common"),
     [
-        ("", "Common Stock"),
-        (":recipe:native-fiscal-v29", "Common Stock"),
-        (":recipe:native-fiscal-v30", "No par value common stock"),
+        ("", "Common Stock", True),
+        (":recipe:native-fiscal-v29", "Common Stock", True),
+        (":recipe:native-fiscal-v30", "No par value common stock", True),
+        (":recipe:native-fiscal-v31", "6.25% Junior Subordinated Notes due 2085", False),
     ],
-    ids=["legacy", "v29", "v30-cover"],
+    ids=["legacy", "v29", "v30-cover", "v31-debt-cover"],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
-    target, originals, monkeypatch, previous_recipe
+    target, originals, monkeypatch, previous_recipe, quarter_cover_title, current_common
 ):
     store, period, cover, cutoff = originals
-    legacy_title = previous_recipe == ":recipe:native-fiscal-v30"
+    legacy_title = previous_recipe in {":recipe:native-fiscal-v30", ":recipe:native-fiscal-v31"}
     with monkeypatch.context() as old_recipe:
         # The current native proof still uses the original bundle wire profile.
         old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", previous_recipe)
@@ -336,9 +337,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
             old_recipe.setattr(
                 sec_filing_cover,
                 "_common_stock",
-                lambda title: (
-                    None if title.casefold() == "no par value common stock" else common_stock(title)
-                ),
+                lambda title: None if title == quarter_cover_title else common_stock(title),
             )
         previous = read_fixed_us_sec_financial(
             store, target, cutoff=cutoff, previous_reference=None
@@ -352,7 +351,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v31"
+    assert result.reference == bundle + ":recipe:native-fiscal-v32"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -363,7 +362,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert issuer.periodic_period_end == period.report_end
     assert issuer.periodic_accession == period.filing.accession
     stock = result.operands_by_instrument["us:alpaca:class-c"]
-    assert stock.common_stock is True
+    assert stock.common_stock is current_common
     assert stock.available_at == cover.received_at
     assert stock.annual is not None
     assert stock.annual.amount_usd == 140

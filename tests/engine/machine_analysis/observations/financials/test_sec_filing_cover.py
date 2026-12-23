@@ -130,6 +130,12 @@ def _observe(
         ("Common Stock (Class A)", None),
         ("Common Stock ($1.00 par value) options", None),
         ("Senior Notes ($1.00 par value)", None),
+        ("6.500% Notes due 2051", None),  # CTGG: a different form, not inferred here.
+        ("6.750% Notes due 2052", None),  # CTHH: same boundary.
+        ("6.25% Junior Subordinated Notes", None),
+        ("6.25% Junior Subordinated Notes due 85", None),
+        ("6.25% Junior Subordinated Notes due 2085 and Common Stock", None),
+        ("6.25% Junior Subordinated Notes ETF", None),
         ("Preferred Stock ($1.00 par value)", False),
         ("Common Stock, par value 1-2/3 cents per share", True),
         ("Ordinary Shares, par value of 3/4 cent each", True),
@@ -235,6 +241,32 @@ def test_son_cover_no_par_value_prefix():
     assert isinstance(security, SecCoverSecurity)
     assert (security.security_title, security.common_stock) == (title, True)
     assert _observe(receipt, symbol="SON", venue="TXSE") == "no_matching_context"
+
+
+def test_xelll_cover_subordinated_notes_do_not_classify_the_common_stock():
+    # SEC 0000072903-26-000181: exact visible DEI triples from contexts c-2 and c-3.
+    common_title = "Common Stock, $2.50 par value"
+    debt_title = "6.25% Junior Subordinated Notes due 2085"
+    exchange = "Nasdaq Stock Market LLC"
+    receipt = _capture(
+        _row(common_title, "XEL", exchange, "c-2") + _row(debt_title, "XELLL", exchange, "c-3"),
+        contexts=_context("c-2") + _context("c-3"),
+    )
+    common = _observe(receipt, symbol="XEL", venue="XNAS")
+    assert isinstance(common, SecCoverSecurity)
+    assert (common.context_ref, common.security_title, common.common_stock) == (
+        "c-2",
+        common_title,
+        True,
+    )
+    debt = _observe(receipt, symbol="XELLL", venue="XNAS")
+    assert isinstance(debt, SecCoverSecurity)
+    assert (debt.context_ref, debt.security_title, debt.common_stock) == ("c-3", debt_title, False)
+    assert _observe(receipt, symbol="XELLL", venue="XNYS") == "no_matching_context"
+    assert _observe(receipt, symbol="XELLL", venue="XNAS", association_cik="0000123455") == (
+        "no_matching_context"
+    )
+    assert _observe(receipt, symbol="XELM", venue="XNAS") == "no_matching_context"
 
 
 def test_ndaq_dual_listing_uses_exact_exchange_context_not_nasdaq_brand():
