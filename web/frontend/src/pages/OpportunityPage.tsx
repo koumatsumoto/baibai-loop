@@ -18,7 +18,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount, formatModeledProfit, formatProbability } from '../lib/format'
 import { REPORT_WIDE_VIEW, reportFocusTarget, startsMarketListAtTop } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -56,7 +56,7 @@ function ScenarioOutcomes({ range, currency, scale }: {
   if (low === high && count > 1) return <span>全{count}条件で同じ累計収益率 <NumericText text={lowRate} /></span>
   const highRate = high === low ? lowRate : formatComparisonFraction(high.return_fraction)
   const accessibleLabel = low === high ? 'シナリオ別の1株損益（期間累計）' : '条件別の1株損益（累計の最小・最大）'
-  const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, currency)}（${rate}）`
+  const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${formatModeledProfit(scenario.profit_per_share, currency)}（${rate}）`
   const x = (scenario: OpportunityScenario) => 50 + 50 * (Number(scenario.return_fraction) / scale)
   return (
     <span>
