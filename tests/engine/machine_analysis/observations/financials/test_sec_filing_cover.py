@@ -184,6 +184,32 @@ def test_cbsh_cover_matches_nasdaq_listing_only():
     assert _observe(receipt, symbol="CBSH", venue="XNYS") == "no_matching_context"
 
 
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "title", "common"),
+    [
+        # Exact venue texts from SEC 10-Q accessions 0001104659-26-121109 and 0000101199-26-000067.
+        ("NSSC", "Nasdaq Stock Market", "Common Stock, par value $0.01 per share", True),
+        ("UFCS", "The NASDAQ Global Select Market", "Common Stock, $0.001 par value", True),
+        (
+            "NSSC",
+            "Nasdaq Stock Market",
+            "Series B Preferred Stock, par value $0.01 per share",
+            False,
+        ),
+    ],
+)
+def test_nasdaq_cover_venue_alias_does_not_infer_stock_class(symbol, exchange, title, common):
+    receipt = _capture(_row(title, symbol, exchange, "same"), contexts=_context("same"))
+    security = _observe(receipt, symbol=symbol, venue="XNAS")
+    assert isinstance(security, SecCoverSecurity)
+    assert (security.context_ref, security.security_title, security.common_stock) == (
+        "same",
+        title,
+        common,
+    )
+    assert _observe(receipt, symbol=symbol, venue="XNYS") == "no_matching_context"
+
+
 def test_ndaq_dual_listing_uses_exact_exchange_context_not_nasdaq_brand():
     # SEC 0001120193-26-000020: c-2 has the tagged exchange; c-3 prints Nasdaq
     # Texas, LLC as ordinary text. A shared ticker is not shared venue evidence.
