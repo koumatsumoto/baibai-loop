@@ -82,6 +82,9 @@ _NON_COMMON = re.compile(
     r"\b(?:adrs?|adss?|deposit(?:ary|ory) (?:shares?|receipts?)|"
     r"preferred (?:shares?|stock)|preference shares?)\b"
 )
+_JUNIOR_SUBORDINATED_NOTES = re.compile(
+    r"[0-9]+(?:\.[0-9]+)?% junior subordinated notes due [1-9][0-9]{3}"
+)
 _FRACTION = r"[1-9][0-9]*/[1-9][0-9]*"
 _AMOUNT = (
     r"(?:[a-z]{2,3}\s*)?[$€£¥]?\s*(?:[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)"
@@ -228,6 +231,8 @@ def _common_stock(title: str) -> bool | None:
     if match := _COMMON.match(label):
         suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
         return True if _PAR_VALUE.fullmatch(suffix) else None
+    if _JUNIOR_SUBORDINATED_NOTES.fullmatch(label):
+        return False
     return False if _WARRANT_CLASS.match(label) or _NON_COMMON.search(label) else None
 
 
