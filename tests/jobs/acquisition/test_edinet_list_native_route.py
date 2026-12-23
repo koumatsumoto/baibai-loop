@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -94,6 +95,34 @@ def test_source_only_plan_prioritizes_requested_days_and_real_today(tmp_path):
     client = Client(AT + timedelta(days=1, hours=1))
     acquire_lists(owner, client, start=DAY - timedelta(days=1), end=DAY, today=today)
     assert client.calls == [today, DAY]
+
+
+def test_scoped_acquisition_skips_earlier_bodies_but_keeps_later_recheck(tmp_path):
+    start = DAY - timedelta(days=2)
+    end = DAY - timedelta(days=1)
+    today = DAY + timedelta(days=1)
+    outside = receipt(start - timedelta(days=1), at=AT - timedelta(days=3))
+    later_proof = receipt(DAY)
+    row = {"seqNumber": 1, "docID": "S100PROOF"}
+    rechecked = receipt(start, at=AT + timedelta(seconds=1), body=payload(start, rows=[row]))
+    store, owner = owner_at(tmp_path, [outside, later_proof, rechecked])
+    store.head_keys.clear()
+    store.get_keys.clear()
+    client = Client(AT + timedelta(days=1))
+
+    report = acquire_lists(owner, client, start=start, end=end, today=today)
+
+    assert client.calls == [today, end]
+    assert report["failed"] == []
+    assert report["received_count"] == 2
+    assert report["documents"] == 1
+    skipped = hashlib.sha256(outside.body_gzip).hexdigest()
+    assert not any(skipped in key for key in store.get_keys + store.head_keys)
+    proof = hashlib.sha256(later_proof.body_gzip).hexdigest()
+    assert any(proof in key for key in store.get_keys + store.head_keys)
+    assert outside.receipt_id in {
+        entry["receipt_id"] for entry in owner.freeze().value()["receipts"]
+    }
 
 
 @pytest.mark.parametrize("force_history", [False, True])

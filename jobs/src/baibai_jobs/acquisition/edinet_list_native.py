@@ -47,10 +47,16 @@ def acquire_lists(
     owner.require_clean_work()
     fixed = owner.freeze()
     received: dict[date, list[EdinetListReceipt]] = defaultdict(list)
-    for item in fixed.iter_receipts():
-        # A list after end may prove a historical request in this window.
-        if item.doc_date >= start:
-            received[item.doc_date].append(item.decoded())
+    # A list after end may prove a historical request in this window. A list
+    # before start cannot prove any requested day, so do not read its body.
+    start_day = start.isoformat()
+    retained_days = {
+        date.fromisoformat(entry["doc_date"])
+        for entry in fixed.value()["receipts"]
+        if entry["doc_date"] >= start_day
+    }
+    for item in fixed.iter_receipts(retained_days):
+        received[item.doc_date].append(item.decoded())
     fetched: set[date] = set()
     rechecked_rows: dict[date, int] = {}
     failed: list[dict[str, str]] = []
