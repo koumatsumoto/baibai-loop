@@ -295,7 +295,12 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
     return {"reported_cash_after_ppe": result}
 
 
-def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> dict[str, object]:
+def evidence_notes(
+    scope: GenerationMetadata,
+    model: GeneratedModel | None,
+    *,
+    issuer_market_context: GeneratedModel | None = None,
+) -> dict[str, object]:
     """財務の原数値を保ち、報告期間の試算と比較上の注意を添える。"""
     if model is None or model.model_id != "company_financials":
         return {}
@@ -314,11 +319,11 @@ def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> d
     cash_notes = reported_cash_notes(values)
     warnings.update(cash_notes)
     if cash_ratios or cash_notes:
-        # --model 単独では個社の業種を取得しない。市場共通の観測で代用しない。
+        # 個社の業種で確認し、市場共通の観測で代用しない。
         issuer = (
             scope.result("market_context", model.subject)
             if isinstance(scope, ModelInputSlice)
-            else None
+            else issuer_market_context
         )
         limit = cash_flow_limit(
             issuer.payload if issuer is not None else None,

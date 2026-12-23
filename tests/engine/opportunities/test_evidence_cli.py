@@ -23,6 +23,7 @@ from baibai_engine.storage.objects import r2
         ("JP", "1234", "銀行業", "2026-10-24", "bank_funding_flows"),
         ("JP", "1234", "機械", "2026-10-24", None),
         ("JP", "1234", "機械", "2026-10-26", "business_model_unverified"),
+        ("JP", "1234", None, "2026-10-24", "business_model_unverified"),
         ("US", "provider-instrument-id", "銀行業", "2026-10-24", None),
     ],
 )
@@ -41,7 +42,10 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         calculation_revision="v1",
         payload={"master": {"sector_33": industry, "snapshot_date": snapshot}},
     )
-    company_models = (*company_models, issuer)
+    if industry is not None:
+        company_models = (*company_models, issuer)
+    shared_market = seed.result("market_context", "market")
+    shared_market.payload["master"] = {"sector_33": "機械", "snapshot_date": "2026-10-24"}
     # 立会・連結範囲・残高根拠年度の違いは、両方の個社財務の取得経路で伝える。
     financial = next(m for m in company_models if m.model_id == "company_financials")
     period = {"start": "2025-07-01", "end": "2026-06-30"}
@@ -108,7 +112,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             "models": (
                 *company_models,
                 sector_model,
-                seed.result("market_context", "market"),
+                shared_market,
                 peer_model,
             ),
         }
@@ -133,13 +137,15 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         subject,
         fixed.generation_id,
     )
-    assert {(row["subject"], row["model_id"]) for row in packet["models"]} == {
-        (subject, "market_context"),
+    expected_models = {
         (subject, "technical_analysis"),
         (subject, "company_financials"),
         (sector, "industry_trends"),
         ("market", "market_context"),
     }
+    if industry is not None:
+        expected_models.add((subject, "market_context"))
+    assert {(row["subject"], row["model_id"]) for row in packet["models"]} == expected_models
     assert packet["subject_plan"][subject]["related_subject_basis"] == {
         sector: "reported industry grouping"
     }
@@ -159,10 +165,8 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     else:
         assert packet["cash_flow_warning"]["reason"] == cash_reason
         assert packet["cash_flow_warning"]["affected_ratios"] == ["fcf_yield", "ocf_yield", "pcfr"]
-    if market == "JP":
-        assert single["cash_flow_warning"]["reason"] == "business_model_unverified"
-    else:
-        assert "cash_flow_warning" not in single
+    assert single.get("cash_flow_warning") == packet.get("cash_flow_warning")
+    assert {"models", "subject_plan"}.isdisjoint(single)
     for result in (packet, single):
         if market == "JP":
             cash = result["reported_cash_after_ppe"]
