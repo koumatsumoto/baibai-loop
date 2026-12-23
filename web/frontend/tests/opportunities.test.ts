@@ -68,9 +68,9 @@ describe('published opportunities', () => {
 
 
   it.each([
-    ['JP', 'JPY', '1030.5000', '1,030.<span class="numeric-fraction">5000</span> JPY', '1 JPY未満の利益'],
-    ['US', 'USD', '17.94000', '17.<span class="numeric-fraction">94000</span> USD', '0.<span class="numeric-fraction">01</span> USD未満の利益'],
-  ] as const)('styles only formatted %s values while retaining digits, business copy and dates', (market, currency, quote, styledQuote, styledSmallProfit) => {
+    ['JP', 'JPY', '1030.5000', '1,030.<span class="numeric-fraction">5000</span> JPY', '1 JPY未満の利益', '約-11 JPY', '約11 JPY'],
+    ['US', 'USD', '17.94000', '17.<span class="numeric-fraction">94000</span> USD', '0.<span class="numeric-fraction">01</span> USD未満の利益', '-10.5 USD', '10.5 USD'],
+  ] as const)('styles only formatted %s values while retaining digits, business copy and dates', (market, currency, quote, styledQuote, styledSmallProfit, spokenLoss, spokenProfit) => {
     const report: OpportunityItem = { ...item, market, currency, ticker: market === 'JP' ? '130A' : 'BRK.B',
       quote_price: quote, comparison_quote_price: '15.20', current_value_per_share: '19.2889',
       value_discount: '0.03891', value_upside: '0.10412', expected_profit_per_share: '0.001',
@@ -98,7 +98,7 @@ describe('published opportunities', () => {
       expect(html).toContain(report.ticker + ' ·')
       expect(html).toContain('1.5%を想定')
     }
-    expect(list).toContain(`<span class="sr-only">条件別の1株損益（累計の最小・最大） 1.5%を想定：-10.50 ${currency}（-12.3%） ／ 回復：10.50 ${currency}（10.0%）</span>`)
+    expect(list).toContain(`<span class="sr-only">条件別の1株損益（累計の最小・最大） 1.5%を想定：${spokenLoss}（-12.3%） ／ 回復：${spokenProfit}（10.0%）</span>`)
     expect(list).not.toMatch(/期間末|2027-12-09/)
     expect(detail).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
     expect(detail).toContain(styledSmallProfit)
@@ -759,8 +759,8 @@ describe('published opportunities', () => {
     const { items } = parseOpportunityView({ ...frame, items: [entry] }, 'us')
     const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
     const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
-    expect(list).toContain('僅かな損失：-0.000001 USD（0.0%未満）')
-    expect(list).toContain('僅かな利益：0.000001 USD（0.0%超）')
+    expect(list).toContain('僅かな損失：0.01 USD未満の損失（0.0%未満）')
+    expect(list).toContain('僅かな利益：0.01 USD未満の利益（0.0%超）')
     expect(list).toContain('期待収益率（期間累計） 0.0%超')
     // ごく小さい利益での100.0%も、費用を引いた後の確率ではない。
     expect(list).toContain('利益確率 100.0%（主観推定）')
@@ -817,16 +817,16 @@ describe('published opportunities', () => {
     expect(unknown).not.toContain('期待収益率')
     expect(unknown).toContain('未算出')
     const ordinary = item.scenarios[0]
-    const downside = { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' }
+    const downside = { ...ordinary, label: '減益継続', terminal_value: '87.4999999999', profit_per_share: '-12.5000000001', return_fraction: '-0.125000000001' }
     const single = render({ ...item, expected_return: null, scenarios: [downside] })
     expect(single).toContain('<span aria-hidden="true">試算（累計） 減益継続：-12.5%</span>')
-    expect(single).toContain('シナリオ別の1株損益（期間累計） 減益継続：-12.50 USD（-12.5%）')
+    expect(single).toContain('シナリオ別の1株損益（期間累計） 減益継続：約-12.5 USD（-12.5%）')
     expect(single).not.toMatch(/期待収益率|共通軸/)
     const unweighted = render({ ...item, expected_return: null, scenarios: [
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
       downside,
     ] })
-    expect(unweighted).toContain('<span class="sr-only">条件別の1株損益（累計の最小・最大） 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40.0%）</span>')
+    expect(unweighted).toContain('<span class="sr-only">条件別の1株損益（累計の最小・最大） 減益継続：約-12.5 USD（-12.5%） ／ 需要回復：40 USD（40.0%）</span>')
     expect(unweighted).toContain('<span aria-hidden="true" class="grid')
     expect(unweighted).not.toMatch(/基本：|期待収益率|勝率|利益となる確率/)
     const tied = render({ ...item, expected_return: null, scenarios: [ordinary, { ...ordinary, label: '別の仮定', terminal_value: '108', distributions: '2' }] })
