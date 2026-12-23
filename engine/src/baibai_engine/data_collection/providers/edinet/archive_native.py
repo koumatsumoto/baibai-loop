@@ -9,7 +9,7 @@ import json
 import re
 import zipfile
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,7 +22,12 @@ from baibai_engine.data_collection.providers.edinet.fields import parse_doc_id
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
 from baibai_engine.storage.filesystem import write_bytes_atomic
 from baibai_engine.storage.json import canonical_json, write_json_atomic
-from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, ObjectStore
+from baibai_engine.storage.objects.r2 import (
+    LakeCASConflict,
+    LakePublishError,
+    ObjectStore,
+    RemoteObject,
+)
 
 PREFIX = "l1/edinet/archives/v1/"
 HEAD_KEY = PREFIX + "head.json"
@@ -150,10 +155,17 @@ class _Head(BaseModel):
         return canonical_json(self.model_dump(mode="json"))
 
 
-def _read(store: ObjectStore, key: str) -> tuple[bytes, str] | None:
+type _VerifiedObject = tuple[bytes, RemoteObject]
+
+
+def _read(
+    store: ObjectStore, key: str, *, previous: _VerifiedObject | None = None
+) -> _VerifiedObject | None:
     before = store.head(key)
     if before is None:
         return None
+    if previous is not None and before == previous[1]:
+        return previous
     body = store.get_bytes(key)
     after = store.head(key)
     if (
@@ -162,7 +174,7 @@ def _read(store: ObjectStore, key: str) -> tuple[bytes, str] | None:
         or _digest(body) != before.metadata.get("sha256")
     ):
         raise LakePublishError("EDINET archive object failed integrity: " + key)
-    return body, before.etag
+    return body, replace(before, metadata=dict(before.metadata))
 
 
 class FixedEdinetArchives:
@@ -224,6 +236,7 @@ class FixedEdinetArchives:
 class EdinetArchiveL1:
     def __init__(self, store: ObjectStore, directory: Path) -> None:
         self.store, self.directory = store, directory
+        self._append_base: _VerifiedObject | None = None
 
     def require_clean_work(self) -> None:
         if (self.directory / "pending.json").exists():
@@ -232,6 +245,7 @@ class EdinetArchiveL1:
             )
 
     def freeze(self) -> FixedEdinetArchives:
+        self._append_base = None
         saved = _read(self.store, HEAD_KEY)
         if saved is None:
             raise LakePublishError(
@@ -240,6 +254,7 @@ class EdinetArchiveL1:
         return FixedEdinetArchives(self.store, saved[0])
 
     def initialize(self) -> FixedEdinetArchives:
+        self._append_base = None
         self.require_clean_work()
         if self.store.head(HEAD_KEY) is not None:
             raise FileExistsError("EDINET archive head already exists")
@@ -248,11 +263,17 @@ class EdinetArchiveL1:
     def publish(
         self, archives: Iterable[NativeArchive], *, scope: FactsScope | None = None
     ) -> FixedEdinetArchives:
+        previous, self._append_base = self._append_base, None
         self.require_clean_work()
-        return self._start(archives, scope or FactsScope(), create=False)
+        return self._start(archives, scope or FactsScope(), create=False, previous=previous)
 
     def _start(
-        self, archives: Iterable[NativeArchive], scope: FactsScope, *, create: bool
+        self,
+        archives: Iterable[NativeArchive],
+        scope: FactsScope,
+        *,
+        create: bool,
+        previous: _VerifiedObject | None = None,
     ) -> FixedEdinetArchives:
         self.directory.mkdir(parents=True, exist_ok=True)
         metadata = []
@@ -268,9 +289,11 @@ class EdinetArchiveL1:
             self.directory / "pending.json",
             {"create": create, "head": additions.model_dump(mode="json")},
         )
-        return self.resume_work()
+        return self._resume_work(previous=previous, record_append=not create)
 
-    def _put(self, key: str, path: Path, body: bytes, *, etag: str | None) -> None:
+    def _put(
+        self, key: str, path: Path, body: bytes, *, etag: str | None
+    ) -> _VerifiedObject | None:
         try:
             self.store.put_file(
                 key,
@@ -289,18 +312,25 @@ class EdinetArchiveL1:
             saved = _read(self.store, key)
             if saved is None or saved[0] != body:
                 raise
-            return
+            return None
         saved = _read(self.store, key)
         if saved is None or saved[0] != body:
             raise LakePublishError("EDINET archive write outcome is unconfirmed")
+        return saved
 
     def resume_work(self) -> FixedEdinetArchives:
+        self._append_base = None
+        return self._resume_work()
+
+    def _resume_work(
+        self, *, previous: _VerifiedObject | None = None, record_append: bool = False
+    ) -> FixedEdinetArchives:
         pending_path = self.directory / "pending.json"
         pending = json.loads(pending_path.read_bytes())
         if set(pending) != {"create", "head"} or type(pending["create"]) is not bool:
             raise ValueError("invalid EDINET archive pending work")
         incoming = _Head.model_validate_json(canonical_json(pending["head"]))
-        saved = _read(self.store, HEAD_KEY)
+        saved = _read(self.store, HEAD_KEY, previous=previous)
         if saved is None and not pending["create"]:
             raise LakePublishError(
                 "EDINET archive head disappeared; do not initialize from pending work"
@@ -319,15 +349,16 @@ class EdinetArchiveL1:
             path = self.directory / (item.sha256 + ".object")
             body = path.read_bytes()
             NativeArchive(item, body)
-            previous = entries.get(item.key)
-            if previous is not None and previous.sha256 != item.sha256:
+            prior_item = entries.get(item.key)
+            if prior_item is not None and prior_item.sha256 != item.sha256:
                 raise ValueError("EDINET archive identity has conflicting bytes")
             # 同値の後着は初回保存日を変えない。本文だけはidentity間でも共有する。
             entries.setdefault(item.key, item)
             key = _body_key(item.sha256)
             existing = _read(self.store, key)
             if existing is None:
-                self._put(key, path, body, etag=None)
+                if self._put(key, path, body, etag=None) is None:
+                    record_append = False
             elif existing[0] != body:
                 raise LakePublishError("EDINET immutable archive hash mismatch")
         candidate = _Head(
@@ -338,11 +369,16 @@ class EdinetArchiveL1:
             ),
         )
         body = candidate.body()
+        written = None
         if saved is None or body != saved[0]:
             # 再開時は原本とpendingから最新の索引を組み直す。各世代の全件索引は残さない。
             with TemporaryDirectory(dir=self.directory) as work:
                 path = Path(work) / "head.json"
                 path.write_bytes(body)
-                self._put(HEAD_KEY, path, body, etag=saved[1] if saved else None)
+                written = self._put(HEAD_KEY, path, body, etag=saved[1].etag if saved else None)
         pending_path.unlink()
+        if record_append:
+            # Only a clean append's exact readback can seed the next call. The
+            # new CAS still uses the live HEAD and is independently read back.
+            self._append_base = written
         return FixedEdinetArchives(self.store, candidate)
