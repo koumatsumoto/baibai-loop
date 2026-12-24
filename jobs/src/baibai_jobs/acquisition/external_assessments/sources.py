@@ -49,12 +49,26 @@ def require_source(plan: RunPlan, source: str) -> None:
 
 
 def selection(
-    *, source: str, batch_id: str | None, created_at: datetime | None
+    *,
+    source: str,
+    batch_id: str | None,
+    created_at: datetime | None,
+    manual_current_cycle: bool = False,
 ) -> tuple[list[dict[str, str]], date | None]:
     if source not in (*SOURCES, "all"):
         raise ValueError("unknown source")
     observation_date = None
-    if created_at is not None:
+    if manual_current_cycle:
+        if created_at is None or not batch_id:
+            raise ValueError("manual current cycle needs an explicit date and original run clock")
+        observation_date = date.fromisoformat(batch_id)
+        if (
+            observation_date.isoformat() != batch_id
+            or external_assessment_target_date(created_at, created_at) != observation_date
+            or external_assessment_target_date(created_at, datetime.now(UTC)) != observation_date
+        ):
+            raise ValueError("manual current cycle is no longer or not yet collectible")
+    elif created_at is not None:
         if batch_id:
             raise ValueError("scheduled identity cannot override the acquisition cycle")
         observation_date = external_assessment_target_date(created_at, datetime.now(UTC))
@@ -110,7 +124,12 @@ def read_selection(payload: str) -> list[dict[str, str]]:
 
 
 def resolve_queued_selection(
-    *, source: str, run_id: str, observation_date: date | None, now: datetime
+    *,
+    source: str,
+    run_id: str,
+    observation_date: date | None,
+    now: datetime,
+    manual_current_cycle: bool = False,
 ) -> tuple[str, date | None]:
     """Recheck a scheduled work identity after the shared-host queue.
 
@@ -119,6 +138,10 @@ def resolve_queued_selection(
     No old plan or receipt is rewritten when a queue crosses the next daily due.
     """
     read_selection(json.dumps([{"source": source, "run_id": run_id}]))
+    if manual_current_cycle:
+        return run_id, daily.require_manual_current_cycle(
+            source=source, run_id=run_id, observation_date=observation_date, now=now
+        )
     if observation_date is None:
         return run_id, None
     if run_id != f"{SCHEDULED_BATCH_PREFIX}{source}-{observation_date.isoformat()}":
@@ -292,14 +315,20 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--confirmed-partial", action="store_true")
     mode.add_argument("--cumulative", action="store_true")
+    mode.add_argument("--manual-current-cycle", action="store_true")
     parser.add_argument("--report-output", type=Path)
     args = parser.parse_args(argv)
     try:
         report: dict[str, object]
         success = True
+        if args.manual_current_cycle and args.command not in {"prepare", "resolve", "acquire"}:
+            raise ValueError("manual current cycle is only an acquisition mode")
         if args.command == "prepare":
             selected, day = selection(
-                source=args.source, batch_id=args.batch_id, created_at=args.run_created_at
+                source=args.source,
+                batch_id=args.batch_id,
+                created_at=args.run_created_at,
+                manual_current_cycle=args.manual_current_cycle,
             )
             if args.confirmed_partial and (len(selected) != 1 or args.run_created_at is not None):
                 raise ValueError("partial publication is an explicit single-source operation")
@@ -317,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                 run_id=args.run_id,
                 observation_date=args.observation_date,
                 now=datetime.now(UTC),
+                manual_current_cycle=args.manual_current_cycle,
             )
             report = {"run_id": run_id, "observation_date": day.isoformat() if day else ""}
             if output := os.environ.get("GITHUB_OUTPUT"):
@@ -329,6 +359,13 @@ def main(argv: list[str] | None = None) -> int:
                 if args.command in {"inspect", "ready"}
                 else read_selection(json.dumps([{"source": args.source, "run_id": args.run_id}]))
             )
+            if args.manual_current_cycle:
+                daily.require_manual_current_cycle(
+                    source=args.source,
+                    run_id=args.run_id,
+                    observation_date=args.observation_date,
+                    now=datetime.now(UTC),
+                )
             store = Boto3R2Store(
                 bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores",
                 verify_put_with_head=args.command != "acquire",
@@ -374,9 +411,21 @@ def main(argv: list[str] | None = None) -> int:
                     cycle = date.fromisoformat(run_id.removeprefix(scheduled_prefix))
                 if cycle is not None and run_id != f"{scheduled_prefix}{cycle.isoformat()}":
                     raise ValueError("scheduled source identity differs from its cycle")
-                plan = daily.initialize(
-                    store, run_id=run_id, source=source, require_existing=require_existing
-                )
+                if args.manual_current_cycle:
+                    plan = daily.initialize(store, run_id=run_id, source=source, manual_cycle=cycle)
+                    daily.require_binding(plan)
+                    daily.require_manual_current_cycle(
+                        source=source, run_id=run_id, observation_date=cycle, now=datetime.now(UTC)
+                    )
+                    # Only an exact, initialized current plan can enable this mode's handoff.
+                    # Partial acquisition after this point keeps the usual handoff behavior.
+                    if output := os.environ.get("GITHUB_OUTPUT"):
+                        with Path(output).open("a", encoding="utf-8") as stream:
+                            print("manual_cycle_started=true", file=stream)
+                else:
+                    plan = daily.initialize(
+                        store, run_id=run_id, source=source, require_existing=require_existing
+                    )
                 report = acquire_source(
                     store,
                     plan,
