@@ -207,6 +207,9 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         return {}
     ocf, ppe = amounts.get("operating_cash_flow"), amounts.get("capex_ppe_reported")
     intangible = amounts.get("capex_intangible_reported")
+    period_note = (
+        "中間期の報告額（直近12か月ではない）。" if flows["period_kind"] == "interim" else ""
+    )
     basis = {
         "source_doc_id": flows["source_doc_id"],
         "period_kind": flows["period_kind"],
@@ -242,7 +245,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                     _AFTER_PPE_AND_INTANGIBLE: after_capex,
                     **lease,
                     "interpretation": (
-                        "営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
+                        f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
                         f"{scope}"
                         "維持投資額の推定・年率換算・FCF・分配余力ではない。"
                     ),
@@ -262,7 +265,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         "capex_ppe_reported": ppe,
         "operating_cash_flow_after_ppe": ocf - ppe,
         "interpretation": (
-            "営業CFから、原本で採用した有形固定資産の取得科目だけを差し引いた額。"
+            f"{period_note}営業CFから、原本で採用した有形固定資産の取得科目だけを差し引いた額。"
             "別掲の取得支出は加味していない。年率換算・FCF・分配余力ではない。"
         ),
     }
@@ -287,7 +290,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                 "capex_intangible_reported": intangible,
                 _AFTER_PPE_AND_INTANGIBLE: after_capex,
                 "interpretation": (
-                    f"{measures}を同じ原本から示す。{excluded}"
+                    f"{period_note}{measures}を同じ原本から示す。{excluded}"
                     "維持投資額の推定・年率換算・FCF・分配余力ではない。"
                 ),
             }

@@ -158,6 +158,7 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
         assert note["capex_ppe_reported"] == ppe_paid
         assert note["operating_cash_flow_after_ppe"] == after_ppe
         assert "FCF" in note["interpretation"]
+        assert note["interpretation"].startswith("中間期の報告額（直近12か月ではない）。")
         if after_both is None:
             assert "capex_intangible_reported" not in note
             assert "operating_cash_flow_after_ppe_and_intangible" not in note
@@ -363,6 +364,9 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
             assert note[after_lease_key] == after_lease
             assert "借入金・社債の元本" in note["interpretation"]
         assert "FCF" in note["interpretation"]
+        assert note["interpretation"].startswith("中間期の報告額（直近12か月ではない）。") == (
+            period == "interim"
+        )
     for packet in packets:
         if warning := packet.get("cash_flow_warning"):
             affected = ["operating_cash_flow_after_ppe_and_intangible"]
