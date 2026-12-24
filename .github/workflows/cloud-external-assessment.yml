@@ -12,7 +12,7 @@ on:
         default: all
         options: [all, monex, kabumap]
       batch_id:
-        description: "Manual label, or exact existing scheduled source plan ID"
+        description: "Manual label, exact existing scheduled source plan ID, or YYYY-MM-DD with manual_current_cycle"
         required: true
         type: string
       operation:
@@ -20,6 +20,10 @@ on:
         type: choice
         default: collect
         options: [collect, stage_confirmed_partial]
+      manual_current_cycle:
+        description: "Start/resume the specified currently collectible daily cycle using its exact scheduled source plan IDs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,7 +53,7 @@ jobs:
       - run: uv sync --locked
       - name: Read the scheduled wake-up clock
         id: clock
-        if: ${{ github.event_name == 'schedule' }}
+        if: ${{ github.event_name == 'schedule' || inputs.manual_current_cycle }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash jobs/scripts/original-run-clock.sh
@@ -60,9 +64,13 @@ jobs:
           BATCH_ID: ${{ inputs.batch_id }}
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
           OPERATION: ${{ inputs.operation || 'collect' }}
+          MANUAL_CURRENT_CYCLE: ${{ inputs.manual_current_cycle || false }}
         run: |
           args=(--source "$SOURCE")
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "${MANUAL_CURRENT_CYCLE:-false}" = true ]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$OPERATION" == collect ]] || exit 1
+            args+=(--batch-id "$BATCH_ID" --run-created-at "$RUN_CREATED_AT" --manual-current-cycle)
+          elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
             args+=(--run-created-at "$RUN_CREATED_AT")
           else
             args+=(--batch-id "$BATCH_ID")
@@ -83,6 +91,7 @@ jobs:
       run_id: ${{ matrix.run_id }}
       observation_date: ${{ needs.plan.outputs.observation_date }}
       operation: ${{ needs.plan.outputs.operation }}
+      manual_current_cycle: ${{ inputs.manual_current_cycle || false }}
     secrets: inherit
 
   notify-plan-failure:

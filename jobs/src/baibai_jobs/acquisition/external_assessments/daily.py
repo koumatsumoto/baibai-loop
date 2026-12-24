@@ -11,7 +11,7 @@ import sys
 import time
 from contextlib import ExitStack
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import requests
 
@@ -24,6 +24,7 @@ from baibai_engine.data_collection.transport.public_pages import (
 )
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
+    LakeCASConflict,
     ObjectStore,
 )
 from baibai_jobs.acquisition.cooldown import extend, quota_key, read_deadline
@@ -45,6 +46,7 @@ from baibai_jobs.acquisition.external_assessments.collection import (
 from baibai_jobs.acquisition.external_assessments.collection import (
     collector_binding as external_assessment_collector_binding,
 )
+from baibai_jobs.acquisition.external_assessments.identity import SCHEDULED_BATCH_PREFIX
 from baibai_jobs.acquisition.external_assessments.raw import RawBundle
 from baibai_jobs.acquisition.external_assessments.staging import (
     CohortStage,
@@ -60,6 +62,7 @@ from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
     read_current_listing_market,
 )
+from baibai_jobs.schedule import external_assessment_target_date
 
 SOFT_BUDGET_SECONDS = 4 * 60 * 60
 PAIR_AND_STAGE_RESERVE_SECONDS = 15 * 60
@@ -74,19 +77,43 @@ def require_binding(plan: RunPlan) -> None:
         raise ValueError("external assessment collector binding changed; do not reuse this batch")
 
 
+def require_manual_current_cycle(
+    *, source: str, run_id: str, observation_date: date | None, now: datetime
+) -> date:
+    """An explicitly requested current cycle may never rotate to a different day."""
+    if (
+        source not in SOURCES
+        or observation_date is None
+        or run_id != f"{SCHEDULED_BATCH_PREFIX}{source}-{observation_date.isoformat()}"
+    ):
+        raise ValueError("manual current cycle identity differs from its source or date")
+    if external_assessment_target_date(now, now) != observation_date:
+        raise ValueError("manual current cycle is no longer or not yet collectible")
+    return observation_date
+
+
 def initialize(
     store: ListingMasterStore,
     *,
     run_id: str,
     source: ExternalAssessmentSource,
     require_existing: bool = False,
+    manual_cycle: date | None = None,
 ) -> RunPlan:
     if source not in SOURCES:
         raise ValueError("unsupported acquisition source")
+    if manual_cycle is not None:
+        if require_existing:
+            raise ValueError("manual current cycle cannot also be a replay")
+        require_manual_current_cycle(
+            source=source, run_id=run_id, observation_date=manual_cycle, now=datetime.now(UTC)
+        )
     existing = read_plan(store, run_id)
     if existing is not None:
         if existing.sources != (source,):
             raise ValueError("saved plan source differs; old multi-source plans cannot be reused")
+        if manual_cycle is not None:
+            require_binding(existing)
         return existing
     if require_existing:
         raise ValueError("external assessment replay requires an existing fixed plan")
@@ -107,7 +134,25 @@ def initialize(
         collector_binding=external_assessment_collector_binding(source=source),
         sources=(source,),
     )
-    save_new_plan(store, plan)
+    if manual_cycle is not None:
+        # A listing read can cross the cycle boundary; do not create an expired plan.
+        require_manual_current_cycle(
+            source=source, run_id=run_id, observation_date=manual_cycle, now=datetime.now(UTC)
+        )
+    try:
+        save_new_plan(store, plan)
+    except LakeCASConflict:
+        if manual_cycle is None:
+            raise
+        # Adopt only the immutable winner of this exact create-only key. No retry,
+        # replacement, or reconstruction with a newer listing.
+        winner = read_plan(store, run_id)
+        if winner is None:
+            raise
+        if winner.sources != (source,):
+            raise ValueError("concurrent plan source differs") from None
+        require_binding(winner)
+        return winner
     return plan
 
 

@@ -595,6 +595,8 @@ uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --d
 
 本番で通常のMonex取得を起動する場合だけ、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"` を使う。上の2銘柄や手元のcaptureを指定する操作ではない。
 
+19:13 JSTの定期枠が未起動・未完で、現在の同じcycle（日付Dの19:13〜翌19:13未満）を前倒しする必要がある場合は、同sourceの待機・実行がないことを確認して `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=all -f "batch_id=${ASOF:?現在cycleの日付をYYYY-MM-DDで指定}" -f manual_current_cycle=true` を使う。片方だけならsourceを指定する。別labelを作らず自然枠と同じsource別固定planを初期化または再開する。元のdispatch時刻とqueue後の現在cycleが指定日と一致しない場合は取得・手渡しを開始しない。過去の固定planの再開は従来の正確なsource plan IDを指定する。
+
 新規取得はその時点で利用できる日本株の取扱銘柄一覧で照会先だけを決める。中断した取得は、同じ照会で未試行だった対象と使用する抽出方式だけを引き継ぐ。過去の一覧や取引暦の復元は行わない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存失敗pairの再取得は別labelとする。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
 
 [外部評価summary](src/baibai_jobs/acquisition/external_assessments/cohorts.py)のstate_counts/reason_countsと取得ログのfailed_http_status_countsは保存状態の集計。failed_http_status_countsは非200で失敗したpairだけの内訳で、正常欠測やHTTP 200の解析失敗を含まない。provider_requestsは今回の呼出し、http_requests/response_content_bytesは再開前を含む[cohortの記録](src/baibai_jobs/acquisition/external_assessments/daily.py)であり、本文の新規保存数とは分けて読む。

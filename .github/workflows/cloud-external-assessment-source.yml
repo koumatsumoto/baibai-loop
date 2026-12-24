@@ -15,6 +15,9 @@ on:
       operation:
         required: true
         type: string
+      manual_current_cycle:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,11 +41,13 @@ jobs:
     outputs:
       run_id: ${{ steps.cycle.outputs.run_id }}
       observation_date: ${{ steps.cycle.outputs.observation_date }}
+      manual_cycle_started: ${{ steps.acquire.outputs.manual_cycle_started }}
     env:
       UV_NO_DEV: "true"
       SOURCE: ${{ inputs.source }}
       SOURCE_RUN_ID: ${{ inputs.run_id }}
       OBSERVATION_DATE: ${{ inputs.observation_date }}
+      MANUAL_CURRENT_CYCLE: ${{ inputs.manual_current_cycle }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -57,8 +62,10 @@ jobs:
         run: |
           args=(--source "$SOURCE" --run-id "$SOURCE_RUN_ID")
           if [ -n "$OBSERVATION_DATE" ]; then args+=(--observation-date "$OBSERVATION_DATE"); fi
+          if [ "${MANUAL_CURRENT_CYCLE:-false}" = true ]; then args+=(--manual-current-cycle); fi
           uv run python -m baibai_jobs.acquisition.external_assessments.sources resolve "${args[@]}"
       - name: Freeze and acquire one source with bounded cohort checkpoints
+        id: acquire
         env:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -68,6 +75,7 @@ jobs:
         run: |
           args=(--source "$SOURCE" --run-id "$SOURCE_RUN_ID")
           if [ -n "$OBSERVATION_DATE" ]; then args+=(--observation-date "$OBSERVATION_DATE"); fi
+          if [ "${MANUAL_CURRENT_CYCLE:-false}" = true ]; then args+=(--manual-current-cycle); fi
           timeout --signal=TERM --kill-after=30s 270m uv run python -m baibai_jobs.acquisition.external_assessments.sources acquire "${args[@]}"
 
   handoff:
@@ -76,7 +84,9 @@ jobs:
     env:
       UV_NO_DEV: "true"
     needs: acquire
-    if: ${{ always() && !cancelled() }}
+    if: >-
+      ${{ always() && !cancelled() && (!inputs.manual_current_cycle ||
+          needs.acquire.outputs.manual_cycle_started == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
