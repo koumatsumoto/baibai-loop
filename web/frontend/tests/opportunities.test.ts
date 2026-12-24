@@ -142,6 +142,54 @@ describe('published opportunities', () => {
     expect(saved.items[0].comparison_quote_price).toBe(comparison.comparison_quote_price)
   })
 
+  it.each([
+    {
+      ...item, market: 'JP', currency: 'JPY', ticker: '7239', share_class: 'ordinary',
+      quote_price: '2318', comparison_quote_price: '2217.63', current_value_per_share: '2072.3',
+      scenarios: [
+        { label: '採算改善が定着', terminal_value: '2258.81', distributions: '109.4', profit_per_share: '50.21',
+          return_fraction: '0.02166091458153580672993960311' },
+        { label: '減産・原価高', terminal_value: '2007.83', distributions: '109.4', profit_per_share: '-200.77',
+          return_fraction: '-0.08661345987920621225194132873' },
+      ],
+    },
+    {
+      ...item, market: 'US', currency: 'USD', ticker: 'TAP', share_class: 'B',
+      quote_price: '37.76', comparison_quote_price: null, current_value_per_share: '35.58',
+      scenarios: [
+        { label: '販売減を補う', terminal_value: '35.58', distributions: '3.84', profit_per_share: '1.66',
+          return_fraction: '0.04396186440677966101694915254' },
+        { label: '予想下限', terminal_value: '31.09', distributions: '3.84', profit_per_share: '-2.83',
+          return_fraction: '-0.07494703389830508474576271186' },
+      ],
+    },
+  ] satisfies OpportunityItem[])('explains distribution-inclusive gains in the existing list hint ($ticker)', report => {
+    // A positive displayed return can depend entirely on receiving a distribution.
+    expect(Number(report.scenarios[0].terminal_value)).toBeLessThan(Number(report.quote_price))
+    expect(Number(report.scenarios[0].return_fraction)).toBeGreaterThan(0)
+    const { html, hint } = renderListWithHint([report])
+    expect(hint).toContain('収益率：現地通貨、投資家の税・売買費用控除前（分配を含む条件あり）')
+    expect(html).not.toContain('分配を含む条件あり')
+  })
+
+  it('notes a mixed distribution case even when the extrema receive no distribution', () => {
+    const cases: OpportunityItem['scenarios'] = [
+      { label: '弱気', terminal_value: '2515.43', distributions: '0.00', profit_per_share: '-102.57',
+        return_fraction: '-0.03917876241405653170359052712' },
+      { label: '中心の配当条件', terminal_value: '2898.21', distributions: '52', profit_per_share: '332.21',
+        return_fraction: '0.1268945760122230710466004584' },
+      { label: '強気', terminal_value: '3171.62', distributions: '0', profit_per_share: '553.62',
+        return_fraction: '0.2114667685255920550038197097' },
+    ]
+    const report: OpportunityItem = {
+      ...item, ticker: '7481', market: 'JP', currency: 'JPY', share_class: 'ordinary', quote_price: '2618', scenarios: cases,
+    }
+    expect(renderListWithHint([report]).hint).toContain('分配を含む条件あり')
+    const { hint } = renderListWithHint([{ ...report, scenarios: [cases[0], cases[2]] }])
+    expect(hint).toContain('収益率：現地通貨、投資家の税・売買費用控除前</p>')
+    expect(hint).not.toContain('分配を含む条件あり')
+  })
+
   describe.each([
     ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
   ] as const)('%s conclusion contract', (route, market, currency) => {
