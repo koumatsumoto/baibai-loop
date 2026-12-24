@@ -642,7 +642,7 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 
 銘柄一覧は照会対象を選ぶための入力で、一覧自体をL2に再構成しない。[取引暦の再計算](#calendar-native-l1)には固定した入力と出力先を指定する。
 
-日足・財務・信用取引・空売りの `rebuild-<source>-native` は `--work-directory`・`--start`・`--end`・`--output` を受け取り、投影と `input.json` を作る。Generationに保存した入力を使う場合は、元のdescriptor付きInputSnapshotを `--saved-input` に渡す。head/summaryに付け替えず、新outputを使う。欠損/改変/partialのL2や不適格な[投影cache](src/baibai_jobs/integration/native_projection_cache.py)は同じ固定L1から再生成し、原本を再GETしない。J-Quantsの受領はnative L1で完結する。旧定期SQL handoffの予約形式は[通常の探索](src/baibai_jobs/acquisition/receipts.py)で読まず、J-Quants SQLを含む旧planも再生しない。取得済み全原本を照合した意味でも、旧stageを削除する指示でもない。
+日足・財務・信用取引・空売りの `rebuild-<source>-native` は `--work-directory`・`--start`・`--end`・`--output` を受け取り、投影と `input.json` を作る。Generationに保存した入力を使う場合は、元のdescriptor付きInputSnapshotを `--saved-input` に渡す。head/summaryに付け替えず、新outputを使う。欠損/改変/partialのL2や不適格な[投影cache](src/baibai_jobs/integration/native_projection_cache.py)は同じ固定L1から再生成し、原本を再GETしない。ただし通常の日次で、信用日々公表・空売り残高の前回発行済み入力が未受領日のみ（採用済み日のpartial・failed・heldなし）と証明し、同一selection・現行投影版・ParquetとSQLiteの完全一致を確認できた場合は、同じ採用原本の日だけ再利用する。J-Quantsの受領はnative L1で完結する。旧定期SQL handoffの予約形式は[通常の探索](src/baibai_jobs/acquisition/receipts.py)で読まず、J-Quants SQLを含む旧planも再生しない。取得済み全原本を照合した意味でも、旧stageを削除する指示でもない。
 
 日足・財務と、投影済みの信用・空売りでは、保存入力の投影版が未記録・不一致なら、その入力からの再計算を止める。取得範囲が同じでも投影結果が同じとは限らない。今の採用値を確認する場合は[公開中のMarket/Runs](#fixed-release-read)を読む。現行原本から新しく計算する場合は別の出力先を使い、保存済みの入力・Generation・Selectionに付け替えない。旧commitや旧releaseは復元しない。
 

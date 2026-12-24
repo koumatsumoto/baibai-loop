@@ -12,6 +12,7 @@ from typing import Any, cast
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from pydantic import JsonValue
 
+from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.full_day_inputs import (
     FullDayInputContract,
     read_full_day_input,
@@ -52,6 +53,86 @@ def require_current_saved_projection(summary: dict[str, JsonValue]) -> None:
         require_current_projection_revision(summary)
 
 
+def _missing_only_summary(
+    previous_input: InputSnapshot | None, *, digest: str, namespace: str, input_format: str
+) -> dict[str, JsonValue] | None:
+    # A partial manifest alone cannot prove whether an adopted row was rejected.
+    # Only the matching, previously published model input can distinguish a
+    # missing receipt from a partial normalization of a received original.
+    if previous_input is None:
+        return None
+    try:
+        saved = InputSnapshot.model_validate_json(previous_input.model_dump_json())
+        descriptor = saved.descriptor
+        if (
+            saved.kind != "native_l1"
+            or saved.reference != f"{namespace}-{saved.sha256}"
+            or descriptor is None
+            or descriptor.get("format") != input_format
+            or descriptor.get("selection_sha256") != digest
+        ):
+            return None
+        summary = descriptor.get("summary")
+        if not isinstance(summary, dict):
+            return None
+        require_current_projection_revision(summary)
+        if (
+            summary.get("coverage_status") != "partial"
+            or summary.get("raw_coverage_status") != "partial"
+            or any(
+                type(summary.get(name)) is not int or summary.get(name) != 0
+                for name in ("partial_days", "failed_days", "held_days")
+            )
+        ):
+            return None
+        missing = summary.get("unavailable_days")
+        adopted = summary.get("adopted_requests")
+        if type(missing) is not int or missing <= 0 or type(adopted) is not int or adopted <= 0:
+            return None
+        day_key = {
+            "jquants-margin-alerts": "publication_days",
+            "jquants-short-sale-reports": "disclosure_days",
+        }.get(namespace)
+        if (
+            day_key is None
+            or type(summary.get(day_key)) is not int
+            or summary[day_key] != missing + adopted
+            or descriptor.get("as_of") != summary.get("selection_end")
+        ):
+            return None
+        return summary
+    except (TypeError, ValueError):
+        return None
+
+
+def _missing_only_scopes(summary: dict[str, JsonValue], scopes: dict[str, Any]) -> bool:
+    # The fixed selection includes every requested day, including empty/missing
+    # days. A missing day carrying a failure or held attempt is not this case.
+    if not scopes or min(scopes) != summary.get("selection_start"):
+        return False
+    if max(scopes) != summary.get("selection_end"):
+        return False
+    adopted = 0
+    for scope in scopes.values():
+        if not isinstance(scope, dict):
+            return False
+        if not scope:
+            continue
+        if (
+            not isinstance(scope.get("adopted"), str)
+            or not scope["adopted"]
+            or not isinstance(scope.get("confirmed_at"), str)
+            or not scope["confirmed_at"]
+            or scope.get("failure")
+            or scope.get("held")
+        ):
+            return False
+        adopted += 1
+    return adopted == summary.get("adopted_requests") and (
+        len(scopes) - adopted == summary.get("unavailable_days")
+    )
+
+
 def verified_cached_scopes(
     store: ObjectStore,
     previous: DatasetManifest | None,
@@ -62,14 +143,15 @@ def verified_cached_scopes(
     namespace: str,
     input_format: str,
     read_scopes: Callable[[dict[str, JsonValue]], dict[str, Any]],
+    previous_input: InputSnapshot | None = None,
 ) -> dict[str, Any]:
-    """Reuse only a complete native projection whose Parquet and SQLite agree.
+    """Reuse complete days of a native projection whose Parquet and SQLite agree.
 
     A missing or damaged prior projection is optional: the source caller falls
     back to its fixed L1. Counts and mutable SQLite coverage are not cache proof;
     an older numeric interpretation must also be rebuilt from that same L1.
     """
-    if previous is None or previous.coverage_status != "complete":
+    if previous is None:
         return {}
     sources = {source for part in previous.partitions for source in part.sources}
     if len(sources) != 1:
@@ -77,6 +159,13 @@ def verified_cached_scopes(
     source = next(iter(sources))
     if source.kind != "native_l1" or source.namespace != namespace:
         return {}
+    missing_only = None
+    if previous.coverage_status == "partial":
+        missing_only = _missing_only_summary(
+            previous_input, digest=source.sha256, namespace=namespace, input_format=input_format
+        )
+        if missing_only is None:
+            return {}
     descriptor: dict[str, JsonValue] = {"format": input_format, "selection_sha256": source.sha256}
     objects = tuple(obj for part in previous.partitions for obj in part.objects)
     if not objects:
@@ -100,7 +189,10 @@ def verified_cached_scopes(
             mirror_root=mirror_root,
             manifest=previous,
         )
-        return read_scopes(descriptor)
+        cached = read_scopes(descriptor)
+        if missing_only is not None and not _missing_only_scopes(missing_only, cached):
+            return {}
+        return cached
     except (
         KeyError,
         ValueError,
@@ -123,6 +215,7 @@ def reusable_projection_days(
     namespace: str,
     contract: FullDayInputContract,
     scopes: dict[str, Any],
+    previous_input: InputSnapshot | None = None,
 ) -> dict[date, str]:
     cached = verified_cached_scopes(
         store,
@@ -132,6 +225,7 @@ def reusable_projection_days(
         dataset=dataset,
         namespace=namespace,
         input_format=contract.input_format,
+        previous_input=previous_input,
         read_scopes=lambda descriptor: cast(
             dict[str, Any],
             read_full_day_input(store, descriptor, days=None, contract=contract)["scopes"],
@@ -141,5 +235,11 @@ def reusable_projection_days(
     return {
         date.fromisoformat(day): scope["confirmed_at"]
         for day, scope in scopes.items()
-        if scope.get("adopted") and scope["adopted"] == cached.get(day, {}).get("adopted")
+        if scope.get("adopted")
+        and scope["adopted"] == cached.get(day, {}).get("adopted")
+        and (
+            previous is None
+            or previous.coverage_status == "complete"
+            or not (scope.get("failure") or scope.get("held"))
+        )
     }

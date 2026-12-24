@@ -162,6 +162,7 @@ def prepare_market_lake(
     as_of: date | None = None,
     edinet_input: InputSnapshot | None = None,
     base: PointerSnapshot | None = None,
+    previous_inputs: Mapping[str, InputSnapshot] | None = None,
 ) -> Iterator[PreparedMarketLake]:
     """一回のseal/exportから新releaseを固定する。公開pointer/originは動かさない。"""
     as_of = _publication_day(as_of, datetime.now(UTC))
@@ -246,6 +247,7 @@ def prepare_market_lake(
             market=sqlite_path,
             mirror_root=mirror_root,
             previous=previous_alerts,
+            previous_input=previous_inputs.get("margin_alerts") if previous_inputs else None,
         )
         _phase_progress("native_margin_alerts", phase_started)
     shorts_identity = None
@@ -268,6 +270,7 @@ def prepare_market_lake(
             market=sqlite_path,
             mirror_root=mirror_root,
             previous=previous_shorts,
+            previous_input=previous_inputs.get("short_sale_reports") if previous_inputs else None,
         )
         _phase_progress("native_short_sale_reports", phase_started)
     if kept_small_slack:
