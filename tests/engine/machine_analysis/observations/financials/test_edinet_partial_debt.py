@@ -233,6 +233,7 @@ def parse_reported_bank_debt(
             "JPY",
             "987654321000",
         ),
+        ("jppfs_cor:CurrentPortionOfBonds", "Prior1YearInstant", "JPY", "987654321000"),
         *(("jppfs_cor:" + tag, ctx, unit, value) for tag, unit, value in bank_rows),
     ]
     return parse_csv_zip_metric_record(
@@ -251,6 +252,8 @@ def parse_reported_bank_debt(
 SHORT = "ShortTermLoansPayable"
 DUE = "CurrentPortionOfLongTermLoansPayable"
 LONG = "LongTermLoansPayable"
+BOND = "BondsPayable"
+BOND_DUE = "CurrentPortionOfBonds"
 
 
 @pytest.mark.parametrize(
@@ -269,6 +272,22 @@ LONG = "LongTermLoansPayable"
             ],
             14_208_000_000,
             id="9444-stub-year-consolidated",
+        ),
+        pytest.param(
+            "120",
+            "CurrentYearInstant",
+            True,
+            [
+                (SHORT, "JPY", "780000000"),
+                (DUE, "JPY", "145098000"),
+                (LONG, "JPY", "538868000"),
+                (BOND_DUE, "JPY", "36000000"),
+                (BOND, "JPY", "－"),
+                ("LeaseObligationsCL", "JPY", "25200000"),
+                ("LeaseObligationsNCL", "JPY", "49421000"),
+            ],
+            1_574_587_000,
+            id="4657-current-bond-only-consolidated",
         ),
         pytest.param(
             "160",
@@ -382,6 +401,36 @@ def test_unverified_debt_does_not_become_a_lower_bound(bank_rows, standard):
     assert record.debt is None
     assert not record.debt_is_lower_bound
     assert record.net_cash is None
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [(SHORT, "JPY", "10")],
+        [(SHORT, "JPY", "10"), (BOND_DUE, "JPY", "0")],
+        [(BOND_DUE, "JPY", "1")],
+        [(SHORT, "JPY", "10"), (BOND_DUE, "JPY", "1"), (LONG, "JPY", "－")],
+    ],
+)
+def test_nonexclusive_or_unconfirmed_current_bond_keeps_debt_unavailable(rows):
+    record = parse_reported_bank_debt([(BOND, "JPY", "－"), *rows])
+    assert record.reported_debt_lower_bound is None
+    assert record.debt is record.net_cash is None
+
+
+@pytest.mark.parametrize(
+    "bond_rows",
+    [
+        [(BOND, "JPY", "")],
+        [(BOND, "USD", "－")],
+        [(BOND, "JPY", "－"), (BOND, "JPY", "5")],
+        [(BOND, "JPY", "－"), ("ShortTermBondsPayable", "JPY", "5")],
+    ],
+)
+def test_unusable_or_unsupported_bond_is_not_a_lower_bound(bond_rows):
+    record = parse_reported_bank_debt([(SHORT, "JPY", "10"), (BOND_DUE, "JPY", "1"), *bond_rows])
+    assert record.reported_debt_lower_bound is None
+    assert record.debt is record.net_cash is None
 
 
 @pytest.mark.parametrize(("short", "due"), [("10", "NaN"), ("10", "Infinity"), ("1e308", "1e308")])

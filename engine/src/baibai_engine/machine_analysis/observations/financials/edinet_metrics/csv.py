@@ -556,19 +556,23 @@ def _debt_metric(
     if reported_debt is not None or accounting_standard != "Japan GAAP":
         return reported_debt, ()
 
-    # EDINET's full-width bar is nil, not a numeric zero. A positive amount
-    # in another standard bank-loan line still establishes reported debt.
-    # Retain only a lower bound; an empty, foreign or conflicting amount
-    # does not qualify for this handling.
+    # EDINET's full-width bar is nil, not a numeric zero. A known disjoint
+    # bank balance, and a known current bond balance when the noncurrent bond
+    # line is nil, still establish reported debt. An empty, foreign or
+    # conflicting amount cannot establish this lower bound.
     debt_tags = _TAGS["debt_components"]
     facts = [row for row in balances if _row_element(row) in debt_tags]
     if any(row.get("ユニットID") != "JPY" for row in facts):
         return None, ()
     reported = _metric_values(facts, debt_tags)
     missing = {tag for tag, amount in reported.items() if amount is None}
+    noncurrent_bond_nil = (
+        missing == {"jppfs_cor:BondsPayable"}
+        and (reported.get("jppfs_cor:CurrentPortionOfBonds") or 0) > 0
+    )
     if (
         not missing
-        or not missing.issubset(_JP_BANK_LOAN_COMPONENTS)
+        or (not missing.issubset(_JP_BANK_LOAN_COMPONENTS) and not noncurrent_bond_nil)
         or any(
             (row.get("値") or "").strip() != "－" for row in facts if _row_element(row) in missing
         )
