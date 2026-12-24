@@ -87,7 +87,7 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
         ),
         # 9709: issuer consolidated H1 CF, displayed thousands converted to JPY.
         (964_024_000, 27_214_000, 224_304_000, -7_054_000, 936_810_000, 712_506_000, 705_452_000),
-        (100, 40, None, -7, 60, None, None),
+        (100, 40, None, None, 60, None, None),
         (100, 40, -7, None, 60, None, None),
         (100, 40, False, None, 60, None, None),
         (100, 40, "7", None, 60, None, None),
@@ -133,6 +133,7 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
     assert "reported_cash_after_capex" not in evidence
     note = evidence.get("reported_cash_after_ppe")
     after_lease_key = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
+    assert note is None or "operating_cash_flow_after_ppe_and_lease_repayments" not in note
     lease_key = "financing_lease_repayments_cash_effect"
     if after_lease is None:
         assert note is None or (after_lease_key not in note and lease_key not in note)
@@ -166,6 +167,101 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
             assert note["capex_intangible_reported"] == intangible_paid
             assert note["operating_cash_flow_after_ppe_and_intangible"] == after_both
             assert "開示された有形・無形取得控除後の営業CF" in note["interpretation"]
+
+
+@pytest.mark.parametrize(
+    ("doc_id", "period", "scope", "ocf", "ppe", "lease", "variation", "expected"),
+    [
+        # 7888: saved annual observation S100YZ2B; unknown intangible acquisition.
+        (
+            "S100YZ2B",
+            "annual",
+            "consolidated",
+            8_414_000_000,
+            6_248_000_000,
+            -1_721_000_000,
+            None,
+            445_000_000,
+        ),
+        # 8018: saved interim statement S100ZCAR; known lease flips the partial subtotal.
+        (
+            "S100ZCAR",
+            "interim",
+            "consolidated",
+            506_000_000,
+            440_000_000,
+            -237_000_000,
+            None,
+            -171_000_000,
+        ),
+        ("fixture", "interim", "non_consolidated", 100, 40, 0, None, 60),
+        ("fixture", "interim", "consolidated", 100, 40, None, None, None),
+        ("fixture", "interim", "consolidated", 100, 40, 7, None, None),
+        ("fixture", "interim", "consolidated", 100, 40, True, None, None),
+        ("fixture", "interim", "consolidated", 100, 40, "-7", None, None),
+        ("fixture", "interim", "consolidated", -1e308, 0, -1e308, None, None),
+        ("fixture", "interim", "consolidated", 100, 40, -7, "missing_lease", None),
+        ("fixture", "interim", "consolidated", 100, 40, -7, "missing_intangible", None),
+        ("fixture", "interim", "consolidated", 100, 40, -7, "invalid_intangible", None),
+        ("fixture", "interim", "unknown", 100, 40, -7, None, None),
+        ("fixture", "interim", "consolidated", 100, 40, -7, "usd", None),
+    ],
+)
+def test_named_cash_views_retain_ppe_and_lease_without_inventing_intangible(
+    tmp_path, capsys, doc_id, period, scope, ocf, ppe, lease, variation, expected
+):
+    amounts = {
+        "operating_cash_flow": ocf,
+        "capex_ppe_reported": ppe,
+        "capex_intangible_reported": None,
+        "financing_lease_repayments_cash_effect": lease,
+    }
+    if variation == "missing_lease":
+        amounts.pop("financing_lease_repayments_cash_effect")
+    if variation == "missing_intangible":
+        amounts.pop("capex_intangible_reported")
+    if variation == "invalid_intangible":
+        amounts["capex_intangible_reported"] = -7
+    financial = {
+        "financial": {
+            "fcf_yield": None,
+            "edinet_reported_flows": {
+                "source_doc_id": doc_id,
+                "amount_unit": "USD" if variation == "usd" else "JPY",
+                "period_kind": period,
+                "consolidation_basis": scope,
+                "amounts": amounts,
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    partial_key = "operating_cash_flow_after_ppe_and_lease_repayments"
+    full_key = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
+    lease_key = "financing_lease_repayments_cash_effect"
+    for view in [evidence, *packets]:
+        note = view.get("reported_cash_after_ppe")
+        if scope == "unknown" or variation == "usd":
+            assert note is None
+            continue
+        assert note["operating_cash_flow_after_ppe"] == ocf - ppe
+        assert note["period_kind"] == period
+        assert note["consolidation_basis"] == scope
+        assert "capex_intangible_reported" not in note
+        assert full_key not in note
+        if expected is None:
+            assert partial_key not in note
+            assert lease_key not in note
+        else:
+            assert note[partial_key] == expected
+            assert note[lease_key] == lease
+            assert "無形固定資産の取得額は不明" in note["interpretation"]
+            assert "FCF" in note["interpretation"]
+            assert note["interpretation"].startswith("中間期の報告額（直近12か月ではない）。") == (
+                period == "interim"
+            )
+    for packet in packets:
+        if warning := packet.get("cash_flow_warning"):
+            assert (partial_key in warning["affected_amounts"]) == (expected is not None)
 
 
 def _read_named_cash_views(tmp_path, capsys, financial):

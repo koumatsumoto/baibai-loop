@@ -33,6 +33,7 @@ _LEGACY_COMPANY_MODELS = (
 )
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
 _AFTER_REPORTED_LEASE = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
+_AFTER_PPE_REPORTED_LEASE = "operating_cash_flow_after_ppe_and_lease_repayments"
 
 
 def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | None:
@@ -179,14 +180,17 @@ def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object
 
 
 def _reported_lease_adjustment(
-    amounts: dict[str, JsonValue], after_capex: float
-) -> dict[str, float]:
+    amounts: dict[str, JsonValue],
+    after_capex: float,
+    *,
+    after_lease_key: str = _AFTER_REPORTED_LEASE,
+) -> dict[str, float | int]:
     lease = amounts.get("financing_lease_repayments_cash_effect")
     # The signed outflow is separately reported in financing CF; add it once.
     if (type(lease) is int or (type(lease) is float and isfinite(lease))) and lease <= 0:
         return {
             "financing_lease_repayments_cash_effect": lease,
-            _AFTER_REPORTED_LEASE: after_capex + lease,
+            after_lease_key: after_capex + lease,
         }
     return {}
 
@@ -295,6 +299,21 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                 ),
             }
         )
+    elif "capex_intangible_reported" in amounts and intangible is None:
+        # A known financing cash outflow can refine this partial subtotal without
+        # treating the missing intangible acquisition as a reported zero.
+        lease = _reported_lease_adjustment(
+            amounts, ocf - ppe, after_lease_key=_AFTER_PPE_REPORTED_LEASE
+        )
+        after_lease = lease.get(_AFTER_PPE_REPORTED_LEASE)
+        if type(after_lease) is int or (type(after_lease) is float and isfinite(after_lease)):
+            result.update(lease)
+            result["interpretation"] = (
+                f"{period_note}有形固定資産の取得を控除した額と、財務CFに別掲のリース返済も"
+                "控除した部分額を同じ原本から示す。無形固定資産の取得額は不明で未控除。"
+                "借入金・社債の元本は含めない。"
+                "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+            )
     return {"reported_cash_after_ppe": result}
 
 
@@ -340,6 +359,7 @@ def evidence_notes(
                     key
                     for key in (
                         "operating_cash_flow_after_ppe",
+                        _AFTER_PPE_REPORTED_LEASE,
                         _AFTER_PPE_AND_INTANGIBLE,
                         _AFTER_REPORTED_LEASE,
                     )
