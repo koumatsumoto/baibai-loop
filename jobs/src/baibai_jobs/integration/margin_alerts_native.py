@@ -191,6 +191,7 @@ def model_input(
     market: Path,
     mirror_root: Path,
     previous: DatasetManifest | None = None,
+    previous_input: InputSnapshot | None = None,
 ) -> InputSnapshot:
     """Use one fixed L1 for consumers; only changed days need raw normalization.
 
@@ -218,6 +219,7 @@ def model_input(
         namespace=_SELECTION.namespace,
         contract=MARGIN_ALERTS_INPUT,
         scopes=scopes,
+        previous_input=previous_input,
     )
     with closing(open_connection(market)) as connection, connection:
         verify_migrated_full_day_receipts(

@@ -324,11 +324,12 @@ def integrate_models(
     while_held()
     _require_closed_runs_target(runs)
     snapshot = read_pointer_snapshot(machine_writer) if base is None else base
+    previous_inputs = None
     if base is not None:
         if base.pointer is None or base.pointer.machine is None:
             raise LakePublishError("current machine pair is required before model integration")
         require_market_origin(base.pointer, market)
-        require_runs_publication(base.pointer, runs)
+        previous_inputs = require_runs_publication(base.pointer, runs).inputs
     # Complete the former pair before publishing a new Lake graph or Machine.
     ready = finish_machine_retirement(machine_writer, snapshot, while_held=while_held)
 
@@ -365,6 +366,7 @@ def integrate_models(
                     as_of=as_of,
                     edinet_input=edinet_input,
                     base=snapshot,
+                    previous_inputs=previous_inputs,
                 )
             )
         evaluation_time = max(evaluated_at, prepared.source_snapshot.sealed_at)

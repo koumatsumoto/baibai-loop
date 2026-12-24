@@ -480,6 +480,10 @@ def test_current_identity_is_not_latest_asof_with_more_recent_retained_selection
         chosen = read_publication(path=pair.runs, selection_id=selection)
         assert chosen is not None
         assert chosen.generation.generation_id == generation
+        # A cache proof comes from the pointer's actual generation, not latest as-of.
+        assert (
+            machine.require_runs_publication(pair.current.pointer, pair.runs) == chosen.generation
+        )
 
 
 class ReadStore(MemoryR2Store):

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
+from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.objects.r2 import (
@@ -151,7 +152,7 @@ def require_market_origin(pointer: LakeReleasePointer, market: Path) -> None:
         raise LakePublishError("Market origin differs from the selected Lake release")
 
 
-def require_runs_publication(pointer: LakeReleasePointer, runs: Path) -> None:
+def require_runs_publication(pointer: LakeReleasePointer, runs: Path) -> GenerationMetadata:
     generation_id, selection_id = machine_publication_ids(pointer)
     stored = read_publication(path=runs, selection_id=selection_id)
     if stored is None or stored.generation.generation_id != generation_id:
@@ -164,6 +165,7 @@ def require_runs_publication(pointer: LakeReleasePointer, runs: Path) -> None:
         or market.sha256 != pointer.manifest_sha256
     ):
         raise LakePublishError("Runs generation differs from the selected Lake release")
+    return stored.generation
 
 
 def _require_sealed_body(path: Path) -> int:
