@@ -86,7 +86,14 @@ _PUBLIC_SOURCE_PATHS: dict[str, tuple[str, ...]] = {
     ),
     "fred.stlouisfed.org": ("/series/",),
     "www.boj.or.jp": ("/statistics/", "/research/", "/mopo/", "/announcements/", "/rss/", "/en/"),
-    "www.mof.go.jp": ("/jgbs/", "/statistics/", "/policy/", "/public_relations/", "/english/"),
+    "www.mof.go.jp": (
+        "/jgbs/",
+        "/statistics/",
+        "/policy/",
+        "/tax_policy/",
+        "/public_relations/",
+        "/english/",
+    ),
     "www.ecb.europa.eu": ("/stats/", "/press/", "/pub/", "/mopo/", "/rss/"),
 }
 
