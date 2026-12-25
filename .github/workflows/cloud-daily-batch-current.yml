@@ -109,6 +109,7 @@ jobs:
         id: pull
         env:
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
+          EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
           REQUESTED_ASOF: ${{ steps.source-plan.outputs.asof }}
           MANUAL_ASOF: ${{ steps.validate-input.outputs.asof }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
@@ -143,6 +144,7 @@ jobs:
         id: hydrate
         env:
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
+          EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
