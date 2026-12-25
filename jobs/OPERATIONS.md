@@ -314,16 +314,17 @@ uv run baibai-engine opportunity digest --for-review --assessment "$ASSESSMENT"
 
 **市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。一株価値を見積もれない原稿は[調査メモ](../docs/reference/stock-assessment.md#opportunity-report)に分け、今回の作業用DBに入れない。`market` が対象市場で、予行の `items` の件数と各 `assessment_id` が今回保存した対象市場の全評価と一致することを確かめる。主要な原典に公開用の恒久URLがある場合は、予行の `evidence[].public_url` に残っていることも確かめる。
 
-**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。
+**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。配信する場合は、未作成の私有ファイル `PINNED_SOURCE_FILE` を指定し、保存時に読戻し済みの正本を同時に保持する（正本を変更しない場合も既存の照合済み本文を保持する）。
 
 **保存・起動の直前。** 現行の `main`、対象市場の正本、稼働中・待機中のwriter（旧SHAを含む全実行元）を照合し、writerがあれば待つ。例外は、原稿・独立査読の署名・対象市場を固定済みで、唯一のwriterが現行`main`から起動した `cloud-external-assessment.yml` の一実行であり、実行名ではなく実際の操作が `collect` で、その実行元と呼び出し先の定義からKabumap・Monexの取得と引渡し（同一実行内の既知の `acquire` / `handoff` ジョブ）に限ると確認できた場合。`stage_confirmed_partial` や操作不明は対象外とし、外部評価の処理中のデータは原稿に取り込まない。共通統合・Market/Runsの切替・mainの更新やWeb配備・同市場の別writer・範囲不明の実行があれば待ち、市場別排他・正本SHA・旧行保持・読戻しは省略しない。
 
 ```bash
 unset SOURCE_SHA
-SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
+SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" \
+  --stage-reviewed --staged-source-out "${PINNED_SOURCE_FILE:?}")
 ```
 
-**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。算出済み全件の `review.assessment_sha256` は、`SOURCE_SHA` 照合済みの私有コピー `PINNED_SOURCE_FILE` から下の例のように抽出し、新規の私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。算出済み全件の `review.assessment_sha256` は、受け取った `SOURCE_SHA` に対応する上の私有コピー `PINNED_SOURCE_FILE`（正本を再取得せず利用）から下の例のように抽出し、新規の私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
 
 ```bash
 node -e 'const fs = require("node:fs");
@@ -358,7 +359,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
   - 推定一株価値、結論、最も強い反証、見直し条件、七モデルの強弱と信頼度。金額を見積もれない上振れ・下振れも、原稿にある成立条件が残っているかを確かめる。
   - 各シナリオの一株損益は期末価値と分配、基準価格から符号と金額を確かめる。未評価を中立、未算出をゼロで埋めない。
 
-**失敗時**：正本のSHAが返らないだけでは、未保存とはみなさない。事前に控えたETagがあればR2のHEADで版の変化だけを確かめ、正本の版と配信対象が確認できるまで配信しない。正本の保存後に配信だけが失敗したら、保存し直さず、上の配信コマンドで現行の `main` から対象市場だけを同じ `SOURCE_SHA` で新規起動する（元のActions実行は再実行しない）。別の評価で正本が進んでいれば、対象の評価と他銘柄が残ることを確かめ、上の「配信は市場単位」に従い、未配信分も含め全件を配信してよいと確認した版だけを使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
+**失敗時**：正本のSHAが返らないだけでは、未保存とはみなさない。私有コピーへの出力に失敗した場合も保存済みの可能性があるため、正本を保存し直さず、確認済みの正本を使って続ける。事前に控えたETagがあればR2のHEADで版の変化だけを確かめ、正本の版と配信対象が確認できるまで配信しない。正本の保存後に配信だけが失敗したら、保存し直さず、上の配信コマンドで現行の `main` から対象市場だけを同じ `SOURCE_SHA` で新規起動する（元のActions実行は再実行しない）。別の評価で正本が進んでいれば、対象の評価と他銘柄が残ることを確かめ、上の「配信は市場単位」に従い、未配信分も含め全件を配信してよいと確認した版だけを使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
 
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧

@@ -130,8 +130,15 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
 
     row = _save_finding(db, current_value_per_share="0")
     _save_finding(db, market="US")
-    assert main([*args, "--stage-reviewed"]) == 0
+    source = tmp_path / "staged-source.json"
+    with pytest.raises(SystemExit):
+        main([*args, "--staged-source-out", str(source)])
+    assert not source.exists()
+    capsys.readouterr()
+    assert main([*args, "--stage-reviewed", "--staged-source-out", str(source)]) == 0
     digest = capsys.readouterr().out.strip()
+    assert source.read_bytes() == private.values["opportunities/current/jp.json"].body
+    assert sha256(source.read_bytes()).hexdigest() == digest
     assert len(digest) == 64
     assert private.put_keys == ["opportunities/current/jp.json"]
     assert not serving.put_keys
@@ -148,6 +155,72 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     assert serving.put_keys == [JP_KEY]
     with pytest.raises(SystemExit):
         main([*args, "--expected-version", "absent"])
+
+
+def test_stage_exports_exact_verified_source_without_another_get(tmp_path):
+    private = CheckedMemoryR2Store()
+    db, update = tmp_path / "initial", tmp_path / "increment"
+    _save_finding(db, ticker="1001")
+    _save_finding(db, ticker="1002")
+    stage_reviewed(db, "JP", private=private, now=NOW)
+    key = "opportunities/current/jp.json"
+    private.get_keys.clear()
+    private.put_keys.clear()
+    _save_finding(update, ticker="1001", when=NOW + timedelta(days=1), reason="Updated.")
+    output = tmp_path / "verified.json"
+    digest = stage_reviewed(
+        update, "JP", private=private, now=NOW + timedelta(days=1), staged_source_out=output
+    )
+    assert private.get_keys == [key, key]
+    assert private.put_keys == [key]
+    assert output.read_bytes() == private.values[key].body
+    assert sha256(output.read_bytes()).hexdigest() == digest
+    assert len(json.loads(output.read_bytes())["records"]) == 2
+
+    private.get_keys.clear()
+    private.put_keys.clear()
+    unchanged = tmp_path / "unchanged.json"
+    assert (
+        stage_reviewed(
+            update, "JP", private=private, now=NOW + timedelta(days=1), staged_source_out=unchanged
+        )
+        == digest
+    )
+    assert private.get_keys == [key]
+    assert private.put_keys == []
+    assert unchanged.read_bytes() == output.read_bytes()
+
+    _save_finding(update, ticker="1001", when=NOW + timedelta(days=2), reason="Updated again.")
+    private.get_keys.clear()
+    with pytest.raises(FileExistsError):
+        stage_reviewed(
+            update, "JP", private=private, now=NOW + timedelta(days=2), staged_source_out=output
+        )
+    # A local export failure after readback must not send another remote write or
+    # overwrite the previous private copy. Reconcile the existing source instead.
+    assert private.get_keys == [key, key]
+    assert private.put_keys == [key]
+    assert private.values[key].body != output.read_bytes()
+    assert output.read_bytes() == unchanged.read_bytes()
+
+
+def test_stage_does_not_export_an_unconfirmed_readback(tmp_path, monkeypatch):
+    private = CheckedMemoryR2Store()
+    db = tmp_path / "source.sqlite"
+    _save_finding(db)
+    read = private.get_checked_object
+
+    def fail_after_put(key, *, max_bytes):
+        if private.put_keys:
+            return None
+        return read(key, max_bytes=max_bytes)
+
+    monkeypatch.setattr(private, "get_checked_object", fail_after_put)
+    output = tmp_path / "unconfirmed.json"
+    with pytest.raises(LakePublishError, match="readback"):
+        stage_reviewed(db, "JP", private=private, now=NOW, staged_source_out=output)
+    assert private.put_keys == ["opportunities/current/jp.json"]
+    assert not output.exists()
 
 
 def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revision(tmp_path):

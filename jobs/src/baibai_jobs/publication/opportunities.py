@@ -18,6 +18,7 @@ from typing import Literal, Protocol, TypedDict
 from baibai_engine.opportunities.model import ReviewedOpportunity
 from baibai_engine.opportunities.store import accept_revision, read_current
 from baibai_engine.primitives.json import encode_json
+from baibai_engine.storage.filesystem import write_private_bytes_new
 from baibai_engine.storage.objects.json import SavedObject, put_private, read_private
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
@@ -159,7 +160,14 @@ def _records(saved: SavedObject, market: Market) -> tuple[ReviewedOpportunity, .
     return records
 
 
-def stage_reviewed(path: Path, market: Market, *, private: ServingStore, now: datetime) -> str:
+def stage_reviewed(
+    path: Path,
+    market: Market,
+    *,
+    private: ServingStore,
+    now: datetime,
+    staged_source_out: Path | None = None,
+) -> str:
     """Merge reviewed changes, never replace a market with a partial or empty local database."""
     incoming = read_current(path, market)
     if not incoming:
@@ -180,6 +188,8 @@ def stage_reviewed(path: Path, market: Market, *, private: ServingStore, now: da
     payload = encode_json({"schema_version": 1, "market": market, "records": records}).encode()
     if before is None or before.payload != payload:
         _write(private, key, payload, before)
+    if staged_source_out is not None:
+        write_private_bytes_new(staged_source_out, payload)
     return sha256(payload).hexdigest()
 
 
@@ -208,6 +218,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--stage-reviewed", action="store_true", help="stage local reviewed changes"
     )
+    parser.add_argument(
+        "--staged-source-out",
+        type=Path,
+        help="write the verified private source to a new local file (stage only)",
+    )
     return parser
 
 
@@ -216,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.stage_reviewed and args.store is None:
         parser.error("--stage-reviewed requires --store")
+    if args.staged_source_out is not None and not args.stage_reviewed:
+        parser.error("--staged-source-out requires --stage-reviewed")
     if args.source_sha256 is not None and _SOURCE_SHA256.fullmatch(args.source_sha256) is None:
         print(
             "opportunity publication failed: "
@@ -241,7 +258,13 @@ def main(argv: list[str] | None = None) -> int:
             private = Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
             stack.callback(private.close)
             if args.stage_reviewed:
-                result = stage_reviewed(args.store, args.market, private=private, now=now)
+                result = stage_reviewed(
+                    args.store,
+                    args.market,
+                    private=private,
+                    now=now,
+                    staged_source_out=args.staged_source_out,
+                )
             else:
                 serving = Boto3R2Store(
                     bucket=os.environ.get("R2_SERVING_BUCKET") or "baibai-serving"
