@@ -306,6 +306,95 @@ def test_named_close_reuses_pinned_native_attempt_without_io(
         }
 
 
+@pytest.mark.parametrize("case", ["valid", "duplicate", "invalid-date", "hash"])
+def test_multiple_named_closes_share_one_verified_attempt(monkeypatch, capsys, tmp_path, case):
+    from baibai_jobs.acquisition import jquants_observe_close as observe
+    from baibai_jobs.cli import main
+
+    day = DAY.isoformat()
+    first = {"Date": day, "Code": "13010", "C": 100, "Vo": 200, "AdjC": 50}
+    second = {"Date": day + "T00:00:00", "Code": "285A0", "C": 99.6, "Vo": 31.0}
+    missing = {"Date": day, "Code": "34950", "C": None, "Vo": 0}
+    if case == "invalid-date":
+        second["Date"] = day + "T12:00:00"
+    early = body([first, missing], cursor="next")
+    late = body([second, first] if case == "duplicate" else [second])
+    q = {"date": DAY.strftime("%Y%m%d")}
+    attempt = PriceAttempt(
+        "multi-close-fixture",
+        DAY,
+        AT - timedelta(seconds=4),
+        (
+            JQuantsPage("daily_bars", q, AT, early),
+            JQuantsPage(
+                "daily_bars", {**q, "pagination_key": "next"}, AT + timedelta(seconds=2), late
+            ),
+        ),
+    )
+    path = tmp_path / "attempt.json"
+    data = json.dumps(attempt.value()).encode()
+    path.write_bytes(data)
+    pin = hashlib.sha256(data).hexdigest()
+    reads = []
+    read = observe._retained_rows
+
+    def observed_read(*args):
+        reads.append(args[0])
+        return read(*args)
+
+    monkeypatch.setattr(observe, "_retained_rows", observed_read)
+    monkeypatch.setattr(requests, "Session", lambda: pytest.fail("retained batch opened HTTP"))
+    args = [
+        "jquants-observe-close",
+        "--session",
+        day,
+        "--retained-attempt",
+        str(path),
+        "0" * 64 if case == "hash" else pin,
+    ]
+    requested = ["285a", "1301", "3495", "9999"]
+    argv = [arg for ticker in requested for arg in ("--ticker", ticker)]
+    assert main([*args, *argv]) == (0 if case == "valid" else 1)
+    result = capsys.readouterr()
+    assert reads == [path]
+    assert path.read_bytes() == data
+    if case != "valid":
+        assert not result.out
+        assert "exact requested row" in result.err or "pinned SHA-256" in result.err
+        return
+    assert result.err == ""
+    batch = json.loads(result.out)
+    assert batch["retained_attempt_sha256"] == pin
+    assert batch["request_completed_at_utc"] == (AT + timedelta(seconds=2)).isoformat()
+    items = batch["observations"]
+    assert [item["ticker"] for item in items] == ["285A", "1301", "3495", "9999"]
+    for item, page in zip(items[:2], (late, early), strict=True):
+        assert item["quote"]["response_body_sha256"] == hashlib.sha256(page).hexdigest()
+        assert main([*args, "--ticker", item["ticker"]]) == 0
+        assert item["quote"] == json.loads(capsys.readouterr().out)
+    assert items[2:] == [
+        {"ticker": "3495", "quote": None, "reason": "no_usable_close_and_volume"},
+        {"ticker": "9999", "quote": None, "reason": "no_requested_row"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tickers", "message"),
+    [
+        (["285a", "285A"], "duplicate observation ticker"),
+        (["1301", "285A"], "multiple tickers require --retained-attempt"),
+    ],
+)
+def test_multiple_named_live_closes_never_open_network(monkeypatch, capsys, tickers, message):
+    from baibai_jobs.cli import main
+
+    monkeypatch.setattr(requests, "Session", lambda: pytest.fail("multi-live opened HTTP"))
+    args = [arg for ticker in tickers for arg in ("--ticker", ticker)]
+    with pytest.raises(SystemExit, match="2"):
+        main(["jquants-observe-close", "--session", DAY.isoformat(), *args])
+    assert message in capsys.readouterr().err
+
+
 def test_native_batch_plan_still_requires_a_directory(capsys):
     from baibai_jobs.cli import main
 
