@@ -58,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PRICE",
         help="Compare a hypothetical entry in the same currency and horizon without distributions",
     )
+    parser.add_argument(
+        "--target-d0-return-fraction",
+        metavar="FRACTION",
+        help="Maximum price per scenario at an explicit return, excluding distributions",
+    )
     return parser
 
 
@@ -67,6 +72,7 @@ def _opportunity_fees(
     terminal_sale_bps: str,
     *,
     hypothetical_d0_entry_price: str | None = None,
+    target_d0_return_fraction: str | None = None,
 ) -> dict[str, object]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -97,6 +103,11 @@ def _opportunity_fees(
     )
     if hypothetical is not None and hypothetical <= 0:
         raise ValueError("hypothetical D0 entry price must be positive")
+    target = (
+        finite_decimal(target_d0_return_fraction) if target_d0_return_fraction is not None else None
+    )
+    if target is not None and target <= -1:
+        raise ValueError("target D0 return fraction must be greater than -1")
     scenarios: list[dict[str, object]] = []
     with localcontext() as arithmetic:
         arithmetic.prec = 50
@@ -115,6 +126,9 @@ def _opportunity_fees(
                 row["hypothetical_d0_return_fraction_after_fees"] = str(
                     (net_sale - hypothetical_outlay) / hypothetical_outlay
                 )
+            if target is not None:
+                # D0 deliberately excludes even an authored conditional distribution.
+                row["target_d0_entry_price_max"] = str(net_sale / (entry_factor * (1 + target)))
             scenarios.append(row)
     result: dict[str, object] = {
         **assessment.model_dump(
@@ -138,6 +152,9 @@ def _opportunity_fees(
     if hypothetical is not None:
         result["hypothetical_d0_entry_price"] = str(hypothetical)
         result["hypothetical_distributions_per_share"] = "0"
+    if target is not None:
+        result["target_d0_return_fraction"] = str(target)
+        result["target_d0_distributions_per_share"] = "0"
     return result
 
 
@@ -146,6 +163,10 @@ def main(argv: list[str] | None = None) -> int:
     paths = (args.inputs, args.cash_share_cb, args.earnings_sensitivity)
     fees = args.opportunity_fees
     hypothetical = args.hypothetical_d0_entry_price
+    target = args.target_d0_return_fraction
+    if target is not None and fees is None:
+        print("error: --target-d0-return-fraction requires --opportunity-fees", file=sys.stderr)
+        return 2
     if hypothetical is not None and fees is None:
         print("error: --hypothetical-d0-entry-price requires --opportunity-fees", file=sys.stderr)
         return 2
@@ -160,7 +181,11 @@ def main(argv: list[str] | None = None) -> int:
         if fees is not None:
             path_text, entry, terminal_sale = fees
             result = _opportunity_fees(
-                Path(path_text), entry, terminal_sale, hypothetical_d0_entry_price=hypothetical
+                Path(path_text),
+                entry,
+                terminal_sale,
+                hypothetical_d0_entry_price=hypothetical,
+                target_d0_return_fraction=target,
             )
         else:
             path = next(path for path in paths if path is not None)

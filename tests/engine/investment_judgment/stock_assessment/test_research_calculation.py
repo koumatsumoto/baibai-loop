@@ -207,6 +207,33 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
             assert abs(actual_d0 - expected_d0) < Decimal("1e-26")
         # Even the original conditional-distribution label, cash and price stay intact.
         assert json.dumps(comparison, ensure_ascii=False, indent=2) + "\n" == original_stdout
+
+        for target in ("0", "0.1"):
+            assert (
+                workspace_cli.main([*command, buy, sell, "--target-d0-return-fraction", target])
+                == 0
+            )
+            boundary = json.loads(capsys.readouterr().out)
+            assert boundary.pop("target_d0_return_fraction") == target
+            assert boundary.pop("target_d0_distributions_per_share") == "0"
+            entry_factor = 1 + Decimal(buy) / 10000
+            net_sale = Decimal(terminal) * (1 - Decimal(sell) / 10000)
+            for row in boundary["scenarios"]:
+                price_limit = Decimal(row.pop("target_d0_entry_price_max"))
+                expected = net_sale / (entry_factor * (1 + Decimal(target)))
+                assert abs(price_limit - expected) < Decimal("1e-22")
+                assert abs(net_sale / (price_limit * entry_factor) - 1 - Decimal(target)) < Decimal(
+                    "1e-26"
+                )
+            # Authored D, case labels, horizon and the original price remain unchanged.
+            assert json.dumps(boundary, ensure_ascii=False, indent=2) + "\n" == original_stdout
+    for invalid in ("-1", "-2", "NaN", "Infinity"):
+        assert (
+            workspace_cli.main([*command, "30", "30", "--target-d0-return-fraction", invalid]) == 2
+        )
+        error = capsys.readouterr()
+        assert not error.out
+        assert error.err.startswith("error: ")
     for invalid in ("0", "-1", "NaN", "Infinity"):
         assert (
             workspace_cli.main([*command, "30", "30", "--hypothetical-d0-entry-price", invalid])
@@ -221,6 +248,16 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
         assert not error.out
         assert error.err.startswith("error: ")
     assert path.read_bytes() == original
+
+    authored = json.loads(original)
+    # Even eligible distributions cannot make a positive D0 entry feasible at a zero sale value.
+    authored["scenarios"][0]["terminal_value"] = "0"
+    authored["scenarios"][0]["distributions"] = "50"
+    path.write_text(json.dumps(authored), encoding="utf-8")
+    assert workspace_cli.main([*command, "30", "30", "--target-d0-return-fraction", "0.1"]) == 0
+    zero = json.loads(capsys.readouterr().out)["scenarios"][0]
+    assert Decimal(zero["target_d0_entry_price_max"]) == 0
+    assert Decimal(zero["break_even_entry_price"]) > 0
 
     authored = json.loads(original)
     authored["evidence"][0]["label"] = "Corrected private comparison evidence"
@@ -243,6 +280,19 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
     missing = tmp_path / "private-filename.json"
     assert workspace_cli.main(["calculate", "--opportunity-fees", str(missing), "30", "30"]) == 2
     assert capsys.readouterr() == ("", "error: could not read assessment JSON\n")
+
+
+def test_target_return_requires_opportunity_fees(tmp_path, capsys):
+    assert (
+        workspace_cli.main(
+            ["calculate", str(tmp_path / "not-read"), "--target-d0-return-fraction", "0.1"]
+        )
+        == 2
+    )
+    assert capsys.readouterr() == (
+        "",
+        "error: --target-d0-return-fraction requires --opportunity-fees\n",
+    )
 
 
 def test_hypothetical_entry_price_requires_opportunity_fees(tmp_path, capsys):
