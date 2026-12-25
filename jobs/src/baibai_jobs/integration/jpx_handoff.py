@@ -25,6 +25,7 @@ from baibai_engine.machine_analysis.observations.disclosures.jpx_rebuild import 
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     extract_completed_conversion,
 )
+from baibai_engine.machine_analysis.observations.financials.forecast_pdf import extract_forecast_pdf
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import extract_pdf
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -106,6 +107,7 @@ def import_handoff(
                             != "application/pdf"
                         ):
                             raise ValueError("financial PDF media type differs from its collection")
+                        prefix = "pdf:"
                         if collection == "capital_actions":
                             action = extract_completed_conversion(
                                 response.body,
@@ -119,7 +121,13 @@ def import_handoff(
                                 raise ValueError("unsupported capital action PDF")
                             disclosure_number = action.disclosure_number
                         else:
-                            statement = extract_pdf(
+                            prefix = (
+                                "forecast:"
+                                if receipt.resource_name.startswith("forecast:")
+                                else "pdf:"
+                            )
+                            extract = extract_forecast_pdf if prefix == "forecast:" else extract_pdf
+                            statement = extract(
                                 content=response.body,
                                 source_url=response.requested_url,
                                 received_at=response.received_at,
@@ -131,7 +139,7 @@ def import_handoff(
                                     {"bundle_id": bundle_id, "reason": statement.reason}
                                 )
                             disclosure_number = statement.disclosure_number
-                        if receipt.resource_name != "pdf:" + disclosure_number:
+                        if receipt.resource_name != prefix + disclosure_number:
                             raise ValueError("financial PDF resource differs from disclosure")
                 except (JPXBundleError, ValueError) as error:
                     failures.append({"bundle_id": bundle_id, "reason": str(error)})

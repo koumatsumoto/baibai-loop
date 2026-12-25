@@ -1075,7 +1075,7 @@ def test_cash_equivalent_source_uses_latest_period_and_respects_cutoff(mocker):
     documents = (current, late_annual, future)
     project = mocker.spy(financial_documents, "project_financial_documents")
     owner, growth, _ = generate(documents=documents, bars=())
-    project.assert_called_once_with(documents, ASOF)
+    project.assert_called_once_with(documents, ASOF, forecast_pdfs=())
     financial = owner.payload["financial"]
     # The retrospective model still reads the future correction for this old period.
     reported = next(

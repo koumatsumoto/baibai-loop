@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
@@ -21,6 +21,11 @@ from baibai_engine.machine_analysis.observations.jquants_decode import (
     to_float,
     to_period,
 )
+
+if TYPE_CHECKING:
+    from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
+        ForecastPdfEvidence,
+    )
 
 AccountingPeriodKey = tuple[date, int, date, date, int]
 
@@ -355,12 +360,187 @@ def _ambiguous_short_period_revision(
     )
 
 
+def _forecast_pdf_matches(
+    row: JQuantsFinancialSummary,
+    item: ForecastPdfEvidence,
+    target: tuple[date, date] | None,
+) -> bool:
+    if (
+        target is None
+        or item.ticker != row.ticker
+        or item.disclosure_number != row.disclosure_number
+        or item.published_on != row.disclosed_at
+        or item.kind is None
+    ):
+        return False
+    if item.kind in {"reaffirmed", "supplemental"}:
+        return (
+            row.document_type == "DividendForecastRevision"
+            if item.kind == "reaffirmed"
+            else row.document_type == "EarnForecastRevision"
+        )
+    if item.kind == "short_result":
+        # APIのFY表示より、同一原本の速報対象期間を優先する。別年度には作用させない。
+        return bool(
+            row.document_type == "EarnForecastRevision"
+            and item.period_start == target[0]
+            and item.period_end is not None
+            and target[0] <= item.period_end < target[1]
+        )
+    if (item.period_start, item.period_end) != target:
+        return False
+    if item.kind == "scope_transition":
+        return (
+            row.document_type == "EarnForecastRevision"
+            and item.statement_basis == "nonconsolidated"
+        )
+    if item.kind == "scope_reference":
+        return (
+            is_financial_statement(row)
+            and statement_basis(row) == "consolidated"
+            and accounting_standard(row) == item.accounting_standard
+        )
+    return (
+        is_financial_statement(row)
+        and statement_basis(row) == item.statement_basis
+        and accounting_standard(row) == item.accounting_standard
+    )
+
+
+def _forecast_pdf_sources(
+    rows: Sequence[JQuantsFinancialSummary],
+    records: Sequence[dict[str, Any]],
+    evidence: Sequence[ForecastPdfEvidence],
+    target: tuple[date, date] | None,
+) -> dict[int, tuple[ForecastPdfEvidence, ...]]:
+    if target is None or not evidence:
+        return {}
+    result = {}
+    for index, row in enumerate(rows):
+        # 同一対象期に結び付くnative開示が存在する明示PDFだけが予想状態を変更できる。
+        if not any(_period(records[index], slot) == target for slot in ("current", "next")):
+            continue
+        matched = {
+            item.source_sha256: item
+            for item in evidence
+            if _forecast_pdf_matches(row, item, target)
+        }
+        if matched:
+            result[index] = tuple(matched.values())
+    return result
+
+
+def _forecast_scope_change(
+    evidence: dict[int, tuple[ForecastPdfEvidence, ...]],
+    rows: Sequence[JQuantsFinancialSummary],
+) -> date | None:
+    # 普通の個別予想修正を連結予想の終了根拠にしない。
+    scopes = [
+        item
+        for items in evidence.values()
+        if len(items) == 1
+        for item in items
+        if item.kind in {"scope_transition", "scope_reference"}
+    ]
+    days = [item.published_on for item in scopes if item.published_on]
+    if not days:
+        return None
+    latest_day = max(days)
+    latest = [item for item in scopes if item.published_on == latest_day]
+    refs = {
+        item.reference_on if item.kind == "scope_reference" else item.published_on
+        for item in latest
+    }
+    start = next(iter(refs)) if len(refs) == 1 else None
+    if start is None:
+        return None
+    # 移行後の新しい連結実績期と明示された同通期連結予想がそろえば、旧移行を固定しない。
+    # 旧連結実績期の後着訂正で切り替えない。
+    if any(
+        item.kind in {"point", "range", "withdrawn", "not_disclosed"}
+        and item.statement_basis == "consolidated"
+        and item.published_on is not None
+        and item.published_on > latest_day
+        and (period_end := rows[index].period_end) is not None
+        and period_end >= latest_day
+        for index, items in evidence.items()
+        if len(items) == 1
+        for item in items
+    ):
+        return None
+    return start
+
+
+def _point_from_pdf(
+    item: ForecastPdfEvidence,
+    native: tuple[float | None, float | None, float | None],
+) -> tuple[tuple[float | None, float | None, float | None], bool]:
+    values = {str(bound.metric): bound for bound in item.bounds}
+    merged: list[float | None] = []
+    conflict = False
+    for metric, original in zip(("eps", "profit", "ordinary_profit"), native, strict=True):
+        bound = values.get(metric)
+        if bound is None or bound.lower != bound.upper:
+            merged.append(None)
+            # PDFで対象表にない値を別スコープから継がない。
+            continue
+        unit = 1 if metric == "eps" else 1_000_000
+        shown = bound.lower * unit
+        if original is None:
+            merged.append(shown)
+            continue
+        # 表示の精度を保ち、矛盾しない精密原値だけを優先する。
+        margin = (
+            (0.005 if metric == "eps" else unit / 2)
+            if item.rounding == "round_to_unit"
+            else (0.01 if metric == "eps" else unit)
+            if item.rounding == "truncate_below_unit"
+            else 0.0
+        )
+        matches = (
+            abs(original - shown) <= margin
+            if item.rounding != "truncate_below_unit"
+            else original == shown
+            or (shown >= 0 and shown <= original < shown + margin)
+            or (shown < 0 and shown - margin < original <= shown)
+        )
+        merged.append(original if matches else None)
+        conflict |= not matches
+    return (merged[0], merged[1], merged[2]), conflict
+
+
+def _pdf_scope_reference_available(
+    records: Sequence[dict[str, Any]],
+    rows: Sequence[JQuantsFinancialSummary],
+    item: ForecastPdfEvidence,
+    target: tuple[date, date] | None,
+) -> bool:
+    # 参照日と通期が明示された個別予想のみ。過去の個別参考値を拾って確定しない。
+    matching = [
+        record
+        for record, row in zip(records, rows, strict=True)
+        if row.disclosed_at == item.reference_on
+        and row.document_type == "EarnForecastRevision"
+        and _period(record, "current") == target
+        and any(to_float(record.get(key)) is not None for key in ("FNCEPS", "FNCNP", "FNCOdP"))
+    ]
+    return len(matching) == 1
+
+
 class FinancialDocumentsAt:
     """A generation-local projection; it cannot be reused at a different disclosure cutoff."""
 
-    def __init__(self, documents: Sequence[JQuantsFinancialSummary], as_of: date) -> None:
+    def __init__(
+        self,
+        documents: Sequence[JQuantsFinancialSummary],
+        as_of: date,
+        *,
+        forecast_pdfs: Sequence[ForecastPdfEvidence] = (),
+    ) -> None:
         self._as_of = as_of
-        self._rows = tuple(project_financial_documents(documents, as_of))
+        self._rows = tuple(
+            project_financial_documents(documents, as_of, forecast_pdfs=forecast_pdfs)
+        )
 
     @staticmethod
     def rows_for(
@@ -374,7 +554,10 @@ class FinancialDocumentsAt:
 
 
 def project_financial_documents(
-    summaries: Sequence[JQuantsFinancialSummary], asof_date: date
+    summaries: Sequence[JQuantsFinancialSummary],
+    asof_date: date,
+    *,
+    forecast_pdfs: Sequence[ForecastPdfEvidence] = (),
 ) -> list[JQuantsFinancialSummary]:
     """Project each issuer's applicable period without changing actual facts.
 
@@ -414,6 +597,10 @@ def project_financial_documents(
             target = None
         statements = [row for row in rows if is_financial_statement(row)]
         target_basis = _statement_basis_state(statements)
+        matched_pdfs = _forecast_pdf_sources(rows, records, forecast_pdfs, target)
+        scope_start = _forecast_scope_change(matched_pdfs, rows)
+        if scope_start is not None:
+            target_basis = "nonconsolidated"
         for i, row in enumerate(rows):
             record = records[i]
             selected_slot = next(
@@ -522,6 +709,78 @@ def project_financial_documents(
                     has_period_slot(record, dps_key) or unresolved_dividend_revision
                 ) and row.disclosure_number:
                     field_sources.append(("dps_forecast_annual", (row.disclosure_number,)))
+            pdf_items = tuple(
+                item
+                for item in matched_pdfs.get(i, ())
+                if item.kind not in {"point", "range", "withdrawn", "not_disclosed"}
+                or (
+                    item.statement_basis == target_basis
+                    and (scope_start is None or row.disclosed_at >= scope_start)
+                )
+            )
+            pdf_sha = pdf_kind = None
+            pdf_conflict = False
+            bounds: tuple[tuple[str, float, float], ...] = ()
+            if (
+                scope_start is not None
+                and source_basis == "nonconsolidated"
+                and row.disclosed_at < scope_start
+            ):
+                eps = profit = ordinary = None
+                earnings_status = "basis_mismatch"
+            if len(pdf_items) > 1:
+                # 同じDiscNoで別PDF本文の競合。順序を作らず、会社予想だけを未解決にする。
+                eps = profit = ordinary = None
+                pdf_conflict = True
+                earnings_status = "unresolved"
+            elif pdf_items:
+                item = pdf_items[0]
+                pdf_sha, pdf_kind = item.source_sha256, item.kind
+                if item.kind in {"short_result", "reaffirmed"}:
+                    eps = profit = ordinary = None
+                    earnings_status = "missing"
+                elif item.kind in {"withdrawn", "not_disclosed", "range"}:
+                    source_basis = item.statement_basis or source_basis
+                    eps = profit = ordinary = None
+                    earnings_status = item.kind
+                    bounds = tuple(
+                        (bound.metric, bound.lower, bound.upper) for bound in item.bounds
+                    )
+                elif item.kind in {"point", "scope_transition"}:
+                    (eps, profit, ordinary), pdf_conflict = _point_from_pdf(
+                        item,
+                        (eps, profit, ordinary)
+                        if item.statement_basis == source_basis
+                        else (None, None, None),
+                    )
+                    source_basis = item.statement_basis or source_basis
+                    if item.kind == "scope_transition":
+                        source_basis = "nonconsolidated"
+                    earnings_status = "unresolved" if pdf_conflict else "confirmed"
+                    if pdf_conflict:
+                        eps = profit = ordinary = None
+                elif item.kind == "scope_reference":
+                    eps = profit = ordinary = None
+                    source_basis = "nonconsolidated"
+                    earnings_status = (
+                        "missing"
+                        if _pdf_scope_reference_available(records, rows, item, target)
+                        else "unresolved"
+                    )
+                # 配当のみの再確認、別範囲の数値転記訂正は既存の予想解決を変えない。
+            if pdf_items and any(item.kind != "supplemental" for item in pdf_items):
+                field_sources = [
+                    (name, keys) for name, keys in field_sources if name not in _EARNINGS_FIELDS
+                ]
+                scope_conflict_sources = ()
+                if earnings_status not in {"missing", "basis_mismatch"} and row.disclosure_number:
+                    field_sources.extend(
+                        (field, (row.disclosure_number,))
+                        for field in _EARNINGS_FIELDS
+                        if earnings_status != "confirmed"
+                        or dict(zip(_EARNINGS_FIELDS, (eps, profit, ordinary), strict=True))[field]
+                        is not None
+                    )
             projected.append(
                 replace(
                     row,
@@ -535,6 +794,10 @@ def project_financial_documents(
                     forecast_target_basis=target_basis,
                     forecast_field_sources=tuple(field_sources),
                     forecast_scope_conflict_sources=scope_conflict_sources,
+                    forecast_pdf_sha256=pdf_sha,
+                    forecast_pdf_kind=pdf_kind,
+                    forecast_pdf_conflict=pdf_conflict,
+                    forecast_bounds=bounds,
                     forecast_status=earnings_status,
                     dividend_forecast_status=dividend_status,
                 )
@@ -608,8 +871,16 @@ def _is_reprinted_next_forecast(
         and intervening.period_start == target_start
         and target_key(intervening) == target
         and _period(_payload(intervening), "current") == forecast_period
-        and getattr(intervening, status_field) == "confirmed"
-        and any(value is not None for value in values(intervening))
+        and (
+            (
+                getattr(intervening, status_field) == "confirmed"
+                and any(value is not None for value in values(intervening))
+            )
+            or (
+                status_field == "forecast_status"
+                and intervening.forecast_status in {"range", "withdrawn", "not_disclosed"}
+            )
+        )
         for intervening in rows
     )
 
@@ -619,7 +890,12 @@ def latest_forecast_source(
 ) -> JQuantsFinancialSummary | None:
     """Resolve revision ties by value agreement, never by DocNo or input order."""
     status_field = "dividend_forecast_status" if dividend else "forecast_status"
-    candidates = [row for row in rows if getattr(row, status_field) in {"confirmed", "unresolved"}]
+    active = (
+        {"confirmed", "unresolved"}
+        if dividend
+        else {"confirmed", "unresolved", "range", "withdrawn", "not_disclosed"}
+    )
+    candidates = [row for row in rows if getattr(row, status_field) in active]
     if not candidates:
         candidates = [row for row in rows if getattr(row, status_field) == "missing"]
     if not candidates:
@@ -672,6 +948,36 @@ def latest_forecast_source(
             )
             not in annual_keys
         ]
+    authoritative_states = {"range", "withdrawn", "not_disclosed"}
+    if not dividend and any(row.forecast_status in authoritative_states for row in latest):
+        # 同一の確定済み範囲/撤回はそのまま、別の同時点予想と矛盾すれば点も幅も確定しない。
+        if len(latest) == 1:
+            return latest[0]
+        state_keys = {
+            (row.forecast_status, row.forecast_bounds, row.forecast_basis) for row in latest
+        }
+        same = len(state_keys) == 1
+        anchor = latest[0]
+        return replace(
+            anchor,
+            disclosure_number=None,
+            document_payload=None,
+            disclosed_time=anchor.disclosed_time
+            if all(row.disclosed_time == anchor.disclosed_time for row in latest)
+            else None,
+            forecast_source_documents=tuple(
+                sorted({row.disclosure_number for row in latest if row.disclosure_number})
+            ),
+            forecast_pdf_sha256=None,
+            forecast_eps=None,
+            forecast_profit=None,
+            forecast_ordinary_profit=None,
+            forecast_status=anchor.forecast_status if same else "unresolved",
+            forecast_pdf_kind=anchor.forecast_pdf_kind if same else None,
+            forecast_bounds=anchor.forecast_bounds if same else (),
+            forecast_pdf_conflict=not same,
+            forecast_field_sources=(),
+        )
     source = max(
         latest,
         key=lambda row: (
@@ -775,6 +1081,11 @@ def forecast_source_trace(
     }
     if row.forecast_source_documents:
         trace["candidate_disclosure_numbers"] = ",".join(row.forecast_source_documents)
+    if not dividend and row.forecast_pdf_kind:
+        trace["pdf_evidence_kind"] = row.forecast_pdf_kind
+        trace["pdf_source_sha256"] = row.forecast_pdf_sha256
+    if not dividend and row.forecast_pdf_conflict:
+        trace["reason"] = "forecast_pdf_source_conflict"
     if not dividend and row.forecast_scope_conflict_sources:
         trace["reason"] = "ambiguous_short_period_revision"
         trace["scope_conflict_source_records"] = ",".join(row.forecast_scope_conflict_sources)

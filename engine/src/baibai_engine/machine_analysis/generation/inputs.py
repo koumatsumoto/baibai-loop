@@ -76,6 +76,7 @@ from baibai_engine.machine_analysis.observations.financials.jquants_models impor
     JQuantsFinancialSummary,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statement_reader import (
+    read_forecast_pdfs,
     read_pdf_statements,
 )
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
@@ -515,6 +516,9 @@ def read_and_generate_models(
         pdf_statements = read_pdf_statements(
             connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
         )
+        forecast_pdfs = read_forecast_pdfs(
+            connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
+        )
         capital_actions = read_capital_actions(
             connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
         )
@@ -561,6 +565,7 @@ def read_and_generate_models(
                 cash_bridge_sources=cash_bridge_sources.get(ticker),
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
+                forecast_pdfs=forecast_pdfs.get(ticker, ()),
                 capital_actions=capital_actions.get(ticker, ()),
                 price_path=prices.price_path,
                 market_context=prices.context,
