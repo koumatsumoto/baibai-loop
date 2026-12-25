@@ -262,7 +262,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
   --subject "$SUBJECT" --runs-path "$PINNED_RUNS"
 ```
 
-`--model` は指定した個社モデルだけを返す。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
+`--model` は指定した個社モデルだけを返す。同じ市場・世代の複数銘柄を比較する場合は `--model company_financials --subject 1301 --subject 1332` のように銘柄を繰り返し指定し、`observations` で銘柄ごとの観測と注意点を読む。観測なしは `observation: null` で、財務・価格のゼロや選抜からの除外を意味しない。重複した銘柄指定はエラーとし、観測が一件もなく当該モデルの予定も確認できない場合もモデル名の誤記と未収録を区別できないためエラーとする。共有文脈の取得・EDINET補助原本の取得は従来どおり単銘柄で行う。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
