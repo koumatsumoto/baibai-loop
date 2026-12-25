@@ -116,7 +116,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 [米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)の定期枠は翌06:43 JST（21:43 UTC、ニューヨークは冬16:43・夏17:43）。定期枠は起動の合図。対象は初回run作成時刻 `created_at` までにAlpaca PaperのNY立会暦上で引けた直近立会とし、ジョブ開始の待ちや再実行では変更しない。SIP受領の可否は実際の引けから16分以降に判定する。
 
-米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。日付をまたいだ実行や後日の一覧で対象が変わった場合は、先の部分受領を保持する。復旧時は、対象NY立会に必要な入力が未保存なら単独取得、保存済みで現行Runsがまだ同じ入力を採用していなければ下記3の `saved-inputs`、採用済みなら[現行公開版の読戻し](#fixed-release-read)だけを行う。日本株用の `asof` で米国立会は指定しない。
+米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。 休場日にも前立会の未処理SEC提出の取得・財務準備は進むことがあるため、価格・銘柄一覧の維持とは別に確認する。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。日付をまたいだ実行や後日の一覧で対象が変わった場合は、先の部分受領を保持する。復旧時は、対象NY立会に必要な入力が未保存なら単独取得、保存済みで現行Runsがまだ同じ入力を採用していなければ下記3の `saved-inputs`、採用済みなら[現行公開版の読戻し](#fixed-release-read)だけを行う。日本株用の `asof` で米国立会は指定しない。
 
 米国企業の最新の定期報告書だけが欠けた場合は、[終値確認](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。この指定が絞るのはSECの提出書類だけで、米国の日足や銘柄一覧などの日次入力処理は通常どおり動く。`expected_date` は終値の対象日で、SECの取得では依頼の鮮度（ニューヨークの当日から7日前まで）の確認にだけ使う。提出番号や過去の決算期は指定できない。取扱一覧とSECディレクトリで発行体を確かめ、Submissionsの最新決算期から対象の定期提出を1件選ぶ。年次報告書の訂正（10-K/A）はこの手動経路の選択対象外。
 
@@ -314,27 +314,30 @@ uv run baibai-engine opportunity digest --for-review --assessment "$ASSESSMENT"
 
 **市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。一株価値を見積もれない原稿は[調査メモ](../docs/reference/stock-assessment.md#opportunity-report)に分け、今回の作業用DBに入れない。`market` が対象市場で、予行の `items` の件数と各 `assessment_id` が今回保存した対象市場の全評価と一致することを確かめる。主要な原典に公開用の恒久URLがある場合は、予行の `evidence[].public_url` に残っていることも確かめる。
 
-**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。
+**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。配信する場合は、未作成の私有ファイル `PINNED_SOURCE_FILE` を指定し、保存時に読戻し済みの正本を同時に保持する（正本を変更しない場合も既存の照合済み本文を保持する）。
 
 **保存・起動の直前。** 現行の `main`、対象市場の正本、稼働中・待機中のwriter（旧SHAを含む全実行元）を照合し、writerがあれば待つ。例外は、原稿・独立査読の署名・対象市場を固定済みで、唯一のwriterが現行`main`から起動した `cloud-external-assessment.yml` の一実行であり、実行名ではなく実際の操作が `collect` で、その実行元と呼び出し先の定義からKabumap・Monexの取得と引渡し（同一実行内の既知の `acquire` / `handoff` ジョブ）に限ると確認できた場合。`stage_confirmed_partial` や操作不明は対象外とし、外部評価の処理中のデータは原稿に取り込まない。共通統合・Market/Runsの切替・mainの更新やWeb配備・同市場の別writer・範囲不明の実行があれば待ち、市場別排他・正本SHA・旧行保持・読戻しは省略しない。
 
 ```bash
 unset SOURCE_SHA
-SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
+SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" \
+  --stage-reviewed --staged-source-out "${PINNED_SOURCE_FILE:?}")
 ```
 
-**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。算出済み全件の `review.assessment_sha256` は、`SOURCE_SHA` 照合済みの私有コピー `PINNED_SOURCE_FILE` から下の例のように抽出し、新規の私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。正本の `records` のうち `assessment.current_value_per_share` が未算出（`null`）の評価は表示しない。算出値がゼロの評価や、割安度がマイナスの評価は表示する。公開済みかどうかにかかわらず、同じ `SOURCE_SHA` の固定正本で算出済み全件を配信してよいことを確認する。算出済み全件の `review.assessment_sha256` は、受け取った `SOURCE_SHA` に対応する上の私有コピー `PINNED_SOURCE_FILE`（正本を再取得せず利用）から下の例のように抽出し、新規の私有ファイル `EXPECTED_IDS_FILE` に控えてから進む。検証先のAPIや表示用R2ファイルから期待集合を作らない。表示の作り直しは非公開正本を書き換えず、もう一方の市場の配信にも触れない。
 
 ```bash
 node -e 'const fs = require("node:fs");
 try {
-  const {schema_version, market, records} = JSON.parse(fs.readFileSync(0, "utf8"));
+  const body = fs.readFileSync(0);
+  if (require("node:crypto").createHash("sha256").update(body).digest("hex") !== process.argv[3]) throw Error();
+  const {schema_version, market, records} = JSON.parse(body.toString("utf8"));
   if (schema_version !== 1 || market !== process.argv[1] || !records?.length) throw Error();
   const ids = records.filter(r => r.assessment.current_value_per_share !== null)
     .map(({assessment, review}) => typeof assessment.current_value_per_share === "string" ? review.assessment_sha256 : null);
   if (ids.some(id => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) || new Set(ids).size !== ids.length) throw Error();
   fs.writeFileSync(process.argv[2], JSON.stringify(ids) + "\n", {flag: "wx", mode: 0o600});
-} catch { console.error("固定正本から期待IDを作成できません"); process.exitCode = 1; }' -- "${MARKET:?}" "${EXPECTED_IDS_FILE:?}" < "${PINNED_SOURCE_FILE:?}"
+} catch { console.error("固定正本から期待IDを作成できません"); process.exitCode = 1; }' -- "${MARKET:?}" "${EXPECTED_IDS_FILE:?}" "${SOURCE_SHA:?}" < "${PINNED_SOURCE_FILE:?}"
 ```
 
 ```bash
@@ -358,7 +361,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
   - 推定一株価値、結論、最も強い反証、見直し条件、七モデルの強弱と信頼度。金額を見積もれない上振れ・下振れも、原稿にある成立条件が残っているかを確かめる。
   - 各シナリオの一株損益は期末価値と分配、基準価格から符号と金額を確かめる。未評価を中立、未算出をゼロで埋めない。
 
-**失敗時**：正本のSHAが返らないだけでは、未保存とはみなさない。事前に控えたETagがあればR2のHEADで版の変化だけを確かめ、正本の版と配信対象が確認できるまで配信しない。正本の保存後に配信だけが失敗したら、保存し直さず、上の配信コマンドで現行の `main` から対象市場だけを同じ `SOURCE_SHA` で新規起動する（元のActions実行は再実行しない）。別の評価で正本が進んでいれば、対象の評価と他銘柄が残ることを確かめ、上の「配信は市場単位」に従い、未配信分も含め全件を配信してよいと確認した版だけを使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
+**失敗時**：正本のSHAが返らないだけでは、未保存とはみなさない。私有コピーへの出力に失敗した場合も保存済みの可能性があるため、正本を保存し直さず、確認済みの正本を使って続ける。事前に控えたETagがあればR2のHEADで版の変化だけを確かめ、正本の版と配信対象が確認できるまで配信しない。正本の保存後に配信だけが失敗したら、保存し直さず、上の配信コマンドで現行の `main` から対象市場だけを同じ `SOURCE_SHA` で新規起動する（元のActions実行は再実行しない）。別の評価で正本が進んでいれば、対象の評価と他銘柄が残ることを確かめ、上の「配信は市場単位」に従い、未配信分も含め全件を配信してよいと確認した版だけを使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
 
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧
