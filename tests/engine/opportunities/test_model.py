@@ -565,5 +565,27 @@ def test_report_context_is_required_for_new_reviews_and_separate_from_valuation(
     assert view["report_context"] == context
     assert view["rationale"] == cleared(previous).public_view()["rationale"]
     assert a.digest() != previous.digest()
+
+    # Old reviewed JSON keeps exactly the same digest and public projection.
+    old_digest = a.digest()
+    old_public = cleared(a).public_view()
+    null_background = draft(**valuation, report_context=context | {"company_background": None})
+    assert null_background.digest() == old_digest
+    assert cleared(null_background).public_view() == old_public
+    assert "company_background" not in a.model_dump(mode="json")["report_context"]
+
+    background = (
+        "The company began as a parts maker before developing its own inspection equipment."
+    )
+    new_context = context | {"company_background": background}
+    updated = draft(**valuation, report_context=new_context)
+    updated.require_new_reviewed_inputs()
+    assert updated.digest() != old_digest
+    updated_view = cleared(updated).public_view()
+    assert updated_view["report_context"] == new_context
+    assert updated_view["current_value_per_share"] == old_public["current_value_per_share"]
+    assert updated_view["value_discount"] == old_public["value_discount"]
+    with pytest.raises(ValidationError, match="company_background"):
+        draft(**valuation, report_context=context | {"company_background": ""})
     with pytest.raises(ValidationError, match="finance_and_growth"):
         draft(report_context={"company_overview": context["company_overview"]})

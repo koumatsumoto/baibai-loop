@@ -5,7 +5,7 @@ from pathlib import Path
 
 from baibai_web.contracts_export import INDEPENDENT_VIEWS, ROOT_VIEWS, build_schema
 from baibai_web.readmodel.models import DashboardView
-from baibai_web.readmodel.opportunities import OpportunityView
+from baibai_web.readmodel.opportunities import OpportunityReportContext, OpportunityView
 
 
 def test_materialized_route_keys_match_the_generated_root_contract():
@@ -28,3 +28,13 @@ def test_opportunity_serialization_does_not_require_unassessed_models():
     schema = build_schema()["$defs"]
     # Jobs may omit an unassessed model chart; this is not a zero or neutral assessment.
     assert "model_assessments" not in schema["OpportunityItem"]["required"]
+
+
+def test_company_background_is_optional_and_omitted_for_older_reports():
+    schema = build_schema()["$defs"]["OpportunityReportContext"]
+    assert "company_background" not in schema["required"]
+    existing = {"company_overview": "Products and customers.", "finance_and_growth": "Sales rose."}
+    prior = OpportunityReportContext.model_validate(existing)
+    assert prior.model_dump(mode="json") == existing
+    expanded = existing | {"company_background": "Began in industrial components."}
+    assert OpportunityReportContext.model_validate(expanded).model_dump(mode="json") == expanded

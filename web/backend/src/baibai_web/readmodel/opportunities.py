@@ -32,6 +32,9 @@ class OpportunityModelAssessment(BaseModel):
 
 class OpportunityReportContext(BaseModel):
     company_overview: str = Field(min_length=1)
+    company_background: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda background: background is None
+    )
     finance_and_growth: str = Field(min_length=1)
 
 
