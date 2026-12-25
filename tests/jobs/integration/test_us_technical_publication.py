@@ -291,6 +291,7 @@ def _us_wire(path):
 def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     ready_us_split, tmp_path, next_input
 ):
+    from baibai_jobs.integration.models import _unchanged_us
     from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
     key, ready = ready_us_split
@@ -353,6 +354,7 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     )
     assert read_publication(path=next_runs) is None
     assert _us_wire(prior) == before
+    assert _unchanged_us(prior, next_runs, disposition) is (next_input != "zero")
     if next_input == "zero":
         assert disposition == "published"
         latest = read_publication(path=next_runs, market="US")

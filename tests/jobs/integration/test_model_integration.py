@@ -501,7 +501,7 @@ def test_comparison_evidence_uses_only_previous_serving_pointer(
         assert source is None
 
 
-@pytest.mark.parametrize("advance", ["same-date", "older-asof", "stage-failure", "switch-failure"])
+@pytest.mark.parametrize("advance", ["same-date", "stage-failure", "switch-failure"])
 def test_next_runs_keeps_only_new_publication_after_success(integration, monkeypatch, advance):
     arguments, _ = integration
     store = arguments["store"]
@@ -511,10 +511,7 @@ def test_next_runs_keeps_only_new_publication_after_success(integration, monkeyp
         item = generation().model_copy(update={"generation_id": identity})
         publish_generation(item, path=path)
         policies.publish(discovery_publication_id(identity), empty_selection(identity))
-    # Same-as-of retries are distinct today. An exact newly published release is
-    # current even when its as-of is older than both of those retained generations.
-    if advance == "older-asof":
-        arguments["as_of"] = date(2026, 10, 22)
+    # Same-as-of corrections/retries still produce a distinct current publication.
     members = MachineMembers(
         market=MachineMember(key=machine_member_key("a" * 32, "market"), etag="m", size=1),
         runs=MachineMember(key=machine_member_key("a" * 32, "runs"), etag="r", size=1),
@@ -634,3 +631,14 @@ def test_cli_cannot_bootstrap_from_a_missing_or_Lake_only_head(tmp_path, monkeyp
     assert json.loads(notice.read_bytes())["models_ready"] is False
     integrate.assert_not_called()
     assert not store.put_keys
+
+
+def test_effective_date_admits_the_us_close_that_the_delayed_date_loses(tmp_path):
+    from baibai_jobs.integration.workflow_inputs import daily_effective_date
+
+    late = date(2026, 12, 24)
+    effective = date.fromisoformat(
+        daily_effective_date(late.isoformat(), "", '{"model_as_of":"2026-12-25"}')
+    )
+    assert not job._industry_applies_to_jp(tmp_path / "unused", us_session=late, as_of=late)
+    assert job._industry_applies_to_jp(tmp_path / "unused", us_session=late, as_of=effective)

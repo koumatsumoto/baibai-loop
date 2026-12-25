@@ -467,6 +467,34 @@ def _identity(format_name: str, root: str) -> InputSnapshot:
     )
 
 
+def same_economic_selection(
+    store: ObjectStore, previous: InputSnapshot, current: InputSnapshot
+) -> bool:
+    """Compare fixed membership and recipe, not the time the same selection was rebuilt."""
+
+    def membership(saved: InputSnapshot) -> dict[str, Any]:
+        saved = InputSnapshot.model_validate(vars(saved))
+        descriptor = saved.descriptor or {}
+        digest = descriptor.get("selection_sha256")
+        if (
+            saved.kind != "native_l1"
+            or descriptor.get("format") not in {"economic-input-v2", "economic-input-v3"}
+            or not isinstance(digest, str)
+        ):
+            raise ValueError("saved economic fixed selection is required")
+        root = json.loads(_read(store, digest))
+        # The hybrid root includes the recipe and inline body proof. Compare its
+        # complete representation (different encodings conservatively rebuild).
+        if descriptor["format"] == "economic-input-v3":
+            values, _, _ = unpack_root(root)
+            _Selection.model_validate(values)
+        else:
+            _Selection.model_validate(root)
+        return {key: value for key, value in root.items() if key != "evaluation_time"}
+
+    return membership(previous) == membership(current)
+
+
 def rebuild_economic_input(
     store: ObjectStore,
     source: Path,

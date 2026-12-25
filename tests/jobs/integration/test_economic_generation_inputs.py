@@ -293,3 +293,200 @@ def test_economic_fixed_input_failure_does_not_publish_generation_or_lake(
         job.integrate_models(**args)
     assert not args["runs"].exists()
     assert current_release_pointer_key() not in args["store"].values
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "identical",
+        "new-economic",
+        "new-price",
+        "prior-growth-window",
+        "failure",
+        "handoff",
+        "old-report",
+        "old-asof",
+    ],
+)
+def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
+    integration, tmp_path, monkeypatch, mode
+):
+    from datetime import UTC, datetime
+
+    import baibai_jobs.integration.sources as sources
+    from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
+    from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
+    from baibai_engine.machine_analysis.generation.edinet_inputs import (
+        read_edinet_input,
+        retain_edinet_input,
+    )
+
+    args = integration
+    store = args["store"]
+    prior = job.integrate_models(
+        **{**args, "growth_start": DAY if mode == "prior-growth-window" else None}
+    )
+    base = job.read_machine_current(store)
+    original_runs = args["runs"].read_bytes()
+    assert base.pointer is not None
+
+    class FixtureTransport:
+        def __new__(
+            cls, *, bucket, env=None, verify_put_with_head=True, socket_timeout_seconds=None
+        ):
+            return store
+
+    monkeypatch.setattr(job, "Boto3R2Store", FixtureTransport)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/baibai-loop")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF",
+        "example/baibai-loop/.github/workflows/cloud-daily-batch-current.yml@refs/heads/main",
+    )
+    monkeypatch.setenv("GITHUB_RUN_ID", "12")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    old = DAY - timedelta(days=1)
+    fixed = read_edinet_input(store, args["edinet_input"])
+    # Same two original heads with a different genuine freeze clock.
+    edinet = retain_edinet_input(
+        store,
+        fixed.lists,
+        fixed.archives,
+        selected_at=datetime.fromisoformat("2026-01-05T01:00:00+00:00"),
+    )
+    assert edinet != args["edinet_input"]
+    if mode == "new-economic":
+        seed(args["economic"], value="200000", at=CLOCK + timedelta(minutes=2))
+    if mode == "new-price":
+        # Same-session correction is new evidence, even though the effective
+        # generation date has not advanced. Commit a genuine native attempt.
+        received = datetime(2026, 1, 5, 7, 1, tzinfo=UTC)
+        page = JQuantsPage(
+            "daily_bars",
+            {"date": DAY.isoformat()},
+            received,
+            json.dumps(
+                {
+                    "data": [
+                        {
+                            "Code": "13010",
+                            "Date": DAY.isoformat(),
+                            "O": 100,
+                            "H": 104,
+                            "L": 100,
+                            "C": 103,
+                            "Vo": 1,
+                            "Va": 103,
+                            "AdjFactor": 1,
+                        }
+                    ]
+                }
+            ).encode(),
+        )
+        PriceL1(store, tmp_path / "native-price").commit(
+            (PriceAttempt("corrected-same-day", DAY, received, (page,)),)
+        )
+
+    report = tmp_path / "applied.json"
+    report.write_text(
+        json.dumps(
+            {
+                "asof": (old if mode == "old-report" else DAY).isoformat(),
+                "edinet_input": edinet.model_dump(),
+                "handoffs": [{"entry": {"source": "jpx", "stage_id": "new"}}]
+                if mode == "handoff"
+                else [],
+                "extractions": {"native_lists": {"exit_code": 1}} if mode == "failure" else {},
+                "external": None,
+                "external_failed": [],
+            }
+        )
+    )
+    notice = tmp_path / "notice.json"
+    listing = tmp_path / "current.json"
+    pinned_jp_listing(as_of=DAY, output=listing)
+    argv = [
+        "model-integration",
+        "--asof",
+        (old if mode == "old-asof" else DAY).isoformat(),
+        "--market",
+        str(args["market"]),
+        "--economic",
+        str(args["economic"]),
+        "--runs",
+        str(args["runs"]),
+        "--mirror",
+        str(args["mirror"]),
+        "--lease-handle",
+        str(args["lease_handle"]),
+        "--integration-report",
+        str(report),
+        "--notice-output",
+        str(notice),
+        "--daily-origin",
+        "--current-listing-master",
+        str(listing),
+    ]
+    if mode != "old-asof":
+        argv += ["--late-requested-asof", old.isoformat()]
+    writes = len(store.put_keys)
+    status = jobs_cli(argv)
+    result = json.loads(notice.read_bytes())
+    if mode in {"old-report", "old-asof"}:
+        assert status == 1
+        assert not result["models_ready"]
+        assert job.read_machine_current(store) == base
+        assert len(store.put_keys) == writes
+        return
+    assert status == 0
+    assert result["models_ready"] is True
+    assert result["asof"] == DAY.isoformat()
+    assert result["requested_asof"] == old.isoformat()
+    current = job.read_machine_current(store)
+    if mode in {"identical", "failure"}:
+        assert result["retained_current"] is True
+        assert current == base
+        assert current.payload == base.payload
+        assert args["runs"].read_bytes() == original_runs
+        assert result["generation_id"] == prior["generation_id"]
+        assert not any(
+            key.startswith(("machine/payloads/", "lake/manifests/"))
+            or key == current_release_pointer_key()
+            for key in store.put_keys[writes:]
+        )
+        # The actual source-seal CLI uses the retained pointer, then leaves a
+        # genuine native failure visible to source-check.
+        monkeypatch.setattr(sources, "Boto3R2Store", FixtureTransport)
+        monkeypatch.setattr(sources, "_load_handle", lambda _: None)
+        monkeypatch.setattr(sources, "verify_held", lambda *_: None)
+        assert (
+            sources.main(
+                [
+                    "seal",
+                    "--directory",
+                    str(tmp_path),
+                    "--lease-handle",
+                    str(args["lease_handle"]),
+                    "--daily-readback-notice",
+                    str(notice),
+                ]
+            )
+            == 0
+        )
+        assert json.loads(report.read_bytes())["canonical_generations"] == {
+            "lake_release_id": base.pointer.release_id,
+            "lake_manifest_sha256": base.pointer.manifest_sha256,
+        }
+        assert sources.main(["check", "--directory", str(tmp_path)]) == (mode == "failure")
+    else:
+        assert not result.get("retained_current")
+        assert current != base
+        assert current.pointer is not None
+        assert require_runs_publication(current.pointer, args["runs"]).as_of == DAY
+        assert read_generation(prior["generation_id"], path=args["runs"]) is None
+        if mode == "new-price":
+            with closing(sqlite3.connect(args["market"])) as conn:
+                assert conn.execute(
+                    "SELECT close FROM jquants_daily_bars WHERE ticker='1301' AND traded_at=?",
+                    (DAY.isoformat(),),
+                ).fetchone() == (103.0,)

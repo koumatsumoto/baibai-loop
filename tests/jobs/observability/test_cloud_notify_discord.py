@@ -1198,3 +1198,33 @@ def test_unknown_discovery_population_does_not_fall_back_to_old_candidate_count(
             "selection_method": "opportunity-discovery-v3",
         }
     ) == ["日本株のモデル生成: 完了 / 件数未確認"]
+
+
+def test_late_current_retention_does_not_report_a_new_machine_or_hide_failure():
+    from baibai_jobs.observability.discord import OUTCOME_DEGRADED, render_message
+
+    text = render_message(
+        outcome=OUTCOME_DEGRADED,
+        asof="2026-12-25",
+        failed_steps=["source-check"],
+        notice={
+            "asof": "2026-12-25",
+            "requested_asof": "2026-12-24",
+            "models_ready": True,
+            "retained_current": True,
+        },
+        url="https://example.test/run",
+        step_outcomes={
+            "machine-publication": "success",
+            "source-seal": "success",
+            "source-check": "failure",
+            "portfolio-views": "success",
+            "lease-release": "success",
+        },
+    )
+    assert "対象日: 2026-12-25" in text
+    assert "元の統合対象日: 2026-12-24" in text
+    assert "Machine・Lake公開 現行保持" in text
+    assert "source-check" in text
+    assert "生成・公開を省略" in text
+    assert "日本株のモデル生成: 完了" not in text

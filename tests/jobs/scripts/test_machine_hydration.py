@@ -99,9 +99,10 @@ def test_daily_preflight_gates_economic_but_hydration_only_gates_market_consumer
         < indexed["hydrate"][0]
         < indexed["source-integration"][0]
     )
-    assert indexed["pull"][1]["run"].strip() == (
-        "jobs/scripts/r2_transfer.sh pull-machine --daily-preflight"
-    )
+    pull = indexed["pull"][1]["run"]
+    assert "pulled=$(jobs/scripts/r2_transfer.sh pull-machine --daily-preflight)" in pull
+    assert "workflow_inputs daily-effective" in pull
+    assert '<<< "$pulled"' in pull
     assert "PUBLICATION_LEASE_HANDLE" in indexed["pull"][1]["env"]
     assert (
         indexed["hydrate"][1]["run"].strip()
