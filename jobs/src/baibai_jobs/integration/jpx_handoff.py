@@ -60,6 +60,29 @@ def export_handoff(
                 (collection, since.astimezone(UTC).isoformat(timespec="microseconds")),
             )
         )
+        if collection == "regulations" and bundles:
+            # A list replay must retain its same-batch optional receipts and
+            # exact reused prior originals referenced by the projection.
+            reason_ids: set[str] = set()
+            for bundle_id in bundles:
+                reason_ids.update(
+                    row[0]
+                    for row in raw.execute(
+                        "SELECT r.bundle_id FROM jpx_source_bundles r,jpx_source_bundles l "
+                        "WHERE l.bundle_id=? AND r.collection_name='regulation_reasons' "
+                        "AND r.started_at_utc=l.started_at_utc",
+                        (bundle_id,),
+                    )
+                )
+                reason_ids.update(
+                    row[0]
+                    for row in raw.execute(
+                        "SELECT DISTINCT reason_bundle_id FROM jpx_regulation_flags "
+                        "WHERE list_bundle_id=? AND reason_bundle_id IS NOT NULL",
+                        (bundle_id,),
+                    )
+                )
+            bundles = bundles + tuple(sorted(reason_ids))
         for table in ("jpx_source_bundles", "jpx_source_responses"):
             copy_originals(raw, target, table, [(key,) for key in bundles], selection="bundle_id")
     return bundles
@@ -83,9 +106,15 @@ def import_handoff(
                 "SELECT collection_name, asof_date FROM jpx_source_bundles WHERE bundle_id = ?",
                 (bundle_id,),
             ).fetchone()
-            if row is None or row[0] != collection:
+            if row is None or (
+                row[0] != collection
+                and not (collection == "regulations" and row[0] == "regulation_reasons")
+            ):
                 raise ValueError("JPX handoff differs from the selected collection")
-            scopes.add(row[1] if collection == "regulations" else "current")
+            if row[0] == collection:
+                scopes.add(row[1] if collection == "regulations" else "current")
+        if not scopes:
+            raise ValueError("JPX handoff requires the parent collection")
         with conn:
             added = sum(
                 copy_originals(

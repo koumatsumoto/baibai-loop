@@ -5,7 +5,11 @@ from __future__ import annotations
 from typing import Literal
 
 type ScreeningLane = Literal[
-    "growth_research", "input_review", "alternative_financial_research", "no_current_hypothesis"
+    "growth_research",
+    "input_review",
+    "alternative_financial_research",
+    "no_current_hypothesis",
+    "conditional_event_research",
 ]
 
 
@@ -15,7 +19,10 @@ def financial_screening_lane(
     technical_match: bool,
     financial_path_match: bool,
     financial_input_review: bool = False,
+    nonpublic_related: bool = False,
 ) -> ScreeningLane:
+    if nonpublic_related:
+        return "conditional_event_research"
     if growth_state == "research_candidate":
         return "growth_research"
     if growth_state == "input_unresolved" and (

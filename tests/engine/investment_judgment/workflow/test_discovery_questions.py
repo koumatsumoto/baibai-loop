@@ -75,6 +75,7 @@ def test_observed_zero_missing_price_and_non_neutral_coverage_remain_separate():
         "reinvestment": 1,
         "reported_assets": 2,
         "capital_change": 1,
+        "conditional_event": 0,
         "input_gap": 5,
         "technical_only": 0,
         "outside_display": 5,
@@ -569,3 +570,69 @@ def test_cli_implicit_discovery_stops_at_newest_old_index(
         decompress.assert_not_called()
     assert runs.read_bytes() == before
     assert not app.exists()
+
+
+def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    gen, source, _ = seed_archived_context(runs)
+    event = {
+        "flag": "監理銘柄（確認中）",
+        "reason_kind": "nonpublic_related",
+        "observed_on": "2026-01-05",
+        "observed_at": "2026-01-05T10:00:00+00:00",
+        "designated_on": "2025-12-30",
+        "list_bundle_id": "list",
+        "list_resource_name": "整理銘柄",
+        "reason_bundle_id": "reason",
+        "reason_resource_name": "reason:2345",
+    }
+    rows = tuple(
+        observation(
+            ticker,
+            screening_lane="conditional_event_research" if ticker == "2345" else "growth_research",
+            financial_state="research_candidate",
+            matched_paths={"financial": [], "growth": ["profit_growth"]},
+            price=1240,
+            price_ready=True,
+            **({"nonpublic_event": event} if ticker == "2345" else {}),
+        )
+        for ticker in source.universe_tickers
+    )
+    sid = discovery_publication_id(gen.generation_id)
+    ScreeningSelectionStore(runs).publish(
+        sid,
+        ScreeningSelection(
+            gen.generation_id,
+            source.universe_tickers,
+            DiscoverySelection(DiscoveryPolicy(), rows, {}),
+        ),
+    )
+    args = [
+        "selection-context",
+        "--scope",
+        "discover_new",
+        "--request",
+        "非公開化の別条件",
+        "--runs-path",
+        str(runs),
+        "--screening-selection-id",
+        sid,
+    ]
+    now = datetime.now(UTC) + timedelta(seconds=1)
+
+    def cli(*extra):
+        assert main([*args, *extra], now=now) == 0
+        return json.loads(capsys.readouterr().out)["discovery"]
+
+    events = cli("--discovery-question", "conditional_event")
+    assert [r["ticker"] for r in events["rows"]] == ["2345"]
+    assert events["rows"][0]["observations"]["nonpublic_event"] == event
+    usual = cli("--discovery-question", "earning_power")
+    assert [r["ticker"] for r in usual["rows"]] == [
+        t for t in source.universe_tickers if t != "2345"
+    ]
+    universe = cli("--discovery-question", "universe")
+    assert [r["ticker"] for r in universe["rows"]] == list(source.universe_tickers)
+    details = cli("--compare-ticker", "2345")
+    assert details["rows"][0]["nonpublic_event"] == event
+    assert "非該当を証明せず" in details["basis"]

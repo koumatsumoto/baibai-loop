@@ -195,7 +195,7 @@ def test_empty_regulation_day_is_checked_and_other_days_do_not_replace_its_scope
         row = conn.execute("SELECT * FROM jpx_regulation_flags LIMIT 1").fetchone()
         conn.execute("DELETE FROM jpx_regulation_flags WHERE asof_date=?", (str(DAY),))
         conn.execute(
-            "INSERT INTO jpx_regulation_flags VALUES(?,?,?,?,?)",
+            "INSERT INTO jpx_regulation_flags VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (str(DAY - timedelta(days=1)), *row[1:]),
         )
     expected = verification.capture_publication(database, [bundle])
@@ -203,7 +203,7 @@ def test_empty_regulation_day_is_checked_and_other_days_do_not_replace_its_scope
     arguments = {"expected": expected, "directory": tmp_path / "read", "generations": generations}
     assert verification.verify_publication(store, **arguments)["jpx.regulation_flags"] == 0
     with closing(open_connection(database)) as conn, conn:
-        conn.execute("INSERT INTO jpx_regulation_flags VALUES(?,?,?,?,?)", row)
+        conn.execute("INSERT INTO jpx_regulation_flags VALUES(?,?,?,?,?,?,?,?,?,?,?)", row)
     arguments["generations"] = publish(identity="not-empty")
     with pytest.raises(LakePublishError, match="readback differs"):
         verification.verify_publication(store, **arguments)

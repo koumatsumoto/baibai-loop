@@ -1,10 +1,13 @@
 """JPX公開観測の純粋な型・予定選択とエラー。取得・保存処理は読み込まない。"""
 
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime
+from typing import Literal
 
 from pydantic import ConfigDict, Field
 from pydantic.dataclasses import dataclass
+
+ReasonKind = Literal["nonpublic_related", "other", "unknown"]
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
 
@@ -14,9 +17,24 @@ class JPXProviderError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
+class JPXSupervisionObservation:
+    ticker: str
+    flag: str
+    designated_on: date
+    reason_kind: ReasonKind
+    list_bundle_id: str
+    list_resource_name: str
+    reason_bundle_id: str | None
+    reason_resource_name: str | None
+    fetched_at: datetime
+
+
+@dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
 class JPXRegulationSnapshot:
     flags_by_ticker: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
     source_names: tuple[str, ...] = ()
+    supervision_observed: bool = False
+    supervision: tuple[JPXSupervisionObservation, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)

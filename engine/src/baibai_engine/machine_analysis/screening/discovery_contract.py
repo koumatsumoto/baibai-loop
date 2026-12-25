@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Annotated, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Annotated, Final, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt, TypeAdapter, with_config
+
+from baibai_engine.machine_analysis.models.market_context.nonpublic_event import NonpublicEvent
 
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
@@ -74,6 +76,8 @@ class DiscoveryRow(TypedDict):
     expected_price_date: str | None
     basis: str | None
     price_ready: bool
+    # Omission is no positive saved evidence (not proof that a TOB is absent).
+    nonpublic_event: NotRequired[NonpublicEvent]
 
 
 @dataclass(frozen=True, slots=True)

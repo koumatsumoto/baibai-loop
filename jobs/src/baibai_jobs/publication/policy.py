@@ -1,5 +1,8 @@
 """Production publication requirements, distinct from generic manifest integrity."""
 
+from baibai_engine.machine_analysis.observations.disclosures.snapshot_contracts import (
+    JPX_REGULATION_FLAGS,
+)
 from baibai_engine.machine_analysis.observations.external_assessments.identity import (
     ANALYST_FORECAST_DATASET,
     ANALYST_RATING_DATASET,
@@ -211,6 +214,14 @@ def edinet_metrics_contract_is_current(manifest: ReleaseManifest) -> bool | None
     """Compare the wire version; required presence belongs to release admission."""
     entry = manifest.datasets.get(EDINET_METRICS.name)
     return None if entry is None else entry.contract_version == EDINET_METRICS.contract_version
+
+
+def jpx_regulation_contract_is_current(manifest: ReleaseManifest) -> bool | None:
+    """Historical JPX flags have no retained designation-reason fields."""
+    entry = manifest.datasets.get(JPX_REGULATION_FLAGS.name)
+    return (
+        None if entry is None else entry.contract_version == JPX_REGULATION_FLAGS.contract_version
+    )
 
 
 def release_policy_for_profile(profile: ReleaseProfile) -> ReleasePolicy:

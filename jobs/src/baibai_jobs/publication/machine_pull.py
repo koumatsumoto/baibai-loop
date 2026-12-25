@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -13,6 +14,10 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from baibai_engine.machine_analysis.observations.disclosures.snapshot_contracts import (
+    JPX_REGULATION_FLAGS,
+    JPX_REGULATION_FLAGS_V1,
+)
 from baibai_engine.storage.filesystem import fsync_directory
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
@@ -35,9 +40,13 @@ from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import validate_snapshot
 from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
-from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION
+from baibai_engine.storage.sqlite.source_cache.schema import (
+    SQLITE_SCHEMA_VERSION,
+    validate_current_schema,
+)
+from baibai_jobs.integration.workflow_inputs import validate_jpx_regulation_transition
 from baibai_jobs.publication.datasets import LAKE_DATASETS
-from baibai_jobs.publication.lease import _load_handle, verify_held
+from baibai_jobs.publication.lease import PublicationLeaseHandle, _load_handle, verify_held
 from baibai_jobs.publication.machine_current import (
     MachineMemberUnavailable,
     machine_publication_ids,
@@ -46,6 +55,7 @@ from baibai_jobs.publication.machine_current import (
 )
 from baibai_jobs.publication.policy import (
     edinet_metrics_contract_is_current,
+    jpx_regulation_contract_is_current,
     release_policy_for_profile,
 )
 from baibai_jobs.publication.snapshot_release import PointerSnapshot, read_pointer_snapshot
@@ -61,8 +71,44 @@ class PulledMachine:
     model_as_of: date | None = None
 
 
+# Retire this one-time pinned working-copy transition after Market56/JPX v2 readback.
+def _transition_pin(handle: PublicationLeaseHandle | None) -> str | None:
+    raw = os.environ.get("JPX_REGULATION_TRANSITION", "")
+    if not raw:
+        return None
+    validate_jpx_regulation_transition(
+        raw, edinet_acceptance=os.environ.get("EDINET_METRICS_ACCEPTANCE", "")
+    )
+    if handle is None or handle.purpose != "daily":
+        raise ValueError("JPX regulation transition requires the daily publication lease")
+    if SQLITE_SCHEMA_VERSION != 56 or JPX_REGULATION_FLAGS.contract_version != 2:
+        raise ValueError("JPX regulation transition is only Market55/JPX v1 to Market56/JPX v2")
+    return raw
+
+
+def _prepare_v56_market(market: Path) -> None:
+    # Only the disposable, verified current download is modified. Historical
+    # observations retain NULL designation evidence and original source coverage.
+    old_names = {column.name for column in JPX_REGULATION_FLAGS_V1.columns}
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for column in JPX_REGULATION_FLAGS.columns:
+            if column.name not in old_names:
+                connection.execute(
+                    f"ALTER TABLE jpx_regulation_flags ADD COLUMN {column.name} TEXT"  # nosec B608
+                )
+        connection.execute("PRAGMA user_version=56")
+        validate_current_schema(connection)
+    if validate_snapshot(market) != 56:
+        raise sqlite3.DatabaseError("prepared JPX Market schema differs")
+
+
 def resolve_machine_lake(
-    source: LakeObjectSource, pointer: LakeReleasePointer, *, portfolio_only: bool = False
+    source: LakeObjectSource,
+    pointer: LakeReleasePointer,
+    *,
+    portfolio_only: bool = False,
+    transition_pin: str | None = None,
 ) -> FixedRelease:
     """Validate the pinned release under production policy, including for portfolio reads."""
     release = resolve_policy_release(
@@ -70,6 +116,17 @@ def resolve_machine_lake(
     )
     if not portfolio_only and edinet_metrics_contract_is_current(release.manifest) is False:
         raise LakePublishError("current Market requires the current EDINET metrics contract")
+    if transition_pin is not None:
+        entry = release.manifest.datasets.get(JPX_REGULATION_FLAGS.name)
+        if (
+            portfolio_only
+            or pointer.manifest_sha256 != transition_pin
+            or entry is None
+            or entry.contract_version != 1
+        ):
+            raise LakePublishError("JPX transition requires the explicitly pinned v1 predecessor")
+    elif not portfolio_only and jpx_regulation_contract_is_current(release.manifest) is False:
+        raise LakePublishError("current Market requires the current JPX regulation contract")
     return release
 
 
@@ -80,6 +137,7 @@ def pull_current_machine(
     *,
     directory: Path,
     portfolio_only: bool = False,
+    transition_pin: str | None = None,
 ) -> Iterator[PulledMachine]:
     """Expose no working files until every requested member has been accepted together.
 
@@ -92,7 +150,9 @@ def pull_current_machine(
         pointer = before.pointer
         if pointer is None or pointer.machine is None:
             raise MachineMemberUnavailable("current does not name a machine pair")
-        release = resolve_machine_lake(source, pointer, portfolio_only=portfolio_only)
+        release = resolve_machine_lake(
+            source, pointer, portfolio_only=portfolio_only, transition_pin=transition_pin
+        )
         with tempfile.TemporaryDirectory(dir=directory, prefix=".machine-pull-") as tmp:
             market = Path(tmp) / "market.sqlite"
             runs = None if portfolio_only else Path(tmp) / "runs.sqlite"
@@ -115,13 +175,18 @@ def pull_current_machine(
                     raise
                 before = replacement
                 continue
-            if validate_snapshot(market) != SQLITE_SCHEMA_VERSION:
+            expected_schema = 55 if transition_pin is not None else SQLITE_SCHEMA_VERSION
+            if validate_snapshot(market) != expected_schema:
                 raise sqlite3.DatabaseError("current Market requires the current SQLite schema")
             require_market_origin(pointer, market)
             model_as_of = None
             if runs is not None:
                 validate_snapshot(runs)
                 model_as_of = require_runs_publication(pointer, runs).as_of
+            if transition_pin is not None:
+                if read_pointer_snapshot(store).precondition != before.precondition:
+                    raise LakePublishError("current Machine moved during JPX transition pull")
+                _prepare_v56_market(market)
             yield PulledMachine(before, release, market, runs, model_as_of)
             return
 
@@ -174,6 +239,7 @@ def _install_working_files(pulled: PulledMachine, *, market: Path, runs: Path | 
 
 def _pull(args: argparse.Namespace) -> dict[str, object]:
     handle = None if args.lease_handle is None else _load_handle(args.lease_handle)
+    transition_pin = _transition_pin(handle) if args.mode == "daily" else None
     with (
         closing(Boto3R2Store(bucket=args.bucket)) as store,
         open_lake_source(mirror=args.mirror, bucket=args.bucket) as source,
@@ -186,6 +252,7 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
             source,
             directory=args.market.parent,
             portfolio_only=args.mode == "portfolio",
+            transition_pin=transition_pin,
         ) as pulled:
             hydrated_datasets = 0
             if session is not None:
@@ -209,6 +276,8 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
                 "release_manifest_sha256": pulled.release.manifest_sha256,
                 "hydrated_datasets": hydrated_datasets,
             }
+            if transition_pin is not None:
+                result["jpx_regulation_transition"] = "Market55/JPX-v1-to-Market56/JPX-v2"
             if pulled.runs is not None:
                 assert pulled.current.pointer is not None
                 generation, selection = machine_publication_ids(pulled.current.pointer)
@@ -224,6 +293,7 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
 def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
     """Use the exact embedded origin from the paired pull, under the same daily lease."""
     handle = _load_handle(args.lease_handle)
+    transition_pin = _transition_pin(handle)
     origin = read_lake_store_origin(args.market)
     if origin is None:
         raise LakePublishError("daily pulled Market has no fixed Lake origin")
@@ -238,11 +308,25 @@ def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
         lake_session() as session,
     ):
         verify_held(store, handle)
-        release = resolve_machine_lake(source, pointer)
+        release = resolve_machine_lake(source, pointer, transition_pin=transition_pin)
+        if transition_pin is not None:
+            current = read_pointer_snapshot(store).pointer
+            if current is None or current.machine is None:
+                raise LakePublishError("JPX transition lost its current Machine pair")
+            require_market_origin(current, args.market)
+            with closing(
+                sqlite3.connect(f"{args.market.resolve().as_uri()}?mode=ro", uri=True)
+            ) as connection:
+                validate_current_schema(connection)
 
         def still_working_origin() -> tuple[str, str]:
             verify_held(store, handle)
             require_market_origin(pointer, args.market)
+            if transition_pin is not None:
+                current = read_pointer_snapshot(store).pointer
+                if current is None or current.machine is None:
+                    raise LakePublishError("JPX transition lost its current Machine pair")
+                require_market_origin(current, args.market)
             return origin.release_id, origin.release_manifest_sha256
 
         return hydrate_release(

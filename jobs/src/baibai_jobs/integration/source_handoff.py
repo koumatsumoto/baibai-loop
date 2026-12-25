@@ -108,6 +108,54 @@ def _replay(source: str, database: Path, directory: Path) -> ReplayResult:
     )
 
 
+def _prior_jpx_regulation_receipts(asof: date, started: datetime, directory: Path) -> Path | None:
+    """Reuse one exact same-owner original packet, never the market projection."""
+    import hashlib
+
+    from baibai_engine.storage.objects.json import read_write_once_private
+    from baibai_jobs.acquisition.economic_staging import stage_prefix
+    from baibai_jobs.acquisition.receipts import available_handoffs
+
+    with closing(
+        Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
+    ) as store:
+        entries = available_handoffs(
+            store, source="jpx-regulations", market=True, include_integrated=True
+        )
+        for entry in reversed(entries):
+            if (
+                entry.get("invalid")
+                or entry.get("late_before_integrated")
+                or date.fromisoformat(str(entry["asof"])) > asof
+                or datetime.fromisoformat(str(entry["started_at"])) >= started
+            ):
+                continue
+            stage = str(entry["stage_id"])
+            digest = str(entry["manifest_sha256"])
+            fixed = read_write_once_private(
+                store, stage_prefix(stage, market=True) + "/handoff.json"
+            )
+            if fixed is None or hashlib.sha256(fixed.payload).hexdigest() != digest:
+                raise LakePublishError("JPX regulation prior handoff identity differs")
+            report = json.loads(fixed.payload)["result"]
+            if report.get("supervision_list_status") != "received":
+                if report.get("acquisition", {}).get("status") == "received":
+                    # Older successful packet predates the reason contract.
+                    return None
+                continue
+            target = directory / "prior-regulation-receipts"
+            load_handoff(
+                store,
+                stage,
+                target,
+                market=True,
+                expected_market_source="jpx-regulations",
+                expected_manifest_sha256=digest,
+            )
+            return target / "receipts.sqlite"
+    return None
+
+
 def _acquire_edinet_lists(asof: date, directory: Path) -> bool:
     from baibai_engine.data_collection.providers.edinet.http import EDINETHTTP
     from baibai_engine.data_collection.providers.edinet.list_native import EdinetListL1
@@ -638,7 +686,15 @@ def main(argv: list[str] | None = None) -> int:
                 from baibai_jobs.acquisition.jpx_native import acquire as acquire_jpx
 
                 with closing(JPXHTTP()) as client:
-                    ok = acquire_jpx(args.source, args.asof, directory, client)
+                    ok = acquire_jpx(
+                        args.source,
+                        args.asof,
+                        directory,
+                        client,
+                        prior_loader=lambda asof, started: _prior_jpx_regulation_receipts(
+                            asof, started, directory
+                        ),
+                    )
                 _workflow_output("stage_ready=true")
                 return int(not ok)
             if args.command == "acquire":

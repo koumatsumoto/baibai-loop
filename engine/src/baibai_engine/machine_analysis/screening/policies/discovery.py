@@ -9,6 +9,9 @@ from typing import cast
 from pydantic import JsonValue
 
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
+from baibai_engine.machine_analysis.models.market_context.nonpublic_event import (
+    parse_nonpublic_event,
+)
 from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
 from baibai_engine.machine_analysis.screening.discovery_contract import (
     BookEquity,
@@ -53,6 +56,9 @@ def project_discovery_row(
         source[model.model_id] = model.payload
 
     market = source.get("market_context", {})
+    nonpublic_event = parse_nonpublic_event(
+        market.get("nonpublic_event"), as_of=metadata.as_of, cutoff=metadata.evaluation_time
+    )
     financial = source.get("company_financials", {})
     technical = evaluate_technical_strategy(
         source.get("technical_analysis", {}), market, as_of=metadata.as_of
@@ -90,7 +96,7 @@ def project_discovery_row(
     expected = technical.expected_price_date
     day = _text(price.get("resolved_date"))
     basis = _text(price.get("price_basis"))
-    return DiscoveryRow(
+    row = DiscoveryRow(
         ticker=ticker,
         models_recorded=bool(models),
         name=_text(master.get("name")),
@@ -100,6 +106,7 @@ def project_discovery_row(
             technical_match=t_state == "matched",
             financial_path_match=bool(f_routes),
             financial_input_review=financial_gap is not None,
+            nonpublic_related=nonpublic_event is not None,
         ),
         financial_state=g_state,
         technical_state=t_state,
@@ -147,6 +154,9 @@ def project_discovery_row(
             else None
         ),
     )
+    if nonpublic_event is not None:
+        row["nonpublic_event"] = nonpublic_event
+    return row
 
 
 def evaluate_discovery_rows(

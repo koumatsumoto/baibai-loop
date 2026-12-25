@@ -865,3 +865,42 @@ def test_distinct_prior_native_period_tie_cannot_invent_growth_even_at_same_valu
     assert active(row, "business_expansion") is None
     assert active(row, "operating_recovery") is None
     assert canonical_json(growth) == before
+
+
+def test_nonpublic_event_is_separate_research_without_changing_observations():
+    data = payloads()
+    before = project(data)
+    event = {
+        "flag": "監理銘柄（確認中）",
+        "reason_kind": "nonpublic_related",
+        "observed_on": "2026-01-05",
+        "observed_at": "2026-01-05T10:00:00+00:00",
+        "designated_on": "2025-12-30",
+        "list_bundle_id": "source-list",
+        "list_resource_name": "整理銘柄",
+        "reason_bundle_id": "source-reason",
+        "reason_resource_name": "reason:1234",
+    }
+    data["market_context"]["nonpublic_event"] = event
+    current = project(data)
+    assert current == {
+        **before,
+        "screening_lane": "conditional_event_research",
+        "nonpublic_event": event,
+    }
+    assert current["coordinates"] == before["coordinates"]
+    selection = evaluate_discovery_rows(metadata(), tickers=("1234",), rows={"1234": current})
+    codec = TypeAdapter(ScreeningSelection)
+    assert codec.validate_python(codec.dump_python(selection, mode="json")) == selection
+    assert selection.universe_tickers == ("1234",)
+    # Generic supervisory designation, unresolved/nonpositive reason and future evidence
+    # do not exclude an otherwise ordinary discovery candidate.
+    for changed in (
+        {"flag": "監理銘柄（審査中）"},
+        {"reason_kind": "other"},
+        {"reason_kind": "unknown"},
+        {"reason_bundle_id": None},
+        {"observed_at": "2026-01-05T13:00:00+00:00"},
+    ):
+        data["market_context"]["nonpublic_event"] = {**event, **changed}
+        assert project(data) == before
