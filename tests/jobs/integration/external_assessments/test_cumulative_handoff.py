@@ -28,6 +28,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.external_assessment_ready import (
+    _pending_ready,
     acknowledged_bundles,
     acknowledgement_key,
     available_ready,
@@ -88,6 +89,92 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert available_ready(store) == ([], [])
     assert acknowledgement_key(plan, first) in store.get_keys
     assert not any("/confirmed-stages/" in key for key in store.get_keys)
+
+    # Reproduce the former initial terminal probe on the same fixed, acknowledged plan.
+    # The actual scan now uses its listing instead; the three create-only reads remain.
+    checked = CheckedMemoryR2Store()
+    checked.values.update(store.values)
+    marker_key = staging.prefix(plan.run_id) + "/published.json"
+    ack_key = acknowledgement_key(plan, first)
+    plan_key = staging.prefix(plan.run_id) + "/plan.json"
+    assert (
+        _pending_ready(checked, plan.run_id, [first["key"]], {ack_key}, terminal_listed=True)
+        is None
+    )
+    assert checked.get_keys == [plan_key, marker_key, first["key"], ack_key]
+    checked.get_keys.clear()
+    assert available_ready(checked) == ([], [])
+    assert checked.get_keys == [plan_key, first["key"], ack_key]
+    assert not checked.head_keys
+    assert not checked.put_keys
+
+    # A terminal may complete after LIST. Exact ACK independently proves no new
+    # adoption; the next inventory sees and checks that actual terminal.
+    get = checked.get_checked_object
+    with monkeypatch.context() as patch:
+
+        def terminal_after_listing(key, *, max_bytes):
+            result = get(key, max_bytes=max_bytes)
+            if key == first["key"]:
+                checked.store_object(
+                    marker_key,
+                    json.dumps(
+                        {
+                            "format": staging.PUBLISHED_FORMAT,
+                            "plan_sha256": plan.plan_sha256,
+                            "release_id": "published-release",
+                            "release_manifest_sha256": "1" * 64,
+                            "expected_pairs": len(plan.tickers) * len(plan.sources),
+                            "observations": 1,
+                            "readback": "verified",
+                        }
+                    ).encode(),
+                )
+            return result
+
+        patch.setattr(checked, "get_checked_object", terminal_after_listing)
+        checked.get_keys.clear()
+        assert available_ready(checked) == ([], [])
+        assert checked.get_keys == [plan_key, first["key"], ack_key]
+    checked.get_keys.clear()
+    assert available_ready(checked) == ([], [])
+    assert checked.get_keys == [plan_key, marker_key]
+
+    # A terminal actually listed is still independently validated, even with exact ACK.
+    terminal_body = checked.values[marker_key].body
+    checked.store_object(marker_key, b"{}")
+    checked.get_keys.clear()
+    assert available_ready(checked) == ([], [{"run_id": plan.run_id, "reason": "ValueError"}])
+    assert checked.get_keys == [plan_key, marker_key]
+
+    # A listed READY disappearing after the listing is not success by itself.
+    # Only an actual valid terminal can resolve that closure window.
+    for completed in (True, False):
+        racing = CheckedMemoryR2Store()
+        racing.values.update(store.values)
+        read = racing.get_checked_object
+        with monkeypatch.context() as patch:
+
+            def missing_ready(key, *, max_bytes, racing=racing, completed=completed, read=read):
+                if key == first["key"]:
+                    racing.values.pop(key)
+                    if completed:
+                        racing.store_object(marker_key, terminal_body)
+                return read(key, max_bytes=max_bytes)
+
+            patch.setattr(racing, "get_checked_object", missing_ready)
+            assert available_ready(racing) == (
+                [],
+                [] if completed else [{"run_id": plan.run_id, "reason": "ValueError"}],
+            )
+        assert racing.get_keys == [plan_key, first["key"], marker_key]
+
+    # A listed ACK cannot suppress its own invalid body.
+    bad_ack = CheckedMemoryR2Store()
+    bad_ack.values.update(store.values)
+    bad_ack.store_object(ack_key, b"{}")
+    assert available_ready(bad_ack) == ([], [{"run_id": plan.run_id, "reason": "ValueError"}])
+    assert bad_ack.get_keys == [plan_key, first["key"], ack_key]
 
     # Same key with different ready bytes has no receipt. Explicit replay always needs the stage.
     marker = json.loads(store.values[first["key"]].body)

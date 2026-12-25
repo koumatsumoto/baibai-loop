@@ -12,7 +12,7 @@ from tests.jobs.integration.external_assessments.test_cumulative_handoff import 
     make_partial,
 )
 
-from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.storage.objects.r2 import LakePublishError, R2Error
 from baibai_jobs.acquisition.external_assessments.staging import prefix
 from baibai_jobs.integration.external_assessment_ready import (
     acknowledgement_key,
@@ -156,6 +156,8 @@ def test_valid_terminal_before_or_during_scan_prevents_adoption(
         store.store_object(key, terminal(plan))
 
     def listed(_):
+        if published_before_scan:
+            yield key, 0
         yield first["key"], 0
         if not published_before_scan:
             store.store_object(key, terminal(plan))
@@ -170,20 +172,20 @@ def test_valid_terminal_before_or_during_scan_prevents_adoption(
         assert second["key"] not in store.get_keys
 
 
-def test_terminal_created_after_first_read_supersedes_pending_selection(publication, monkeypatch):
-    initial, plan, _, _ = cumulative_pair(publication)
+def test_terminal_created_after_discovery_supersedes_pending_selection(publication, monkeypatch):
+    initial, plan, _, second = cumulative_pair(publication)
     store = CheckedMemoryR2Store()
     store.values.update(initial.values)
     marker = prefix(plan.run_id) + "/published.json"
     get = store.get_checked_object
 
-    def seal_after_miss(key, *, max_bytes):
+    def seal_during_ready_validation(key, *, max_bytes):
         result = get(key, max_bytes=max_bytes)
-        if key == marker and result is None:
+        if key == second["key"]:
             store.store_object(marker, terminal(plan))
         return result
 
-    monkeypatch.setattr(store, "get_checked_object", seal_after_miss)
+    monkeypatch.setattr(store, "get_checked_object", seal_during_ready_validation)
     assert available_ready(store) == ([], [])
     assert store.get_keys.count(marker) == 2
     assert marker not in store.head_keys
@@ -268,3 +270,18 @@ def test_selecting_overlapping_stages_does_not_rewalk_accounted_rows(publication
     monkeypatch.setattr(ready, "require_extension", compare)
     assert available_ready(store) == ([latest], [])
     assert visits == {}
+
+
+def test_incomplete_list_cannot_prove_terminal_absence(publication, monkeypatch):
+    store, _, first, _ = cumulative_pair(publication)
+
+    def interrupted(_):
+        yield first["key"], 0
+        raise R2Error("listing interrupted")
+
+    monkeypatch.setattr(store, "iter_objects", interrupted)
+    with pytest.raises(R2Error, match="listing interrupted"):
+        available_ready(store)
+    assert store.get_keys == []
+    assert store.head_keys == []
+    assert store.put_keys == []
