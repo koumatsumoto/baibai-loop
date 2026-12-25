@@ -171,9 +171,9 @@ def market_basis_is_confirmed(
                 return False
             # Price-row dates cannot prove session completeness: a missing whole
             # exchange session could otherwise hide its corporate action.
+            # The cutoff can be a confirmed non-trading day (e.g. Sunday
+            # before a Monday fill); only open sessions require stored rows.
             sessions = tuple(day.day.isoformat() for day in calendar if day.is_business_day)
-            if not sessions or sessions[-1] != through_date.isoformat():
-                return False
             covered_dates = tuple(
                 str(row[0]) for row in bar_rows if str(row[0]) <= through_date.isoformat()
             )
