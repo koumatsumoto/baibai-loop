@@ -1,4 +1,4 @@
-"""Read one Japanese cash-equity close, from J-Quants or an already retained attempt."""
+"""Read Japanese cash-equity closes from J-Quants or one retained attempt."""
 
 from __future__ import annotations
 
@@ -30,12 +30,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="baibai-jobs jquants-observe-close",
         description=(
-            "Read one J-Quants row after the scheduled close. Does not retain a new body "
+            "Read J-Quants rows after the scheduled close. Does not retain a new body "
             "or establish listing class, screening adoption, or a trade."
         ),
     )
     parser.add_argument(
-        "--ticker", type=normalize_ticker, required=True, help="four-character JP code"
+        "--ticker",
+        action="append",
+        type=normalize_ticker,
+        required=True,
+        help="four-character JP code; repeat only with one retained full-day attempt",
     )
     parser.add_argument(
         "--session", type=date.fromisoformat, required=True, help="JPX session date (YYYY-MM-DD)"
@@ -73,9 +77,9 @@ def _exact_row(rows: list[dict[str, Any]], code: str, dates: tuple[str, ...]) ->
     return rows[0]
 
 
-def _retained_row(
-    path: Path, pinned_sha256: str, ticker: str, session: date
-) -> tuple[JQuantsPage, dict[str, Any], datetime]:
+def _retained_rows(
+    path: Path, pinned_sha256: str, tickers: list[str], session: date
+) -> tuple[dict[str, tuple[dict[str, Any], datetime, str]], datetime]:
     from baibai_engine.data_collection.providers.jquants.full_day_native import (
         complete_full_day_content,
     )
@@ -102,70 +106,127 @@ def _retained_row(
         raise JQuantsAcquisitionError(wrong_scope) from error
     if not attempt.started_after_close:
         raise JQuantsAcquisitionError(wrong_scope)
-    code = ticker + "0"
     day = session.isoformat()
-    # The native price projection also accepts this exact midnight representation.
-    row = _exact_row([r for r in rows if r.get("Code") == code], code, (day, day + "T00:00:00"))
-    # The requested row is unique across the complete chain. The receipt of the
-    # containing page can precede completion of the full request.
-    page = (
-        request.pages[0]
-        if len(request.pages) == 1
-        else next(p for p in request.pages if any(r.get("Code") == code for r in page_records(p)))
-    )
-    return page, row, request.received_at
+    requested = {ticker + "0": ticker for ticker in tickers}
+    matches: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        code = row.get("Code")
+        if isinstance(code, str) and code in requested:
+            matches.setdefault(code, []).append(row)
+    # Any ambiguous requested row invalidates the evidence, even in a batch.
+    exact = {
+        code: _exact_row(items, code, (day, day + "T00:00:00")) for code, items in matches.items()
+    }
+    retained: dict[str, tuple[dict[str, Any], datetime, str]] = {}
+    for page in request.pages:
+        # Every matched row is unique across the complete chain. Hash its
+        # containing page once, retaining the distinct final request clock.
+        codes = (
+            list(exact)
+            if len(request.pages) == 1
+            else [
+                code
+                for row in page_records(page)
+                if isinstance(code := row.get("Code"), str) and code in exact
+            ]
+        )
+        if codes:
+            digest = hashlib.sha256(page.body).hexdigest()
+            for code in codes:
+                retained[requested[code]] = (exact[code], page.received_at, digest)
+    return retained, request.received_at
+
+
+def _quote(
+    ticker: str,
+    day: str,
+    row: dict[str, Any],
+    received_at: datetime,
+    body_sha256: str,
+    trace: dict[str, str],
+) -> dict[str, object] | None:
+    close, volume = row.get("C"), row.get("Vo")
+    if not (
+        (
+            (type(close) is int and close > 0)
+            or (type(close) is float and isfinite(close) and close > 0)
+        )
+        and (
+            (type(volume) is int and volume > 0)
+            or (type(volume) is float and volume > 0 and volume.is_integer())
+        )
+    ):
+        return None
+    return {
+        "market": "JP",
+        "ticker": ticker,
+        "source_code": ticker + "0",
+        "session": day,
+        "close_yen": close,
+        "volume": volume,
+        "price_basis": "unadjusted_daily_close",
+        "source": "jquants.daily_bars",
+        "received_at_utc": received_at.isoformat(),
+        "response_body_sha256": body_sha256,
+        **trace,
+    }
+
+
+def _retained_quotes(
+    path: Path, pin: str, tickers: list[str], session: date
+) -> dict[str, object] | None:
+    retained, completed = _retained_rows(path, pin, tickers, session)
+    trace = {
+        "retained_attempt_sha256": pin,
+        "request_completed_at_utc": completed.isoformat(),
+    }
+    day = session.isoformat()
+    if len(tickers) == 1:
+        ticker = tickers[0]
+        item = retained.get(ticker)
+        if item is None:
+            raise JQuantsAcquisitionError("J-Quants returned no row for the requested session")
+        return _quote(ticker, day, *item, trace)
+    observations = []
+    for ticker in tickers:
+        item = retained.get(ticker)
+        quote = _quote(ticker, day, *item, trace) if item is not None else None
+        observation: dict[str, object] = {"ticker": ticker, "quote": quote}
+        if quote is None:
+            observation["reason"] = (
+                "no_requested_row" if item is None else "no_usable_close_and_volume"
+            )
+        observations.append(observation)
+    return {"market": "JP", "session": day, **trace, "observations": observations}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    tickers = args.ticker
+    if len(set(tickers)) != len(tickers):
+        parser.error("duplicate observation ticker")
+    if len(tickers) > 1 and args.retained_attempt is None:
+        parser.error("multiple tickers require --retained-attempt")
     target = cash_equity_close_at(args.session)
     if datetime.now(UTC) < target:
         parser.error("requested session has not reached the scheduled close")
-    day, ticker = args.session.isoformat(), args.ticker
-    trace: dict[str, str] = {}
     try:
         if args.retained_attempt is None:
+            ticker, day = tickers[0], args.session.isoformat()
             page, row = _live_row(ticker, day, target)
+            result = _quote(
+                ticker, day, row, page.received_at, hashlib.sha256(page.body).hexdigest(), {}
+            )
         else:
             path, pin = args.retained_attempt
-            page, row, completed = _retained_row(Path(path), pin, ticker, args.session)
-            trace = {
-                "retained_attempt_sha256": pin,
-                "request_completed_at_utc": completed.isoformat(),
-            }
-        close, volume = row.get("C"), row.get("Vo")
-        if not (
-            (
-                (type(close) is int and close > 0)
-                or (type(close) is float and isfinite(close) and close > 0)
-            )
-            and (
-                (type(volume) is int and volume > 0)
-                or (type(volume) is float and volume > 0 and volume.is_integer())
-            )
-        ):
+            result = _retained_quotes(Path(path), pin, tickers, args.session)
+        if result is None:
             raise JQuantsAcquisitionError("J-Quants row has no usable close and volume")
     except JQuantsAcquisitionError as error:
         print(f"jquants-observe-close: {error}", file=sys.stderr)
         return 1
-    print(
-        json.dumps(
-            {
-                "market": "JP",
-                "ticker": ticker,
-                "source_code": ticker + "0",
-                "session": day,
-                "close_yen": close,
-                "volume": volume,
-                "price_basis": "unadjusted_daily_close",
-                "source": "jquants.daily_bars",
-                "received_at_utc": page.received_at.isoformat(),
-                "response_body_sha256": hashlib.sha256(page.body).hexdigest(),
-                **trace,
-            },
-        )
-    )
+    print(json.dumps(result))
     return 0
 
 
