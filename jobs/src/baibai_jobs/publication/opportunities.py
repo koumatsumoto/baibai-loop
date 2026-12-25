@@ -169,6 +169,8 @@ def stage_reviewed(
     staged_source_out: Path | None = None,
 ) -> str:
     """Merge reviewed changes, never replace a market with a partial or empty local database."""
+    if staged_source_out is not None and os.path.lexists(staged_source_out):
+        raise FileExistsError("staged source export already exists")
     incoming = read_current(path, market)
     if not incoming:
         raise ValueError("no reviewed findings for this market")

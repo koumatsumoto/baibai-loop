@@ -157,7 +157,7 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
         main([*args, "--expected-version", "absent"])
 
 
-def test_stage_exports_exact_verified_source_without_another_get(tmp_path):
+def test_stage_exports_exact_verified_source_without_another_get(tmp_path, monkeypatch):
     private = CheckedMemoryR2Store()
     db, update = tmp_path / "initial", tmp_path / "increment"
     _save_finding(db, ticker="1001")
@@ -196,6 +196,25 @@ def test_stage_exports_exact_verified_source_without_another_get(tmp_path):
         stage_reviewed(
             update, "JP", private=private, now=NOW + timedelta(days=2), staged_source_out=output
         )
+    assert private.get_keys == []
+    assert private.put_keys == []
+
+    # A destination may still be created after the preflight, while staging runs.
+    from baibai_jobs.publication import opportunities
+
+    raced = tmp_path / "raced.json"
+    write = opportunities.write_private_bytes_new
+
+    def race(path, payload):
+        path.write_bytes(b"another file")
+        write(path, payload)
+
+    monkeypatch.setattr(opportunities, "write_private_bytes_new", race)
+    with pytest.raises(FileExistsError):
+        stage_reviewed(
+            update, "JP", private=private, now=NOW + timedelta(days=2), staged_source_out=raced
+        )
+    assert raced.read_bytes() == b"another file"
     # A local export failure after readback must not send another remote write or
     # overwrite the previous private copy. Reconcile the existing source instead.
     assert private.get_keys == [key, key]
