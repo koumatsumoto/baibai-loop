@@ -190,8 +190,10 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         stream_generation_subjects,
     )
 
-    subjects = tuple(dict.fromkeys(args.subject))
-    multiple = len(args.subject) > 1
+    subjects = tuple(args.subject)
+    multiple = len(subjects) > 1
+    if len(set(subjects)) != len(subjects):
+        raise ValueError("duplicate evidence subjects")
     if multiple and (args.model is None or args.edinet_cash_flow):
         raise ValueError("multiple subjects require --model without --edinet-cash-flow")
     if args.edinet_cash_flow and (
@@ -258,6 +260,14 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
             }
         if multiple:
+            if not evidence and (
+                metadata.subject_plan is None
+                or not any(
+                    planned.scope == "stock" and args.model in planned.model_ids
+                    for planned in metadata.subject_plan.values()
+                )
+            ):
+                raise ValueError("no saved observation or planned stock model in this generation")
             return {
                 **base,
                 "observations": [
