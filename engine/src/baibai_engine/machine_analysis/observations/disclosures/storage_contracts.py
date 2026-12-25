@@ -53,6 +53,12 @@ JPX_REGULATION_FLAGS_DDL = """CREATE TABLE IF NOT EXISTS jpx_regulation_flags(
   ticker TEXT NOT NULL,
   flag TEXT NOT NULL,
   fetched_at_utc TEXT,
+  designated_on TEXT,
+  reason_kind TEXT,
+  list_bundle_id TEXT,
+  list_resource_name TEXT,
+  reason_bundle_id TEXT,
+  reason_resource_name TEXT,
   PRIMARY KEY (asof_date, source_name, ticker, flag)
 );
 
