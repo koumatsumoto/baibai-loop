@@ -39,6 +39,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     decode_current_listing_market,
 )
 from baibai_engine.primitives.json import canonical_json
+from baibai_jobs.acquisition.us_history_boundaries import HistoryBoundaries
 from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
 from baibai_jobs.integration.us_daily_plan import (
     USPriceTarget,
@@ -316,6 +317,7 @@ def replay_us_split_starter(
     raw_expected: int,
     read_archive: ReadUSSplitArchive | None = None,
     raw_day: AlpacaSIPDay | None = None,
+    history_boundaries: HistoryBoundaries | None = None,
 ) -> USTechnicalInput | None:
     """Use producer-checked raw marks without reconstructing an older master."""
     raw_priced = frozenset(source.raw_priced_symbols)
@@ -381,6 +383,7 @@ def replay_us_split_starter(
         starter=True,
         bind_starter_scope=request_scope,
         read_archive=read_archive,
+        history_boundaries=history_boundaries,
         # Adjusted returns cannot substitute for an unavailable same-session raw benchmark.
         collect_industry=raw_priced.issuperset(US_INDUSTRY_BENCHMARKS),
     )

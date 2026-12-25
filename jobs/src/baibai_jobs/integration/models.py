@@ -89,7 +89,9 @@ from baibai_jobs.integration.us_split_current import (
 )
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 from baibai_jobs.integration.us_technical_publication import (
+    previous_financial_cutoff,
     previous_financial_reference,
+    previous_history_boundaries_sha256,
     previous_source_sha256,
     seed_us_publication,
 )
@@ -412,12 +414,16 @@ def integrate_models(
             cutoff=evaluation_time,
         )
         us_industry = None
-        # A finance-only publication already replayed its split. Reading current again
+        # A finance/history-only publication already replayed its split. Reading current again
         # could lose that observation if acquisition advanced during the US write.
         if (
             us_status == "published"
             and us_input is not None
-            and (us_input.sha256 != prior_digest or us_input.financial is not None)
+            and (
+                us_input.sha256 != prior_digest
+                or us_input.financial is not None
+                or us_input.history_boundaries_sha256 is not None
+            )
             and us_input.us_industry is not None
             and _industry_applies_to_jp(
                 prepared.source_snapshot.path,
@@ -726,10 +732,16 @@ def main(argv: list[str] | None = None) -> int:
                     split_store,
                     cutoff=cutoff,
                     previous_sha256=previous,
+                    previous_financial_cutoff=previous_financial_cutoff(args.runs)
+                    if previous is not None
+                    else None,
                     previous_financial_reference=previous_financial_reference(args.runs)
                     if previous is not None
                     else None,
                     use_prepared_financial=True,
+                    previous_history_boundaries_sha256=previous_history_boundaries_sha256(args.runs)
+                    if previous is not None
+                    else None,
                     open_archive=lambda: open_current_us_split_archive(split_store),
                 ),
                 store=store,
