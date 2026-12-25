@@ -34,6 +34,18 @@ _LEGACY_COMPANY_MODELS = (
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
 _AFTER_REPORTED_LEASE = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
 _AFTER_PPE_REPORTED_LEASE = "operating_cash_flow_after_ppe_and_lease_repayments"
+_WC_EFFECT_KEYS = (
+    "ocf_receivables_cash_effect",
+    "ocf_inventories_cash_effect",
+    "ocf_payables_cash_effect",
+)
+_AFTER_CAPEX_EXCLUDING_THREE_WC = (
+    "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+)
+_WC_TIMING_NOTE = (
+    "売上債権・棚卸資産・仕入債務の3項目の報告済み増減額を除いた感応度も示す。"
+    "その他の運転資金・税・一時要因は未調整であり、継続的な現金創出額の推定ではない。"
+)
 
 
 def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | None:
@@ -195,6 +207,27 @@ def _reported_lease_adjustment(
     return {}
 
 
+def _reported_three_wc_timing_sensitivity(
+    amounts: dict[str, JsonValue], after_capex: float
+) -> dict[str, float | int]:
+    # Only same-filing known signed cash effects. Do not infer missing rows or
+    # call this a full working-capital normalization. A release and a drain
+    # are treated symmetrically.
+    effects = [amounts.get(key) for key in _WC_EFFECT_KEYS]
+    if not isfinite(after_capex) or not all(
+        type(value) is int or (type(value) is float and isfinite(value)) for value in effects
+    ):
+        return {}
+    combined = sum(cast(float, value) for value in effects)
+    adjusted = after_capex - combined
+    if not isfinite(combined) or not isfinite(adjusted):
+        return {}
+    return {
+        "reported_receivables_inventory_payables_cash_effect": combined,
+        _AFTER_CAPEX_EXCLUDING_THREE_WC: adjusted,
+    }
+
+
 def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, object]]:
     # 中間報告の書類年度は実測期間とは限らない。同じ原表内の報告額だけで差を示す。
     flows = values.get("edinet_reported_flows")
@@ -236,6 +269,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
             and after_capex == cast(float, ocf) - cast(float, capex)
         ):
             lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
+            timing = _reported_three_wc_timing_sensitivity(amounts, cast(float, after_capex))
             scope = (
                 "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
                 "借入金・社債の元本は含めない。"
@@ -248,10 +282,12 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                     "capex_ppe_and_intangible_reported": capex,
                     _AFTER_PPE_AND_INTANGIBLE: after_capex,
                     **lease,
+                    **timing,
                     "interpretation": (
                         f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
                         f"{scope}"
                         "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                        + (_WC_TIMING_NOTE if timing else "")
                     ),
                 },
             }
@@ -285,10 +321,12 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
         excluded = ""
         lease = _reported_lease_adjustment(amounts, after_capex)
+        timing = _reported_three_wc_timing_sensitivity(amounts, after_capex)
         if lease:
             measures += "と、財務CFに別掲のリース返済後の額"
             excluded = "借入金・社債の元本は含めない。"
         result.update(lease)
+        result.update(timing)
         result.update(
             {
                 "capex_intangible_reported": intangible,
@@ -296,6 +334,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                 "interpretation": (
                     f"{period_note}{measures}を同じ原本から示す。{excluded}"
                     "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                    + (_WC_TIMING_NOTE if timing else "")
                 ),
             }
         )
@@ -362,6 +401,7 @@ def evidence_notes(
                         _AFTER_PPE_REPORTED_LEASE,
                         _AFTER_PPE_AND_INTANGIBLE,
                         _AFTER_REPORTED_LEASE,
+                        _AFTER_CAPEX_EXCLUDING_THREE_WC,
                     )
                     if any(key in note for note in cash_notes.values())
                 ]
