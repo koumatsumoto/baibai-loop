@@ -517,6 +517,8 @@ stage指定は必要分を繰り返す。終了0は固定copyの診断完了だ�
 
 current-onlyは実取得日を使い、他handoffの日付は動かさない。松井の過去asofを現在pageで埋めず、optionsの古い訂正は明示期間で取得する。
 
+FRB H.8の[非預金金融機関向け銀行貸出残高](https://fred.stlouisfed.org/series/LNFACBW027SBOG)（`fred-lnfacbw027sbog`、週次・季調済・10億ドル）は既存FRED取得に含める研究用L1。2025年以降の[報告区分変更](https://www.federalreserve.gov/releases/h8/h8notes.htm)を跨ぐ比較に注意する。非銀行全般への銀行貸出であり、私募融資の満期・償還・損失ではない。研究時は固定した経済DBの同source IDから採用済みnative行を読む。L2の指標registry・選抜・割安評価には追加しない。
+
 <a id="frb-z1-private-credit"></a>
 #### FRB Z.1の私募融資（公表版）
 

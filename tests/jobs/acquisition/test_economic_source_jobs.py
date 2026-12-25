@@ -27,7 +27,7 @@ from baibai_jobs.acquisition.economic_staging import (
     save_fred_handoff,
     save_handoff,
 )
-from baibai_jobs.integration.economic_handoff import acquire
+from baibai_jobs.integration.economic_handoff import acquire, selected_sources
 
 DAY = date(2026, 10, 20)
 WHEN = datetime(2026, 10, 20, tzinfo=UTC)
@@ -51,6 +51,58 @@ def handoff(tmp_path, group, source, value):
         json.dumps({"group": group, "sources": [{"source_id": source, "status": "ok"}]})
     )
     return directory
+
+
+def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers import fred
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+
+    source_id = "fred-lnfacbw027sbog"
+    source = require_source(source_id)
+    assert source.frequency == "weekly"
+    assert source.provider == "fred_csv"
+    assert source.provider_series_id == "LNFACBW027SBOG"
+    assert source.source_url == "https://fred.stlouisfed.org/graph/fredgraph.csv?id=LNFACBW027SBOG"
+    assert source_id in selected_sources("fred_csv")
+    assert all(series.source_id != source_id for series in load_definitions().series)
+    first, second = date(2026, 12, 2), date(2026, 12, 9)
+    database = tmp_path / "economic.sqlite"
+    with closing(initialize_database(database)):
+        pass
+    # A synthetic withdrawal must retain the earlier native receipt.
+    responses = iter(
+        [
+            b"observation_date,LNFACBW027SBOG\n2026-12-02,2144.7967\n2026-12-09,2150.8460\n",
+            b"observation_date,LNFACBW027SBOG\n2026-12-02,.\n2026-12-09,2150.8460\n",
+        ]
+    )
+    urls = []
+
+    def fetch(_session, url, **kwargs):
+        urls.append(url)
+        return next(responses)
+
+    monkeypatch.setattr(fred, "fetch_bytes", fetch)
+    for index in range(2):
+        directory = tmp_path / f"stage-{index}"
+        assert acquire("fred_csv", source_id, date(2026, 12, 18), directory, database) == 0
+    assert urls == [source.source_url, source.source_url]
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, first, second, source_id=source_id))
+        assert [snapshot.records[0]["LNFACBW027SBOG"] for snapshot in snapshots] == [
+            ".",
+            "2150.8460",
+        ]
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM economic_source_records WHERE source_id=? AND observed_at=?",
+                (source_id, first.isoformat()),
+            ).fetchone()[0]
+            == 2
+        )
 
 
 def test_handoff_contains_only_new_selected_receipts_and_preserves_a_b_a(tmp_path):
