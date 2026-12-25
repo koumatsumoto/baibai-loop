@@ -320,7 +320,7 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import (
         project_generated_inputs,
-        reported_cash_notes,
+        reported_cash_flow_notes,
         valuation_warnings,
     )
 
@@ -357,7 +357,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             security.update(valuation_warnings(model.payload))
             values = model.payload.get("financial")
             if isinstance(values, dict):
-                security.update(reported_cash_notes(values))
+                security.update(reported_cash_flow_notes(models, model, values))
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)
         if projected:

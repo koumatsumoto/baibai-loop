@@ -264,7 +264,7 @@ def test_named_cash_views_retain_ppe_and_lease_without_inventing_intangible(
             assert (partial_key in warning["affected_amounts"]) == (expected is not None)
 
 
-def _read_named_cash_views(tmp_path, capsys, financial):
+def _read_named_cash_views(tmp_path, capsys, financial, *, sector="石油・石炭製品"):
     runs = tmp_path / "runs"
     gen = generation().model_copy(
         update={
@@ -281,7 +281,7 @@ def _read_named_cash_views(tmp_path, capsys, financial):
                     calculation_revision="synthetic-market-v1",
                     payload={
                         "master": {
-                            "sector_33": "石油・石炭製品",
+                            "sector_33": sector,
                             "snapshot_date": "2026-10-23",
                         }
                     },
@@ -469,3 +469,142 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
             if after_lease is not None:
                 affected.append(after_lease_key)
             assert warning["affected_amounts"] == affected
+
+
+@pytest.mark.parametrize(
+    ("doc_id", "ocf", "ppe", "intangible", "effects", "expected"),
+    [
+        # Adopted 12/25 production: 4577 working capital release / 7792 drain /
+        # 5587 issuer-specific unavailable standard receivables and payables.
+        (
+            "S100YYNI",
+            9_377_000_000,
+            3_818_000_000,
+            1_368_000_000,
+            (1_334_000_000, 2_021_000_000, -874_000_000),
+            (2_481_000_000, 1_710_000_000),
+        ),
+        (
+            "S100ZOLA",
+            1_192_063_000,
+            461_914_000,
+            10_259_000,
+            (-144_053_000, -388_562_000, -95_637_000),
+            (-628_252_000, 1_348_142_000),
+        ),
+        ("S100ZNOW", 505_582_000, 50_888_000, 223_941_000, (None, 34_291_000, None), None),
+        ("zero", 100, 40, 10, (0, 0, 0), (0, 50)),
+        ("invalid", 100, 40, 10, (False, 2, -5), None),
+        ("invalid_string", 100, 40, 10, ("1", 2, -5), None),
+        ("unknown_intangible", 100, 40, None, (10, 0, -5), None),
+    ],
+)
+def test_named_cash_views_report_symmetric_three_line_timing_sensitivity(
+    tmp_path, capsys, doc_id, ocf, ppe, intangible, effects, expected
+):
+    financial = {
+        "financial": {
+            "edinet_reported_flows": {
+                "source_doc_id": doc_id,
+                "amount_unit": "JPY",
+                "period_kind": "annual",
+                "consolidation_basis": "non_consolidated"
+                if doc_id == "S100ZOLA"
+                else "consolidated",
+                "amounts": {
+                    "operating_cash_flow": ocf,
+                    "capex_ppe_reported": ppe,
+                    "capex_intangible_reported": intangible,
+                    "ocf_receivables_cash_effect": effects[0],
+                    "ocf_inventories_cash_effect": effects[1],
+                    "ocf_payables_cash_effect": effects[2],
+                },
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    effect_key = "reported_receivables_inventory_payables_cash_effect"
+    subtotal_key = "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+    for view in [evidence, *packets]:
+        note = view["reported_cash_after_ppe"]
+        if expected is None:
+            assert effect_key not in note
+            assert subtotal_key not in note
+        else:
+            assert note[effect_key] == expected[0]
+            assert note[subtotal_key] == expected[1]
+            assert note["operating_cash_flow_after_ppe_and_intangible"] == ocf - ppe - intangible
+            assert "契約資産との合算開示を含む" in note["interpretation"]
+            assert "継続的な現金創出額の推定ではない" in note["interpretation"]
+
+
+@pytest.mark.parametrize(
+    ("sector", "reason"), [("銀行業", "bank_funding_flows"), (None, "business_model_unverified")]
+)
+@pytest.mark.parametrize("missing_receivables", [False, True])
+def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
+    tmp_path, capsys, sector, reason, missing_receivables
+):
+    financial = {
+        "financial": {
+            "edinet_reported_flows": {
+                "source_doc_id": "reported",
+                "amount_unit": "JPY",
+                "period_kind": "annual",
+                "consolidation_basis": "consolidated",
+                "amounts": {
+                    "operating_cash_flow": 100,
+                    "capex_ppe_reported": 40,
+                    "capex_intangible_reported": 10,
+                    "ocf_receivables_cash_effect": None if missing_receivables else 10,
+                    "ocf_inventories_cash_effect": 0,
+                    "ocf_payables_cash_effect": -5,
+                },
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial, sector=sector)
+    key = "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+    for view in [evidence, *packets]:
+        warning = view["cash_flow_warning"]
+        assert warning["reason"] == reason
+        assert (key in warning["affected_amounts"]) is not missing_receivables
+        assert (key in view["reported_cash_after_ppe"]) is not missing_receivables
+
+
+def test_named_cash_views_three_line_timing_for_reported_combined_capex(tmp_path, capsys):
+    financial = {
+        "financial": {
+            "edinet_source_doc_id": "combined",
+            "edinet_capex_source": "purchase_of_fixed_assets",
+            "edinet_reported_flows": {
+                "source_doc_id": "combined",
+                "amount_unit": "JPY",
+                "period_kind": "interim",
+                "consolidation_basis": "consolidated",
+                "amounts": {
+                    "operating_cash_flow": 100,
+                    "capex": 50,
+                    "free_cash_flow": 50,
+                    "capex_ppe_reported": None,
+                    "capex_intangible_reported": None,
+                    "ocf_receivables_cash_effect": -10,
+                    "ocf_inventories_cash_effect": 20,
+                    "ocf_payables_cash_effect": 5,
+                    "financing_lease_repayments_cash_effect": -7,
+                },
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    for view in [evidence, *packets]:
+        note = view["reported_cash_after_capex"]
+        assert note["reported_receivables_inventory_payables_cash_effect"] == 15
+        assert (
+            note[
+                "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+            ]
+            == 35
+        )
+        assert note["operating_cash_flow_after_ppe_intangible_and_lease_repayments"] == 43
+        assert note["interpretation"].startswith("中間期の報告額（直近12か月ではない）。")
