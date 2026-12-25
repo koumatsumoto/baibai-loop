@@ -41,6 +41,10 @@ class _MissingCurrentValue(ValueError):
     """An unvalued finding cannot be newly staged for publication."""
 
 
+class _ShareClassRegistrationError(ValueError):
+    """A new class of an already recorded ticker needs explicit confirmation."""
+
+
 class ServingStore(ObjectStore, CheckedObjectMetadataReader, Protocol): ...
 
 
@@ -167,6 +171,7 @@ def stage_reviewed(
     private: ServingStore,
     now: datetime,
     staged_source_out: Path | None = None,
+    allow_new_share_classes: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     """Merge reviewed changes, never replace a market with a partial or empty local database."""
     if staged_source_out is not None and os.path.lexists(staged_source_out):
@@ -174,11 +179,29 @@ def stage_reviewed(
     incoming = read_current(path, market)
     if not incoming:
         raise ValueError("no reviewed findings for this market")
+    if allow_new_share_classes - {_instrument(row) for row in incoming}:
+        raise _ShareClassRegistrationError("allowed share class does not match an incoming finding")
     key = _source_key(market)
     before = read_private(private, key, max_bytes=_MAX_BYTES)
     current = {_instrument(r): r for r in _records(before, market)} if before else {}
+    prior_classes: dict[str, set[str]] = {}
+    for ticker, share_class in current:
+        prior_classes.setdefault(ticker, set()).add(share_class)
     for row in incoming:
         instrument = _instrument(row)
+        ticker, share_class = instrument
+        known_classes = prior_classes.get(ticker)
+        if (
+            known_classes
+            and share_class not in known_classes
+            and instrument not in allow_new_share_classes
+        ):
+            raise _ShareClassRegistrationError(
+                f"{ticker}: existing share class(es) {', '.join(sorted(known_classes))}; "
+                f"incoming {share_class}. Revise the existing class, or register a distinct "
+                "security "
+                "with --allow-new-share-class TICKER SHARE_CLASS."
+            )
         previous = current.get(instrument)
         if previous is None or accept_revision(previous, row):
             if row.assessment.current_value_per_share is None:
@@ -225,6 +248,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="write the verified private source to a new local file (stage only)",
     )
+    parser.add_argument(
+        "--allow-new-share-class",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("TICKER", "SHARE_CLASS"),
+        help="confirm a distinct security for an already recorded ticker (stage only)",
+    )
     return parser
 
 
@@ -235,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--stage-reviewed requires --store")
     if args.staged_source_out is not None and not args.stage_reviewed:
         parser.error("--staged-source-out requires --stage-reviewed")
+    if args.allow_new_share_class and not args.stage_reviewed:
+        parser.error("--allow-new-share-class requires --stage-reviewed")
     if args.source_sha256 is not None and _SOURCE_SHA256.fullmatch(args.source_sha256) is None:
         print(
             "opportunity publication failed: "
@@ -266,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
                     private=private,
                     now=now,
                     staged_source_out=args.staged_source_out,
+                    allow_new_share_classes=frozenset(
+                        (ticker, share_class) for ticker, share_class in args.allow_new_share_class
+                    ),
                 )
             else:
                 serving = Boto3R2Store(
@@ -276,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
                     args.market, args.source_sha256, private=private, serving=serving, now=now
                 )
             print(result)
+    except _ShareClassRegistrationError as exc:
+        print(f"opportunity publication failed: {exc}", file=sys.stderr)
+        return 1
     except _MissingCurrentValue:
         print(f"opportunity publication failed: {_MISSING_CURRENT_VALUE}", file=sys.stderr)
         return 1

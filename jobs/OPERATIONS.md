@@ -274,6 +274,8 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
+日本株の法定原本を探すときは、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）を使い、[EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) のように文書IDから直接たどる。照会した原本の会計範囲・対象期・提出時刻を確かめ、保存されていない期間は別に調べる。
+
 日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で選抜は変えない。
 
 日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。固定releaseの部分復元等で、非空の当日受領記録があっても日足行が全部ない場合は、`retained_jp_price_rows_unavailable` が返る（銘柄の終値なしとは別）。照合済みの日足を持つ作業コピーか、下記の取得済み原本を使う。
@@ -314,7 +316,7 @@ uv run baibai-engine opportunity digest --for-review --assessment "$ASSESSMENT"
 
 **市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。一株価値を見積もれない原稿は[調査メモ](../docs/reference/stock-assessment.md#opportunity-report)に分け、今回の作業用DBに入れない。`market` が対象市場で、予行の `items` の件数と各 `assessment_id` が今回保存した対象市場の全評価と一致することを確かめる。主要な原典に公開用の恒久URLがある場合は、予行の `evidence[].public_url` に残っていることも確かめる。
 
-**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。配信する場合は、未作成の私有ファイル `PINNED_SOURCE_FILE` を指定し、保存時に読戻し済みの正本を同時に保持する（正本を変更しない場合も既存の照合済み本文を保持する）。
+**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。既刊の改訂は同じ市場・銘柄・株式クラスを使う。同じ銘柄の別クラスしか正本にない場合は保存前に停止するため、誤記なら原稿を直して再査読し、原典で異なる証券であることを確認した追加登録だけ `--allow-new-share-class 銘柄 クラス`（必要な組だけ、繰り返し指定可）を使う。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。配信する場合は、未作成の私有ファイル `PINNED_SOURCE_FILE` を指定し、保存時に読戻し済みの正本を同時に保持する（正本を変更しない場合も既存の照合済み本文を保持する）。
 
 **保存・起動の直前。** 現行の `main`、対象市場の正本、稼働中・待機中のwriter（旧SHAを含む全実行元）を照合し、writerがあれば待つ。例外は、原稿・独立査読の署名・対象市場を固定済みで、唯一のwriterが現行`main`から起動した `cloud-external-assessment.yml` の一実行であり、実行名ではなく実際の操作が `collect` で、その実行元と呼び出し先の定義からKabumap・Monexの取得と引渡し（同一実行内の既知の `acquire` / `handoff` ジョブ）に限ると確認できた場合。`stage_confirmed_partial` や操作不明は対象外とし、外部評価の処理中のデータは原稿に取り込まない。共通統合・Market/Runsの切替・mainの更新やWeb配備・同市場の別writer・範囲不明の実行があれば待ち、市場別排他・正本SHA・旧行保持・読戻しは省略しない。
 
