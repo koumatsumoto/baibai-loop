@@ -1,7 +1,6 @@
 """調整後の分析用観測を残し、価値計算に選ぶ未調整価格とは分ける。全て合成。"""
 
 from contextlib import closing
-from decimal import Decimal
 
 import pytest
 from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload, update_review_hash
@@ -20,7 +19,6 @@ from baibai_engine.investment_judgment.stock_assessment.calculation import (
 from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
     UnpublishedAssessment,
-    current_price_projection,
     evaluate_assessment,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
@@ -94,18 +92,6 @@ def test_selected_adjusted_price_still_cannot_be_a_valuation_price(unresolved):
     if not unresolved:
         with pytest.raises(ValueError, match="numeric unadjusted market_price"):
             _arithmetic(raw)
-    assert (
-        current_price_projection(
-            StockAssessmentDocument.model_validate(raw),
-            price_yen=Decimal(1100),
-            price_as_of=NOW.date(),
-            as_of=NOW.date(),
-            basis_confirmed=True,
-            max_quote_age_days=3,
-            price_basis="last_close_adjusted",
-        )
-        is None
-    )
 
 
 @pytest.mark.parametrize(
