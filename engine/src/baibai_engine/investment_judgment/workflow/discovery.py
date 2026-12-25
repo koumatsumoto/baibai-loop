@@ -30,6 +30,10 @@ _CAPITAL_EVENT_SCOPE = (
     "資本異動・株式基準補正は保存分のみを数え、0件を未発生とせず、TOBや権利・期日も網羅しない。"
 )
 
+_NONPUBLIC_SCOPE = (
+    "保存した非公開化関連の指定理由だけを通常探索と分ける。未観測は非該当を証明せず、"
+    "公開買付けの開始・成立・決済は別の一次根拠で確認する。"
+)
 
 DISCOVERY_QUESTIONS = {
     "earning_power": _Question(
@@ -52,6 +56,11 @@ DISCOVERY_QUESTIONS = {
     "capital_change": _Question(
         "記録された資本異動や株式基準の変更で、今取得する一株の取り分は変わったか。",
         "記録は上場状態・TOB・分配の確定ではない。新取得者が対象外の可能性もある。",
+    ),
+    "conditional_event": _Question(
+        "非公開化に関連する指定理由が確認された会社の、成立時と不成立時の一株価値はどう違うか。",
+        "指定理由だけでは公開買付けの開始・成立・決済や新しい買い手の権利を示さない。"
+        "通常の継続事業の割安評価とは分ける。",
     ),
     "input_gap": _Question(
         "入力・価格基準の未確定を一次資料で解けば、価値差を調べられるか。",
@@ -181,6 +190,8 @@ def discovery_context(
         basis = "発行時の索引行と同じ世代の個社モデル。旧カードを再構成しない。"
         if any(row["capital_action"] is not None for row in rows):
             basis += _CAPITAL_EVENT_SCOPE
+        if any(row.get("nonpublic_event") is not None for row in rows):
+            basis += _NONPUBLIC_SCOPE
         return {
             **result,
             "status": "ready",
@@ -207,6 +218,10 @@ def discovery_context(
 
 
 def _members(row: DiscoveryRow) -> set[str]:
+    # Preserve the whole universe and explicit comparisons. A source-backed
+    # nonpublic event is a separate question, not a normal continuing-hold thesis.
+    if row.get("nonpublic_event") is not None:
+        return {"universe", "conditional_event"}
     routes = row["matched_paths"]
     financial, growth = set(routes["financial"]), set(routes["growth"])
     result = {"universe"}
@@ -267,6 +282,7 @@ def _explore(
         "without_stock_models": sum(not row["models_recorded"] for row in rows),
         "outside_saved_lanes": counts["outside_display"],
         "capital_event_scope": _CAPITAL_EVENT_SCOPE,
+        "nonpublic_event_scope": _NONPUBLIC_SCOPE,
         "account_scope": "保有と単元で除外しない。保有・資金・注文可否は未確認。",
     }
     if question is None:

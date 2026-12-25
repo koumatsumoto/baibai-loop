@@ -21,6 +21,7 @@ from baibai_engine.machine_analysis.generation.comparison_evidence import SavedC
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGenerationStream
 from baibai_engine.machine_analysis.generation.economic_inputs import EconomicModelInput
 from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelInput
+from baibai_engine.machine_analysis.generation.nonpublic_events import read_nonpublic_events
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     PreparedMarketContext,
     build_market_snapshot,
@@ -522,6 +523,7 @@ def read_and_generate_models(
         capital_actions = read_capital_actions(
             connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
         )
+        nonpublic_events = read_nonpublic_events(connection, as_of=as_of, cutoff=cutoff)
         _phase_progress("pdf_financials", phase_started)
         # Observe the price error only after all preceding disclosures succeeded.
         price_inputs = read_prices() if price_read is None else price_read.result()
@@ -551,6 +553,8 @@ def read_and_generate_models(
     def companies() -> Iterator[CompanyModelInputs]:
         for prices in _issuer_prices(path, subjects=subjects, shared=price_inputs):
             ticker = prices.ticker
+            if (event := nonpublic_events.get(ticker)) is not None:
+                prices.context["nonpublic_event"] = event
             yield CompanyModelInputs(
                 ticker=ticker,
                 financial_documents=documents.get(ticker, ()),
@@ -640,7 +644,7 @@ def read_and_generate_models(
             ),
             **({"us_industry": us_industry_context} if us_industry_context is not None else {}),
         },
-        market_context_revision="shared-market-context-v21-observed-high-low-window",
+        market_context_revision="shared-market-context-v22-nonpublic-designation",
         shared_market_context_revision="shared-market-context-v24-sector-member-observation-date",
         growth_start=growth_start,
     )
