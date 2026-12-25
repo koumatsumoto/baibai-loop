@@ -195,7 +195,7 @@ uv run baibai-jobs snapshots resolve --mirror stores --bucket baibai-stores --fo
 
 [Machine取得](src/baibai_jobs/publication/machine_pull.py)は両DBとLakeの検証・展開後に作業DBを置き換える。取得後は[日米の候補と終値の日付](#reviewed-opportunities)を確認できる。
 
-特定の日次と照合する場合は、同じattemptでMachine・Lakeの公開まで成功した工程の結果JSON（`models_ready=true`）の `lake.release_id`・`lake.release_manifest_sha256` と取得結果の `release_id`・`release_manifest_sha256` が一致する版を使う。`screening_publications.JP` または `.US` の `generation_id`・`selection_id` を下の `selection-context` に `--generation-id`・`--screening-selection-id` で渡す。`pull-machine` が返す両IDは日本株専用。基準日だけでは発行分を特定できない。 `lake.data_as_of` は収録データセットの基準日の最小値で、日米の終値日ではない。採用した終値日は[日米の候補と終値の日付](#reviewed-opportunities)で確認する。
+特定の日次と照合する場合は、同じattemptでMachine・Lakeの公開まで成功した工程の結果JSON（`models_ready=true` かつ既存世代維持ではないもの）の `lake.release_id`・`lake.release_manifest_sha256` と取得結果の `release_id`・`release_manifest_sha256` が一致する版を使う。`screening_publications.JP` または `.US` の `generation_id`・`selection_id` を下の `selection-context` に `--generation-id`・`--screening-selection-id` で渡す。`pull-machine` が返す両IDは日本株専用。基準日だけでは発行分を特定できない。 `lake.data_as_of` は収録データセットの基準日の最小値で、日米の終値日ではない。採用した終値日は[日米の候補と終値の日付](#reviewed-opportunities)で確認する。
 後日同じ選抜と母集団を照合する場合は、現行のうちに版の一致を確かめた私有の `runs.sqlite` を照合が終わるまで次の取得で上書きせず、そのファイルを `--runs-path` に指定する。
 
 <a id="local-release-hydrate"></a>
@@ -262,7 +262,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
   --subject "$SUBJECT" --runs-path "$PINNED_RUNS"
 ```
 
-`--model` は指定した個社モデルだけを返す。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
+`--model` は指定した個社モデルだけを返す。同じ市場・世代の複数銘柄を比較する場合は `--model company_financials --subject 1301 --subject 1332` のように銘柄を繰り返し指定し、`observations` で銘柄ごとの観測と注意点を読む。観測なしは `observation: null` で、財務・価格のゼロや選抜からの除外を意味しない。重複した銘柄指定はエラーとし、観測が一件もなく当該モデルの予定も確認できない場合もモデル名の誤記と未収録を区別できないためエラーとする。共有文脈の取得・EDINET補助原本の取得は従来どおり単銘柄で行う。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
@@ -357,7 +357,11 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 
 新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
-[運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
+[運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。
+
+遅れて起動した共通統合は、元のrun対象日と原本の取得日時・対象日を保ったまま、照合済みRunsの日本株Generation基準日より統合・公開を逆戻りさせない。明示EDINET受入条件が現行より古ければ比較条件を変えず停止する。遅延runで同じ版の原本・モデル入力・対象期と既存の市場観測を確認でき、未sealの引渡しもなければ、既存Machineを維持して再生成・再公開を省く（`retained_current=true`）。同日訂正・追加原本・判断に効く時点の変化・未確認入力では通常の生成に進む。既存の公開を新規公開件数として数えず、取得失敗の報告・旧組の後処理・保有表示更新・lease返却は省略しない。
+
+経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
 
 `push-indicators` と `upload-portfolio-views` には `PUBLICATION_LEASE_HANDLE` が必要。App更新とsource固有CASのnative L1はこのleaseの対象外。途中でownerが失効・交代したら次writeを止める。leaseのverifyは延長ではない。
 
@@ -570,7 +574,7 @@ uv run python -m baibai_jobs.integration.sources plan --directory "${PRIVATE_REC
 
 他の未処理分や外部評価は混ぜず、元のID・ハッシュ・受領時刻を保つ。未反映の変更を単独で再統合する場合は、最新の正本から同じ公開用leaseで `apply` し、`applied.json` の対象stageが `applied=true`・`failed=false` のときだけ `model-integration` → 読み戻し → `seal` へ進む。原本が揃っていないstageは再適用しない。`apply` や `seal` の終了値0だけでは個別の回復を示さない。同じ作業先を読む `baibai_jobs.integration.sources check` の `failed_handoffs` で対象の失敗を確認する。回復したstageには `recovered-<hash>.json` が残る。元の失敗記録は消さず、通常の計画・再開では再選択しない。
 
-明示PDFは既知URLで取得済みの原本だけを`financial-pdf-source --receipts <JSON> --directory <NEW_PRIVATE_DIRECTORY>`へ渡し、daily自動取得へ加えない。HTTPなしで実UTC/bytes/hash等を検査するため、mtime/公表日で時計を作らない。生成後はintegration.source_handoff stageへ--source jpx-financial-pdfs（完了転換は--collection capital_actions/--source jpx-capital-actions）を渡す。不対応も原本を保ち、株数/自己株を推定しない。選択/訂正basisは[観測reference](../docs/reference/model-observations.md#reported-comparisons)へ。
+明示PDFは既知URLで取得済みの原本だけを`financial-pdf-source --receipts <JSON> --directory <NEW_PRIVATE_DIRECTORY>`へ渡し、daily自動取得へ加えない。HTTPなしで実UTC/bytes/hash等を検査するため、mtime/公表日で時計を作らない。生成後はintegration.source_handoff stageへ--source jpx-financial-pdfs（完了転換は--collection capital_actions/--source jpx-capital-actions）を渡す。不対応も原本を保ち、株数/自己株を推定しない。会社の業績予想だけを確認する取得済み原本は同じコマンドに `--purpose forecast` を付ける（`financial_statements` のみ、実績比較PDFと区別）。同じ `jpx-financial-pdfs` stage・readbackを使い、範囲/撤回/未開示等の観測結果と開示番号、通期、連単、本文SHAを確認して採用する。受領前の既発行世代は書き換えず、数値の幅を点へ変換しない。選択/訂正basisは[観測reference](../docs/reference/model-observations.md#reported-comparisons)へ。
 
 EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1)へ。
 

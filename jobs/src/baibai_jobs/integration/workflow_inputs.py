@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import date
 
@@ -34,6 +35,23 @@ def daily_acceptance_date(raw: str) -> str:
         raise WorkflowInputError("EDINET metric acceptance input is invalid") from exc
 
 
+def daily_effective_date(requested: str, manual: str, pulled: str) -> str:
+    """Use the verified current paired model date, not a Lake data watermark."""
+    try:
+        value = json.loads(pulled)["model_as_of"]
+        if not isinstance(value, str):
+            raise ValueError
+        _validate_optional_date(requested, label="requested")
+        _validate_optional_date(value, label="current")
+        if not requested or not value or manual not in {"", requested}:
+            raise ValueError
+    except (TypeError, KeyError, ValueError) as exc:
+        raise WorkflowInputError("invalid current paired model date") from exc
+    if manual and requested < value:
+        raise WorkflowInputError("Explicit EDINET acceptance predates current Models")
+    return max(requested, value)
+
+
 def validate_watchdog_input(*, check_date: str) -> None:
     """Validate the optional date whose scheduled watchdog window to evaluate."""
     _validate_optional_date(check_date, label="check_date")
@@ -46,6 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
     daily = subparsers.add_parser("daily")
     daily.add_argument("--edinet-metrics-acceptance", default="")
 
+    effective = subparsers.add_parser("daily-effective")
+    effective.add_argument("--requested-asof", required=True)
+    effective.add_argument("--manual-asof", default="")
+
     watchdog = subparsers.add_parser("watchdog")
     watchdog.add_argument("--check-date", default="")
     return parser
@@ -56,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "daily":
             print(daily_acceptance_date(args.edinet_metrics_acceptance))
+        elif args.command == "daily-effective":
+            print(daily_effective_date(args.requested_asof, args.manual_asof, sys.stdin.read()))
         else:
             validate_watchdog_input(check_date=args.check_date)
     except WorkflowInputError as exc:

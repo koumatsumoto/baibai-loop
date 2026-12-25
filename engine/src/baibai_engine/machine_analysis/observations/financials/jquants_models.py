@@ -80,5 +80,9 @@ class JQuantsFinancialSummary:
     forecast_source_documents: tuple[str, ...] = ()
     forecast_field_sources: tuple[tuple[str, tuple[str, ...]], ...] = ()
     forecast_scope_conflict_sources: tuple[str, ...] = ()
+    forecast_pdf_sha256: str | None = None
+    forecast_pdf_kind: str | None = None
+    forecast_pdf_conflict: bool = False
+    forecast_bounds: tuple[tuple[str, float, float], ...] = ()
     forecast_status: str = "not_applicable"
     dividend_forecast_status: str = "not_applicable"

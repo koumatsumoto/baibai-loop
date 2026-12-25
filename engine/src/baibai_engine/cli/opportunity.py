@@ -40,7 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
     evidence.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
     evidence.add_argument("--generation-id", required=True)
     evidence.add_argument("--market", choices=("JP", "US"), required=True)
-    evidence.add_argument("--subject", required=True, help="JP code or exact US L2 instrument ID")
+    evidence.add_argument(
+        "--subject",
+        action="append",
+        required=True,
+        help="JP code or exact US L2 instrument ID; repeat to compare one model",
+    )
     evidence.add_argument(
         "--model", help="only this model on the exact subject (no shared context)"
     )
@@ -185,6 +190,12 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         stream_generation_subjects,
     )
 
+    subjects = tuple(args.subject)
+    multiple = len(subjects) > 1
+    if len(set(subjects)) != len(subjects):
+        raise ValueError("duplicate evidence subjects")
+    if multiple and (args.model is None or args.edinet_cash_flow):
+        raise ValueError("multiple subjects require --model without --edinet-cash-flow")
     if args.edinet_cash_flow and (
         args.market != "JP" or args.model not in (None, "company_financials")
     ):
@@ -193,16 +204,17 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         # L2 owns sector/market membership. A shared observation is a research
         # input, not evidence that the issuer is exposed or a valuation adjustment.
         scope = read_research_model_inputs(
-            args.generation_id, targets=(args.subject,), market=args.market, path=args.runs_path
+            args.generation_id, targets=subjects, market=args.market, path=args.runs_path
         )
         if scope is None:
             raise ValueError("generation not found for the requested market")
-        if not any(model.subject == args.subject for model in scope.models):
+        subject = subjects[0]
+        if not any(model.subject == subject for model in scope.models):
             raise ValueError("no saved issuer observation for this subject")
-        financial = scope.result("company_financials", args.subject)
+        financial = scope.result("company_financials", subject)
         return {
             "market": scope.market,
-            "subject": args.subject,
+            "subject": subject,
             **evidence_notes(scope, financial),
             **(_cash_flow_evidence(scope, financial) if args.edinet_cash_flow else {}),
             **scope.model_dump(
@@ -219,28 +231,59 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
     with stream_generation_subjects(
         args.generation_id,
         market=args.market,
-        subjects=(args.subject,),
+        subjects=subjects,
         model_ids=model_ids,
         path=args.runs_path,
     ) as saved:
         if saved is None:
             raise ValueError("generation not found for the requested market")
         metadata, rows = saved
-        metadata.require_stock_target(args.subject)
-        row = next(rows, None)
-        models = {item.model_id: item for item in row[1]} if row is not None else {}
-        model = models.get(args.model)
-        if model is None:
-            raise ValueError("no saved observation for this subject and model")
-        return {
+        for subject in subjects:
+            metadata.require_stock_target(subject)
+        base = {
             "market": metadata.market,
             "generation_id": metadata.generation_id,
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
-            "observation": model.model_dump(mode="json"),
-            **evidence_notes(metadata, model, issuer_market_context=models.get("market_context")),
-            **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
         }
+        evidence = {}
+        for subject, models in rows:
+            by_model = {item.model_id: item for item in models}
+            model = by_model.get(args.model)
+            if model is None:
+                continue
+            evidence[subject] = {
+                "observation": model.model_dump(mode="json"),
+                **evidence_notes(
+                    metadata, model, issuer_market_context=by_model.get("market_context")
+                ),
+                **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
+            }
+        if multiple:
+            if not evidence and (
+                metadata.subject_plan is None
+                or not any(
+                    planned.scope == "stock" and args.model in planned.model_ids
+                    for planned in metadata.subject_plan.values()
+                )
+            ):
+                raise ValueError("no saved observation or planned stock model in this generation")
+            return {
+                **base,
+                "observations": [
+                    {
+                        "subject": subject,
+                        **evidence.get(
+                            subject,
+                            {"observation": None, "reason": "no_saved_observation"},
+                        ),
+                    }
+                    for subject in subjects
+                ],
+            }
+        if subjects[0] not in evidence:
+            raise ValueError("no saved observation for this subject and model")
+        return {**base, **evidence[subjects[0]]}
 
 
 def _read_authored_json(path: Path, *, flag: str) -> object:
@@ -257,7 +300,7 @@ def main(argv: list[str] | None = None, /) -> int:
     try:
         if args.command == "evidence":
             if args.market == "JP":
-                args.subject = normalize_ticker(args.subject)
+                args.subject = [normalize_ticker(subject) for subject in args.subject]
             print(json.dumps(_evidence(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "retained-jp-close":
             print(json.dumps(_retained_jp_close(args), ensure_ascii=False, allow_nan=False))

@@ -1,5 +1,5 @@
 name: cloud-daily-batch
-# The watchdog reads the actual as-of from the terminal result.
+# The watchdog tracks the original integration date; the notice records the effective date.
 run-name: daily
 
 on:
@@ -109,10 +109,17 @@ jobs:
         id: pull
         env:
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
+          REQUESTED_ASOF: ${{ steps.source-plan.outputs.asof }}
+          MANUAL_ASOF: ${{ steps.validate-input.outputs.asof }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: jobs/scripts/r2_transfer.sh pull-machine --daily-preflight
+        run: |
+          pulled=$(jobs/scripts/r2_transfer.sh pull-machine --daily-preflight)
+          printf '%s\n' "$pulled"
+          effective=$(PYTHONPATH=jobs/src python3 -m baibai_jobs.integration.workflow_inputs daily-effective \
+            --requested-asof "$REQUESTED_ASOF" --manual-asof "$MANUAL_ASOF" <<< "$pulled")
+          echo "asof=$effective" >> "$GITHUB_OUTPUT"
 
       - name: Publish economic L1 and refresh acquisition inputs before L2
         id: economic-l1
@@ -120,7 +127,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          ASOF: ${{ steps.source-plan.outputs.asof }}
+          ASOF: ${{ steps.pull.outputs.asof }}
         run: uv run python -m baibai_jobs.integration.economic_sources --asof "$ASOF" --directory "$RUNNER_TEMP/economic-integration" --lease-handle "$RUNNER_TEMP/publication-lease-handle.json"
 
       - name: Freeze currently ready market handoffs
@@ -148,7 +155,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          ASOF: ${{ steps.source-plan.outputs.asof }}
+          ASOF: ${{ steps.pull.outputs.asof }}
         run: uv run python -m baibai_jobs.integration.sources apply --summary --asof "$ASOF" --directory "$RUNNER_TEMP/integration"
 
       # Core publication owns one fixed market release and native economic selection.
@@ -195,7 +202,9 @@ jobs:
         id: batch
         shell: bash
         env:
-          INTEGRATION_ASOF: ${{ steps.source-plan.outputs.asof }}
+          INTEGRATION_ASOF: ${{ steps.pull.outputs.asof }}
+          REQUESTED_ASOF: ${{ steps.source-plan.outputs.asof }}
+          MANUAL_ASOF: ${{ steps.validate-input.outputs.asof }}
           LISTING_MASTER_AVAILABLE: ${{ steps.listing-master.outputs.available }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -204,6 +213,9 @@ jobs:
           args=(--asof "$INTEGRATION_ASOF" --integration-report "$RUNNER_TEMP/integration/applied.json" --lease-handle "$RUNNER_TEMP/publication-lease-handle.json" --notice-output "$RUNNER_TEMP/batch-notice.json" --daily-origin)
           if [[ "${LISTING_MASTER_AVAILABLE:-false}" == true ]]; then
             args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
+          fi
+          if [[ -n "${REQUESTED_ASOF:-}" && "$REQUESTED_ASOF" < "$INTEGRATION_ASOF" && -z "${MANUAL_ASOF:-}" ]]; then
+            args+=(--late-requested-asof "$REQUESTED_ASOF")
           fi
           code=0
           uv run baibai-jobs model-integration "${args[@]}" || code=$?

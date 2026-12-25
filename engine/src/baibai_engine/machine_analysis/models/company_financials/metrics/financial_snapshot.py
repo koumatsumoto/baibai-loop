@@ -58,6 +58,7 @@ from baibai_engine.machine_analysis.observations.financials.metric_quality impor
 from baibai_engine.machine_analysis.observations.financials.pdf_selection import (
     PdfFinancialSelection,
 )
+from baibai_engine.machine_analysis.observations.prices.price_basis import share_unit_factor
 from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
     JQuantsDailyBar,
@@ -118,6 +119,47 @@ def build_financial_snapshot(
         if all(value is not None for value in forecasts)
         else None
     )
+    forecast_ranges: dict[str, object] | None = None
+    if forecast is not None and forecast.forecast_status == "range":
+        bounds = {name: (low, high) for name, low, high in forecast.forecast_bounds}
+        forecast_ranges = {
+            name + ("_yen_reported" if name == "eps" else "_yen"): (
+                [low, high] if name == "eps" else [low * 1_000_000, high * 1_000_000]
+            )
+            for name, (low, high) in bounds.items()
+        }
+        # 幅の端点はissuer表示の株式単位。期内の株式換算が必要なら比率の比較だけを保留する。
+        eps_bounds = bounds.get("eps")
+        period_start = forecast.forecast_period_start
+        if (
+            latest_price is not None
+            and latest_price > 0
+            and eps_bounds is not None
+            and eps_bounds[0] > 0
+            and period_start is not None
+            and not capital_basis_barrier
+            and not any(
+                period_start <= event.traded_at <= asof_date and share_unit_factor(event) != 1.0
+                for event in adjustment_events
+            )
+            and not any(
+                period_start <= action.effective_date <= asof_date for action in capital_actions
+            )
+        ):
+            forecast_ranges["per_forward"] = [
+                latest_price / eps_bounds[1],
+                latest_price / eps_bounds[0],
+            ]
+        else:
+            forecast_ranges["per_forward"] = None
+        profit_ranges = [bounds.get(name) for name in ("profit", "ordinary_profit")]
+        forecast_full_year_loss_flag = (
+            True
+            if any(value is not None and value[1] < 0 for value in profit_ranges)
+            else False
+            if all(value is not None and value[0] >= 0 for value in profit_ranges)
+            else None
+        )
     # 期中累計は円額でTTM合成する。株数の異なるEPSは足せない。
     sales_row = _latest_actual_row(summaries, field_names=("sales",))
     cfo_row = _latest_actual_row(summaries, field_names=("cfo",))
@@ -294,6 +336,7 @@ def build_financial_snapshot(
         forecast_profit_yen=forecast_profit,
         forecast_ordinary_profit_yen=forecast_ordinary_profit,
         earnings_forecast_source=forecast_source_trace(forecast),
+        earnings_forecast_ranges=forecast_ranges,
         dividend_forecast_source=forecast_source_trace(dividend_forecast, dividend=True),
         per_trailing=per_trailing,
         pbr=pbr,

@@ -830,6 +830,7 @@ def test_daily_cli_pins_old_origin_during_the_later_hydrate(
         assert machine_pull.main(["pull", "--mode", "daily", "--runs", str(runs), *common]) == 0
     chosen = json.loads(capsys.readouterr().out)
     assert chosen["hydrated_datasets"] == 0
+    assert chosen["model_as_of"] == machine.require_runs_publication(old, runs).as_of.isoformat()
     assert (chosen["generation_id"], chosen["selection_id"]) == machine.machine_publication_ids(old)
     assert read_lake_store_origin(market) == LakeStoreOrigin(old.release_id, old.manifest_sha256)
     with monkeypatch.context() as unavailable:

@@ -35,6 +35,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparison_mo
     FilingComparisons,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
+from baibai_engine.machine_analysis.observations.financials.forecast_pdf import ForecastPdfEvidence
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -58,6 +59,7 @@ class CompanyModelInputs:
     price_path: dict[str, object] | None = None
     comparisons: Sequence[FilingComparisons] = ()
     pdf_statements: Sequence[PdfStatement] = ()
+    forecast_pdfs: Sequence[ForecastPdfEvidence] = ()
     capital_actions: Sequence[CapitalAction] = ()
     cash_bridge_sources: CashBridgeSources | None = None
     market_context: dict[str, object] | None = None
@@ -146,6 +148,7 @@ def generate_models(
                 price_path=company.price_path,
                 comparisons=company.comparisons,
                 pdf_statements=company.pdf_statements,
+                forecast_pdfs=company.forecast_pdfs,
                 capital_actions=company.capital_actions,
             )
             history = external_observations.get(ticker)
