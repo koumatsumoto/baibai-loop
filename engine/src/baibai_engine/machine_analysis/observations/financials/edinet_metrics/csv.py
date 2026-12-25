@@ -260,6 +260,7 @@ _TAGS: dict[str, tuple[str, ...]] = {
     "ifrs_debt_components": _IFRS_DEBT_COMPONENTS,
     "depreciation": (
         "jppfs_cor:DepreciationAndAmortizationOpeCF",
+        "jppfs_cor:DepreciationAndOtherAmortizationOpeCF",
         "jppfs_cor:AmortizationOfGoodwillOpeCF",
     ),
     "capex_total": ("jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF",),
@@ -618,11 +619,38 @@ def _debt_metric(
 
 
 def _depreciation_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
+    primary, other_amortization, goodwill_tag = _TAGS["depreciation"]
     values = _metric_values(rows, _TAGS["depreciation"])
-    depreciation = values.get("jppfs_cor:DepreciationAndAmortizationOpeCF")
-    goodwill = values.get("jppfs_cor:AmortizationOfGoodwillOpeCF", 0.0)
-    # Goodwill amortization alone cannot stand in for depreciation. Add it when
-    # reported; this does not establish completeness of all amortization charges.
+    # The broader standard line is an alternative, not another addend. A
+    # present but unusable ordinary line cannot be repaired by an alias.
+    depreciation = values.get(primary)
+    if (
+        primary not in values
+        and other_amortization in values
+        and all(
+            row.get("ユニットID") == "JPY"
+            and _row_context(row).removesuffix("_NonConsolidatedMember").endswith("Duration")
+            for row in rows
+            if _row_element(row) == other_amortization
+        )
+    ):
+        depreciation = values[other_amortization]
+    goodwill = values.get(goodwill_tag, 0.0)
+    if goodwill is None:
+        goodwill_rows = [row for row in rows if _row_element(row) == goodwill_tag]
+        # An explicit dash in the optional current CF line adds no reported
+        # amount, just like omission of that line. It is not a measured zero.
+        if goodwill_rows and all(
+            row.get("ユニットID") == "JPY"
+            and _row_context(row).removesuffix("_NonConsolidatedMember").endswith("Duration")
+            and (row.get("値") or "").strip() == "－"
+            for row in goodwill_rows
+        ):
+            goodwill = 0.0
+    # The alternative includes other amortization; a separately reported
+    # nonzero goodwill amount may overlap. Goodwill alone is never D&A.
+    if primary not in values and goodwill != 0.0:
+        return None
     return depreciation + goodwill if depreciation is not None and goodwill is not None else None
 
 
