@@ -676,6 +676,27 @@ def test_reported_cf_details_keep_sign_null_scope_and_totals_through_generation(
     assert saved.payload == baseline[0].payload
 
 
+def test_unearned_revenue_remains_only_a_reported_flow_detail():
+    record = reported_edinet(
+        kind="160",
+        start=date(2025, 4, 1),
+        end=date(2026, 3, 31),
+        ocf=100.0,
+        capex=30.0,
+    )
+    inputs = dict(documents=(document(),), bars=(PriceBar(ASOF, 10.0, None),))
+    baseline = generate(**inputs, edinet=record)
+    generated = generate(**inputs, edinet=replace(record, ocf_unearned_revenue_cash_effect=80.0))
+    saved = GeneratedModel.model_validate_json(generated[0].model_dump_json())
+    flows = saved.payload["financial"]["edinet_reported_flows"]
+    assert flows["amounts"]["ocf_unearned_revenue_cash_effect"] == 80.0
+    assert flows["amounts"]["free_cash_flow"] == 70.0
+    assert flows["period_kind"] == "interim"
+    flows["amounts"]["ocf_unearned_revenue_cash_effect"] = None
+    assert saved.payload == baseline[0].payload
+    assert generated[1:] == baseline[1:]
+
+
 @pytest.mark.parametrize(
     ("source_doc_id", "ocf", "capex"),
     [

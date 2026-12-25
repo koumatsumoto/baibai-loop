@@ -92,8 +92,8 @@ EDINET_METRICS_V3 = replace(
     ),
 )
 
-# Only the new evidence is unknown in current v3 immutable rows.
-EDINET_METRICS = replace(
+# The ordinary-share basis is unknown in older immutable rows.
+EDINET_METRICS_V4 = replace(
     EDINET_METRICS_V3,
     contract_version=4,
     columns=(
@@ -104,6 +104,21 @@ EDINET_METRICS = replace(
     legacy_read_defaults=(
         *EDINET_METRICS_V3.legacy_read_defaults,
         ("reported_ordinary_share_basis", None),
+    ),
+)
+
+# Historical releases retain their exact schemas; the unretained detail is NULL.
+EDINET_METRICS = replace(
+    EDINET_METRICS_V4,
+    contract_version=5,
+    columns=(
+        *EDINET_METRICS_V4.columns,
+        LakeColumn("ocf_unearned_revenue_cash_effect", "REAL", _REAL, True),
+    ),
+    legacy_read_contracts=(*EDINET_METRICS_V4.legacy_read_contracts, EDINET_METRICS_V4),
+    legacy_read_defaults=(
+        *EDINET_METRICS_V4.legacy_read_defaults,
+        ("ocf_unearned_revenue_cash_effect", None),
     ),
 )
 

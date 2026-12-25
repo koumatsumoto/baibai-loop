@@ -101,7 +101,7 @@ def parse_csv_zip_metric_record(
             _operating_cash_details(
                 operating_rows,
                 statement_rows=statement_rows,
-                combined_receivables_context=(
+                jgaap_current_context=(
                     context if accounting_standard == "Japan GAAP" and basis is not None else None
                 ),
             )
@@ -163,6 +163,7 @@ def parse_csv_zip_metric_record(
         ocf_payables_cash_effect=details.get("ocf_payables_cash_effect"),
         ocf_contract_liabilities_cash_effect=details.get("ocf_contract_liabilities_cash_effect"),
         ocf_advances_received_cash_effect=details.get("ocf_advances_received_cash_effect"),
+        ocf_unearned_revenue_cash_effect=details.get("ocf_unearned_revenue_cash_effect"),
         ocf_other_payables_cash_effect=details.get("ocf_other_payables_cash_effect"),
         capex_ppe_reported=details.get("capex_ppe_reported"),
         capex_intangible_reported=details.get("capex_intangible_reported"),
@@ -303,6 +304,8 @@ _TAGS: dict[str, tuple[str, ...]] = {
 _COMBINED_RECEIVABLES_TAG = (
     "jppfs_cor:DecreaseIncreaseInAccountsReceivableTradeAndContractAssetsOpeCF"
 )
+# A separate reported detail, not an alias or an economic addend to other obligations.
+_UNEARNED_REVENUE_TAG = "jppfs_cor:IncreaseDecreaseInUnearnedRevenueOpeCF"
 
 
 def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
@@ -695,7 +698,7 @@ def _operating_cash_details(
     rows: Sequence[Mapping[str, str]],
     *,
     statement_rows: Sequence[Mapping[str, str]],
-    combined_receivables_context: str | None,
+    jgaap_current_context: str | None,
 ) -> dict[str, float | None]:
     fields = (
         "ocf_receivables_cash_effect",
@@ -707,16 +710,17 @@ def _operating_cash_details(
     )
     details = {field: _single_metric(rows, _TAGS[field]) for field in fields}
     receivables = "ocf_receivables_cash_effect"
-    if combined_receivables_context is not None and not _metric_values(rows, _TAGS[receivables]):
-        current = [
-            row
-            for row in statement_rows
-            if _row_context(row) == combined_receivables_context
-            and _row_element(row) == _COMBINED_RECEIVABLES_TAG
-        ]
-        value = _single_metric(current, (_COMBINED_RECEIVABLES_TAG,))
+    if jgaap_current_context is not None:
+        current = [row for row in statement_rows if _row_context(row) == jgaap_current_context]
+        if not _metric_values(rows, _TAGS[receivables]):
+            value = _single_metric(current, (_COMBINED_RECEIVABLES_TAG,))
+            if value is not None and isfinite(value):
+                details[receivables] = value
+        # Preserve the reported line separately. Contract liabilities may be
+        # presented as unearned revenue; their amounts are not additive by default.
+        value = _single_metric(current, (_UNEARNED_REVENUE_TAG,))
         if value is not None and isfinite(value):
-            details[receivables] = value
+            details["ocf_unearned_revenue_cash_effect"] = value
     return details
 
 
