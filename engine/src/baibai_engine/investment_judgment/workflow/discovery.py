@@ -121,6 +121,7 @@ def discovery_context(
     minimum: PriceCoordinateMinimum | None,
     book_prices: BookPriceComparison | None = None,
     comparison_tickers: tuple[str, ...] = (),
+    all_rows: bool = False,
 ) -> dict[str, Any]:
     if question is not None and question not in DISCOVERY_QUESTIONS:
         raise ValueError("unknown discovery question")
@@ -198,6 +199,7 @@ def discovery_context(
             data.universe_tickers,
             question=question,
             page=page,
+            all_rows=all_rows,
             minimum=minimum,
             book_prices=book_prices,
         ),
@@ -249,6 +251,7 @@ def _explore(
     page: int,
     minimum: PriceCoordinateMinimum | None = None,
     book_prices: BookPriceComparison | None = None,
+    all_rows: bool = False,
 ) -> dict[str, Any]:
     # 会社が複数の問いに関わる。重なる根拠を票・優先度や予算へ変換しない。
     counts: Counter[str] = Counter()
@@ -342,7 +345,7 @@ def _explore(
             ),
         }
         eligible = selected
-    result_page = _page(eligible, args, page)
+    result_page = _page(eligible, args, page, all_rows=all_rows)
     if book_prices is not None:
         for item in result_page["rows"]:
             item["book_price_comparison"] = book_prices.detail(item["ticker"])
@@ -358,7 +361,9 @@ def _explore(
     }
 
 
-def _page(rows: list[DiscoveryRow], args: list[str], number: int) -> dict[str, Any]:
+def _page(
+    rows: list[DiscoveryRow], args: list[str], number: int, *, all_rows: bool = False
+) -> dict[str, Any]:
     page_size = 24  # 転送単位。調査予算ではない。
     start = number * page_size
     ordered = sorted(rows, key=lambda row: row["ticker"])
@@ -366,7 +371,7 @@ def _page(rows: list[DiscoveryRow], args: list[str], number: int) -> dict[str, A
         "total": len(ordered),
         "page": number,
         "next_args": [*args, "--screening-page", str(number + 1)]
-        if start + page_size < len(ordered)
+        if not all_rows and start + page_size < len(ordered)
         else None,
         "rows": [
             {
@@ -374,6 +379,6 @@ def _page(rows: list[DiscoveryRow], args: list[str], number: int) -> dict[str, A
                 "observations": row,
                 "detail_args": ["--compare-ticker", row["ticker"]],
             }
-            for row in ordered[start : start + page_size]
+            for row in (ordered if all_rows else ordered[start : start + page_size])
         ],
     }

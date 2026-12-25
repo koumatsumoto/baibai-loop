@@ -349,8 +349,55 @@ def test_finite_stable_pages_and_empty_result_are_not_proposals(mixed, capsys, t
     assert not inspected["financial_screening_included"]
     assert "financial_coverage" not in inspected
     assert [r["instrument_id"] for r in inspected["subjects"]] == [rows[-1].instrument_id]
+    assert _run(path, *opts, "--discovery-question", "universe") == 0
+    inspected_first = json.loads(capsys.readouterr().out)
+    output = tmp_path / "export.json"
+    assert (
+        _run(
+            path,
+            *opts,
+            "--discovery-question",
+            "universe",
+            "--all-screening-rows",
+            "--out",
+            str(output),
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "ready",
+        "generation_id": gen,
+        "screening_selection_id": us_technical_publication_id(gen),
+        "exported_rows": 25,
+        "output_file": str(output),
+    }
+    full = json.loads(output.read_text())
+    assert full == {
+        **inspected_first,
+        "subjects": inspected_first["subjects"] + inspected["subjects"],
+        "next_page": None,
+    }
+    invalid = tmp_path / "invalid.json"
+    assert _run(path, *opts, "--all-screening-rows", "--out", str(invalid)) == 3
+    assert json.loads(capsys.readouterr().out)["status"] == "invalid_source"
+    assert not invalid.exists()
     assert _run(path, *opts, "--discovery-question", "input_gap") == 0
-    assert json.loads(capsys.readouterr().out)["subjects"] == []
+    gaps = json.loads(capsys.readouterr().out)
+    assert gaps["subjects"] == []
+    assert (
+        _run(
+            path,
+            *opts,
+            "--discovery-question",
+            "input_gap",
+            "--all-screening-rows",
+            "--out",
+            str(output),
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["exported_rows"] == 0
+    assert json.loads(output.read_text()) == gaps
     empty_gen = "us-no-matches"
     missing = rows[0].model_copy(
         update={"technical_state": "unavailable", "price_ready": False, "missing_current": True}

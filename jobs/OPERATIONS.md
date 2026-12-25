@@ -76,7 +76,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 - ジョブの実行は `started_at` から `completed_at` まで。並列ジョブは合算せず、スキップを除く最後の終了までを見る。
 - `timings` は完了した工程を所要秒数の長い順に示す。統合ログの `elapsed_seconds` は親工程に足さない。銘柄評価の公開・読み戻しは別runで測る。比較には `html_url` と対象日・取得範囲を添え、同条件の成功例を使う。
 
-`failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。 `completed_with_deferred_inputs` の場合は `deferred_inputs` の理由と基準日を確認する。EDINET の `latest_document_list_delayed` は最新一覧が未受領という意味で、処理の成否は `status` と `exit_code`、使用した入力の基準日は `input_asof` と、出力にあれば `snapshot_asof` で別々に確認する。遅延だけを理由に日次を再送せず、次の取得・統合を確認する。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
+`failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。 `completed_with_deferred_inputs` の場合は `deferred_inputs` の理由と基準日を確認する。EDINET の `latest_document_list_delayed` は最新一覧が未受領という意味で、処理の成否は `status` と `exit_code`、使用した入力の基準日は `input_asof` と、出力にあれば `snapshot_asof` で別々に確認する。通常Commonの固定一覧で、実効基準日と受領した日本日付が同じ日についてEDINETが明示的な一覧未提供（本文404 Not Found）だけを返し、その日の有効一覧がない場合も `current_document_list_unavailable` として延期を記録する。[EDINETの過去分更新](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/WZEK0090_001.html)では日付切替後の当日一覧が前日までの確定の証拠となるため、この原本を空の有効一覧や過去日確定にせず、取得元の失敗は別に残す。以降の実効日に未解消なら通常の過去日欠落として報告する。明示EDINET受入・厳密な原本再構築・個別TOB読取は従来の失敗契約を維持する。遅延だけを理由に日次を再送せず、次の取得・統合を確認する。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
 通常の手動実行と `saved-inputs` の日本株[モデル基準日](src/baibai_jobs/schedule.py)は、元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。米国の立会日は別に決まる。
 
@@ -231,15 +231,15 @@ uv run baibai-engine investment-judgment selection-context \
 - **日本株**：`discovery.rows[].observations` で観測日（`price_date`）と対象立会（`expected_price_date`）を比べ、`price_ready` で調整済み終値が使えるかを確認する。 件数差を銘柄別に調べるときは、同じ公開世代の `universe` を最終ページまで読み、観測日なし・対象日と不一致・日付は一致するが価格を使えない場合を分ける。同じ銘柄・立会の日足原本と照合し、原本に有効価格がないのか、あるのに投影・結合に届かなかったのかを切り分ける。原本集計と選抜の母数は別で、入力点検に載っただけでは割安候補に数えない。
 - **米国株**：財務だけの更新でも[新規採用](#米国株の日次入力)になる。対象立会は `price_session`。[無調整・調整済みの両方](../docs/reference/screening-runtime.md#発行物を固定して読む)が使えるかは `subjects[].price_ready` で確認する。価格が欠けても、SECの開示があれば財務から調査できる。
 
-日米とも1ページ最大24件は表示単位で、割安順でも調査上限でもない。問いに該当する候補を比べるときは、同じ発行分の最終ページまで候補を確認してから、原典を読む銘柄を選ぶ。複数の問いに出た同じ銘柄（日本株は銘柄コード、米国株は `candidates[].instrument_id`）は一度だけ調べ、該当した理由はまとめて残す。調査枠は延べ件数ではなく、重複を除いた銘柄数で数える。
+日米とも1ページ最大24件は表示単位で、割安順でも調査上限でもない。問いに該当する候補を比べるときは、同じ発行分の全件ローカル出力または最終ページまでの読取で候補を確認してから、原典を読む銘柄を選ぶ。複数の問いに出た同じ銘柄（日本株は銘柄コード、米国株は `candidates[].instrument_id`）は一度だけ調べ、該当した理由はまとめて残す。調査枠は延べ件数ではなく、重複を除いた銘柄数で数える。
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-同じ保存世代の候補を調べる順番は、コード順では決めない。決算期間・会計範囲・株式クラスや対象株数に照らして現金の帰属がそろう場合は、設備取得後の報告キャッシュと、同じ対象立会・価格基準の時価との比較を手掛かりにする。比較できない候補は別に残す。会社予想・上方修正や一過性項目は別の手掛かりとし、報告値や予想を普通株主に毎年残る現金と見なさない。既刊と[既往の調査](../docs/reference/stock-assessment.md#観測と根拠)に照らし、同じ銘柄・株式クラスで価格や開示に判断を変える差がなければ重ねず、差があればそこだけ見る。有力な行は、問いやページ番号を足さず、`repeat_command_args` に `discovery.rows[].detail_args` を足して同じ世代で個社を調べる。継続する設備・運転資金、親会社が使える現金、借入、通常の売買代金に対する1単元の比率を確認する。この比較だけで候補を昇格させず、正式な選抜・スコア・採否は変えない。
+同じ保存世代の候補を調べる順番は、コード順では決めない。決算期間・会計範囲・株式クラスや対象株数に照らして現金の帰属がそろう場合は、設備取得後の報告キャッシュと、同じ対象立会・価格基準の時価との比較を手掛かりにする。比較できない候補は別に残す。会社予想・上方修正や一過性項目は別の手掛かりとし、報告値や予想を普通株主に毎年残る現金と見なさない。既刊と[既往の調査](../docs/reference/stock-assessment.md#観測と根拠)に照らし、同じ銘柄・株式クラスで価格や開示に判断を変える差がなければ重ねず、差があればそこだけ見る。有力な行は、問いやページ番号を足さず、`repeat_command_args` に `discovery.rows[].detail_args` を足して同じ世代で個社を調べる。継続する設備・運転資金、親会社が使える現金、借入を確認する。運転資金の観測項目が一部だけなら、調整前後は同じ報告期間の感応であり、年率化した再現現金ではない。執行の調査は、同じ立会の未調整価格による仮の1単元の金額を、同じ世代の `market_context.price.turnover_window.median_yen`（売買代金の中央値）と先に比べ、観測数と当日の売買代金も確認する。出来高や約定確率を推定する値ではなく、取引費用・執行を深掘りする順番の手掛かりである。この比較だけで候補を外したり昇格させたりせず、正式な選抜・スコア・採否は変えない。
 
-米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も、同じRunsと下記の3項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+米国株で**個社モデル付きの全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も、同じRunsと下記の3項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
-米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
+米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。多数の行を手元で比較する場合は、日本株の選んだ問い、または米国株の `universe`・`input_gap` に `--all-screening-rows --out <local.json>` を足せば、固定した同じ選抜の全行を1回で保存できる。標準出力には世代・選抜ID、件数と保存先だけを返す。米国株の候補は `subjects[].admits_research` で取り出し、モデル根拠は従来通り個社のコマンドで調べる。通常のページ操作と選抜・順位は変えない。
 
 日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
 
@@ -276,6 +276,8 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
 ```
 
 照合済みの固定Marketが手元にない場合は、東証の同一普通株と対象立会日を別の一次資料で確認する。取得済みの全日足原本と照合したローカルの作業ファイルがあるなら、`uv run --offline --no-sync baibai-jobs jquants-observe-close --ticker 7131 --session 2026-12-16 --retained-attempt "$PINNED_JQ_ATTEMPT" "$PINNED_JQ_ATTEMPT_SHA"` を使う（取得時の `attempt-*.json` と確認済みファイルSHA-256）。指定銘柄を含む原応答ページの受領UTC・本文SHA-256と、全ページの受領終了UTCを返す。原本を追加取得せず、失敗しても照会し直さない。固定Marketも照合済み作業ファイルもなく新規観測が必要な場合は、承認済みのJ-Quants利用範囲で引け後に同じコマンドを `--retained-attempt` なしで使う。指定銘柄・立会日を1回だけ照会し、原応答を保存しない。どちらも無調整終値（円/株）・出来高（株）を返すが、固定Marketや選抜への採用・評価の公開・約定の証明ではない。
+
+取得済みの同じ全銘柄原本で候補を比較するときは、`--retained-attempt` と同時に `--ticker 1301 --ticker 1332` のように繰り返し指定できる。原本の全ページとSHAを一度検証し、`observations` に指定順の `quote`（単銘柄と同じ受領時刻・本文SHA・価格）を返す。行なし・有効な価格出来高なしは `quote: null` と理由で区別し、前日値で補わない。重複した銘柄や行識別の不整合はエラーとする。新規provider照会は単銘柄だけ。
 
 <a id="shared-observations"></a>
 **共有観測を調べる。** 個社の `opportunity evidence` にある共有本文は読み直さない。別の本文や入力の識別情報・未生成モデルを確認するには、同じ市場・Runs・世代の `uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` に `--subject` で対象IDを渡す。IDが不明なときだけ `--subject` なしで一覧を読み、`subjects[].subject` から選ぶ。次の一覧ページに進むときだけ `next_after_subject` を `--after-subject` に渡す。
@@ -607,7 +609,7 @@ uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --d
 
 新原本はretainedにのみ保存する。旧参照でも同じretained原本が検証できれば再開できる。原本がなければ停止し、旧rawからの複写や現在の再取得で埋めない。
 
-[通常取得](../.github/workflows/cloud-external-assessment-source.yml)は公開用leaseの外で `acquire` → `ready --cumulative` と進む。`ready` が保存済みのstageを調べるので、別途 `inspect` は不要。`ready_for_integration` は引き渡し済みで、公開完了ではない。共通統合が固定した集合を公開し、読み戻してから受領を確定する（ack）。同じplanにreadyが一つだけで本文SHAに対応するackがあればstageを再点検しない。複数なら包含関係を確認し、後着の小さい集合で上書きしない。401/403/429や未完を理由にplanを自動で閉じない。残りを取得せず確定分だけで計画を閉じる場合は、型付き観測（正常欠測を含む）が保存済みの取得元を一つ選び、手動なら元の `batch_id`、定期ならその取得元の既存plan IDを `batch_id` に指定し、`-f operation=stage_confirmed_partial` で共通統合に渡す。pointer更新後にterminalの記録が失敗したら現状を読み、未確定なら新たにhydrateして再適用する。再開に使うのは確定済みstageのみ。未確定の試行や期限切れ原本の復元は保証しない。`history_digests` は保存後の比較基準で、更新前の全履歴の保全を証明しない。
+[通常取得](../.github/workflows/cloud-external-assessment-source.yml)は公開用leaseの外で `acquire` → `ready --cumulative` と進む。`ready` が保存済みのstageを調べるので、別途 `inspect` は不要。`ready_for_integration` は引き渡し済みで、公開完了ではない。共通統合が固定した集合を公開し、読み戻してから受領を確定する（ack）。同じplanにreadyが一つだけで本文SHAに対応するackがあればstageを再点検しない。同じ一覧で完了印が未掲載なら初回の不存在照会も省くが、掲載された完了印は本文を確認し、未採用の集合は従来どおり完了印を選択前後に確認する。複数なら包含関係を確認し、後着の小さい集合で上書きしない。401/403/429や未完を理由にplanを自動で閉じない。残りを取得せず確定分だけで計画を閉じる場合は、型付き観測（正常欠測を含む）が保存済みの取得元を一つ選び、手動なら元の `batch_id`、定期ならその取得元の既存plan IDを `batch_id` に指定し、`-f operation=stage_confirmed_partial` で共通統合に渡す。pointer更新後にterminalの記録が失敗したら現状を読み、未確定なら新たにhydrateして再適用する。再開に使うのは確定済みstageのみ。未確定の試行や期限切れ原本の復元は保証しない。`history_digests` は保存後の比較基準で、更新前の全履歴の保全を証明しない。
 
 保存原本の再解析が必要なときは、対象の試行を `uv run baibai-engine external-assessment rebuild-raw --db "${LOCAL_MARKET_COPY:?}" --attempt-id "${ATTEMPT_ID:?}"` で再解析する。元の受領日、対象L2の差分、直前/直後cutoffの値を確かめて[共通公開](#machine-publication)へ進む。HTTPを再試行せず、未公開の旧copyは本番へ戻さない。
 

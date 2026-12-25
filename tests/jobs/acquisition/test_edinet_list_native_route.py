@@ -753,3 +753,30 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
     )
     assert seen == [command]
     assert len(tuple(owner.freeze().iter_receipts())) == 1
+
+
+def test_unavailable_today_receipt_does_not_prove_requested_historical_day(tmp_path):
+    actual = DAY + timedelta(days=1)
+    at = datetime.fromisoformat(f"{DAY.isoformat()}T15:07:33.527316+00:00")
+    body = json.dumps(
+        {
+            "metadata": {
+                "title": "提出された書類を把握するためのAPI",
+                "status": "404",
+                "message": "Not Found",
+            }
+        },
+        ensure_ascii=False,
+    ).encode()
+    _, owner = owner_at(tmp_path, [receipt()])
+    client = Client(at, {actual: body})
+    report = acquire_lists(owner, client, start=DAY, end=DAY, today=actual)
+    assert client.calls == [actual]
+    assert report["status"] == "failed"
+    assert report["asof"] == DAY.isoformat()
+    assert report["failed"] == [{"day": actual.isoformat(), "reason": "ValueError"}]
+    fixed = owner.freeze()
+    assert [item.decoded().body for item in fixed.iter_receipts([actual])] == [body]
+    strict = materialize_lists(fixed, tmp_path / "strict.sqlite")
+    assert strict["status"] == "failed"
+    assert strict["failed_days"] == [actual.isoformat()]
