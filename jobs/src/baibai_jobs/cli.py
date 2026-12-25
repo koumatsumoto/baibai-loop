@@ -39,6 +39,7 @@ _COMMANDS = {
     "rebuild-price-native": "baibai_jobs.integration.price_native",
     "rebuild-financial-native": "baibai_jobs.integration.financial_native",
     "financial-pdf-source": "baibai_jobs.acquisition.financial_pdfs",
+    "us-history-boundary": "baibai_jobs.acquisition.us_history_boundaries",
     "market-evidence": "baibai_jobs.acquisition.market_context",
     "article-evidence": "baibai_jobs.acquisition.article_evidence",
     "acquire-economic": "baibai_jobs.acquisition.economic_cli",

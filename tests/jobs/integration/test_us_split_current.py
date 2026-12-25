@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     encode_current_listing_master,
 )
 from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
+from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
@@ -111,7 +112,7 @@ def test_one_checked_read_matches_real_acquisition_and_never_reloads_raw(capture
     assert ready.technical == expected
     assert ready.raw_sha256 == raw.sha256
     assert ready.sha256 == sha256(stored.body).hexdigest()
-    assert empty.get_keys == [SPLIT_CURRENT_KEY]
+    assert empty.get_keys == [BOUNDARY_SOURCE_KEY, SPLIT_CURRENT_KEY]
     assert empty.head_keys == []
     assert (
         read_current_us_technical(empty, cutoff=source.cutoff_at - timedelta(microseconds=1))
@@ -187,7 +188,7 @@ def test_malformed_or_mismatched_evidence_is_unavailable_not_fallback(capture, c
             zstd.compress(SplitWire.model_validate(updated).model_dump_json().encode()),
         )
     assert read_current_us_technical(store, cutoff=src.cutoff_at) is None
-    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert store.get_keys == [BOUNDARY_SOURCE_KEY, SPLIT_CURRENT_KEY]
     assert not store.head_keys
 
 
@@ -200,7 +201,7 @@ def test_reader_rejects_invalid_raw_prices(capture, prices):
     store = _Store()
     store.store_object(SPLIT_CURRENT_KEY, zstd.compress(wire.model_dump_json().encode()))
     assert read_current_us_technical(store, cutoff=source.cutoff_at) is None
-    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert store.get_keys == [BOUNDARY_SOURCE_KEY, SPLIT_CURRENT_KEY]
 
 
 def test_stop_is_not_reclassified_as_missing(capture):
@@ -351,6 +352,16 @@ def test_optional_get_rejects_incomplete_success_metadata(capture, monkeypatch, 
     def send(_client, request):
         requests.append((request.method, request.url))
         assert request.headers["Authorization"].startswith(b"AWS4-HMAC-SHA256")
+        if request.url.endswith(BOUNDARY_SOURCE_KEY):
+            absent = b"<Error><Code>NoSuchKey</Code></Error>"
+
+            class MissingBody(BytesIO):
+                def stream(self):
+                    yield self.read()
+
+            return AWSResponse(
+                request.url, 404, {"content-length": str(len(absent))}, MissingBody(absent)
+            )
         headers = {
             "etag": '"0123456789abcdef0123456789abcdef"',
             "content-length": str(len(payload)),
@@ -374,7 +385,10 @@ def test_optional_get_rejects_incomplete_success_metadata(capture, monkeypatch, 
         assert accepted is None
         assert body.read_count == 0
     assert body.closed
-    assert requests == [("GET", store.endpoint + "/offline-test/" + SPLIT_CURRENT_KEY)]
+    assert requests == [
+        ("GET", store.endpoint + "/offline-test/" + key)
+        for key in (BOUNDARY_SOURCE_KEY, SPLIT_CURRENT_KEY)
+    ]
 
 
 def test_exact_previous_digest_performs_one_checked_get_and_no_decode_or_replay(
@@ -395,7 +409,7 @@ def test_exact_previous_digest_performs_one_checked_get_and_no_decode_or_replay(
     monkeypatch.setattr(us_split_current, "decode_wire", reject)
     monkeypatch.setattr(us_split_current, "replay_us_split_starter", reject)
     assert read_current_us_technical(store, cutoff=src.cutoff_at, previous_sha256=digest) is None
-    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert store.get_keys == [BOUNDARY_SOURCE_KEY, SPLIT_CURRENT_KEY]
     assert store.head_keys == []
 
 

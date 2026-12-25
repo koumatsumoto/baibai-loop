@@ -419,6 +419,7 @@ def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
         LakeStoreOrigin,
         write_lake_store_origin,
     )
+    from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
     from baibai_jobs.integration import models as job
     from baibai_jobs.integration.us_history_current import CURRENT_US_SPLIT_HISTORY
     from baibai_jobs.integration.us_sec_prepared import (
@@ -469,7 +470,11 @@ def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
             return store.head(key)
 
         def get_checked_object(self, key, *, max_bytes):
-            assert key in {SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY}
+            assert key in {
+                BOUNDARY_SOURCE_KEY,
+                SPLIT_CURRENT_KEY,
+                CURRENT_PREPARED_US_FINANCIAL_KEY,
+            }
             us_reads.append(key)
             if split_read_interrupted and key == SPLIT_CURRENT_KEY:
                 raise R2Error("current split read interrupted") from EndpointConnectionError(
@@ -560,7 +565,7 @@ def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
 
     store.get_keys.clear()
     assert job.main(args) == 0
-    expected_us_reads = [CURRENT_PREPARED_US_FINANCIAL_KEY, SPLIT_CURRENT_KEY]
+    expected_us_reads = [BOUNDARY_SOURCE_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY, SPLIT_CURRENT_KEY]
     assert us_reads == expected_us_reads
     assert archive_reads == [CURRENT_US_SPLIT_HISTORY]
     published_notice = json.loads(notice.read_text())

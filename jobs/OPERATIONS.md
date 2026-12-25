@@ -136,6 +136,14 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 取得と統合が別runなら、それぞれの対象attemptを確認する。取得側では立会日と受領件数、統合側では実際に採用した組を照合する。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 
+**同一記号の別証券への再利用が公式に確認された場合**に限り、[Nasdaq ECA/DTNの受領](src/baibai_jobs/acquisition/us_history_boundaries.py)を手動で追加できる。公式文書が旧記号の履歴を継承しないと明示し、ECAの旧新証券と実効立会が一致する組だけを対象とする。原文HTMLを取得し、実受領時刻、HTTP応答200、URL、本文SHA-256とローカルファイル名を `dtn` / `eca` の各レコード（`received_at`, `http_status`, `url`, `sha256`, `file`）に記録する。現在の無調整SIP原本と対応するAlpaca一覧の固定受領をそのまま用い、次のコマンドで受領・照合結果を確認する。
+
+```bash
+uv run baibai-jobs us-history-boundary --receipts "$MANIFEST" --listing "$LISTING_FILE" --listing-sha256 "$LISTING_SHA256" --raw-day "$RAW_FILE" --raw-session "$NY_DATE" --raw-sha256 "$RAW_SHA256"
+```
+
+既存の本番書込許可がある運用者が、内容を確認後に同じコマンドへ `--save` を加えて非公開L1に保存する。通常の保存済み入力の統合で採用し、全市場の原本を再取得しない。Runsの `history_boundaries` 入力と該当銘柄の `symbol_reuse_effective_session` を読み戻す。原本/旧価格は残す。無料の公式通知を確認できた範囲であり、通知がないことは継承の証明ではない。定期収集や旧記号履歴の自動連結は行わない。
+
 ### 本番の米国株調査に必要な原本だけを取得する
 
 取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は依頼で指定するXNAS/XNYSの1銘柄。ティッカーを選んだ後の価格照会に取扱銘柄一覧は使わない。対象立会の確認済み引けから16分以降、次のNY立会の引け前に起動できる。NY暦日全体が遅延幅を過ぎるまでは同じ立会日内の取得終了時刻を固定する。手動発行時の確認は承認された1銘柄の要求を変えないためのもの。取得後の価格・銘柄評価の成立条件には使わない。日次・銘柄一覧・銘柄評価などの正本は変更しない。

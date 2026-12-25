@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -50,6 +51,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
 from baibai_engine.primitives.json import normalize_json_object
+from baibai_jobs.acquisition.us_history_boundaries import HistoryBoundaries
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CLOSED_REQUEST_PREFIX,
     TECHNICAL_STARTER_SESSIONS,
@@ -66,7 +68,7 @@ from baibai_jobs.integration.us_history_projection import (
     split_basis_aligned,
 )
 
-US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v5"
+US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v6"
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 _NY = ZoneInfo("America/New_York")
@@ -152,6 +154,8 @@ class ReadyUSSplit:
     raw_sha256: str
     financial: USFinancialPublicationInput | None = None
     us_industry: USIndustryMarketObservation | None = None
+    history_boundaries_sha256: str | None = None
+    history_boundaries_received_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,6 +294,40 @@ def _extend_with_archive(
     )
 
 
+def _eligible_history(
+    entry: _SplitSeries,
+    *,
+    symbol: str,
+    floor: date | None,
+    days: tuple[date, ...],
+    first: int,
+    read_archive: ReadUSSplitArchive | None,
+    sessions: Collection[date],
+) -> tuple[_SplitSeries, int, bool]:
+    """Admit only the current literal-ticker segment from the fixed inputs."""
+    if floor is not None:
+        # Do not reinterpret the original provider request range as the price basis.
+        first = max(first, bisect_left(days, floor))
+        entry = _SplitSeries(
+            [bar for bar in entry.bars if bar.traded_at >= floor],
+            {day for day in entry.no_trade_days if day >= floor},
+            {day: close for day, close in entry.daily_traded_closes.items() if day >= floor}
+            if entry.daily_traded_closes is not None
+            else None,
+        )
+    enriched = (
+        _extend_with_archive(
+            entry,
+            read_archive(symbol, max(days[0], floor) if floor else days[0], days[-1]),
+            sessions=frozenset(day for day in sessions if day >= floor) if floor else sessions,
+            daily_from=days[first],
+        )
+        if read_archive is not None
+        else entry
+    )
+    return enriched, first, enriched is not entry
+
+
 def _admit_models(
     *,
     listing_bytes: bytes,
@@ -304,6 +342,7 @@ def _admit_models(
     starter: bool = False,
     collect_industry: bool = False,
     read_archive: ReadUSSplitArchive | None = None,
+    history_boundaries: HistoryBoundaries | None = None,
     bind_starter_scope: Callable[[CurrentListingMarket | None], USTechnicalScope | None]
     | None = None,
 ) -> USTechnicalInput | USTechnicalTrial | None:
@@ -349,30 +388,32 @@ def _admit_models(
     models = {}
     days = scope.calendar.trading_dates
     sessions = frozenset(days) if read_archive is not None else frozenset()
+    floors = history_boundaries.floors(current, session=session) if history_boundaries else {}
     for target in scope.targets:
         symbol = target.listing_key[1]
         entry = series.get(symbol)
         if entry is None:
             continue
-        enriched = (
-            _extend_with_archive(
-                entry,
-                read_archive(symbol, days[0], session),
-                sessions=sessions,
-                daily_from=days[first[symbol]],
-            )
-            if read_archive is not None
-            else entry
+        floor = floors.get(symbol)
+        enriched, model_first, archive_extended = _eligible_history(
+            entry,
+            symbol=symbol,
+            floor=floor,
+            days=days,
+            first=first[symbol],
+            read_archive=read_archive,
+            sessions=sessions,
         )
         models[target] = _technical_model(
             target.listing_key,
             target.instrument_id,
             enriched.bars,
             scope.calendar,
-            first[symbol],
+            model_first,
             starter=starter,
             no_trade_days=enriched.no_trade_days,
-            archive_extended=enriched is not entry,
+            archive_extended=archive_extended,
+            history_boundary=floor,
         )
     if sample is not None:
         (model,) = models.values()
@@ -456,6 +497,7 @@ def _technical_model(
     starter: bool = False,
     no_trade_days: Collection[date] = (),
     archive_extended: bool = False,
+    history_boundary: date | None = None,
 ) -> GeneratedModel:
     day_states: dict[date, PriceDayState] = {
         bar.traded_at: "no_trade" if bar.traded_at in no_trade_days else "priced" for bar in bars
@@ -494,6 +536,9 @@ def _technical_model(
                 "read_semantics": _READ_SEMANTICS,
                 "history_scope_start": (
                     bars[0].traded_at if archive_extended else calendar.trading_dates[first]
+                ),
+                **(
+                    {"symbol_reuse_effective_session": history_boundary} if history_boundary else {}
                 ),
                 **(
                     {"older_price_basis": "alpaca_sip_split_current_literal_ticker"}

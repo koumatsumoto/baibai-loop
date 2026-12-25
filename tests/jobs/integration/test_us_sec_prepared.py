@@ -21,6 +21,7 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
+from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration import us_sec_prepared, us_split_current
 from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
@@ -148,7 +149,11 @@ def test_same_day_checked_prices_and_finance_preserve_actual_us_evaluation_clock
     )
     assert result is not None
     assert result.financial == finance
-    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY, us_split_current.SPLIT_CURRENT_KEY]
+    assert store.get_keys == [
+        BOUNDARY_SOURCE_KEY,
+        CURRENT_PREPARED_US_FINANCIAL_KEY,
+        us_split_current.SPLIT_CURRENT_KEY,
+    ]
     assert store.head_keys == []
     assert result.financial.sec.cutoff < freeze
     assert read_prepared_us_pair(store, cutoff=prepared_at)[1:] == (pin.split_sha256, finance)

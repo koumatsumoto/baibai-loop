@@ -48,6 +48,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     write_lake_store_origin,
 )
+from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration import models as integration
 from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
@@ -240,7 +241,11 @@ def test_current_split_does_not_carry_a_late_previous_financial_pair(tmp_path):
     assert ready.financial is None
     assert ready.sha256 == third.split_sha256
     assert ready.raw_sha256 == third.raw_day_sha256
-    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY, SPLIT_CURRENT_KEY]
+    assert store.get_keys == [
+        BOUNDARY_SOURCE_KEY,
+        CURRENT_PREPARED_US_FINANCIAL_KEY,
+        SPLIT_CURRENT_KEY,
+    ]
     result = tmp_path / "next.sqlite"
     assert (
         seed_us_publication(

@@ -31,6 +31,7 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     RemoteObject,
 )
+from baibai_jobs.acquisition.us_history_boundaries import HistoryBoundaries, read_history_boundaries
 from baibai_jobs.integration.listing_master_current import ListingMasterStore
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
@@ -254,6 +255,8 @@ def read_current_us_technical(
     cutoff: datetime,
     previous_sha256: str | None = None,
     previous_financial_reference: str | None = None,
+    previous_financial_cutoff: datetime | None = None,
+    previous_history_boundaries_sha256: str | None = None,
     use_prepared_financial: bool = False,
     open_archive: Callable[[], AbstractContextManager[ReadUSSplitArchive | None]] = nullcontext,
 ) -> ReadyUSSplit | None:
@@ -263,16 +266,33 @@ def read_current_us_technical(
     def replay(
         wire: SplitWire, digest: str, financial: USFinancialPublicationInput | None
     ) -> ReadyUSSplit | None:
+        if (
+            digest == previous_sha256
+            and boundary_changed
+            and previous_financial_cutoff is not None
+            and (financial is None or financial.sec.cutoff < previous_financial_cutoff)
+        ):
+            return (
+                None  # Keep the actual admitted finance until a non-regressing pair is available.
+            )
         with open_archive() as history:
-            return _replay_split(wire, digest, financial, read_archive=history)
+            return _replay_split(
+                wire, digest, financial, read_archive=history, history_boundaries=boundaries
+            )
 
     try:
+        boundaries = read_history_boundaries(store, cutoff=cutoff)
+        boundary_digest = boundaries[1] if boundaries else None
+        if previous_history_boundaries_sha256 is not None and boundaries is None:
+            return None  # Do not replace a generation with its formerly displaced history.
+        boundary_changed = boundary_digest != previous_history_boundaries_sha256
         prepared = read_prepared_us_pair(store, cutoff=cutoff) if use_prepared_financial else None
 
         def replay_prepared() -> ReadyUSSplit | None:
             if prepared is None or (
                 prepared[1] == previous_sha256
                 and prepared[2].reference == previous_financial_reference
+                and not boundary_changed
             ):
                 return None  # Already admitted; no need to build the same 13k models again.
             return replay(*prepared)
@@ -286,7 +306,11 @@ def read_current_us_technical(
             return replay_prepared()
         same_split = digest == previous_sha256
         # No repeat of a large calculation unless another fixed input can change the selection.
-        if same_split and prepared is None:
+        if (
+            same_split
+            and prepared is None
+            and (not boundary_changed or previous_financial_reference is not None)
+        ):
             return None
         wire = decode_wire(data)
         if wire.cutoff > cutoff:
@@ -304,10 +328,14 @@ def read_current_us_technical(
                 wire.raw_closed_at,
             ) and sec.cutoff >= wire.cutoff:
                 financial = paired_finance
-        if same_split and (
-            financial is None or financial.reference == previous_financial_reference
+        if (
+            same_split
+            and not boundary_changed
+            and (financial is None or financial.reference == previous_financial_reference)
         ):
             return None
+        if same_split and previous_financial_reference is not None and financial is None:
+            return None  # A new boundary alone does not discard the admitted same-day financials.
         return replay(wire, digest, financial)
     except (OSError, ValueError, LakePublishError, zstd.ZstdError):
         # Log no payload or credential; unavailable optional US evidence must not stop JP.
@@ -341,12 +369,14 @@ def _replay_split(
     financial: USFinancialPublicationInput | None,
     *,
     read_archive: ReadUSSplitArchive | None = None,
+    history_boundaries: tuple[HistoryBoundaries, str] | None = None,
 ) -> ReadyUSSplit | None:
     technical = replay_us_split_starter(
         source_from_wire(wire),
         raw_closed_at=wire.raw_closed_at,
         raw_expected=wire.raw_expected,
         read_archive=read_archive,
+        history_boundaries=history_boundaries[0] if history_boundaries is not None else None,
     )
     if technical is None:
         return None
@@ -356,4 +386,8 @@ def _replay_split(
         wire.raw_sha256,
         financial,
         us_industry=technical.industry_observation(split_sha256=digest),
+        history_boundaries_sha256=history_boundaries[1] if history_boundaries is not None else None,
+        history_boundaries_received_at=history_boundaries[0].received_at
+        if history_boundaries
+        else None,
     )
