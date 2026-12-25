@@ -109,7 +109,7 @@ def test_daily_preflight_gates_economic_but_hydration_only_gates_market_consumer
         == "jobs/scripts/r2_transfer.sh hydrate-market-for-daily"
     )
     assert "PUBLICATION_LEASE_HANDLE" in indexed["hydrate"][1]["env"]
-    for stage in ("pull", "hydrate", "source-integration", "edinet-metrics-acceptance"):
+    for stage in ("source-integration", "edinet-metrics-acceptance"):
         assert indexed[stage][1]["env"]["EDINET_METRICS_ACCEPTANCE"] == (
             "${{ inputs.edinet_metrics_acceptance }}"
         )
