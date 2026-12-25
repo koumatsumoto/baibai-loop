@@ -43,13 +43,14 @@ from baibai_engine.storage.filesystem import fsync_directory
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
 from baibai_engine.storage.snapshots.identity import verified_git_commit as lake_verified_git_commit
 from baibai_engine.storage.snapshots.keys import dataset_manifest_key as lake_dataset_manifest_key
-from baibai_engine.storage.snapshots.models import ReleaseManifest as LakeReleaseManifest
 from baibai_engine.storage.snapshots.models import (
+    DatasetManifest,
     ReleasePolicyError,
     ReleasePolicyReason,
     canonical_lake_model_bytes,
     load_lake_model_json,
 )
+from baibai_engine.storage.snapshots.models import ReleaseManifest as LakeReleaseManifest
 from baibai_engine.storage.snapshots.objects import LocalMirrorSource
 from baibai_engine.storage.snapshots.objects import mirror_path as lake_mirror_path
 from baibai_engine.storage.snapshots.reader import FixedRelease as LakeFixedRelease
@@ -150,6 +151,7 @@ class PreparedMarketLake:
     calendar_identity: InputSnapshot | None = None
     margin_alerts_identity: InputSnapshot | None = None
     short_sale_reports_identity: InputSnapshot | None = None
+    previous_datasets: Mapping[str, DatasetManifest] | None = None
 
 
 @contextmanager
@@ -358,6 +360,9 @@ def prepare_market_lake(
                 calendar_identity=calendar_identity,
                 margin_alerts_identity=alerts_identity,
                 short_sale_reports_identity=shorts_identity,
+                previous_datasets=(
+                    serving_release.dataset_manifests if serving_release is not None else None
+                ),
             )
 
 

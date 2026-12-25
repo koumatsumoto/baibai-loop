@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from baibai_engine.storage.filesystem import fsync_directory
@@ -57,6 +58,7 @@ class PulledMachine:
     release: FixedRelease
     market: Path
     runs: Path | None
+    model_as_of: date | None = None
 
 
 def resolve_machine_lake(
@@ -116,10 +118,11 @@ def pull_current_machine(
             if validate_snapshot(market) != SQLITE_SCHEMA_VERSION:
                 raise sqlite3.DatabaseError("current Market requires the current SQLite schema")
             require_market_origin(pointer, market)
+            model_as_of = None
             if runs is not None:
                 validate_snapshot(runs)
-                require_runs_publication(pointer, runs)
-            yield PulledMachine(before, release, market, runs)
+                model_as_of = require_runs_publication(pointer, runs).as_of
+            yield PulledMachine(before, release, market, runs, model_as_of)
             return
 
 
@@ -209,7 +212,12 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
             if pulled.runs is not None:
                 assert pulled.current.pointer is not None
                 generation, selection = machine_publication_ids(pulled.current.pointer)
-                result.update(generation_id=generation, selection_id=selection)
+                assert pulled.model_as_of is not None
+                result.update(
+                    generation_id=generation,
+                    selection_id=selection,
+                    model_as_of=pulled.model_as_of.isoformat(),
+                )
             return result
 
 

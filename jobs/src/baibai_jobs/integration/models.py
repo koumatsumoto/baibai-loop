@@ -79,6 +79,7 @@ from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
 from baibai_jobs.integration.financial_native import report_financial_r2_failure
+from baibai_jobs.integration.late_common import can_retain_current
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_history_current import open_current_us_split_archive
 from baibai_jobs.integration.us_split_current import (
@@ -293,6 +294,20 @@ def _require_closed_runs_target(runs: Path) -> None:
             raise ValueError("close local SQLite users before replacing the Runs working file")
 
 
+def _unchanged_us(runs: Path, next_runs: Path, status: str) -> bool:
+    if status not in {"retained", "absent"}:
+        return False
+    try:
+        current = read_publication_headers(runs, selection_ids={"US": None})
+        if status == "absent":
+            return current["US"] is None
+        return current == read_publication_headers(next_runs, selection_ids={"US": None})
+    except (ValueError, sqlite3.DatabaseError):
+        # A damaged optional US generation cannot justify retention, but the
+        # existing JP generation path still runs and reports what was admitted.
+        return False
+
+
 def integrate_models(
     *,
     store: ModelIntegrationStore,
@@ -313,6 +328,8 @@ def integrate_models(
     bucket: str | None = None,
     external_readback_dir: Path | None = None,
     external_partitions: frozenset[tuple[str, int, int]] = frozenset(),
+    late_requested_asof: date | None = None,
+    allow_retain: bool = False,
 ) -> dict[str, object]:
     """Publish under the lease; take a closed, dedicated local working copy."""
     handle = _load_handle(lease_handle)
@@ -325,11 +342,21 @@ def integrate_models(
     _require_closed_runs_target(runs)
     snapshot = read_pointer_snapshot(machine_writer) if base is None else base
     previous_inputs = None
+    previous_generation = None
     if base is not None:
         if base.pointer is None or base.pointer.machine is None:
             raise LakePublishError("current machine pair is required before model integration")
         require_market_origin(base.pointer, market)
-        previous_inputs = require_runs_publication(base.pointer, runs).inputs
+        previous_generation = require_runs_publication(base.pointer, runs)
+        previous_inputs = previous_generation.inputs
+        if as_of < previous_generation.as_of:
+            raise ValueError("model integration date predates the current paired generation")
+    if late_requested_asof is not None and (
+        previous_generation is None
+        or not late_requested_asof < as_of
+        or as_of != previous_generation.as_of
+    ):
+        raise ValueError("late integration requires the current paired generation date")
     # Complete the former pair before publishing a new Lake graph or Machine.
     ready = finish_machine_retirement(machine_writer, snapshot, while_held=while_held)
 
@@ -442,6 +469,44 @@ def integrate_models(
             )
             _phase_progress("economic_input_rebuild", step_started, serial_r2=rebuilt_r2)
         _phase_progress("economic_input", phase_started)
+        if (
+            allow_retain
+            and late_requested_asof is not None
+            and previous_generation is not None
+            and growth_start is None
+            and _unchanged_us(runs, next_runs, us_status)
+            and can_retain_current(
+                store=store,
+                previous=previous_generation,
+                prepared=prepared,
+                runs=runs,
+                evaluation_time=evaluation_time,
+                financial=financial_input.identity,
+                economic=economic_input,
+                master=current_master,
+                industry=us_industry,
+            )
+        ):
+            # Neither a stage nor a new publication: keep exactly the pulled pair.
+            while_held()
+            observed = read_pointer_snapshot(machine_writer)
+            if observed != snapshot or observed.payload != snapshot.payload:
+                raise LakePublishError("current Machine changed during late integration")
+            selection_id = discovery_publication_id(previous_generation.generation_id)
+            headers = read_publication_headers(runs, selection_ids={"JP": selection_id, "US": None})
+            return {
+                "asof": as_of.isoformat(),
+                "requested_asof": late_requested_asof.isoformat(),
+                "models_ready": True,
+                "retained_current": True,
+                "generation_id": previous_generation.generation_id,
+                "selection_id": selection_id,
+                "us_technical_publication": us_status,
+                "screening_publications": {
+                    market: header.as_dict() if header is not None else None
+                    for market, header in headers.items()
+                },
+            }
         phase_started = _phase_progress("model_inputs")
         generation = read_and_generate_models(
             generation_id=f"models-{prepared.release.release_id}",
@@ -555,6 +620,7 @@ def integrate_models(
     return {
         "machine": committed,
         "asof": as_of.isoformat(),
+        **({"requested_asof": late_requested_asof.isoformat()} if late_requested_asof else {}),
         "models_ready": True,
         "us_technical_publication": us_status,
         "screening_publications": {
@@ -595,6 +661,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional accounting-period start; omitted retains all available periods",
     )
     parser.add_argument("--integration-report", type=Path)
+    parser.add_argument("--late-requested-asof", type=date.fromisoformat)
     parser.add_argument(
         "--current-listing-master",
         type=Path,
@@ -612,10 +679,22 @@ def main(argv: list[str] | None = None) -> int:
         external_readback_dir = None
         external_partitions: frozenset[tuple[str, int, int]] = frozenset()
         edinet_input = None
+        allow_retain = False
+        if args.late_requested_asof is not None and (
+            publication_run is None or args.integration_report is None
+        ):
+            raise ValueError("late integration requires the daily run and fixed application report")
         if args.integration_report is not None:
             report = json.loads(args.integration_report.read_bytes())
             if report["asof"] != args.asof.isoformat():
                 raise ValueError("source integration report differs from the model date")
+            # The existing source seal still runs. Any pending handoff/ready plan
+            # needs its ordinary publication and readback before it can be acknowledged.
+            allow_retain = (
+                args.late_requested_asof is not None
+                and report["handoffs"] == []
+                and report["external"] is None
+            )
             if report.get("edinet_input") is not None:
                 edinet_input = InputSnapshot.model_validate(report["edinet_input"])
             if publication_run is not None and (external := report.get("external")):
@@ -668,10 +747,17 @@ def main(argv: list[str] | None = None) -> int:
                 current_master=current_master,
                 external_readback_dir=external_readback_dir,
                 external_partitions=external_partitions,
+                late_requested_asof=args.late_requested_asof,
+                allow_retain=allow_retain,
             )
     except (Exception, R2OperationStopped) as error:
         notice: dict[str, object] = {
             "asof": args.asof.isoformat(),
+            **(
+                {"requested_asof": args.late_requested_asof.isoformat()}
+                if args.late_requested_asof
+                else {}
+            ),
             "models_ready": False,
             "failed_stage": "model-integration",
             "error_type": type(error).__name__,

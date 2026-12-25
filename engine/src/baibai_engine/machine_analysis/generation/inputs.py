@@ -329,7 +329,7 @@ def _schedule_price_read(
     return pending
 
 
-def _us_industry_input(context: dict[str, object]) -> InputSnapshot:
+def us_industry_input(context: dict[str, object]) -> InputSnapshot:
     # Digest-bound provenance only. Do not promise replay from an old current packet.
     descriptor = {
         field: context[field]
@@ -583,7 +583,7 @@ def read_and_generate_models(
             ),
             **({"economic": economic_input.identity} if economic_input is not None else {}),
             **(
-                {"us_industry": _us_industry_input(us_industry_context)}
+                {"us_industry": us_industry_input(us_industry_context)}
                 if us_industry_context is not None
                 else {}
             ),

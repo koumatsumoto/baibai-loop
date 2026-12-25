@@ -159,15 +159,28 @@ def retain_edinet_input(
     )
 
 
-def read_edinet_input(store: ObjectStore, saved: InputSnapshot) -> EdinetModelInput:
-    """現行head・L2・提供元の再取得に頼らず、保持済みobjectから組と時計を復元する。"""
+def _read_selection(store: ObjectStore, saved: InputSnapshot) -> _Selection:
     saved = InputSnapshot.model_validate(vars(saved))
     if saved.kind != "native_l1" or saved.reference != "edinet-" + saved.sha256:
         raise ValueError("a digest-verified native EDINET input is required")
     descriptor = _Descriptor.model_validate(saved.descriptor)
-    selection = _Selection.model_validate_json(
-        _read(store, "selections", descriptor.selection_sha256)
+    return _Selection.model_validate_json(_read(store, "selections", descriptor.selection_sha256))
+
+
+def same_edinet_membership(
+    store: ObjectStore, previous: InputSnapshot, current: EdinetModelInput
+) -> bool:
+    """Selection clocks differ on every freeze; the two native heads determine membership."""
+    selection = _read_selection(store, previous)
+    return (
+        selection.list_sha256 == current.lists.identity
+        and selection.archive_sha256 == current.archives.identity
     )
+
+
+def read_edinet_input(store: ObjectStore, saved: InputSnapshot) -> EdinetModelInput:
+    """現行head・L2・提供元の再取得に頼らず、保持済みobjectから組と時計を復元する。"""
+    selection = _read_selection(store, saved)
     lists = FixedEdinetLists(store, _read(store, "lists", selection.list_sha256))
     archives = FixedEdinetArchives(store, _read(store, "archives", selection.archive_sha256))
     if lists.identity != selection.list_sha256 or archives.identity != selection.archive_sha256:

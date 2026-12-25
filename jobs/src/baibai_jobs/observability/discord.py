@@ -206,6 +206,8 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
         return ["モデル統合: 未完了"]
     if notice.get("models_ready") is not True:
         return []
+    if notice.get("retained_current") is True:
+        return ["モデル統合: 現行と同一の固定入力を確認したため生成・公開を省略"]
     # This is the already-frozen Runs result, not the sibling acquisition job's outcome.
     us_status = notice.get("us_technical_publication")
     us_adoption = (
@@ -421,6 +423,9 @@ def render_message(
     """Separate workflow outcome, publication steps and generated-model counts."""
 
     details = []
+    requested = _notice_date(notice.get("requested_asof"))
+    if requested and requested != asof:
+        details.append(f"元の統合対象日: {requested}（現在の基準日を優先）")
     if failed_steps:
         details.append(
             "要確認工程: " + " / ".join(sanitize_one_line(step) for step in failed_steps)
@@ -429,7 +434,14 @@ def render_message(
         details.append(
             "工程結果: "
             + " / ".join(
-                f"{name} {step_label(step_outcomes.get(step, 'unknown'))}"
+                f"{name} "
+                + (
+                    "現行保持"
+                    if step == "machine-publication"
+                    and notice.get("retained_current") is True
+                    and step_outcomes.get(step) == "success"
+                    else step_label(step_outcomes.get(step, "unknown"))
+                )
                 for step, name in (
                     ("machine-publication", "Machine・Lake公開"),
                     ("portfolio-views", "保有・運用画面更新"),
