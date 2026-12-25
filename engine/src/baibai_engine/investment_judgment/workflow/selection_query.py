@@ -39,6 +39,7 @@ def load_generated_selection_context(
     market: GenerationMarket = "JP",
     comparison_tickers: tuple[str, ...] = (),
     screening_page: int = 0,
+    all_screening_rows: bool = False,
     discovery_question: str | None = None,
     price_coordinate_min: PriceCoordinateMinimum | None = None,
     reported_pbr_max: float | None = None,
@@ -57,6 +58,17 @@ def load_generated_selection_context(
         raise ValueError("input cutoff must have a timezone")
     if screening_page < 0:
         raise ValueError("screening page must be nonnegative")
+    if all_screening_rows and (
+        request.scope != "discover_new"
+        or screening_page
+        or comparison_tickers
+        or request.requested_tickers
+        or us_inspection_symbols
+        or (market == "JP" and discovery_question is None)
+    ):
+        raise ValueError(
+            "all-screening-rows requires one discovery view without page or company detail"
+        )
     if market == "US":
         from baibai_engine.investment_judgment.workflow.us_selection_context import (
             read_us_discovery_context,
@@ -79,6 +91,7 @@ def load_generated_selection_context(
             generation_id=generation_id,
             selection_id=screening_selection_id,
             page=screening_page,
+            all_rows=all_screening_rows,
             question=discovery_question,
             inspection_symbols=us_inspection_symbols,
         )
@@ -163,6 +176,7 @@ def load_generated_selection_context(
                 book_prices=book_prices,
                 question=discovery_question,
                 page=screening_page,
+                all_rows=all_screening_rows,
                 comparisons=comparisons if detail else None,
                 comparison_tickers=comparison_tickers,
             )

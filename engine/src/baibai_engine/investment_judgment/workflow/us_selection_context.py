@@ -82,6 +82,7 @@ def read_us_discovery_context(
     page: int,
     question: str | None = None,
     inspection_symbols: tuple[str, ...] = (),
+    all_rows: bool = False,
 ) -> dict[str, Any]:
     if question not in (
         None,
@@ -92,6 +93,10 @@ def read_us_discovery_context(
         "universe",
     ):
         raise ValueError("unsupported US discovery question")
+    if all_rows and (page or inspection_symbols or question not in ("universe", "input_gap")):
+        # Bulk export uses the existing compact index view; candidate pages include
+        # individual model bodies and are not a bulk research input.
+        raise ValueError("full US export requires universe or input_gap without company inspection")
     if inspection_symbols:
         if question != "universe" or selection_id is None or page:
             raise ValueError("US --ticker requires a pinned universe inspection without paging")
@@ -121,7 +126,14 @@ def read_us_discovery_context(
             if saved is not None:
                 return {
                     **base,
-                    **_read_page(connection, saved, page, question, frozenset(inspection_symbols)),
+                    **_read_page(
+                        connection,
+                        saved,
+                        page,
+                        question,
+                        frozenset(inspection_symbols),
+                        all_rows=all_rows,
+                    ),
                 }
     if selection_id is not None:
         raise ValueError("unknown or not yet published US screening selection")
@@ -139,6 +151,8 @@ def _read_page(
     page: int,
     question: str | None,
     inspection_symbols: frozenset[str],
+    *,
+    all_rows: bool = False,
 ) -> dict[str, Any]:
     multi = saved.result.includes_financial_screening
     inspection = question in ("input_gap", "universe")
@@ -183,7 +197,7 @@ def _read_page(
     start = page * _PAGE_SIZE
     if page and start >= len(matched):
         raise ValueError("US discovery page exceeds the saved selection")
-    rows = matched if inspection_symbols else matched[start : start + _PAGE_SIZE]
+    rows = matched if inspection_symbols or all_rows else matched[start : start + _PAGE_SIZE]
     fixed_page = {
         "generation_id": saved.metadata.generation_id,
         "screening_selection_id": saved.selection_id,

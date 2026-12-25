@@ -111,6 +111,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="zero-based discovery page; later pages require --screening-selection-id",
     )
+    context_parser.add_argument(
+        "--all-screening-rows",
+        action="store_true",
+        help="export all rows of the chosen saved discovery view locally; requires --out",
+    )
     context_parser.add_argument("--db", type=Path)
     context_parser.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
     context_parser.add_argument("--out", type=Path)
@@ -131,6 +136,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     resolved_now = now or datetime.now(JST)
     try:
         is_us = args.market == "US"
+        if args.all_screening_rows and args.out is None:
+            raise ValueError("--all-screening-rows requires --out")
         if is_us and args.scope != "discover_new":
             raise ValueError("US selection-context supports discover_new only")
         if (
@@ -172,12 +179,17 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             db_path=args.db,
             comparison_tickers=tuple(args.compare_ticker),
             screening_page=args.screening_page,
+            all_screening_rows=args.all_screening_rows,
             discovery_question=args.discovery_question,
             price_coordinate_min=minimum,
             reported_pbr_max=args.reported_pbr_max,
             us_inspection_symbols=tuple(args.ticker) if is_us else (),
         )
-        content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+        content = (
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if args.all_screening_rows
+            else json.dumps(payload, ensure_ascii=False, indent=2)
+        ) + "\n"
         if args.out is not None:
             from baibai_engine.storage.filesystem import write_text_atomic
 
@@ -185,7 +197,24 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 write_text_atomic(args.out, content)
             except OSError as error:
                 raise ValueError("could not confirm selection context export to --out") from error
-        out.write(content)
+        if args.all_screening_rows and payload["status"] == "ready":
+            # Keep bulk data in the explicitly requested local file, not the conversation.
+            rows = payload["subjects"] if is_us else payload["discovery"]["rows"]
+            out.write(
+                json.dumps(
+                    {
+                        "status": "ready",
+                        "generation_id": payload["generation_id"],
+                        "screening_selection_id": payload["screening_selection_id"],
+                        "exported_rows": len(rows),
+                        "output_file": str(args.out),
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+        else:
+            out.write(content)
         return 3 if payload["status"] == "inputs_required" else 0
     except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
         out.write(
