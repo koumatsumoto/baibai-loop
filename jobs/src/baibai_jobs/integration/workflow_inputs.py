@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from datetime import date
 
@@ -36,12 +35,6 @@ def daily_acceptance_date(raw: str) -> str:
         raise WorkflowInputError("EDINET metric acceptance input is invalid") from exc
 
 
-def validate_jpx_regulation_transition(raw: str, *, edinet_acceptance: str = "") -> None:
-    """One-time transition is an explicit exact predecessor manifest commitment."""
-    if raw and (not re.fullmatch(r"[0-9a-f]{64}", raw) or edinet_acceptance):
-        raise WorkflowInputError("JPX regulation transition requires one predecessor SHA-256")
-
-
 def daily_effective_date(requested: str, manual: str, pulled: str) -> str:
     """Use the verified current paired model date, not a Lake data watermark."""
     try:
@@ -70,7 +63,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     daily = subparsers.add_parser("daily")
     daily.add_argument("--edinet-metrics-acceptance", default="")
-    daily.add_argument("--jpx-regulation-transition", default="")
 
     effective = subparsers.add_parser("daily-effective")
     effective.add_argument("--requested-asof", required=True)
@@ -85,10 +77,6 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "daily":
-            validate_jpx_regulation_transition(
-                args.jpx_regulation_transition,
-                edinet_acceptance=args.edinet_metrics_acceptance,
-            )
             print(daily_acceptance_date(args.edinet_metrics_acceptance))
         elif args.command == "daily-effective":
             print(daily_effective_date(args.requested_asof, args.manual_asof, sys.stdin.read()))
