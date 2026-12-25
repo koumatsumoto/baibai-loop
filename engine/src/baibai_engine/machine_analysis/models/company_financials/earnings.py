@@ -22,6 +22,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
     _ttm_components,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     AccountingPeriodKey,
     FinancialDocumentsAt,
@@ -71,6 +72,7 @@ class EarningsPrice:
     accounting_standard: str | None = None
     accounting_disclosures: tuple[dict[str, JsonValue], ...] = ()
     share_basis_adjustments: tuple[dict[str, JsonValue], ...] = ()
+    capital_basis_source: dict[str, JsonValue] | None = None
 
     @property
     def profit_period(self) -> tuple[date | None, date | None]:
@@ -131,6 +133,7 @@ def earnings_price(
     ttm_rules: TTMRules,
     pdf_selection: PdfFinancialSelection | None = None,
     capital_actions: Sequence[CapitalAction] = (),
+    edinet: EdinetMetricRecord | None = None,
 ) -> EarningsPrice:
     """同一基準へ揃えた株数と価格で時価総額を作り、年間利益を一度だけ割る。
 
@@ -148,6 +151,9 @@ def earnings_price(
         normalized.summaries,
         capital_basis_barrier=normalized.capital_basis_barrier,
         capital_actions=_capital_action_units(capital_actions, adjustment_events, as_of),
+        edinet=edinet,
+        adjustment_events=adjustment_events,
+        as_of=as_of,
     )
     rows = _ttm_components(normalized.summaries, "profit", ttm_rules)
     components = tuple(
@@ -273,6 +279,7 @@ def earnings_price(
         earnings_yield=value,
         unavailable_reason=reason,
         share_basis_adjustments=normalized.basis_adjustments,
+        capital_basis_source=capital.source,
         accounting_standard=None if standard_conflict else standard,
         accounting_disclosures=_accounting_disclosures([*rows, *anchor_candidates]),
     )

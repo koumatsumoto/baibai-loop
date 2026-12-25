@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 from math import exp, isclose, log, ulp
 
@@ -20,6 +22,10 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     accounting_period_identity,
+    accounting_standard,
+    latest_disclosure_candidates,
+    reporting_basis_rows,
+    statement_basis,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     resolve_actual_conflicts,
@@ -46,6 +52,7 @@ class _CapitalBasisResolution:
     treasury: float | None
     shares_ex_treasury: float | None
     failure_reason: str | None
+    source: dict[str, JsonValue] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -538,6 +545,9 @@ def _resolve_capital_basis(
     *,
     capital_basis_barrier: _AccountingObservationKey | None = None,
     capital_actions: Sequence[_CapitalActionUnits] = (),
+    edinet: EdinetMetricRecord | None = None,
+    adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar] = (),
+    as_of: date | None = None,
 ) -> _CapitalBasisResolution:
     """発行済と自己株式を、両方が成立する資本状態でだけ組み合わせる。
 
@@ -576,6 +586,12 @@ def _resolve_capital_basis(
         return _CapitalBasisResolution(
             None, treasury, None, "indeterminate_treasury_after_capital_action"
         )
+    if issued_row is not None:
+        source = _edinet_missing_treasury_source(
+            edinet, issued_row, actual_rows, adjustment_events, as_of
+        )
+        if source is not None:
+            return _CapitalBasisResolution(issued, 0.0, issued, None, source)
     if issued is None or treasury is None:
         return _CapitalBasisResolution(
             issued=issued,
@@ -660,6 +676,110 @@ def _resolve_capital_basis(
         shares_ex_treasury=_shares_excluding_treasury(issued, treasury),
         failure_reason=None,
     )
+
+
+def _edinet_missing_treasury_source(
+    edinet: EdinetMetricRecord | None,
+    issued_row: JQuantsFinancialSummary,
+    actual_rows: Sequence[JQuantsFinancialSummary],
+    adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
+    as_of: date | None,
+) -> dict[str, JsonValue] | None:
+    """Complete only a missing same-period issuer pair from the legal note.
+
+    This is independent evidence at the reporting period, not a new JQ row
+    or a count of today's outstanding shares. Historical book/EPS inputs do
+    not use this fallback.
+    """
+    if edinet is None or edinet.reported_ordinary_share_basis is None or as_of is None:
+        return None
+    basis = edinet.reported_ordinary_share_basis
+    period = edinet.source_period_end
+    if (
+        period is None
+        or not edinet.source_doc_id
+        or edinet.source_period_start is None
+        or edinet.source_submit_datetime is None
+        or edinet.ticker != issued_row.ticker
+        or edinet.document_type not in {"120", "130"}
+        or issued_row.period_end != period
+        or issued_row.period_start != edinet.source_period_start
+        or issued_row.fiscal_period != "FY"
+        or statement_basis(issued_row) != "nonconsolidated"
+        or accounting_standard(issued_row) != "JP"
+        or issued_row.shares_outstanding != basis.issued_shares
+        or issued_row.treasury_shares is not None
+        or issued_row.document_payload is None
+        or issued_row.disclosure_number is None
+    ):
+        return None
+    try:
+        filed_on = datetime.fromisoformat(edinet.source_submit_datetime).date()
+    except ValueError:
+        return None
+    if not period <= filed_on <= as_of or issued_row.disclosed_at > as_of:
+        return None
+    source_period = accounting_period_identity(issued_row)
+    if any(
+        accounting_period_identity(row) > source_period
+        or (
+            accounting_period_identity(row) == source_period
+            and (
+                row.treasury_shares is not None
+                or "treasury_shares" in row.unresolved_actual_fields
+                or "shares_outstanding" in row.unresolved_actual_fields
+            )
+        )
+        for row in actual_rows
+    ):
+        return None
+    latest_scope = latest_disclosure_candidates(
+        reporting_basis_rows(
+            [row for row in actual_rows if accounting_period_identity(row) == source_period]
+        )
+    )
+    if any(
+        statement_basis(row) != "nonconsolidated" or accounting_standard(row) != "JP"
+        for row in latest_scope
+    ):
+        return None
+    # A period-end count cannot be mechanically compared to a different
+    # normalized share unit. Keep already-established capital action semantics
+    # and do not resolve a missing later-unit observation.
+    if any(
+        period < item.traded_at <= as_of and share_unit_factor(item) != 1.0
+        for item in adjustment_events
+    ):
+        return None
+    try:
+        payload = json.loads(issued_row.document_payload)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("TrShFY") not in (None, "")
+        or str(payload.get("ShOutFY")) != str(basis.issued_shares)
+    ):
+        return None
+    return {
+        "method": basis.method,
+        "source_doc_id": edinet.source_doc_id,
+        "source_submit_datetime": edinet.source_submit_datetime,
+        "source_archive_sha256": basis.archive_sha256,
+        "source_context": basis.source_context,
+        "source_element": "jpcrp_cor:NotesRegardingIssuedSharesAndTreasurySharesTextBlock",
+        "period_start": edinet.source_period_start.isoformat(),
+        "period_end": period.isoformat(),
+        "reported_period_end_ordinary_shares": basis.issued_shares,
+        "reported_filing_date_ordinary_shares": basis.reported_filing_date_shares,
+        "reported_treasury_shares": basis.treasury_shares,
+        "filing_date_count_basis": "reported_count_may_exclude_unreported_option_exercise",
+        "jquants_disclosure_number": issued_row.disclosure_number,
+        "jquants_disclosed_at": issued_row.disclosed_at.isoformat(),
+        "jquants_document_payload_sha256": hashlib.sha256(
+            issued_row.document_payload.encode()
+        ).hexdigest(),
+    }
 
 
 # EDINETと短信の総資産比がこの倍率帯を外れる行は、規模差の検査で不採用にする。

@@ -1,8 +1,9 @@
 """EDINET開示観測の純粋な型。HTTP取得・保存処理は読み込まない。"""
 
 from datetime import date
+from typing import Annotated, Literal, Self
 
-from pydantic import ConfigDict, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.dataclasses import dataclass
 
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
@@ -10,6 +11,24 @@ from baibai_engine.machine_analysis.observations.scalars import JpTicker, Observ
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
 REPORTED_DEBT_LOWER_BOUND = "reported_debt_components_lower_bound"
+
+
+@dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
+class EdinetOrdinaryShareBasis:
+    """Same-year-end ordinary shares with an explicit no-treasury annual note."""
+
+    issued_shares: Annotated[int, Field(gt=0)]
+    reported_filing_date_shares: Annotated[int, Field(gt=0)]
+    archive_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    treasury_shares: Annotated[int, Field(ge=0, le=0)]
+    source_context: Literal["CurrentYearDuration_NonConsolidatedMember"]
+    method: Literal["annual_note_no_treasury"]
+
+    @model_validator(mode="after")
+    def _same_reported_counts(self) -> Self:
+        if self.issued_shares != self.reported_filing_date_shares:
+            raise ValueError("period-end and filing-date reported shares differ")
+        return self
 
 
 @dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
@@ -53,6 +72,7 @@ class EdinetMetricRecord:
     source_period_end: date | None = None
     capex_source: str | None = None
     failure_reasons: tuple[str, ...] = ()
+    reported_ordinary_share_basis: EdinetOrdinaryShareBasis | None = None
 
     @property
     def debt_is_lower_bound(self) -> bool:

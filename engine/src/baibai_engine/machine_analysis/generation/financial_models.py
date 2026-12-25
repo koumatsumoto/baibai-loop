@@ -119,6 +119,7 @@ def generate_financial_and_price_models(
         ttm_rules=ttm_rules,
         pdf_selection=pdf_selection,
         capital_actions=capital_actions,
+        edinet=edinet,
     )
     if earnings.earnings_yield is not None and earnings.price_date != expected_price_date:
         earnings = replace(
@@ -128,6 +129,9 @@ def generate_financial_and_price_models(
             if expected_price_date is None
             else "stale_price",
         )
+    earnings_payload = asdict(earnings)
+    if earnings.capital_basis_source is None:
+        earnings_payload.pop("capital_basis_source")
     price = latest.price if latest is not None and latest.price > 0 else None
     financial = financial_observation_payload(
         build_financial_snapshot(
@@ -186,7 +190,7 @@ def generate_financial_and_price_models(
                 {
                     "as_of": as_of,
                     "read_semantics": "retained_disclosures_through_as_of_not_receipt_vintage",
-                    "earnings_price": asdict(earnings),
+                    "earnings_price": earnings_payload,
                     "capital_action_evidence": [asdict(action) for action in capital_actions],
                     "earnings_basis": REPORTED_PROFIT_BASIS,
                     "earnings_composition_basis": (

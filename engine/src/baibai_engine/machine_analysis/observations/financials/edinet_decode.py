@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
+
+from pydantic import TypeAdapter
 
 from baibai_engine.data_collection.providers.edinet.fields import (
     parse_optional_date,
@@ -12,6 +15,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetMetricRecord,
+    EdinetOrdinaryShareBasis,
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 
@@ -62,6 +66,20 @@ def normalize_metric_record(record: Mapping[str, Any]) -> EdinetMetricRecord:
         source_period_end=parse_optional_date(record.get("source_period_end")),
         capex_source=text_or_none(record.get("capex_source")),
         failure_reasons=record.get("failure_reasons") or (),
+        reported_ordinary_share_basis=decode_ordinary_share_basis(
+            record.get("reported_ordinary_share_basis")
+        ),
+    )
+
+
+_ORDINARY_SHARE_BASIS = TypeAdapter(EdinetOrdinaryShareBasis)
+
+
+def decode_ordinary_share_basis(value: Any) -> EdinetOrdinaryShareBasis | None:
+    if value is None:
+        return None
+    return _ORDINARY_SHARE_BASIS.validate_json(
+        value if isinstance(value, str) else json.dumps(value)
     )
 
 

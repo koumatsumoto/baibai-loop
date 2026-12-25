@@ -6,6 +6,7 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import asdict
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Protocol, TextIO
@@ -448,6 +449,9 @@ def _metric_record_payload(
         "source_period_end": _date_iso(record.source_period_end),
         "capex_source": record.capex_source,
         "failure_reasons": list(record.failure_reasons),
+        "reported_ordinary_share_basis": asdict(record.reported_ordinary_share_basis)
+        if record.reported_ordinary_share_basis is not None
+        else None,
         "extractor_revision": extractor_revision,
         "source_document_revision": source_document_revision,
     }
