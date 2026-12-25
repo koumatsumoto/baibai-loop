@@ -230,7 +230,7 @@ def _read_receipt(manifest: Path, record: dict[str, object]) -> NoticeReceipt:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs us-history-boundary", description=__doc__)
     parser.add_argument(
         "--receipts", type=Path, required=True, help="actual ECA and DTN receipt records"
@@ -248,7 +248,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--save", action="store_true", help="retain the verified private L1 receipt"
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     manifest = json.loads(args.receipts.read_bytes())
     dtn, eca = (_read_receipt(args.receipts, manifest[key]) for key in ("dtn", "eca"))
     raw = read_fixed_alpaca_sip_day(
