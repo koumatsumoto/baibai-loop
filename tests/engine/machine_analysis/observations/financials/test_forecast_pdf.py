@@ -1,0 +1,394 @@
+"""The company forecast is an explicit evidence state, not a numeric fill."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pytest
+from tests.helpers.financial_documents import document
+
+from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
+    build_financial_snapshot,
+)
+from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
+    DEFAULT_TTM_RULES,
+)
+from baibai_engine.machine_analysis.observations.financials.financial_documents import (
+    FinancialDocumentsAt,
+    latest_forecast_source,
+    normalize_financial_summary,
+    project_financial_documents,
+)
+from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
+    ForecastBound,
+    ForecastPdfEvidence,
+    extract_forecast_pages,
+)
+
+ASOF = date(2026, 12, 24)
+START = date(2026, 7, 1)
+END = date(2027, 6, 30)
+
+
+def evidence(number="latest", **updates):
+    return ForecastPdfEvidence(
+        ticker="9999",
+        disclosure_number=number,
+        source_url="https://example.test/source.pdf",
+        source_sha256="1" * 64,
+        bundle_id="bundle",
+        resource_name="forecast:source",
+        received_at=datetime(2026, 12, 24, tzinfo=UTC),
+    ).model_copy(
+        update={
+            "published_on": date(2026, 11, 13),
+            "period_start": START,
+            "period_end": END,
+            "statement_basis": "consolidated",
+            "accounting_standard": "JP",
+            **updates,
+        }
+    )
+
+
+def statement(number, day, **updates):
+    return document(
+        number,
+        day=day,
+        **{
+            "DocType": "1QFinancialStatements_Consolidated_JP",
+            "CurPerType": "1Q",
+            "CurPerEn": "2026-09-30",
+            "EPS": "25",
+            "NP": "250000000",
+            "FDivAnn": "15",
+            **updates,
+        },
+    )
+
+
+def rows(*records):
+    result = [normalize_financial_summary(record) for record in records]
+    assert all(result)
+    return result
+
+
+def snapshot(raw, pdf):
+    projection = FinancialDocumentsAt(raw, ASOF, forecast_pdfs=pdf)
+    return build_financial_snapshot(
+        1275, projection, None, DEFAULT_TTM_RULES, adjustment_events=(), asof_date=ASOF
+    )
+
+
+JP_HEADER = (
+    "2026年11月13日\nコード番号 9999\n"
+    "2Q決算短信〔日本基準〕(連結)\n百万円未満切捨て\n"
+    "3.2027年6月期の連結業績予想(2026年7月1日〜2027年6月30日)\n"
+)
+JP_TABLE = (
+    "売上高 営業利益 経常利益 親会社株主に帰属する当期純利益 1株当たり当期純利益\n"
+    "百万円 % 百万円 % 百万円 % 百万円 % 円 銭\n"
+    "通期 3,000〜3,100 4.4 1,200〜1,300 4.0 1,000〜1,100 2.3 "
+    "935〜1000 1.1 212.77〜227.56\n"
+)
+
+
+def test_issuer_range_retained_without_midpoint_or_actual_dividend_changes():
+    actual = rows(
+        statement("old", "2026-08-10", FEPS="238.47", FNP="1050000000", FOdP="1200000000"),
+        statement("latest", "2026-11-13", FEPS="", FNP="", FOdP=""),
+    )
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE])
+    assert item.kind == "range"
+    assert len(item.bounds) == 5
+    assert item.bounds[-1] == ForecastBound(
+        metric="eps", lower=212.77, upper=227.56, unit="JPY_per_share"
+    )
+    old = snapshot(actual, ())
+    new = snapshot(actual, [item])
+    assert old.per_forward == pytest.approx(1275 / 238.47)
+    assert new.per_forward is None
+    assert new.earnings_forecast_ranges["profit_yen"] == [935_000_000, 1_000_000_000]
+    assert new.earnings_forecast_ranges["per_forward"] == pytest.approx(
+        [1275 / 227.56, 1275 / 212.77]
+    )
+    assert new.dps_forecast_annual == old.dps_forecast_annual
+    assert new.per_trailing == old.per_trailing
+    assert new.earnings_forecast_source["status"] == "range"
+    assert new.earnings_forecast_source["pdf_source_sha256"] == item.source_sha256
+    assert snapshot(actual, [item.model_copy(update={"disclosure_number": "other"})]) == old
+
+
+@pytest.mark.parametrize("kind", ["withdrawn", "not_disclosed"])
+def test_explicit_nonpoint_state_prevents_stale_scalar(kind):
+    raw = rows(
+        statement("old", "2026-08-10", FEPS="50", FNP="600000000"),
+        statement("latest", "2026-11-13"),
+    )
+    item = evidence(kind=kind)
+    new = snapshot(raw, [item])
+    assert new.per_forward is None
+    assert new.earnings_forecast_ranges is None
+    assert new.earnings_forecast_source["status"] == kind
+    assert new.dps_forecast_annual == 15
+
+
+def test_ambiguous_unknown_and_silent_pdf_never_revoke_an_annual_point():
+    raw = rows(
+        statement("old", "2026-08-10", FEPS="50", FNP="600000000"),
+        document("latest", day="2026-11-13", DocType="DividendForecastRevision", FDivAnn="25"),
+    )
+    assert snapshot(raw, [evidence(kind="reaffirmed")]).per_forward == 1275 / 50
+    assert snapshot(raw, [evidence(kind="reaffirmed")]).dps_forecast_annual == 25
+    unknown = extract_forecast_pages(evidence(), [JP_HEADER])
+    assert unknown.kind is None
+    assert snapshot(raw, [unknown]).per_forward == 1275 / 50
+
+
+def test_preliminary_results_cannot_become_annual_forecast():
+    raw = rows(
+        statement("old", "2026-08-10", FEPS="50", FNP="600000000"),
+        document("latest", day="2026-11-13", FEPS="15", FNP="300000000"),
+    )
+    item = evidence(kind="short_result", period_end=date(2026, 9, 30))
+    projected = project_financial_documents(raw, ASOF, forecast_pdfs=[item])
+    source = latest_forecast_source(projected)
+    assert source.disclosure_number == "old"
+    blocked = next(row for row in projected if row.disclosure_number == "latest")
+    assert blocked.forecast_eps is None
+    assert blocked.forecast_status == "missing"
+
+
+def test_explicit_scope_transition_retains_new_nonconsolidated_point():
+    raw = rows(
+        statement("old", "2026-08-10", FEPS="194.51", FNP="470000000"),
+        document("transition", day="2026-09-14", FNCEPS="198.47", FNCNP="480000000"),
+        statement("latest", "2026-11-13"),
+    )
+    transition = evidence(
+        "transition",
+        published_on=date(2026, 9, 14),
+        statement_basis="nonconsolidated",
+        kind="scope_transition",
+        bounds=(
+            ForecastBound(metric="eps", lower=198.47, upper=198.47, unit="JPY_per_share"),
+            ForecastBound(metric="profit", lower=480, upper=480, unit="JPY_million"),
+        ),
+    )
+    reference = evidence(
+        kind="scope_reference", statement_basis="nonconsolidated", reference_on=date(2026, 9, 14)
+    )
+    projected = project_financial_documents(raw, ASOF, forecast_pdfs=[transition, reference])
+    source = latest_forecast_source(projected)
+    assert source.disclosure_number == "transition"
+    assert source.forecast_eps == 198.47
+    assert source.forecast_profit == 480_000_000
+    assert source.forecast_basis == "nonconsolidated"
+    assert next(row for row in projected if row.disclosure_number == "latest").cumulative_eps == 25
+    old_scope = evidence(
+        "old",
+        published_on=date(2026, 8, 10),
+        kind="point",
+        bounds=(ForecastBound(metric="eps", lower=194.51, upper=194.51, unit="JPY_per_share"),),
+    )
+    assert (
+        latest_forecast_source(
+            project_financial_documents(raw, ASOF, forecast_pdfs=[transition, reference, old_scope])
+        )
+        == source
+    )
+
+
+def test_unsupported_pdf_same_day_or_same_number_is_not_invented():
+    text = JP_HEADER + JP_TABLE
+    assert extract_forecast_pages(evidence(), [text.replace("9999", "8888")]).kind is None
+    assert (
+        extract_forecast_pages(
+            evidence(), [JP_HEADER + JP_TABLE.replace("935〜1000", "1000〜935")]
+        ).kind
+        is None
+    )
+    assert extract_forecast_pages(evidence(), [text.replace("6月30日", "6月31日")]).kind is None
+    raw = rows(statement("latest", "2026-11-13", FEPS="50"))
+    item = evidence(kind="withdrawn")
+    duplicate = item.model_copy(update={"source_sha256": "2" * 64, "kind": "not_disclosed"})
+    source = latest_forecast_source(
+        project_financial_documents(raw, ASOF, forecast_pdfs=[item, duplicate])
+    )
+    assert source.forecast_status == "unresolved"
+    assert source.forecast_eps is None
+    assert source.forecast_pdf_conflict
+
+
+def test_old_annual_reprint_cannot_restore_a_revoked_forecast():
+    prior = dict(
+        DocType="FYFinancialStatements_Consolidated_JP",
+        CurFYSt="2025-07-01",
+        CurFYEn="2026-06-30",
+        CurPerSt="2025-07-01",
+        CurPerEn="2026-06-30",
+        NxtFYSt="2026-07-01",
+        NxtFYEn="2027-06-30",
+        NxFEPS="50",
+        NxFNp="600000000",
+    )
+    raw = rows(
+        document("old", day="2026-08-10", **prior),
+        statement("latest", "2026-11-13"),
+        document("republished", day="2026-12-20", **prior),
+    )
+    source = latest_forecast_source(
+        project_financial_documents(raw, ASOF, forecast_pdfs=[evidence(kind="withdrawn")])
+    )
+    assert source.forecast_status == "withdrawn"
+    assert source.disclosure_number == "latest"
+
+
+def test_range_from_primary_does_not_inherit_an_individual_sources_basis():
+    raw = rows(statement("latest", "2026-11-13", FNCEPS="80", FNCNP="800000000"))
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE])
+    result = snapshot(raw, [item])
+    assert result.earnings_forecast_source["basis"] == "consolidated"
+    assert result.earnings_forecast_ranges["eps_yen_reported"] == [212.77, 227.56]
+
+
+def test_range_earns_no_ratio_if_current_share_units_are_not_established():
+    from tests.engine.machine_analysis.models.company_financials.test_forecast_capital_basis import (
+        ACTION,
+    )
+
+    raw = rows(statement("latest", "2026-11-13"))
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE])
+    result = build_financial_snapshot(
+        1275,
+        FinancialDocumentsAt(raw, ASOF, forecast_pdfs=[item]),
+        None,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=ASOF,
+        capital_actions=[ACTION],
+    )
+    assert result.earnings_forecast_ranges["eps_yen_reported"] == [212.77, 227.56]
+    assert result.earnings_forecast_ranges["per_forward"] is None
+
+
+def test_reaffirmed_dividend_with_earnings_copy_does_not_override_current_range():
+    raw = rows(
+        statement("latest", "2026-11-13"),
+        document(
+            "dividend",
+            day="2026-12-18",
+            DocType="DividendForecastRevision",
+            FEPS="238.47",
+            FNP="1050000000",
+            FDivAnn="25",
+        ),
+    )
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE])
+    repeated = evidence("dividend", published_on=date(2026, 12, 18), kind="reaffirmed")
+    result = snapshot(raw, [item, repeated])
+    assert result.earnings_forecast_source["status"] == "range"
+    assert result.dps_forecast_annual == 25
+
+
+def test_company_model_keeps_forecast_scope_and_unchanged_growth_technical():
+    from baibai_engine.machine_analysis.generation.financial_models import (
+        generate_financial_and_price_models,
+    )
+    from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
+    from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+
+    raw = rows(
+        statement("old", "2026-08-10", FEPS="238.47", FNP="1050000000"),
+        statement("latest", "2026-11-13"),
+    )
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE])
+
+    def generate(pdfs):
+        return {
+            model.model_id: model
+            for model in generate_financial_and_price_models(
+                ticker="9999",
+                documents=raw,
+                adjusted_bars=(PriceBar(ASOF, 1275, None),),
+                adjustment_events=(),
+                trading_dates=(ASOF,),
+                expected_price_date=ASOF,
+                sector=None,
+                as_of=ASOF,
+                input_release=InputRelease(release_id="synthetic", manifest_sha256="a" * 64),
+                ttm_rules=DEFAULT_TTM_RULES,
+                forecast_pdfs=pdfs,
+            )
+        }
+
+    old, new = generate(()), generate((item,))
+    assert new["company_growth"] == old["company_growth"]
+    assert new["technical_analysis"] == old["technical_analysis"]
+    assert (
+        new["company_financials"].payload["earnings_price"]
+        == old["company_financials"].payload["earnings_price"]
+    )
+    payload = new["company_financials"].payload["financial"]
+    assert payload["forecast_pdf_evidence"] == [item.model_dump(mode="json")]
+    assert payload["earnings_forecast_source"]["status"] == "range"
+    assert payload["per_forward"] is None
+    assert "issuer-forecast-pdf-v1" in new["company_financials"].calculation_revision
+    future = item.model_copy(update={"published_on": date(2026, 12, 25)})
+    assert generate([future]) == old
+    with pytest.raises(ValueError, match="different ticker"):
+        generate([item.model_copy(update={"ticker": "8888"})])
+
+
+def test_later_reprints_of_older_period_do_not_end_scope_but_new_period_can():
+    raw = rows(
+        statement("old", "2026-08-10", FEPS="194.51", FNP="470000000"),
+        document("transition", day="2026-09-14", FNCEPS="198.47", FNCNP="480000000"),
+        statement("reference", "2026-11-13"),
+        statement("later_reprint", "2026-12-01", FEPS="194.51", FNP="470000000"),
+        statement(
+            "new_consolidation",
+            "2027-01-20",
+            CurPerType="2Q",
+            CurPerEn="2026-12-31",
+            DocType="2QFinancialStatements_Consolidated_JP",
+            FEPS="210",
+            FNP="500000000",
+        ),
+    )
+    old_native = evidence(
+        "later_reprint",
+        published_on=date(2026, 12, 1),
+        kind="point",
+        bounds=(ForecastBound(metric="eps", lower=194.51, upper=194.51, unit="JPY_per_share"),),
+    )
+    transition = evidence(
+        "transition",
+        published_on=date(2026, 9, 14),
+        kind="scope_transition",
+        statement_basis="nonconsolidated",
+        bounds=(ForecastBound(metric="eps", lower=198.47, upper=198.47, unit="JPY_per_share"),),
+    )
+    reference = evidence(
+        "reference",
+        kind="scope_reference",
+        statement_basis="nonconsolidated",
+        reference_on=date(2026, 9, 14),
+    )
+    new = evidence(
+        "new_consolidation",
+        published_on=date(2027, 1, 20),
+        received_at=datetime(2027, 1, 20, tzinfo=UTC),
+        kind="point",
+        bounds=(ForecastBound(metric="eps", lower=210, upper=210, unit="JPY_per_share"),),
+    )
+    pdfs = [old_native, transition, reference, new]
+    before = latest_forecast_source(project_financial_documents(raw, ASOF, forecast_pdfs=pdfs))
+    assert before.forecast_eps == 198.47
+    assert before.forecast_basis == "nonconsolidated"
+    after = latest_forecast_source(
+        project_financial_documents(raw, date(2027, 1, 22), forecast_pdfs=pdfs)
+    )
+    assert after.disclosure_number == "new_consolidation"
+    assert after.forecast_eps == 210
+    assert after.forecast_basis == "consolidated"

@@ -59,6 +59,7 @@ class FinancialSnapshot:
     forecast_profit_yen: float | None = None
     forecast_ordinary_profit_yen: float | None = None
     earnings_forecast_source: dict[str, str | None] | None = None
+    earnings_forecast_ranges: dict[str, object] | None = None
     dividend_forecast_source: dict[str, str | None] | None = None
     # 実績の報告期・文書。最新予想年度や配当権利/支払日ではない。
     dividend_actual_source: dict[str, object] | None = None

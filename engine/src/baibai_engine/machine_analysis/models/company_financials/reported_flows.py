@@ -19,6 +19,8 @@ def financial_observation_payload(
 ) -> dict[str, object]:
     """報告値を残し、12か月が成立しない額を年間倍率の分母・分子にしない。"""
     result: dict[str, object] = asdict(snapshot)
+    if snapshot.earnings_forecast_ranges is None:
+        result.pop("earnings_forecast_ranges")
     result["edinet_reported_flows"] = _reported_flows(edinet)
     result["edinet_reported_balances"] = _reported_balances(snapshot, edinet)
     if snapshot.ttm_quality_fcf_yield != TTMQuality.EXACT:

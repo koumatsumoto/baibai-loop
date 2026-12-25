@@ -42,6 +42,12 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
 )
+from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
+    REVISION as FORECAST_PDF_REVISION,
+)
+from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
+    ForecastPdfEvidence,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -75,6 +81,7 @@ def generate_financial_and_price_models(
     price_path: dict[str, object] | None = None,
     comparisons: Sequence[FilingComparisons] = (),
     pdf_statements: Sequence[PdfStatement] = (),
+    forecast_pdfs: Sequence[ForecastPdfEvidence] = (),
     capital_actions: Sequence[CapitalAction] = (),
 ) -> tuple[GeneratedModel, ...]:
     """同じ個社入力から企業財務・企業成長・テクニカル分析を生成する。
@@ -87,6 +94,7 @@ def generate_financial_and_price_models(
     if (
         any(row.ticker != ticker for row in documents)
         or any(event.ticker != ticker for event in adjustment_events)
+        or any(item.ticker != ticker for item in forecast_pdfs)
         or any(action.ticker != ticker or action.after_as_of(as_of) for action in capital_actions)
     ):
         raise ValueError("company model inputs contain a different ticker")
@@ -99,7 +107,10 @@ def generate_financial_and_price_models(
     pdf_input = prepare_pdf_financials(documents, pdf_statements, as_of=as_of)
     pdf_selection = pdf_input.selection if pdf_input is not None else None
     pdf_supplement = pdf_input.supplement if pdf_input is not None else None
-    financial_documents = FinancialDocumentsAt(documents, as_of)
+    forecast_pdfs = tuple(
+        item for item in forecast_pdfs if item.published_on is None or item.published_on <= as_of
+    )
+    financial_documents = FinancialDocumentsAt(documents, as_of, forecast_pdfs=forecast_pdfs)
     earnings = earnings_price(
         financial_documents,
         adjusted_price=latest,
@@ -145,6 +156,10 @@ def generate_financial_and_price_models(
         financial["reported_comparisons"] = [item.model_dump(mode="json") for item in reported]
     if cash_bridge_sources is not None:
         financial["cash_bridge_sources"] = cash_bridge_sources.model_dump(mode="json")
+    if forecast_pdfs:
+        financial["forecast_pdf_evidence"] = [
+            item.model_dump(mode="json") for item in forecast_pdfs
+        ]
     if pdf_supplement is not None:
         financial["pdf_supplement"] = pdf_supplement.model_dump(mode="json")
     if pdf_selection is not None:
@@ -164,6 +179,7 @@ def generate_financial_and_price_models(
             + "-accounting-flags-v2"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
+            + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
             + ("-edinet-comparisons-v2" if reported else "")
             + ("-edinet-cash-bridge-sources-v1" if cash_bridge_sources else ""),
             payload=normalize_json_object(

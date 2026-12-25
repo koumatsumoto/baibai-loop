@@ -22,7 +22,11 @@ from baibai_engine.storage.json import write_json_atomic
 
 
 def receive(
-    manifest: Path, directory: Path, *, collection: str = "financial_statements"
+    manifest: Path,
+    directory: Path,
+    *,
+    collection: str = "financial_statements",
+    purpose: str = "actual",
 ) -> dict[str, object]:
     """Manifest contains actual capture metadata, never file mtime or inferred clocks.
 
@@ -31,6 +35,10 @@ def receive(
     """
     if collection not in {"financial_statements", "capital_actions"}:
         raise ValueError("unsupported PDF collection")
+    if purpose not in {"actual", "forecast"} or (
+        purpose == "forecast" and collection != "financial_statements"
+    ):
+        raise ValueError("unsupported PDF purpose")
     records = json.loads(manifest.read_text(encoding="utf-8"))
     if not isinstance(records, list) or not 1 <= len(records) <= 8:
         raise ValueError("financial PDF import requires one to eight receipt records")
@@ -57,7 +65,7 @@ def receive(
             raise ValueError("financial PDF bytes differ from the recorded receipt")
         prepared.append(
             (
-                "pdf:" + match[1],
+                ("forecast:" if purpose == "forecast" else "pdf:") + match[1],
                 started.astimezone(UTC),
                 JPXResponse(url, captured.astimezone(UTC), record["content_type"], body),
             )
@@ -103,10 +111,14 @@ def main(argv: list[str] | None = None) -> int:
         choices=("financial_statements", "capital_actions"),
         default="financial_statements",
     )
+    parser.add_argument("--purpose", choices=("actual", "forecast"), default="actual")
     args = parser.parse_args(argv)
     print(
         json.dumps(
-            receive(args.receipts, args.directory, collection=args.collection), sort_keys=True
+            receive(
+                args.receipts, args.directory, collection=args.collection, purpose=args.purpose
+            ),
+            sort_keys=True,
         )
     )
     return 0
