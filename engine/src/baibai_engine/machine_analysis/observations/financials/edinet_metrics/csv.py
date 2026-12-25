@@ -86,17 +86,26 @@ def parse_csv_zip_metric_record(
     annual = doc_type_code in {"120", "130"}
     interim = doc_type_code in {"160", "170"}
     details = _capex_details(rows) if annual or interim else {}
-    if annual:
-        details.update(_operating_cash_details(rows))
-    elif interim and accounting_standard == "Japan GAAP" and basis is not None:
-        context = "InterimDuration"
-        if basis == "non_consolidated":
-            context += "_NonConsolidatedMember"
+    context = "CurrentYearDuration" if annual else "InterimDuration"
+    if basis == "non_consolidated":
+        context += "_NonConsolidatedMember"
+    operating_rows = rows if annual else None
+    if interim and accounting_standard == "Japan GAAP" and basis is not None:
         current_flows = [row for row in rows if _row_context(row) == context]
         operating_cash = _single_metric(current_flows, _TAGS["ocf"])
         if operating_cash is not None and isfinite(operating_cash):
             # Same-period components explain CFO; they do not change the reported total.
-            details.update(_operating_cash_details(current_flows))
+            operating_rows = current_flows
+    if operating_rows is not None:
+        details.update(
+            _operating_cash_details(
+                operating_rows,
+                statement_rows=statement_rows,
+                combined_receivables_context=(
+                    context if accounting_standard == "Japan GAAP" and basis is not None else None
+                ),
+            )
+        )
     if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
         if accounting_standard == "IFRS":
             if (annual and consolidation_dei == "true" and basis == "consolidated") or (
@@ -287,6 +296,13 @@ _TAGS: dict[str, tuple[str, ...]] = {
     "ocf_advances_received_cash_effect": ("jppfs_cor:IncreaseDecreaseInAdvancesReceivedOpeCF",),
     "ocf_other_payables_cash_effect": ("jppfs_cor:IncreaseDecreaseInAccountsPayableOtherOpeCF",),
 }
+
+
+# A reported combined operating-cash-flow line is an alternative detail, not a
+# core statement/scope anchor or an amount to add to the narrower concept.
+_COMBINED_RECEIVABLES_TAG = (
+    "jppfs_cor:DecreaseIncreaseInAccountsReceivableTradeAndContractAssetsOpeCF"
+)
 
 
 def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
@@ -675,7 +691,12 @@ def _capex_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
     return tangible + intangible if tangible is not None and intangible is not None else None
 
 
-def _operating_cash_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]:
+def _operating_cash_details(
+    rows: Sequence[Mapping[str, str]],
+    *,
+    statement_rows: Sequence[Mapping[str, str]],
+    combined_receivables_context: str | None,
+) -> dict[str, float | None]:
     fields = (
         "ocf_receivables_cash_effect",
         "ocf_inventories_cash_effect",
@@ -684,7 +705,19 @@ def _operating_cash_details(rows: Sequence[Mapping[str, str]]) -> dict[str, floa
         "ocf_advances_received_cash_effect",
         "ocf_other_payables_cash_effect",
     )
-    return {field: _single_metric(rows, _TAGS[field]) for field in fields}
+    details = {field: _single_metric(rows, _TAGS[field]) for field in fields}
+    receivables = "ocf_receivables_cash_effect"
+    if combined_receivables_context is not None and not _metric_values(rows, _TAGS[receivables]):
+        current = [
+            row
+            for row in statement_rows
+            if _row_context(row) == combined_receivables_context
+            and _row_element(row) == _COMBINED_RECEIVABLES_TAG
+        ]
+        value = _single_metric(current, (_COMBINED_RECEIVABLES_TAG,))
+        if value is not None and isfinite(value):
+            details[receivables] = value
+    return details
 
 
 def _capex_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]:

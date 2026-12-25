@@ -104,3 +104,12 @@ EDINET固定選抜 `f66162223b46254937a743257bc2bdabb310f547dac1a873b5b49e47f83d
 | S100ZK98 / 414A | `08a28d706d0959247c817b1884f2b133c4294a9254044f5e1bcbcc00bb129720` | IFRS、提出欄増、議決権表のみ |
 | S100ZHOQ / 5870 | `305227e999ffb6b20185c030bc27adc66a4d37bd47669b2bc169b9fab57dd284` | 半期議決権表のみ、単元未満を排除不能 |
 | S100YWD3 / 149A | `5f78fd0afcbc41dc046ab4cf203e9281c11b17253606411472dc58d2de9fada7` | 半期、最新短信Q3とは異期 |
+
+## 売上債権及び契約資産の報告CF（12/25固定CSV原本）
+
+新規取得なし。固定EDINET原本一覧 `655ba106c070b1716c9209cb743485dca299b796f4d44d2a67ed73e818923851` と archive `8cf34c6644ef4d3d8a88c6d818ad5ead6596f807014e3dd9cd0f6f0f06e9c5e2` から、日本基準の同一当期・連単における `jppfs_cor:DecreaseIncreaseInAccountsReceivableTradeAndContractAssetsOpeCF` と他の報告CF・DEIの行を、原値・context・unitのまま抜粋。狭義の売上債権CFが当期に存在しない実例で、営業CF/FCFの総額・年次品質は変えない。S100ZHOQは上記株数fixtureに同一原本のCF行を追加。
+
+| docID / 銘柄 | 提出日時（JST） | 原CSV ZIP SHA256 | 原本確認 |
+| --- | --- | --- | --- |
+| S100ZPXW / 6466 | 2026-12-22 16:13 | `32790cc6975d45ecbf8f9e3e6dd9a02d625ceb78979a01269a9ddc93ad3c989f` | FY連結 +704,748,000円、前年 +74,664,000円 |
+| S100ZHOQ / 5870 | 2026-11-13 15:35 | `305227e999ffb6b20185c030bc27adc66a4d37bd47669b2bc169b9fab57dd284` | H1個別 +81,105,000円、前年 +50,956,000円 |
