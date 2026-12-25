@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 import tempfile
@@ -14,7 +13,6 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from baibai_engine.machine_analysis.observations.financials.snapshot_contracts import EDINET_METRICS
 from baibai_engine.storage.filesystem import fsync_directory
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
@@ -37,16 +35,9 @@ from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import validate_snapshot
 from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
-from baibai_engine.storage.sqlite.source_cache.schema import (
-    SQLITE_SCHEMA_VERSION,
-    validate_current_schema,
-)
-from baibai_jobs.integration.edinet_metric_acceptance import (
-    decode_acceptance,
-    require_acceptance_context,
-)
+from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION
 from baibai_jobs.publication.datasets import LAKE_DATASETS
-from baibai_jobs.publication.lease import PublicationLeaseHandle, _load_handle, verify_held
+from baibai_jobs.publication.lease import _load_handle, verify_held
 from baibai_jobs.publication.machine_current import (
     MachineMemberUnavailable,
     machine_publication_ids,
@@ -70,68 +61,14 @@ class PulledMachine:
     model_as_of: date | None = None
 
 
-# Remove this one-time boundary after the v32 current pair is read back in the current Machine.
-_V32_TRANSITION_REVISION = "edinet-metrics-v32-reported-unearned-revenue"
-
-
-def _v32_acceptance_asof(handle: PublicationLeaseHandle | None) -> date | None:
-    raw = os.environ.get("EDINET_METRICS_ACCEPTANCE", "")
-    if not raw:
-        return None
-    expected = decode_acceptance(raw)
-    require_acceptance_context(expected, asof=expected["as_of"])
-    if expected["extractor_revision"] != _V32_TRANSITION_REVISION:
-        return None
-    if handle is None or handle.purpose != "daily":
-        raise ValueError("EDINET schema transition requires the daily publication lease")
-    if SQLITE_SCHEMA_VERSION != 55 or EDINET_METRICS.contract_version != 5:
-        raise ValueError("EDINET schema transition is only for v54/v4 to v55/v5")
-    return date.fromisoformat(expected["as_of"])
-
-
-def _is_v32_predecessor(release: FixedRelease, transition_asof: date | None) -> bool:
-    entry = release.manifest.datasets.get(EDINET_METRICS.name)
-    return (
-        transition_asof is not None
-        and SQLITE_SCHEMA_VERSION == 55
-        and EDINET_METRICS.contract_version == 5
-        and entry is not None
-        and entry.contract_version == 4
-    )
-
-
-def _prepare_v55_working_market(market: Path) -> None:
-    # The input is a verified, disposable download, not the remote member or an
-    # empty new database. Preserve every existing row, origin and source coverage.
-    with closing(sqlite3.connect(market)) as connection, connection:
-        connection.execute("BEGIN IMMEDIATE")
-        connection.execute(
-            "ALTER TABLE edinet_metrics ADD COLUMN ocf_unearned_revenue_cash_effect REAL"
-        )
-        connection.execute("PRAGMA user_version=55")
-        # The predecessor must have exactly the current owner schema after this
-        # single nullable-column addition. Any other difference is not a migration.
-        validate_current_schema(connection)
-    if validate_snapshot(market) != 55:
-        raise sqlite3.DatabaseError("prepared EDINET transition Market schema differs")
-
-
 def resolve_machine_lake(
-    source: LakeObjectSource,
-    pointer: LakeReleasePointer,
-    *,
-    portfolio_only: bool = False,
-    transition_asof: date | None = None,
+    source: LakeObjectSource, pointer: LakeReleasePointer, *, portfolio_only: bool = False
 ) -> FixedRelease:
     """Validate the pinned release under production policy, including for portfolio reads."""
     release = resolve_policy_release(
         source, pointer, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
     )
-    if (
-        not portfolio_only
-        and edinet_metrics_contract_is_current(release.manifest) is False
-        and not _is_v32_predecessor(release, transition_asof)
-    ):
+    if not portfolio_only and edinet_metrics_contract_is_current(release.manifest) is False:
         raise LakePublishError("current Market requires the current EDINET metrics contract")
     return release
 
@@ -143,7 +80,6 @@ def pull_current_machine(
     *,
     directory: Path,
     portfolio_only: bool = False,
-    transition_asof: date | None = None,
 ) -> Iterator[PulledMachine]:
     """Expose no working files until every requested member has been accepted together.
 
@@ -156,10 +92,7 @@ def pull_current_machine(
         pointer = before.pointer
         if pointer is None or pointer.machine is None:
             raise MachineMemberUnavailable("current does not name a machine pair")
-        release = resolve_machine_lake(
-            source, pointer, portfolio_only=portfolio_only, transition_asof=transition_asof
-        )
-        transition = not portfolio_only and _is_v32_predecessor(release, transition_asof)
+        release = resolve_machine_lake(source, pointer, portfolio_only=portfolio_only)
         with tempfile.TemporaryDirectory(dir=directory, prefix=".machine-pull-") as tmp:
             market = Path(tmp) / "market.sqlite"
             runs = None if portfolio_only else Path(tmp) / "runs.sqlite"
@@ -182,20 +115,13 @@ def pull_current_machine(
                     raise
                 before = replacement
                 continue
-            expected_schema = 54 if transition else SQLITE_SCHEMA_VERSION
-            if validate_snapshot(market) != expected_schema:
+            if validate_snapshot(market) != SQLITE_SCHEMA_VERSION:
                 raise sqlite3.DatabaseError("current Market requires the current SQLite schema")
             require_market_origin(pointer, market)
             model_as_of = None
             if runs is not None:
                 validate_snapshot(runs)
                 model_as_of = require_runs_publication(pointer, runs).as_of
-            if transition:
-                if model_as_of is None or transition_asof is None or transition_asof < model_as_of:
-                    raise ValueError("EDINET transition predates the current model generation")
-                if read_pointer_snapshot(store).precondition != before.precondition:
-                    raise LakePublishError("current Machine moved during EDINET transition pull")
-                _prepare_v55_working_market(market)
             yield PulledMachine(before, release, market, runs, model_as_of)
             return
 
@@ -248,7 +174,6 @@ def _install_working_files(pulled: PulledMachine, *, market: Path, runs: Path | 
 
 def _pull(args: argparse.Namespace) -> dict[str, object]:
     handle = None if args.lease_handle is None else _load_handle(args.lease_handle)
-    transition_asof = _v32_acceptance_asof(handle) if args.mode == "daily" else None
     with (
         closing(Boto3R2Store(bucket=args.bucket)) as store,
         open_lake_source(mirror=args.mirror, bucket=args.bucket) as source,
@@ -261,7 +186,6 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
             source,
             directory=args.market.parent,
             portfolio_only=args.mode == "portfolio",
-            transition_asof=transition_asof,
         ) as pulled:
             hydrated_datasets = 0
             if session is not None:
@@ -285,8 +209,6 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
                 "release_manifest_sha256": pulled.release.manifest_sha256,
                 "hydrated_datasets": hydrated_datasets,
             }
-            if _is_v32_predecessor(pulled.release, transition_asof):
-                result["edinet_schema_transition"] = "v54/v4-to-v55/v5-working-copy"
             if pulled.runs is not None:
                 assert pulled.current.pointer is not None
                 generation, selection = machine_publication_ids(pulled.current.pointer)
@@ -302,7 +224,6 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
 def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
     """Use the exact embedded origin from the paired pull, under the same daily lease."""
     handle = _load_handle(args.lease_handle)
-    transition_asof = _v32_acceptance_asof(handle)
     origin = read_lake_store_origin(args.market)
     if origin is None:
         raise LakePublishError("daily pulled Market has no fixed Lake origin")
@@ -317,16 +238,7 @@ def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
         lake_session() as session,
     ):
         verify_held(store, handle)
-        release = resolve_machine_lake(source, pointer, transition_asof=transition_asof)
-        if _is_v32_predecessor(release, transition_asof):
-            current = read_pointer_snapshot(store).pointer
-            if current is None or current.machine is None:
-                raise LakePublishError("EDINET transition lost its current Machine pair")
-            require_market_origin(current, args.market)
-            with closing(
-                sqlite3.connect(f"{args.market.resolve().as_uri()}?mode=ro", uri=True)
-            ) as connection:
-                validate_current_schema(connection)
+        release = resolve_machine_lake(source, pointer)
 
         def still_working_origin() -> tuple[str, str]:
             verify_held(store, handle)
