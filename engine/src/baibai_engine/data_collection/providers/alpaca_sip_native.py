@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
+from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -96,11 +97,31 @@ def _key(session: date) -> str:
     return PREFIX + session.isoformat() + ".json"
 
 
-def _read_day(saved: SavedObject, *, session: date) -> SavedAlpacaSIPDay:
-    day = AlpacaSIPDay.model_validate_json(saved.payload)
+def _decode_day(
+    body: bytes, *, session: date, expected_sha256: str | None = None
+) -> SavedAlpacaSIPDay:
+    digest = sha256(body).hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError("retained SIP day differs from the fixed original bytes")
+    day = AlpacaSIPDay.model_validate_json(body)
     if day.session != session:
         raise ValueError("saved SIP day differs from the requested NY session")
-    return SavedAlpacaSIPDay(day=day, sha256=sha256(saved.payload).hexdigest())
+    return SavedAlpacaSIPDay(day=day, sha256=digest)
+
+
+def _read_day(saved: SavedObject, *, session: date) -> SavedAlpacaSIPDay:
+    return _decode_day(saved.payload, session=session)
+
+
+def read_fixed_alpaca_sip_day(
+    path: Path, *, session: date, expected_sha256: str
+) -> SavedAlpacaSIPDay:
+    """Read the exact already verified local native day without reopening R2."""
+    with path.open("rb") as body_file:
+        body = body_file.read(_MAX_DAY_BYTES + 1)
+    if len(body) > _MAX_DAY_BYTES:
+        raise ValueError("retained SIP day exceeds the native receipt limit")
+    return _decode_day(body, session=session, expected_sha256=expected_sha256)
 
 
 def read_alpaca_sip_day(store: ObjectStore, *, session: date) -> SavedAlpacaSIPDay | None:
