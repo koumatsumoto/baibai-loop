@@ -39,6 +39,12 @@ export function publicOpportunityEvidence(value: string | null | undefined): str
     if (url.hostname === 'disclosure2dl.edinet-fsa.go.jp') {
       return /^\/searchdocument\/pdf\/S[A-Z0-9]{7}\.pdf$/.test(url.pathname) ? url.href : undefined
     }
+    if (url.hostname === 'www.mhlw.go.jp') {
+      const canonical = 'https://www.mhlw.go.jp' + url.pathname
+      // Same published press releases, attachments and policy pages as the server projection.
+      const document = /^\/(?:stf\/newpage_[0-9]+\.html|content\/[0-9]{8}\/[0-9]{9}\.pdf|stf\/seisakunitsuite\/bunya\/[a-zA-Z0-9_/-]+\.html)$/
+      return value === canonical && document.test(url.pathname) ? value : undefined
+    }
     if (url.hostname === 'www2.census.gov') {
       const canonical = 'https://www2.census.gov' + url.pathname
       const archive = /^\/retail\/releases\/historical\/marts\/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf$/
