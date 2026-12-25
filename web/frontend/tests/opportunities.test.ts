@@ -538,6 +538,33 @@ describe('published opportunities', () => {
     expect(html).toContain('半期報告書')
   })
 
+  it('links published MHLW evidence in Japanese reports and leaves other routes as text', () => {
+    const origin = 'https://www.mhlw.go.jp'
+    // These three distinct routes are present in the published 6538, 7043 and 7807 reports.
+    const published = [
+      { label: '一般職業紹介状況', public_url: origin + '/stf/newpage_77601.html' },
+      { label: 'リスキリング助成見直し', public_url: origin + '/content/11800000/001687558.pdf' },
+      { label: '福祉用具の貸与・販売選択制', public_url: origin + '/stf/seisakunitsuite/bunya/0000212398.html' },
+    ]
+    const other = { label: '総合案内', public_url: origin + '/index.html' }
+    const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '6538', evidence: [...published, other] }
+    const saved = parseOpportunityView({ ...frame, market: 'JP', items: [jp] }, 'jp')
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    for (const { label, public_url } of published) {
+      expect(publicOpportunityEvidence(public_url)).toBe(public_url)
+      expect(html).toContain('href="' + public_url + '" rel="noreferrer noopener" target="_blank">' + label + '</a>')
+    }
+    expect(html).toContain('<li>総合案内</li>')
+    const release = published[0].public_url
+    for (const invalid of [other.public_url, release + '?view=all', release + '#page=2',
+      release.replace('https:', 'http:'), release.replace('.jp/', '.jp:443/'),
+      release.replace('www.', 'user@www.'), release.replace('mhlw.go.jp', 'mhlw.go.jp.example.com'),
+      origin + '/content/11800000/001687558.xlsx', origin + '/stf/other/../newpage_77601.html',
+      origin + '/stf/other/%2e%2e/newpage_77601.html']) {
+      expect(publicOpportunityEvidence(invalid)).toBeUndefined()
+    }
+  })
+
   it('links the cited S&P Global PMI release but keeps other publisher pages as text', () => {
     const release = 'https://www.pmi.spglobal.com/Public/Home/PressRelease/60d8366918004bd8bcdeb51eae94f575'
     const entry = { ...item, evidence: [
