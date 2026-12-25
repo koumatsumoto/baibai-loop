@@ -14,7 +14,19 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
 
 
 @pytest.mark.parametrize(
-    ("doc_id", "ticker", "kind", "year", "sales", "ocf", "cash", "assets", "capex", "ppe"),
+    (
+        "doc_id",
+        "ticker",
+        "kind",
+        "year",
+        "sales",
+        "ocf",
+        "cash",
+        "assets",
+        "capex",
+        "ppe",
+        "lower_bound",
+    ),
     [
         (
             "S100YV6Y",
@@ -27,6 +39,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
             8386904000000,
             None,
             11_769_000_000,
+            1_318_323_000_000,
         ),
         (
             "S100YTCC",
@@ -39,6 +52,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
             8669953000000,
             60400000000,
             53_227_000_000,
+            1_676_772_000_000,
         ),
         (
             "S100XU9L",
@@ -51,11 +65,12 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
             7735198000000,
             None,
             2_620_000_000,
+            1_244_746_000_000,
         ),
     ],
 )
 def test_native_ifrs_facts_keep_scope_and_period(
-    doc_id, ticker, kind, year, sales, ocf, cash, assets, capex, ppe
+    doc_id, ticker, kind, year, sales, ocf, cash, assets, capex, ppe, lower_bound
 ):
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc_id}.tsv"
     record = parse_csv_zip_metric_record(
@@ -82,11 +97,11 @@ def test_native_ifrs_facts_keep_scope_and_period(
     assert record.capex_ttm == capex
     assert record.fcf_ttm == (ocf - capex if capex is not None else None)
     assert record.ttm_quality_pcfr == ("exact" if kind == "120" else "approximated")
-    assert record.debt is None
+    assert record.reported_debt_lower_bound == lower_bound
     assert record.net_cash is None
     assert record.investment_securities is None
     assert "consolidated_dei_no_supported_current_facts" not in record.failure_reasons
-    assert "metric_unavailable:debt" in record.failure_reasons
+    assert "reported_debt_components_lower_bound" in record.failure_reasons
     assert record.source_doc_id == doc_id
     assert record.source_period_end == date(year, 12, 31)
 
