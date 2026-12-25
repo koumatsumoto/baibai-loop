@@ -78,17 +78,14 @@ def _read_population(
         raise ValueError("PDF receipt cutoff requires timezone")
     selected = set(tickers) if tickers is not None else None
     # 予想だけの明示受領を実績比較の未解決として扱わない。
-    filters = {
-        "actual": "AND r.resource_name NOT LIKE 'forecast:%' ",
-        "forecast": "AND r.resource_name LIKE 'forecast:%' ",
-    }
     rows = connection.execute(
         "SELECT b.bundle_id, b.expected_resources_json, r.resource_name, r.requested_url, "
         "r.received_at_utc, r.content_type, r.body_gzip FROM jpx_source_bundles b "
         "JOIN jpx_source_responses r ON r.bundle_id = b.bundle_id "
         "WHERE b.collection_name = 'financial_statements' AND b.completed_at_utc IS NOT NULL "
-        + filters[purpose]
-        + "ORDER BY r.received_at_utc, b.bundle_id, r.resource_name"
+        "AND (r.resource_name LIKE 'forecast:%') = ? "
+        "ORDER BY r.received_at_utc, b.bundle_id, r.resource_name",
+        (purpose == "forecast",),
     )
     actual: dict[str, list[PdfStatement]] = {}
     forecasts: dict[str, list[ForecastPdfEvidence]] = {}
