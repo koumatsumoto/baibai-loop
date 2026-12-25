@@ -104,7 +104,6 @@ def test_ordinary_daily_applies_current_sources_without_edinet_migration_review(
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
         "scope",
         "edinet_metrics_acceptance",
-        "jpx_regulation_transition",
     }
     ids = [step.get("id") for step in steps]
     assert (
@@ -317,11 +316,10 @@ def test_listing_pin_status_remains_part_of_github_success_gate(by_id):
         )
 
 
-def test_main_dispatch_only_offers_scope_and_explicit_cutovers(workflow, by_id):
+def test_main_dispatch_only_offers_scope_and_edinet_cutover(workflow, by_id):
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert set(inputs) == {
         "edinet_metrics_acceptance",
-        "jpx_regulation_transition",
         "scope",
     }
     assert "jp-input-probe" not in by_id
@@ -330,44 +328,6 @@ def test_main_dispatch_only_offers_scope_and_explicit_cutovers(workflow, by_id):
     assert scope["options"] == ["daily", "saved-inputs"]
     for step in ("validate-input", "batch"):
         assert "--preserve-existing-generations" not in by_id[step]["run"]
-
-
-@pytest.mark.parametrize(("pin", "returncode"), [("", 0), ("a" * 64, 0), ("a" * 63, 2)])
-def test_jpx_transition_is_an_optional_exact_pin_not_a_model_date(
-    tmp_path, workflow, steps, by_id, pin, returncode
-):
-    declaration = workflow["on"]["workflow_dispatch"]["inputs"]["jpx_regulation_transition"]
-    assert declaration["type"] == "string"
-    assert declaration["required"] == "false"
-    expected = "${{ inputs.jpx_regulation_transition }}"
-    assert {
-        step["id"]
-        for step in steps
-        if step.get("env", {}).get("JPX_REGULATION_TRANSITION") == expected
-    } == {"validate-input", "pull", "hydrate"}
-    ids = [step.get("id") for step in steps]
-    assert ids.index("validate-input") < ids.index("lease-acquire") < ids.index("pull")
-    assert "--purpose daily" in by_id["lease-acquire"]["run"]
-    for step in ("pull", "hydrate"):
-        assert by_id[step]["env"]["PUBLICATION_LEASE_HANDLE"]
-    output = tmp_path / "outputs"
-    result = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", by_id["validate-input"]["run"]],
-        env={
-            **os.environ,
-            "EDINET_METRICS_ACCEPTANCE": "",
-            "JPX_REGULATION_TRANSITION": pin,
-            "PYTHONPATH": str(ROOT / "jobs/src"),
-            "GITHUB_OUTPUT": str(output),
-        },
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode == returncode
-    if returncode == 0:
-        assert output.read_text() == "asof=\n"
-    else:
-        assert not output.exists()
 
 
 def test_invalid_date_never_emits_workflow_outputs(tmp_path, steps, by_id):
