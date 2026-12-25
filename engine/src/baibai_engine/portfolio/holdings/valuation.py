@@ -12,6 +12,10 @@ from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 
+from baibai_engine.machine_analysis.observations.prices.sessions import (
+    available_price_through,
+    latest_eligible_close_date,
+)
 from baibai_engine.portfolio.holdings.market_observations import (
     UnadjustedCloseObservation,
     market_basis_is_confirmed,
@@ -104,22 +108,30 @@ def holding_quote_basis_is_confirmed(
     """Check held share units using a quote from the caller's read snapshot."""
     episode = history.open_by_ticker.get(ticker)
     conversions = history.conversions_by_ticker.get(ticker, ())
-    return (
-        episode is not None
-        and quote is not None
-        and not any(event.occurred_on > quote.price_as_of for event in conversions)
-        and market_basis_is_confirmed(
-            basis="shares",
-            sqlite_path=sqlite_path,
-            ticker=ticker,
-            from_date=min(episode.first_buy.occurred_at.astimezone(JST).date(), quote.price_as_of),
-            through_date=max(
-                episode.last_trade.occurred_at.astimezone(JST).date(), quote.price_as_of
-            ),
-            known_actions_through=history.as_of.astimezone(JST).date(),
-            conversions=conversions,
-            connection=connection,
+    if episode is None or quote is None:
+        return False
+    if any(event.occurred_on > quote.price_as_of for event in conversions):
+        return False
+    last_trade_day = episode.last_trade.occurred_at.astimezone(JST).date()
+    # A new execution does not make an unfinished or unreceived market session
+    # part of the complete bar interval. Still check any received actions through now.
+    through = quote.price_as_of
+    if last_trade_day > through:
+        received_through = available_price_through(
+            connection,
+            through=latest_eligible_close_date(history.as_of),
+            at=history.as_of,
         )
+        through = max(through, min(last_trade_day, received_through))
+    return market_basis_is_confirmed(
+        basis="shares",
+        sqlite_path=sqlite_path,
+        ticker=ticker,
+        from_date=min(episode.first_buy.occurred_at.astimezone(JST).date(), quote.price_as_of),
+        through_date=through,
+        known_actions_through=history.as_of.astimezone(JST).date(),
+        conversions=conversions,
+        connection=connection,
     )
 
 

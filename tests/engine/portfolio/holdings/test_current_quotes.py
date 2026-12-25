@@ -233,10 +233,21 @@ def test_intraday_basis_checks_known_actions_even_without_new_fill(
     assert snapshot.total_capital_yen == (1050000 if unchanged else None)
 
 
-def test_partial_sale_waits_for_session_then_restores_valuation(holding_case):
-    from tests.helpers.screening_sqlite import seed_daily_bars
-
+@pytest.mark.parametrize("market_unreceived", [False, True])
+def test_partial_sale_uses_latest_price_unless_confirmed_interval_is_missing(
+    holding_case, market_unreceived
+):
     db, market, _ = holding_case
+    if market_unreceived:
+        with closing(sqlite3.connect(market)) as connection, connection:
+            add_source_coverage(
+                connection,
+                source="jquants_daily_bars",
+                coverage_key="native:2026-09-04",
+                min_date="2026-09-04",
+                max_date="2026-09-04",
+                fetched_at_utc="2026-09-04T08:00:00+00:00",
+            )
     service = LedgerStoreService(db)
     sell = build_sell_execution_draft(
         service,
@@ -253,10 +264,20 @@ def test_partial_sale_waits_for_session_then_restores_valuation(holding_case):
     assert old_quote.price_as_of == date(2026, 9, 4)
     before = current_portfolio(ledger, sqlite_path=market, now=NOW)
     assert before.holdings[0].quantity == 100
-    assert before.holdings[0].market_value_yen is None
-    assert before.total_capital_yen is None
+    assert before.holdings[0].market_value_yen == (100000 if market_unreceived else None)
+    assert (before.total_capital_yen is not None) is market_unreceived
 
     seed_daily_bars(market, [("2331", "2026-09-07", 1000.0, 1.0)])
+    if market_unreceived:
+        with closing(sqlite3.connect(market)) as connection, connection:
+            add_source_coverage(
+                connection,
+                source="jquants_daily_bars",
+                coverage_key="native:2026-09-07",
+                min_date="2026-09-07",
+                max_date="2026-09-07",
+                fetched_at_utc="2026-09-07T08:00:00+00:00",
+            )
     current_quote = read_unadjusted_close(sqlite_path=market, ticker="2331", at=NOW)
     assert current_quote is not None
     assert current_quote.price_as_of == date(2026, 9, 7)
