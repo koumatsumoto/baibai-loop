@@ -149,6 +149,15 @@ class Evidence(_Record):
                         link,
                     )
                 )
+            elif url.hostname == "www.mhlw.go.jp":
+                # Published press releases, official attachments and policy pages.
+                public_path = bool(
+                    re.fullmatch(
+                        r"/(?:stf/newpage_[0-9]+\.html|content/[0-9]{8}/[0-9]{9}\.pdf|"
+                        r"stf/seisakunitsuite/bunya/[a-zA-Z0-9_/-]+\.html)",
+                        url.path,
+                    )
+                )
             elif url.hostname == "www2.census.gov":
                 public_path = link == f"https://www2.census.gov{url.path}" and bool(
                     re.fullmatch(
