@@ -51,7 +51,9 @@ def parse_csv_zip_metric_record(
     quality = _flow_period_quality(doc_type_code, period_start, period_end, submit_datetime)
     consolidation_dei = _consolidation_dei_status(native_rows)
     statement_rows, accounting_standard, accounting_failure = _accounting_standard_rows(native_rows)
-    rows, basis = _select_statement_rows(statement_rows, doc_type_code, consolidation_dei)
+    rows, basis = _select_statement_rows(
+        statement_rows, doc_type_code, consolidation_dei, accounting_standard=accounting_standard
+    )
     has_ifrs_core = any(_row_element(row) in _IFRS_ELEMENTS for row in rows)
     if has_ifrs_core and any(_row_element(row) not in _IFRS_ELEMENTS for row in rows):
         rows, basis = [], None
@@ -201,13 +203,20 @@ _IFRS_ALIASES = {
     ),
 }
 
-_IFRS_DEBT_COMPONENTS = (
+_IFRS_AGGREGATE_BORROWINGS = (
     "jpigp_cor:BondsAndBorrowingsCLIFRS",
     "jpigp_cor:BondsAndBorrowingsNCLIFRS",
+)
+_IFRS_LEASE_COMPONENTS = (
     "jpigp_cor:LeaseLiabilitiesCLIFRS",
     "jpigp_cor:LeaseLiabilitiesNCLIFRS",
 )
-_IFRS_ELEMENTS = _IFRS_ALIASES.keys() | set(_IFRS_DEBT_COMPONENTS)
+_IFRS_DEBT_COMPONENTS = _IFRS_AGGREGATE_BORROWINGS + _IFRS_LEASE_COMPONENTS
+_IFRS_BORROWINGS_COMPONENTS = (
+    "jpigp_cor:BorrowingsCLIFRS",
+    "jpigp_cor:BorrowingsNCLIFRS",
+)
+_IFRS_ELEMENTS = _IFRS_ALIASES.keys() | set(_IFRS_DEBT_COMPONENTS + _IFRS_BORROWINGS_COMPONENTS)
 
 
 _JP_BANK_LOAN_COMPONENTS = (
@@ -436,6 +445,8 @@ def _select_statement_rows(
     rows: Sequence[Mapping[str, str]],
     doc_type_code: str,
     consolidation_dei: _ConsolidationDEIStatus,
+    *,
+    accounting_standard: _DeclaredAccountingStandard | None,
 ) -> tuple[list[Mapping[str, str]], str | None]:
     # Financial-statement contexts, not arbitrary current-looking IDs. Quarterly
     # flow values use YTD, not the standalone quarter. Extra dimensions are not
@@ -449,6 +460,8 @@ def _select_statement_rows(
     else:
         raise EDINETProviderError(f"unsupported financial statement type: {doc_type_code}")
     tags = tuple(tag for group in _TAGS.values() for tag in group)
+    if accounting_standard == "IFRS":
+        tags += _IFRS_BORROWINGS_COMPONENTS
     financial = [row for row in rows if _element_matches(_row_element(row), tags)]
     # Unqualified contexts can occur outside the individual financial statements.
     # A malformed or conflicting declaration cannot establish either scope.
@@ -527,21 +540,39 @@ def _sum_metric(rows: Sequence[Mapping[str, str]], tags: tuple[str, ...]) -> flo
 def _debt_metric(
     rows: Sequence[Mapping[str, str]], *, accounting_standard: _DeclaredAccountingStandard | None
 ) -> tuple[float | None, tuple[str, ...]]:
-    values = _metric_values(rows, _IFRS_DEBT_COMPONENTS)
-    if values:
-        # IFRS may put leases in other financial liabilities. Borrowings alone
-        # are not a substitute, and aggregate bonds/borrowings must not be added
-        # to their narrower components or to Japanese-GAAP reference figures.
-        if len(values) != len(_IFRS_DEBT_COMPONENTS) or any(
-            value is None for value in values.values()
-        ):
-            return None, ()
-        return sum(value for value in values.values() if value is not None), ()
     balances = [
         row
         for row in rows
         if _row_context(row).removesuffix("_NonConsolidatedMember").endswith("Instant")
     ]
+    values = _metric_values(balances, _IFRS_DEBT_COMPONENTS + _IFRS_BORROWINGS_COMPONENTS)
+    if values:
+        aggregate = [values.get(tag) for tag in _IFRS_DEBT_COMPONENTS]
+        if all(value is not None for value in aggregate):
+            # 完全な標準4科目。借入金の内訳を社債及び借入金へ加算しない。
+            return sum(value for value in aggregate if value is not None), ()
+        if accounting_standard != "IFRS":
+            return None, ()
+        # IFRSの標準借入金科目が両満期で確認できれば、報告された債務の下限。
+        # aggregateが存在するならその額が根拠であり、未解決のaggregateを内訳で修復しない。
+        borrowings = [
+            values.get(aggregate_tag) if aggregate_tag in values else values.get(borrowings_tag)
+            for aggregate_tag, borrowings_tag in zip(
+                _IFRS_AGGREGATE_BORROWINGS, _IFRS_BORROWINGS_COMPONENTS, strict=True
+            )
+        ]
+        if any(
+            value is None or not isfinite(value) or value < 0 for value in borrowings
+        ) or not any(value is not None and value > 0 for value in borrowings):
+            return None, ()
+        # leaseがその他金融負債等に含まれる場合は額が未確認。明示された同一範囲の額だけ加える。
+        leases = [
+            value
+            for tag in _IFRS_LEASE_COMPONENTS
+            if (value := values.get(tag)) is not None and isfinite(value) and value >= 0
+        ]
+        lower_bound = sum(value for value in borrowings if value is not None) + sum(leases)
+        return (lower_bound, (REPORTED_DEBT_LOWER_BOUND,)) if isfinite(lower_bound) else (None, ())
     unsupported = _metric_values(balances, _TAGS["unsupported_debt_components"])
     failures = tuple(
         f"unsupported_debt_component:{tag}"
