@@ -44,6 +44,7 @@ def normalize_metric_record(record: Mapping[str, Any]) -> EdinetMetricRecord:
             record.get("ocf_contract_liabilities_cash_effect")
         ),
         ocf_advances_received_cash_effect=to_float(record.get("ocf_advances_received_cash_effect")),
+        ocf_unearned_revenue_cash_effect=to_float(record.get("ocf_unearned_revenue_cash_effect")),
         ocf_other_payables_cash_effect=to_float(record.get("ocf_other_payables_cash_effect")),
         capex_ppe_reported=to_float(record.get("capex_ppe_reported")),
         capex_intangible_reported=to_float(record.get("capex_intangible_reported")),

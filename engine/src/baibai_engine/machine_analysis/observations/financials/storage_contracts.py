@@ -99,6 +99,7 @@ EDINET_METRICS_DDL = """CREATE TABLE IF NOT EXISTS edinet_metrics(
   financing_lease_repayments_cash_effect REAL,
   financing_noncontrolling_dividends_cash_effect REAL,
   reported_ordinary_share_basis TEXT,
+  ocf_unearned_revenue_cash_effect REAL,
   PRIMARY KEY (asof_date, ticker)
 );
 

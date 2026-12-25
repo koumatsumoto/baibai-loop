@@ -52,6 +52,7 @@ class EdinetMetricRecord:
     ocf_payables_cash_effect: ObservedFloat | None = None
     ocf_contract_liabilities_cash_effect: ObservedFloat | None = None
     ocf_advances_received_cash_effect: ObservedFloat | None = None
+    ocf_unearned_revenue_cash_effect: ObservedFloat | None = None
     ocf_other_payables_cash_effect: ObservedFloat | None = None
     capex_ppe_reported: ObservedFloat | None = None
     capex_intangible_reported: ObservedFloat | None = None
