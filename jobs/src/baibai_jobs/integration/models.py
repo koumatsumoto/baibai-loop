@@ -414,12 +414,16 @@ def integrate_models(
             cutoff=evaluation_time,
         )
         us_industry = None
-        # A finance-only publication already replayed its split. Reading current again
+        # A finance/history-only publication already replayed its split. Reading current again
         # could lose that observation if acquisition advanced during the US write.
         if (
             us_status == "published"
             and us_input is not None
-            and (us_input.sha256 != prior_digest or us_input.financial is not None)
+            and (
+                us_input.sha256 != prior_digest
+                or us_input.financial is not None
+                or us_input.history_boundaries_sha256 is not None
+            )
             and us_input.us_industry is not None
             and _industry_applies_to_jp(
                 prepared.source_snapshot.path,

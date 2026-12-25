@@ -27,6 +27,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
@@ -177,7 +178,7 @@ def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch, tmp_
     assert result.sha256 == digest
     assert result.technical.listing_session == current.slice.session
     assert not store.put_keys
-    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert store.get_keys == [BOUNDARY_SOURCE_KEY, SPLIT_CURRENT_KEY]
     assert read_current_us_technical(store, cutoff=source.cutoff_at, previous_sha256=digest) is None
     assert (
         read_current_us_technical(store, cutoff=source.cutoff_at - timedelta(microseconds=1))
