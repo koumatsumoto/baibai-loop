@@ -574,7 +574,9 @@ def test_report_context_is_required_for_new_reviews_and_separate_from_valuation(
     assert cleared(null_background).public_view() == old_public
     assert "company_background" not in a.model_dump(mode="json")["report_context"]
 
-    background = "The company began as a parts maker before developing its own inspection equipment."
+    background = (
+        "The company began as a parts maker before developing its own inspection equipment."
+    )
     new_context = context | {"company_background": background}
     updated = draft(**valuation, report_context=new_context)
     updated.require_new_reviewed_inputs()
