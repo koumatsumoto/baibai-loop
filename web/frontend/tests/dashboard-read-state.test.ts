@@ -109,7 +109,8 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
     }
     hooks.values.set(0, data)
     const html = render()
-    expect(html).toContain('class="font-medium">' + valuationError + '</div></div>')
+    expect(html).toContain('class="font-medium">保有株の評価額を確認できません。</div></div>')
+    expect(html).not.toContain(valuationError)
     expect(html).not.toContain('市場評価を読み込めません')
     expect(html).toContain('資産と損益')
     expect(html).toContain('￥10,190,500')
@@ -133,7 +134,7 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
 it('keeps the market valuation alert readable when its supplied message is blank', () => {
   hooks.values.set(0, { ...dashboard(), valuation_error: '  ' })
   const html = render()
-  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">市場評価を読み取れません。<\/div><\/div>/)
+  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">保有株の評価額を確認できません。<\/div><\/div>/)
   expect(html).not.toContain('配分対象なし')
 })
 
@@ -564,7 +565,9 @@ describe('dashboard wire and execution history', () => {
     ]))
     expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<span class="sr-only">（2331、2026-10-16）<\/span><\/summary><ul/)
     expect(renderedText(disclosures[0][2])).toMatch(/2026-10-01数量 40買付単価 999\.98765円2026-10-08数量 60買付単価 885\.5円/)
-    expect(renderedText(list.replace(disclosures[0][0], ''))).not.toMatch(/買付明細|999\.98765円|885\.5円/)
+    expect(renderedText(disclosures[0][2])).toContain('損益率（取得額比） +19.1%')
+    expect(disclosures[0][2]).toMatch(/損益率（取得額比） <span class="[^"]*text-profit/)
+    expect(renderedText(list.replace(disclosures[0][0], ''))).not.toMatch(/買付明細|999\.98765円|885\.5円|損益率（取得額比）/)
     expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株/)
     expect(renderedText(list)).not.toMatch(/[0-9]株/)
     expect(list.match(/md:col-span-2/g)).toHaveLength(2)
@@ -582,6 +585,7 @@ describe('dashboard wire and execution history', () => {
     expect(html).toMatch(/class="type-numeric">41\/2<\/span>/)
     expect(renderedText(html)).toContain('数量 79.5（売却時換算）買付単価 885.5円（買付時）')
     expect(html).not.toContain('￥20,505')
+    expect(renderedText(html)).toContain('損益率（取得額比） +29.2%')
   })
 
   it('keeps recorded history independent of the market valuation status', async () => {
@@ -613,11 +617,26 @@ describe('dashboard wire and execution history', () => {
     expect(rows[3].map(([label]) => label)).not.toContain('損益')
     expect(unresolved).not.toContain('￥0')
     expect(rows[3][2][1]).toBe('1,234')
+    const details = [...html.matchAll(/<details\b[^>]*>([\s\S]*?)<\/details>/g)].map(([, body]) => body)
+    expect(details).toHaveLength(2)
+    expect(renderedText(details[0])).toContain('損益率（取得額比） 0.0%')
+    expect(renderedText(details[1])).toContain('損益率（取得額比） -1.6%')
+    expect(details[0]).toMatch(/損益率（取得額比） <span class="[^"]*text-muted-foreground/)
+    expect(details[1]).toMatch(/損益率（取得額比） <span class="[^"]*text-loss/)
     const summaries = [...html.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/g)].map(([, name]) => name)
     expect(summaries).toEqual([
       '買付明細<span class="sr-only">（2331、2026-10-16）</span>',
       '買付明細<span class="sr-only">（8929、2026-10-15）</span>',
     ])
+  })
+
+  it('keeps recorded gross profit without a fabricated rate when the acquisition cost is zero', async () => {
+    const html = await loadWire({ ...validDashboard, executions: [{
+      ...sale, purchase_lots: sale.purchase_lots.map(lot => ({ ...lot, cost_yen: 0 })),
+    }] }, ExecutionHistoryPage)
+    expect(renderedText(html)).toContain('+￥14,321')
+    expect(html).toContain('買付明細')
+    expect(html).not.toMatch(/損益率（取得額比）|Infinity|NaN/)
   })
 
   it.each([
