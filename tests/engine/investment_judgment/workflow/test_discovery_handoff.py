@@ -264,7 +264,7 @@ def test_named_cash_views_retain_ppe_and_lease_without_inventing_intangible(
             assert (partial_key in warning["affected_amounts"]) == (expected is not None)
 
 
-def _read_named_cash_views(tmp_path, capsys, financial):
+def _read_named_cash_views(tmp_path, capsys, financial, *, sector="石油・石炭製品"):
     runs = tmp_path / "runs"
     gen = generation().model_copy(
         update={
@@ -281,7 +281,7 @@ def _read_named_cash_views(tmp_path, capsys, financial):
                     calculation_revision="synthetic-market-v1",
                     payload={
                         "master": {
-                            "sector_33": "石油・石炭製品",
+                            "sector_33": sector,
                             "snapshot_date": "2026-10-23",
                         }
                     },
@@ -534,9 +534,42 @@ def test_named_cash_views_report_symmetric_three_line_timing_sensitivity(
             assert note[effect_key] == expected[0]
             assert note[subtotal_key] == expected[1]
             assert note["operating_cash_flow_after_ppe_and_intangible"] == ocf - ppe - intangible
+            assert "契約資産との合算開示を含む" in note["interpretation"]
             assert "継続的な現金創出額の推定ではない" in note["interpretation"]
-        if warning := view.get("cash_flow_warning"):
-            assert (subtotal_key in warning["affected_amounts"]) == (expected is not None)
+
+
+@pytest.mark.parametrize(
+    ("sector", "reason"), [("銀行業", "bank_funding_flows"), (None, "business_model_unverified")]
+)
+@pytest.mark.parametrize("missing_receivables", [False, True])
+def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
+    tmp_path, capsys, sector, reason, missing_receivables
+):
+    financial = {
+        "financial": {
+            "edinet_reported_flows": {
+                "source_doc_id": "reported",
+                "amount_unit": "JPY",
+                "period_kind": "annual",
+                "consolidation_basis": "consolidated",
+                "amounts": {
+                    "operating_cash_flow": 100,
+                    "capex_ppe_reported": 40,
+                    "capex_intangible_reported": 10,
+                    "ocf_receivables_cash_effect": None if missing_receivables else 10,
+                    "ocf_inventories_cash_effect": 0,
+                    "ocf_payables_cash_effect": -5,
+                },
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial, sector=sector)
+    key = "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+    for view in [evidence, *packets]:
+        warning = view["cash_flow_warning"]
+        assert warning["reason"] == reason
+        assert (key in warning["affected_amounts"]) is not missing_receivables
+        assert (key in view["reported_cash_after_ppe"]) is not missing_receivables
 
 
 def test_named_cash_views_three_line_timing_for_reported_combined_capex(tmp_path, capsys):

@@ -43,7 +43,7 @@ _AFTER_CAPEX_EXCLUDING_THREE_WC = (
     "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
 )
 _WC_TIMING_NOTE = (
-    "売上債権・棚卸資産・仕入債務の3項目の報告済み増減額を除いた感応度も示す。"
+    "売上債権（契約資産との合算開示を含む）・棚卸資産・仕入債務の3項目の報告済み増減額を除いた感応度も示す。"
     "その他の運転資金・税・一時要因は未調整であり、継続的な現金創出額の推定ではない。"
 )
 
@@ -356,29 +356,17 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
     return {"reported_cash_after_ppe": result}
 
 
-def evidence_notes(
+def reported_cash_flow_notes(
     scope: GenerationMetadata,
-    model: GeneratedModel | None,
+    model: GeneratedModel,
+    values: dict[str, JsonValue],
     *,
     issuer_market_context: GeneratedModel | None = None,
 ) -> dict[str, object]:
-    """財務の原数値を保ち、報告期間の試算と比較上の注意を添える。"""
-    if model is None or model.model_id != "company_financials":
-        return {}
-    if scope.market == "US":
-        from baibai_engine.investment_judgment.workflow.us_selection_context import (
-            reported_issuer_cash_after_ppe,
-        )
-
-        cash = reported_issuer_cash_after_ppe(model.payload)
-        return {"reported_cash_after_ppe": cash} if cash is not None else {}
-    warnings = valuation_warnings(model.payload)
-    values = model.payload.get("financial")
-    if not isinstance(values, dict):
-        return warnings
+    """報告CFの差分と業態に応じた意味を、個社照会・選抜詳細で同じように示す。"""
     cash_ratios = [k for k in ("fcf_yield", "ocf_yield", "pcfr") if values.get(k) is not None]
     cash_notes = reported_cash_notes(values)
-    warnings.update(cash_notes)
+    notes: dict[str, object] = dict(cash_notes)
     if cash_ratios or cash_notes:
         # 個社の業種で確認し、市場共通の観測で代用しない。
         issuer = (
@@ -405,7 +393,33 @@ def evidence_notes(
                     )
                     if any(key in note for note in cash_notes.values())
                 ]
-            warnings["cash_flow_warning"] = warning
+            notes["cash_flow_warning"] = warning
+    return notes
+
+
+def evidence_notes(
+    scope: GenerationMetadata,
+    model: GeneratedModel | None,
+    *,
+    issuer_market_context: GeneratedModel | None = None,
+) -> dict[str, object]:
+    """財務の原数値を保ち、報告期間の試算と比較上の注意を添える。"""
+    if model is None or model.model_id != "company_financials":
+        return {}
+    if scope.market == "US":
+        from baibai_engine.investment_judgment.workflow.us_selection_context import (
+            reported_issuer_cash_after_ppe,
+        )
+
+        cash = reported_issuer_cash_after_ppe(model.payload)
+        return {"reported_cash_after_ppe": cash} if cash is not None else {}
+    warnings = valuation_warnings(model.payload)
+    values = model.payload.get("financial")
+    if not isinstance(values, dict):
+        return warnings
+    warnings.update(
+        reported_cash_flow_notes(scope, model, values, issuer_market_context=issuer_market_context)
+    )
     if (basis := annual_flow_basis(values)) is not None:
         ratios = [k for k in ("fcf_yield", "ev_ebitda") if values.get(k) is not None]
         if ratios:
