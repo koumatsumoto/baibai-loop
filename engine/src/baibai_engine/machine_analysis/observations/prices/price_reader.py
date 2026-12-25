@@ -97,6 +97,20 @@ def read_ticker_bars(
     return bars
 
 
+def retained_session_rows_unavailable(conn: sqlite3.Connection, session: date) -> bool:
+    """A positive day receipt without any projected rows cannot prove a missing ticker."""
+    day = session.isoformat()
+    return (
+        conn.execute(
+            "SELECT 1 FROM source_coverage WHERE source='jquants_daily_bars' "
+            "AND status='ok' AND coverage_start=? AND coverage_end=? AND record_count>0 "
+            "AND NOT EXISTS (SELECT 1 FROM jquants_daily_bars WHERE traded_at=?) LIMIT 1",
+            (day, day, day),
+        ).fetchone()
+        is not None
+    )
+
+
 def read_latest_daily_bar_date(
     connection: sqlite3.Connection, start: date, end: date
 ) -> date | None:

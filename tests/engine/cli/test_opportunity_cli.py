@@ -235,6 +235,31 @@ def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
             "INSERT INTO jquants_daily_bars(ticker,traded_at,close,volume) "
             "VALUES ('9948','2026-12-18',100,0)"
         )
+        # A partial retained copy can retain the exact positive coverage receipt without rows.
+        connection.executemany(
+            "INSERT INTO source_coverage(source,coverage_key,coverage_start,coverage_end,"
+            "fetched_at_utc,record_count,status) VALUES (?,?,?,?,?,?,?)",
+            [
+                (
+                    "jquants_daily_bars",
+                    "native:gap",
+                    "2026-12-21",
+                    "2026-12-21",
+                    "2026-12-21T08:00:00+00:00",
+                    4474,
+                    "ok",
+                ),
+                (
+                    "jquants_daily_bars",
+                    "native:empty",
+                    "2026-12-20",
+                    "2026-12-20",
+                    "2026-12-20T08:00:00+00:00",
+                    0,
+                    "ok",
+                ),
+            ],
+        )
     before = market.read_bytes()
     trace = []
     connect = market_read.connect_read_only
@@ -275,6 +300,8 @@ def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
         ("7131", "2026-12-18", "retained_jp_close_not_found"),
         ("9948", "2026-12-18", "retained_jp_close_not_found"),
         ("7131", "2026-12-19", "retained_jp_price_coverage_unavailable"),
+        ("7131", "2026-12-20", "retained_jp_close_not_found"),
+        ("7131", "2026-12-21", "retained_jp_price_rows_unavailable"),
     ):
         assert main([*args, "--ticker", ticker, "--session", session]) == 1
         rejected = capsys.readouterr()

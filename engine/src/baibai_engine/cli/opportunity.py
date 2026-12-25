@@ -92,7 +92,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
     from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-    from baibai_engine.machine_analysis.observations.prices.price_reader import read_ticker_bars
+    from baibai_engine.machine_analysis.observations.prices.price_reader import (
+        read_ticker_bars,
+        retained_session_rows_unavailable,
+    )
     from baibai_engine.storage.sqlite.source_cache.lake_origin import (
         LakeStoreOriginError,
         read_lake_store_origin_from_connection,
@@ -108,6 +111,8 @@ def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
             if origin is None:
                 raise ValueError("market_origin_not_recorded")
             bars = read_ticker_bars(connection, {args.session: {ticker}})
+            if bars == [] and retained_session_rows_unavailable(connection, args.session):
+                raise ValueError("retained_jp_price_rows_unavailable")
     except LakeStoreOriginError as exc:
         raise ValueError("market_origin_invalid") from exc
     except (JQuantsProviderError, SQLiteSchemaError, sqlite3.Error) as exc:
