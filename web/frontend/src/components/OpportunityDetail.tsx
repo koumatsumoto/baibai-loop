@@ -1,4 +1,4 @@
-import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -29,7 +29,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
           <h3 className="type-heading">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
           <p className="type-meta text-muted-foreground">{returnLabel}</p>
         </div>
-        <InfoHint label="1株損益">{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。</InfoHint>
+        <InfoHint label="1株損益">基準価格で取得した場合の{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。</InfoHint>
       </figcaption>
       <ul className="grid gap-2 type-body">
         {scenarios.map((s, index) => (
@@ -131,7 +131,10 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <p className="border-l-2 border-primary-action pl-3 type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</p>
               <AssessmentPeriod item={item} />
             </div>
-            {comparisonPrice != null && <InfoHint label="割安評価">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</InfoHint>}
+            <InfoHint label="割安評価">
+              <p>{OPPORTUNITY_QUOTE_BASIS}</p>
+              {comparisonPrice != null && <p className="mt-2">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</p>}
+            </InfoHint>
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 [&_dt]:type-meta [&_dd]:font-semibold">
             <div>

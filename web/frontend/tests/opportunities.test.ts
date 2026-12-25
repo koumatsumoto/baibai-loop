@@ -402,8 +402,35 @@ describe('published opportunities', () => {
     expect(hint).toContain('そのレポートで見込む配当分（現行方式では現在価値）')
     expect(hint).toContain('推定価値との差は比較価格に対する比率')
     const legacy = renderDetailWithHint({ ...item, comparison_quote_price: null }, '割安評価')
-    expect(legacy.html).not.toContain('aria-label="割安評価の説明"')
-    expect(legacy.hint).toBe('')
+    expect(legacy.html).toContain('aria-label="割安評価の説明"')
+    expect(legacy.hint).toContain('基準価格は評価に用いた当時の株価です。')
+    expect(legacy.hint).not.toContain('推定1株価値−比較価格')
+  })
+
+  it('identifies the historical price used in a signed report without substituting a newer close', () => {
+    // 6915: the 12/22 quote was 3,250; the later 12/25 close (3,355) would reverse
+    // the 3,352.93 terminal-value scenario. The signed report must preserve its result.
+    const report: OpportunityItem = { ...item, market: 'JP', currency: 'JPY', ticker: '6915',
+      quote_date: '2026-12-22', as_of: '2026-12-23', horizon_end: '2027-06-30', quote_price: '3250',
+      comparison_quote_price: '3094.37647585566685', current_value_per_share: '3176.55',
+      value_discount: '0.02586879606627729769718719995', value_upside: '0.02655576164875357161596189583',
+      scenarios: [{ label: '比較基準（配当受取なし）', terminal_value: '3352.93', distributions: '0',
+        profit_per_share: '102.93', return_fraction: '0.03167076923076923076923076923' }],
+    }
+    const { html: list, hint: listHint } = renderListWithHint([report])
+    const { html: detail, hint: detailHint } = renderDetailWithHint(report, '割安評価')
+    const explanation = '基準価格は評価に用いた当時の株価です。表示値はこの価格での試算で、現在の株価では異なる場合があります。'
+    expect(listHint).toContain(explanation)
+    expect(detailHint).toContain(explanation)
+    for (const html of [list, detail]) {
+      expect(html).not.toContain(explanation)
+      expect(html).toContain('3,250 JPY')
+      expect(html).toContain('2.6%')
+      expect(html).toContain('3.2%')
+      expect(html).not.toContain('3,355 JPY')
+      expect(html).toContain('評価日 <time dateTime="2026-12-23">2026-12-23</time>')
+      expect(html).not.toContain('2026-12-22')
+    }
   })
 
   it('rejects incomplete authored report context without requiring it for existing reports', () => {
@@ -737,7 +764,7 @@ describe('published opportunities', () => {
     expect(captionMarkup).toContain('aria-label="1株損益の説明"')
     expect(captionMarkup).not.toContain('現地通貨、投資家の税・売買費用控除前')
     const { hint: scenarioHint } = renderDetailWithHint(report, '1株損益')
-    expect(scenarioHint).toContain(caption + '：現地通貨、投資家の税・売買費用控除前。目盛りは銘柄別で中央0.0%です。')
+    expect(scenarioHint).toContain('基準価格で取得した場合の' + caption + '：現地通貨、投資家の税・売買費用控除前。目盛りは銘柄別で中央0.0%です。')
     expect(detail).toContain('税引後の平常現金')
     const breakdown = detail.match(/<details class="type-body">[\s\S]*?<\/details>/)?.[0]
     expect(breakdown).toContain('試算の内訳（1株）</summary>')
