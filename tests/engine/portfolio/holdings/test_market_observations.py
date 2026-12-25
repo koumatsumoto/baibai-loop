@@ -199,6 +199,36 @@ def test_basis_requires_calendar_and_ticker_evidence_for_every_exchange_session(
     ) is (missing is None)
 
 
+@pytest.mark.parametrize("closed_tail", ["confirmed", "missing", "unexpected_bar"])
+def test_basis_uses_the_calendar_for_a_nontrading_cutoff(tmp_path, closed_tail):
+    database = tmp_path / "market.sqlite"
+    _market_store(database)
+    cutoff = END + timedelta(days=1)
+    with closing(sqlite3.connect(database)) as connection, connection:
+        if closed_tail != "missing":
+            connection.execute(
+                "INSERT INTO jquants_market_calendar(day, holiday_division) VALUES (?, '0')",
+                (cutoff.isoformat(),),
+            )
+        add_source_coverage(
+            connection,
+            source="jquants_market_calendar",
+            coverage_key="fixture-calendar",
+            min_date=START.isoformat(),
+            max_date=cutoff.isoformat(),
+            record_count=3,
+        )
+        if closed_tail == "unexpected_bar":
+            connection.execute(
+                "INSERT INTO jquants_daily_bars(ticker, traded_at, adjustment_factor) "
+                "VALUES ('1301', ?, 1.0)",
+                (cutoff.isoformat(),),
+            )
+    assert market_basis_is_confirmed(
+        basis="shares", sqlite_path=database, ticker="1301", from_date=START, through_date=cutoff
+    ) is (closed_tail == "confirmed")
+
+
 @pytest.mark.parametrize(
     ("factor", "kind", "price_confirmed", "shares_confirmed"),
     [

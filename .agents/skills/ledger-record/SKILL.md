@@ -78,7 +78,7 @@ uv run baibai-engine portfolio sell-execution-draft --db "${APP_DB:?}" \
 
 ## 時価と権利basis
 
-raw closeと保有episodeの数量basisを合わせ、[価格source](../../../engine/src/baibai_engine/portfolio/holdings/market_observations.py)を守る。日次終値に架空時刻を付けず立会終了による利用可否と観測日を分ける。価格調整から株数/rights行使を推測しない。終値日後も評価日までの受領済みactionを確認する。当日bar不在でも既知分割は扱うが、休場/未到着から変更を作らず未解決数量を自動換算しない。
+raw closeと保有episodeの数量basisを合わせ、[価格source](../../../engine/src/baibai_engine/portfolio/holdings/market_observations.py)を守る。日次終値に架空時刻を付けず立会終了による利用可否と観測日を分ける。価格調整から株数/rights行使を推測しない。終値日後も評価日までの受領済みactionを確認する。新しい買付・一部売却があっても市場全体の終値がまだ確定・受領されていなければ、最新の保存済み終値を使う。確定済み区間の途中行の欠測や受領済みの株数変更は引き続き未解決とする。休場/未到着から変更を作らず未解決数量を自動換算しない。
 
 円未満の時価は保有評価・成績の算術に残し、円単位の出力だけ四捨五入する。合計は個別額を丸める前に求める。実約定・予約・cashの金額は丸めて整合させない。
 

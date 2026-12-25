@@ -270,6 +270,114 @@ def test_dashboard_exports_holding_and_total_returns_before_rounding_the_value_t
     assert (app.read_bytes(), market.read_bytes()) == before
 
 
+@pytest.mark.parametrize(
+    ("state", "valuation_at", "expected"),
+    [
+        ("not_received", "2026-12-25T09:17:00+09:00", "2026-12-24"),
+        ("not_received", "2026-12-25T18:00:00+09:00", "2026-12-24"),
+        ("confirmed_ticker_missing", "2026-12-25T18:00:00+09:00", None),
+        ("received_split", "2026-12-25T09:17:00+09:00", None),
+        ("received_unknown_factor", "2026-12-25T09:17:00+09:00", None),
+        ("confirmed_close", "2026-12-25T18:00:00+09:00", "2026-12-25"),
+    ],
+)
+def test_materialize_values_reported_buy_using_latest_confirmed_share_basis(
+    tmp_path, mocker, state, valuation_at, expected
+):
+    app, market = tmp_path / APPLICATION_DB_PATH, tmp_path / MARKET_DB_PATH
+    now = datetime.fromisoformat(valuation_at)
+    ledger = PortfolioLedgerDocument.model_validate(
+        {
+            "schema_version": 3,
+            "portfolio_scope": "repository_only",
+            "as_of": "2026-12-25T09:10:00+09:00",
+            "events": [
+                {
+                    "type": "opening_balance",
+                    "event_id": "cash",
+                    "occurred_at": "2026-12-24T08:00:00+09:00",
+                    "amount_yen": 1_000_000,
+                },
+                {
+                    "type": "execution",
+                    "event_id": "buy",
+                    "execution_id": "buy",
+                    "occurred_at": "2026-12-25T09:06:00+09:00",
+                    "ticker": "9999",
+                    "side": "buy",
+                    "quantity": 200,
+                    "price_yen": "1200",
+                    "sector": "synthetic",
+                },
+            ],
+        }
+    )
+    seed_ledger(app, ledger)
+    seed_daily_bars(market, [("9999", "2026-12-24", 1234.0, 1.0)])
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.executemany(
+            "INSERT INTO jquants_market_calendar VALUES (?, '1')",
+            [("2026-12-24",), ("2026-12-25",)],
+        )
+        add_source_coverage(
+            connection,
+            source="jquants_market_calendar",
+            coverage_key="synthetic-calendar",
+            min_date="2026-12-24",
+            max_date="2026-12-25",
+            record_count=2,
+        )
+        add_source_coverage(
+            connection,
+            source="jquants_daily_bars",
+            coverage_key="native:2026-12-24",
+            min_date="2026-12-24",
+            max_date="2026-12-24",
+            fetched_at_utc="2026-12-24T08:00:00+00:00",
+        )
+        if state in {"confirmed_ticker_missing", "confirmed_close"}:
+            quote_ticker = "9999" if state == "confirmed_close" else "8888"
+            connection.execute(
+                "INSERT INTO jquants_daily_bars(ticker, traded_at, close, adjustment_factor) "
+                "VALUES (?, '2026-12-25', 1250, 1.0)",
+                (quote_ticker,),
+            )
+            add_source_coverage(
+                connection,
+                source="jquants_daily_bars",
+                coverage_key="native:2026-12-25",
+                min_date="2026-12-25",
+                max_date="2026-12-25",
+                fetched_at_utc="2026-12-25T08:00:00+00:00",
+            )
+        elif state in {"received_split", "received_unknown_factor"}:
+            factor = 0.5 if state == "received_split" else None
+            connection.execute(
+                "INSERT INTO jquants_daily_bars(ticker, traded_at, close, adjustment_factor, ex_right_type) "
+                "VALUES ('9999', '2026-12-25', NULL, ?, '1')",
+                (factor,),
+            )
+    mocker.patch.object(dashboard, "datetime").now.return_value = now
+    before = app.read_bytes(), market.read_bytes()
+    output = tmp_path / "web-out"
+    export_read_models(tmp_path, output)
+    payload = json.loads((output / "views/portfolio-dashboard.json").read_text())
+
+    mark = None if expected is None else 1234 if expected == "2026-12-24" else 1250
+    holding = payload["holdings"][0]
+    assert payload["ledger_error"] is None
+    assert payload["valuation_error"] is None
+    assert payload["ledger_as_of"] == ledger.as_of.isoformat()
+    assert payload["available_cash_yen"] == 760_000
+    assert holding["quantity"] == 200
+    assert holding["deployed_cost_yen"] == 240_000
+    assert holding["market_price_as_of"] == payload["valuation_as_of"] == expected
+    assert holding["market_value_yen"] == (None if mark is None else 200 * mark)
+    assert payload["total_capital_yen"] == (None if mark is None else 760_000 + 200 * mark)
+    assert payload["executions"][0]["price_yen"] == "1200"
+    assert (app.read_bytes(), market.read_bytes()) == before
+
+
 def test_dashboard_uses_one_clock_across_market_close(holding_case, monkeypatch):
     db, market, _ = holding_case
     before_close = datetime.fromisoformat("2026-09-07T15:29:59+09:00")
