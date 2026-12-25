@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
@@ -290,6 +291,21 @@ BOND_DUE = "CurrentPortionOfBonds"
             id="4657-current-bond-only-consolidated",
         ),
         pytest.param(
+            "120",
+            "CurrentYearInstant",
+            True,
+            [
+                (SHORT, "JPY", "1300000000"),
+                (DUE, "JPY", "330774000"),
+                (LONG, "JPY", "925353000"),
+                (BOND_DUE, "JPY", "－"),
+                ("LeaseObligationsCL", "JPY", "27249000"),
+                ("LeaseObligationsNCL", "JPY", "67706000"),
+            ],
+            2_651_082_000,
+            id="3439-current-bond-nil-consolidated",
+        ),
+        pytest.param(
             "160",
             "InterimInstant",
             False,
@@ -429,6 +445,52 @@ def test_nonexclusive_or_unconfirmed_current_bond_keeps_debt_unavailable(rows):
 )
 def test_unusable_or_unsupported_bond_is_not_a_lower_bound(bond_rows):
     record = parse_reported_bank_debt([(SHORT, "JPY", "10"), (BOND_DUE, "JPY", "1"), *bond_rows])
+    assert record.reported_debt_lower_bound is None
+    assert record.debt is record.net_cash is None
+
+
+def test_3439_native_current_bond_nil_preserves_confirmed_debt_lower_bound():
+    fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100Z3JA.tsv"
+    record = parse_csv_zip_metric_record(
+        ticker="3439",
+        doc_id="S100Z3JA",
+        doc_type_code="120",
+        content=csv_archive(fixture.read_text(encoding="utf-8"), encoding="utf-16-le"),
+        submit_datetime="2026-09-24 09:45",
+        period_start=date(2025, 7, 1),
+        period_end=date(2026, 6, 30),
+    )
+    assert record.consolidation_basis == "consolidated"
+    assert record.cash == 4_704_521_000
+    assert record.debt == record.reported_debt_lower_bound == 2_651_082_000
+    assert record.net_cash is None
+    assert record.ttm_quality_net_cash == TTMQuality.UNAVAILABLE
+    assert record.fcf_ttm == 282_023_000
+    assert record.financing_lease_repayments_cash_effect == -35_976_000
+
+
+@pytest.mark.parametrize(
+    "bond_rows",
+    [
+        [(BOND_DUE, "JPY", "")],
+        [(BOND_DUE, "USD", "－")],
+        [(BOND_DUE, "JPY", "－"), (BOND_DUE, "JPY", "5")],
+        [(BOND_DUE, "JPY", "－"), (BOND, "JPY", "－")],
+        [(BOND_DUE, "JPY", "－"), ("LeaseObligationsCL", "JPY", "－")],
+        [(BOND_DUE, "JPY", "－"), ("ShortTermBondsPayable", "JPY", "5")],
+        [(BOND_DUE, "JPY", "－"), ("LeaseObligationsCL", "JPY", "-5")],
+    ],
+)
+def test_unverified_current_bond_or_other_debt_blocks_new_lower_bound(bond_rows):
+    record = parse_reported_bank_debt(
+        [(SHORT, "JPY", "10"), (DUE, "JPY", "20"), (LONG, "JPY", "30"), *bond_rows]
+    )
+    assert record.reported_debt_lower_bound is None
+    assert record.debt is record.net_cash is None
+
+
+def test_current_bond_nil_does_not_relax_bank_scope_requirement():
+    record = parse_reported_bank_debt([(SHORT, "JPY", "10"), (BOND_DUE, "JPY", "－")])
     assert record.reported_debt_lower_bound is None
     assert record.debt is record.net_cash is None
 
