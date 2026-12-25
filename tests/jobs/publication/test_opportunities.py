@@ -25,6 +25,7 @@ def _save_finding(
     *,
     market="JP",
     ticker="DEMO",
+    share_class="ordinary",
     when=NOW,
     reason="Illustrative only.",
     current_value_per_share="100",
@@ -35,7 +36,7 @@ def _save_finding(
         dict(
             market=market,
             ticker=ticker,
-            share_class="ordinary",
+            share_class=share_class,
             currency="JPY" if market == "JP" else "USD",
             quote_price="100",
             current_value_per_share=current_value_per_share,
@@ -155,6 +156,85 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     assert serving.put_keys == [JP_KEY]
     with pytest.raises(SystemExit):
         main([*args, "--expected-version", "absent"])
+
+
+def test_stage_refuses_a_mismatched_revision_and_keeps_existing_share_classes(tmp_path):
+    private = CheckedMemoryR2Store()
+    db, mistaken, update = tmp_path / "initial", tmp_path / "mistake", tmp_path / "update"
+    _save_finding(db, ticker="6964")
+    _save_finding(db, ticker="7544")
+    _save_finding(db, ticker="7544", share_class="common")
+    stage_reviewed(db, "JP", private=private, now=NOW)
+    key = "opportunities/current/jp.json"
+    before = private.values[key].body
+    private.get_keys.clear()
+    private.put_keys.clear()
+    updated_at = NOW + timedelta(days=1)
+    _save_finding(mistaken, ticker="6964", share_class="common", when=updated_at)
+    output = tmp_path / "staged.json"
+    with pytest.raises(ValueError, match="6964: existing share class\\(es\\) ordinary"):
+        stage_reviewed(mistaken, "JP", private=private, now=updated_at, staged_source_out=output)
+    assert private.get_keys == [key]
+    assert private.put_keys == []
+    assert private.values[key].body == before
+    assert not output.exists()
+
+    _save_finding(update, ticker="6964", when=updated_at, reason="Updated.")
+    stage_reviewed(update, "JP", private=private, now=updated_at, staged_source_out=output)
+    old_rows = json.loads(before)["records"]
+    new_rows = json.loads(output.read_bytes())["records"]
+    assert len(new_rows) == len(old_rows)
+    assert new_rows[0]["assessment"]["ticker"] == "6964"
+    assert new_rows[0]["assessment"]["share_class"] == "ordinary"
+    assert new_rows[0]["assessment"]["rationale"] == "Updated."
+    assert new_rows[1:] == old_rows[1:]
+
+
+def test_stage_allows_only_the_explicit_distinct_class(tmp_path, capsys, monkeypatch):
+    from baibai_jobs.publication import opportunities
+
+    db, update = tmp_path / "initial", tmp_path / "update"
+    private = CheckedMemoryR2Store()
+    _save_finding(db, market="US", ticker="DUAL", share_class="A")
+    stage_reviewed(db, "US", private=private, now=NOW)
+    key = "opportunities/current/us.json"
+    before = private.values[key].body
+    private.get_keys.clear()
+    private.put_keys.clear()
+    _save_finding(update, market="US", ticker="DUAL", share_class="B")
+    _save_finding(update, market="US", ticker="NEW", share_class="common")
+    monkeypatch.setattr(opportunities, "Boto3R2Store", lambda *, bucket: private)
+    args = ["publish-opportunities", "--store", str(update), "--market", "US"]
+    with pytest.raises(SystemExit):
+        main([*args, "--allow-new-share-class", "DUAL", "B"])
+    assert private.get_keys == []
+    capsys.readouterr()
+    assert main([*args, "--stage-reviewed"]) == 1
+    assert "DUAL: existing share class(es) A; incoming B" in capsys.readouterr().err
+    assert private.get_keys == [key]
+    assert private.put_keys == []
+    assert private.values[key].body == before
+    private.get_keys.clear()
+    assert main([*args, "--stage-reviewed", "--allow-new-share-class", "DUAL", "C"]) == 1
+    assert "does not match an incoming finding" in capsys.readouterr().err
+    assert private.get_keys == []
+    assert private.put_keys == []
+    allowed = [*args, "--stage-reviewed", "--allow-new-share-class", "DUAL", "B"]
+    assert main(allowed) == 0
+    digest = capsys.readouterr().out.strip()
+    assert sha256(private.values[key].body).hexdigest() == digest
+    rows = json.loads(private.values[key].body)["records"]
+    assert [(r["assessment"]["ticker"], r["assessment"]["share_class"]) for r in rows] == [
+        ("DUAL", "A"),
+        ("DUAL", "B"),
+        ("NEW", "common"),
+    ]
+    assert rows[0] == json.loads(before)["records"][0]
+    assert private.get_keys == [key, key]
+    assert private.put_keys == [key]
+    assert main(allowed) == 0
+    assert capsys.readouterr().out.strip() == digest
+    assert private.put_keys == [key]
 
 
 def test_stage_exports_exact_verified_source_without_another_get(tmp_path, monkeypatch):
