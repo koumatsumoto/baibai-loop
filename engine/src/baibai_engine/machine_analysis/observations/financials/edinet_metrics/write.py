@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
+from dataclasses import asdict
 from datetime import date
 from math import isfinite
 from pathlib import Path
 from typing import Any
 
+from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
+    decode_ordinary_share_basis,
+)
 from baibai_engine.machine_analysis.observations.normalization import (
     normalize_ticker_or_none,
     to_float,
@@ -57,8 +61,8 @@ def store_edinet_metrics(
             "ocf_advances_received_cash_effect, ocf_other_payables_cash_effect, "
             "capex_ppe_reported, capex_intangible_reported, "
             "financing_lease_repayments_cash_effect, "
-            "financing_noncontrolling_dividends_cash_effect"
-            ") VALUES (" + ", ".join("?" for _ in range(40)) + ")",
+            "financing_noncontrolling_dividends_cash_effect, reported_ordinary_share_basis"
+            ") VALUES (" + ", ".join("?" for _ in range(41)) + ")",
             rows,
         )
         persisted_count = date_range_row_count(
@@ -127,6 +131,7 @@ def _edinet_metric_rows(
             or investment_securities < 0
         ):
             raise ValueError(f"EDINET metric row {ticker} has invalid investment_securities")
+        ordinary_basis = decode_ordinary_share_basis(record.get("reported_ordinary_share_basis"))
         rows.append(
             (
                 asof_date,
@@ -169,6 +174,7 @@ def _edinet_metric_rows(
                 to_float(record.get("capex_intangible_reported")),
                 to_float(record.get("financing_lease_repayments_cash_effect")),
                 to_float(record.get("financing_noncontrolling_dividends_cash_effect")),
+                json.dumps(asdict(ordinary_basis), ensure_ascii=False) if ordinary_basis else None,
             )
         )
     return rows

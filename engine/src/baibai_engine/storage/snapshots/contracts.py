@@ -101,7 +101,13 @@ class LakeDataset:
             return row
         defaults = dict(self.legacy_read_defaults)
         missing = set(target_names) - set(source_names)
-        if set(source_names) - set(target_names) or missing != defaults.keys():
+        # With multiple exact historical contracts the owner defaults cover the
+        # union of columns missing from those versions; do not overwrite present values.
+        if (
+            set(source_names) - set(target_names)
+            or missing - defaults.keys()
+            or defaults.keys() - set(target_names)
+        ):
             raise ValueError("historical row projection differs from declared owner defaults")
         return tuple(values[name] if name in values else defaults[name] for name in target_names)
 

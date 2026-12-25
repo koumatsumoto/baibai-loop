@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic.dataclasses import dataclass
 
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
@@ -90,6 +90,7 @@ class FinancialSnapshot:
     # 発行済と自己株式を安全に合成できなかった理由。None は通常の欠損も含み、ここには
     # 「値はあるが異なる資本状態に属する」と検出できた場合だけ理由を残す。
     capital_basis_failure_reason: str | None = None
+    capital_basis_source: dict[str, JsonValue] | None = None
     market_cap: float | None = None
     cash_to_market_cap: float | None = None
     equity_ratio: float | None = None

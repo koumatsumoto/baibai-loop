@@ -17,6 +17,9 @@ from typing import Literal
 
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import to_float
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
+    ordinary_share_basis,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     REPORTED_DEBT_LOWER_BOUND,
     EdinetMetricRecord,
@@ -171,6 +174,13 @@ def parse_csv_zip_metric_record(
         source_submit_datetime=submit_datetime,
         source_period_start=period_start,
         source_period_end=period_end,
+        reported_ordinary_share_basis=ordinary_share_basis(
+            native_rows,
+            content=content,
+            doc_type=doc_type_code,
+            period_end=period_end,
+            submit_datetime=submit_datetime,
+        ),
         capex_source="purchase_of_fixed_assets" if capex_abs is not None else None,
         failure_reasons=tuple(dict.fromkeys(failures)),
     )

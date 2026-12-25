@@ -77,7 +77,7 @@ EDINET_METRICS_V2 = LakeDataset(
 )
 
 # Older immutable rows remain unknown for the two newly retained cash components.
-EDINET_METRICS = replace(
+EDINET_METRICS_V3 = replace(
     EDINET_METRICS_V2,
     contract_version=3,
     columns=(
@@ -89,6 +89,21 @@ EDINET_METRICS = replace(
     legacy_read_defaults=(
         ("financing_lease_repayments_cash_effect", None),
         ("financing_noncontrolling_dividends_cash_effect", None),
+    ),
+)
+
+# Only the new evidence is unknown in current v3 immutable rows.
+EDINET_METRICS = replace(
+    EDINET_METRICS_V3,
+    contract_version=4,
+    columns=(
+        *EDINET_METRICS_V3.columns,
+        LakeColumn("reported_ordinary_share_basis", "TEXT", _TEXT, True),
+    ),
+    legacy_read_contracts=(EDINET_METRICS_V2, EDINET_METRICS_V3),
+    legacy_read_defaults=(
+        *EDINET_METRICS_V3.legacy_read_defaults,
+        ("reported_ordinary_share_basis", None),
     ),
 )
 

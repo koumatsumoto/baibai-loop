@@ -64,7 +64,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsDailyBar,
 )
 
-VALUATION_CALCULATION_REVISION = "continuous-annual-input-v68-forecast-reprint"
+VALUATION_CALCULATION_REVISION = "continuous-annual-input-v69-edinet-ordinary-share-basis"
 
 
 def _reported_source(
@@ -198,6 +198,9 @@ def build_financial_snapshot(
         summaries,
         capital_basis_barrier=capital_basis_barrier,
         capital_actions=action_units,
+        edinet=edinet,
+        adjustment_events=adjustment_events,
+        as_of=asof_date,
     )
     if forecast is not None and any(
         action.effective_date > forecast.disclosed_at for action in capital_actions
@@ -362,6 +365,7 @@ def build_financial_snapshot(
         market_price_yen=latest_price,
         shares_ex_treasury=shares_ex_treasury,
         capital_basis_failure_reason=capital_basis.failure_reason,
+        capital_basis_source=capital_basis.source,
         market_cap=latest_market_cap,
         cash_to_market_cap=_safe_ratio(cash_eq, latest_market_cap),
         # 開示された自己資本比率をそのまま使う。`equity` は非支配株主持分を含む純資産なので

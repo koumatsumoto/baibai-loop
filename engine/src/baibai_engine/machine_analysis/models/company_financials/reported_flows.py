@@ -21,6 +21,8 @@ def financial_observation_payload(
     result: dict[str, object] = asdict(snapshot)
     if snapshot.earnings_forecast_ranges is None:
         result.pop("earnings_forecast_ranges")
+    if snapshot.capital_basis_source is None:
+        result.pop("capital_basis_source")
     result["edinet_reported_flows"] = _reported_flows(edinet)
     result["edinet_reported_balances"] = _reported_balances(snapshot, edinet)
     if snapshot.ttm_quality_fcf_yield != TTMQuality.EXACT:
