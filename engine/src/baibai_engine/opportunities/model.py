@@ -211,8 +211,13 @@ class ExDistributionComparison(_Record):
 class ReportContext(_Record):
     """評価の前に事業と稼ぐ力を伝える。価格や売買判断はここに書かない。"""
 
-    # 誰に何を売って稼ぐ会社か。業種名の言い換えではなく、収益源を伝える。
+    # 誰に何を売って稼ぐ会社か。主な製品・収益源と事業の強みを伝える。
     company_overview: Text
+    # 現在の事業や競争優位を理解するための、原典に基づく沿革・ブランド・理念。
+    # 未収録の旧稿には何も補わず、査読済みの原稿のバイト列を変えない。
+    company_background: Text | None = Field(
+        default=None, exclude_if=lambda background: background is None
+    )
     # 稼ぐ力がどう変わったか。実績と見通しを区別し、判断に効く事実を残す。
     finance_and_growth: Text
 

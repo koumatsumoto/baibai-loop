@@ -107,6 +107,7 @@ export interface OpportunityModelAssessment {
 
 export interface OpportunityReportContext {
   company_overview: string
+  company_background?: string | null
   finance_and_growth: string
 }
 

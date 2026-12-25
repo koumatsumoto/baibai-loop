@@ -786,6 +786,19 @@
           "title": "Company Overview",
           "type": "string"
         },
+        "company_background": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Company Background"
+        },
         "finance_and_growth": {
           "minLength": 1,
           "title": "Finance And Growth",
