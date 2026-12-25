@@ -508,7 +508,14 @@ def _us_industry(closed, received):
 
 
 @pytest.mark.parametrize(
-    "admission", ["new_split", "same_split", "rejected_us_publication", "retained_eligible"]
+    "admission",
+    [
+        "new_split",
+        "same_split",
+        "same_split_boundary",
+        "rejected_us_publication",
+        "retained_eligible",
+    ],
 )
 def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discovery(
     tmp_path, monkeypatch, cli_case, admission
@@ -544,6 +551,10 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
         observation.split_sha256,
         "3" * 64,
         us_industry=observation,
+        history_boundaries_sha256="e" * 64 if admission == "same_split_boundary" else None,
+        history_boundaries_received_at=observation.received_at + timedelta(seconds=1)
+        if admission == "same_split_boundary"
+        else None,
     )
     _populate_listing(cli_case.listing)
     status, without = _run_cli(tmp_path, "without-us-context", listing=cli_case.listing)
@@ -552,12 +563,16 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
 
     split_reads = []
     prior_digest = (
-        observation.split_sha256 if admission in {"same_split", "retained_eligible"} else None
+        observation.split_sha256
+        if admission in {"same_split", "same_split_boundary", "retained_eligible"}
+        else None
     )
     read_prior_sha = job.previous_source_sha256
     if prior_digest is not None:
         monkeypatch.setattr(job, "previous_source_sha256", lambda *_: prior_digest)
         monkeypatch.setattr(job, "previous_financial_reference", lambda _: None)
+        monkeypatch.setattr(job, "previous_financial_cutoff", lambda _: None)
+        monkeypatch.setattr(job, "previous_history_boundaries_sha256", lambda _: None)
 
     if admission == "retained_eligible":
         previous = tmp_path / "previous-us-only.sqlite"
@@ -618,7 +633,7 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
     )
     before, after = (g.result("market_context", "market") for g in (baseline, saved))
     assert after.calculation_revision == before.calculation_revision
-    if admission not in {"new_split", "retained_eligible"}:
+    if admission not in {"new_split", "same_split_boundary", "retained_eligible"}:
         assert saved.inputs == baseline.inputs
         assert after.payload == before.payload
         return

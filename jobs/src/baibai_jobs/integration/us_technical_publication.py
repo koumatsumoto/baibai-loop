@@ -38,6 +38,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
 )
 from baibai_engine.primitives.json import encode_json
+from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration.us_daily_plan import TECHNICAL_STARTER_SESSIONS
 from baibai_jobs.integration.us_technical_input import (
     US_TECHNICAL_CALCULATION_REVISION,
@@ -73,8 +74,33 @@ def previous_financial_reference(previous: Path | None) -> str | None:
     return source.reference if source is not None else None
 
 
+def previous_financial_cutoff(previous: Path | None) -> datetime | None:
+    source = _previous_us_input(previous, "financial")
+    if source is None or source.descriptor is None:
+        return None
+    raw = source.descriptor.get("cutoff_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        clock = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return clock if clock.utcoffset() is not None else None
+
+
+def previous_history_boundaries_sha256(previous: Path | None) -> str | None:
+    source = _previous_us_input(previous, "history_boundaries")
+    if source is None or source.reference != BOUNDARY_SOURCE_KEY or source.descriptor is None:
+        return None
+    digest = source.descriptor.get("receipts_sha256")
+    return digest if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest) else None
+
+
 def _evaluation_time(ready: ReadyUSSplit) -> datetime:
-    return ready.financial.sec.cutoff if ready.financial is not None else ready.technical.cutoff_at
+    price_or_financial = (
+        ready.financial.sec.cutoff if ready.financial else ready.technical.cutoff_at
+    )
+    return max(price_or_financial, ready.history_boundaries_received_at or price_or_financial)
 
 
 def _split_progress(ready: ReadyUSSplit, previous: Path) -> int:
@@ -131,7 +157,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
                     subject,
                     row.target.listing_key,
                     price_session=technical.price_session,
-                    cutoff=evaluation_time,
+                    cutoff=finance.sec.cutoff,
                     sec=finance.sec,
                     operands_by_instrument=operands,
                 )
@@ -183,9 +209,25 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         sha256=sha256(encode_json(descriptor).encode()).hexdigest(),
     )
     inputs = {"split": source}
+    if (
+        ready.history_boundaries_sha256 is not None
+        and ready.history_boundaries_received_at is not None
+    ):
+        boundary_descriptor: dict[str, JsonValue] = {
+            "received_at": ready.history_boundaries_received_at.isoformat(),
+            "receipts_sha256": ready.history_boundaries_sha256,
+        }
+        inputs["history_boundaries"] = InputSnapshot(
+            kind="native_l1",
+            reference=BOUNDARY_SOURCE_KEY,
+            descriptor=boundary_descriptor,
+            sha256=sha256(encode_json(boundary_descriptor).encode()).hexdigest(),
+        )
     model_ids: tuple[str, ...] = ("technical_analysis",)
     policy: USTechnicalPolicy | USMultiPathPolicy = USTechnicalPolicy()
     revision = US_TECHNICAL_CALCULATION_REVISION
+    if ready.history_boundaries_sha256 is not None:
+        revision += f"-{ready.history_boundaries_sha256}"
     if finance is not None:
         # The Runs owns the exact exercised projection; its native reference identifies
         # the separately retained acquisition input, not a later current SEC lookup.
@@ -200,7 +242,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
             else None,
             "listing_sha256": finance.sec.listing_sha256,
             "session": technical.price_session.isoformat(),
-            "cutoff_at": evaluation_time.isoformat(),
+            "cutoff_at": finance.sec.cutoff.isoformat(),
             "financial_inputs_sha256": constituents.hexdigest(),
             "unbound_sha256": sha256(encode_json(unbound).encode()).hexdigest(),
         }
@@ -269,7 +311,14 @@ def seed_us_publication(
         raise ValueError("US seeding requires the owner's new, empty Runs path")
     if ready is not None:
         technical = ready.technical
-        if technical.cutoff_at.utcoffset() is None or technical.cutoff_at > cutoff:
+        if (
+            technical.cutoff_at.utcoffset() is None
+            or technical.cutoff_at > cutoff
+            or (
+                ready.history_boundaries_received_at is not None
+                and ready.history_boundaries_received_at > cutoff
+            )
+        ):
             ready = None
         elif (finance := ready.financial) is not None and (
             (finance.sec.price_session, finance.sec.price_close_at)
@@ -282,11 +331,27 @@ def seed_us_publication(
     store = ScreeningSelectionStore(next_runs)
     if previous is not None:
         progress = _split_progress(ready, previous) if ready is not None else 0
-        if progress <= 0 and store.retain_latest_us(
-            previous,
-            unless_newer=(ready.technical.price_session, _evaluation_time(ready))
-            if ready is not None and progress == 0
-            else None,
+        boundary_changed = (
+            ready is not None
+            and ready.history_boundaries_sha256 is not None
+            and ready.history_boundaries_sha256 != previous_history_boundaries_sha256(previous)
+        )
+        if progress == 0 and boundary_changed and ready is not None:
+            prior_finance = previous_financial_cutoff(previous)
+            if prior_finance is not None and (
+                ready.financial is None or ready.financial.sec.cutoff < prior_finance
+            ):
+                ready = None
+                boundary_changed = False
+        if (
+            progress <= 0
+            and not (progress == 0 and boundary_changed)
+            and store.retain_latest_us(
+                previous,
+                unless_newer=(ready.technical.price_session, _evaluation_time(ready))
+                if ready is not None and progress == 0
+                else None,
+            )
         ):
             return "retained"
     if ready is not None:

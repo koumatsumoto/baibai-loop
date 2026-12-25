@@ -249,6 +249,7 @@ def test_edinet_readers_preserve_named_values_and_provenance(tmp_path):
         "ocf_payables_cash_effect": 116.0,
         "ocf_contract_liabilities_cash_effect": 117.0,
         "ocf_advances_received_cash_effect": 118.0,
+        "ocf_unearned_revenue_cash_effect": -122.0,
         "ocf_other_payables_cash_effect": 119.0,
         "capex_ppe_reported": 120.0,
         "capex_intangible_reported": 121.0,
