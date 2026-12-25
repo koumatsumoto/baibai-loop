@@ -231,13 +231,13 @@ uv run baibai-engine investment-judgment selection-context \
 - **日本株**：`discovery.rows[].observations` で観測日（`price_date`）と対象立会（`expected_price_date`）を比べ、`price_ready` で調整済み終値が使えるかを確認する。 件数差を銘柄別に調べるときは、同じ公開世代の `universe` を最終ページまで読み、観測日なし・対象日と不一致・日付は一致するが価格を使えない場合を分ける。同じ銘柄・立会の日足原本と照合し、原本に有効価格がないのか、あるのに投影・結合に届かなかったのかを切り分ける。原本集計と選抜の母数は別で、入力点検に載っただけでは割安候補に数えない。
 - **米国株**：財務だけの更新でも[新規採用](#米国株の日次入力)になる。対象立会は `price_session`。[無調整・調整済みの両方](../docs/reference/screening-runtime.md#発行物を固定して読む)が使えるかは `subjects[].price_ready` で確認する。価格が欠けても、SECの開示があれば財務から調査できる。
 
-日米とも1ページ最大24件は表示単位で、割安順でも調査上限でもない。問いに該当する候補を比べるときは、同じ発行分の最終ページまで候補を確認してから、原典を読む銘柄を選ぶ。複数の問いに出た同じ銘柄（日本株は銘柄コード、米国株は `candidates[].instrument_id`）は一度だけ調べ、該当した理由はまとめて残す。調査枠は延べ件数ではなく、重複を除いた銘柄数で数える。
+日米とも1ページ最大24件は表示単位で、割安順でも調査上限でもない。問いに該当する候補を比べるときは、同じ発行分の全件ローカル出力または最終ページまでの読取で候補を確認してから、原典を読む銘柄を選ぶ。複数の問いに出た同じ銘柄（日本株は銘柄コード、米国株は `candidates[].instrument_id`）は一度だけ調べ、該当した理由はまとめて残す。調査枠は延べ件数ではなく、重複を除いた銘柄数で数える。
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
 同じ保存世代の候補を調べる順番は、コード順では決めない。決算期間・会計範囲・株式クラスや対象株数に照らして現金の帰属がそろう場合は、設備取得後の報告キャッシュと、同じ対象立会・価格基準の時価との比較を手掛かりにする。比較できない候補は別に残す。会社予想・上方修正や一過性項目は別の手掛かりとし、報告値や予想を普通株主に毎年残る現金と見なさない。既刊と[既往の調査](../docs/reference/stock-assessment.md#観測と根拠)に照らし、同じ銘柄・株式クラスで価格や開示に判断を変える差がなければ重ねず、差があればそこだけ見る。有力な行は、問いやページ番号を足さず、`repeat_command_args` に `discovery.rows[].detail_args` を足して同じ世代で個社を調べる。継続する設備・運転資金、親会社が使える現金、借入を確認する。運転資金の観測項目が一部だけなら、調整前後は同じ報告期間の感応であり、年率化した再現現金ではない。執行の調査は、同じ立会の未調整価格による仮の1単元の金額を、同じ世代の `market_context.price.turnover_window.median_yen`（売買代金の中央値）と先に比べ、観測数と当日の売買代金も確認する。出来高や約定確率を推定する値ではなく、取引費用・執行を深掘りする順番の手掛かりである。この比較だけで候補を外したり昇格させたりせず、正式な選抜・スコア・採否は変えない。
 
-米国株で**全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も、同じRunsと下記の3項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+米国株で**個社モデル付きの全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も、同じRunsと下記の3項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。多数の行を手元で比較する場合は、日本株の選んだ問い、または米国株の `universe`・`input_gap` に `--all-screening-rows --out <local.json>` を足せば、固定した同じ選抜の全行を1回で保存できる。標準出力には世代・選抜ID、件数と保存先だけを返す。米国株の候補は `subjects[].admits_research` で取り出し、モデル根拠は従来通り個社のコマンドで調べる。通常のページ操作と選抜・順位は変えない。
 
