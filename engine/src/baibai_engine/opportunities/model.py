@@ -86,7 +86,14 @@ _PUBLIC_SOURCE_PATHS: dict[str, tuple[str, ...]] = {
     ),
     "fred.stlouisfed.org": ("/series/",),
     "www.boj.or.jp": ("/statistics/", "/research/", "/mopo/", "/announcements/", "/rss/", "/en/"),
-    "www.mof.go.jp": ("/jgbs/", "/statistics/", "/policy/", "/public_relations/", "/english/"),
+    "www.mof.go.jp": (
+        "/jgbs/",
+        "/statistics/",
+        "/policy/",
+        "/tax_policy/",
+        "/public_relations/",
+        "/english/",
+    ),
     "www.ecb.europa.eu": ("/stats/", "/press/", "/pub/", "/mopo/", "/rss/"),
 }
 
@@ -140,6 +147,15 @@ class Evidence(_Record):
                     re.fullmatch(
                         r"https://www\.pmi\.spglobal\.com/Public/Home/PressRelease/[0-9a-f]{32}",
                         link,
+                    )
+                )
+            elif url.hostname == "www.mhlw.go.jp":
+                # Published press releases, official attachments and policy pages.
+                public_path = bool(
+                    re.fullmatch(
+                        r"/(?:stf/newpage_[0-9]+\.html|content/[0-9]{8}/[0-9]{9}\.pdf|"
+                        r"stf/seisakunitsuite/bunya/[a-zA-Z0-9_/-]+\.html)",
+                        url.path,
                     )
                 )
             elif url.hostname == "www2.census.gov":
