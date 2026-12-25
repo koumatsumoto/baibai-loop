@@ -86,6 +86,107 @@ def test_selected_l2_observation_is_not_an_assessment_or_an_execution_quote(
     assert reason in output.err
 
 
+@pytest.mark.parametrize(
+    ("market", "first", "second", "missing"),
+    [
+        ("JP", "1234", "285A", "3495"),
+        (
+            "US",
+            "us:alpaca:00000000-0000-4000-a000-000000000001",
+            "us:alpaca:00000000-0000-4000-a000-000000000002",
+            "us:alpaca:00000000-0000-4000-a000-000000000003",
+        ),
+    ],
+)
+def test_multiple_subject_evidence_keeps_exact_observation_and_missing_state(
+    market, first, second, missing, tmp_path, capsys
+):
+    fixed = generation()
+    financial = fixed.result("company_financials", "1234")
+    observations = (
+        financial.model_copy(update={"subject": first}),
+        financial.model_copy(
+            update={
+                "subject": second,
+                "payload": {
+                    "earnings_price": {"price_date": "2026-10-22"},
+                    "expected_price_date": "2026-10-23",
+                },
+            }
+        ),
+    )
+    fixed = fixed.model_copy(
+        update={
+            "market": market,
+            "schema_version": 2,
+            "subject_plan": {
+                **{
+                    subject: GenerationSubject(scope="stock", model_ids=("company_financials",))
+                    for subject in (first, second, missing)
+                },
+                "market": GenerationSubject(scope="market", model_ids=("market_context",)),
+            },
+            "models": observations,
+        }
+    )
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    args = [
+        "opportunity",
+        "evidence",
+        "--generation-id",
+        fixed.generation_id,
+        "--market",
+        market,
+        "--runs-path",
+        str(runs),
+    ]
+    model = ["--model", "company_financials"]
+    singles = {}
+    for subject in (first, second):
+        assert main([*args, *model, "--subject", subject]) == 0
+        singles[subject] = json.loads(capsys.readouterr().out)
+    subjects = ["--subject", second, "--subject", missing, "--subject", first]
+    assert main([*args, *model, *subjects]) == 0
+    batch = json.loads(capsys.readouterr().out)
+    rows = batch.pop("observations")
+    assert [row["subject"] for row in rows] == [second, missing, first]
+    for row in (rows[0], rows[2]):
+        subject = row.pop("subject")
+        assert {**batch, **row} == singles[subject]
+    assert rows[1] == {
+        "subject": missing,
+        "observation": None,
+        "reason": "no_saved_observation",
+    }
+    if market == "JP":
+        assert rows[0]["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
+    assert main([*args, *subjects]) == 1
+    assert "multiple subjects require --model" in capsys.readouterr().err
+    assert main([*args, *subjects, *model, "--edinet-cash-flow"]) == 1
+    assert "multiple subjects require --model" in capsys.readouterr().err
+    assert main([*args, *model, "--subject", second, "--subject", second.lower()]) == 1
+    duplicate = capsys.readouterr()
+    assert not duplicate.out
+    assert "duplicate evidence subjects" in duplicate.err
+    assert main([*args, *subjects, "--model", "company_finnacials"]) == 1
+    typo = capsys.readouterr()
+    assert not typo.out
+    assert "no saved observation or planned stock model" in typo.err
+    if market == "US":
+        assert main([*args, *model, "--subject", first, "--subject", "market"]) == 1
+        shared = capsys.readouterr()
+        assert not shared.out
+        assert "shared context instead of a stock" in shared.err
+
+    # A planned stock model may be absent for all specified subjects; this isn't a typo.
+    absent = "3496" if market == "JP" else "us:alpaca:00000000-0000-4000-a000-000000000004"
+    assert main([*args, *model, "--subject", missing, "--subject", absent]) == 0
+    absent_rows = json.loads(capsys.readouterr().out)["observations"]
+    assert [row["subject"] for row in absent_rows] == [missing, absent]
+    assert all(row["observation"] is None for row in absent_rows)
+
+
 def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
     tmp_path, capsys, monkeypatch
 ):
