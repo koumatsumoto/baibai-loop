@@ -274,6 +274,8 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
+日本株の法定原本を探すときは、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）を使い、[EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) のように文書IDから直接たどる。照会した原本の会計範囲・対象期・提出時刻を確かめ、保存されていない期間は別に調べる。
+
 日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で選抜は変えない。
 
 日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。固定releaseの部分復元等で、非空の当日受領記録があっても日足行が全部ない場合は、`retained_jp_price_rows_unavailable` が返る（銘柄の終値なしとは別）。照合済みの日足を持つ作業コピーか、下記の取得済み原本を使う。
