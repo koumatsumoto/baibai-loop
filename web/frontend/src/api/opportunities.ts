@@ -5,6 +5,7 @@ import { ApiError, UnpublishedViewError } from './client'
 export const OPPORTUNITY_INVESTOR_COST_BASIS = '投資家の税・売買費用控除前'
 export const OPPORTUNITY_RETURN_BASIS = `現地通貨、${OPPORTUNITY_INVESTOR_COST_BASIS}`
 export const OPPORTUNITY_COMPARISON_BASIS = '配当抜き'
+export const OPPORTUNITY_DISCOUNT_EXPLANATION = `割安度（${OPPORTUNITY_COMPARISON_BASIS}）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、基準価格からそのレポートで見込む配当分（現行方式では現在価値）を引いた試算です。収益率や利益確率とは別です。`
 
 export const OPPORTUNITY_MARKETS = {
   jp: { market: 'JP', currency: 'JPY', label: '日本株', path: '/api/opportunities/jp' },
@@ -142,7 +143,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
     && (venue == null || (spec.market === 'US' && typeof venue === 'string' && Object.hasOwn(PRIMARY_US_VENUES, venue)))
     && typeof value.conclusion === 'string' && Object.hasOwn(OPPORTUNITY_CONCLUSIONS, value.conclusion)
     && optional(value.report_context, context => record(context)
-      && text(context.company_overview) && text(context.finance_and_growth))
+      && text(context.company_overview) && text(context.finance_and_growth) && optional(context.company_background, text))
     && (value.model_assessments === undefined || validModelAssessments(value.model_assessments))
     && Array.isArray(value.evidence) && value.evidence.every(source => record(source)
       && text(source.label) && optional(source.public_url, text))

@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 import { expect, it } from 'vitest'
 
 import type { OpportunityItem } from '../src/api/types'

@@ -1,12 +1,14 @@
-import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
+import { InfoHint } from './InfoHint'
 import { NumericText } from './NumericText'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
 import { SectorIcon } from './SectorIcon'
+import { TradingViewButton } from './TradingViewButton'
 import { CardDisclosureSummary } from './ui/card'
 
 const EVIDENCE_LINK_CLASS = 'type-body underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
@@ -16,16 +18,18 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const unweighted = scenarios.every(s => s.probability == null)
   const distributionCases = scenarios.filter(s => Number(s.distributions) > 0).length
   const allIncludeDistributions = distributionCases === scenarios.length
-  const mixedDistributionBasis = distributionCases > 0 && !allIncludeDistributions ? '一部の条件は分配込み、' : ''
+  const mixedDistributionBasis = distributionCases > 0 && !allIncludeDistributions
+  const returnLabel = allIncludeDistributions ? '分配込みの累計収益率' : mixedDistributionBasis ? '累計収益率（一部の条件は分配込み）' : '累計収益率'
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
   const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.return_fraction)))) || 1
   return (
     <figure className="min-w-0 space-y-2">
-      <figcaption>
-        <h3 className="type-heading">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
-        <p className="type-meta text-muted-foreground">
-          {`${allIncludeDistributions ? '分配込みの' : ''}累計収益率（${mixedDistributionBasis}${OPPORTUNITY_RETURN_BASIS}）`} <span className="whitespace-nowrap">中央<NumericText text="0.0%" />・銘柄別目盛り</span>
-        </p>
+      <figcaption className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="type-heading">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
+          <p className="type-meta text-muted-foreground">{returnLabel}</p>
+        </div>
+        <InfoHint label="1株損益">{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。</InfoHint>
       </figcaption>
       <ul className="grid gap-2 type-body">
         {scenarios.map((s, index) => (
@@ -62,31 +66,43 @@ function comparisonKey(amount: string) {
 
 function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem; hasEvidenceLinks: boolean }) {
   const { report_context: context } = item
-  // Keep the reader's order explicit: business → external effects → performance → value.
-  const sections = context ? [
-    { title: '企業概要', body: context.company_overview },
-    ...(item.gi_effect ? [{ title: 'マクロ・業界', body: item.gi_effect }] : []),
-    { title: '財務と成長', body: context.finance_and_growth },
-    { title: '評価の根拠', body: item.rationale },
-  ] : [{ title: '企業と評価', body: item.rationale }]
-  return sections.map(({ title, body }, index) => (
-    <section className="grid gap-2 whitespace-pre-line" key={title}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h3 className="type-heading">{title}</h3>
-        {index === 0 && hasEvidenceLinks && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
-        {context && index === sections.length - 1 && item.countercase.trim() !== '' && (
-          <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
-        )}
-      </div>
-      {context && index === sections.length - 1 && (
-        <p className="border-l-2 border-primary-action pl-3 type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</p>
+  return (
+    <>
+      {context && (
+        <section className="grid gap-2 whitespace-pre-line">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <h3 className="type-heading">企業概要</h3>
+            {hasEvidenceLinks && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
+          </div>
+          <ReportProse body={context.company_overview} />
+          {context.company_background && (
+            <div className="grid gap-1">
+              <h4 className="type-meta font-semibold text-muted-foreground">沿革・理念</h4>
+              <ReportProse body={context.company_background} />
+            </div>
+          )}
+        </section>
       )}
-      <p className="report-prose">{body}</p>
-    </section>
-  ))
+      {item.gi_effect && <section className="grid gap-2 whitespace-pre-line"><h3 className="type-heading">マクロ・業界</h3><ReportProse body={item.gi_effect} /></section>}
+      {context && <section className="grid gap-2 whitespace-pre-line"><h3 className="type-heading">財務と成長</h3><ReportProse body={context.finance_and_growth} /></section>}
+    </>
+  )
 }
 
-function RiskProse({ body }: { body: string }) {
+function ReportRationale({ item, hasEvidenceLinks }: { item: OpportunityItem; hasEvidenceLinks: boolean }) {
+  return (
+    <section className="grid gap-2 whitespace-pre-line">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="type-heading">{item.report_context ? '評価の根拠' : '企業と評価'}</h3>
+        {!item.report_context && hasEvidenceLinks && <a className={EVIDENCE_LINK_CLASS} href="#sources">出典へ</a>}
+        {item.countercase.trim() !== '' && <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>}
+      </div>
+      <ReportProse body={item.rationale} />
+    </section>
+  )
+}
+
+function ReportProse({ body }: { body: string }) {
   // A blank line is a paragraph the author already chose. A single newline stays in its paragraph.
   return body.split(/\r?\n(?:[^\S\r\n]*\r?\n)+/).map((paragraph, index) => (
     <p className={index === 0 ? 'report-prose' : 'report-prose mt-2'} key={index}>{paragraph}</p>
@@ -98,29 +114,24 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
   const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
-  const chartLink = link && (
-    <a className="inline-flex min-h-11 items-center type-body underline" href={link.href} rel="noopener noreferrer" target="_blank">
-      TradingViewの{link.destination}
-    </a>
-  )
+  const hasEvidenceLinks = evidence.some(source => source.url)
   return (
     <SectionCard
       title={item.company_name ? `${item.company_name} · ${code}` : code}
       leading={<SectorIcon ticker={item.ticker} sector={item.sector} />}
-      meta={chartLink}
+      action={link && <TradingViewButton ticker={item.ticker} link={link} className="size-11 text-muted-foreground" />}
       padded
     >
       <div className="grid min-w-0 gap-5 type-body [overflow-wrap:anywhere]">
-        <ReportIntroduction item={item} hasEvidenceLinks={evidence.some(source => source.url)} />
+        <ReportIntroduction item={item} hasEvidenceLinks={hasEvidenceLinks} />
         <section className="grid gap-3">
-          <div className={item.report_context ? undefined : 'border-l-2 border-primary-action pl-3'}>
-            {!item.report_context && (
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <h3 className="type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-                <a className={EVIDENCE_LINK_CLASS} href="#countercase">反証へ</a>
-              </div>
-            )}
-            <AssessmentPeriod item={item} />
+          <div className="flex items-center justify-between gap-2">
+            <div className="grid min-w-0 gap-1">
+              <h3 className="type-heading">評価の概要</h3>
+              <p className="border-l-2 border-primary-action pl-3 type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</p>
+              <AssessmentPeriod item={item} />
+            </div>
+            {comparisonPrice != null && <InfoHint label="割安評価">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</InfoHint>}
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 [&_dt]:type-meta [&_dd]:font-semibold">
             <div>
@@ -169,12 +180,12 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
           </details>
         )}
-        <div className="grid gap-3 whitespace-pre-line">
-          <section><h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><RiskProse body={item.countercase} /></section>
-          <section><h3 className="type-heading">見直す条件</h3><RiskProse body={item.revisit_when} /></section>
-        </div>
         <OpportunityModelChart assessments={item.model_assessments} />
-        {!item.report_context && item.gi_effect && <section><h3 className="type-heading">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
+        <ReportRationale item={item} hasEvidenceLinks={hasEvidenceLinks} />
+        <div className="grid gap-3 whitespace-pre-line">
+          <section><h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><ReportProse body={item.countercase} /></section>
+          <section><h3 className="type-heading">見直す条件</h3><ReportProse body={item.revisit_when} /></section>
+        </div>
         {evidence.length > 0 && (
           <section className="grid gap-2">
             <h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>

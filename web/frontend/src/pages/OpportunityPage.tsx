@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
-  OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
+  OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_MARKETS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
   opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
@@ -188,7 +188,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           </div>
           {scale > 0 && <p>棒は条件別累計収益率の最小・最大で、実際の上下限ではありません。目盛りは共通（中央0.0%）。試算期間は銘柄によって異なります。詳細で確認できます。</p>}
           {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}{includesDistributions && '（分配を含む条件あり）'}</p>}
-          {showsDiscount && <p>割安度（{OPPORTUNITY_COMPARISON_BASIS}）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、基準価格からそのレポートで見込む配当分（現行方式では現在価値）を引いた試算です。収益率や利益確率とは別です。</p>}
+          {showsDiscount && <p>{OPPORTUNITY_DISCOUNT_EXPLANATION}</p>}
         </div>
       ) : undefined}
       hintLabel="レポート一覧"

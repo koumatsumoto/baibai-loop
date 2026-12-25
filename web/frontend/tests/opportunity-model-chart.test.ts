@@ -13,7 +13,7 @@ vi.mock('../src/components/InfoHint', async original => {
   return {
     ...real,
     InfoHint: (props: ComponentProps<typeof real.InfoHint>) => {
-      hintText(Children.toArray(props.children).join(''))
+      if (props.label === 'モデルの強さと信頼度') hintText(Children.toArray(props.children).join(''))
       return createElement(real.InfoHint, props)
     },
   }
@@ -46,9 +46,9 @@ function modelRows(html: string) {
 }
 
 describe('model chart in a published opportunity', () => {
-  it('puts the labeled model figure after valuation, countercase and revisit conditions', () => {
+  it('puts the labeled model figure after valuation and before the detailed rationale and countercase', () => {
     const html = renderReport(judgments)
-    expect(html).toMatch(/割安の根拠あり[\s\S]*20\.0%[\s\S]*25\.0%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>/)
+    expect(html).toMatch(/割安の根拠あり[\s\S]*20\.0%[\s\S]*25\.0%[\s\S]*<figure\b[\s\S]*収録 3\/7[\s\S]*<\/figure>[\s\S]*企業と評価[\s\S]*受注が減る場合。[\s\S]*次の決算。/)
     const label = html.match(/<figure\b[^>]*aria-labelledby="([^"]+)"/)?.[1]
     expect(label).toBeTruthy()
     expect(html).toContain(`<h3 class="type-heading" id="${label}">7モデルの評価</h3>`)
