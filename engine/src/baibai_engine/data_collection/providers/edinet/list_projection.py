@@ -111,6 +111,31 @@ def project_document_list(receipts: Sequence[EdinetListReceipt]) -> DocumentList
     )
 
 
+def current_list_unavailable(receipts: Sequence[EdinetListReceipt]) -> bool:
+    """Recognize the provider's explicit unavailable current-day file, not an empty list."""
+    if not receipts:
+        return False
+    expected = {
+        "metadata": {
+            "title": "提出された書類を把握するためのAPI",
+            "status": "404",
+            "message": "Not Found",
+        }
+    }
+    bodies: dict[datetime, bytes] = {}
+    for receipt in receipts:
+        if receipt.doc_date != receipt.received_at.astimezone(_JST).date():
+            return False
+        if bodies.setdefault(receipt.received_at, receipt.body) != receipt.body:
+            return False
+        try:
+            if json.loads(receipt.body, object_pairs_hook=unique_json_object) != expected:
+                return False
+        except (ValueError, UnicodeError):
+            return False
+    return True
+
+
 def document_list_rechecker(
     receipts_for: Callable[[date], Sequence[EdinetListReceipt] | None],
 ) -> Callable[[DocumentListProjection], date | None]:
