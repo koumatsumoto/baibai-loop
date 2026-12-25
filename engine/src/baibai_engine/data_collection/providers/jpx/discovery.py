@@ -31,8 +31,7 @@ class _Links(HTMLParser):
                 self.hrefs.append(href)
 
 
-def earnings_urls(content: bytes, url: str, content_type: str = "") -> tuple[str, ...]:
-    validate_jpx_url(url)
+def decode_html(content: bytes, content_type: str = "") -> str:
     charset = next(
         (
             p.split("=", 1)[1].strip().strip("\"'").lower()
@@ -46,14 +45,17 @@ def earnings_urls(content: bytes, url: str, content_type: str = "") -> tuple[str
         if not encoding:
             continue
         try:
-            html = content.decode(encoding)
-            break
+            return content.decode(encoding)
         except (UnicodeDecodeError, LookupError):
             continue
     else:
         raise JPXAcquisitionError("JPX index encoding is unsupported")
+
+
+def earnings_urls(content: bytes, url: str, content_type: str = "") -> tuple[str, ...]:
+    validate_jpx_url(url)
     links = _Links()
-    links.feed(html)
+    links.feed(decode_html(content, content_type))
     result: list[str] = []
     for href in links.hrefs:
         resolved = urljoin(url, href)

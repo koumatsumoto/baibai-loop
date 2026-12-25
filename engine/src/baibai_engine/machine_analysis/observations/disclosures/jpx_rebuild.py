@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from baibai_engine.data_collection.providers.jpx.models import JPXAcquisitionError
 from baibai_engine.data_collection.providers.jpx.receipts import (
+    JPXBundleError,
     JPXSourceBundle,
     read_complete_bundle,
+)
+from baibai_engine.data_collection.providers.jpx.supervision import (
+    CHECK,
+    REVIEW,
+    ReasonResource,
+    current_supervision_rows,
+    reason_resources,
 )
 from baibai_engine.machine_analysis.observations.disclosures.capital_policy import (
     TSECapitalPolicyRefreshSummary,
@@ -38,8 +48,10 @@ from baibai_engine.machine_analysis.observations.disclosures.jpx_models import (
     JPXEarningsCalendarSnapshot,
     JPXProviderError,
     JPXRegulationSnapshot,
+    JPXSupervisionObservation,
 )
 from baibai_engine.machine_analysis.observations.disclosures.jpx_sources import JPX_REGULATION_URLS
+from baibai_engine.machine_analysis.observations.disclosures.jpx_supervision import classify_reason
 from baibai_engine.machine_analysis.observations.normalization import (
     normalize_ticker_or_none,
     to_str_or_none,
@@ -69,10 +81,13 @@ def rebuild_jpx_snapshot(sqlite_path: Path, bundle_id: str) -> JPXSnapshot:
         raise JPXProviderError(f"JPX source store is unavailable: {sqlite_path}")
     try:
         bundle = read_complete_bundle(conn, bundle_id)
+        regulations_snapshot = (
+            _regulations(bundle, conn) if bundle.collection_name == "regulations" else None
+        )
     finally:
         conn.close()
     if bundle.collection_name == "regulations":
-        regulations_snapshot = _regulations(bundle)
+        assert regulations_snapshot is not None
         assert bundle.completed_at is not None
         store_jpx_regulations(
             sqlite_path,
@@ -80,6 +95,8 @@ def rebuild_jpx_snapshot(sqlite_path: Path, bundle_id: str) -> JPXSnapshot:
             flags_by_ticker=regulations_snapshot.flags_by_ticker,
             source_names=regulations_snapshot.source_names,
             fetched_at_utc=bundle.completed_at.isoformat(timespec="microseconds"),
+            supervision=regulations_snapshot.supervision,
+            supervision_observed=regulations_snapshot.supervision_observed,
         )
         return regulations_snapshot
     if bundle.collection_name == "earnings_calendar":
@@ -98,7 +115,7 @@ def rebuild_jpx_snapshot(sqlite_path: Path, bundle_id: str) -> JPXSnapshot:
     raise JPXProviderError(f"JPX bundle collection is not rebuildable: {bundle.collection_name}")
 
 
-def _regulations(bundle: JPXSourceBundle) -> JPXRegulationSnapshot:
+def _regulations(bundle: JPXSourceBundle, conn: sqlite3.Connection) -> JPXRegulationSnapshot:
     resources = {item.resource_name: item.response for item in bundle.responses}
     if set(resources) != set(JPX_REGULATION_URLS):
         raise JPXProviderError("JPX regulation bundle must contain the four required sources")
@@ -115,7 +132,86 @@ def _regulations(bundle: JPXSourceBundle) -> JPXRegulationSnapshot:
         parsed_sources[name] = parse_regulation_rows(
             name, response.body, response.requested_url, response.content_type
         )
-    return build_regulation_snapshot(parsed_sources)
+    old = build_regulation_snapshot(parsed_sources)
+    supervision_response = resources["整理銘柄"]
+    try:
+        rows = current_supervision_rows(
+            supervision_response.body,
+            supervision_response.requested_url,
+            supervision_response.content_type,
+            legacy=True,
+        )
+    except JPXAcquisitionError as error:
+        raise JPXProviderError(str(error)) from error
+    if rows is None:
+        # Older originals without monitor sections are not evidence of absence.
+        return old
+    assert bundle.completed_at is not None
+    found = {}
+    for resource in reason_resources(rows):
+        receipt = _reason_receipt(conn, bundle, resource)
+        if receipt is not None:
+            for row in resource.rows:
+                found[(row.ticker, row.flag)] = receipt
+    observations = []
+    for row in rows:
+        receipt = found.get((row.ticker, row.flag))
+        reason = receipt.responses[0] if receipt else None
+        observations.append(
+            JPXSupervisionObservation(
+                ticker=row.ticker,
+                flag=row.flag,
+                designated_on=row.designated_on,
+                reason_kind=classify_reason(reason.response.body, row) if reason else "unknown",
+                list_bundle_id=bundle.bundle_id,
+                list_resource_name="整理銘柄",
+                reason_bundle_id=receipt.bundle_id if receipt else None,
+                reason_resource_name=reason.resource_name if reason else None,
+                fetched_at=max(bundle.completed_at, reason.response.received_at)
+                if reason
+                else bundle.completed_at,
+            )
+        )
+    return JPXRegulationSnapshot(old.flags_by_ticker, old.source_names, True, tuple(observations))
+
+
+def _reason_receipt(
+    conn: sqlite3.Connection, list_bundle: JPXSourceBundle, resource: ReasonResource
+) -> JPXSourceBundle | None:
+    # A current changed link/date/row-note has a different resource fingerprint.
+    # Earlier batch originals retain their own timestamps; same-start resources
+    # belong to the current acquisition batch, not a later retry.
+    rows = conn.execute(
+        "SELECT b.bundle_id FROM jpx_source_bundles b JOIN jpx_source_responses r USING(bundle_id) "
+        "WHERE b.collection_name='regulation_reasons' AND b.completed_at_utc IS NOT NULL "
+        "AND b.asof_date<=? AND b.started_at_utc<=? AND r.resource_name=? AND r.requested_url=? "
+        "ORDER BY b.completed_at_utc DESC,b.bundle_id DESC",
+        (
+            list_bundle.asof_date.isoformat(),
+            list_bundle.started_at.isoformat(timespec="microseconds"),
+            resource.name,
+            resource.url,
+        ),
+    )
+    for (bundle_id,) in rows:
+        try:
+            reason = read_complete_bundle(conn, bundle_id)
+        except JPXBundleError:
+            return None
+        if reason.expected_resources != ((resource.name, resource.url),):
+            return None
+        response = reason.responses[0].response
+        if (
+            reason.started_at < list_bundle.started_at
+            and response.received_at > list_bundle.started_at
+        ):
+            continue
+        if response.content_type.split(";", 1)[
+            0
+        ].strip().lower() != "application/pdf" or not response.body.startswith(b"%PDF-"):
+            return None
+        return reason
+    return None
 
 
 def _earnings_calendar(bundle: JPXSourceBundle) -> JPXEarningsCalendarSnapshot:
@@ -237,10 +333,12 @@ def store_jpx_regulations(
     flags_by_ticker: Mapping[str, Iterable[str]],
     source_names: Iterable[str],
     fetched_at_utc: str | None = None,
+    supervision: Iterable[JPXSupervisionObservation] = (),
+    supervision_observed: bool = False,
 ) -> int:
     conn = open_connection(db_path)
     fetched_at = fetched_at_utc or datetime.now(UTC).isoformat()
-    source_name_tuple = tuple(source_names)
+    source_name_tuple = tuple(source_names) + ((CHECK, REVIEW) if supervision_observed else ())
     try:
         conn.execute(
             "DELETE FROM jpx_regulation_flags WHERE asof_date = ?", (asof_date.isoformat(),)
@@ -272,16 +370,47 @@ def store_jpx_regulations(
                 if flag_text is None:
                     rejected_for_ticker += 1
                     continue
-                rows.append((asof_date.isoformat(), flag_text, ticker, flag_text, fetched_at))
+                rows.append(
+                    (
+                        asof_date.isoformat(),
+                        flag_text,
+                        ticker,
+                        flag_text,
+                        fetched_at,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                )
                 accepted_for_ticker += 1
             rejected_count += rejected_for_ticker
             if accepted_for_ticker == 0 and rejected_for_ticker == 0:
                 rejected_count += 1
+        for observation in supervision:
+            rows.append(
+                (
+                    asof_date.isoformat(),
+                    "整理銘柄",
+                    observation.ticker,
+                    observation.flag,
+                    observation.fetched_at.isoformat(timespec="microseconds"),
+                    observation.designated_on.isoformat(),
+                    observation.reason_kind,
+                    observation.list_bundle_id,
+                    observation.list_resource_name,
+                    observation.reason_bundle_id,
+                    observation.reason_resource_name,
+                )
+            )
         if rows:
             conn.executemany(
                 "INSERT OR REPLACE INTO jpx_regulation_flags("
-                "asof_date, source_name, ticker, flag, fetched_at_utc"
-                ") VALUES (?, ?, ?, ?, ?)",
+                "asof_date, source_name, ticker, flag, fetched_at_utc, designated_on, reason_kind, "
+                "list_bundle_id, list_resource_name, reason_bundle_id, reason_resource_name"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
         persisted_count = date_range_row_count(
