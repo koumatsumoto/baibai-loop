@@ -285,7 +285,7 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
   --session 2026-12-16 --market-path "$PINNED_MARKET"
 ```
 
-照合済みの固定Marketが手元にない場合は、東証の同一普通株と対象立会日を別の一次資料で確認する。取得済みの全日足原本と照合したローカルの作業ファイルがあるなら、`uv run --offline --no-sync baibai-jobs jquants-observe-close --ticker 7131 --session 2026-12-16 --retained-attempt "$PINNED_JQ_ATTEMPT" "$PINNED_JQ_ATTEMPT_SHA"` を使う（取得時の `attempt-*.json` と確認済みファイルSHA-256）。指定銘柄を含む原応答ページの受領UTC・本文SHA-256と、全ページの受領終了UTCを返す。原本を追加取得せず、失敗しても照会し直さない。固定Marketも照合済み作業ファイルもなく新規観測が必要な場合は、承認済みのJ-Quants利用範囲で引け後に同じコマンドを `--retained-attempt` なしで使う。指定銘柄・立会日を1回だけ照会し、原応答を保存しない。どちらも無調整終値（円/株）・出来高（株）を返すが、固定Marketや選抜への採用・評価の公開・約定の証明ではない。
+照合済みの固定Marketが手元にない場合は、東証の同一普通株と対象立会日を別の一次資料で確認する。取得済みの全日足原本と照合したローカルの作業ファイルがあるなら、`uv run --offline --no-sync baibai-jobs jquants-observe-close --ticker 7131 --session 2026-12-16 --retained-attempt "$PINNED_JQ_ATTEMPT" "$PINNED_JQ_ATTEMPT_SHA"` を使う（取得時の `attempt-*.json` と確認済みファイルSHA-256）。指定銘柄を含む原応答ページの受領UTC・本文SHA-256と、全ページの受領終了UTCを返す。原本を追加取得せず、失敗しても照会し直さない。固定Marketも照合済み作業ファイルもなく新規観測が必要な場合は、承認済みのJ-Quants利用範囲で引け後に同じコマンドを `--retained-attempt` なしで使う。指定銘柄・立会日を1回だけ照会し、原応答を保存しない。どちらも無調整終値（円/株）・出来高（株）を返すが、固定Marketや選抜への採用・評価の公開・約定の証明ではない。 同じ原本の無調整安値・高値がそろい終値と整合する場合だけ `session_low_yen` / `session_high_yen` を返す。指値への到達を調べる手掛かりで、約定を示さない。
 
 取得済みの同じ全銘柄原本で候補を比較するときは、`--retained-attempt` と同時に `--ticker 1301 --ticker 1332` のように繰り返し指定できる。原本の全ページとSHAを一度検証し、`observations` に指定順の `quote`（単銘柄と同じ受領時刻・本文SHA・価格）を返す。行なし・有効な価格出来高なしは `quote: null` と理由で区別し、前日値で補わない。重複した銘柄や行識別の不整合はエラーとする。新規provider照会は単銘柄だけ。
 
