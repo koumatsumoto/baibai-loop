@@ -59,8 +59,14 @@ describe('model chart in a published opportunity', () => {
     expect(html).toContain('<figcaption>')
   })
 
-  it('associates authored direction, confidence and reason with the correct model, without a hover', () => {
-    const rows = modelRows(renderReport(judgments))
+  it('keeps chart direction and confidence visible, with the same model reasons in a single keyboard and touch disclosure', () => {
+    const html = renderReport(judgments)
+    const rows = modelRows(html)
+    const disclosure = html.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/)
+    expect(disclosure?.[1]).not.toMatch(/\bopen(?:=|\s|$)/)
+    expect(disclosure?.[2]).toMatch(/^<summary class="[^"]*min-h-\[44px\][^"]*focus-visible:outline-ring[^"]*">モデル別の根拠<\/summary><dl/)
+    const reasons = new Map(Array.from(disclosure![2].matchAll(/<div\b[^>]*data-model-reason="([^"]+)"[^>]*>([\s\S]*?)<\/div>/g), m => [m[1], m[2]]))
+    expect([...reasons.keys()]).toEqual(['company_financials', 'company_growth', 'market_context'])
     expect(rows.size).toBe(7)
     for (const [id, direction, confidence, summary] of [
       ['company_financials', '+2 強い追い風', '低', judgments[2].summary],
@@ -68,12 +74,16 @@ describe('model chart in a published opportunity', () => {
       ['market_context', '−2 強い逆風', '高', judgments[0].summary],
     ]) {
       const row = rows.get(id)!
-      for (const visible of [direction, `信頼度：${confidence}`, summary]) expect(row).toContain(`>${visible}<`)
+      for (const visible of [direction, `信頼度：${confidence}`]) expect(row).toContain(`>${visible}<`)
+      expect(row).not.toContain(summary)
+      expect(reasons.get(id)).toContain(`<dd class="leading-relaxed text-muted-foreground">${summary}</dd>`)
+      expect(html.split(summary)).toHaveLength(2)
       expect(row).toContain('<span class="type-meta text-muted-foreground">信頼度：')
       expect(row).toMatch(/<svg\b[^>]*aria-hidden="true"/)
     }
     expect(rows.get('technical_analysis')).toContain('>未収録<')
     expect(rows.get('technical_analysis')).not.toMatch(/<svg|中立|信頼度：/)
+    expect(reasons.has('technical_analysis')).toBe(false)
     expect([...rows.values()].filter(row => row.includes('>未収録<'))).toHaveLength(4)
   })
 
@@ -130,6 +140,7 @@ describe('model chart in a published opportunity', () => {
       expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
       expect(html).toContain('<h3 class="type-body text-muted-foreground">7モデルの評価は未収録です。</h3>')
       expect(html).not.toContain('<h4')
+      expect(html).not.toContain('モデル別の根拠')
       expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|<li\b[^>]*data-model-id=|中立|信頼度：|収録 \d\/7/)
     }
     expect(hintText).not.toHaveBeenCalled()
