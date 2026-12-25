@@ -271,6 +271,36 @@ def test_jp_continuation_cannot_switch_to_a_new_selection(tmp_path, monkeypatch,
     continued = cli([*first["repeat_command_args"][1:], *next_args], now=second_clock)
     assert continued["screening_selection_id"] == previous
     assert codes(continued) == universe[24:]
+    output = tmp_path / "export.json"
+    pinned_args = [*first["repeat_command_args"][1:], *question]
+    exported = cli([*pinned_args, "--all-screening-rows", "--out", str(output)], now=second_clock)
+    assert exported == {
+        "status": "ready",
+        "generation_id": first["generation_id"],
+        "screening_selection_id": previous,
+        "exported_rows": 26,
+        "output_file": str(output),
+    }
+    full = json.loads(output.read_text())
+    assert full["discovery"]["rows"] == first["discovery"]["rows"] + continued["discovery"]["rows"]
+    assert full["discovery"]["next_args"] is None
+    assert full["input_known_at"] == first["input_known_at"]
+    assert full["research_as_of"] == first["research_as_of"]
+    assert (
+        cli([*pinned_args, "--all-screening-rows"], now=second_clock, status=3)["status"]
+        == "invalid_source"
+    )
+    for extra in (["--screening-page", "1"], ["--compare-ticker", "1001"]):
+        invalid = tmp_path / "invalid.json"
+        assert (
+            cli(
+                [*pinned_args, *extra, "--all-screening-rows", "--out", str(invalid)],
+                now=second_clock,
+                status=3,
+            )["status"]
+            == "invalid_source"
+        )
+        assert not invalid.exists()
     restarted = cli([*base, *question], now=second_clock)
     assert restarted["screening_selection_id"] == current
     assert codes(restarted) == universe[1:25]
