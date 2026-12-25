@@ -157,6 +157,17 @@ def _quote(
         )
     ):
         return None
+    low, high = row.get("L"), row.get("H")
+    session_range = (
+        {"session_low_yen": low, "session_high_yen": high}
+        if ((type(low) is int and low > 0) or (type(low) is float and isfinite(low) and low > 0))
+        and (
+            (type(high) is int and high > 0)
+            or (type(high) is float and isfinite(high) and high > 0)
+        )
+        and low <= close <= high
+        else {}
+    )
     return {
         "market": "JP",
         "ticker": ticker,
@@ -164,6 +175,7 @@ def _quote(
         "session": day,
         "close_yen": close,
         "volume": volume,
+        **session_range,
         "price_basis": "unadjusted_daily_close",
         "source": "jquants.daily_bars",
         "received_at_utc": received_at.isoformat(),

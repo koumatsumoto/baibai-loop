@@ -14,8 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from baibai_engine.primitives.numbers import finite_decimal
 
-FIXED_VALUE_DELAY_MONTHS = 12
-
 
 class Projection(BaseModel):
     """起点の未調整価格一株に対応する分配後の残余価値と期間内累積分配。"""
@@ -175,43 +173,3 @@ def two_case_balance(
             "nominal_cash": condition(price),
             "required_return": condition(required),
         }
-
-
-@dataclass(frozen=True, slots=True)
-class ValuationConditions:
-    required_total_value_yen: Decimal
-    required_terminal_value_per_share_yen: Decimal
-    total_value_surplus_yen: Decimal
-    returns: ReturnProjection
-    delayed_returns: ReturnProjection
-
-
-def valuation_conditions(
-    projection: Projection,
-    *,
-    price_yen: Decimal,
-    horizon_months: int,
-    required_annual_return_pct: Decimal,
-) -> ValuationConditions:
-    """Recorded price requirements and h+12 sensitivity with terminal/cash held fixed."""
-    with localcontext() as context:
-        context.prec = 50
-        required = required_total_value(
-            price_yen=price_yen,
-            horizon_months=horizon_months,
-            required_annual_return_pct=required_annual_return_pct,
-        )
-        returns = project_return(projection, price_yen=price_yen, horizon_months=horizon_months)
-        # 価値固定の時間感応度であり、遅延による利益・資金の悪化は仮定しない。
-        delayed = project_return(
-            projection,
-            price_yen=price_yen,
-            horizon_months=horizon_months + FIXED_VALUE_DELAY_MONTHS,
-        )
-        return ValuationConditions(
-            required,
-            max(Decimal(0), required - projection.cash_distribution_per_share_yen),
-            returns.total_value_yen - required,
-            returns,
-            delayed,
-        )

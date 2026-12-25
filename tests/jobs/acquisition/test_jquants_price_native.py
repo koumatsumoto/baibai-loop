@@ -73,7 +73,21 @@ def test_named_close_observes_one_unadjusted_provider_row(
         def now(cls, tz=None):
             return at.astimezone(tz)
 
-    raw = body([{"Date": day, "Code": ticker + "0", "C": close, "Vo": volume, "AdjC": close / 2}])
+    raw = body(
+        [
+            {
+                "Date": day,
+                "Code": ticker + "0",
+                "C": close,
+                "Vo": volume,
+                "H": close + 10,
+                "L": close - 10,
+                "AdjC": close / 2,
+                "AdjH": close / 2 + 5,
+                "AdjL": close / 2 - 5,
+            }
+        ]
+    )
     session = Session(raw)
     monkeypatch.setenv("JQUANTS_API_KEY", "fixture-key")
     monkeypatch.setattr(price, "datetime", Clock)
@@ -94,6 +108,8 @@ def test_named_close_observes_one_unadjusted_provider_row(
         "session": day,
         "close_yen": close,
         "volume": volume,
+        "session_low_yen": close - 10,
+        "session_high_yen": close + 10,
         "price_basis": "unadjusted_daily_close",
         "source": "jquants.daily_bars",
         "received_at_utc": at.isoformat(),
@@ -312,7 +328,17 @@ def test_multiple_named_closes_share_one_verified_attempt(monkeypatch, capsys, t
     from baibai_jobs.cli import main
 
     day = DAY.isoformat()
-    first = {"Date": day, "Code": "13010", "C": 100, "Vo": 200, "AdjC": 50}
+    first = {
+        "Date": day,
+        "Code": "13010",
+        "C": 100,
+        "Vo": 200,
+        "H": 106,
+        "L": 98,
+        "AdjC": 50,
+        "AdjH": 53,
+        "AdjL": 49,
+    }
     second = {"Date": day + "T00:00:00", "Code": "285A0", "C": 99.6, "Vo": 31.0}
     missing = {"Date": day, "Code": "34950", "C": None, "Vo": 0}
     if case == "invalid-date":
@@ -372,10 +398,44 @@ def test_multiple_named_closes_share_one_verified_attempt(monkeypatch, capsys, t
         assert item["quote"]["response_body_sha256"] == hashlib.sha256(page).hexdigest()
         assert main([*args, "--ticker", item["ticker"]]) == 0
         assert item["quote"] == json.loads(capsys.readouterr().out)
+    assert "session_low_yen" not in items[0]["quote"]
+    assert "session_high_yen" not in items[0]["quote"]
+    assert items[1]["quote"]["session_low_yen"] == 98
+    assert items[1]["quote"]["session_high_yen"] == 106
     assert items[2:] == [
         {"ticker": "3495", "quote": None, "reason": "no_usable_close_and_volume"},
         {"ticker": "9999", "quote": None, "reason": "no_requested_row"},
     ]
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"H": 100.5, "L": 99.5}, {"session_high_yen": 100.5, "session_low_yen": 99.5}),
+        ({"H": 100, "L": 100}, {"session_high_yen": 100, "session_low_yen": 100}),
+        ({}, {}),
+        ({"H": 101}, {}),
+        ({"H": 101, "L": None}, {}),
+        ({"H": 99, "L": 98}, {}),
+        ({"H": 101, "L": 102}, {}),
+        ({"H": float("inf"), "L": 99}, {}),
+        ({"H": 101, "L": float("nan")}, {}),
+        ({"H": 101, "L": True}, {}),
+        ({"H": 101, "L": 0}, {}),
+        ({"H": "101", "L": 99}, {}),
+        ({"AdjH": 51, "AdjL": 49}, {}),
+    ],
+)
+def test_named_close_adds_only_usable_unadjusted_range(fields, expected):
+    from baibai_jobs.acquisition.jquants_observe_close import _quote
+
+    quote = _quote("1301", DAY.isoformat(), {"C": 100, "Vo": 200, **fields}, AT, "a" * 64, {})
+    assert quote is not None
+    assert quote["close_yen"] == 100
+    assert quote["volume"] == 200
+    assert {
+        key: value for key, value in quote.items() if key in {"session_low_yen", "session_high_yen"}
+    } == expected
 
 
 @pytest.mark.parametrize(
