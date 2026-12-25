@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { createElement, type ComponentProps } from 'react'
 import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import type { TooltipContentProps } from 'recharts'
@@ -9,6 +9,18 @@ import { AllocationTooltip } from '../src/components/AllocationChart'
 import { HoldingIdentity } from '../src/components/HoldingIdentity'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { HoldingsTable, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
+
+const captureHint = vi.hoisted(() => vi.fn())
+vi.mock('../src/components/ui/popover', async original => {
+  const real = await original<typeof import('../src/components/ui/popover')>()
+  return {
+    ...real,
+    PopoverContent: (props: ComponentProps<typeof real.PopoverContent>) => {
+      captureHint(props)
+      return createElement(real.PopoverContent, props)
+    },
+  }
+})
 
 function renderedText(html: string): string {
   return html.replace(/<[^>]+>/g, '')
@@ -223,7 +235,11 @@ describe('Dashboard valuation display', () => {
     expect(breakdown).toMatch(/>総資産<\/p>[\s\S]*?>￥210,000</)
     expect(renderedText(breakdown)).toMatch(/評価損益取得原価比 \+10\.0%\+￥10,000/)
     expect(breakdown).toMatch(/>累積確定損益<\/p>[\s\S]*?>\+￥136,100</)
-    expect(html).toContain('台帳開始以来の売却損益・税／手数料控除前')
+    expect(html).toContain('税・手数料控除前')
+    expect(html).not.toContain('台帳開始以来')
+    expect(html).not.toContain('記録済みの売却損益の合計')
+    const scope = captureHint.mock.calls.findLast(([props]) => props['aria-label'] === '資産と損益の説明')?.[0]
+    expect(renderToStaticMarkup(scope.children)).toContain('累積確定損益は記録済みの売却損益の合計で、税・手数料控除前です。税務上の損益とは異なります。')
     expect(html).not.toContain('配分データなし')
     expect(html).not.toContain('未評価')
   })

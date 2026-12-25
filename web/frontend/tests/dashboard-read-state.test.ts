@@ -109,7 +109,8 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
     }
     hooks.values.set(0, data)
     const html = render()
-    expect(html).toContain('class="font-medium">' + valuationError + '</div></div>')
+    expect(html).toContain('class="font-medium">保有株の評価額を確認できません。</div></div>')
+    expect(html).not.toContain(valuationError)
     expect(html).not.toContain('市場評価を読み込めません')
     expect(html).toContain('資産と損益')
     expect(html).toContain('￥10,190,500')
@@ -133,7 +134,7 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
 it('keeps the market valuation alert readable when its supplied message is blank', () => {
   hooks.values.set(0, { ...dashboard(), valuation_error: '  ' })
   const html = render()
-  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">市場評価を読み取れません。<\/div><\/div>/)
+  expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">保有株の評価額を確認できません。<\/div><\/div>/)
   expect(html).not.toContain('配分対象なし')
 })
 

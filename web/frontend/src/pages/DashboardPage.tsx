@@ -34,7 +34,7 @@ function holdingQuantityNotice(unresolved: boolean): string | null {
 }
 
 const HINT = {
-  allocation: '現金は買付予約分を除き、売却代金は約定時に加算します。受渡後の残高や証券会社の買付余力とは異なる場合があります。',
+  allocation: '現金は買付予約分を除き、売却代金は約定時に加算します。受渡後の残高や証券会社の買付余力とは異なる場合があります。累積確定損益は記録済みの売却損益の合計で、税・手数料控除前です。税務上の損益とは異なります。',
   holdings: '評価額と損益は銘柄別・合計別に円単位で丸めます。損益率は丸め前の評価額で計算します。',
   reservations: '買付分だけ現金を予約します。売却代金は約定前の現金に含めません。約定・取消・失効は報告後に反映します。',
 } as const
@@ -80,7 +80,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
               className="mt-2"
               title={data.holding_quantity_unresolved
                 ? '全売却後の保有株数を確認できません。'
-                : (data.valuation_error.trim() ? data.valuation_error : '市場評価を読み取れません。')}
+                : '保有株の評価額を確認できません。'}
               description={data.holding_quantity_unresolved ? data.valuation_error : undefined}
             />
           )}
@@ -125,7 +125,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             { label: ALLOCATION_LABELS.available, value: available, detail: data.cash_pct === null ? '受渡済み資金とは別' : <>総資産の <NumericText text={formatPct(data.cash_pct)} />・受渡未照合</>, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset' },
             { label: ALLOCATION_LABELS.reserved, value: reserved, detail: data.reserved_pct === null ? '確保済みの現金' : <>総資産の <NumericText text={formatPct(data.reserved_pct)} /></>, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset' },
             { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, priceBased: true, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : <>取得原価比 <NumericText text={formatHoldingPnlPct(unrealizedPnlPct)} /></>, color: null, tone: 'pnl' as const },
-            { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const, unresolvedLabel: '未確定' },
+            { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '税・手数料控除前', color: null, tone: 'pnl' as const, unresolvedLabel: '未確定' },
           ].map((metric) => (
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-5 sm:px-6" key={metric.label}>
               <div className="flex min-w-0 items-center gap-3">
