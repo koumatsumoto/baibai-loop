@@ -379,7 +379,10 @@ def test_integration_date_uses_original_run_and_manual_clock(by_id, tmp_path):
 def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(steps, by_id):
     ids = [step.get("id") for step in steps]
     assert ids.index("lease-acquire") < ids.index("pull") < ids.index("economic-l1")
-    assert by_id["pull"]["run"] == "jobs/scripts/r2_transfer.sh pull-machine --daily-preflight"
+    assert "jobs/scripts/r2_transfer.sh pull-machine --daily-preflight" in by_id["pull"]["run"]
+    assert by_id["economic-l1"]["env"]["ASOF"] == "${{ steps.pull.outputs.asof }}"
+    assert by_id["source-integration"]["env"]["ASOF"] == "${{ steps.pull.outputs.asof }}"
+    assert by_id["batch"]["env"]["INTEGRATION_ASOF"] == "${{ steps.pull.outputs.asof }}"
     assert "publication-lease-handle.json" in by_id["pull"]["env"]["PUBLICATION_LEASE_HANDLE"]
     assert "if" not in by_id["pull"]
     assert "continue-on-error" not in by_id["pull"]
@@ -569,3 +572,46 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
         "--event",
         event,
     ]
+
+
+@pytest.mark.parametrize(
+    ("requested", "pinned", "expected"),
+    [
+        ("2026-12-24", "", "2026-12-25"),
+        ("2026-12-25", "", "2026-12-25"),
+        ("2026-12-26", "", "2026-12-26"),
+        ("2026-12-24", "2026-12-24", None),
+        ("2026-12-25", "2026-12-25", "2026-12-25"),
+    ],
+)
+def test_pulled_generation_is_the_floor_not_the_lake_watermark(
+    by_id, tmp_path, requested, pinned, expected
+):
+    scripts = tmp_path / "jobs/scripts"
+    scripts.mkdir(parents=True)
+    (tmp_path / "jobs/src").symlink_to(ROOT / "jobs/src", target_is_directory=True)
+    pull = scripts / "r2_transfer.sh"
+    pull.write_text(
+        '#!/bin/sh\nprintf \'%s\\n\' \'{"model_as_of":"2026-12-25","data_as_of":"2025-01-01"}\'\n'
+    )
+    pull.chmod(0o755)
+    output = tmp_path / "output"
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", by_id["pull"]["run"]],
+        env={
+            **os.environ,
+            "REQUESTED_ASOF": requested,
+            "MANUAL_ASOF": pinned,
+            "GITHUB_OUTPUT": str(output),
+        },
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+    if expected is None:
+        assert result.returncode != 0
+        assert b"Explicit EDINET acceptance predates" in result.stderr
+        assert not output.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert output.read_text() == f"asof={expected}\n"
