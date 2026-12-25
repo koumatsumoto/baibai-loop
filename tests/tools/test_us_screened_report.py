@@ -358,6 +358,129 @@ def test_native_daily_close_never_substitutes_for_a_missing_trade(
     assert capsys.readouterr() == captured
 
 
+def test_retained_close_batch_shares_one_day_and_preserves_single_quote_and_missing_reason(
+    tmp_path, capsys, monkeypatch, screening
+):
+    _, raw, day, bar = _retained_sip_fixture(screening)
+    day["bars"].append({**bar, "asset_id": str(UUID(int=2)), "symbol": "GOOG", "close": "119.9"})
+    day["zero_volume"] = [{**bar, "asset_id": str(UUID(int=3)), "symbol": "ZERO", "volume": "0"}]
+    day["missing"] = [str(UUID(int=4))]
+    day["unverified"] = [str(UUID(int=5))]
+    body = canonical_json(day).encode()
+    digest = sha256(body).hexdigest()
+    key = f"{PREFIX}{_DAY}.json"
+    store = CheckedMemoryR2Store()
+    store.store_object(key, body)
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    now = _PUBLISHED + timedelta(days=1)
+    base = ["retained-close", "--session", _DAY.isoformat(), "--cutoff", raw["cutoff_at"]]
+    cases = [(1, "GOOGL"), (2, "GOOG"), (3, "ZERO"), (4, "MISS"), (5, "UNVER"), (6, "OUT")]
+    singles = []
+    for number, ticker in cases:
+        instrument = f"us:alpaca:{UUID(int=number)}"
+        status = author(
+            [*base, "--instrument-id", instrument, "--venue", "XNAS", "--ticker", ticker], now=now
+        )
+        output = capsys.readouterr()
+        value = {"instrument_id": instrument, "venue": "XNAS", "ticker": ticker}
+        if status == 0:
+            singles.append({**value, "quote": json.loads(output.out)})
+        else:
+            assert status == 2
+            singles.append({**value, "quote": None, "reason": output.err.strip().split(": ")[-1]})
+    assert store.get_keys == [key] * len(cases)
+    store.get_keys.clear()
+    args = [*base]
+    for number, ticker in cases:
+        args.extend(["--listing", f"us:alpaca:{UUID(int=number)}", "XNAS", ticker])
+    assert author(args, now=now) == 0
+    batch = json.loads(capsys.readouterr().out)
+    assert batch == {
+        "session_et": _DAY.isoformat(),
+        "retained_day_sha256": digest,
+        "observations": singles,
+    }
+    assert [s["reason"] for s in singles if s["quote"] is None] == [
+        "zero_volume",
+        "not_returned",
+        "capture_unverified",
+        "outside_scope",
+    ]
+    assert store.get_keys == [key]
+    # Fixed saved bytes have the same semantics with no second R2 read.
+    local = tmp_path / "retained-day.json"
+    local.write_bytes(body)
+    store.get_keys.clear()
+    local_flags = ["--retained-day", str(local), digest]
+    assert author([*args, *local_flags], now=now) == 0
+    assert json.loads(capsys.readouterr().out) == batch
+    assert (
+        author(
+            [
+                *base,
+                "--instrument-id",
+                f"us:alpaca:{UUID(int=1)}",
+                "--venue",
+                "XNAS",
+                "--ticker",
+                "GOOGL",
+                *local_flags,
+            ],
+            now=now,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == singles[0]["quote"]
+    assert not store.get_keys
+    assert local.read_bytes() == body
+
+
+def test_retained_close_batch_refuses_ambiguous_listing_and_unconfirmed_local_input(
+    tmp_path, capsys, monkeypatch, screening
+):
+    _, raw, day, _ = _retained_sip_fixture(screening)
+    body = canonical_json(day).encode()
+    digest = sha256(body).hexdigest()
+    local = tmp_path / "retained-day.json"
+    local.write_bytes(body)
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda **_: pytest.fail("R2 read"))
+    now = _PUBLISHED + timedelta(days=1)
+    base = ["retained-close", "--session", _DAY.isoformat(), "--cutoff", raw["cutoff_at"]]
+    target = ["--listing", f"us:alpaca:{UUID(int=1)}", "XNAS", "GOOGL"]
+    for flags in ([*target, *target], [*target, "--ticker", "GOOGL"]):
+        with pytest.raises(SystemExit) as error:
+            author([*base, *flags], now=now)
+        assert error.value.code == 2
+    capsys.readouterr()
+    assert author([*base, *target, "--retained-day", str(local), "f" * 64], now=now) == 2
+    assert capsys.readouterr().out == ""
+    wrong = ["--listing", f"us:alpaca:{UUID(int=1)}", "XNYS", "GOOGL"]
+    assert author([*base, *wrong, "--retained-day", str(local), digest], now=now) == 2
+    assert capsys.readouterr().out == ""
+    late = ["retained-close", "--session", _DAY.isoformat(), "--cutoff", "2026-11-27T18:10:00Z"]
+    assert author([*late, *target, "--retained-day", str(local), digest], now=now) == 2
+    assert capsys.readouterr().out == ""
+    assert (
+        author(
+            [
+                "retained-close",
+                "--session",
+                "2026-11-26",
+                "--cutoff",
+                raw["cutoff_at"],
+                *target,
+                "--retained-day",
+                str(local),
+                digest,
+            ],
+            now=now,
+        )
+        == 2
+    )
+    assert capsys.readouterr().out == ""
+    assert local.read_bytes() == body
+
+
 def test_native_close_distinguishes_unavailable_storage_from_invalid_draft(
     tmp_path, capsys, monkeypatch, screening
 ):

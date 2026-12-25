@@ -6,13 +6,15 @@
 
 個別の調査メモは価格と原典を比較する私有資料で、レポート作成の前提でも配信の対象でもない。
 
-まず保存済みの原本を読み、不足する資料だけを[手動で取得する](#手動で原本を用意するとき)。`retained-close` と `sec-filing` は提供元に再照会せず、[認可済みの設定](../../jobs/OPERATIONS.md#actions-write-boundary)で非公開のR2（`baibai-stores`）に接続する。`uv --offline` が止めるのは依存の取得だけ。R2に接続できなければ、原本の有無は分からない。
+まず保存済みの原本を読み、不足する資料だけを[手動で取得する](#手動で原本を用意するとき)。`retained-close`（保存済み手元原本の指定なし）と `sec-filing` は提供元に再照会せず、[認可済みの設定](../../jobs/OPERATIONS.md#actions-write-boundary)で非公開のR2（`baibai-stores`）に接続する。`uv --offline` が止めるのは依存の取得だけ。R2に接続できなければ、原本の有無は分からない。
 
 ## Alpaca SIPの日足終値で比較する
 
 [米国株の価格採用基準](model-observations.md#us-current-price-policy)に従う。まず[取引暦](#暦だけが足りない場合)で、評価締切までに最後に引けたNY立会を決める。取引所固有の終値が必要な調査では、[Nasdaqの公式終値](#nasdaqの公式終値を固定受領から読む)を別の観測として読む。
 
 **通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。同じ立会の固定Runsが手元にあれば、[銘柄・主上場市場が一致する `subjects[].instrument_id`](../../jobs/OPERATIONS.md#reviewed-opportunities) を指定する。このコマンドは指定日が最新かを判定しない。`--cutoff` には評価締切を指定する。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
+
+同じ保存立会・締切の複数銘柄を比較する場合は、単銘柄の3引数に代えて `--listing "INSTRUMENT_ID" "VENUE" "TICKER"` を繰り返す。一度の固定日足から `observations` に指定順で各銘柄の `quote` または `quote: null` と既存の欠測理由を返す。取得済みの同じL1日足を手元に置いている場合は `--retained-day "PATH" "SHA256"` を足し、確認済みの全day原本を固定してR2を再読取しない。単銘柄の出力と原値採用・査読の条件は変わらない。
 
 日次ログの `sip_prices.status=already_saved` や `sip_prices.unverified=0` は保存範囲の状態で、その銘柄の終値があるとは限らない。個社評価に使う原値は上のコマンドで確認し、選抜への採用を待たない。無調整・調整済みの両方が選抜で使えるかは[同じRuns・世代の選抜確認](../../jobs/OPERATIONS.md#reviewed-opportunities)で別に調べる。
 

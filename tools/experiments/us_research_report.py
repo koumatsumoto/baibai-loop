@@ -36,6 +36,7 @@ from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredential
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
     SavedAlpacaSIPDay,
     read_alpaca_sip_day,
+    read_fixed_alpaca_sip_day,
 )
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
@@ -356,11 +357,25 @@ def build_parser() -> _Parser:
         "calendar-proof", help="fetch only the current Paper US calendar"
     )
     calendar.add_argument("--output", type=Path, required=True, help="new private calendar JSON")
-    close = commands.add_parser("retained-close", help="print one saved L1 daily_close citation")
+    close = commands.add_parser("retained-close", help="print saved L1 daily_close citations")
     close.add_argument("--session", type=date.fromisoformat, required=True)
-    close.add_argument("--instrument-id", required=True)
-    close.add_argument("--venue", choices=sorted(US_PRIMARY_VENUES), required=True)
-    close.add_argument("--ticker", required=True)
+    close.add_argument("--instrument-id")
+    close.add_argument("--venue", choices=sorted(US_PRIMARY_VENUES))
+    close.add_argument("--ticker")
+    close.add_argument(
+        "--listing",
+        nargs=3,
+        action="append",
+        default=[],
+        metavar=("INSTRUMENT_ID", "VENUE", "TICKER"),
+        help="repeat exact listing triples from the same retained day",
+    )
+    close.add_argument(
+        "--retained-day",
+        nargs=2,
+        metavar=("PATH", "SHA256"),
+        help="use a previously verified local native day instead of R2",
+    )
     close.add_argument("--cutoff", required=True)
     filing = commands.add_parser(
         "sec-filing", help="read one retained SEC filing with separate acceptance and receipt times"
@@ -426,7 +441,19 @@ def build_parser() -> _Parser:
 
 
 def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "retained-close":
+        single = (args.instrument_id, args.venue, args.ticker)
+        if args.listing:
+            if (
+                any(item is not None for item in single)
+                or any(venue not in US_PRIMARY_VENUES for _, venue, _ in args.listing)
+                or len({instrument for instrument, _, _ in args.listing}) != len(args.listing)
+            ):
+                parser.error("choose unique exact listing triples or one instrument/venue/ticker")
+        elif not all(item is not None for item in single):
+            parser.error("one instrument/venue/ticker or listing triples required")
     stage = "draft"
 
     def checked_time() -> datetime:
@@ -441,14 +468,48 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             cutoff = _transfer_time(args.cutoff)
             if cutoff > checked_time():
                 raise ValueError("use the actual Research cutoff")
-            quote = retained_sip_daily_close(
-                _read_native_day(args.session),
-                instrument_id=args.instrument_id,
-                venue=args.venue,
-                ticker=args.ticker,
-                cutoff=cutoff,
+            day = (
+                read_fixed_alpaca_sip_day(
+                    Path(args.retained_day[0]),
+                    session=args.session,
+                    expected_sha256=args.retained_day[1],
+                )
+                if args.retained_day is not None
+                else _read_native_day(args.session)
             )
-            print(canonical_json(quote.model_dump(mode="json")))
+            if not args.listing:
+                quote = retained_sip_daily_close(
+                    day,
+                    instrument_id=args.instrument_id,
+                    venue=args.venue,
+                    ticker=args.ticker,
+                    cutoff=cutoff,
+                )
+                print(canonical_json(quote.model_dump(mode="json")))
+            else:
+                observations = []
+                for instrument_id, venue, ticker in args.listing:
+                    row = {"instrument_id": instrument_id, "venue": venue, "ticker": ticker}
+                    try:
+                        quote = retained_sip_daily_close(
+                            day,
+                            instrument_id=instrument_id,
+                            venue=venue,
+                            ticker=ticker,
+                            cutoff=cutoff,
+                        )
+                        observations.append({**row, "quote": quote.model_dump(mode="json")})
+                    except SIPRetainedCloseUnavailable as error:
+                        observations.append({**row, "quote": None, "reason": error.reason})
+                print(
+                    canonical_json(
+                        {
+                            "session_et": day.day.session.isoformat(),
+                            "retained_day_sha256": day.sha256,
+                            "observations": observations,
+                        }
+                    )
+                )
         elif args.command == "sec-filing":
             stage = "retained SEC filing"
             cutoff = _transfer_time(args.cutoff)
