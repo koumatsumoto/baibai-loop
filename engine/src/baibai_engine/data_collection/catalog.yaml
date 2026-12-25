@@ -278,6 +278,11 @@ sources:
     provider: fred_csv
     provider_series_id: JTSJOL
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=JTSJOL
+  fred-lnfacbw027sbog:
+    frequency: weekly
+    provider: fred_csv
+    provider_series_id: LNFACBW027SBOG
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=LNFACBW027SBOG
   fred-m2sl:
     frequency: monthly
     provider: fred_csv

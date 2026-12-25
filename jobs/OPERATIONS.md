@@ -243,7 +243,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-同じ保存世代の候補を調べる順番は、コード順では決めない。決算期間・会計範囲・株式クラスや対象株数に照らして現金の帰属がそろう場合は、設備取得後の報告キャッシュと、同じ対象立会・価格基準の時価との比較を手掛かりにする。比較できない候補は別に残す。日本株の中間期で年FCFが未算出でも探索から外さず、例えば同じ `repeat_command_args` に `--discovery-question earning_power --all-screening-rows --out <local.json>` を足し、報告利益や需要・現金回収から有力な会社を選ぶ。通期＋当年中間−比較中間の同じ範囲の法定CFと設備支出を原本で確かめ、年FCFの欠測をゼロや未調査のままの見送りとしない。会社予想・上方修正や一過性項目は別の手掛かりとし、報告値や予想を普通株主に毎年残る現金と見なさない。既刊と[既往の調査](../docs/reference/stock-assessment.md#観測と根拠)に照らし、同じ銘柄・株式クラスで価格や開示に判断を変える差がなければ重ねず、差があればそこだけ見る。有力な行は、問いやページ番号を足さず、`repeat_command_args` に `discovery.rows[].detail_args` を足して同じ世代で個社を調べる。継続する設備・運転資金、親会社が使える現金、借入を確認する。運転資金の観測項目が一部だけなら、調整前後は同じ報告期間の感応であり、年率化した再現現金ではない。執行の調査は、同じ立会の未調整価格による仮の1単元の金額を、同じ世代の `market_context.price.turnover_window.median_yen`（売買代金の中央値）と先に比べ、観測数と当日の売買代金も確認する。出来高や約定確率を推定する値ではなく、取引費用・執行を深掘りする順番の手掛かりである。この比較だけで候補を外したり昇格させたりせず、正式な選抜・スコア・採否は変えない。
+同じ保存世代の候補を調べる順番は、コード順では決めない。決算期間・会計範囲・株式クラスや対象株数に照らして現金の帰属がそろう場合は、設備取得後の報告キャッシュと、同じ対象立会・価格基準の時価との比較を手掛かりにする。比較できない候補は別に残す。日本株の中間期で年FCFが未算出でも探索から外さず、例えば同じ `repeat_command_args` に `--discovery-question earning_power --all-screening-rows --out <local.json>` を足し、報告利益や需要・現金回収から有力な会社を選ぶ。通期＋当年中間−比較中間の同じ範囲の法定CFと設備支出を原本で確かめ、年FCFの欠測をゼロや未調査のままの見送りとしない。 年次のFCFも未算出なら、個社財務の `reported_cash_after_ppe` が返す原本の設備取得後部分額を調査の手掛かりにし、無形取得・リース元本・非支配株主への支払や報告期間に未確認部分があるときは原典で補い、完全な普通株主現金とはみなさない。会社予想・上方修正や一過性項目は別の手掛かりとし、報告値や予想を普通株主に毎年残る現金と見なさない。 日本株の `annual_ttm` 利益価格座標が大きいときは個社財務モデルの `earnings_basis` と `financial.operating_profit_ttm`、`forecast_ordinary_profit_yen`、`ocf_ttm` を同じ時価総額基準で比較し、差が判断を左右するなら優先請求・一時損益・回収の原典を確認する。資産売却益で高い場合も反復収益とは分け、実際の換価と普通株主への還元可能性を調べる。既刊と[既往の調査](../docs/reference/stock-assessment.md#観測と根拠)に照らし、同じ銘柄・株式クラスで価格や開示に判断を変える差がなければ重ねず、差があればそこだけ見る。有力な行は、問いやページ番号を足さず、`repeat_command_args` に `discovery.rows[].detail_args` を足して同じ世代で個社を調べる。継続する設備・運転資金、親会社が使える現金、借入を確認する。運転資金の観測項目が一部だけなら、調整前後は同じ報告期間の感応であり、年率化した再現現金ではない。執行の調査は、同じ立会の未調整価格による仮の1単元の金額を、同じ世代の `market_context.price.turnover_window.median_yen`（売買代金の中央値）と先に比べ、観測数と当日の売買代金も確認する。出来高や約定確率を推定する値ではなく、取引費用・執行を深掘りする順番の手掛かりである。この比較だけで候補を外したり昇格させたりせず、正式な選抜・スコア・採否は変えない。
 
 米国株で**個社モデル付きの全候補を見る**場合は、問いなしで全ページを読む。財務・テクニカルの片方だけで見つかった候補も含まれ、理由は各行の `financial_screening` と `technical_state` で確認する。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)（`multi_path_discovery_only`）では、増益なら `--discovery-question earning_power`、営業回復なら `--discovery-question operating_recovery` を使う。**値動きだけでは拾えなかった候補**を調べるなら `--discovery-question financial_only` を使う。問いを替える場合も、同じRunsと下記の3項目を固定する。`technical_discovery_only` では問いを省く。財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
@@ -516,6 +516,8 @@ stage指定は必要分を繰り返す。終了0は固定copyの診断完了だ�
 回復時だけcanonical確認時計以降〜固定cutoffのstage欠落/後続受領を人が調べる。原本が揃い一意なら再GETせず既存accept_rechecks/merge/verifyで別copyを準備する。不足時の限定再取得は現在の実確認であり、過去時計の復元や衝突解消の証明ではない。実公開は対応code、lease/CAS・全bytes読戻し・input再発行を別に確認し、元stage/marker・保存L2/L3を変えない。
 
 current-onlyは実取得日を使い、他handoffの日付は動かさない。松井の過去asofを現在pageで埋めず、optionsの古い訂正は明示期間で取得する。
+
+FRB H.8の[非預金金融機関向け銀行貸出残高](https://fred.stlouisfed.org/series/LNFACBW027SBOG)（`fred-lnfacbw027sbog`、週次・季調済・10億ドル）は既存FRED取得に含める研究用L1。2025年以降の[報告区分変更](https://www.federalreserve.gov/releases/h8/h8notes.htm)を跨ぐ比較に注意する。非銀行全般への銀行貸出であり、私募融資の満期・償還・損失ではない。研究時は固定した経済DBの同source IDから採用済みnative行を読む。L2の指標registry・選抜・割安評価には追加しない。
 
 <a id="frb-z1-private-credit"></a>
 #### FRB Z.1の私募融資（公表版）
