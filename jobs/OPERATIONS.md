@@ -329,13 +329,15 @@ SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" 
 ```bash
 node -e 'const fs = require("node:fs");
 try {
-  const {schema_version, market, records} = JSON.parse(fs.readFileSync(0, "utf8"));
+  const body = fs.readFileSync(0);
+  if (require("node:crypto").createHash("sha256").update(body).digest("hex") !== process.argv[3]) throw Error();
+  const {schema_version, market, records} = JSON.parse(body.toString("utf8"));
   if (schema_version !== 1 || market !== process.argv[1] || !records?.length) throw Error();
   const ids = records.filter(r => r.assessment.current_value_per_share !== null)
     .map(({assessment, review}) => typeof assessment.current_value_per_share === "string" ? review.assessment_sha256 : null);
   if (ids.some(id => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) || new Set(ids).size !== ids.length) throw Error();
   fs.writeFileSync(process.argv[2], JSON.stringify(ids) + "\n", {flag: "wx", mode: 0o600});
-} catch { console.error("固定正本から期待IDを作成できません"); process.exitCode = 1; }' -- "${MARKET:?}" "${EXPECTED_IDS_FILE:?}" < "${PINNED_SOURCE_FILE:?}"
+} catch { console.error("固定正本から期待IDを作成できません"); process.exitCode = 1; }' -- "${MARKET:?}" "${EXPECTED_IDS_FILE:?}" "${SOURCE_SHA:?}" < "${PINNED_SOURCE_FILE:?}"
 ```
 
 ```bash
