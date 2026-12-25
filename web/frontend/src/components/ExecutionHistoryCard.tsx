@@ -5,6 +5,7 @@ import { formatGroupedDecimal } from '../lib/format'
 import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { cn } from '../lib/utils'
 import { NumericText } from './NumericText'
+import { PctBadge } from './PctBadge'
 import { YenAmount } from './YenAmount'
 import { Badge } from './ui/badge'
 import { Card, CardDisclosureSummary } from './ui/card'
@@ -28,6 +29,10 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
         <ol className="divide-y">
           {executions.map((item, index) => {
             const buy = item.side === 'buy'
+            // Consumed lot costs already reflect splits and partial sales.
+            const purchaseCost = item.purchase_lots.reduce((total, lot) => total + lot.cost_yen, 0)
+            const realizedPnlPct = item.gross_pnl_yen === null || purchaseCost === 0
+              ? null : item.gross_pnl_yen / purchaseCost * 100
             return (
               <li className="grid min-w-0 gap-1.5 p-3 wrap-anywhere" key={`${item.occurred_on}:${item.ticker}:${index}`}>
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
@@ -68,6 +73,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                         )
                       })}
                     </ul>
+                    {realizedPnlPct !== null && <p className="mt-2 pl-3">損益率（取得額比） <PctBadge value={realizedPnlPct} /></p>}
                   </details>
                 )}
               </li>
