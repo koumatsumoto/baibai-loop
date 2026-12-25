@@ -14,6 +14,7 @@ from baibai_engine.data_collection.providers.edinet.list_native import (
 )
 from baibai_engine.data_collection.providers.edinet.list_projection import (
     FixedEdinetListEvidence,
+    current_list_unavailable,
     document_list_rechecker,
     project_document_list,
 )
@@ -32,14 +33,23 @@ def materialize_lists(fixed: FixedEdinetLists, database: Path) -> dict[str, obje
 
 
 def project_execution_lists(
-    fixed: FixedEdinetLists, database: Path
+    fixed: FixedEdinetLists,
+    database: Path,
+    *,
+    defer_unavailable_on: date | None = None,
 ) -> tuple[dict[str, object], FixedEdinetListEvidence]:
-    """Project one fixed input without copying raw bodies into daily working SQLite."""
-    return _project_lists(fixed, database, retain_receipts=False)
+    """Project fixed inputs without copying raw bodies; only Common may defer its current day."""
+    return _project_lists(
+        fixed, database, retain_receipts=False, defer_unavailable_on=defer_unavailable_on
+    )
 
 
 def _project_lists(
-    fixed: FixedEdinetLists, database: Path, *, retain_receipts: bool
+    fixed: FixedEdinetLists,
+    database: Path,
+    *,
+    retain_receipts: bool,
+    defer_unavailable_on: date | None = None,
 ) -> tuple[dict[str, object], FixedEdinetListEvidence]:
     originals = tuple(fixed.iter_receipts())
     rows = {
@@ -78,11 +88,22 @@ def _project_lists(
                 "INSERT OR IGNORE INTO edinet_list_responses VALUES (?, ?, ?, ?)", rows.values()
             )
         failed = []
+        deferred = []
+        available = None
         rechecked_asof = document_list_rechecker(receipts.get)
         for day in sorted(receipts):
             projection = project_document_list(receipts[day])
             if projection.error is not None:
-                failed.append(day.isoformat())
+                if (
+                    day == defer_unavailable_on
+                    and projection.selected_receipt is None
+                    and current_list_unavailable(receipts[day])
+                ):
+                    # No eligible list: preserve its original and non-ok coverage.
+                    # The independent acquisition still reports the unsuccessful request.
+                    deferred.append(day.isoformat())
+                else:
+                    failed.append(day.isoformat())
                 if projection.selected_receipt is not None:
                     # Reproduce the same eligible prior on a cold or warm store.
                     # The malformed original stays in L1 and remains a reported failure.
@@ -96,13 +117,28 @@ def _project_lists(
                 projection,
                 rechecked_asof=rechecked_asof(projection),
             )
+            if (
+                projection.error is None
+                and projection.selected_receipt is not None
+                and (defer_unavailable_on is None or day <= defer_unavailable_on)
+            ):
+                available = day
     return {
         "exit_code": int(bool(failed)),
-        "status": "failed" if failed else "completed",
+        "status": "failed" if failed else "deferred_input" if deferred else "completed",
         "l1_identity": fixed.identity,
         "receipt_count": len(originals),
         "days": len(receipts),
         "failed_days": failed,
+        **(
+            {
+                "deferred_days": deferred,
+                "deferred_inputs": ["current_document_list_unavailable"],
+                "input_asof": available.isoformat() if available else None,
+            }
+            if deferred
+            else {}
+        ),
     }, FixedEdinetListEvidence(receipts=originals, failed_days=tuple(failed))
 
 

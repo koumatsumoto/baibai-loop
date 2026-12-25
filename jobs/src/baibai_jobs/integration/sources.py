@@ -168,7 +168,9 @@ def _apply_plan(
     from baibai_jobs.integration.edinet_list_native import project_execution_lists
 
     native_archives = project_archive_execution(edinet_input.archives, market)
-    native_lists, list_evidence = project_execution_lists(edinet_input.lists, market)
+    native_lists, list_evidence = project_execution_lists(
+        edinet_input.lists, market, defer_unavailable_on=None if raw_acceptance else asof
+    )
     outcomes: list[dict[str, Any]] = []
     for index, entry in enumerate(plan["handoffs"]):
         packet = directory / f"receipt-{index:05d}"

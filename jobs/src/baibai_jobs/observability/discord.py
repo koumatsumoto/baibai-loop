@@ -277,6 +277,7 @@ def _deferred_reasons(pending: object, missing: object) -> str:
         "csv_archives_unavailable": f"CSV原本不足{count}",
         "xbrl_archives_unavailable": f"XBRL原本不足{count}",
         "latest_document_list_delayed": "当日一覧なし",
+        "current_document_list_unavailable": "当日一覧未提供",
     }
     return "・".join(labels.get(str(reason), "理由未確認") for reason in pending)[:180]
 
