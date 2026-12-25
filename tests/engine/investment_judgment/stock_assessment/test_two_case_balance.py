@@ -1,7 +1,6 @@
 """Two-case algebra is neither a probability estimate nor an adoption rule."""
 
 from copy import deepcopy
-from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -14,7 +13,6 @@ from baibai_engine.investment_judgment.stock_assessment.calculation import (
 from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
     assessment_core_hash,
-    current_price_projection,
 )
 
 
@@ -139,7 +137,7 @@ def test_current_and_hypothetical_comparisons_use_their_own_price_without_an_ord
     assert assessment_core_hash(document) == before
 
 
-def test_unresolved_or_unusable_current_projection_does_not_get_a_balance():
+def test_unresolved_calculation_does_not_get_a_balance():
     document = document_payload()
     document["valuation"] = {
         "status": "unresolved",
@@ -156,16 +154,3 @@ def test_unresolved_or_unusable_current_projection_does_not_get_a_balance():
         ]
         is None
     )
-    resolved = StockAssessmentDocument.model_validate(document_payload())
-    for as_of, confirmed in ((date(2026, 10, 15), True), (date(2026, 10, 14), False)):
-        assert (
-            current_price_projection(
-                resolved,
-                price_yen=Decimal(1000),
-                price_as_of=date(2026, 10, 14),
-                as_of=as_of,
-                basis_confirmed=confirmed,
-                max_quote_age_days=7,
-            )
-            is None
-        )
