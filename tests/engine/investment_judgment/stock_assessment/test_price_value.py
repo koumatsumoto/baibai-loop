@@ -22,7 +22,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     evaluate_assessment,
 )
 from baibai_engine.investment_judgment.stock_assessment.price_value import (
-    reviewed_price_value_case,
+    referenced_price_fact,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
@@ -86,20 +86,22 @@ def test_exact_ordinary_claim_is_independent_of_account_and_need_not_have_earnin
     pair = _archive(path, raw, review)
     with closing(connect_read_only(path)) as conn:
         reread = load_reviewed_assessment(conn, pair.assessment_id)
-    output = reviewed_price_value_case(reread)
-    assert output == reviewed_price_value_case(pair)
-    assert output["status"] == status
-    assert output["observed_quote"] == {
-        "fact_id": "close",
-        "price_yen": 100,
-        "as_of": "2026-10-14",
-        "observed_at": None,
-        "price_basis": "last_close_unadjusted",
-        "source_ids": ["price"],
-    }
-    assert output["invalidation_conditions"] == raw["investment_case"]["invalidation_conditions"]
-    assert output["price_only_condition"] is None
-    assert not {"quantity", "action", "maximum_entry_price_yen"} & output.keys()
+    assert reread == pair
+    case = reread.document.price_value_case
+    assert case is not None
+    assert case.status == status
+    quote = referenced_price_fact(reread.document)
+    assert quote is not None
+    assert quote.fact_id == "close"
+    assert quote.value == 100
+    assert quote.as_of.isoformat() == "2026-10-14"
+    assert quote.observed_at is None
+    assert quote.price_basis == "last_close_unadjusted"
+    assert quote.source_ids == ("price",)
+    assert reread.document.investment_case.invalidation_conditions == tuple(
+        raw["investment_case"]["invalidation_conditions"]
+    )
+    assert case.price_only_condition is None
 
 
 @pytest.mark.parametrize("ceiling", [None, "75.000001"])
@@ -111,9 +113,7 @@ def test_stated_reversal_retains_exact_ceiling_or_just_prose(tmp_path, ceiling):
     pair = _archive(tmp_path / "app", raw, review)
     condition = pair.document.price_value_case.price_only_condition
     assert condition.ceiling_yen == (None if ceiling is None else Decimal(ceiling))
-    assert reviewed_price_value_case(pair)["price_only_condition"] == condition.model_dump(
-        mode="json"
-    )
+    assert condition.explanation == raw["price_value_case"]["price_only_condition"]["explanation"]
 
 
 @pytest.mark.parametrize(
@@ -194,7 +194,7 @@ def test_absence_is_an_archived_fact_not_undetermined_or_a_new_publication(tmp_p
     seed_historical_assessment(path, saved, NOW)
     with closing(connect_read_only(path)) as conn:
         archived = load_reviewed_assessment(conn, saved["assessment_id"])
-    assert reviewed_price_value_case(archived) is None
+    assert archived.document.price_value_case is None
     assert "price_value_case" not in archived.document.model_dump(mode="json")
     raw, review = _claim(status="undetermined")
     raw["valuation"].update(
@@ -208,10 +208,11 @@ def test_absence_is_an_archived_fact_not_undetermined_or_a_new_publication(tmp_p
     )
     raw["conclusion"]["stance"] = "uncertain"
     review["recalculated_projections"] = []
-    output = reviewed_price_value_case(_archive(tmp_path / "new", raw, review))
-    assert output["status"] == "undetermined"
-    assert output["observed_quote"] is None
-    assert output["price_compatible_conditions"] is None
+    document = _archive(tmp_path / "new", raw, review).document
+    assert document.price_value_case is not None
+    assert document.price_value_case.status == "undetermined"
+    assert referenced_price_fact(document) is None
+    assert document.price_value_case.price_compatible_conditions is None
 
 
 def _deadline(raw, day, *, reported=None, fact_kind="last_eligible_trade_date"):
@@ -234,7 +235,7 @@ def test_one_off_entitlement_retains_last_trade_or_explicit_unknown(tmp_path, da
     raw, review = _claim()
     _deadline(raw, day, fact_kind="last_eligible_trade_date" if day else "other")
     pair = _archive(tmp_path / "app", raw, review)
-    assert reviewed_price_value_case(pair)["acquisition_limit"] == {
+    assert pair.document.price_value_case.acquisition_limit.model_dump(mode="json") == {
         "value_fact_id": "right_cutoff",
         "last_eligible_trade_date": day,
     }

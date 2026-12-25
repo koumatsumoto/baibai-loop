@@ -15,7 +15,6 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     Field,
-    JsonValue,
     field_validator,
     model_validator,
 )
@@ -47,7 +46,6 @@ from baibai_engine.investment_judgment.independent_review.lifecycle import revie
 from baibai_engine.investment_judgment.stock_assessment.price_value import (
     PriceValueCase,
     price_value_errors,
-    reviewed_price_value_case,
 )
 from baibai_engine.investment_judgment.stock_assessment.ratio import (
     RatioDefinition,
@@ -239,12 +237,6 @@ class StockAssessmentDocument(BaseModel):
             raise ValueError("model_perspectives must contain each model at most once")
         return self
 
-    def has_primary_case_source(self) -> bool:
-        return any(
-            source.source_tier == "primary" and source.source_id in self.investment_case.source_ids
-            for source in self.input_snapshot.sources
-        )
-
 
 class UnpublishedAssessment(Enum):
     DRAFT = "draft"
@@ -271,10 +263,6 @@ class ReviewedAssessment:
     evaluation: AssessmentEvaluation
     # 利用側で保存行を再読せず、検証したpairと同じ公開時刻を使う。
     published_at: datetime
-
-    def recorded_price_value(self) -> dict[str, JsonValue] | None:
-        """この確定版で記された一株の判断。現在条件の評価や保存はしない。"""
-        return reviewed_price_value_case(self)
 
 
 def assessment_core_hash(document: StockAssessmentDocument) -> str:
