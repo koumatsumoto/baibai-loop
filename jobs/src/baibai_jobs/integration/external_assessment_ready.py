@@ -258,18 +258,32 @@ def _select_cumulative(entries: list[_ReadyEntry]) -> _ReadyEntry:
 
 
 def _pending_ready(
-    store: ReceiptStore, run_id: str, keys: list[str], acknowledgements: set[str]
+    store: ReceiptStore,
+    run_id: str,
+    keys: list[str],
+    acknowledgements: set[str],
+    *,
+    terminal_listed: bool,
 ) -> dict[str, str] | None:
     plan = read_plan(store, run_id)
     if plan is None:
         raise ValueError("ready selection has no exact plan")
-    if not _is_current_source_plan(plan) or read_terminal(store, plan) is not None:
+    if not _is_current_source_plan(plan):
+        return None
+    # Only an already acknowledged single-ready run can avoid the initial negative
+    # terminal read. LIST establishes absence at discovery, not throughout the scan.
+    defer_terminal = len(keys) == 1 and bool(acknowledgements) and not terminal_listed
+    if not defer_terminal and read_terminal(store, plan) is not None:
         return None
     entries: list[_ReadyEntry] = []
     confirmed_stages: _ConfirmedStages = {}
     for key in keys:
         saved = read_write_once_private(store, key)
         if saved is None:
+            # Closure may have arrived after LIST. It must be independently valid,
+            # not merely present; other readiness and transport errors still fail.
+            if defer_terminal and read_terminal(store, plan) is not None:
+                return None
             raise ValueError("listed external ready selection is missing")
         value = json.loads(saved.payload)
         _bound_plan(plan, value)
@@ -290,6 +304,10 @@ def _pending_ready(
                     raise ValueError("listed external acknowledgement disappeared")
                 _validate_acknowledgement(plan, reference, json.loads(ack.payload))
                 return None
+        # A different or unfinished selection still needs both ordinary terminal
+        # checks, before reading confirmed stages and before returning it as pending.
+        if defer_terminal and read_terminal(store, plan) is not None:
+            return None
         entries.append((clock, reference, _prepare_ready(store, value, plan, confirmed_stages)))
 
     confirmed_partial_entries = [entry for entry in entries if entry[2].confirmed_partial]
@@ -309,18 +327,27 @@ def _pending_ready(
 
 def available_ready(store: ReceiptStore) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     by_run: dict[str, list[str]] = {}
-    acknowledgements: set[str] = set()
+    acknowledgements: dict[str, set[str]] = {}
+    terminal_runs: set[str] = set()
     for key, _ in store.iter_objects(COORDINATION_PREFIX):
         run_id, _, name = key.removeprefix(COORDINATION_PREFIX).partition("/")
         if name.endswith(".json"):
             if name.startswith("ready-"):
                 by_run.setdefault(run_id, []).append(key)
             elif name.startswith("ack-"):
-                acknowledgements.add(key)
+                acknowledgements.setdefault(run_id, set()).add(key)
+            elif name == "published.json":
+                terminal_runs.add(run_id)
     ready, failed = [], []
     for run_id, keys in sorted(by_run.items()):
         try:
-            reference = _pending_ready(store, run_id, keys, acknowledgements)
+            reference = _pending_ready(
+                store,
+                run_id,
+                keys,
+                acknowledgements.get(run_id, set()),
+                terminal_listed=run_id in terminal_runs,
+            )
             if reference is not None:
                 ready.append(reference)
         except (R2Error, LakeCASConflict):
