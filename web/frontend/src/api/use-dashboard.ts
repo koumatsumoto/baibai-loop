@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react'
-import { useOutletContext } from 'react-router'
+import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from 'react'
 
 import { UnpublishedViewError } from './client'
 import { readableDashboard } from './dashboard'
@@ -14,8 +13,7 @@ function readFailure(reason: unknown): string {
   return '時間をおいて再読み込みしてください。'
 }
 
-export function useDashboard() {
-  const setDisplayed = useOutletContext<SetDisplayedDates>()
+function useDashboardRead(setDisplayed: SetDisplayedDates) {
   const [data, setData] = useState<DashboardView | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,4 +36,19 @@ export function useDashboard() {
   }, [setDisplayed])
 
   return { data, error }
+}
+
+const DashboardReadContext = createContext<ReturnType<typeof useDashboardRead> | undefined>(undefined)
+
+// One published snapshot serves the asset summary and its execution detail.
+// Leaving that route family unmounts this scope; there is no persistent cache.
+export function PortfolioReadScope({ children, setDisplayed }: { children: ReactNode, setDisplayed: SetDisplayedDates }) {
+  const view = useDashboardRead(setDisplayed)
+  return createElement(DashboardReadContext, { value: view }, children)
+}
+
+export function useDashboard() {
+  const view = useContext(DashboardReadContext)
+  if (view === undefined) throw new Error('Portfolio view requires its read scope')
+  return view
 }

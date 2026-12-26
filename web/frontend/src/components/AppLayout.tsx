@@ -2,7 +2,8 @@ import { Suspense, useLayoutEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigationType } from 'react-router'
 
 import type { DisplayedDates } from '../api/system-dates'
-import { shouldStartAtTop } from '../lib/nav'
+import { PortfolioReadScope } from '../api/use-dashboard'
+import { NAV_TABS, shouldStartAtTop } from '../lib/nav'
 import { AppShell } from './AppShell'
 import { LoadingPage, RouteLoadingScope } from './LoadingIndicator'
 import { RouteErrorBoundary } from './RouteErrorBoundary'
@@ -20,16 +21,22 @@ export function AppLayout() {
     previousPath.current = location.pathname
   }, [location, navigation])
 
+  const page = (
+    <RouteErrorBoundary key={location.pathname}>
+      <RouteLoadingScope>
+        <Suspense fallback={<LoadingPage label="Baibai Loop を読み込んでいます" />}>
+          <Outlet context={setDisplayed} />
+        </Suspense>
+      </RouteLoadingScope>
+    </RouteErrorBoundary>
+  )
+  // The home alias only redirects. The two actual portfolio destinations share
+  // a read above the pathname-keyed error/loading boundary.
+  const portfolio = location.pathname !== '/' && NAV_TABS.portfolio.activeHref(location.pathname) !== undefined
   return (
     <>
       <AppShell displayed={displayed} />
-      <RouteErrorBoundary key={location.pathname}>
-        <RouteLoadingScope>
-          <Suspense fallback={<LoadingPage label="Baibai Loop を読み込んでいます" />}>
-            <Outlet context={setDisplayed} />
-          </Suspense>
-        </RouteLoadingScope>
-      </RouteErrorBoundary>
+      {portfolio ? <PortfolioReadScope setDisplayed={setDisplayed}>{page}</PortfolioReadScope> : page}
     </>
   )
 }

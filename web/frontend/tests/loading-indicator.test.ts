@@ -28,6 +28,7 @@ vi.mock('react', async original => {
 })
 vi.mock('../src/components/AppShell', () => ({ AppShell: () => null }))
 vi.mock('../src/api/use-dashboard', () => ({
+  PortfolioReadScope: ({ children }: { children: ReactNode }) => children,
   useDashboard: () => ({ data: null, error: null }),
   DASHBOARD_UNPUBLISHED_MESSAGE: 'まだ公開されていません。',
 }))

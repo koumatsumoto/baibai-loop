@@ -23,12 +23,10 @@ export function ExecutionHistoryPage() {
         <Alert title="約定履歴を読み込めません。" description="時間をおいて再読み込みしてください。" />
       ) : data === null ? (
         <LoadingIndicator label="約定履歴を読み込んでいます" />
-      ) : !data.ledger_exists ? (
-        <ExecutionHistoryCard executions={[]} />
-      ) : executions === undefined ? unpublished : executions === null ? (
+      ) : executions === null ? (
         <p className="type-body text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
       ) : (
-        <ExecutionHistoryCard executions={executions} />
+        <ExecutionHistoryCard executions={data.ledger_exists ? executions : []} />
       )}
     </PageShell>
   )

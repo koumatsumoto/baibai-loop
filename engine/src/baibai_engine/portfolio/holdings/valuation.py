@@ -16,11 +16,11 @@ from baibai_engine.machine_analysis.observations.prices.sessions import (
     available_price_through,
     latest_eligible_close_date,
 )
+from baibai_engine.portfolio.holdings.execution_matching import unresolved_sale_ids
 from baibai_engine.portfolio.holdings.market_observations import (
     UnadjustedCloseObservation,
     market_basis_is_confirmed,
     read_unadjusted_closes,
-    unmatched_share_action_days,
 )
 from baibai_engine.portfolio.ledger.events import (
     ExecutionEvent,
@@ -47,6 +47,7 @@ class HoldingHistory:
     as_of: datetime
     open_by_ticker: Mapping[str, HoldingEpisode]
     closed_episodes: tuple[HoldingEpisode, ...]
+    executions: tuple[ExecutionEvent, ...]
     conversions_by_ticker: Mapping[str, tuple[ShareConversionEvent, ...]]
 
 
@@ -67,8 +68,44 @@ def prepare_holding_history(ledger: PortfolioLedgerDocument, *, now: datetime) -
         as_of=now,
         open_by_ticker=MappingProxyType(opened),
         closed_episodes=tuple(closed),
+        # Fills share one replay priority; a stable sort keeps same-instant ledger order.
+        executions=tuple(
+            sorted(
+                (event for event in events if isinstance(event, ExecutionEvent)),
+                key=lambda event: event.occurred_at,
+            )
+        ),
         conversions_by_ticker=MappingProxyType(
             {ticker: tuple(items) for ticker, items in conversions.items()}
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class HoldingBasis:
+    """One market read for both sold and currently held share units."""
+
+    history: HoldingHistory
+    unresolved_sale_ids: frozenset[str]
+
+
+def read_holding_basis(
+    ledger: PortfolioLedgerDocument,
+    *,
+    now: datetime,
+    connection: sqlite3.Connection,
+) -> HoldingBasis:
+    """Detect unresolved sale units even when execution details were not replayed."""
+    history = prepare_holding_history(ledger, now=now)
+    return HoldingBasis(
+        history,
+        unresolved_sale_ids(
+            connection,
+            executions=history.executions,
+            closed_sale_ids=frozenset(
+                episode.last_trade.execution_id for episode in history.closed_episodes
+            ),
+            conversions_by_ticker=history.conversions_by_ticker,
         ),
     )
 
@@ -77,21 +114,12 @@ class UnresolvedHoldingQuantityError(ValueError):
     """A received share action contradicts an apparently closed ledger holding."""
 
 
-def require_closed_holding_basis(
-    history: HoldingHistory, *, connection: sqlite3.Connection
-) -> None:
+def require_closed_holding_basis(basis: HoldingBasis) -> None:
     """Do not let a reported full sale erase a known unresolved share-unit change."""
-    for episode in history.closed_episodes:
-        ticker = episode.first_buy.ticker
-        if unmatched_share_action_days(
-            connection,
-            ticker=ticker,
-            after=episode.first_buy.occurred_at.astimezone(JST).date(),
-            through=episode.last_trade.occurred_at.astimezone(JST).date(),
-            conversions=history.conversions_by_ticker.get(ticker, ()),
-        ):
+    for episode in basis.history.closed_episodes:
+        if episode.last_trade.execution_id in basis.unresolved_sale_ids:
             raise UnresolvedHoldingQuantityError(
-                f"{ticker}: 保有中の株数変更を照合できず、"
+                f"{episode.first_buy.ticker}: 保有中の株数変更を照合できず、"
                 "全売却後の数量を確認できません。"
                 "分割・併合後の確認済み数量の記帳が必要です。"
             )
@@ -168,9 +196,12 @@ def current_portfolio(
     now: datetime,
     state: ReplayedPortfolioState | None = None,
     connection: sqlite3.Connection | None = None,
-    history: HoldingHistory | None = None,
+    basis: HoldingBasis | None = None,
 ) -> PortfolioSnapshot:
-    """Value all holdings from one market snapshot without erasing unresolved capital facts."""
+    """Value all holdings and realized matches from one market snapshot.
+
+    A supplied basis belongs to the same market read and replay cutoff.
+    """
     if state is None:
         state = replay_events_through(ledger.events, now)
     prices: dict[str, MarketPrice] = {}
@@ -182,9 +213,9 @@ def current_portfolio(
             if connection is None:
                 connection = reads.enter_context(closing(connect_read_only(sqlite_path)))
                 connection.execute("BEGIN")
-            if history is None:
-                history = prepare_holding_history(ledger, now=now)
-            require_closed_holding_basis(history, connection=connection)
+            if basis is None:
+                basis = read_holding_basis(ledger, now=now, connection=connection)
+            require_closed_holding_basis(basis)
             tickers = tuple(ticker for ticker, lots in state.lots.items() if lots)
             quotes = read_unadjusted_closes(
                 sqlite_path=sqlite_path, tickers=tickers, at=now, connection=connection
@@ -192,7 +223,7 @@ def current_portfolio(
             for ticker in tickers:
                 quote = quotes.get(ticker)
                 confirmed = holding_quote_basis_is_confirmed(
-                    history,
+                    basis.history,
                     quote=quote,
                     ticker=ticker,
                     sqlite_path=sqlite_path,
@@ -203,4 +234,9 @@ def current_portfolio(
                 )
                 if price is not None:
                     prices[ticker] = price
-    return summarize_portfolio(ledger, state, prices)
+    return summarize_portfolio(
+        ledger,
+        state,
+        prices,
+        unresolved_sale_ids=basis.unresolved_sale_ids if basis is not None else frozenset(),
+    )

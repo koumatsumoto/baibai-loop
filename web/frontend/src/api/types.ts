@@ -1,4 +1,4 @@
-// Generated from the Python models in web/backend/src/baibai_web/readmodel/.
+// Generated from the Python serving models by web/backend/src/baibai_web/contracts_export.py.
 // Run `uv run python -m baibai_web.contracts_export` after changing those models;
 // `tools/quality/drift/check_readmodel_contract.py` refuses a stale copy.
 

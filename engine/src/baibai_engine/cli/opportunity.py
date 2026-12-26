@@ -312,7 +312,11 @@ def main(argv: list[str] | None = None, /) -> int:
         elif args.command == "list":
             rows = read_current(args.db, market=args.market)
             print(
-                json.dumps([row.public_view() for row in rows], ensure_ascii=False, allow_nan=False)
+                json.dumps(
+                    [row.public_view().model_dump(mode="json") for row in rows],
+                    ensure_ascii=False,
+                    allow_nan=False,
+                )
             )
         else:
             assessment = OpportunityAssessment.model_validate(
@@ -322,7 +326,11 @@ def main(argv: list[str] | None = None, /) -> int:
                 if args.public_view:
                     print(
                         json.dumps(
-                            {"draft_public_view": assessment.draft_public_view()},
+                            {
+                                "draft_public_view": assessment.draft_public_view().model_dump(
+                                    mode="json"
+                                )
+                            },
                             ensure_ascii=False,
                             allow_nan=False,
                             indent=2,

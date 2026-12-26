@@ -9,12 +9,13 @@ import pytest
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
+from baibai_engine.opportunities.public_view import OpportunityItem, OpportunityView
 from baibai_engine.opportunities.store import initialize_store, read_current, save_reviewed
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
 from baibai_jobs.cli import main
-from baibai_jobs.publication.opportunities import publish_staged, stage_reviewed
+from baibai_jobs.publication.opportunities import project_current, publish_staged, stage_reviewed
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 JP_KEY = "opportunities/jp.json"
@@ -75,7 +76,7 @@ def _save_finding(
         }
     )
     save_reviewed(db, reviewed)
-    return reviewed.public_view()
+    return reviewed.public_view().model_dump(mode="json")
 
 
 def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
@@ -147,6 +148,12 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     assert main(release) == 0
     ready = json.loads(serving.values[JP_KEY].body)
     assert ready["items"] == [row]
+    typed_preview = project_current(db, "JP", published_at=NOW)
+    assert isinstance(typed_preview, OpportunityView)
+    assert isinstance(typed_preview.items[0], OpportunityItem)
+    assert (
+        encode_json(typed_preview.model_dump(mode="json")).encode() == serving.values[JP_KEY].body
+    )
     assert row["current_value_per_share"] == "0"
     assert row["value_discount"] is None
     assert row["value_upside"] == "-1"

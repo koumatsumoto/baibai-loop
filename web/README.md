@@ -8,7 +8,7 @@
 
 | 画面 | 表示するもの |
 | --- | --- |
-| 資産状況 `/portfolio` | [本人の報告を記録した台帳](../.agents/skills/ledger-record/SKILL.md)から保有・現金・未約定注文と約定履歴の件数・最新約定日を表示する。明細は `/portfolio/executions` で開く。約定履歴は約定した事実だけを示し、売却には台帳の先入先出で対応する買付を示す。証券口座別の取得単価や税務上の損益とは別。時価は未調整終値と株式単位が揃う場合だけを使い、未確認の約定を補わない。 |
+| 資産状況 `/portfolio` | [本人の報告を記録した台帳](../.agents/skills/ledger-record/SKILL.md)から保有・現金・未約定注文と約定履歴の件数・最新約定日を表示する。明細は `/portfolio/executions` で開く。資産と明細を行き来する間は同じ公開スナップショットを読み、別のタブへ移動して戻ると再取得する。約定履歴は約定した事実だけを示し、売却には台帳の先入先出で対応する買付を示す。証券口座別の取得単価や税務上の損益とは別。約定履歴は公開済みデータの必須項目で、欠測・破損は履歴の読取不能とし、正常な資産・予約の表示は保つ。時価は未調整終値と株式単位が揃う場合だけを使い、未確認の約定を補わない。 |
 | 割安評価 `/opportunities/jp`・`/opportunities/us` | 一覧は評価日が新しい順。同じ評価日は銘柄コード・ティッカー順（同じなら株式クラス順）で、割安順ではない。社名（収録時）とコード、判定、基準価格・評価日を示し、割安度と期間累計の期待収益率を分ける。期間末は詳細で確認できる。確率を置いた評価では、期待収益率と利益確率を並べ、確率が観測か主観推定かを示す。一覧に載るのは[推定一株価値の算出済み評価](../jobs/OPERATIONS.md#reviewed-opportunities)だけ。推定値がゼロの場合も掲載し、その金額を示す（割安度は定義できない）。シナリオの収益率に幅があるときは一覧内で中央0.0%の共通目盛りを使い、詳細の棒は銘柄内で比べる。[損益と七モデルの読み方](../docs/reference/stock-assessment.md#opportunity-report)を参照。未公開・公開済み0件・読取不能も区別する。 |
 
 [業種アイコン](frontend/src/components/SectorIcon.tsx)を押すと、保有欄では台帳の分類名、割安評価の一覧と詳細では各レポートの分類名が分かる。米国株は日本株と同じ図柄でも元の分類名を示す。
@@ -33,6 +33,6 @@
 
 ## データの流れ
 
-- **銘柄評価**：Jobs が市場別の査読済み正本から日米それぞれの配信物を作る。一覧と詳細は同じ版を読む。公開中の評価へのリンクは、末尾に `#countercase` があれば反証から開く。評価の生成・保存・再公開は[運用手順](../jobs/OPERATIONS.md#reviewed-opportunities)を参照。
+- **銘柄評価**：Jobs が市場別の査読済み正本から[公開投影型](../engine/src/baibai_engine/opportunities/public_view.py)で日米それぞれの配信物を作る。一覧と詳細は同じ版を読む。公開中の評価へのリンクは、末尾に `#countercase` があれば反証から開く。評価の生成・保存・再公開は[運用手順](../jobs/OPERATIONS.md#reviewed-opportunities)を参照。
 - **資産状況**：[表示生成](backend/src/baibai_web/materialize.py)が台帳・市場観測から資産と約定履歴の表示データを作る。銘柄評価の配信物には書き込まない。
 - **配信**：[Worker](edge/src/index.ts) は[経路表](contracts/routes.json)のAPIを認証済みのGETで提供する。画面用schema・型と、銘柄評価の出典リンク用公開資料経路（[正本](../engine/src/baibai_engine/opportunities/public_evidence.py)）は[生成ツール](backend/src/baibai_web/contracts_export.py)から生成し、手編集しない。Web変更の配備とデータ更新は別。配備と復旧は[運用手順](../jobs/OPERATIONS.md#web-serving)、ローカル検証は[開発手順](../docs/development.md#webの確認)を参照。

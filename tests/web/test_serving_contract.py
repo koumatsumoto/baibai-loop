@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
+from baibai_engine.opportunities.public_view import OpportunityReportContext, OpportunityView
 from baibai_web.contracts_export import INDEPENDENT_VIEWS, ROOT_VIEWS, build_schema
 from baibai_web.readmodel.models import DashboardView
-from baibai_web.readmodel.opportunities import OpportunityReportContext, OpportunityView
 
 
 def test_materialized_route_keys_match_the_generated_root_contract():

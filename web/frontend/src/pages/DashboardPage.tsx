@@ -318,7 +318,6 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
 
 function ExecutionHistorySummary({ value }: { value: unknown }) {
   const executions = parseExecutions(value)
-  if (executions === undefined) return null
   if (executions === null) return <p className="type-body text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
 
   // The dashboard publishes the ledger executions newest first.

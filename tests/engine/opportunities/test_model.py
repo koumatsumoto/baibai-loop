@@ -68,7 +68,7 @@ def test_current_discount_and_horizon_return_are_different_quantities():
         ex_distribution_comparison=_UNCHANGED_COMPARISON_QUOTE,
         scenarios=[case("One conditional terminal outcome", "76", dividend="2")],
     )
-    item = cleared(a).public_view()
+    item = cleared(a).public_view().model_dump(mode="json")
     assert item["value_discount"] == "0.2"
     assert item["value_upside"] == "0.25"
     assert item["scenarios"][0]["profit_per_share"] == "-2"
@@ -85,7 +85,7 @@ def test_zero_common_residual_is_an_estimate_not_an_unknown_value_or_a_gain_prob
         conclusion="not_supported",
         rationale="The disclosed distribution waterfall leaves nothing for ordinary shareholders.",
     )
-    item = cleared(a).public_view()
+    item = cleared(a).public_view().model_dump(mode="json")
     assert item["current_value_per_share"] == "0"
     assert item["value_discount"] is None
     assert item["value_upside"] == "-1"
@@ -108,7 +108,7 @@ def test_three_weighted_outcomes_do_not_confuse_bull_case_and_profit_probability
         probability_kind="subjective",
         probability_basis="Comparison with similar refinancing cycles.",
     )
-    item = cleared(a).public_view()
+    item = cleared(a).public_view().model_dump(mode="json")
     assert (
         item["expected_return"],
         item["expected_profit_per_share"],
@@ -127,13 +127,17 @@ def test_three_weighted_outcomes_do_not_confuse_bull_case_and_profit_probability
     [("110", "30", "0.8", "0.2", "-0.06"), ("180", "85", "0.4", "0.6", "0.23")],
 )
 def test_win_probability_alone_does_not_rank_expected_return(up, down, prob, other, expected):
-    item = cleared(
-        draft(
-            scenarios=[case("up", up, prob), case("down", down, other)],
-            probability_kind="subjective",
-            probability_basis="Named comparable cases.",
+    item = (
+        cleared(
+            draft(
+                scenarios=[case("up", up, prob), case("down", down, other)],
+                probability_kind="subjective",
+                probability_basis="Named comparable cases.",
+            )
         )
-    ).public_view()
+        .public_view()
+        .model_dump(mode="json")
+    )
     assert item["expected_return"] == expected
     assert item["probability_of_gain"] == prob
 
@@ -168,13 +172,17 @@ def test_jp_research_break_even_weight_and_reviewed_expected_return_agree(base_w
             case(name, end, str(p), dividend="2")
             for name, end, p in zip(("base", "other"), terminals, (weight, 1 - weight), strict=True)
         ]
-        view = cleared(
-            draft(
-                scenarios=rows,
-                probability_kind="subjective",
-                probability_basis="Synthetic scenario weights.",
+        view = (
+            cleared(
+                draft(
+                    scenarios=rows,
+                    probability_kind="subjective",
+                    probability_basis="Synthetic scenario weights.",
+                )
             )
-        ).public_view()
+            .public_view()
+            .model_dump(mode="json")
+        )
         assert view["expected_return"] == expected
         assert Decimal(view["probability_of_gain"]) == (weight if base_wins else 1 - weight)
 
@@ -196,10 +204,10 @@ def test_perspectives_are_authored_research_not_a_profit_probability_or_an_avera
     # The reviewed digest from before model assessments existed.
     assert old.digest() == "400747c5c29227eeab2ce6027ff2f4cd164bbc6997b4dbf4b3f9e4f2b9e1deae"
     assert draft(model_assessments=[]).digest() == old.digest()
-    assert "model_assessments" not in cleared(old).public_view()
+    assert "model_assessments" not in cleared(old).public_view().model_dump(mode="json")
     a = draft(model_assessments=[neutral, supportive])
     reviewed = cleared(a)
-    view = reviewed.public_view()
+    view = reviewed.public_view().model_dump(mode="json")
     assert view["model_assessments"] == [neutral, supportive]
     assert view["probability_of_gain"] is None
     assert view["expected_return"] is None
@@ -242,8 +250,10 @@ def test_reviewing_a_headwind_does_not_reprice_the_same_weighted_scenarios():
         "confidence": "high",
         "summary": "金利上昇は強い逆風。想定済みのためシナリオは据え置く。",
     }
-    before = cleared(draft(**inputs)).public_view()
-    after = cleared(draft(**inputs, model_assessments=[headwind])).public_view()
+    before = cleared(draft(**inputs)).public_view().model_dump(mode="json")
+    after = (
+        cleared(draft(**inputs, model_assessments=[headwind])).public_view().model_dump(mode="json")
+    )
     assert (before["value_discount"], before["value_upside"]) == ("0.2", "0.25")
     assert (before["expected_profit_per_share"], before["expected_return"]) == ("8", "0.1")
     assert before["probability_of_gain"] == "0.6"
@@ -253,18 +263,24 @@ def test_reviewing_a_headwind_does_not_reprice_the_same_weighted_scenarios():
 
 
 def test_no_model_is_unknown_not_a_zero_expectation():
-    unknown = cleared(draft(conclusion="undetermined", evidence=[])).public_view()
+    unknown = (
+        cleared(draft(conclusion="undetermined", evidence=[])).public_view().model_dump(mode="json")
+    )
     assert unknown["scenarios"] == []
     assert unknown["expected_profit_per_share"] is None
     assert unknown["expected_return"] is None
     assert unknown["probability_of_gain"] is None
-    even = cleared(
-        draft(
-            scenarios=[case("break even", "100", "1")],
-            probability_kind="observed",
-            probability_basis="Synthetic exhaustive example.",
+    even = (
+        cleared(
+            draft(
+                scenarios=[case("break even", "100", "1")],
+                probability_kind="observed",
+                probability_basis="Synthetic exhaustive example.",
+            )
         )
-    ).public_view()
+        .public_view()
+        .model_dump(mode="json")
+    )
     assert even["expected_return"] == even["probability_of_gain"] == "0"
 
 
@@ -286,7 +302,9 @@ def test_undetermined_is_not_a_way_to_publish_unsourced_quantitative_forecasts(e
         draft(conclusion="undetermined", evidence=[], **estimate)
     # Uncertain conclusions may still have evidenced conditional outcomes.
     assert (
-        cleared(draft(conclusion="undetermined", **estimate)).public_view()["conclusion"]
+        cleared(draft(conclusion="undetermined", **estimate))
+        .public_view()
+        .model_dump(mode="json")["conclusion"]
         == "undetermined"
     )
 
@@ -366,7 +384,7 @@ def test_only_digest_matched_independently_reviewed_current_data_is_projected():
         ]
     )
     published = cleared(a)
-    item = published.public_view()
+    item = published.public_view().model_dump(mode="json")
     assert published.assessment_id == a.digest() == item["assessment_id"]
     assert (
         item["evidence"][0]["public_url"]
@@ -374,7 +392,10 @@ def test_only_digest_matched_independently_reviewed_current_data_is_projected():
     )
     assert {"author", "review", "reviewer", "assessment_sha256"}.isdisjoint(item)
     assert (
-        ReviewedOpportunity.model_validate_json(published.model_dump_json()).public_view() == item
+        ReviewedOpportunity.model_validate_json(published.model_dump_json())
+        .public_view()
+        .model_dump(mode="json")
+        == item
     )
     assert (
         OpportunityAssessment.model_validate_json(
@@ -395,7 +416,7 @@ def test_only_digest_matched_independently_reviewed_current_data_is_projected():
 
 def test_review_date_is_checked_in_the_quoted_market_not_utc_or_the_reviewers_zone():
     dt = "2026-12-09T02:00:00Z"  # 11:00 in Tokyo, 21:00 on the previous day in New York.
-    assert cleared(draft(), reviewed_at=dt).public_view()["market"] == "JP"
+    assert cleared(draft(), reviewed_at=dt).public_view().model_dump(mode="json")["market"] == "JP"
     with pytest.raises(ValidationError, match="precedes"):
         cleared(draft(market="US", currency="USD"), reviewed_at=dt)
 
@@ -406,8 +427,8 @@ def test_review_date_is_checked_in_the_quoted_market_not_utc_or_the_reviewers_zo
 def test_issuer_label_is_reviewed_not_an_instrument_key_or_a_valuation_input(field, label):
     old = draft()
     named = draft(**{field: f"  {label}  "})
-    original = cleared(old).public_view()
-    updated = cleared(named).public_view()
+    original = cleared(old).public_view().model_dump(mode="json")
+    updated = cleared(named).public_view().model_dump(mode="json")
     assert field not in original
     assert field not in old.model_dump(mode="json")
     assert updated.pop(field) == label
@@ -425,9 +446,9 @@ def test_us_listing_is_optional_but_bound_to_the_reviewed_class_and_source():
     identity = {"market": "US", "currency": "USD", "ticker": "BRK.B", "share_class": "B"}
     old = draft(**identity)
     assert old.digest() == "dca9a71211f49c501de663d24fe9445bb18d6964c3906cb8fc7d383a4079837d"
-    assert "primary_mic" not in cleared(old).public_view()
+    assert "primary_mic" not in cleared(old).public_view().model_dump(mode="json")
     listed = draft(**identity, primary_mic="XNYS")
-    item = cleared(listed).public_view()
+    item = cleared(listed).public_view().model_dump(mode="json")
     assert (item["ticker"], item["share_class"], item["primary_mic"]) == ("BRK.B", "B", "XNYS")
     with pytest.raises(ValidationError, match="exact assessment"):
         ReviewedOpportunity(assessment=listed, review=cleared(old).review)
@@ -545,7 +566,7 @@ def test_public_evidence_projects_only_known_document_links_and_preserves_author
     url, share
 ):
     a = draft(evidence=[{"label": "Cited material", "public_url": url}])
-    item = cleared(a).public_view()
+    item = cleared(a).public_view().model_dump(mode="json")
     assert item["evidence"] == [{"label": "Cited material", "public_url": url if share else None}]
     assert a.evidence[0].public_url == url
     if not share:
@@ -561,7 +582,7 @@ def test_report_context_is_required_for_new_reviews_and_separate_from_valuation(
     }
     previous = draft(**valuation)
     assert "report_context" not in previous.model_dump(mode="json")
-    assert "report_context" not in cleared(previous).public_view()
+    assert "report_context" not in cleared(previous).public_view().model_dump(mode="json")
     with pytest.raises(ValueError, match="valued assessment requires report_context"):
         previous.require_new_reviewed_inputs()
 
@@ -571,17 +592,17 @@ def test_report_context_is_required_for_new_reviews_and_separate_from_valuation(
     }
     a = draft(**valuation, report_context=context)
     a.require_new_reviewed_inputs()
-    view = cleared(a).public_view()
+    view = cleared(a).public_view().model_dump(mode="json")
     assert view["report_context"] == context
-    assert view["rationale"] == cleared(previous).public_view()["rationale"]
+    assert view["rationale"] == cleared(previous).public_view().model_dump(mode="json")["rationale"]
     assert a.digest() != previous.digest()
 
     # Old reviewed JSON keeps exactly the same digest and public projection.
     old_digest = a.digest()
-    old_public = cleared(a).public_view()
+    old_public = cleared(a).public_view().model_dump(mode="json")
     null_background = draft(**valuation, report_context=context | {"company_background": None})
     assert null_background.digest() == old_digest
-    assert cleared(null_background).public_view() == old_public
+    assert cleared(null_background).public_view().model_dump(mode="json") == old_public
     assert "company_background" not in a.model_dump(mode="json")["report_context"]
 
     background = (
@@ -591,7 +612,7 @@ def test_report_context_is_required_for_new_reviews_and_separate_from_valuation(
     updated = draft(**valuation, report_context=new_context)
     updated.require_new_reviewed_inputs()
     assert updated.digest() != old_digest
-    updated_view = cleared(updated).public_view()
+    updated_view = cleared(updated).public_view().model_dump(mode="json")
     assert updated_view["report_context"] == new_context
     assert updated_view["current_value_per_share"] == old_public["current_value_per_share"]
     assert updated_view["value_discount"] == old_public["value_discount"]
