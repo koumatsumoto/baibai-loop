@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from math import isclose, isfinite
 from typing import cast
 
 from pydantic import JsonValue
 
+from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
 from baibai_engine.machine_analysis.models.company_financials.earnings import read_earnings_price
+from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
+    ENTITY_SCALE_MISMATCH,
+)
 from baibai_engine.machine_analysis.models.company_growth.models import (
     Change,
     Metric,
@@ -24,7 +28,10 @@ from baibai_engine.machine_analysis.models.company_growth.reading import (
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
 )
-from baibai_engine.machine_analysis.screening.discovery_contract import EconomicCoordinate
+from baibai_engine.machine_analysis.screening.discovery_contract import (
+    REPORTED_CASH_GENERATION,
+    EconomicCoordinate,
+)
 
 _PATH_METRICS: tuple[Metric, ...] = (
     "sales",
@@ -54,6 +61,7 @@ def project_economic_coordinates(
     as_of: date,
     growth: CompanyGrowthReader,
     review_unmatched_recovery: bool,
+    reported_cash_cutoff: datetime | None = None,
 ) -> tuple[list[EconomicCoordinate], str | None]:
     # 業種不明は比較群ではない。元の財務モデルは照会できるが、座標は公表しない。
     if sector is None:
@@ -299,7 +307,96 @@ def project_economic_coordinates(
                     business_group=f"{sector}:reported_profit_book",
                 )
             )
+    if (
+        reported_cash_cutoff is not None
+        and (
+            cash := _reported_cash_coordinate(
+                financial, sector=sector, cap=cap, as_of=as_of, cutoff=reported_cash_cutoff
+            )
+        )
+        is not None
+    ):
+        coordinates.append(cash)
     return coordinates, review_reason or uncertainty or expansion_issue or recovery_issue
+
+
+def _reported_cash_coordinate(
+    financial: dict[str, JsonValue],
+    *,
+    sector: str,
+    cap: float | None,
+    as_of: date,
+    cutoff: datetime,
+) -> EconomicCoordinate | None:
+    """同じ年次書類の設備取得後報告CF。持続的な普通株主CFではない。"""
+    if cap is None or financial.get("ttm_quality_fcf_yield") != "exact":
+        return None
+    financial_cap = _positive(financial.get("market_cap"))
+    flows = _object(financial.get("edinet_reported_flows"))
+    scope = _text(flows.get("consolidation_basis"))
+    period = _object(flows.get("filing_fiscal_period"))
+    start, end = _date(period.get("start")), _date(period.get("end"))
+    submitted = _text(financial.get("edinet_source_submit_datetime"))
+    try:
+        stamp = filing_submitted_at(submitted) if submitted else None
+    except ValueError:
+        return None
+    doc_id = _text(financial.get("edinet_source_doc_id"))
+    reasons = (_text(financial.get("edinet_failure_reasons")) or "").split(",")
+    if (
+        financial_cap is None
+        or not isclose(cap, financial_cap, rel_tol=1e-12, abs_tol=0)
+        or flows.get("period_kind") != "annual"
+        or flows.get("amount_unit") != "JPY"
+        or scope not in {"consolidated", "non_consolidated"}
+        or scope != financial.get("consolidation_basis")
+        or not doc_id
+        or flows.get("source_doc_id") != doc_id
+        or start is None
+        or end is None
+        or end > as_of
+        or not is_annual_period(start, end)
+        or period.get("start") != financial.get("edinet_source_period_start")
+        or period.get("end") != financial.get("edinet_source_period_end")
+        or stamp is None
+        or not end <= stamp.date() <= as_of
+        or stamp > cutoff
+        or ENTITY_SCALE_MISMATCH in reasons
+    ):
+        return None
+    quality = _object(flows.get("annual_quality"))
+    if any(
+        quality.get(key) != "exact" for key in ("operating_cash_flow", "free_cash_flow", "sales")
+    ):
+        return None
+    amounts = _object(flows.get("amounts"))
+    sales = _positive(amounts.get("sales"))
+    cfo = _number(amounts.get("operating_cash_flow"))
+    capex = _number(amounts.get("capex"))
+    fcf = _positive(amounts.get("free_cash_flow"))
+    saved_yield = _positive(financial.get("fcf_yield"))
+    price_value = _ratio(fcf, cap)
+    margin = _ratio(fcf, sales)
+    if (
+        cfo is None
+        or capex is None
+        or capex < 0
+        or fcf is None
+        or cfo - capex != fcf
+        or saved_yield is None
+        or price_value is None
+        or not isclose(saved_yield, price_value, rel_tol=1e-12, abs_tol=0)
+        or margin is None
+    ):
+        return None
+    return EconomicCoordinate(
+        path_id=REPORTED_CASH_GENERATION,
+        variant=f"reported_annual_{scope}",
+        price_value=price_value,
+        business_value=margin,
+        price_group=f"market:reported_annual_fcf:{scope}",
+        business_group=f"{sector}:reported_annual_fcf_margin:{scope}",
+    )
 
 
 def _unconfirmed_source(

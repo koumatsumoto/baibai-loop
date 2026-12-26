@@ -249,7 +249,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。多数の行を手元で比較する場合は、日本株の選んだ問い、または米国株の `universe`・`input_gap` に `--all-screening-rows --out <local.json>` を足せば、固定した同じ選抜の全行を1回で保存できる。標準出力には世代・選抜ID、件数と保存先だけを返す。米国株の候補は `subjects[].admits_research` で取り出し、モデル根拠は従来通り個社のコマンドで調べる。財務を含む `universe` の全行から問いを重ねて絞る場合は、`admits_research=true` のうち、増益は `financial.growth.matched_paths` に `profit_growth`、営業回復は同欄に `operating_recovery` または `financial.operating_recovery` が非null、`financial_only`（テクニカル未判定も含む）は `technical_state != matched` の行を選ぶ（[正式な問いの絞り込み](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)と同じ条件）。この索引比較だけなら個社モデル付きの各ページを繰り返し読まず、証券IDで重複を除いてから個社の根拠を調べる。通常のページ操作と選抜・順位は変えない。
 
-日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
+日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。 `--discovery-question reported_cash_generation` では利益や成長とは独立した設備取得後の年次報告CFを探せる。分子の年度・連結範囲・実際に普通株へ残り続ける額を[同じ書類から調べる](../docs/reference/screening-runtime.md#candidate-discovery)。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
 
 米国株で続きを調べるには、同じRuns・問いを使い、初回応答の `research_as_of`、`input_known_at`、`screening_selection_id` と直前の `next_page` を渡す。対応する世代は選抜IDから決まる。別の記録の世代と照合したい場合だけ `--generation-id` を指定する。
 

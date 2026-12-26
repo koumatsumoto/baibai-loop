@@ -13,12 +13,13 @@ from baibai_engine.machine_analysis.models.market_context.nonpublic_event import
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 
-DISCOVERY_METHOD: Final = "opportunity-discovery-v3"
+DISCOVERY_METHOD: Final = "opportunity-discovery-v4"
+REPORTED_CASH_GENERATION: Final = "reported_cash_generation"
 
 
 class DiscoveryPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    method: Literal["opportunity-discovery-v3"] = DISCOVERY_METHOD
+    method: Literal["opportunity-discovery-v4"] = DISCOVERY_METHOD
 
 
 _OBSERVATION = ConfigDict(strict=True, allow_inf_nan=False)

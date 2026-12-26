@@ -1,4 +1,4 @@
-"""4経済経路の値・時点・比較可能性を検証する。古い説明カードを再生成しない。"""
+"""経済経路の値・時点・比較可能性を検証する。古い説明カードを再生成しない。"""
 
 from copy import deepcopy
 from dataclasses import replace
@@ -425,12 +425,19 @@ def test_current_selection_id_and_digest_preserve_published_rows():
     selection = evaluate_discovery_rows(meta, tickers=("1234", "9999"), rows={"1234": row})
     assert (
         discovery_publication_id(meta.generation_id)
-        == "selection-economic-fixed-opportunity-discovery-v3"
+        == "selection-economic-fixed-opportunity-discovery-v4"
     )
     payload = TypeAdapter(ScreeningSelection).dump_python(selection, mode="json")
-    assert payload["result"]["policy"] == {"method": "opportunity-discovery-v3"}
+    assert payload["result"]["policy"] == {"method": "opportunity-discovery-v4"}
     assert (
         sha256(canonical_json(payload).encode()).hexdigest()
+        == "92ee305321bf36cccdea7f97a86601ffcff8f62a906244491d7b67ea4174ed0f"
+    )
+    # 既存4経路のfixtureには新しい座標がない。旧索引との差は方法の版だけ。
+    previous_shape = deepcopy(payload)
+    previous_shape["result"]["policy"]["method"] = "opportunity-discovery-v3"
+    assert (
+        sha256(canonical_json(previous_shape).encode()).hexdigest()
         == "f1ce675c28949ee3d5e1221ba3a824444247e5f25983aa7a393a1e1d6d7e5147"
     )
 
@@ -906,3 +913,138 @@ def test_nonpublic_event_is_separate_research_without_changing_observations():
     ):
         data["market_context"]["nonpublic_event"] = {**event, **changed}
         assert project(data) == before
+
+
+def _reported_cash_payload():
+    data = payloads()
+    data["market_context"]["master"].update({"snapshot_date": "2026-01-05", "ticker": "1234"})
+    financial = data["company_financials"]["financial"]
+    financial.update(
+        {
+            "fcf_yield": 0.08,
+            "ttm_quality_fcf_yield": "exact",
+            "consolidation_basis": "consolidated",
+            "edinet_source_doc_id": "synthetic-annual-cash",
+            "edinet_source_submit_datetime": "2026-01-05 09:00",
+            "edinet_source_period_start": "2025-01-01",
+            "edinet_source_period_end": "2025-12-31",
+            "edinet_reported_flows": {
+                "period_kind": "annual",
+                "amount_unit": "JPY",
+                "filing_fiscal_period": {"start": "2025-01-01", "end": "2025-12-31"},
+                "measurement_period": {"start": None, "end": None},
+                "consolidation_basis": "consolidated",
+                "source_doc_id": "synthetic-annual-cash",
+                "annual_quality": {
+                    "free_cash_flow": "exact",
+                    "operating_cash_flow": "exact",
+                    "sales": "exact",
+                },
+                "amounts": {
+                    "operating_cash_flow": 1000,
+                    "capex": 200,
+                    "free_cash_flow": 800,
+                    "sales": 4000,
+                },
+            },
+        }
+    )
+    return data
+
+
+def test_reported_cash_generation_keeps_existing_paths_and_is_separate_from_profit():
+    original = project(payloads())
+    data = _reported_cash_payload()
+    projected = project(data)
+    coordinate = active(projected, "reported_cash_generation")
+    assert coordinate == {
+        "path_id": "reported_cash_generation",
+        "variant": "reported_annual_consolidated",
+        "price_value": 0.08,
+        "business_value": 0.2,
+        "price_group": "market:reported_annual_fcf:consolidated",
+        "business_group": "情報・通信業:reported_annual_fcf_margin:consolidated",
+    }
+    assert projected["coordinates"][:-1] == original["coordinates"]
+    assert set(projected["matched_paths"]["financial"]) == {
+        *original["matched_paths"]["financial"],
+        "reported_cash_generation",
+    }
+    # 正の利益や成長、借入の完全な額を独立経路の条件にしない。
+    data.pop("company_growth")
+    data["company_financials"]["earnings_price"].update(
+        {
+            "earnings_yield": None,
+            "profit_ttm_yen": None,
+            "profit_components": [],
+            "unavailable_reason": "unavailable_annual_profit",
+        }
+    )
+    data["company_financials"]["financial"]["debt"] = None
+    result = project(data)
+    assert result["matched_paths"]["financial"] == ["reported_cash_generation"]
+    assert result["coordinates"] == [coordinate]
+
+
+@pytest.mark.parametrize("stamp", ["2026-01-05 21:00", "2026-01-05T12:00:00Z"])
+def test_reported_cash_generation_accepts_same_instant_as_the_generation_cutoff(stamp):
+    data = _reported_cash_payload()
+    data["company_financials"]["financial"]["edinet_source_submit_datetime"] = stamp
+    assert active(project(data), "reported_cash_generation") is not None
+
+
+def test_reported_cash_generation_separates_standalone_group():
+    data = _reported_cash_payload()
+    financial = data["company_financials"]["financial"]
+    financial["consolidation_basis"] = "non_consolidated"
+    financial["edinet_reported_flows"]["consolidation_basis"] = "non_consolidated"
+    coordinate = active(project(data), "reported_cash_generation")
+    assert coordinate["variant"] == "reported_annual_non_consolidated"
+    assert coordinate["price_group"] == "market:reported_annual_fcf:non_consolidated"
+    assert coordinate["business_group"].endswith(":non_consolidated")
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("master", "snapshot_date", "2026-01-06"),
+        ("master", "sector_33", "銀行業"),
+        ("master", "sector_33", "証券・商品先物取引業"),
+        ("master", "sector_33", "その他"),
+        ("master", "ticker", "9876"),
+        ("financial", "ttm_quality_fcf_yield", "approximated"),
+        ("financial", "edinet_source_doc_id", "another-doc"),
+        ("financial", "edinet_source_submit_datetime", "2026-01-06 09:00"),
+        ("financial", "edinet_source_submit_datetime", "2026-01-05 21:01"),
+        ("financial", "edinet_source_submit_datetime", "2026-01-05T12:01:00Z"),
+        ("financial", "edinet_source_period_start", "2025-04-01"),
+        ("financial", "edinet_failure_reasons", "entity_scale_mismatch"),
+        ("financial", "fcf_yield", 0.07),
+        ("financial", "consolidation_basis", "non_consolidated"),
+        ("flows", "period_kind", "interim"),
+        ("flows", "amount_unit", "USD"),
+        ("amounts", "capex", None),
+        ("amounts", "capex", 300),
+        ("amounts", "sales", 0),
+        ("amounts", "free_cash_flow", 0),
+        ("quality", "free_cash_flow", "approximated"),
+        ("quality", "sales", "unavailable"),
+    ],
+)
+def test_reported_cash_generation_unavailable_does_not_erase_other_paths(section, field, value):
+    data = _reported_cash_payload()
+    financial = data["company_financials"]["financial"]
+    flows = financial["edinet_reported_flows"]
+    sections = {
+        "master": data["market_context"]["master"],
+        "financial": financial,
+        "flows": flows,
+        "amounts": flows["amounts"],
+        "quality": flows["annual_quality"],
+    }
+    sections[section][field] = value
+    result = project(data)
+    assert active(result, "reported_cash_generation") is None
+    # 既存の経路を金融業/未分類等の従来の意味で評価し、cashの不足だけで消さない。
+    if section != "master":
+        assert active(result, "earning_power") is not None

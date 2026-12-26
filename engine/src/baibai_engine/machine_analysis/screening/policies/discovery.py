@@ -12,8 +12,13 @@ from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, 
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import (
     parse_nonpublic_event,
 )
+from baibai_engine.machine_analysis.models.market_context.sector_observation import (
+    observed_sector_33,
+    operating_cash_sector,
+)
 from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
 from baibai_engine.machine_analysis.screening.discovery_contract import (
+    REPORTED_CASH_GENERATION,
     BookEquity,
     DiscoveryPolicy,
     DiscoveryRow,
@@ -69,12 +74,16 @@ def project_discovery_row(
     )
     master = _object(market.get("master"))
     sector = sector_33_peer_key(master.get("sector_33"))
+    confirmed_sector, _ = observed_sector_33(market, ticker=ticker, known_on=metadata.as_of)
     coordinates, review_reason = project_economic_coordinates(
         financial,
         sector=sector,
         as_of=metadata.as_of,
         growth=path_growth,
         review_unmatched_recovery=master.get("is_common_stock") is True,
+        reported_cash_cutoff=(
+            metadata.evaluation_time if operating_cash_sector(confirmed_sector) else None
+        ),
     )
     price = _object(market.get("price"))
     close = price.get("close")
@@ -86,7 +95,10 @@ def project_discovery_row(
     f_routes = sorted({path["path_id"] for path in coordinates})
     g_state, t_state = gate.state, technical.state
     financial_gap = (
-        review_reason if g_state in {"input_unresolved", "not_selected"} and not f_routes else None
+        review_reason
+        if g_state in {"input_unresolved", "not_selected"}
+        and not any(path != REPORTED_CASH_GENERATION for path in f_routes)
+        else None
     )
     missing = {"growth:" + item for item in gate.missing}
     if technical.expected_session_no_trade:

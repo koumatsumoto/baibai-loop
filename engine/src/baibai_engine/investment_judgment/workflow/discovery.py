@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from baibai_engine.investment_judgment.workflow.book_prices import BookPriceComparison
 from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
+from baibai_engine.machine_analysis.screening.discovery_contract import REPORTED_CASH_GENERATION
 
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.screening.discovery_contract import (
@@ -40,6 +41,12 @@ DISCOVERY_QUESTIONS = {
         "この価格に対し、報告利益のうち普通株に持続して残る額は大きいか。",
         "表示される利益利回りは報告利益ベースで、一時損益は未調整。"
         "投資や運転資金の負担と回収を見て、普通株主に残る稼ぎを確かめる。",
+    ),
+    REPORTED_CASH_GENERATION: _Question(
+        "この価格に対し、設備取得後に報告された年次CFは持続し得るか。",
+        "同じ年次書類の営業CFから設備取得額を引いた観測。運転資本の一時変動、"
+        "税・利息・リース・元本・非支配持分と必要投資を確認し、普通株主に残る額とは断定しない。"
+        "連結・単体の座標は別に読む。",
     ),
     "operating_recovery": _Question(
         "回復した営業利益は一時的な反動を超え、普通株の現金を増やすか。",
@@ -227,6 +234,8 @@ def _members(row: DiscoveryRow) -> set[str]:
     result = {"universe"}
     if financial & {"earning_power", "capital_productivity"} or "profit_growth" in growth:
         result.add("earning_power")
+    if REPORTED_CASH_GENERATION in financial:
+        result.add(REPORTED_CASH_GENERATION)
     if "operating_recovery" in financial or "operating_recovery" in growth:
         result.add("operating_recovery")
     if row["technical_state"] == "matched" and not (financial or growth):
