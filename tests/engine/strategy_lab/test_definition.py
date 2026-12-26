@@ -63,6 +63,11 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "株数",
         )
     )
+    assert "一株当たりの簿価" in stages["discovery"].details[3]
+    assert all(
+        phrase in stages["entry"].details[1]
+        for phrase in ("調整価格", "注文価格", "約定とは限らない")
+    )
     assert "一律" in stages["entry"].details[-1]
     assert "10%" not in overview
     assert "−10%" not in overview
