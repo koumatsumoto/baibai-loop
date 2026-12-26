@@ -14,8 +14,10 @@ from baibai_engine.investment_judgment.company_research import store as research
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.market_assessment import service as market
 from baibai_engine.investment_judgment.market_assessment.models import MarketContextAssessment
+from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
-from baibai_engine.storage.sqlite.application.write import initialize_database
+from baibai_engine.storage.sqlite.application.write import connect_existing, initialize_database
+from baibai_engine.storage.sqlite.read import written_schema_version
 
 NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
@@ -79,3 +81,33 @@ def test_app_publication_rejects_obsolete_replacement_after_initialization(
         publish()
     assert not replacement.exists()
     assert database.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("version", "has_table"), [(0, False), (0, True), (APPLICATION_SCHEMA_VERSION - 1, True)]
+)
+def test_app_read_bootstrap_and_append_agree_on_current_admission(tmp_path, version, has_table):
+    path = tmp_path / "app.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(f"PRAGMA user_version={version}")
+        if has_table:
+            db.execute("CREATE TABLE unknown_owner(value TEXT)")
+    before = path.read_bytes()
+    if version == 0 and not has_table:
+        with closing(connect_read_only(path)) as db:
+            assert written_schema_version(db) is None
+        with pytest.raises(RuntimeError, match="append requires the current existing schema"):
+            connect_existing(path)
+        assert path.read_bytes() == before
+        assert initialize_database(path) == APPLICATION_SCHEMA_VERSION
+        with closing(connect_existing(path)) as db:
+            assert written_schema_version(db) == APPLICATION_SCHEMA_VERSION
+        assert initialize_database(path) == APPLICATION_SCHEMA_VERSION
+    else:
+        with pytest.raises(RuntimeError, match=r"application schema|application database schema"):
+            connect_read_only(path)
+        with pytest.raises(RuntimeError, match="explicit semantic cutover"):
+            initialize_database(path)
+        with pytest.raises(RuntimeError, match="append requires the current existing schema"):
+            connect_existing(path)
+        assert path.read_bytes() == before

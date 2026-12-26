@@ -13,6 +13,7 @@ from baibai_engine.storage.sqlite.application.schema import (
     APPLICATION_SCHEMA_VERSION,
     SCHEMA_SQL,
 )
+from baibai_engine.storage.sqlite.read import written_schema_version
 from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
 
 
@@ -33,11 +34,11 @@ def connect_existing(path: Path | None = None) -> sqlite3.Connection:
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
-        current = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        current = written_schema_version(connection)
         if current != APPLICATION_SCHEMA_VERSION:
             raise RuntimeError(
                 "application append requires the current existing schema "
-                f"(found user_version={current}, current={APPLICATION_SCHEMA_VERSION})"
+                f"(found user_version={current or 0}, current={APPLICATION_SCHEMA_VERSION})"
             )
         return connection
     except BaseException:
@@ -55,50 +56,30 @@ different portfolio rather than repair the current one.
 _BACKUP_GLOB = "baibai-*.sqlite"
 
 
-def initialize_database(
-    path: Path | None = None, *, require_empty_on_bootstrap: bool = False
-) -> int:
-    """Create or open the current schema; automatic bootstrap may require a blank file."""
+def initialize_database(path: Path | None = None) -> int:
+    """Create the current schema in an unwritten App or open the existing schema."""
     with closing(connect_rw(path)) as connection:
-        current = int(connection.execute("PRAGMA user_version").fetchone()[0])
-        if current == APPLICATION_SCHEMA_VERSION:
-            return current
+        if written_schema_version(connection) == APPLICATION_SCHEMA_VERSION:
+            return APPLICATION_SCHEMA_VERSION
         # In legacy mode executescript would commit the admission check's write transaction.
         connection.autocommit = True
         connection.execute("BEGIN IMMEDIATE")
         try:
-            current = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if current != APPLICATION_SCHEMA_VERSION:
-                schema_rows = (
-                    "SELECT 1 FROM sqlite_schema LIMIT 1"
-                    if require_empty_on_bootstrap
-                    else "SELECT 1 FROM sqlite_schema "
-                    "WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
-                )
-                if (
-                    current != 0
-                    or (
-                        require_empty_on_bootstrap
-                        and connection.execute("PRAGMA application_id").fetchone()[0] != 0
-                    )
-                    or connection.execute(schema_rows).fetchone() is not None
-                ):
-                    if require_empty_on_bootstrap and current == 0:
-                        raise RuntimeError(
-                            "version-zero database is not an empty application database"
-                        )
-                    raise RuntimeError(
-                        "application database requires an explicit semantic cutover "
-                        f"(found user_version={current}, current={APPLICATION_SCHEMA_VERSION})"
-                    )
+            current = written_schema_version(connection)
+            if current is None:
                 connection.executescript(SCHEMA_SQL)
                 connection.execute(f"PRAGMA user_version = {APPLICATION_SCHEMA_VERSION}")
+            elif current != APPLICATION_SCHEMA_VERSION:
+                raise RuntimeError(
+                    "application database requires an explicit semantic cutover "
+                    f"(found user_version={current}, current={APPLICATION_SCHEMA_VERSION})"
+                )
             connection.execute("COMMIT")
         except BaseException:
             if connection.in_transaction:
                 connection.execute("ROLLBACK")
             raise
-        return APPLICATION_SCHEMA_VERSION
+    return APPLICATION_SCHEMA_VERSION
 
 
 def backup_database(
