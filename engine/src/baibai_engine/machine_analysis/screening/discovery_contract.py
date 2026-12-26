@@ -8,18 +8,21 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal, NotRequired, TypedD
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt, TypeAdapter, with_config
 
+from baibai_engine.machine_analysis.models.market_context.listed_successor_plan import (
+    ListedSuccessorPlan,
+)
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import NonpublicEvent
 
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 
-DISCOVERY_METHOD: Final = "opportunity-discovery-v4"
+DISCOVERY_METHOD: Final = "opportunity-discovery-v5"
 REPORTED_CASH_GENERATION: Final = "reported_cash_generation"
 
 
 class DiscoveryPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    method: Literal["opportunity-discovery-v4"] = DISCOVERY_METHOD
+    method: Literal["opportunity-discovery-v5"] = DISCOVERY_METHOD
 
 
 _OBSERVATION = ConfigDict(strict=True, allow_inf_nan=False)
@@ -79,6 +82,7 @@ class DiscoveryRow(TypedDict):
     price_ready: bool
     # Omission is no positive saved evidence (not proof that a TOB is absent).
     nonpublic_event: NotRequired[NonpublicEvent]
+    listed_successor_plan: NotRequired[ListedSuccessorPlan]
 
 
 @dataclass(frozen=True, slots=True)

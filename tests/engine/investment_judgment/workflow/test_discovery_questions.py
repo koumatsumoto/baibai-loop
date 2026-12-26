@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from tests.helpers.archived_technical_financial import seed_archived_context
+from tests.helpers.listed_successor_plan import listed_successor_plan
 from tests.helpers.model_generation import (
     fixture_plan,
     generation,
@@ -700,3 +701,67 @@ def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_p
     details = cli("--compare-ticker", "2345")
     assert details["rows"][0]["nonpublic_event"] == event
     assert "非該当を証明せず" in details["basis"]
+
+
+def test_cli_listed_successor_question_overlaps_ordinary_paths(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    gen, source, _ = seed_archived_context(runs)
+    affected = {"1234", "2345"}
+    assert affected <= set(source.universe_tickers)
+    rows = tuple(
+        observation(
+            ticker,
+            screening_lane="growth_research",
+            financial_state="research_candidate",
+            matched_paths={
+                "financial": ["earning_power", "reported_cash_generation"],
+                "growth": ["profit_growth"],
+            },
+            price=1240,
+            price_ready=True,
+            **(
+                {"listed_successor_plan": listed_successor_plan(ticker)}
+                if ticker in affected
+                else {}
+            ),
+        )
+        for ticker in source.universe_tickers
+    )
+    sid = discovery_publication_id(gen.generation_id)
+    ScreeningSelectionStore(runs).publish(
+        sid,
+        ScreeningSelection(
+            gen.generation_id,
+            source.universe_tickers,
+            DiscoverySelection(DiscoveryPolicy(), rows, {}),
+        ),
+    )
+    args = [
+        "selection-context",
+        "--scope",
+        "discover_new",
+        "--request",
+        "後継株比較",
+        "--runs-path",
+        str(runs),
+        "--screening-selection-id",
+        sid,
+    ]
+    now = datetime.now(UTC) + timedelta(seconds=1)
+
+    def cli(*extra):
+        assert main([*args, *extra], now=now) == 0
+        return json.loads(capsys.readouterr().out)["discovery"]
+
+    events = cli("--discovery-question", "conditional_event")
+    assert [r["ticker"] for r in events["rows"]] == sorted(affected)
+    assert all(
+        r["observations"]["listed_successor_plan"] == listed_successor_plan(r["ticker"])
+        for r in events["rows"]
+    )
+    for question in ("earning_power", "reported_cash_generation", "universe"):
+        normal = cli("--discovery-question", question)
+        assert [r["ticker"] for r in normal["rows"]] == list(source.universe_tickers)
+    details = cli("--compare-ticker", "1234", "--compare-ticker", "2345")
+    assert "予定条件" in details["basis"]
+    assert [r["ticker"] for r in details["rows"]] == ["1234", "2345"]

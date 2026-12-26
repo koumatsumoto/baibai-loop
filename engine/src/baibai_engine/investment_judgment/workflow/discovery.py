@@ -36,6 +36,11 @@ _NONPUBLIC_SCOPE = (
     "公開買付けの開始・成立・決済は別の一次根拠で確認する。"
 )
 
+_SUCCESSOR_PLAN_SCOPE = (
+    "後継上場株への株式移転は保存原本時点の予定条件。未観測の変更・中止を否定せず、成立・承認・旧株数変更を示さない。"
+    "通常の事業観測は残し、評価期限を跨ぐ場合は後継株の取り分と不成立時の旧株を別に比較する。"
+)
+
 DISCOVERY_QUESTIONS = {
     "earning_power": _Question(
         "この価格に対し、報告利益のうち普通株に持続して残る額は大きいか。",
@@ -65,9 +70,9 @@ DISCOVERY_QUESTIONS = {
         "記録は上場状態・TOB・分配の確定ではない。新取得者が対象外の可能性もある。",
     ),
     "conditional_event": _Question(
-        "非公開化に関連する指定理由が確認された会社の、成立時と不成立時の一株価値はどう違うか。",
-        "指定理由だけでは公開買付けの開始・成立・決済や新しい買い手の権利を示さない。"
-        "通常の継続事業の割安評価とは分ける。",
+        "非公開化関連の指定理由、または後継上場株への予定移転について、成立時と不成立時の一株価値はどう違うか。",
+        "指定・契約の開示は成立でも決済でもない。非公開化は現金等の受取条件を、"
+        "株式移転は受け取る後継株の価値と比率を確かめる。通常の継続事業の割安評価とは分ける。",
     ),
     "input_gap": _Question(
         "入力・価格基準の未確定を一次資料で解けば、価値差を調べられるか。",
@@ -199,6 +204,8 @@ def discovery_context(
             basis += _CAPITAL_EVENT_SCOPE
         if any(row.get("nonpublic_event") is not None for row in rows):
             basis += _NONPUBLIC_SCOPE
+        if any(row.get("listed_successor_plan") is not None for row in rows):
+            basis += _SUCCESSOR_PLAN_SCOPE
         return {
             **result,
             "status": "ready",
@@ -232,6 +239,9 @@ def _members(row: DiscoveryRow) -> set[str]:
     routes = row["matched_paths"]
     financial, growth = set(routes["financial"]), set(routes["growth"])
     result = {"universe"}
+    # A planned listed successor changes a holding hypothesis, not the old issuer's facts.
+    if row.get("listed_successor_plan") is not None:
+        result.add("conditional_event")
     if financial & {"earning_power", "capital_productivity"} or "profit_growth" in growth:
         result.add("earning_power")
     if REPORTED_CASH_GENERATION in financial:
@@ -292,6 +302,11 @@ def _explore(
         "outside_saved_lanes": counts["outside_display"],
         "capital_event_scope": _CAPITAL_EVENT_SCOPE,
         "nonpublic_event_scope": _NONPUBLIC_SCOPE,
+        **(
+            {"listed_successor_plan_scope": _SUCCESSOR_PLAN_SCOPE}
+            if any(row.get("listed_successor_plan") is not None for row in rows)
+            else {}
+        ),
         "account_scope": "保有と単元で除外しない。保有・資金・注文可否は未確認。",
     }
     if question is None:

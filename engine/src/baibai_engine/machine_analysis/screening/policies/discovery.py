@@ -9,6 +9,9 @@ from typing import cast
 from pydantic import JsonValue
 
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
+from baibai_engine.machine_analysis.models.market_context.listed_successor_plan import (
+    parse_listed_successor_plan,
+)
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import (
     parse_nonpublic_event,
 )
@@ -63,6 +66,12 @@ def project_discovery_row(
     market = source.get("market_context", {})
     nonpublic_event = parse_nonpublic_event(
         market.get("nonpublic_event"), as_of=metadata.as_of, cutoff=metadata.evaluation_time
+    )
+    successor_plan = parse_listed_successor_plan(
+        market.get("listed_successor_plan"),
+        ticker=ticker,
+        as_of=metadata.as_of,
+        cutoff=metadata.evaluation_time,
     )
     financial = source.get("company_financials", {})
     technical = evaluate_technical_strategy(
@@ -168,6 +177,8 @@ def project_discovery_row(
     )
     if nonpublic_event is not None:
         row["nonpublic_event"] = nonpublic_event
+    if successor_plan is not None:
+        row["listed_successor_plan"] = successor_plan
     return row
 
 

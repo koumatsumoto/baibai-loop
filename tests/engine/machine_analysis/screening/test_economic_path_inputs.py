@@ -8,6 +8,7 @@ from hashlib import sha256
 import pytest
 from pydantic import TypeAdapter
 from tests.helpers.external_assessment_observations import valuation
+from tests.helpers.listed_successor_plan import listed_successor_plan
 from tests.helpers.model_generation import fixture_plan, materialize_generation, publish_generation
 
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
@@ -31,6 +32,9 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
     Value,
 )
 from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
+from baibai_engine.machine_analysis.models.market_context.listed_successor_plan import (
+    parse_listed_successor_plan,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -425,20 +429,20 @@ def test_current_selection_id_and_digest_preserve_published_rows():
     selection = evaluate_discovery_rows(meta, tickers=("1234", "9999"), rows={"1234": row})
     assert (
         discovery_publication_id(meta.generation_id)
-        == "selection-economic-fixed-opportunity-discovery-v4"
+        == "selection-economic-fixed-opportunity-discovery-v5"
     )
     payload = TypeAdapter(ScreeningSelection).dump_python(selection, mode="json")
-    assert payload["result"]["policy"] == {"method": "opportunity-discovery-v4"}
+    assert payload["result"]["policy"] == {"method": "opportunity-discovery-v5"}
     assert (
         sha256(canonical_json(payload).encode()).hexdigest()
-        == "92ee305321bf36cccdea7f97a86601ffcff8f62a906244491d7b67ea4174ed0f"
+        == "72385180f2a4903526d5c47355329284b745320422e87e716ca209c4db2dd0c6"
     )
-    # 既存4経路のfixtureには新しい座標がない。旧索引との差は方法の版だけ。
+    # 後継予定の原本なしなら旧v4との違いは方法の版だけ。
     previous_shape = deepcopy(payload)
-    previous_shape["result"]["policy"]["method"] = "opportunity-discovery-v3"
+    previous_shape["result"]["policy"]["method"] = "opportunity-discovery-v4"
     assert (
         sha256(canonical_json(previous_shape).encode()).hexdigest()
-        == "f1ce675c28949ee3d5e1221ba3a824444247e5f25983aa7a393a1e1d6d7e5147"
+        == "92ee305321bf36cccdea7f97a86601ffcff8f62a906244491d7b67ea4174ed0f"
     )
 
 
@@ -1048,3 +1052,70 @@ def test_reported_cash_generation_unavailable_does_not_erase_other_paths(section
     # 既存の経路を金融業/未分類等の従来の意味で評価し、cashの不足だけで消さない。
     if section != "master":
         assert active(result, "earning_power") is not None
+
+
+def test_listed_successor_plan_preserves_economic_rows_and_source_identity():
+    tickers = ("1234", "2345", "9999")
+    meta = metadata(tickers)
+    before = {}
+    after = {}
+    for ticker in tickers:
+        data = payloads()
+        data["company_growth"]["ticker"] = ticker
+
+        def projected(data, ticker=ticker):
+            return project_discovery_row(
+                ticker,
+                models=tuple(
+                    GeneratedModel(model_id=k, subject=ticker, calculation_revision="v1", payload=v)
+                    for k, v in data.items()
+                ),
+                metadata=meta,
+            )
+
+        before[ticker] = projected(data)
+        evidence = listed_successor_plan(ticker if ticker != "9999" else "1234")
+        data["market_context"]["listed_successor_plan"] = evidence
+        after[ticker] = projected(data)
+        if ticker in {"1234", "2345"}:
+            assert after[ticker] == {**before[ticker], "listed_successor_plan": evidence}
+        else:
+            assert after[ticker] == before[ticker]
+    saved = evaluate_discovery_rows(meta, tickers=tickers, rows=after)
+    predecessor = evaluate_discovery_rows(meta, tickers=tickers, rows=before)
+    assert saved.result.summary == predecessor.result.summary
+    assert saved.price_inputs == predecessor.price_inputs
+    codec = TypeAdapter(ScreeningSelection)
+    assert codec.validate_python(codec.dump_python(saved, mode="json")) == saved
+
+
+def test_listed_successor_plan_uses_source_cutoff_not_planned_effectiveness():
+    evidence = listed_successor_plan()
+    meta = metadata()
+
+    def selected(value, *, ticker="1234", as_of=meta.as_of, cutoff=meta.evaluation_time):
+        return parse_listed_successor_plan(value, ticker=ticker, as_of=as_of, cutoff=cutoff)
+
+    assert selected(evidence) == evidence
+    assert selected(evidence, ticker="2345") == evidence
+    assert (
+        selected(evidence, as_of=date(2027, 1, 5), cutoff=datetime(2027, 1, 5, 12, tzinfo=UTC))
+        == evidence
+    )
+    assert selected(evidence, ticker="9999") is None
+    assert selected(evidence, cutoff=datetime(2026, 1, 5, 9, tzinfo=UTC)) is None
+    for changed in (
+        {"source_ticker": "2345"},
+        {"participants": [evidence["participants"][0]] * 2},
+        {
+            "participants": [
+                {**evidence["participants"][0], "successor_shares_per_old_ordinary_share": "0"},
+                evidence["participants"][1],
+            ]
+        },
+        {"received_at": "2026-01-05T10:00:00"},
+        {"published_on": "2026-01-06"},
+        {"planned_effective_date": "2026-06-27"},
+        {"conditions": ["shareholder_approval"] * 2},
+    ):
+        assert selected({**evidence, **changed}) is None
