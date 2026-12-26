@@ -27,13 +27,13 @@ JQUANTS_FIN_SUMMARIES = LakeDataset(
     ),
 )
 
-EDINET_METRICS_V2 = LakeDataset(
+EDINET_METRICS_V5 = LakeDataset(
     name="edinet.metrics",
     layer="l2_processed",
     sqlite_table="edinet_metrics",
     date_column="asof_date",
     coverage_authority="unproven",
-    contract_version=2,
+    contract_version=5,
     columns=(
         LakeColumn("asof_date", "TEXT", _TEXT, False, 1),
         LakeColumn("ticker", "TEXT", _TEXT, False, 2),
@@ -73,53 +73,23 @@ EDINET_METRICS_V2 = LakeDataset(
         LakeColumn("ocf_other_payables_cash_effect", "REAL", _REAL, True),
         LakeColumn("capex_ppe_reported", "REAL", _REAL, True),
         LakeColumn("capex_intangible_reported", "REAL", _REAL, True),
-    ),
-)
-
-# Older immutable rows remain unknown for the two newly retained cash components.
-EDINET_METRICS_V3 = replace(
-    EDINET_METRICS_V2,
-    contract_version=3,
-    columns=(
-        *EDINET_METRICS_V2.columns,
         LakeColumn("financing_lease_repayments_cash_effect", "REAL", _REAL, True),
         LakeColumn("financing_noncontrolling_dividends_cash_effect", "REAL", _REAL, True),
-    ),
-    legacy_read_contracts=(EDINET_METRICS_V2,),
-    legacy_read_defaults=(
-        ("financing_lease_repayments_cash_effect", None),
-        ("financing_noncontrolling_dividends_cash_effect", None),
-    ),
-)
-
-# The ordinary-share basis is unknown in older immutable rows.
-EDINET_METRICS_V4 = replace(
-    EDINET_METRICS_V3,
-    contract_version=4,
-    columns=(
-        *EDINET_METRICS_V3.columns,
         LakeColumn("reported_ordinary_share_basis", "TEXT", _TEXT, True),
-    ),
-    legacy_read_contracts=(EDINET_METRICS_V2, EDINET_METRICS_V3),
-    legacy_read_defaults=(
-        *EDINET_METRICS_V3.legacy_read_defaults,
-        ("reported_ordinary_share_basis", None),
-    ),
-)
-
-# Historical releases retain their exact schemas; the unretained detail is NULL.
-EDINET_METRICS = replace(
-    EDINET_METRICS_V4,
-    contract_version=5,
-    columns=(
-        *EDINET_METRICS_V4.columns,
         LakeColumn("ocf_unearned_revenue_cash_effect", "REAL", _REAL, True),
     ),
-    legacy_read_contracts=(*EDINET_METRICS_V4.legacy_read_contracts, EDINET_METRICS_V4),
-    legacy_read_defaults=(
-        *EDINET_METRICS_V4.legacy_read_defaults,
-        ("ocf_unearned_revenue_cash_effect", None),
+)
+
+# The prior current contract is accepted only for the verified one-time migration.
+EDINET_METRICS = replace(
+    EDINET_METRICS_V5,
+    contract_version=6,
+    columns=(
+        *EDINET_METRICS_V5.columns,
+        LakeColumn("ocf_construction_advances_cash_effect", "REAL", _REAL, True),
     ),
+    legacy_read_contracts=(EDINET_METRICS_V5,),
+    legacy_read_defaults=(("ocf_construction_advances_cash_effect", None),),
 )
 
 EDINET_SEGMENT_FACTS = LakeDataset(

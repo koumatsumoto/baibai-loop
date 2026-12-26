@@ -418,6 +418,7 @@ def read_and_generate_models(
     margin_alerts_identity: InputSnapshot | None = None,
     short_sale_reports_identity: InputSnapshot | None = None,
     us_industry: USIndustryMarketObservation | None = None,
+    producer_recipe_sha256: str | None = None,
 ) -> ModelGenerationStream:
     """callerは同じmarket sealと保存した経済selectionから入力を固定する。
 
@@ -579,6 +580,7 @@ def read_and_generate_models(
         generation_id=generation_id,
         as_of=as_of,
         evaluation_time=evaluation_time,
+        producer_recipe_sha256=producer_recipe_sha256,
         inputs={
             "market_snapshot": InputSnapshot(
                 kind="sqlite_snapshot",

@@ -62,8 +62,8 @@ def store_edinet_metrics(
             "capex_ppe_reported, capex_intangible_reported, "
             "financing_lease_repayments_cash_effect, "
             "financing_noncontrolling_dividends_cash_effect, reported_ordinary_share_basis, "
-            "ocf_unearned_revenue_cash_effect"
-            ") VALUES (" + ", ".join("?" for _ in range(42)) + ")",
+            "ocf_unearned_revenue_cash_effect, ocf_construction_advances_cash_effect"
+            ") VALUES (" + ", ".join("?" for _ in range(43)) + ")",
             rows,
         )
         persisted_count = date_range_row_count(
@@ -177,6 +177,7 @@ def _edinet_metric_rows(
                 to_float(record.get("financing_noncontrolling_dividends_cash_effect")),
                 json.dumps(asdict(ordinary_basis), ensure_ascii=False) if ordinary_basis else None,
                 to_float(record.get("ocf_unearned_revenue_cash_effect")),
+                to_float(record.get("ocf_construction_advances_cash_effect")),
             )
         )
     return rows

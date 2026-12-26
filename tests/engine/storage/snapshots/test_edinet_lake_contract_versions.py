@@ -1,4 +1,4 @@
-"""Historical v2/v3/v4 bytes keep their contracts; hydration adds only NULL details."""
+"""Verified v5 predecessor hydrates a NULL detail for the one-time v6 transition."""
 
 import hashlib
 import json
@@ -16,9 +16,7 @@ from baibai_engine.machine_analysis.observations.financials.snapshot_contracts i
     EDINET_METRICS as CURRENT,
 )
 from baibai_engine.machine_analysis.observations.financials.snapshot_contracts import (
-    EDINET_METRICS_V2,
-    EDINET_METRICS_V3,
-    EDINET_METRICS_V4,
+    EDINET_METRICS_V5,
 )
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.duck import lake_session
@@ -45,11 +43,11 @@ SHARE_EVIDENCE = {
 }
 
 
-@pytest.fixture(params=[(EDINET_METRICS_V2, 51), (EDINET_METRICS_V3, 53), (EDINET_METRICS_V4, 54)])
-def old_release(tmp_path, monkeypatch, request):
-    LEGACY, schema_version = request.param
+@pytest.fixture
+def old_release(tmp_path, monkeypatch):
+    LEGACY, schema_version = EDINET_METRICS_V5, 56
     narrow_release_policy(monkeypatch, datasets=(CURRENT.name,))
-    source = tmp_path / "v2.sqlite"
+    source = tmp_path / "v5.sqlite"
     with closing(sqlite3.connect(source)) as c, c:
         columns = ",".join(
             f"{column.name} {column.sqlite_type}" + ("" if column.nullable else " NOT NULL")
@@ -61,16 +59,12 @@ def old_release(tmp_path, monkeypatch, request):
             "INSERT INTO edinet_metrics(asof_date,ticker,fcf_ttm) VALUES (?,?,?)",
             [("2026-10-01", "0000", 70), ("2026-11-16", "0000", 80)],
         )
-        if LEGACY.contract_version >= 3:
-            c.execute(
-                "UPDATE edinet_metrics SET financing_lease_repayments_cash_effect=-3, "
-                "financing_noncontrolling_dividends_cash_effect=-5"
-            )
-        if LEGACY is EDINET_METRICS_V4:
-            c.execute(
-                "UPDATE edinet_metrics SET reported_ordinary_share_basis=?",
-                (json.dumps(SHARE_EVIDENCE),),
-            )
+        c.execute(
+            "UPDATE edinet_metrics SET financing_lease_repayments_cash_effect=-3, "
+            "financing_noncontrolling_dividends_cash_effect=-5, "
+            "reported_ordinary_share_basis=?, ocf_unearned_revenue_cash_effect=-12",
+            (json.dumps(SHARE_EVIDENCE),),
+        )
     mirror = tmp_path / "mirror"
     snapshot = writer.SealedSQLiteSnapshot(
         path=source,
@@ -115,17 +109,17 @@ def old_release(tmp_path, monkeypatch, request):
     return cache, fixed, exported, mirror, policy, LEGACY
 
 
-def test_legacy_hydrates_nulls_and_new_publication_is_v5(old_release, tmp_path):
+def test_predecessor_hydrates_null_detail_and_new_publication_is_v6(old_release, tmp_path):
     cache, fixed, old, mirror, policy, LEGACY = old_release
     assert accepted_dataset(fixed, CURRENT) == LEGACY
-    with pytest.raises(ValueError, match="accepts only v5"):
+    with pytest.raises(ValueError, match="accepts only v6"):
         create_release(
             catalog={CURRENT.name: CURRENT},
             policy=policy,
             dataset_manifest_paths=[old.manifest_path],
             mirror_root=mirror,
             created_at=NOW,
-            release_id="must-not-publish-v2",
+            release_id="must-not-publish-v5",
         )
     out = tmp_path / "current.sqlite"
     with closing(open_connection(out)):
@@ -139,18 +133,18 @@ def test_legacy_hydrates_nulls_and_new_publication_is_v5(old_release, tmp_path):
             store=out,
             dataset_names=(CURRENT.name,),
         )
-    lease, dividend = (-3, -5) if LEGACY.contract_version >= 3 else (None, None)
-    old_evidence = json.dumps(SHARE_EVIDENCE) if LEGACY is EDINET_METRICS_V4 else None
+    lease, dividend = -3, -5
+    old_evidence = json.dumps(SHARE_EVIDENCE)
     with closing(sqlite3.connect(out)) as c:
         assert c.execute(
-            "SELECT asof_date,fcf_ttm,financing_lease_repayments_cash_effect,financing_noncontrolling_dividends_cash_effect,reported_ordinary_share_basis,ocf_unearned_revenue_cash_effect FROM edinet_metrics ORDER BY asof_date"
+            "SELECT asof_date,fcf_ttm,financing_lease_repayments_cash_effect,financing_noncontrolling_dividends_cash_effect,reported_ordinary_share_basis,ocf_unearned_revenue_cash_effect,ocf_construction_advances_cash_effect FROM edinet_metrics ORDER BY asof_date"
         ).fetchall() == [
-            ("2026-10-01", 70, lease, dividend, old_evidence, None),
-            ("2026-11-16", 80, lease, dividend, old_evidence, None),
+            ("2026-10-01", 70, lease, dividend, old_evidence, -12, None),
+            ("2026-11-16", 80, lease, dividend, old_evidence, -12, None),
         ]
     with closing(sqlite3.connect(out)) as c, c:
         c.execute(
-            "UPDATE edinet_metrics SET reported_ordinary_share_basis=?, ocf_unearned_revenue_cash_effect=? WHERE asof_date=?",
+            "UPDATE edinet_metrics SET reported_ordinary_share_basis=?, ocf_construction_advances_cash_effect=? WHERE asof_date=?",
             (json.dumps(SHARE_EVIDENCE), -32, "2026-11-16"),
         )
     with writer.sealed_sqlite_snapshot(sqlite_path=out, mirror_root=mirror) as snapshot:
@@ -163,7 +157,7 @@ def test_legacy_hydrates_nulls_and_new_publication_is_v5(old_release, tmp_path):
             build_id="new-edinet",
             previous=old.manifest,
         )
-    assert new.manifest.contract_version == 5
+    assert new.manifest.contract_version == 6
     assert new.manifest.totals.rows == 2
     old_keys = {obj.key for part in old.manifest.partitions for obj in part.objects}
     new_keys = {obj.key for part in new.manifest.partitions for obj in part.objects}
@@ -193,7 +187,7 @@ def test_legacy_hydrates_nulls_and_new_publication_is_v5(old_release, tmp_path):
     (mirror / current_release_pointer_key()).write_bytes(canonical_lake_model_bytes(pointer))
     fresh = resolve_current_release(cache.source, catalog={CURRENT.name: CURRENT}, policy=policy)
     assert accepted_dataset(fresh, CURRENT) == CURRENT
-    hydrated = tmp_path / "v5-hydrated.sqlite"
+    hydrated = tmp_path / "v6-hydrated.sqlite"
     with closing(open_connection(hydrated)):
         pass
     with lake_session() as session:
@@ -208,10 +202,10 @@ def test_legacy_hydrates_nulls_and_new_publication_is_v5(old_release, tmp_path):
     with closing(sqlite3.connect(hydrated)) as c:
         rows = c.execute(
             "SELECT financing_lease_repayments_cash_effect,"
-            "financing_noncontrolling_dividends_cash_effect,reported_ordinary_share_basis,ocf_unearned_revenue_cash_effect "
+            "financing_noncontrolling_dividends_cash_effect,reported_ordinary_share_basis,ocf_unearned_revenue_cash_effect,ocf_construction_advances_cash_effect "
             "FROM edinet_metrics ORDER BY asof_date"
         ).fetchall()
-    assert rows[0] == (lease, dividend, old_evidence, None)
+    assert rows[0] == (lease, dividend, old_evidence, -12, None)
     assert rows[1][:2] == (lease, dividend)
     assert decode_ordinary_share_basis(rows[1][2]) == decode_ordinary_share_basis(SHARE_EVIDENCE)
-    assert rows[1][3] == -32
+    assert rows[1][3:] == (-12, -32)

@@ -104,6 +104,7 @@ def integration(tmp_path, monkeypatch):
                 generation_id=kwargs["generation_id"],
                 as_of=kwargs["as_of"],
                 evaluation_time=datetime(2026, 10, 25, tzinfo=UTC),
+                producer_recipe_sha256=kwargs["producer_recipe_sha256"],
                 inputs={
                     "market": InputSnapshot(
                         kind="lake_release", reference="new-release", sha256="a" * 64

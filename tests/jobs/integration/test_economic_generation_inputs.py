@@ -299,6 +299,9 @@ def test_economic_fixed_input_failure_does_not_publish_generation_or_lake(
     "mode",
     [
         "identical",
+        "git-only",
+        "producer-recipe-changed",
+        "prior-recipe-missing",
         "new-economic",
         "new-price",
         "prior-growth-window",
@@ -323,12 +326,28 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
 
     args = integration
     store = args["store"]
-    prior = job.integrate_models(
-        **{**args, "growth_start": DAY if mode == "prior-growth-window" else None}
-    )
+    monkeypatch.setattr(job, "producer_recipe_sha256", lambda: "a" * 64)
+    with monkeypatch.context() as previous:
+        if mode == "prior-recipe-missing":
+            generate = job.read_and_generate_models
+
+            def old_generation(**kwargs):
+                kwargs.pop("producer_recipe_sha256")
+                return generate(**kwargs)
+
+            previous.setattr(job, "read_and_generate_models", old_generation)
+        prior = job.integrate_models(
+            **{**args, "growth_start": DAY if mode == "prior-growth-window" else None}
+        )
     base = job.read_machine_current(store)
     original_runs = args["runs"].read_bytes()
     assert base.pointer is not None
+    before = require_runs_publication(base.pointer, args["runs"])
+    assert before.producer_recipe_sha256 == (None if mode == "prior-recipe-missing" else "a" * 64)
+    if mode == "git-only":
+        monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "b" * 40)
+    if mode == "producer-recipe-changed":
+        monkeypatch.setattr(job, "producer_recipe_sha256", lambda: "b" * 64)
 
     class FixtureTransport:
         def __new__(
@@ -443,7 +462,7 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
     assert result["asof"] == DAY.isoformat()
     assert result["requested_asof"] == old.isoformat()
     current = job.read_machine_current(store)
-    if mode in {"identical", "failure"}:
+    if mode in {"identical", "failure", "git-only"}:
         assert result["retained_current"] is True
         assert current == base
         assert current.payload == base.payload
@@ -482,7 +501,11 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
         assert not result.get("retained_current")
         assert current != base
         assert current.pointer is not None
-        assert require_runs_publication(current.pointer, args["runs"]).as_of == DAY
+        after = require_runs_publication(current.pointer, args["runs"])
+        assert after.as_of == DAY
+        assert after.producer_recipe_sha256 == (
+            "b" * 64 if mode == "producer-recipe-changed" else "a" * 64
+        )
         assert read_generation(prior["generation_id"], path=args["runs"]) is None
         if mode == "new-price":
             with closing(sqlite3.connect(args["market"])) as conn:

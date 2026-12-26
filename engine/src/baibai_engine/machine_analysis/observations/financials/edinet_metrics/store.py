@@ -58,7 +58,7 @@ _METRIC_SELECT = (
     "capex_ppe_reported, capex_intangible_reported, "
     "financing_lease_repayments_cash_effect, "
     "financing_noncontrolling_dividends_cash_effect, reported_ordinary_share_basis, "
-    "ocf_unearned_revenue_cash_effect"
+    "ocf_unearned_revenue_cash_effect, ocf_construction_advances_cash_effect"
 )
 
 

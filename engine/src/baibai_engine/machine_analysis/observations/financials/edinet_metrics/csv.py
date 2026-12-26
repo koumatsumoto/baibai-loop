@@ -78,7 +78,9 @@ def parse_csv_zip_metric_record(
     investment_securities = _single_metric(rows, _TAGS["investment_securities"])
     equity = _single_metric(rows, _TAGS["equity"])
     total_assets = _single_metric(rows, _TAGS["total_assets"])
-    debt, debt_failures = _debt_metric(rows, accounting_standard=accounting_standard)
+    debt, debt_failures = _debt_metric(
+        rows, statement_rows=statement_rows, accounting_standard=accounting_standard
+    )
     failures.extend(debt_failures)
     depreciation = _depreciation_metric(rows)
     capex = _capex_metric(rows)
@@ -164,6 +166,7 @@ def parse_csv_zip_metric_record(
         ocf_contract_liabilities_cash_effect=details.get("ocf_contract_liabilities_cash_effect"),
         ocf_advances_received_cash_effect=details.get("ocf_advances_received_cash_effect"),
         ocf_unearned_revenue_cash_effect=details.get("ocf_unearned_revenue_cash_effect"),
+        ocf_construction_advances_cash_effect=details.get("ocf_construction_advances_cash_effect"),
         ocf_other_payables_cash_effect=details.get("ocf_other_payables_cash_effect"),
         capex_ppe_reported=details.get("capex_ppe_reported"),
         capex_intangible_reported=details.get("capex_intangible_reported"),
@@ -239,6 +242,9 @@ _IFRS_BORROWINGS_COMPONENTS = (
 _IFRS_ELEMENTS = _IFRS_ALIASES.keys() | set(_IFRS_DEBT_COMPONENTS + _IFRS_BORROWINGS_COMPONENTS)
 
 
+# ガス事業会計規則の１年内固定負債は、期限の分類であって利子負担の分類ではない。
+_GAS_MIXED_CURRENT_LIABILITY = "jppfs_cor:CurrentPortionOfNoncurrentLiabilitiesCLGAS"
+
 _JP_BANK_LOAN_COMPONENTS = (
     "jppfs_cor:ShortTermLoansPayable",
     "jppfs_cor:CurrentPortionOfLongTermLoansPayable",
@@ -304,8 +310,13 @@ _TAGS: dict[str, tuple[str, ...]] = {
 _COMBINED_RECEIVABLES_TAG = (
     "jppfs_cor:DecreaseIncreaseInAccountsReceivableTradeAndContractAssetsOpeCF"
 )
-# A separate reported detail, not an alias or an economic addend to other obligations.
-_UNEARNED_REVENUE_TAG = "jppfs_cor:IncreaseDecreaseInUnearnedRevenueOpeCF"
+# Separate reported details, not aliases or economic addends to other obligations.
+_JGAAP_REPORTED_CASH_DETAIL_TAGS = {
+    "ocf_unearned_revenue_cash_effect": "jppfs_cor:IncreaseDecreaseInUnearnedRevenueOpeCF",
+    "ocf_construction_advances_cash_effect": (
+        "jppfs_cor:IncreaseDecreaseInAdvancesReceivedOnUncompletedConstructionContractsOpeCFCNS"
+    ),
+}
 
 
 def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
@@ -568,7 +579,10 @@ def _sum_metric(rows: Sequence[Mapping[str, str]], tags: tuple[str, ...]) -> flo
 
 
 def _debt_metric(
-    rows: Sequence[Mapping[str, str]], *, accounting_standard: _DeclaredAccountingStandard | None
+    rows: Sequence[Mapping[str, str]],
+    *,
+    statement_rows: Sequence[Mapping[str, str]],
+    accounting_standard: _DeclaredAccountingStandard | None,
 ) -> tuple[float | None, tuple[str, ...]]:
     balances = [
         row
@@ -613,6 +627,39 @@ def _debt_metric(
         # Ignoring a known nonzero/unresolved balance would turn a supported
         # subtotal into complete debt and an exact cash-minus-debt result.
         return None, failures
+    # The mixed account cannot establish a statement scope or accounting basis.
+    selected_contexts = {_row_context(row) for row in balances}
+    mixed_facts = [
+        row
+        for row in statement_rows
+        if _row_element(row) == _GAS_MIXED_CURRENT_LIABILITY
+        and _row_context(row) in selected_contexts
+    ]
+    if mixed_facts and (
+        any(row.get("ユニットID") != "JPY" for row in mixed_facts)
+        or _single_metric(mixed_facts, (_GAS_MIXED_CURRENT_LIABILITY,)) != 0
+    ):
+        # The current portion may include non-interest-bearing liabilities; never add
+        # the combined amount to individually identified debt, even when documented.
+        mixed_failure = (f"mixed_debt_component:{_GAS_MIXED_CURRENT_LIABILITY}",)
+        debt_tags = _TAGS["debt_components"]
+        facts = [row for row in balances if _row_element(row) in debt_tags]
+        if any(row.get("ユニットID") != "JPY" for row in facts):
+            return None, mixed_failure
+        reported = _metric_values(facts, debt_tags)
+        # Explicit nil is not zero, but does not negate other disjoint confirmed balances.
+        if any(
+            reported[_row_element(row)] is None and (row.get("値") or "").strip() != "－"
+            for row in facts
+        ):
+            return None, mixed_failure
+        amounts = [amount for amount in reported.values() if amount is not None]
+        if any(not isfinite(amount) or amount < 0 for amount in amounts):
+            return None, mixed_failure
+        lower_bound = sum(amounts)
+        if not isfinite(lower_bound) or lower_bound <= 0:
+            return None, mixed_failure
+        return lower_bound, (*mixed_failure, REPORTED_DEBT_LOWER_BOUND)
     reported_debt = _sum_metric(rows, _TAGS["debt_components"])
     if reported_debt is not None or accounting_standard != "Japan GAAP":
         return reported_debt, ()
@@ -724,11 +771,12 @@ def _operating_cash_details(
             value = _single_metric(current, (_COMBINED_RECEIVABLES_TAG,))
             if value is not None and isfinite(value):
                 details[receivables] = value
-        # Preserve the reported line separately. Contract liabilities may be
-        # presented as unearned revenue; their amounts are not additive by default.
-        value = _single_metric(current, (_UNEARNED_REVENUE_TAG,))
-        if value is not None and isfinite(value):
-            details["ocf_unearned_revenue_cash_effect"] = value
+        # Present separately; prior-period timing and overlapping obligations
+        # cannot justify another deduction from the reported total.
+        for field, tag in _JGAAP_REPORTED_CASH_DETAIL_TAGS.items():
+            value = _single_metric(current, (tag,))
+            if value is not None and isfinite(value):
+                details[field] = value
     return details
 
 

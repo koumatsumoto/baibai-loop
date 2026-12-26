@@ -311,6 +311,25 @@ forbidden_modules = ["baibai_engine.investment_judgment", "baibai_engine.cli.app
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "Machine recipe excludes independent opportunity publication"
+type = "forbidden"
+# This transitive boundary justifies excluding the reviewed-opportunity publisher
+# from the Market/Runs producer recipe. The command dispatcher is not a generator.
+source_modules = [
+  "baibai_jobs.acquisition",
+  "baibai_jobs.integration",
+  "baibai_jobs.maintenance",
+  "baibai_jobs.schedule",
+  "baibai_jobs.publication.lease",
+  "baibai_jobs.publication.machine_current",
+  "baibai_jobs.publication.machine_pull",
+  "baibai_jobs.publication.snapshot_cli",
+  "baibai_jobs.publication.snapshot_publication",
+  "baibai_jobs.publication.snapshot_release",
+]
+forbidden_modules = ["baibai_jobs.publication.opportunities"]
+
+[[tool.importlinter.contracts]]
 name = "calendar reads cannot reach writer or CLI modules"
 type = "forbidden"
 source_modules = ["baibai_engine.machine_analysis.observations.prices.calendar_context"]
