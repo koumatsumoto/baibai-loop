@@ -22,6 +22,7 @@ from baibai_engine.storage.objects.r2 import (
     PinnedDownloadStore,
     RemoteObject,
 )
+from baibai_engine.storage.snapshots.identity import source_repo_root
 from baibai_engine.storage.snapshots.immutable import ImmutableInstallError, install_immutable_file
 from baibai_engine.storage.snapshots.sources import sha256_file, upload_checksums
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
@@ -325,15 +326,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         archive_path = args.local_archive_dir.resolve()
-        if any(
-            archive_path.is_relative_to(root)
-            for root in (
-                Path.cwd().resolve(),
-                Path(tempfile.gettempdir()).resolve(),
-                # Reject the system temp even when TMPDIR is redirected.
-                Path("/tmp").resolve(),  # nosec B108
-            )
-        ):
+        cwd = Path.cwd().resolve()
+        checkout = next((path for path in (cwd, *cwd.parents) if (path / ".git").exists()), None)
+        forbidden: tuple[Path, ...] = (
+            source_repo_root(),
+            Path(tempfile.gettempdir()).resolve(),
+            # Reject the system temp even when TMPDIR is redirected.
+            Path("/tmp").resolve(),  # nosec B108
+        )
+        if checkout is not None:
+            forbidden += (checkout,)
+        if any(archive_path.is_relative_to(root) for root in forbidden):
             raise ValueError(
                 "local App archive must be outside the working checkout and temporary directories"
             )

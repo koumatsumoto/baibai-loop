@@ -12,6 +12,7 @@ import pytest
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
+from baibai_engine.storage.snapshots.identity import source_repo_root
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.schema import SCHEMA_SQL
@@ -336,7 +337,9 @@ def test_cli_refuses_temporary_or_checkout_archive_before_opening_r2(tmp_path, m
     monkeypatch.setattr(
         "baibai_jobs.maintenance.application_cutover_v32.Boto3R2Store", unexpected_r2
     )
-    for directory in (Path(tempfile.gettempdir()) / "archive", Path.cwd() / "archive"):
+    root = source_repo_root()
+    monkeypatch.chdir(root / "jobs")
+    for directory in (Path(tempfile.gettempdir()) / "archive", root / "stores" / "archive"):
         assert (
             main(
                 [
@@ -348,3 +351,32 @@ def test_cli_refuses_temporary_or_checkout_archive_before_opening_r2(tmp_path, m
             )
             == 1
         )
+
+
+@pytest.mark.parametrize("from_home", [False, True])
+def test_cli_allows_durable_path_outside_checkout_even_from_subdirectory(
+    tmp_path, monkeypatch, from_home
+):
+    opened = []
+
+    def mark_r2_open(**kwargs):
+        opened.append(True)
+        raise LakePublishError("test reached R2 setup before any archive creation")
+
+    monkeypatch.setattr(
+        "baibai_jobs.maintenance.application_cutover_v32.Boto3R2Store", mark_r2_open
+    )
+    monkeypatch.chdir(Path.home() if from_home else source_repo_root() / "jobs")
+    private_directory = Path.home() / ".local" / "share" / "baibai-loop-test-archive-not-created"
+    assert (
+        main(
+            [
+                "--output",
+                str(tmp_path / "candidate.sqlite"),
+                "--local-archive-dir",
+                str(private_directory),
+            ]
+        )
+        == 1
+    )
+    assert opened == [True]
