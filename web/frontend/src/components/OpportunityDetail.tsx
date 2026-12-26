@@ -113,7 +113,9 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
   const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
-  const hasEvidenceLinks = evidence.some(source => source.url)
+  const linkedEvidence = evidence.filter(source => source.url !== undefined)
+  const otherEvidence = evidence.filter(source => source.url === undefined)
+  const hasEvidenceLinks = linkedEvidence.length > 0
   return (
     <SectionCard
       title={item.company_name ? `${item.company_name} · ${code}` : code}
@@ -192,13 +194,23 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
         {evidence.length > 0 && (
           <section className="grid gap-2">
             <h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>
-            <ul className="grid gap-1">
-              {evidence.map(({ label, url }, index) => (
-                <li key={`${index}:${label}`}>
-                  {url ? <a className={EVIDENCE_LINK_CLASS} href={url} rel="noreferrer noopener" target="_blank">{label}</a> : label}
-                </li>
-              ))}
-            </ul>
+            {hasEvidenceLinks && (
+              <ul className="grid gap-1">
+                {linkedEvidence.map(({ label, url }, index) => (
+                  <li key={`${index}:${label}`}>
+                    <a className={EVIDENCE_LINK_CLASS} href={url} rel="noreferrer noopener" target="_blank">{label}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {otherEvidence.length > 0 && (
+              <details className="type-body">
+                <CardDisclosureSummary>{hasEvidenceLinks ? 'その他の参照資料' : '参照資料'}</CardDisclosureSummary>
+                <ul className="grid gap-1 text-muted-foreground">
+                  {otherEvidence.map(({ label }, index) => <li key={`${index}:${label}`}>{label}</li>)}
+                </ul>
+              </details>
+            )}
           </section>
         )}
       </div>
