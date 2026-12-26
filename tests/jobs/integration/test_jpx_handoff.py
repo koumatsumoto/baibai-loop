@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -258,18 +259,18 @@ def test_capital_action_handoff_keeps_receipts_and_defers_model_cutoffs(
     )
     with closing(open_connection(target)) as conn:
         assert read_complete_bundle(conn, bundle).responses[0].response.body == body
-        assert not capital_action_pdf.read_capital_actions(
+        assert not capital_action_pdf.read_capital_action_observations(
             conn, as_of=published - timedelta(days=1), tickers=[ticker], known_at=received
-        )
-        assert not capital_action_pdf.read_capital_actions(
+        ).completed
+        assert not capital_action_pdf.read_capital_action_observations(
             conn,
             as_of=date(2026, 11, 12),
             tickers=[ticker],
             known_at=received - timedelta(microseconds=1),
-        )
-        actions = capital_action_pdf.read_capital_actions(
+        ).completed
+        actions = capital_action_pdf.read_capital_action_observations(
             conn, as_of=published, tickers=[ticker], known_at=received
-        )
+        ).completed
         if case == "planned":
             assert not actions
         else:
@@ -277,3 +278,95 @@ def test_capital_action_handoff_keeps_receipts_and_defers_model_cutoffs(
             assert actions[ticker][0].received_at == received
             if case == "subsequent":
                 assert actions[ticker][0].effective_date == date(2026, 8, 31)
+
+
+@pytest.mark.parametrize("resource_matches", [True, False])
+def test_listed_successor_plan_receipt_is_additive_not_a_completed_conversion(
+    tmp_path, monkeypatch, resource_matches
+):
+    # The parser's source-specific facts have their own tests. This verifies
+    # dispatch, actual receipt clocks, raw readback and separation of the
+    # handoff classification from the existing completed-share reader.
+    from baibai_engine.machine_analysis.observations.disclosures.listed_successor import (
+        ListedSuccessorParticipant,
+        ListedSuccessorPlanEvidence,
+    )
+    from baibai_jobs.publication.jpx_verification import capture_publication
+
+    source, stage, target = (tmp_path / name for name in ("source", "stage", "target"))
+    url = "https://www2.jpx.co.jp/disc/12340/140120261001000001.pdf"
+    disclosure = "20261001000001"
+    resource = "pdf:" + (disclosure if resource_matches else "20261001000002")
+    body = b"%PDF-synthetic-listed-successor"
+    received = datetime(2026, 10, 1, 15, 10, tzinfo=UTC)
+    capture_day = date(2026, 10, 2)
+
+    class Reader:
+        def __init__(self, content):
+            self.pages = [
+                SimpleNamespace(extract_text=lambda: "2026年10月1日コード:1234上場会社名")
+            ]
+
+    monkeypatch.setattr(capital_action_pdf, "PdfReader", Reader)
+
+    plan = ListedSuccessorPlanEvidence(
+        source_ticker="1234",
+        participants=(
+            ListedSuccessorParticipant("1234", "甲株式会社", "1.2"),
+            ListedSuccessorParticipant("5678", "乙株式会社", "1"),
+        ),
+        source_url=url,
+        source_sha256=hashlib.sha256(body).hexdigest(),
+        disclosure_number=disclosure,
+        received_at=received,
+        published_on=date(2026, 10, 1),
+        initial_agreement_on=date(2026, 9, 1),
+        successor_legal_name="甲乙ホールディングス株式会社",
+        planned_effective_date=date(2027, 1, 4),
+        planned_last_trading_date=date(2026, 12, 28),
+        planned_delisting_date=date(2026, 12, 29),
+        planned_listing_date=date(2027, 1, 4),
+        listing_market="プライム",
+        conditions=("shareholder_approval", "regulatory_approval"),
+    )
+
+    def extract(content, *, source_url, received_at, as_of, known_at):
+        assert (content, source_url, received_at, as_of, known_at) == (
+            body,
+            url,
+            received,
+            capture_day,
+            received,
+        )
+        return plan
+
+    monkeypatch.setattr(capital_action_pdf, "extract_listed_successor_plan", extract)
+    with closing(open_connection(source)) as conn:
+        bundle = create_bundle(
+            conn, "capital_actions", date(2026, 10, 1), received, ((resource, url),)
+        )
+        retain_bundle_response(
+            conn, bundle, resource, JPXResponse(url, received, "application/pdf", body)
+        )
+        complete_bundle(conn, bundle)
+    selected = export_handoff(source, stage, since=received, collection="capital_actions")
+    assert selected == (bundle,)
+    result = import_handoff(stage, target, selected, collection="capital_actions")
+    assert result.complete is resource_matches
+    assert result.report["raw_rows_added"] == 2
+    assert len(result.report["projection_failures"]) == (0 if resource_matches else 1)
+    assert (
+        import_handoff(stage, target, selected, collection="capital_actions").report[
+            "raw_rows_added"
+        ]
+        == 0
+    )
+    with closing(open_connection(target)) as conn:
+        assert read_complete_bundle(conn, bundle).responses[0].response.body == body
+        if resource_matches:
+            assert not capital_action_pdf.read_capital_action_observations(
+                conn, as_of=capture_day, tickers=["1234"], known_at=received
+            ).completed
+    scopes = capture_publication(target, [bundle])
+    assert set(scopes) == {"jpx.source_bundles", "jpx.source_responses"}
+    assert all(scope["rows"] == 1 for scope in scopes.values())

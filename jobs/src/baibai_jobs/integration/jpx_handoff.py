@@ -23,7 +23,7 @@ from baibai_engine.machine_analysis.observations.disclosures.delistings import D
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import JPXProviderError
 from baibai_engine.machine_analysis.observations.disclosures.jpx_rebuild import rebuild_jpx_snapshot
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
-    extract_completed_conversion,
+    extract_capital_action_observation,
 )
 from baibai_engine.machine_analysis.observations.financials.forecast_pdf import extract_forecast_pdf
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import extract_pdf
@@ -138,17 +138,17 @@ def import_handoff(
                             raise ValueError("financial PDF media type differs from its collection")
                         prefix = "pdf:"
                         if collection == "capital_actions":
-                            action = extract_completed_conversion(
+                            observation = extract_capital_action_observation(
                                 response.body,
                                 source_url=response.requested_url,
                                 received_at=response.received_at,
-                                # Import classifies retained originals at capture, not
-                                # the model evaluation date or bundle selection date.
+                                # Classify at capture, not the model evaluation or bundle date.
                                 as_of=response.received_at.astimezone(JST).date(),
+                                known_at=response.received_at,
                             )
-                            if action is None:
+                            if observation is None:
                                 raise ValueError("unsupported capital action PDF")
-                            disclosure_number = action.disclosure_number
+                            disclosure_number = observation.disclosure_number
                         else:
                             prefix = (
                                 "forecast:"

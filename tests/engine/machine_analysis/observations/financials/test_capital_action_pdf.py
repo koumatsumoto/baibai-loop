@@ -91,15 +91,15 @@ def test_reader_only_uses_retained_evidence_known_at_cutoff(tmp_path, monkeypatc
             JPXResponse(URL, CLOCK, "application/pdf", b"%PDF-synthetic"),
         )
         complete_bundle(conn, bundle)
-        assert not subject.read_capital_actions(
+        assert not subject.read_capital_action_observations(
             conn, as_of=CLOCK.date(), tickers=["5838"], known_at=CLOCK.replace(day=1)
-        )
-        assert not subject.read_capital_actions(
+        ).completed
+        assert not subject.read_capital_action_observations(
             conn, as_of=CLOCK.date().replace(day=30, month=9), tickers=["5838"], known_at=CLOCK
-        )
-        assert subject.read_capital_actions(
+        ).completed
+        assert subject.read_capital_action_observations(
             conn, as_of=CLOCK.date(), tickers=["5838"], known_at=CLOCK
-        )["5838"] == (action,)
+        ).completed["5838"] == (action,)
 
 
 @pytest.fixture
@@ -202,15 +202,15 @@ def test_late_disclosure_reader_respects_both_publication_and_exact_receipt_cuto
             JPXResponse(url, receipt, "application/pdf", b"%PDF-synthetic-excerpts"),
         )
         complete_bundle(conn, bundle)
-        assert not subject.read_capital_actions(
+        assert not subject.read_capital_action_observations(
             conn, as_of=date(2026, 9, 1), tickers=["7640"], known_at=receipt
-        )
-        assert not subject.read_capital_actions(
+        ).completed
+        assert not subject.read_capital_action_observations(
             conn,
             as_of=date(2026, 11, 12),
             tickers=["7640"],
             known_at=receipt.replace(hour=11, minute=59, second=59, microsecond=999999),
-        )
-        assert subject.read_capital_actions(
+        ).completed
+        assert subject.read_capital_action_observations(
             conn, as_of=date(2026, 11, 12), tickers=["7640"], known_at=receipt
-        )["7640"] == (action,)
+        ).completed["7640"] == (action,)

@@ -60,7 +60,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observation_population,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
-    read_capital_actions,
+    read_capital_action_observations,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     select_cash_bridge_sources,
@@ -521,8 +521,8 @@ def read_and_generate_models(
         forecast_pdfs = read_forecast_pdfs(
             connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
         )
-        capital_actions = read_capital_actions(
-            connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
+        capital_action_observations = read_capital_action_observations(
+            connection, as_of=as_of, tickers=subjects, known_at=cutoff
         )
         nonpublic_events = read_nonpublic_events(connection, as_of=as_of, cutoff=cutoff)
         _phase_progress("pdf_financials", phase_started)
@@ -556,6 +556,8 @@ def read_and_generate_models(
             ticker = prices.ticker
             if (event := nonpublic_events.get(ticker)) is not None:
                 prices.context["nonpublic_event"] = event
+            if (plan := capital_action_observations.listed_successor_plans.get(ticker)) is not None:
+                prices.context["listed_successor_plan"] = asdict(plan)
             yield CompanyModelInputs(
                 ticker=ticker,
                 financial_documents=documents.get(ticker, ()),
@@ -571,7 +573,7 @@ def read_and_generate_models(
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
                 forecast_pdfs=forecast_pdfs.get(ticker, ()),
-                capital_actions=capital_actions.get(ticker, ()),
+                capital_actions=capital_action_observations.completed.get(ticker, ()),
                 price_path=prices.price_path,
                 market_context=prices.context,
             )
@@ -646,7 +648,7 @@ def read_and_generate_models(
             ),
             **({"us_industry": us_industry_context} if us_industry_context is not None else {}),
         },
-        market_context_revision="shared-market-context-v22-nonpublic-designation",
+        market_context_revision="shared-market-context-v23-listed-successor-plan",
         shared_market_context_revision="shared-market-context-v24-sector-member-observation-date",
         growth_start=growth_start,
     )
