@@ -462,10 +462,8 @@ def retain_dataset_snapshot(
         if origin is None or origin.release_manifest_sha256 != proof.release_sha256:
             return None
         # A different count already proves change. Equality still requires all values.
-        if (
-            connection.execute(f"SELECT COUNT(*) FROM {dataset.sqlite_table}").fetchone()[0]
-            != proof.rows
-        ):  # nosec B608
+        count_sql = f"SELECT COUNT(*) FROM {dataset.sqlite_table}"  # nosec B608
+        if connection.execute(count_sql).fetchone()[0] != proof.rows:
             return None
         started = _phase_progress(f"retain.{dataset.name}")
         names = ", ".join(column.name for column in dataset.columns)
