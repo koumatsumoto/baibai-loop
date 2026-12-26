@@ -31,7 +31,15 @@ def test_research_cli_exposes_research_inputs_without_trade_instructions() -> No
 
 
 def test_opportunity_cli_exposes_evidence_and_reviewed_assessments() -> None:
-    expected = {"evidence", "draft", "digest", "save", "list", "retained-jp-close"}
+    expected = {
+        "evidence",
+        "draft",
+        "digest",
+        "save",
+        "list",
+        "retained-jp-close",
+        "retained-edinet-own-shares",
+    }
     assert _choices(build_opportunity_parser()) == expected
 
 
