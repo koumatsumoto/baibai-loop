@@ -68,6 +68,7 @@ from baibai_engine.machine_analysis.observations.trading_activity.storage_contra
     JQUANTS_SHORT_SALE_REPORTS_DDL,
     JQUANTS_WEEKLY_MARGIN_DDL,
 )
+from baibai_engine.storage.sqlite.read import written_schema_version
 from baibai_engine.storage.sqlite.source_cache.storage_contracts import (
     LAKE_STORE_ORIGIN_DDL,
     SOURCE_COVERAGE_DDL,
@@ -157,7 +158,7 @@ def open_connection(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     try:
         # Missing tables do not turn an already written schema into a fresh database.
-        if conn.execute("PRAGMA user_version").fetchone()[0] != 0 or _existing_tables(conn):
+        if written_schema_version(conn) is not None:
             validate_current_schema(conn)
         else:
             conn.executescript(
