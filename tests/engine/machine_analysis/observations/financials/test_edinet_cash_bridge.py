@@ -192,7 +192,15 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         standard=standard,
         basis=basis,
         annual_case={"extra_rows": [(cash_concept, "CurrentYearInstant" + suffix, "JPY", "350")]},
-        extra_rows=[(cash_concept, "InterimInstant" + suffix, "JPY", "425")],
+        extra_rows=[
+            (cash_concept, "InterimInstant" + suffix, "JPY", "425"),
+            (
+                "jpigp_cor:IncreaseDecreaseInTradePayablesOpeCFIFRS",
+                "InterimDuration" + suffix,
+                "JPY",
+                "83",
+            ),
+        ],
     )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
     reads = []
@@ -293,6 +301,22 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
             "amount_jpy": 425,
         }
     ]
+    interim = cf["periods"]["interim"]
+    if standard == "IFRS":
+        assert interim["reported_working_capital_facts"] == [
+            {
+                "source_concept": "jpigp_cor:IncreaseDecreaseInTradePayablesOpeCFIFRS",
+                "source_context": "InterimDuration" + suffix,
+                "amount_jpy": 83,
+            }
+        ]
+        assert (
+            interim["working_capital_read_semantics"] == "reported_lines_not_additive_or_normalized"
+        )
+    else:
+        assert "reported_working_capital_facts" not in interim
+    assert "reported_working_capital_ttm_evidence" not in cf
+    assert "reported_working_capital_facts" not in cf["periods"]["annual"]
     assert len(reads) == 2
     # A missing retained object affects only this requested supplement, not other observations.
     store.delete_object(reads[0])
@@ -819,3 +843,104 @@ def test_note_with_no_qualified_current_fact_does_not_create_balance_evidence(
     result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
     assert "reported_cash_balance_evidence" not in result
     assert result["arithmetic_fcf"] == 115
+
+
+@pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
+def test_ifrs_working_capital_retains_separate_reported_lines_by_period(
+    tmp_path, monkeypatch, basis
+):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_suffix = "" if suffix else "_NonConsolidatedMember"
+    recv = "jpigp_cor:DecreaseIncreaseInTradeReceivablesOpeCFIFRS"
+    combined_recv = "jpigp_cor:DecreaseIncreaseInTradeAndOtherReceivablesOpeCFIFRS"
+    assets = "jpigp_cor:DecreaseIncreaseInContractAssetsOpeCFIFRS"
+    inventory = "jpigp_cor:DecreaseIncreaseInInventoriesOpeCFIFRS"
+    pay = "jpigp_cor:IncreaseDecreaseInTradePayablesOpeCFIFRS"
+    combined_pay = "jpigp_cor:IncreaseDecreaseInTradeAndOtherPayablesOpeCFIFRS"
+    contracts = "jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS"
+    other = "jpigp_cor:OtherChangesInWorkingCapitalOpeCFIFRS"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        basis=basis,
+        annual_case={"cash_facts": {"CurrentYearDuration": [(contracts, "JPY", "60")]}},
+        cash_facts={
+            "InterimDuration": [
+                (recv, "JPY", "17"),
+                (combined_recv, "JPY", "21"),
+                (assets, "JPY", "-8"),
+                (inventory, "JPY", "-50"),
+                (inventory, "JPY", "-50"),  # repeat of one source line, not a sum
+                (pay, "JPY", "-"),
+                (combined_pay, "JPY", "41"),
+                (contracts, "JPY", "－"),
+                (other, "JPY", "22"),
+                (other, "USD", "22"),  # conflicting unit suppresses only this line
+            ],
+            "Prior1InterimDuration": [
+                (recv, "JPY", "-4"),
+                (inventory, "JPY", "12"),
+                (inventory, "JPY", "13"),  # conflicting values are unknown
+                (other, "JPY", "5"),
+            ],
+        },
+        extra_rows=[
+            (contracts, "InterimDuration" + other_suffix, "JPY", "999"),
+            (contracts, "InterimInstant" + suffix, "JPY", "999"),
+            (contracts, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            (
+                "jppfs_cor:IncreaseDecreaseInContractLiabilitiesOpeCF",
+                "InterimDuration" + suffix,
+                "JPY",
+                "999",
+            ),
+            (
+                "issuer_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS",
+                "InterimDuration" + suffix,
+                "JPY",
+                "999",
+            ),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    assert result["reported_cash_ttm_evidence"] == []
+    assert "reported_working_capital_ttm_evidence" not in result
+    for name, context, expected in (
+        ("annual", "CurrentYearDuration", {contracts: 60}),
+        (
+            "interim",
+            "InterimDuration",
+            {recv: 17, combined_recv: 21, assets: -8, inventory: -50, pay: 0, combined_pay: 41},
+        ),
+        ("comparative_interim", "Prior1InterimDuration", {recv: -4, other: 5}),
+    ):
+        period = result["periods"][name]
+        assert (
+            period["working_capital_read_semantics"] == "reported_lines_not_additive_or_normalized"
+        )
+        assert period["reported_working_capital_facts"] == [
+            {"source_concept": key, "source_context": context + suffix, "amount_jpy": amount}
+            for key, amount in sorted(expected.items())
+        ]
+        assert "reported_working_capital_amounts" not in period
+
+
+def test_ifrs_working_capital_does_not_establish_missing_cfo(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        prior=("－", "-7", "-3"),
+        cash_facts={
+            "Prior1InterimDuration": [
+                ("jpigp_cor:DecreaseIncreaseInInventoriesOpeCFIFRS", "JPY", "45")
+            ]
+        },
+    )
+    result = read_cash_bridge(
+        "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
+    )
+    assert result is not None
+    assert result["arithmetic_fcf"] is None
+    assert "reported_working_capital_facts" not in result["periods"]["comparative_interim"]

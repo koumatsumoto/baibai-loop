@@ -149,6 +149,21 @@ def _integer_amount(raw: str | None) -> int | None:
         return None
 
 
+# These exact IFRS operating cash effects occur in the source statements, but
+# the wider trade-and-other lines are not aliases for trade-only lines. Keep
+# each reported line independently; neither overlap nor recurrence is proven.
+_IFRS_WORKING_CAPITAL_CONCEPTS = (
+    "jpigp_cor:DecreaseIncreaseInTradeReceivablesOpeCFIFRS",
+    "jpigp_cor:DecreaseIncreaseInTradeAndOtherReceivablesOpeCFIFRS",
+    "jpigp_cor:DecreaseIncreaseInContractAssetsOpeCFIFRS",
+    "jpigp_cor:DecreaseIncreaseInInventoriesOpeCFIFRS",
+    "jpigp_cor:IncreaseDecreaseInTradePayablesOpeCFIFRS",
+    "jpigp_cor:IncreaseDecreaseInTradeAndOtherPayablesOpeCFIFRS",
+    "jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS",
+    "jpigp_cor:OtherChangesInWorkingCapitalOpeCFIFRS",
+)
+
+
 # JGAAP has distinct balance-sheet deposits and cash-flow equivalents. IFRS
 # reports the cash-equivalent concept itself; do not alias it to deposits.
 _BALANCE_CASH_CONCEPTS: dict[
@@ -247,6 +262,7 @@ class Period(BaseModel):
     context: str
     amounts: dict[str, int | None]
     reported_cash_amounts: dict[str, int]
+    reported_working_capital_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -256,11 +272,28 @@ def _cash_detail(concept: str, amount: int) -> dict[str, object]:
 
 def _period_payload(period: Period) -> dict[str, object]:
     return {
-        **period.model_dump(mode="json", exclude={"reported_cash_amounts"}),
+        **period.model_dump(
+            mode="json", exclude={"reported_cash_amounts", "reported_working_capital_amounts"}
+        ),
         "reported_cash_facts": [
             {**_cash_detail(concept, amount), "source_context": period.context}
             for concept, amount in sorted(period.reported_cash_amounts.items())
         ],
+        **(
+            {
+                "reported_working_capital_facts": [
+                    {
+                        "source_concept": concept,
+                        "source_context": period.context,
+                        "amount_jpy": amount,
+                    }
+                    for concept, amount in sorted(period.reported_working_capital_amounts.items())
+                ],
+                "working_capital_read_semantics": "reported_lines_not_additive_or_normalized",
+            }
+            if period.reported_working_capital_amounts
+            else {}
+        ),
     }
 
 
@@ -319,6 +352,11 @@ def _periods(
             reported_cash_amounts=exact_jpy_amounts(
                 rows, reported_cash_concepts(standard), context, _integer_amount
             ),
+            reported_working_capital_amounts=exact_jpy_amounts(
+                rows, _IFRS_WORKING_CAPITAL_CONCEPTS, context, _integer_amount
+            )
+            if standard == "IFRS" and amounts["operating_cash_flow"] is not None
+            else {},
         )
 
     if annual:
