@@ -78,6 +78,26 @@ def test_backup_captures_uncheckpointed_wal_without_changing_source(tmp_path: Pa
             assert snapshot.execute("SELECT count(*) FROM ledger_meta").fetchone()[0] == 1
 
 
+def test_backup_with_repeated_checkpoint_id_preserves_existing_generations(tmp_path):
+    path = tmp_path / "app.sqlite"
+    backups = tmp_path / "backups"
+    initialize_database(path)
+    instant = datetime.fromisoformat("2026-08-29T12:00:00+09:00")
+    first = backup_database(path, backup_dir=backups, now=instant)
+    backup_database(path, backup_dir=backups, now=instant + timedelta(minutes=1))
+    assert first is not None
+    kept = {item.name: item.read_bytes() for item in backups.iterdir()}
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("CREATE TABLE later (value TEXT)")
+
+    # Do not replace the old generation under the same timestamp, and do not
+    # run retention (keep=1) when no new checkpoint was accepted.
+    with pytest.raises(FileExistsError, match="output already exists"):
+        backup_database(path, backup_dir=backups, now=instant, keep=1)
+
+    assert {item.name: item.read_bytes() for item in backups.iterdir()} == kept
+
+
 def test_failed_backup_validation_preserves_generations_and_next_success_retention(
     tmp_path: Path,
 ) -> None:
@@ -137,7 +157,7 @@ def test_interrupted_backup_cleans_temporary_generation(tmp_path: Path, monkeypa
             raise sqlite3.OperationalError("synthetic backup interruption")
 
     def connect(database, *args, **kwargs):
-        if database == path:
+        if database == f"{path.resolve().as_uri()}?mode=ro":
             kwargs["factory"] = InterruptedBackup
         return original_connect(database, *args, **kwargs)
 

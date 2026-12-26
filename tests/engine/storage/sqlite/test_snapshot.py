@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import stat
 from contextlib import closing
 from pathlib import Path
 
@@ -49,6 +50,38 @@ def test_new_backup_does_not_replace_an_existing_output(tmp_path: Path) -> None:
     assert source.read_bytes() == source_before
 
 
+def test_new_backup_publishes_only_the_validated_copy_and_never_clobbers(tmp_path, monkeypatch):
+    from baibai_engine.storage.sqlite import snapshot
+
+    source = tmp_path / "source.sqlite"
+    output = tmp_path / "snapshot.sqlite"
+    with closing(sqlite3.connect(source)) as connection, connection:
+        connection.execute("CREATE TABLE kept (value)")
+    validate = snapshot.validate_snapshot
+
+    def competing_publication(path, **kwargs):
+        version = validate(path, **kwargs)
+        assert not output.exists()
+        output.write_bytes(b"another publisher")
+        return version
+
+    monkeypatch.setattr(snapshot, "validate_snapshot", competing_publication)
+    with pytest.raises(FileExistsError, match="output already exists"):
+        backup_to_new_file(source, output)
+
+    assert output.read_bytes() == b"another publisher"
+    assert set(tmp_path.iterdir()) == {source, output}
+
+
+def test_new_backup_is_private(tmp_path):
+    source = tmp_path / "source.sqlite"
+    output = tmp_path / "snapshot.sqlite"
+    with closing(sqlite3.connect(source)) as connection, connection:
+        connection.execute("CREATE TABLE kept (value)")
+    backup_to_new_file(source, output)
+    assert stat.S_IMODE(output.stat().st_mode) & 0o077 == 0
+
+
 def test_new_backup_removes_an_unvalidated_output(tmp_path, monkeypatch):
     from baibai_engine.storage.sqlite import snapshot
 
@@ -58,7 +91,7 @@ def test_new_backup_removes_an_unvalidated_output(tmp_path, monkeypatch):
         connection.execute("CREATE TABLE kept (value)")
     before = source.read_bytes()
 
-    def fail_validation(path):
+    def fail_validation(path, **kwargs):
         raise sqlite3.DatabaseError("validation failed")
 
     monkeypatch.setattr(snapshot, "validate_snapshot", fail_validation)
@@ -156,7 +189,7 @@ def test_snapshot_failure_preserves_output(tmp_path, monkeypatch, existing, fail
         monkeypatch.setattr("baibai_engine.storage.sqlite.snapshot.backup_to_new_file", fail_backup)
     elif failure == "validation":
 
-        def fail_validation(path):
+        def fail_validation(path, **kwargs):
             raise sqlite3.DatabaseError("validation failed")
 
         monkeypatch.setattr(snapshot, "validate_snapshot", fail_validation)
@@ -242,7 +275,7 @@ def test_snapshot_closes_owned_connections(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(sqlite3, "connect", track)
     if failure:
 
-        def fail_validation(path):
+        def fail_validation(path, **kwargs):
             raise sqlite3.DatabaseError("validation failed")
 
         monkeypatch.setattr(snapshot, "validate_snapshot", fail_validation)
@@ -374,12 +407,12 @@ def test_compaction_failure_keeps_source_and_previous_output(
     validate = snapshot.validate_snapshot
     calls = 0
 
-    def validation(path):
+    def validation(path, **kwargs):
         nonlocal calls
         calls += 1
         if failure == "validation" and calls == 2:
             raise sqlite3.DatabaseError("post-compaction validation failed")
-        return validate(path)
+        return validate(path, **kwargs)
 
     connect = sqlite3.connect
 
@@ -417,11 +450,11 @@ def test_compaction_validates_checkpointed_copy_after_vacuum(tmp_path, monkeypat
     validate = snapshot.validate_snapshot
     free_page_counts = []
 
-    def capture_validation(path):
+    def capture_validation(path, **kwargs):
         assert not path.with_name(path.name + "-wal").exists()
         with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as db:
             free_page_counts.append(db.execute("PRAGMA freelist_count").fetchone()[0])
-        return validate(path)
+        return validate(path, **kwargs)
 
     monkeypatch.setattr(snapshot, "validate_snapshot", capture_validation)
     create_snapshot(source, output, compact=True)

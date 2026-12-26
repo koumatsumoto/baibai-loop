@@ -197,8 +197,8 @@ def test_cli_releases_merge_copy_after_candidate_validation_before_upload(
     monkeypatch.setattr(economic_sources, "Boto3R2Store", lambda **_: store)
     validate = snapshot.validate_snapshot
 
-    def reject_candidate(path):
-        validate(path)
+    def reject_candidate(path, **kwargs):
+        validate(path, **kwargs)
         raise sqlite3.DatabaseError("candidate validation failed")
 
     def invoke(name):

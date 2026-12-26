@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +13,7 @@ from baibai_engine.storage.sqlite.application.schema import (
     APPLICATION_SCHEMA_VERSION,
     SCHEMA_SQL,
 )
+from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
 
 
 def connect_rw(path: Path | None = None) -> sqlite3.Connection:
@@ -121,26 +121,9 @@ def backup_database(
     if instant.utcoffset() is None:
         raise ValueError("backup time must include a UTC offset")
     target_dir = backup_dir or source_path.parent / "backups"
-    target_dir.mkdir(parents=True, exist_ok=True)
     stamp = instant.strftime("%Y%m%dT%H%M%S%f%z")
     target = target_dir / f"baibai-{stamp}.sqlite"
-    with tempfile.NamedTemporaryFile(
-        dir=target_dir, prefix=".baibai-", suffix=".sqlite", delete=False
-    ) as temporary:
-        temporary_path = Path(temporary.name)
-    try:
-        with (
-            closing(sqlite3.connect(source_path)) as source,
-            closing(sqlite3.connect(temporary_path)) as destination,
-        ):
-            source.backup(destination)
-            if destination.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("backup integrity_check failed")
-            if destination.execute("PRAGMA foreign_key_check").fetchall():
-                raise sqlite3.IntegrityError("backup foreign_key_check failed")
-        temporary_path.replace(target)
-    finally:
-        temporary_path.unlink(missing_ok=True)
+    backup_to_new_file(source_path, target, full_integrity=True)
     prune_backups(target_dir, keep=keep)
     return target
 
