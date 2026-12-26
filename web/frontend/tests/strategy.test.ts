@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
 import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src/api/strategy'
-import type { DiscoveryMethodComparison, StrategyView } from '../src/api/types'
+import type { DiscoveryMethodComparison, StrategyView, TrialReview } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
 import { strategyScatterData } from '../src/lib/strategy-presentation'
@@ -28,8 +28,14 @@ const unknown = {
   conclusion: 'undetermined', recession_label: null, recession_terminal_value: null, recession_return: null,
   recession_unavailable_reason: 'ケースの対応付け未確認', proposal_status: 'unavailable', cohort: 'unknown',
 } satisfies StrategyRow
+const policyReview = {
+  comparison_sha256: '04'.repeat(32), conclusion: '検証用の条件はまだ採用しない。', reason: '単一条件では比較の幅が狭くなる例。', next_action: '異なる想定の根拠を次の資料で確かめる。',
+} satisfies TrialReview
+const discoveryReview = {
+  comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
+} satisfies TrialReview
 const synthetic = {
-  schema_version: 2, discovery_comparison: null, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 2, discovery_comparison: null, reviews: { policy: policyReview, discovery: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -75,6 +81,7 @@ describe('strategy publication display', () => {
   it('draws grouped business decisions, source details and no implementation-status markers', () => {
     const html = render(createElement(StrategyMap, { view: parseStrategyView(synthetic) }))
     expect(html).toContain('現行の戦略')
+    expect(html).toContain('<p class="type-body report-prose">' + synthetic.objective + '</p>')
     expect(html).not.toMatch(/実装済み|人が判断|検討中|詳しく見る/)
     expect(html).toContain('候補を見つける')
     expect(html).toContain('価値と買値を決める')
@@ -95,9 +102,14 @@ describe('strategy publication display', () => {
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
       const html = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
-      const hints = info.mock.calls.filter(([props]) => props.label === 'AIの改善提案')
+      const hints = info.mock.calls.filter(([props]) => props.label === '買付条件の比較')
         .map(([props]) => renderToStaticMarkup(createElement('div', null, props.children))).join('')
-      expect(html).toContain('未採用の試案')
+      expect(html).toContain('下振れ確認の例（試案）')
+      expect(html).toContain('利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。')
+      expect(hints).toContain(synthetic.experiment.change_reason)
+      expect(html).toMatch(/今回の判断<\/p>[\s\S]*検証用の条件はまだ採用しない。[\s\S]*単一条件では比較の幅が狭くなる例。[\s\S]*比較可能な銘柄の条件適合数/)
+      expect(html).toMatch(/次に確かめること<\/h3>[\s\S]*異なる想定の根拠を次の資料で確かめる。[\s\S]*銘柄別の比較/)
+      expect(html).not.toContain(policyReview.comparison_sha256)
       expect(html).toContain('比較可能な銘柄の適合数：2件から1件')
       expect(html).toContain('条件適合数（2/3件）')
       expect(hints).toContain('既刊の正式評価（参照のみ）：支持 ')
@@ -127,12 +139,14 @@ describe('strategy publication display', () => {
   })
 
   it('shows the actual method comparison before the existing threshold trial without mixing their meanings', () => {
-    const view = parseStrategyView({ ...synthetic, discovery_comparison: discovery })
+    const view = parseStrategyView({ ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview } })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
       const html = render(createElement(StrategyLab, { view }))
-      const card = html.slice(html.indexOf('発掘方法の比較'),html.indexOf('AIの改善提案'))
+      const card = html.slice(html.indexOf('発掘方法の比較'),html.indexOf('買付条件の比較'))
       const hints = info.mock.calls.filter(([props]) => props.label === '発掘方法の比較').map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(card).toContain('従来の財務指標で見落とした企業を探す')
+      expect(card).toMatch(/今回の判断<\/p>[\s\S]*試験の発掘方法は調査に残す。[\s\S]*以前の指標で見えない根拠を調べられる例。[\s\S]*同じ日本株 /)
       expect(card).toContain('同じ日本株 ')
       expect(card).toContain('120')
       expect(card).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*従来の財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>3<\/span>/)
@@ -150,20 +164,22 @@ describe('strategy publication display', () => {
       expect(card).toContain('width:100%')
       expect(card).toContain('width:25%')
       expect(card).toContain(discovery.research_case.interpretation.research_conclusion)
-      expect(card).toMatch(/<details class="type-body"><summary[^>]*>調整の根拠と次の確認<\/summary>[\s\S]*運転資金の調整例。[\s\S]*来期の回収を確認する。/)
+      expect(card).toMatch(/この企業で確かめること<\/p>[\s\S]*来期の回収を確認する。[\s\S]*<details class="type-body"><summary[^>]*>調整の根拠<\/summary>[\s\S]*運転資金の調整例。/)
+      expect(card).toMatch(/<\/details>[\s\S]*次に確かめること<\/h3>[\s\S]*追加した調査の原典を次回確認する。/)
       expect(card).toContain('href="https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ABCD.pdf"')
       expect(card).not.toMatch(/勝率|利益確率|購入する|採用する|href="\/opportunities|opportunity-discovery-v[34]/)
       expect(card).not.toContain(discovery.input_sha256)
+      expect(card).not.toContain(discoveryReview.comparison_sha256)
       const unchanged = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
-      expect(html.slice(html.indexOf('AIの改善提案')).replace(/:R[0-9a-z]+:/g, '')).toEqual(unchanged.slice(unchanged.indexOf('AIの改善提案')).replace(/:R[0-9a-z]+:/g, ''))
+      expect(html.slice(html.indexOf('買付条件の比較')).replace(/:R[0-9a-z]+:/g, '')).toEqual(unchanged.slice(unchanged.indexOf('買付条件の比較')).replace(/:R[0-9a-z]+:/g, ''))
     } finally { info.mockRestore() }
   })
 
   it('shows a method-only comparison, or its aggregate without creating a fake case', () => {
-    const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null }
+    const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview } }
     const noCase = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: { ...discovery, research_case: null } }) }))
     expect(noCase).toContain('発掘方法の比較')
-    expect(noCase).not.toMatch(/研究用の会社|未採用の試案|まだ公開されていません/)
+    expect(noCase).not.toMatch(/研究用の会社|買付条件の比較|まだ公開されていません/)
     const negative = { ...discovery, research_case: { ...discovery.research_case, interpretation: { ...discovery.research_case.interpretation, cash_after_adjustments_yen: -50_000_000 } } }
     const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: negative }) }))
     expect(html).toContain('-0.<span class="numeric-fraction">50</span>億円')
@@ -185,7 +201,7 @@ describe('strategy publication display', () => {
   })
 
   it('keeps map readable and shows an unpublished lab instead of fabricated results', () => {
-    const view = parseStrategyView({ ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null })
+    const view = parseStrategyView({ ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: null } })
     expect(render(createElement(StrategyMap, { view }))).not.toContain('AIの改善案を見る')
     expect(render(createElement(StrategyLab, { view }))).toContain('改善案はまだ公開されていません。')
   })
@@ -195,6 +211,12 @@ describe('strategy publication display', () => {
       { ...synthetic, experiment: undefined },
       { ...synthetic, schema_version: 1 },
       { ...synthetic, discovery_comparison: undefined },
+      { ...synthetic, reviews: undefined },
+      { ...synthetic, reviews: { policy: null, discovery: null } },
+      { ...synthetic, reviews: { policy: { ...policyReview, next_action: ' ' }, discovery: null } },
+      { ...synthetic, reviews: { policy: { ...policyReview, comparison_sha256: 'bad' }, discovery: null } },
+      { ...synthetic, reviews: { policy: policyReview, discovery: discoveryReview } },
+      { ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: null } },
       { ...synthetic, discovery_comparison: { ...discovery, counts: { ...discovery.counts, prior_finance_paths_absent: null } } },
       { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, reported: { ...discovery.research_case.reported, source_doc_id: '../wrong' } } } },
       { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, interpretation: { ...discovery.research_case.interpretation, cash_after_adjustments_yen: undefined } } } },

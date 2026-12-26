@@ -1,10 +1,11 @@
 import { ArrowRight, ExternalLink } from 'lucide-react'
 
 import { publicOpportunityEvidence } from '../api/opportunities'
-import type { DiscoveryMethodCaseResult, DiscoveryMethodComparison, ResearchLane } from '../api/types'
+import type { DiscoveryMethodCaseResult, DiscoveryMethodComparison, ResearchLane, TrialReview } from '../api/types'
 import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, formatYen } from '../lib/format'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
+import { TrialDecision, TrialNextAction } from './StrategyTrialReview'
 import { CardDisclosureSummary } from './ui/card'
 
 const LANES = {
@@ -77,27 +78,30 @@ function MethodCase({ item }: { item: DiscoveryMethodCaseResult }) {
     <p className="type-meta text-muted-foreground"><time dateTime={reported.period_end}>{fiscalPeriod}</time> · {basis}</p>
     <CashComparison item={item} />
     <p className="border-l-2 border-primary-action pl-3 type-body report-prose">{interpretation.research_conclusion}</p>
+    <div className="grid gap-1">
+      <p className="type-meta text-muted-foreground">この企業で確かめること</p>
+      <p className="type-body report-prose">{interpretation.decision_question}</p>
+    </div>
     <details className="type-body">
-      <CardDisclosureSummary>調整の根拠と次の確認</CardDisclosureSummary>
+      <CardDisclosureSummary>調整の根拠</CardDisclosureSummary>
       <div className="grid gap-2 type-body">
         <p className="type-meta text-muted-foreground"><time dateTime={reported.period_start}>{reported.period_start}</time>〜<time dateTime={reported.period_end}>{reported.period_end}</time> · {basis}</p>
         <p>営業CF <NumericText text={cashAmount(reported.operating_cash_yen)} /> − 設備取得 <NumericText text={cashAmount(reported.capex_yen)} /> · 時価総額に対する年次CF <NumericText text={formatComparisonFraction(reported.reported_cash_yield)} /></p>
         <p className="report-prose">{interpretation.adjustment_basis}</p>
-        <p className="report-prose">{interpretation.decision_question}</p>
       </div>
     </details>
   </section>
 }
 
-export function StrategyDiscoveryCard({ comparison }: { comparison: DiscoveryMethodComparison }) {
+export function StrategyDiscoveryCard({ comparison, review }: { comparison: DiscoveryMethodComparison; review: TrialReview }) {
   const { source, counts, research_case: researchCase } = comparison
-  return <SectionCard title="発掘方法の比較" hint={<div className="grid gap-2">
+  return <SectionCard title="発掘方法の比較" description="従来の財務指標で見落とした企業を探す" hint={<div className="grid gap-2">
     <p>同じ銘柄群で、株価などの共通条件が一致する旧版と新版を比較。各件数は異なる指標で、買付件数や投資成績ではありません。</p>
     <p>追加の年次CF比較：通常の探索 {counts.ordinary_added}件、非公開化関連の別枠との重複 {counts.nonpublic_event_overlap}件。主な調査経路の変更：別の財務根拠による調査 {counts.changed_to_research}件、資料の確認 {counts.changed_to_input_review}件。</p>
     <p>固定時の公開時刻：従来 <time dateTime={source.before_published_at}>{formatJstDateTime(source.before_published_at)}</time>、変更後 <time dateTime={source.after_published_at}>{formatJstDateTime(source.after_published_at)}</time>。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-3">
-      <p className="type-body report-prose">従来の財務指標だけでは拾えない銘柄も、設備取得後の年次CFから調べる。</p>
+      <TrialDecision review={review} />
       <p className="type-meta text-muted-foreground">同じ日本株 <NumericText text={formatGroupedDecimal(String(source.population_count))} />銘柄 · <time dateTime={source.as_of}>{source.as_of}</time> · 調査の比較</p>
       <dl className="grid grid-cols-3 gap-2 rounded-lg bg-surface-subtle p-3 sm:gap-4 sm:p-4">
         <Count label="年次CF比較を追加" count={counts.reported_cash_added} />
@@ -105,6 +109,7 @@ export function StrategyDiscoveryCard({ comparison }: { comparison: DiscoveryMet
         <Count label="主な調査経路の変更" count={counts.lane_changed} />
       </dl>
       {researchCase && <MethodCase item={researchCase} />}
+      <TrialNextAction review={review} />
     </div>
   </SectionCard>
 }

@@ -104,10 +104,18 @@ function discoveryComparison(value: unknown): boolean {
     && nullable(value.research_case, methodCase) && digest(value.input_sha256)
 }
 
+function trialReview(value: unknown): boolean {
+  return record(value) && digest(value.comparison_sha256)
+    && ['conclusion', 'reason', 'next_action'].every(key => text(value[key]))
+}
+
 export function parseStrategyView(value: unknown): StrategyView {
   if (!record(value) || value.schema_version !== 2 || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
+    || !record(value.reviews)
+    || (value.experiment === null ? value.reviews.policy !== null : !trialReview(value.reviews.policy))
+    || (value.discovery_comparison === null ? value.reviews.discovery !== null : !trialReview(value.reviews.discovery))
     || (value.experiment === null ? value.source_receipt !== null || value.input_seed_sha256 !== null
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The
