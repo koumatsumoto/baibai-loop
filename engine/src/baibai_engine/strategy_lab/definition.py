@@ -49,7 +49,7 @@ class StrategyMap(BaseModel):
 
 def current_strategy_map() -> StrategyMap:
     return StrategyMap(
-        revision="baibai-strategy-map-v4",
+        revision="baibai-strategy-map-v5",
         objective=(
             "年単位で企業価値の成長と持続する現金収入を得ることを目指す。"
             "景気悪化でも事業が利益を生み続けるかを考え、価値に対して安い価格で買う。"
@@ -102,6 +102,7 @@ def current_strategy_map() -> StrategyMap:
                     (
                         "決算後の新たな開示も区別し、余剰資金や株数・希薄化を見直す。"
                         "現在の一株価値と期末の価格収益率、配当の受取条件と持続性は分ける。"
+                        "必要に応じ、見積もった価値が期末株価に反映されない場合も、条件付きの配当と費用を含めて保有の見返りを比べる。"
                     ),
                     "最も強い反証を調べ、通常と景気悪化の試算で価値や収益率が反転する条件を独立に再確認する。",
                 ),
