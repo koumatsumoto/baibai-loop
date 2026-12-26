@@ -499,13 +499,56 @@ def _stage_release(
             raise LakePublishError(f"release and dataset manifest disagree: {dataset_name}")
         manifests[dataset_name] = manifest
         retained = dataset_name in retained_datasets
-        if retained and (
-            retained_base is None
-            or retained_base.dataset_manifests.get(dataset_name) != manifest
-            or retained_base.dataset_manifest_sha256.get(dataset_name)
-            != release_dataset.manifest_sha256
-        ):
-            raise LakePublishError(f"retained input differs from the fixed base: {dataset_name}")
+        if retained:
+            prior = (
+                retained_base.dataset_manifests.get(dataset_name)
+                if retained_base is not None
+                else None
+            )
+            prior_entry = (
+                retained_base.manifest.datasets.get(dataset_name)
+                if retained_base is not None
+                else None
+            )
+            if (
+                prior is None
+                or prior_entry is None
+                or retained_base is None
+                or prior.dataset != dataset_name
+                or prior.layer != "l1_source"
+                or dataset_name not in LAKE_DATASETS
+                or not LAKE_DATASETS[dataset_name].has_binary_payload
+                or hashlib.sha256(canonical_lake_model_bytes(prior)).hexdigest()
+                != prior_entry.manifest_sha256
+                or prior_entry.manifest_sha256
+                != retained_base.dataset_manifest_sha256.get(dataset_name)
+                or prior.layer != manifest.layer
+                or prior.contract_version != manifest.contract_version
+                or prior.partition_by != manifest.partition_by
+                or prior.totals != manifest.totals
+                or prior.coverage_start != manifest.coverage_start
+                or prior.data_as_of != manifest.data_as_of
+                or prior.coverage_status != manifest.coverage_status
+                or prior.population_count != manifest.population_count
+                or prior.unavailable_dates != manifest.unavailable_dates
+                or {
+                    source.schema_version
+                    for part in prior.partitions
+                    for source in part.sources
+                    if isinstance(source, LakeSQLiteSnapshotSourceRef)
+                }
+                != {
+                    source.schema_version
+                    for part in manifest.partitions
+                    for source in part.sources
+                    if isinstance(source, LakeSQLiteSnapshotSourceRef)
+                }
+                or tuple((part.values, part.objects) for part in prior.partitions)
+                != tuple((part.values, part.objects) for part in manifest.partitions)
+            ):
+                raise LakePublishError(
+                    f"retained input differs from the fixed base: {dataset_name}"
+                )
         for partition in manifest.partitions:
             for source in partition.sources:
                 if not isinstance(

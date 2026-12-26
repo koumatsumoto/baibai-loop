@@ -24,6 +24,8 @@ from baibai_engine.data_collection.receipts.public_pages.receipts import (
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
+from baibai_engine.storage.snapshots.keys import dataset_manifest_key
+from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
 from baibai_engine.storage.snapshots.reader import resolve_release
 from baibai_engine.storage.snapshots.release import create_release
@@ -453,6 +455,7 @@ def _attempt_retain(restored, mirror, release, proof):
             previous=release.dataset_manifest(DATASET),
             proof=proof,
             previous_manifest_sha256=release.dataset_manifest_sha256[DATASET],
+            producer_git_commit="b" * 40,
         )
 
 
@@ -465,7 +468,12 @@ def test_retained_rows_need_no_parquet_reexport_or_local_object_files(immutable_
         (mirror / key).unlink()
     report = _attempt_retain(restored, mirror, release, proof)
     assert report is not None
-    assert report.manifest == original
+    assert report.manifest != original
+    assert report.manifest.producer_git_commit == "b" * 40
+    assert report.manifest.build_id != original.build_id
+    assert tuple(part.objects for part in report.manifest.partitions) == tuple(
+        part.objects for part in original.partitions
+    )
     assert report.new_objects == 0
     assert all(not (mirror / key).exists() for key in object_keys)
     successor_path, _ = create_release(
@@ -497,6 +505,55 @@ def test_retained_rows_need_no_parquet_reexport_or_local_object_files(immutable_
             retained_base=replace(release, manifest_sha256="0" * 64),
             retained_datasets=frozenset({DATASET}),
         )
+    with pytest.raises(LakePublishError, match="retained input differs from the fixed base"):
+        stage_release(
+            mirror_root=mirror,
+            release_manifest_path=successor_path,
+            store=remote,
+            base=base,
+            retained_base=replace(release, dataset_manifest_sha256={DATASET: "0" * 64}),
+            retained_datasets=frozenset({DATASET}),
+        )
+    # Matching raw objects alone cannot grant broader coverage or a different
+    # SQLite schema version than the verified base.
+    source = report.manifest.partitions[0].sources[0]
+    wrong_schema = source.model_copy(
+        update={
+            "schema_version": source.schema_version + 1,
+            "source_id": f"market-v{source.schema_version + 1}-{source.sha256[:24]}",
+        }
+    )
+    for name, updates in (
+        ("coverage", {"coverage_status": "complete"}),
+        (
+            "schema",
+            {
+                "partitions": tuple(
+                    part.model_copy(update={"sources": (wrong_schema,)})
+                    for part in report.manifest.partitions
+                )
+            },
+        ),
+    ):
+        changed = report.manifest.model_copy(update={"build_id": f"unproven-new-{name}", **updates})
+        changed_path = mirror / dataset_manifest_key(dataset=DATASET, build_id=changed.build_id)
+        changed_path.write_bytes(canonical_lake_model_bytes(changed))
+        changed_release_path, _ = create_release(
+            dataset_manifest_paths=[changed_path],
+            mirror_root=mirror,
+            release_id=f"unproven-{name}",
+            catalog=LAKE_DATASETS,
+            policy=release_policy_for_profile("production"),
+        )
+        with pytest.raises(LakePublishError, match="retained input differs from the fixed base"):
+            stage_release(
+                mirror_root=mirror,
+                release_manifest_path=changed_release_path,
+                store=remote,
+                base=base,
+                retained_base=release,
+                retained_datasets=frozenset({DATASET}),
+            )
     obj = remote.values[object_keys[0]]
     remote.values[object_keys[0]] = replace(obj, metadata={**obj.metadata, "sha256": "0" * 64})
     with pytest.raises(LakePublishError, match="metadata postcondition failed"):
@@ -560,8 +617,6 @@ def test_retained_rows_belong_to_the_fixed_source_origin(immutable_web_rows):
 
 
 def test_retaining_requires_the_exact_canonical_predecessor_manifest(immutable_web_rows):
-    from baibai_engine.storage.snapshots.keys import dataset_manifest_key
-
     restored, mirror, release, proof, _, _ = immutable_web_rows
     prior = release.dataset_manifest(DATASET)
     path = mirror / dataset_manifest_key(dataset=DATASET, build_id=prior.build_id)
@@ -578,6 +633,7 @@ def test_retaining_requires_the_exact_canonical_predecessor_manifest(immutable_w
                 previous=prior,
                 proof=proof.model_copy(update={"dataset_manifest_sha256": digest}),
                 previous_manifest_sha256=digest,
+                producer_git_commit="b" * 40,
             )
             is None
         )

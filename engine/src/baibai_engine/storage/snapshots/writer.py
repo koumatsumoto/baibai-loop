@@ -438,8 +438,9 @@ def retain_dataset_snapshot(
     previous: DatasetManifest,
     proof: RetainedRowsProof,
     previous_manifest_sha256: str,
+    producer_git_commit: str,
 ) -> LakeBuildReport | None:
-    """Reuse a fixed immutable input only after exact equality of all sealed rows."""
+    """Reuse immutable Parquet objects, deriving a new manifest from this exact seal."""
     if (
         not dataset.has_binary_payload
         or dataset.layer != "l1_source"
@@ -449,6 +450,13 @@ def retain_dataset_snapshot(
     ):
         return None
     validate_dataset_contract(previous, dataset)
+    if any(
+        not isinstance(source, SQLiteSnapshotSourceRef)
+        or source.schema_version != source_snapshot.ref.schema_version
+        for part in previous.partitions
+        for source in part.sources
+    ):
+        return None
     manifest_path = _mirror_path(
         mirror_root, dataset_manifest_key(dataset=dataset.name, build_id=previous.build_id)
     )
@@ -470,13 +478,44 @@ def retain_dataset_snapshot(
         identity = RowSetDigest()
         identity.add(connection.execute(f"SELECT {names} FROM {dataset.sqlite_table}"))  # nosec B608
         matches = identity.result() == (proof.rows, proof.row_sha256)
+        if not matches:
+            _phase_progress(f"retain.{dataset.name}", started)
+            return None
+        coverage_status, coverage_start, data_as_of, population_count = _coverage_assessment(
+            connection, dataset
+        )
     _phase_progress(f"retain.{dataset.name}", started)
-    if not matches:
+    if (coverage_status, coverage_start, data_as_of, population_count) != (
+        previous.coverage_status,
+        previous.coverage_start,
+        previous.data_as_of,
+        previous.population_count,
+    ) or previous.unavailable_dates:
+        # Coverage is not inherited: normal export owns any changed assessment.
         return None
+    # The same raw objects describe the current seal's rows. Like normal verified
+    # partition reuse, their new manifest must name this seal, not its predecessor.
+    now = datetime.now(UTC)
+    build_id = f"{now:%Y%m%dT%H%M%SZ}-sqlite-{uuid.uuid4().hex[:8]}"
+    manifest = previous.model_copy(
+        update={
+            "build_id": build_id,
+            "producer_git_commit": producer_git_commit,
+            "created_at": now,
+            "partitions": tuple(
+                part.model_copy(update={"sources": (source_snapshot.ref,)})
+                for part in previous.partitions
+            ),
+        }
+    )
+    manifest_path = _mirror_path(
+        mirror_root, dataset_manifest_key(dataset=dataset.name, build_id=build_id)
+    )
+    _write_immutable(manifest_path, canonical_lake_model_bytes(manifest))
     return LakeBuildReport(
         manifest_path=manifest_path,
-        manifest=previous,
-        partitions=len(previous.partitions),
+        manifest=manifest,
+        partitions=len(manifest.partitions),
         new_objects=0,
     )
 
