@@ -233,7 +233,8 @@ jobs:
           uv run python -m baibai_jobs.integration.sources seal \
             --directory "$RUNNER_TEMP/integration" \
             --lease-handle "$RUNNER_TEMP/publication-lease-handle.json" \
-            --daily-readback-notice "$RUNNER_TEMP/batch-notice.json"
+            --daily-readback-notice "$RUNNER_TEMP/batch-notice.json" \
+            --daily-mirror stores
       - name: Report retained economic source failures
         id: economic-check
         if: ${{ always() && steps.economic-l1.outcome == 'success' }}

@@ -1,7 +1,9 @@
 import gzip
+import json
 import sqlite3
 import uuid
 from contextlib import closing
+from datetime import timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
@@ -119,6 +121,82 @@ def test_two_ready_sources_use_one_common_publication_and_keep_separate_verified
     assert all(
         item["observations"] == 2 and "receipt_date_coverage" not in item for item in terminals
     )
+
+
+@pytest.mark.parametrize(("backfill", "bound"), [(False, True), (True, True), (False, False)])
+def test_common_seal_reuses_only_current_notice_and_exact_prior_origins(
+    publication, backfill, bound, capsys
+):
+    store, previous, handle, database, mirror, directory = publication
+
+    def apply_at(run, received):
+        plan = _plan(previous, run_id=run, tickers=("9432",))
+        raw = pair_responses("monex", "9432", received_at_utc=received)
+        observed = external_assessment_decode_attempt(raw)
+        _stage(
+            store, plan, 0, [("monex", "9432", "observed", raw[0].attempt_id, observed, 200)], raw
+        )
+        staging.save_new_plan(store, plan)
+        state = merge_ready(
+            store, [save_ready(store, prepare_plan(store, plan))], database=database
+        )
+        assert not state["failed"]
+        publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+        pointer = publisher._serving_pointer(store).pointer
+        assert pointer is not None
+        release = publisher._resolve_serving_release(store, mirror, pointer)
+        return state, release
+
+    earlier = RECEIVED - timedelta(days=1)
+    old_day, new_day = (RECEIVED, earlier) if backfill else (earlier, RECEIVED)
+    state, prior = apply_at("historical-original-before", old_day)
+    verify_and_seal(store, state, handle=handle, directory=directory / "before-seal")
+    old = prior.dataset_manifest("equity_web.source_responses")
+    old_objects = {obj for part in old.partitions for obj in part.objects}
+    state, current = apply_at("historical-original-next", new_day)
+    actual = current.dataset_manifest("equity_web.source_responses")
+    objects = {obj for part in actual.partitions for obj in part.objects}
+    assert old_objects < objects
+    assert all((mirror / obj.key).is_file() for obj in objects)
+    assert state["source_history"][0][:2] == [2026, 9]
+    gets = len(store.get_keys)
+    capsys.readouterr()
+    same_run_readback = directory / (current.manifest_sha256 if bound else "0" * 64)
+    result = verify_and_seal(
+        store,
+        state,
+        handle=handle,
+        directory=directory / "after-seal",
+        same_run_readback=same_run_readback,
+        same_run_mirror=mirror,
+    )
+    assert result[0]["readback"] == "verified"
+    raw_downloads = set(store.get_keys[gets:]) & {obj.key for obj in objects}
+    # No actual publisher GET was retained by this fixture, so the new raw object
+    # must be downloaded; valid current notice may avoid only prior immutable bytes.
+    assert raw_downloads == {obj.key for obj in (objects - old_objects if bound else objects)}
+    lines = [
+        line.removeprefix("external seal readback: ")
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith("external seal readback: ")
+    ]
+    assert len(lines) == 1
+    transfers = json.loads(lines[0])
+    assert transfers["prior_mirror_objects"] == (len(old_objects) if bound else 0)
+    assert transfers["prior_mirror_bytes"] == (
+        sum(obj.bytes for obj in old_objects) if bound else 0
+    )
+    actual_objects = {
+        obj.key: obj.bytes
+        for manifest in current.dataset_manifests.values()
+        for part in manifest.partitions
+        for obj in part.objects
+    }
+    downloaded = [key for key in store.get_keys[gets:] if key in actual_objects]
+    assert transfers["fetched_objects"] == len(downloaded)
+    assert transfers["fetched_bytes"] == sum(actual_objects[key] for key in downloaded)
+    assert transfers["reused_objects"] == transfers["prior_mirror_objects"]
+    assert transfers["reused_bytes"] == transfers["prior_mirror_bytes"]
 
 
 def test_common_integration_replays_frozen_monex_v4_with_or_without_reference_eps(publication):

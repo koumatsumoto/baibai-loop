@@ -379,6 +379,25 @@ def test_publication_keeps_exact_old_months_and_splits_only_changed_periods(tmp_
         assert all(store.values[key].body == body for key, body in old_objects.items())
 
 
+def test_bounded_hydrate_mirror_retains_latest_month_first(tmp_path, monkeypatch):
+    database, mirror = tmp_path / "market.sqlite", tmp_path / "mirror"
+    open_connection(database).close()
+    # Earlier backfills remain genuine data, but the finite scratch budget should
+    # serve the newest receipt month first. No receipt or partition is excluded.
+    import_responses(database, (response(1, 1), response(2, 30), response(3, 31), response(4, 32)))
+    _, release = build(database, mirror, "mixed-months")
+    old, recent = release.dataset_manifest(DATASET.name).partitions
+    monkeypatch.setattr(write_cli, "MAX_BUFFERED_OBJECT_BYTES", 1)
+    budget = sum(obj.bytes for obj in recent.objects)
+    keys = write_cli._publication_web_inputs(release, disk_free=budget * 16)
+    assert keys == {obj.key for obj in recent.objects}
+    assert keys.isdisjoint(obj.key for obj in old.objects)
+    assert sum(obj.bytes for obj in recent.objects if obj.key in keys) <= budget
+    # A smaller budget can keep the newest day's object without a larger allocation.
+    last = recent.objects[-1]
+    assert write_cli._publication_web_inputs(release, disk_free=last.bytes * 16) == {last.key}
+
+
 def test_bounded_hydration_and_export_reuse_only_same_sealed_receipts(tmp_path, monkeypatch):
     database, published = tmp_path / "source.sqlite", tmp_path / "published"
     open_connection(database).close()
@@ -392,7 +411,7 @@ def test_bounded_hydration_and_export_reuse_only_same_sealed_receipts(tmp_path, 
         return write_cli._publication_web_inputs(original, disk_free=budget * 16)
 
     assert keys(0) == frozenset()
-    assert keys(objects[0].bytes) == {objects[0].key}
+    assert keys(objects[-1].bytes) == {objects[-1].key}
     retained = keys(sum(o.bytes for o in objects))
     assert retained == {o.key for o in objects}
     market, mirror = tmp_path / "target.sqlite", tmp_path / "working"

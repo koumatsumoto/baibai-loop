@@ -66,6 +66,7 @@ def test_core_order_and_source_receipts_survive_without_web(steps, by_id):
     assert not {"publish-lake", "upload-stores", "publish-serving"} & by_id.keys()
     assert by_id["source-seal"]["if"] == ("${{ always() && steps.batch.outcome == 'success' }}")
     assert '--daily-readback-notice "$RUNNER_TEMP/batch-notice.json"' in by_id["source-seal"]["run"]
+    assert "--daily-mirror stores" in by_id["source-seal"]["run"]
     check = by_id["source-check"]
     assert "steps.source-seal.outcome == 'success'" in check["if"]
     assert "continue-on-error" not in check
