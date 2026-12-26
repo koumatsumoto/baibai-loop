@@ -21,6 +21,9 @@ from baibai_engine.machine_analysis.generation.contracts import (
     GenerationMetadata,
     ModelInputSlice,
 )
+from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
+    ENTITY_SCALE_MISMATCH,
+)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 
@@ -254,6 +257,27 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         "amount_unit": "JPY",
         "operating_cash_flow": ocf,
     }
+    # A filing year is not the interim cash-flow interval. Carry the saved source
+    # clock and fiscal metadata without borrowing the model/price date.
+    fiscal = flows.get("filing_fiscal_period")
+    if isinstance(fiscal, dict) and (fiscal.get("start") or fiscal.get("end")):
+        basis["filing_fiscal_period"] = fiscal
+    balances = values.get("edinet_reported_balances")
+    if isinstance(balances, dict) and balances.get("source_doc_id") == flows["source_doc_id"]:
+        submitted = balances.get("source_submit_datetime")
+        if isinstance(submitted, str) and submitted:
+            basis["source_submit_datetime"] = submitted
+    failures = values.get("edinet_failure_reasons")
+    if (
+        values.get("edinet_source_doc_id") == flows["source_doc_id"]
+        and isinstance(failures, str)
+        and ENTITY_SCALE_MISMATCH in failures.split(",")
+    ):
+        # The scale check rejects mixing these amounts with the current snapshot,
+        # not the same-filing arithmetic itself. Keep the historical evidence.
+        period_note += (
+            "短信との総資産規模の照合不成立で現行財務の倍率に不採用。原本の報告額として読む。"
+        )
     if ppe is None and intangible is None:
         capex, after_capex = amounts.get("capex"), amounts.get("free_cash_flow")
         # EDINET's aggregate is a combined line or a sum of both components, never PPE alone.

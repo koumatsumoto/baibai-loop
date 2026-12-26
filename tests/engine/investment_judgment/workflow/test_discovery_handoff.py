@@ -608,3 +608,123 @@ def test_named_cash_views_three_line_timing_for_reported_combined_capex(tmp_path
         )
         assert note["operating_cash_flow_after_ppe_intangible_and_lease_repayments"] == 43
         assert note["interpretation"].startswith("中間期の報告額（直近12か月ではない）。")
+
+
+@pytest.mark.parametrize(
+    ("doc", "ocf", "ppe", "intangible", "capex", "submitted", "fiscal", "reason"),
+    [
+        # 2160: prior H1 CFO and investments, not the same basis as current 3Q assets.
+        (
+            "S100YX24",
+            -1_606_000_000,
+            156_000_000,
+            2_358_000_000,
+            2_514_000_000,
+            "2026-08-14 16:01",
+            ("2026-01-01", "2026-12-31"),
+            "entity_scale_mismatch",
+        ),
+        # 6731: prior H1 PPE-only reported difference, current FY assets much smaller.
+        (
+            "S100Y3UM",
+            -817_930_000,
+            81_036_000,
+            None,
+            None,
+            "2026-05-15 16:00",
+            ("2025-10-01", "2026-09-30"),
+            "entity_scale_mismatch",
+        ),
+        # 7466 and 2436 positive fixed-source controls (separate/combined equipment).
+        (
+            "S100ZDLR",
+            2_026_000_000,
+            226_000_000,
+            166_000_000,
+            392_000_000,
+            "2026-11-10 16:45",
+            ("2026-04-01", "2027-03-31"),
+            None,
+        ),
+        (
+            "S100YWEZ",
+            808_371_000,
+            None,
+            None,
+            69_670_000,
+            "2026-08-13 16:09",
+            ("2026-01-01", "2026-12-31"),
+            None,
+        ),
+    ],
+)
+def test_named_cash_views_bind_filing_context_without_discarding_old_filing_amounts(
+    tmp_path, capsys, doc, ocf, ppe, intangible, capex, submitted, fiscal, reason
+):
+    financial = {
+        "financial": {
+            "edinet_source_doc_id": doc,
+            "edinet_failure_reasons": reason,
+            "edinet_capex_source": "purchase_of_fixed_assets" if capex is not None else None,
+            "edinet_reported_balances": {
+                "source_doc_id": doc,
+                "source_submit_datetime": submitted,
+            },
+            "edinet_reported_flows": {
+                "source_doc_id": doc,
+                "amount_unit": "JPY",
+                "period_kind": "interim",
+                "consolidation_basis": "consolidated",
+                "filing_fiscal_period": {"start": fiscal[0], "end": fiscal[1]},
+                "amounts": {
+                    "operating_cash_flow": ocf,
+                    "capex_ppe_reported": ppe,
+                    "capex_intangible_reported": intangible,
+                    "capex": capex,
+                    "free_cash_flow": ocf - capex if capex is not None else None,
+                },
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    key = "reported_cash_after_capex" if ppe is None else "reported_cash_after_ppe"
+    for view in [evidence, *packets]:
+        note = view[key]
+        assert note["source_doc_id"] == doc
+        assert note["filing_fiscal_period"] == {"start": fiscal[0], "end": fiscal[1]}
+        assert note["source_submit_datetime"] == submitted
+        assert "measurement_period" not in note  # It is not the document's fiscal-year metadata.
+        assert ("総資産規模の照合不成立で現行財務の倍率に不採用" in note["interpretation"]) == bool(
+            reason
+        )
+        if ppe is not None:
+            assert note["operating_cash_flow_after_ppe"] == ocf - ppe
+        if capex is not None:
+            assert note["operating_cash_flow_after_ppe_and_intangible"] == ocf - capex
+
+
+def test_named_cash_views_never_borrow_other_filing_clocks_or_rejection(tmp_path, capsys):
+    financial = {
+        "financial": {
+            "edinet_source_doc_id": "other",
+            "edinet_failure_reasons": "entity_scale_mismatch",
+            "edinet_reported_balances": {
+                "source_doc_id": "other",
+                "source_submit_datetime": "2026-10-23 15:00",
+            },
+            "edinet_reported_flows": {
+                "source_doc_id": "fixture",
+                "period_kind": "annual",
+                "consolidation_basis": "non_consolidated",
+                "amount_unit": "JPY",
+                "amounts": {"operating_cash_flow": 100, "capex_ppe_reported": 40},
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    for view in [evidence, *packets]:
+        note = view["reported_cash_after_ppe"]
+        assert note["operating_cash_flow_after_ppe"] == 60
+        assert "source_submit_datetime" not in note
+        assert "filing_fiscal_period" not in note
+        assert "総資産規模の照合不成立" not in note["interpretation"]
