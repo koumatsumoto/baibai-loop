@@ -1,10 +1,11 @@
 """Current investment approach, separate from a proposed comparison rule."""
 
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.opportunities.model import Text
 from baibai_engine.strategy_lab.comparison import StrategyCost, StrategyPolicy, StrategyProposal
 
 StageId = Literal["market", "discovery", "valuation", "entry", "hold", "exit"]
@@ -17,10 +18,10 @@ class StrategyStage(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: StageId
-    label: str
-    summary: str
+    label: Text
+    summary: Text
     status: StageStatus
-    details: tuple[str, ...]
+    details: Annotated[tuple[Text, ...], Field(min_length=1)]
 
 
 class StrategyMap(BaseModel):
@@ -28,9 +29,22 @@ class StrategyMap(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    revision: str
-    objective: str
+    revision: Text
+    objective: Text
     stages: tuple[StrategyStage, ...]
+
+    @model_validator(mode="after")
+    def stage_order(self) -> Self:
+        if tuple(stage.id for stage in self.stages) != (
+            "market",
+            "discovery",
+            "valuation",
+            "entry",
+            "hold",
+            "exit",
+        ):
+            raise ValueError("strategy map requires the six decision stages in order")
+        return self
 
 
 def current_strategy_map() -> StrategyMap:

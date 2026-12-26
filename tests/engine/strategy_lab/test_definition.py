@@ -34,3 +34,21 @@ def test_initial_comparison_is_one_condition_and_not_the_current_map():
     assert proposal.proposal.recession_minimum_return == Decimal("-0.10")
     assert proposal.cost.buy_fraction == proposal.cost.sell_fraction == Decimal("0.003")
     assert "proposal" not in current_strategy_map().model_dump()
+
+
+def test_map_rejects_duplicate_or_missing_stages_and_blank_description():
+    import pytest
+    from pydantic import ValidationError
+
+    from baibai_engine.strategy_lab.definition import StrategyMap
+
+    current = current_strategy_map()
+    for stages in (
+        current.stages[:-1],
+        (current.stages[0], *current.stages[:-1]),
+        tuple(reversed(current.stages)),
+    ):
+        with pytest.raises(ValidationError, match="six decision stages"):
+            StrategyMap(revision=current.revision, objective=current.objective, stages=stages)
+    with pytest.raises(ValidationError):
+        StrategyMap(revision=current.revision, objective=" ", stages=current.stages)
