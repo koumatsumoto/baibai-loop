@@ -49,7 +49,7 @@ class StrategyMap(BaseModel):
 
 def current_strategy_map() -> StrategyMap:
     return StrategyMap(
-        revision="baibai-strategy-map-v3",
+        revision="baibai-strategy-map-v4",
         objective=(
             "年単位で企業価値の成長と持続する現金収入を得ることを目指す。"
             "景気悪化でも事業が利益を生み続けるかを考え、価値に対して安い価格で買う。"
@@ -70,7 +70,7 @@ def current_strategy_map() -> StrategyMap:
             StrategyStage(
                 id="discovery",
                 label="銘柄発見",
-                summary="利益、成長、回復、資産、値動きから調査先を拾う。候補外も必要に応じて調べる。",
+                summary="利益、成長、回復、資産、値動き、個別の資本・再編の変化から調査先を拾う。候補外も必要に応じて調べる。",
                 status="implemented",
                 details=(
                     "企業財務：利益と株価の釣り合い、資本をどれだけ有効に使っているかを見る。",
@@ -79,6 +79,10 @@ def current_strategy_map() -> StrategyMap:
                     "資産価値：一株当たりの簿価と株価の差から、換金や株主還元の可能性を調べる。",
                     "テクニカル分析：相対値動き、移動平均、売買代金など、財務とは別の入口から探す。",
                     "年次の現金創出：実際の事業現金と設備支出から、利益指標だけでは拾えない企業も調べる。",
+                    (
+                        "資本の変化・企業再編：分割・併合は株式単位、増資・買戻しは一株の権利と資金への影響を確かめる。"
+                        "非公開化・株式移転は買付価格・交換比率と成立条件を通常の事業価値と分けて調べる。"
+                    ),
                 ),
             ),
             StrategyStage(
