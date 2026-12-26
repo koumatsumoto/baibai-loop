@@ -79,7 +79,12 @@ def quarter_cover_title():
 
 
 @pytest.fixture
-def originals(target, annual_columns, quarter_cover_title):
+def quarter_parent_equity():
+    return True
+
+
+@pytest.fixture
+def originals(target, annual_columns, quarter_cover_title, quarter_parent_equity):
     annual_prior_start, parent_equity = annual_columns
     store = _Store()
     source, _ = _source(store, target)
@@ -148,6 +153,14 @@ def originals(target, annual_columns, quarter_cover_title):
             ]
         }
     }
+    if not quarter_parent_equity:
+        gaap = facts["facts"]["us-gaap"]
+        current = gaap["StockholdersEquity"]["units"]["USD"].pop(0)
+        gaap["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"] = {
+            "units": {"USD": [{**current, "val": 95}]}
+        }
+        gaap["MinorityInterest"] = {"units": {"USD": [{**current, "val": 15}]}}
+
     facts["facts"]["us-gaap"]["OperatingIncomeLoss"] = {
         "units": {
             "USD": [
@@ -326,8 +339,9 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
             "Rights, each right convertible into one-twentieth of one share of common stock",
             False,
         ),
+        (":recipe:native-fiscal-v33", "Common Stock", True),
     ],
-    ids=["legacy", "v29", "v30-cover", "v31-debt-cover", "v32-rights-cover"],
+    ids=["legacy", "v29", "v30-cover", "v31-debt-cover", "v32-rights-cover", "v33-equity"],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe, quarter_cover_title, current_common
@@ -360,7 +374,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v33"
+    assert result.reference == bundle + ":recipe:native-fiscal-v34"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -388,6 +402,28 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
         )
         is None
     )
+
+
+@pytest.mark.parametrize("quarter_parent_equity", [False])
+def test_native_replay_projects_derived_parent_equity_with_unchanged_filing_identity(
+    target, originals
+):
+    store, period, _, cutoff = originals
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    previous = result.reference.partition(":recipe:")[0] + ":recipe:native-fiscal-v33"
+    reopened = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=previous
+    )
+    assert reopened == result
+    stock = result.operands_by_instrument["us:alpaca:class-c"]
+    assert stock.equity is not None
+    assert stock.equity.amount_usd == 80
+    assert stock.equity.accession == period.filing.accession
+    assert stock.equity.period_end == period.report_end
+    assert stock.annual is not None
+    assert stock.annual.amount_usd == 140
+    assert stock.capitalization is None
 
 
 @pytest.mark.parametrize("financial_source", ["same", "new_receipt", "rewritten_offset"])

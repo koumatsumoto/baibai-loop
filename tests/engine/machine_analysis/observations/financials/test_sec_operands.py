@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     SecTTMOperatingIncome,
     observe_sec_financial_operands,
     observe_sec_quarter_inputs,
+    observe_sec_year_end_equity,
 )
 
 _CIK = "0001652044"
@@ -496,3 +497,135 @@ def test_conflicting_equity_facts_and_inexact_annual_amounts_stay_unavailable():
     res = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
     assert res.equity == "invalid_fact"
     assert res.ttm_operating_income == "inexact_ttm"
+
+
+_TOTAL_EQUITY = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+_MINORITY = "MinorityInterest"
+
+
+@pytest.mark.parametrize(
+    ("total", "minority", "expected"),
+    [(95, 15, 80), (95, 0, 95), (95, -5, 100), (5, 8, -3), (0, 0, 0)],
+)
+def test_explicit_same_instant_total_less_minority_recovers_parent_equity(
+    total, minority, expected
+):
+    q, annual, cutoff = _packet()
+
+    def add(gaap):
+        del gaap["StockholdersEquity"]
+        for tag, value in ((_TOTAL_EQUITY, total), (_MINORITY, minority)):
+            gaap[tag] = {"units": {"USD": [_amount(value, filing=q.filing, period=q.report_end)]}}
+
+    q, annual = _edit(q, annual, add)
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    parent = result.equity
+    assert isinstance(parent, SecParentEquity)
+    assert parent.amount_usd == Decimal(expected)
+    assert parent.period_end == q.report_end
+    assert parent.filing == q.filing
+    assert parent.companyfacts_body_sha256 == q.capture.body_sha256
+    assert parent.fact_paths == (
+        f"/facts/us-gaap/{_TOTAL_EQUITY}/units/USD/0",
+        f"/facts/us-gaap/{_MINORITY}/units/USD/0",
+    )
+    assert result.ttm_operating_income.amount_usd == Decimal(110)
+
+
+@pytest.mark.parametrize("direct", [80, 0, -3])
+def test_valid_direct_parent_is_preferred_to_implied_subtotal(direct):
+    q, annual, cutoff = _packet(equity=direct)
+
+    def add(gaap):
+        for tag, value in ((_TOTAL_EQUITY, 95), (_MINORITY, 15)):
+            gaap[tag] = {"units": {"USD": [_amount(value, filing=q.filing, period=q.report_end)]}}
+
+    q, annual = _edit(q, annual, add)
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    assert result.equity.amount_usd == Decimal(direct)
+    assert result.equity.fact_paths == ("/facts/us-gaap/StockholdersEquity/units/USD/0",)
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("missing_total", "unmapped_concept_or_unit"),
+        ("missing_minority", "unmapped_concept_or_unit"),
+        ("other_unit", "unmapped_concept_or_unit"),
+        ("other_period", "unmapped_concept_or_unit"),
+        ("other_accession", "unmapped_concept_or_unit"),
+        ("different_form", "invalid_fact"),
+        ("duration", "invalid_fact"),
+        ("conflicting_minority", "invalid_fact"),
+        ("conflicting_total", "invalid_fact"),
+        ("invalid_direct", "invalid_fact"),
+        ("conflicting_direct", "invalid_fact"),
+        ("inexact_difference", "invalid_fact"),
+    ],
+)
+def test_parent_equity_pair_cannot_override_invalid_or_incomparable_source(case, reason):
+    q, annual, cutoff = _packet()
+
+    def add(gaap):
+        direct = gaap.pop("StockholdersEquity")
+        total = _amount(95, filing=q.filing, period=q.report_end)
+        minority = _amount(15, filing=q.filing, period=q.report_end)
+        gaap[_TOTAL_EQUITY] = {"units": {"USD": [total]}}
+        gaap[_MINORITY] = {"units": {"USD": [minority]}}
+        if case == "missing_total":
+            del gaap[_TOTAL_EQUITY]
+        elif case == "missing_minority":
+            del gaap[_MINORITY]
+        elif case == "other_unit":
+            gaap[_MINORITY] = {"units": {"EUR": [minority]}}
+        elif case == "other_period":
+            minority["end"] = str(q.prior_quarter.end)
+        elif case == "other_accession":
+            minority["accn"] = annual.filing.accession
+        elif case == "different_form":
+            minority["form"] = "10-K"
+        elif case == "duration":
+            minority["start"] = str(q.current_quarter.start)
+        elif case == "conflicting_minority":
+            gaap[_MINORITY]["units"]["USD"].append({**minority, "val": 16})
+        elif case == "conflicting_total":
+            gaap[_TOTAL_EQUITY]["units"]["USD"].append({**total, "val": 96})
+        elif case == "invalid_direct":
+            direct["units"]["USD"][0]["val"] = "80"
+            gaap["StockholdersEquity"] = direct
+        elif case == "conflicting_direct":
+            direct["units"]["USD"].append({**direct["units"]["USD"][0], "val": 81})
+            gaap["StockholdersEquity"] = direct
+        elif case == "inexact_difference":
+            total["val"] = 10**40
+
+    q, annual = _edit(q, annual, add)
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    assert result.equity == reason
+    assert result.ttm_operating_income.amount_usd == Decimal(110)
+
+
+def test_year_end_equity_uses_same_exact_pair_not_another_filing_or_instant():
+    q, annual, cutoff = _packet()
+
+    def add(gaap):
+        for tag, value in ((_TOTAL_EQUITY, 95), (_MINORITY, 15)):
+            gaap[tag] = {
+                "units": {
+                    "USD": [
+                        _amount(value + 1, filing=q.filing, period=annual.report_end),
+                        _amount(value, filing=annual.filing, period=annual.report_end),
+                        _amount(value + 2, filing=annual.filing, period=annual.prior_year.end),
+                    ]
+                }
+            }
+
+    q, annual = _edit(q, annual, add)
+    result = observe_sec_year_end_equity(annual, expected_cik=_CIK, cutoff=cutoff)
+    assert isinstance(result, SecParentEquity)
+    assert result.amount_usd == Decimal(80)
+    assert result.fact_paths == (
+        f"/facts/us-gaap/{_TOTAL_EQUITY}/units/USD/1",
+        f"/facts/us-gaap/{_MINORITY}/units/USD/1",
+    )
+    assert result.period_end == annual.report_end
