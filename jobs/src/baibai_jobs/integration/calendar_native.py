@@ -44,6 +44,7 @@ from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
 from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
 from baibai_engine.storage.sqlite.source_cache.storage_contracts import SOURCE_COVERAGE_DDL
+from baibai_jobs.integration.native_projection_cache import require_native_source_layout
 
 CALENDAR_SOURCE = "jquants_market_calendar"
 
@@ -281,12 +282,11 @@ def _materialize(
     clock: str,
 ) -> dict[str, Any]:
     with closing(sqlite3.connect(market)) as connection, connection:
-        # This is a disposable execution copy. The migrated raw authority lives
-        # in native packs, not in a second source_pages export on every run.
+        # A standalone calendar rebuild owns only its projection and coverage tables.
         if connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jquants_source_pages'"
         ).fetchone():
-            connection.execute("DELETE FROM jquants_source_pages WHERE source='market_calendar'")
+            require_native_source_layout(connection, source="market_calendar")
         connection.execute("DELETE FROM jquants_market_calendar")
         connection.execute("DELETE FROM source_coverage WHERE source=?", (CALENDAR_SOURCE,))
         for day, scope in sorted(scopes.items()):

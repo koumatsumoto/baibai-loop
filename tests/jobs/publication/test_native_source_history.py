@@ -1,4 +1,4 @@
-"""Native ownership stops exporting its retired execution-copy rows, not originals."""
+"""Native price/calendar publication preserves historical financial originals."""
 
 import gzip
 import sqlite3
@@ -91,46 +91,66 @@ def mixed_release(tmp_path, monkeypatch):
                     release_id=pointer.release_id, release_manifest_sha256=pointer.manifest_sha256
                 ),
             )
-        old_pages = exported.datasets["jquants.source_pages"].manifest
-        return store, market, mirror, old_pages
+        originals = {key: item.body for key, item in store.values.items() if key != POINTER}
+        return store, market, mirror, originals
 
     return create
 
 
-@pytest.mark.parametrize("source", ["daily_bars", "market_calendar"])
-def test_cutover_exports_remaining_sources_and_keeps_originals(mixed_release, source):
-    store, market, mirror, old_pages = mixed_release(
-        [(source, "2026-01-01"), ("margin_alerts", "2026-02-01")]
-    )
-    before = {key: item.body for key, item in store.values.items() if key != POINTER}
+def test_native_publication_keeps_historical_financial_originals(mixed_release):
+    store, market, mirror, originals = mixed_release([("financial_summaries", "2026-02-01")])
+    with closing(sqlite3.connect(market)) as connection:
+        raw = connection.execute("SELECT * FROM jquants_source_pages").fetchall()
     with publication.prepare_market_lake(
         sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="native"
     ) as prepared:
         actual = prepared.export.datasets["jquants.source_pages"].manifest
         assert actual.coverage_start == date(2026, 2, 1)
-        assert old_pages.coverage_start == date(2026, 1, 1)
         publication.publish_prepared_market_lake(prepared, store=store)
-    assert all(store.values[key].body == body for key, body in before.items())
+    assert all(store.values[key].body == body for key, body in originals.items())
     # Normal Market publication needs neither a retired master head nor its packs.
     assert not any(key.startswith("l1/jquants/master/") for key in store.get_keys)
-    with closing(sqlite3.connect(market)) as connection, connection:
-        assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
-            ("margin_alerts",)
-        ]
+    with closing(sqlite3.connect(market)) as connection:
+        assert connection.execute("SELECT * FROM jquants_source_pages").fetchall() == raw
         assert connection.execute(
             "SELECT ticker,short_shares,short_trading_units FROM jquants_short_sale_reports "
             "ORDER BY disclosed_at"
         ).fetchall() == [("7203", 600, 6), ("6758", None, None)]
 
 
-def test_native_only_capture_needs_no_optional_legacy_dataset(mixed_release):
-    store, market, mirror, old_pages = mixed_release([("daily_bars", "2026-01-01")])
-    before = {
-        item.key: store.values[item.key].body for p in old_pages.partitions for item in p.objects
-    }
+@pytest.mark.parametrize("source", ["daily_bars", "market_calendar"])
+def test_legacy_price_or_calendar_raw_blocks_publication_without_removal(mixed_release, source):
+    store, market, mirror, originals = mixed_release(
+        [(source, "2026-01-01"), ("financial_summaries", "2026-02-01")]
+    )
+    pointer = store.values[POINTER].body
+    with closing(sqlite3.connect(market)) as connection:
+        raw = connection.execute(
+            "SELECT * FROM jquants_source_pages ORDER BY request_id,page_index"
+        ).fetchall()
+    with (
+        pytest.raises(ValueError, match=f"{source} legacy raw pages"),
+        publication.prepare_market_lake(
+            sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="old-layout"
+        ),
+    ):
+        pytest.fail("the current owner must not migrate the old SQL raw layout")
+    assert store.values[POINTER].body == pointer
+    assert all(store.values[key].body == body for key, body in originals.items())
+    with closing(sqlite3.connect(market)) as connection:
+        assert (
+            connection.execute(
+                "SELECT * FROM jquants_source_pages ORDER BY request_id,page_index"
+            ).fetchall()
+            == raw
+        )
+
+
+def test_native_only_capture_needs_no_optional_historical_dataset(mixed_release):
+    store, market, mirror, originals = mixed_release([])
     with publication.prepare_market_lake(
         sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="native-only"
     ) as prepared:
         assert "jquants.source_pages" not in prepared.release.datasets
         publication.publish_prepared_market_lake(prepared, store=store)
-    assert all(store.values[key].body == body for key, body in before.items())
+    assert all(store.values[key].body == body for key, body in originals.items())

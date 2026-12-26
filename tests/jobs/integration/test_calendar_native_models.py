@@ -314,18 +314,23 @@ def test_default_full_day_metadata_shape_and_bytes_are_unchanged(tmp_path):
     )
 
 
-def test_projection_drops_only_old_calendar_raw_from_disposable_execution_copy(tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("saved_replay", [False, True])
+def test_projection_preserves_financial_raw_and_rejects_old_calendar_raw(
+    tmp_path, legacy, saved_replay
+):
     import gzip
 
     store, source = owner(tmp_path / "native")
     source.commit([attempt("native")])
     market = market_store(tmp_path / "market.sqlite")
+    sources = ("financial_summaries", "market_calendar") if legacy else ("financial_summaries",)
     with closing(sqlite3.connect(market)) as connection, connection:
-        for identity, provider in (("old-calendar", "market_calendar"), ("other", "margin_alerts")):
+        for provider in sources:
             connection.execute(
                 "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
                 (
-                    identity,
+                    provider,
                     0,
                     provider,
                     "{}",
@@ -334,11 +339,32 @@ def test_projection_drops_only_old_calendar_raw_from_disposable_execution_copy(t
                     gzip.compress(b'{"data":[]}'),
                 ),
             )
-    model_input(store, source.fixed(), as_of=DAY, evaluated_at=AT, market=market)
-    with closing(sqlite3.connect(market)) as connection:
-        assert connection.execute(
-            "SELECT request_id,source FROM jquants_source_pages"
-        ).fetchall() == [("other", "margin_alerts")]
+
+    def state():
+        with closing(sqlite3.connect(market)) as connection:
+            return tuple(
+                connection.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
+                for table in ("jquants_source_pages", "jquants_market_calendar", "source_coverage")
+            )
+
+    def project():
+        if saved_replay:
+            saved = fixed_input(store, source.fixed(), as_of=DAY, evaluated_at=AT)
+            materialize_saved_input(store, saved, market=market)
+        else:
+            model_input(store, source.fixed(), as_of=DAY, evaluated_at=AT, market=market)
+
+    before = state()
+    if legacy:
+        with pytest.raises(ValueError, match="market_calendar legacy raw pages"):
+            project()
+        assert state() == before
+    else:
+        project()
+        raw, calendar, coverage = state()
+        assert raw == before[0]
+        assert calendar == [(DAY.isoformat(), "1")]
+        assert coverage
 
 
 def test_complete_pages_remain_usable_after_late_transport_error(tmp_path):

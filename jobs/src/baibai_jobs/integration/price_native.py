@@ -56,6 +56,7 @@ from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
 from baibai_engine.storage.snapshots.models import CoverageStatus
 from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
+from baibai_jobs.integration.native_projection_cache import require_native_source_layout
 
 _PRICE_PACK_PREFETCH = 3
 
@@ -221,6 +222,7 @@ def model_input(
         # The disposable execution store is the staging area. Readers see the old
         # projection until every native page and the fixed selection have succeeded.
         connection.execute("BEGIN IMMEDIATE")
+        require_native_source_layout(connection, source=FixedPriceL1.contract.source)
         prefilled = connection.execute("SELECT 1 FROM jquants_daily_bars LIMIT 1").fetchone()
         if prefilled:
             # Remove obsolete dates inside SQLite, even ill-formed TEXT in an old store.
@@ -233,7 +235,6 @@ def model_input(
                 "SELECT traded_at FROM jquants_daily_bars GROUP BY traded_at "
                 "EXCEPT SELECT day FROM native_price_days)"
             )
-        connection.execute("DELETE FROM jquants_source_pages WHERE source='daily_bars'")
         connection.execute("DELETE FROM source_coverage WHERE source='jquants_daily_bars'")
         for batch in batches:
             prepared = PriceBatchRows()
