@@ -300,8 +300,8 @@ def prepare_market_lake(
         git_commit = lake_verified_git_commit()
         retained: dict[str, LakeBuildReport] = {}
         # The daily hydrate already read the authenticated original object bytes.
-        # A complete row-set match against this seal can retain that immutable
-        # dataset; changes or an absent local proof take the ordinary export.
+        # A complete row-set and coverage match retains those immutable objects
+        # in a new manifest for this seal; otherwise take the ordinary export.
         if base is not None and serving_release is not None:
             proof = take_proof(mirror_root, serving_release.manifest_sha256)
             name = "equity_web.source_responses"
@@ -319,6 +319,7 @@ def prepare_market_lake(
                     previous=previous_dataset,
                     proof=proof,
                     previous_manifest_sha256=serving_release.dataset_manifest_sha256[name],
+                    producer_git_commit=git_commit,
                 )
                 if retained_report is not None:
                     retained[name] = retained_report

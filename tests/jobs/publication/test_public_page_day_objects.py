@@ -8,6 +8,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -23,6 +24,7 @@ from baibai_engine.data_collection.receipts.public_pages.models import EquityWeb
 from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
     EQUITY_WEB_SOURCE_RESPONSES as DATASET,
 )
+from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots import hydrate as hydrate_module
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.duck import lake_session
@@ -542,10 +544,14 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
 ):
     from baibai_jobs.publication.snapshot_release import read_pointer_snapshot
 
+    # Both datasets are SQLite-backed; the old single-dataset fixture did not
+    # exercise the production requirement that every such manifest name one seal.
+    rebuilt_dataset = "jquants.source_pages"
     database, old_mirror = tmp_path / "source.sqlite", tmp_path / "published"
     open_connection(database).close()
     import_responses(database, (response(1, 1), response(2, 2)))
     path, original = build(database, old_mirror, "retained-base")
+    narrow_release_policy(monkeypatch, datasets=(DATASET.name, rebuilt_dataset))
     store = MemoryR2Store()
     publish_release(mirror_root=old_mirror, release_manifest_path=path, store=store)
     base = read_pointer_snapshot(store)
@@ -568,13 +574,32 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
     for part in prior.partitions:
         for item in part.objects:
             (mirror / item.key).unlink()
+    with closing(sqlite3.connect(market)) as conn, conn:
+        conn.execute(
+            "INSERT INTO jquants_source_pages VALUES(?,?,?,?,?,?,?)",
+            (
+                "2026-10-01",
+                0,
+                "financial_summaries",
+                '{"date":"2026-10-01"}',
+                AT.isoformat(),
+                "2026-10-01",
+                gzip.compress(b'{"data":[]}'),
+            ),
+        )
     if change == "source":
         with closing(sqlite3.connect(market)) as conn, conn:
             conn.execute(
                 "UPDATE equity_web_source_responses SET body_gzip=? WHERE receipt_id=?",
                 (gzip.compress(b"changed!", mtime=0), response(1, 1).receipt_id),
             )
-    monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
+    monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "b" * 40)
+    original_key = str(original.manifest_key)
+    old_release_body = store.values[original_key].body
+    old_objects = {obj.key for part in prior.partitions for obj in part.objects}
+    old_bodies = {key: store.values[key].body for key in old_objects}
+    previous_gets = len(store.get_keys)
+    previous_puts = len(store.put_keys)
     with publication.prepare_market_lake(
         sqlite_path=market,
         mirror_root=mirror,
@@ -587,12 +612,63 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
             assert actual != prior
         else:
             assert prepared.retained_datasets == {DATASET.name}
-            assert actual == prior
+            assert actual != prior
+            assert actual.producer_git_commit == "b" * 40
+            assert actual.totals == prior.totals
+            assert (actual.coverage_start, actual.data_as_of, actual.coverage_status) == (
+                prior.coverage_start,
+                prior.data_as_of,
+                prior.coverage_status,
+            )
+            assert tuple(part.objects for part in actual.partitions) == tuple(
+                part.objects for part in prior.partitions
+            )
             assert all(
                 not (mirror / obj.key).exists()
                 for part in actual.partitions
                 for obj in part.objects
             )
+        rebuilt = prepared.export.datasets[rebuilt_dataset].manifest
+        assert {
+            source
+            for manifest in (actual, rebuilt)
+            for part in manifest.partitions
+            for source in part.sources
+        } == {prepared.source_snapshot.ref}
+        assert prepared.source_snapshot.ref not in {
+            source for part in prior.partitions for source in part.sources
+        }
+        if change == "source":
+            # A caller cannot label a different object inventory as retained.
+            with pytest.raises(
+                LakePublishError, match="retained input differs from the fixed base"
+            ):
+                publication.stage_prepared_market_lake(
+                    replace(
+                        prepared,
+                        retained_base=original,
+                        retained_datasets=frozenset({DATASET.name}),
+                    ),
+                    store=store,
+                )
+            assert read_pointer_snapshot(store) == base
         staged, _ = publication.stage_prepared_market_lake(prepared, store=store)
         assert staged.base == base
         assert read_pointer_snapshot(store) == base
+        fixed = resolve_release(
+            SimpleNamespace(read_bytes=store.get_bytes),
+            staged.pointer.release_id,
+            manifest_sha256=staged.pointer.manifest_sha256,
+        )
+        assert fixed.dataset_manifest(DATASET.name) == actual
+        assert fixed.dataset_manifest(rebuilt_dataset) == rebuilt
+        if change is None:
+            # Read the staged graph without bringing any retained raw object back.
+            assert not old_objects.intersection(store.get_keys[previous_gets:])
+            assert not old_objects.intersection(store.put_keys[previous_puts:])
+            assert (
+                fixed.dataset_manifest_sha256[DATASET.name]
+                != (original.dataset_manifest_sha256[DATASET.name])
+            )
+            assert {key: store.values[key].body for key in old_objects} == old_bodies
+            assert store.values[original_key].body == old_release_body
