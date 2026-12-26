@@ -53,6 +53,7 @@ def build_dashboard(
         dict.fromkeys(
             [holding.ticker for holding in snapshot.holdings]
             + [entry.event.ticker for entry in portfolio.executions]
+            + [reservation.ticker for reservation in snapshot.active_reservations]
         )
     )
     security_names = market.security_names(at=now, tickers=ticks) if ticks else {}
@@ -72,6 +73,7 @@ def build_dashboard(
             reservation_id=item.reservation_id,
             side=item.side,
             ticker=item.ticker,
+            company_name=security_names.get(item.ticker),
             sector=item.sector,
             remaining_quantity=item.remaining_quantity,
             price_guard_yen=str(item.price_guard_yen),

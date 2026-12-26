@@ -30,6 +30,14 @@ def test_materialized_route_keys_match_the_generated_root_contract():
     assert set(routes.values()) == set(ROOT_VIEWS)
 
 
+def test_reservation_name_uses_the_same_nullable_display_contract_as_holdings():
+    definitions = build_schema()["$defs"]
+    for model in ("HoldingView", "ReservationView"):
+        field = definitions[model]["properties"]["company_name"]
+        assert "company_name" in definitions[model]["required"]
+        assert field["anyOf"] == [{"type": "string"}, {"type": "null"}]
+
+
 def test_opportunity_serialization_does_not_require_unassessed_models():
     schema = build_schema()["$defs"]
     # Jobs may omit an unassessed model chart; this is not a zero or neutral assessment.
@@ -48,7 +56,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 25
+    assert schema["schemaVersion"] == 26
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
     assert set(definitions["StrategyView"]["properties"]) == {

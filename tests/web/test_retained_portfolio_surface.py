@@ -351,6 +351,7 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     assert dashboard["deployed_cost_yen"] == 99000
     assert dashboard["realized_gross_pnl_yen"] == 6000
     assert dashboard["reservations"][0]["ticker"] == "8929"
+    assert dashboard["reservations"][0]["company_name"] is None
     assert dashboard["reservations"][0]["remaining_quantity"] == 100
     assert dashboard["holdings"][0]["market_value_yen"] is None
     assert dashboard["holdings"][0]["unrealized_pnl_yen"] is None
@@ -382,6 +383,47 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     ] == [("1040", "100", 104000)]
     assert "synthetic-human-sale-note" not in json.dumps(dashboard)
     assert (app.read_bytes(), market.read_bytes()) == before
+
+
+def test_pending_order_name_uses_the_same_single_pinned_listing_read(tmp_path, mocker):
+    now = datetime.fromisoformat("2026-07-20T09:00:00+09:00")
+    mocker.patch("baibai_web.readmodel.builders.dashboard.datetime").now.return_value = now
+    app, market = tmp_path / APPLICATION_DB_PATH, tmp_path / MARKET_DB_PATH
+    seed_ledger(
+        app, load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
+    )
+    before = app.read_bytes()
+    rows = tuple(
+        ListingMasterRow(
+            ("XTKS", ticker + "0"),
+            name,
+            "domestic_share",
+            "listed",
+            japan=JapanListingAttributes("011", "プライム", "合成業種"),
+        )
+        for ticker, name in (("2331", "合成保有企業"), ("8929", "合成注文企業"))
+    )
+    listing = CurrentListingMarket(
+        ListingSlice("JP", now.date(), rows),
+        source="jquants-jpx",
+        received_at=now - timedelta(minutes=1),
+        received_count=2,
+    )
+    read = mocker.spy(db_sources, "read_current_jp_master")
+    ledger = DbLedgerSource(app, market)
+    unnamed = build_dashboard(ledger, CurrentJpMarketSource()).model_dump(mode="json")
+    named = build_dashboard(ledger, CurrentJpMarketSource(listing=listing)).model_dump(mode="json")
+    read.assert_called_once()
+    assert read.call_args.kwargs["tickers"] == ("2331", "8929")
+    assert unnamed["reservations"][0]["company_name"] is None
+    assert named["reservations"][0]["company_name"] == "合成注文企業"
+    unnamed["holdings"][0]["company_name"] = "合成保有企業"
+    for execution in unnamed["executions"]:
+        execution["company_name"] = "合成保有企業"
+    unnamed["reservations"][0]["company_name"] = "合成注文企業"
+    assert named == unnamed
+    assert app.read_bytes() == before
+    assert not market.exists()
 
 
 def test_retired_outcome_payload_is_not_read_or_deleted(tmp_path):

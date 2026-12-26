@@ -257,6 +257,7 @@ export interface ReservationView {
   reservation_id: string
   side: 'buy' | 'sell'
   ticker: string
+  company_name: string | null
   sector: string
   remaining_quantity: number
   price_guard_yen: string

@@ -29,6 +29,7 @@ class ReservationView(_MaterializedView):
     reservation_id: str
     side: Literal["buy", "sell"]
     ticker: str
+    company_name: str | None
     sector: str
     remaining_quantity: int
     price_guard_yen: str
