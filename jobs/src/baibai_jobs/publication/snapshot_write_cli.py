@@ -176,8 +176,10 @@ def _publication_web_inputs(release: FixedRelease, *, disk_free: int) -> frozens
         return frozenset()
     budget = min(3 * 1024**3, disk_free // 16)
     keys = set()
-    for part in manifest.partitions:
-        for obj in part.objects:
+    # A new receipt day normally changes the latest month, whose complete history
+    # the same daily run verifies after publication. Preserve those exact bytes first.
+    for part in reversed(manifest.partitions):
+        for obj in reversed(part.objects):
             if MAX_BUFFERED_OBJECT_BYTES < obj.bytes <= budget:
                 keys.add(obj.key)
                 budget -= obj.bytes

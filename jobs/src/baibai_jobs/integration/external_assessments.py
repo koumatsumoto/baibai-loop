@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from collections.abc import Sequence
 from contextlib import ExitStack, closing, suppress
 from pathlib import Path
@@ -351,27 +352,54 @@ def _local_readback_matches(path: Path, lake_object: LakeObject) -> bool:
 
 
 class _SealReadback(LakeObjectCache):
-    """Use optional published bytes without putting any in the independent readback tree."""
+    """Read optional verified prior originals or publisher GETs without copying them."""
 
-    def __init__(self, store: ObjectStore, directory: Path, retained: Path | None) -> None:
+    def __init__(
+        self,
+        store: ObjectStore,
+        directory: Path,
+        retained: Path | None,
+        *,
+        same_run_mirror: Path | None = None,
+        prior_originals: frozenset[LakeObject] = frozenset(),
+    ) -> None:
         super().__init__(root=directory, source=LocalMirrorSource(directory))
         self.store = store
         self.retained = retained
+        self.same_run_mirror = same_run_mirror
+        self.prior_originals = prior_originals
+        self.prior_mirror_objects = 0
+        self.prior_mirror_bytes = 0
 
     def materialize(self, lake_object: LakeObject) -> Path:
-        # Check the optional publisher copy when the reader needs it, not in an earlier scan.
-        if self.retained is not None:
+        # New objects still need the mandatory publisher GET or an independent GET.
+        # Only an unchanged immutable original may use the optional daily hydrate mirror.
+        for root, prior_mirror in (
+            (self.retained, False),
+            (self.same_run_mirror if lake_object in self.prior_originals else None, True),
+        ):
+            if root is None:
+                continue
             with suppress(LakeObjectError):
-                path = mirror_path(self.retained, lake_object.key)
+                path = mirror_path(root, lake_object.key)
                 if _local_readback_matches(path, lake_object):
                     self.transfers.reused_objects += 1
                     self.transfers.reused_bytes += lake_object.bytes
+                    if prior_mirror:
+                        self.prior_mirror_objects += 1
+                        self.prior_mirror_bytes += lake_object.bytes
                     return path
+        # Repeated reading of an exact, private seal copy does not download again.
+        path = mirror_path(self.root, lake_object.key)
+        if _local_readback_matches(path, lake_object):
+            self.transfers.reused_objects += 1
+            self.transfers.reused_bytes += lake_object.bytes
+            return path
         path = _fetch(self.store, self.root, lake_object.key, expected_sha256=lake_object.sha256)
         if path.stat().st_size != lake_object.bytes:
             raise LakeObjectError(f"cached lake object differs: {lake_object.key}")
-        self.transfers.reused_objects += 1
-        self.transfers.reused_bytes += lake_object.bytes
+        self.transfers.fetched_objects += 1
+        self.transfers.fetched_bytes += lake_object.bytes
         return path
 
 
@@ -382,6 +410,7 @@ def verify_and_seal(
     handle: PublicationLeaseHandle,
     directory: Path,
     same_run_readback: Path | None = None,
+    same_run_mirror: Path | None = None,
 ) -> list[dict[str, object]]:
     """Read back typed/source history without changing SQLite, then seal each plan."""
     verify_held(store, handle)
@@ -422,7 +451,16 @@ def verify_and_seal(
         if same_run_readback is not None and same_run_readback.name == pointer.manifest_sha256
         else None
     )
-    cache = _SealReadback(store, directory, retained)
+    prior = before.dataset_manifests.get(SOURCE_RESPONSES_DATASET)
+    cache = _SealReadback(
+        store,
+        directory,
+        retained,
+        same_run_mirror=same_run_mirror if retained is not None else None,
+        prior_originals=frozenset(obj for part in prior.partitions for obj in part.objects)
+        if retained is not None and same_run_mirror is not None and prior is not None
+        else frozenset(),
+    )
     with lake_session() as session:
         equity_web_verify_release_history(
             session,
@@ -474,4 +512,15 @@ def verify_and_seal(
                 previous_etag=None,
             )
         results.append({"run_id": plan.run_id, "source": plan.sources[0], **terminal, **result})
+    transfers = cache.transfers.as_dict()
+    transfers.update(
+        prior_mirror_objects=cache.prior_mirror_objects,
+        prior_mirror_bytes=cache.prior_mirror_bytes,
+    )
+    with suppress(OSError):
+        print(
+            f"external seal readback: {json.dumps(transfers, sort_keys=True)}",
+            file=sys.stderr,
+            flush=True,
+        )
     return results

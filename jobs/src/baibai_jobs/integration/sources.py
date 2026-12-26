@@ -353,6 +353,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--daily-readback-notice", type=Path, help="reuse this attempt's verified Lake bytes"
     )
     parser.add_argument(
+        "--daily-mirror", type=Path, help="same-run bounded Lake hydrate mirror for prior originals"
+    )
+    parser.add_argument(
         "--recover-jpx-stage",
         nargs=3,
         action="append",
@@ -397,6 +400,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--recover-jpx-stage is only valid with plan")
         if args.daily_readback_notice is not None and args.command != "seal":
             raise ValueError("--daily-readback-notice is only valid with seal")
+        if args.daily_mirror is not None and (
+            args.command != "seal" or args.daily_readback_notice is None
+        ):
+            raise ValueError("--daily-mirror requires seal with a daily readback notice")
         directory = args.directory
         plan: dict[str, Any] | None = None
         if args.command == "apply":
@@ -572,6 +579,9 @@ def main(argv: list[str] | None = None) -> int:
                         handle=handle,
                         directory=directory / "external-readback",
                         same_run_readback=readback_directory,
+                        same_run_mirror=args.daily_mirror
+                        if readback_directory is not None
+                        else None,
                     )
                 for outcome in report["handoffs"]:
                     if not outcome["entry"]["market"]:

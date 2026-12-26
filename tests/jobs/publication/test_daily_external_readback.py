@@ -1,4 +1,4 @@
-"""Reuse the publisher's actual GET, not an unverified local export."""
+"""Reuse verified immutable bytes, never an unverified new local export."""
 
 import hashlib
 import json
@@ -105,6 +105,57 @@ def test_actual_publication_get_reused_only_for_the_same_daily_release(
     assert len(reads) == (2 if change == "damaged-before-use" else 1)
     assert remote.downloads == [(item.key, item.bytes)] * (1 if change == "none" else 2)
     assert (readback.root / item.key).is_file() is (change != "none")
+    assert readback.transfers.as_dict() == {
+        "fetched_objects": int(change != "none"),
+        "fetched_bytes": item.bytes if change != "none" else 0,
+        "reused_objects": int(change == "none"),
+        "reused_bytes": item.bytes if change == "none" else 0,
+    }
+    assert readback.prior_mirror_objects == readback.prior_mirror_bytes == 0
+
+
+@pytest.mark.parametrize(
+    "case", ["prior", "new", "changed_tuple", "corrupt", "missing", "escaping_symlink"]
+)
+def test_same_run_mirror_is_only_an_exact_prior_immutable_original(tmp_path, case):
+    payload = b"prior raw receipt"
+    item = _item(payload)
+    remote = _Remote(payload)
+    mirror = tmp_path / "hydrate"
+    cached = mirror / item.key
+    cached.parent.mkdir(parents=True)
+    if case == "escaping_symlink":
+        outside = tmp_path / "outside"
+        outside.write_bytes(payload)
+        cached.symlink_to(outside)
+    elif case != "missing":
+        cached.write_bytes(payload[:-1] + b"X" if case == "corrupt" else payload)
+    prior = item.model_copy(update={"rows": item.rows + 1}) if case == "changed_tuple" else item
+    retained = _SealReadback(
+        remote,
+        tmp_path / "mandatory",
+        None,
+        same_run_mirror=mirror,
+        prior_originals=frozenset() if case == "new" else frozenset({prior}),
+    )
+    assert retained.materialize(item).read_bytes() == payload
+    assert remote.downloads == ([] if case == "prior" else [(item.key, item.bytes)])
+    assert (retained.root / item.key).exists() is (case != "prior")
+    assert retained.prior_mirror_objects == int(case == "prior")
+    assert retained.prior_mirror_bytes == (item.bytes if case == "prior" else 0)
+    if case != "prior":
+        # The next read finds the newly verified private seal copy, not another GET.
+        assert retained.materialize(item).read_bytes() == payload
+        assert remote.downloads == [(item.key, item.bytes)]
+    assert retained.transfers.as_dict() == {
+        "fetched_objects": int(case != "prior"),
+        "fetched_bytes": item.bytes if case != "prior" else 0,
+        "reused_objects": 1,
+        "reused_bytes": item.bytes,
+    }
+    if case == "escaping_symlink":
+        assert cached.is_symlink()
+        assert outside.read_bytes() == payload
 
 
 def test_optional_retention_failure_neither_repeats_nor_breaks_the_mandatory_get(tmp_path):
