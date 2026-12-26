@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 from contextlib import closing
@@ -20,6 +22,7 @@ from baibai_engine.storage.objects.r2 import (
     PinnedDownloadStore,
     RemoteObject,
 )
+from baibai_engine.storage.snapshots.immutable import ImmutableInstallError, install_immutable_file
 from baibai_engine.storage.snapshots.sources import sha256_file, upload_checksums
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
 from baibai_engine.storage.sqlite.application.write import connect_existing, initialize_database
@@ -162,15 +165,56 @@ def _require_sealed_source(path: Path, *, source_sha256: str) -> None:
         raise ValueError("App source and immutable archive readback must match the fixed SHA")
 
 
+def _private_archive_directory(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o700
+        or info.st_uid != os.getuid()
+    ):
+        raise ValueError(
+            "App archive directory must be owned by the caller, mode 0700, and not a symlink"
+        )
+
+
+def _verify_local_archive(path: Path, *, expected_sha256: str) -> None:
+    info = path.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o600
+        or info.st_uid != os.getuid()
+    ):
+        raise ValueError(
+            "App archive file must be owned by the caller, mode 0600, and not a symlink"
+        )
+    if sha256_file(path) != expected_sha256:
+        raise ValueError("local App archive already differs from the verified R2 bytes")
+
+
+def _retain_local_archive(readback: Path, target: Path, *, expected_sha256: str) -> None:
+    if target.exists() or target.is_symlink():
+        _verify_local_archive(target, expected_sha256=expected_sha256)
+        return
+    with tempfile.TemporaryDirectory(prefix=".app-archive-", dir=target.parent) as directory:
+        captured = Path(directory) / target.name
+        shutil.copyfile(readback, captured)
+        captured.chmod(0o600)
+        install_immutable_file(target, captured, expected_sha256=expected_sha256)
+    _verify_local_archive(target, expected_sha256=expected_sha256)
+
+
 def archive_and_convert(
     store: PinnedDownloadStore,
     output: Path,
     *,
+    local_archive_dir: Path,
     source_etag: str | None = None,
 ) -> dict[str, object]:
     """Retain the fixed current original, then build a local candidate. Never replace current."""
     if output.exists() or output.is_symlink():
         raise FileExistsError("App cutover output must be a new path")
+    _private_archive_directory(local_archive_dir)
     current = _head(store, "baibai.sqlite")
     if (
         current is None
@@ -255,12 +299,17 @@ def archive_and_convert(
             if remaining:
                 raise ValueError("App archive is shorter than the original size")
         restored.chmod(0o600)
+        if sha256_file(restored) != source_sha256:
+            raise ValueError("App source and immutable archive readback must match the fixed SHA")
+        local_archive = local_archive_dir / f"{source_sha256}.sqlite.gz"
+        _retain_local_archive(readback, local_archive, expected_sha256=digest)
         result = convert(source, restored, output, source_sha256=source_sha256)
         result.update(
             source_etag=source_etag,
             archive_key=key,
             archive_etag=remote.etag,
             archive_gzip_sha256=digest,
+            local_archive_path=str(local_archive.resolve()),
             archive_bytes=size,
             candidate_bytes=output.stat().st_size,
             source_bytes=source_size,
@@ -272,15 +321,37 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-etag", help="optional expected current ETag")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--local-archive-dir", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
+        archive_path = args.local_archive_dir.resolve()
+        if any(
+            archive_path.is_relative_to(root)
+            for root in (
+                Path.cwd().resolve(),
+                Path(tempfile.gettempdir()).resolve(),
+                # Reject the system temp even when TMPDIR is redirected.
+                Path("/tmp").resolve(),  # nosec B108
+            )
+        ):
+            raise ValueError(
+                "local App archive must be outside the working checkout and temporary directories"
+            )
         with closing(Boto3R2Store(bucket="baibai-stores", verify_put_with_head=False)) as store:
             result = archive_and_convert(
                 store,
                 args.output,
+                local_archive_dir=args.local_archive_dir,
                 source_etag=args.source_etag,
             )
-    except (OSError, EOFError, ValueError, sqlite3.Error, LakePublishError) as error:
+    except (
+        OSError,
+        EOFError,
+        ValueError,
+        sqlite3.Error,
+        LakePublishError,
+        ImmutableInstallError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False))

@@ -447,10 +447,11 @@ Appの反映と資産状況の表示更新は別。Appの反映だけが成功�
 
 ```bash
 umask 077
-uv run baibai-jobs application-cutover-v32 --output "$CANDIDATE" > "$RECEIPT"
+uv run baibai-jobs application-cutover-v32 --output "$CANDIDATE" \
+  --local-archive-dir "$HOME/.local/share/baibai-loop/app-archive/v31" > "$RECEIPT"
 ```
 
-`CANDIDATE` は未作成の私有ファイル、`RECEIPT` は私有の実施記録を指定する。既存の私有R2 bucket `baibai-stores` 内の `app-archive/v31/<元本文SHA-256>.sqlite.gz` に原本全体を決定的gzipで条件付き保存し、同一ETagの読戻しから圧縮本文と解凍した元本文を照合した後だけ、新規Appを作る。既存archiveがあれば上書きせず同じ検証を行う。旧提案参照ID・台帳・途中調査/市場判断の現用6表は同じ値を全て保持し、既存の未解決referenceに補作をしない。旧表は完全な元本文のみに残し、通常処理はarchiveを参照しない。
+`CANDIDATE` は未作成の私有ファイル、`RECEIPT` は私有の実施記録を指定する。既存の私有R2 bucket `baibai-stores` 内の `app-archive/v31/<元本文SHA-256>.sqlite.gz` に原本全体を決定的gzipで条件付き保存し、同一ETagの読戻しから圧縮本文と解凍した元本文を照合した後だけ、新規Appを作る。既存archiveがあれば上書きせず同じ検証を行う。R2外部ライフサイクルが確かめられなくても原本を失わないよう、同じ検証済み圧縮本文を一時領域やcheckout外の本人所有の私有パスにも保存する（directory 0700、file 0600、同名は上書きせずSHA照合）。receiptにはR2世代と両本文SHA・私有local保存先を記録する。旧提案参照ID・台帳・途中調査/市場判断の現用6表は同じ値を全て保持し、既存の未解決referenceに補作をしない。旧表は完全な元本文のみに残し、通常処理はarchiveを参照しない。
 
 archiveの読戻し・現用表の同値・台帳と読取結果、候補とarchiveを合わせた保存容量を確認してから、空のApp作業ツリーに候補を反映用固定パスと対の取得ETagとして置く。receiptの `source_etag` は取得時の裸のETagなので、通常の `pull-app` と同じ引用符付の形式にした上で保存する。
 

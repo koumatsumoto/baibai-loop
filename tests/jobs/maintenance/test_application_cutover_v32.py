@@ -3,7 +3,10 @@ from __future__ import annotations
 import gzip
 import shutil
 import sqlite3
+import stat
+import tempfile
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from tests.helpers.r2_store import MemoryR2Store
@@ -12,7 +15,7 @@ from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.schema import SCHEMA_SQL
-from baibai_jobs.maintenance.application_cutover_v32 import archive_and_convert, convert
+from baibai_jobs.maintenance.application_cutover_v32 import archive_and_convert, convert, main
 
 
 @pytest.fixture
@@ -163,19 +166,31 @@ def test_r2_archive_is_immutable_and_reused_without_writing_current(old_app, tmp
     store.store_object("baibai.sqlite", original, content_type="application/x-sqlite3")
     etag = store.values["baibai.sqlite"].etag
     key = f"app-archive/v31/{fixed}.sqlite.gz"
-    first = archive_and_convert(store, tmp_path / "first.sqlite", source_etag=etag)
+    first = archive_and_convert(
+        store, tmp_path / "first.sqlite", local_archive_dir=tmp_path / "local", source_etag=etag
+    )
     saved = store.values[key].body
     assert gzip.decompress(saved) == original
     assert first["archive_key"] == key
     assert first["archive_etag"] == store.values[key].etag
     assert first["archive_gzip_sha256"] == store.values[key].metadata["sha256"]
     assert first["source_etag"] == etag
-    second = archive_and_convert(store, tmp_path / "second.sqlite")
+    local_path = Path(first["local_archive_path"])
+    assert local_path == tmp_path / "local" / f"{fixed}.sqlite.gz"
+    assert local_path.read_bytes() == saved
+    assert stat.S_IMODE(local_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(local_path.parent.stat().st_mode) == 0o700
+    inode = local_path.stat().st_ino
+    second = archive_and_convert(
+        store, tmp_path / "second.sqlite", local_archive_dir=tmp_path / "local"
+    )
     assert store.put_keys == [key]
     assert store.get_keys == ["baibai.sqlite", key, "baibai.sqlite", key]
     assert store.values[key].body == saved
     assert store.values["baibai.sqlite"].body == original
     assert first["active_rows"] == second["active_rows"]
+    assert second["local_archive_path"] == first["local_archive_path"]
+    assert local_path.stat().st_ino == inode
     assert sha256_file(source) == fixed
 
 
@@ -187,13 +202,15 @@ def test_r2_stale_current_or_wrong_archive_cannot_prepare_new_app(old_app, tmp_p
     store.store_object("baibai.sqlite", original)
     output = tmp_path / "candidate.sqlite"
     with pytest.raises(LakeCASConflict, match="not current"):
-        archive_and_convert(store, output, source_etag="stale")
+        archive_and_convert(
+            store, output, local_archive_dir=tmp_path / "local", source_etag="stale"
+        )
     assert not store.put_keys
     key = f"app-archive/v31/{fixed}.sqlite.gz"
     store.store_object(key, gzip.compress(b"x" + original[1:]), content_type="application/gzip")
     etag = store.values["baibai.sqlite"].etag
     with pytest.raises(ValueError, match="fixed SHA"):
-        archive_and_convert(store, output, source_etag=etag)
+        archive_and_convert(store, output, local_archive_dir=tmp_path / "local", source_etag=etag)
     assert not store.put_keys
     assert not output.exists()
     assert store.values["baibai.sqlite"].body == original
@@ -212,7 +229,9 @@ def test_r2_competing_archive_is_verified_instead_of_replaced(old_app, tmp_path,
 
     monkeypatch.setattr(store, "put_file", competing)
     output = tmp_path / "candidate.sqlite"
-    result = archive_and_convert(store, output, source_etag=etag)
+    result = archive_and_convert(
+        store, output, local_archive_dir=tmp_path / "local", source_etag=etag
+    )
     assert result["candidate_sha256"] == sha256_file(output)
     assert len(store.put_keys) == 1
     assert store.get_keys == ["baibai.sqlite", store.put_keys[0]]
@@ -221,7 +240,9 @@ def test_r2_competing_archive_is_verified_instead_of_replaced(old_app, tmp_path,
     original = store.values[key].body
     store.values[key].body = b"x" + original[1:]
     with pytest.raises(LakePublishError, match="compressed bytes differ"):
-        archive_and_convert(store, tmp_path / "bad.sqlite", source_etag=etag)
+        archive_and_convert(
+            store, tmp_path / "bad.sqlite", local_archive_dir=tmp_path / "local", source_etag=etag
+        )
     assert len(store.put_keys) == 1
     assert not (tmp_path / "bad.sqlite").exists()
 
@@ -242,17 +263,88 @@ def test_r2_current_read_pins_etag_and_detects_changed_or_corrupted_object(
     monkeypatch.setattr(store, "download_file", replace_current)
     output = tmp_path / "candidate.sqlite"
     with pytest.raises(LakeCASConflict, match="selected download generation changed"):
-        archive_and_convert(store, output)
+        archive_and_convert(store, output, local_archive_dir=tmp_path / "local")
     assert not output.exists()
     assert not store.put_keys
 
     # A valid same-size local alteration of active data has no path into this
-    # command: it accepts the output path only. Confirm pinned R2 bytes are
+    # command: it accepts no caller-supplied source file. Confirm pinned R2 bytes are
     # authoritative even when same-size body corruption has an unchanged ETag.
     monkeypatch.setattr(store, "download_file", download)
     store.store_object("baibai.sqlite", original)
     store.values["baibai.sqlite"].body = original[:-1] + bytes([original[-1] ^ 1])
     with pytest.raises(LakePublishError, match="current App bytes differ"):
-        archive_and_convert(store, output)
+        archive_and_convert(store, output, local_archive_dir=tmp_path / "local")
     assert not output.exists()
     assert not store.put_keys
+
+
+@pytest.mark.parametrize("existing_kind", ["mismatch", "symlink", "insecure_mode"])
+def test_local_archive_never_overwrites_or_accepts_an_unowned_destination(
+    old_app, tmp_path, existing_kind
+):
+    source, _ = old_app
+    fixed = sha256_file(source)
+    original = source.read_bytes()
+    store = MemoryR2Store()
+    store.store_object("baibai.sqlite", original)
+    # An already accepted R2 archive is read back, but a tampered local target
+    # cannot be used to authorize current App replacement.
+    key = f"app-archive/v31/{fixed}.sqlite.gz"
+    saved = gzip.compress(original, mtime=0)
+    store.store_object(key, saved, content_type="application/gzip")
+    directory = tmp_path / "local"
+    directory.mkdir(mode=0o700)
+    local = directory / f"{fixed}.sqlite.gz"
+    outside = tmp_path / "symlink-target"
+    outside.write_bytes(saved)
+    if existing_kind == "symlink":
+        local.symlink_to(outside)
+    else:
+        local.write_bytes(b"other" if existing_kind == "mismatch" else saved)
+        local.chmod(0o600 if existing_kind == "mismatch" else 0o644)
+    before = local.read_bytes()
+    output = tmp_path / "candidate.sqlite"
+    with pytest.raises(
+        ValueError, match=r"local App archive already differs|App archive file must be owned"
+    ):
+        archive_and_convert(store, output, local_archive_dir=directory)
+    assert not output.exists()
+    assert not store.put_keys
+    assert local.read_bytes() == before
+    assert local.is_symlink() == (existing_kind == "symlink")
+    assert outside.read_bytes() == saved
+
+
+def test_local_archive_directory_must_be_private(old_app, tmp_path):
+    source, _ = old_app
+    store = MemoryR2Store()
+    store.store_object("baibai.sqlite", source.read_bytes())
+    directory = tmp_path / "local"
+    directory.mkdir(mode=0o755)
+    directory.chmod(0o755)
+    with pytest.raises(ValueError, match="App archive directory must be owned"):
+        archive_and_convert(store, tmp_path / "candidate.sqlite", local_archive_dir=directory)
+    assert not store.put_keys
+    assert not store.get_keys
+
+
+def test_cli_refuses_temporary_or_checkout_archive_before_opening_r2(tmp_path, monkeypatch):
+    def unexpected_r2(**kwargs):
+        pytest.fail("invalid local archive path must not open R2")
+
+    monkeypatch.setattr(
+        "baibai_jobs.maintenance.application_cutover_v32.Boto3R2Store", unexpected_r2
+    )
+    for directory in (Path(tempfile.gettempdir()) / "archive", Path.cwd() / "archive"):
+        assert (
+            main(
+                [
+                    "--output",
+                    str(tmp_path / "candidate.sqlite"),
+                    "--local-archive-dir",
+                    str(directory),
+                ]
+            )
+            == 1
+        )
