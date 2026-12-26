@@ -274,7 +274,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
-日本株の法定原本を探すときは、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）を使い、[EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) のように文書IDから直接たどる。照会した原本の会計範囲・対象期・提出時刻を確かめ、保存されていない期間は別に調べる。
+日本株の法定原本を探すときは、まず手元の受領済み原本（対象文書・受領時刻・本文SHAを照合）、なければ同じ固定世代が参照する保管原本を再利用する。中間期の現金創出は下記の `--edinet-cash-flow` で保存済み通期・中間CSVを読む。公開済み評価の出典URLや原稿の査読署名は、本文の受領・保存を証明しない。判断を左右する未確認の原表・注記、対象期や後続の開示は、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）から [EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) 等の公式資料を必要な分だけ確認する。会計範囲・対象期・提出時刻と取得時点を区別し、取得した原本と受領記録を別担当の査読にも共有する。同一資料と分かっている場合は別掲載先から取り直さず、独立した裏付けにも数えない。
 
 日本株の中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。日次は固定原本の参照だけを保持する。固定した世代に同一の発行体・連単・会計基準（日本基準／IFRS）の直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。法人税の支払・還付・純額や利息等の符号付き報告科目は各期別に示し、3期全て同じ標準科目で確認できた値だけをTTMの補足とする。これは報告FCFや維持投資後の普通株主現金ではない。日本基準の兼用科目の区分、税の純額と内訳、期限・訂正・証拠不明は原典を確認し、別の科目を自動合算・控除しない。通常読取は通信せず、補助額の欠測で選抜は変えない。
 
