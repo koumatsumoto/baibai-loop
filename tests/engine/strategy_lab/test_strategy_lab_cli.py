@@ -90,9 +90,11 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
     assert combined.discovery_comparison == compare_discovery_method(discovery)
     assert combined.generation != artifact.generation
     assert stat.S_IMODE(combined_path.stat().st_mode) == 0o600
-    assert combined.reviews == StrategyReviews(policy=None, discovery=None)
+    assert combined.reviews == StrategyReviews(policy=None, discovery=None, price_observation=None)
     reviews = StrategyReviews(
-        policy=review_for(combined.experiment), discovery=review_for(combined.discovery_comparison)
+        policy=review_for(combined.experiment),
+        discovery=review_for(combined.discovery_comparison),
+        price_observation=None,
     )
     reviews_path, reviewed_path = tmp_path / "reviews", tmp_path / "reviewed-artifact"
     reviews_path.write_text(encode_json(reviews.model_dump(mode="json")))
@@ -118,6 +120,52 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
     assert reviewed.experiment == combined.experiment
     assert reviewed.discovery_comparison == combined.discovery_comparison
     assert reviewed.generation != combined.generation
+
+    from tests.engine.strategy_lab.test_historical_price import _input
+
+    from baibai_engine.strategy_lab.historical_price import (
+        HistoricalPriceInput,
+        observe_historical_prices,
+    )
+
+    observation = HistoricalPriceInput.model_validate(_input())
+    observation_result = observe_historical_prices(observation)
+    observation_path, all_reviews_path, full_out = (
+        tmp_path / name for name in ("price-input", "all-reviews", "full-artifact")
+    )
+    observation_path.write_text(encode_json(observation.model_dump(mode="json")))
+    all_reviews = StrategyReviews(
+        policy=reviews.policy,
+        discovery=reviews.discovery,
+        price_observation=review_for(observation_result),
+    )
+    all_reviews_path.write_text(encode_json(all_reviews.model_dump(mode="json")))
+    assert (
+        main(
+            [
+                "build",
+                "--input",
+                str(seed_path),
+                "--discovery-input",
+                str(discovery_path),
+                "--price-observation-input",
+                str(observation_path),
+                "--reviews",
+                str(all_reviews_path),
+                "--out",
+                str(full_out),
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == "prepared private strategy artifact\n"
+    all_results = decode_artifact(full_out.read_bytes())
+    assert all_results.experiment == reviewed.experiment
+    assert all_results.discovery_comparison == reviewed.discovery_comparison
+    assert all_results.price_observation_input == observation
+    assert all_results.price_observation == observation_result
+    assert all_results.reviews == all_reviews
+    assert stat.S_IMODE(full_out.stat().st_mode) == 0o600
 
     initial = initial_research_proposal()
     alternative = StrategyProposal(
@@ -153,7 +201,11 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
 
     stale_path, rejected_path = tmp_path / "stale-reviews", tmp_path / "rejected"
     stale_path.write_text(
-        encode_json(StrategyReviews(policy=reviews.policy, discovery=None).model_dump(mode="json"))
+        encode_json(
+            StrategyReviews(
+                policy=reviews.policy, discovery=None, price_observation=None
+            ).model_dump(mode="json")
+        )
     )
     assert (
         main(

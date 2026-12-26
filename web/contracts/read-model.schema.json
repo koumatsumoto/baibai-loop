@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 26,
+  "schemaVersion": 27,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -778,6 +778,282 @@
       ],
       "title": "HistoricalCashSensitivity",
       "type": "object"
+    },
+    "HistoricalPriceCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "population": {
+          "exclusiveMinimum": 0,
+          "title": "Population",
+          "type": "integer"
+        },
+        "observed": {
+          "minimum": 0,
+          "title": "Observed",
+          "type": "integer"
+        },
+        "unresolved": {
+          "minimum": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "old_only_current": {
+          "minimum": 0,
+          "title": "Old Only Current",
+          "type": "integer"
+        },
+        "current_only_excluded": {
+          "minimum": 0,
+          "title": "Current Only Excluded",
+          "type": "integer"
+        },
+        "unresolved_reasons": {
+          "$ref": "#/$defs/HistoricalPriceReasons"
+        }
+      },
+      "required": [
+        "population",
+        "observed",
+        "unresolved",
+        "old_only_current",
+        "current_only_excluded",
+        "unresolved_reasons"
+      ],
+      "title": "HistoricalPriceCoverage",
+      "type": "object"
+    },
+    "HistoricalPriceGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/HistoricalResearchLane"
+        },
+        "population": {
+          "minimum": 0,
+          "title": "Population",
+          "type": "integer"
+        },
+        "observed": {
+          "minimum": 0,
+          "title": "Observed",
+          "type": "integer"
+        },
+        "unresolved": {
+          "minimum": 0,
+          "title": "Unresolved",
+          "type": "integer"
+        },
+        "p25": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P25"
+        },
+        "median": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Median"
+        },
+        "p75": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P75"
+        }
+      },
+      "required": [
+        "lane",
+        "population",
+        "observed",
+        "unresolved",
+        "p25",
+        "median",
+        "p75"
+      ],
+      "title": "HistoricalPriceGroup",
+      "type": "object"
+    },
+    "HistoricalPriceObservation": {
+      "additionalProperties": false,
+      "description": "Only aggregate factual price observations, without individual prices or IDs.",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/HistoricalPriceSource"
+        },
+        "basis": {
+          "const": "raw_first_open_to_raw_last_close_no_share_or_rights_change",
+          "title": "Basis",
+          "type": "string"
+        },
+        "dividends_excluded": {
+          "const": true,
+          "title": "Dividends Excluded",
+          "type": "boolean"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/HistoricalPriceGroup"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "coverage": {
+          "$ref": "#/$defs/HistoricalPriceCoverage"
+        },
+        "input_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "basis",
+        "dividends_excluded",
+        "groups",
+        "coverage",
+        "input_sha256"
+      ],
+      "title": "HistoricalPriceObservation",
+      "type": "object"
+    },
+    "HistoricalPriceReasons": {
+      "additionalProperties": false,
+      "description": "Overlapping counts of original subjects, never a sum of outcomes.",
+      "properties": {
+        "reported_no_trade": {
+          "minimum": 0,
+          "title": "Reported No Trade",
+          "type": "integer"
+        },
+        "missing_primary_row": {
+          "minimum": 0,
+          "title": "Missing Primary Row",
+          "type": "integer"
+        },
+        "invalid_or_nontraded_ohlcv": {
+          "minimum": 0,
+          "title": "Invalid Or Nontraded Ohlcv",
+          "type": "integer"
+        },
+        "action_or_unproved_share_unit": {
+          "minimum": 0,
+          "title": "Action Or Unproved Share Unit",
+          "type": "integer"
+        },
+        "conflicting_or_invalid_primary_identity": {
+          "minimum": 0,
+          "title": "Conflicting Or Invalid Primary Identity",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reported_no_trade",
+        "missing_primary_row",
+        "invalid_or_nontraded_ohlcv",
+        "action_or_unproved_share_unit",
+        "conflicting_or_invalid_primary_identity"
+      ],
+      "title": "HistoricalPriceReasons",
+      "type": "object"
+    },
+    "HistoricalPriceSource": {
+      "additionalProperties": false,
+      "description": "Public observation scope; publication and first verified availability differ.",
+      "properties": {
+        "market": {
+          "const": "JP",
+          "title": "Market",
+          "type": "string"
+        },
+        "method": {
+          "const": "opportunity-discovery-v3",
+          "title": "Method",
+          "type": "string"
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "selection_published_at": {
+          "format": "date-time",
+          "title": "Selection Published At",
+          "type": "string"
+        },
+        "first_verified_readback_at": {
+          "format": "date-time",
+          "title": "First Verified Readback At",
+          "type": "string"
+        },
+        "first_session": {
+          "format": "date",
+          "title": "First Session",
+          "type": "string"
+        },
+        "last_session": {
+          "format": "date",
+          "title": "Last Session",
+          "type": "string"
+        },
+        "session_count": {
+          "exclusiveMinimum": 0,
+          "title": "Session Count",
+          "type": "integer"
+        },
+        "population_count": {
+          "exclusiveMinimum": 0,
+          "title": "Population Count",
+          "type": "integer"
+        },
+        "outcome_received_through": {
+          "format": "date-time",
+          "title": "Outcome Received Through",
+          "type": "string"
+        }
+      },
+      "required": [
+        "market",
+        "method",
+        "as_of",
+        "selection_published_at",
+        "first_verified_readback_at",
+        "first_session",
+        "last_session",
+        "session_count",
+        "population_count",
+        "outcome_received_through"
+      ],
+      "title": "HistoricalPriceSource",
+      "type": "object"
+    },
+    "HistoricalResearchLane": {
+      "enum": [
+        "growth_research",
+        "alternative_financial_research",
+        "input_review",
+        "no_current_hypothesis"
+      ],
+      "type": "string"
     },
     "HoldingView": {
       "properties": {
@@ -1764,11 +2040,22 @@
               "type": "null"
             }
           ]
+        },
+        "price_observation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "policy",
-        "discovery"
+        "discovery",
+        "price_observation"
       ],
       "title": "StrategyReviews",
       "type": "object"
@@ -2000,6 +2287,16 @@
             }
           ]
         },
+        "price_observation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HistoricalPriceObservation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reviews": {
           "$ref": "#/$defs/StrategyReviews"
         },
@@ -2023,6 +2320,7 @@
         "input_seed_sha256",
         "experiment",
         "discovery_comparison",
+        "price_observation",
         "reviews",
         "generation",
         "published_at"

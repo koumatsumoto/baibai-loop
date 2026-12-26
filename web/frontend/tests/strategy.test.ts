@@ -35,7 +35,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 2, discovery_comparison: null, reviews: { policy: policyReview, discovery: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 2, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -142,7 +142,7 @@ describe('strategy publication display', () => {
   })
 
   it('shows the actual method comparison before the existing threshold trial without mixing their meanings', () => {
-    const view = parseStrategyView({ ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview } })
+    const view = parseStrategyView({ ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview, price_observation: null } })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
       const html = render(createElement(StrategyLab, { view }))
@@ -179,8 +179,8 @@ describe('strategy publication display', () => {
   })
 
   it('links the map to both published review types or to a discovery-only lab', () => {
-    const both = parseStrategyView({ ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview } })
-    const discoveryOnly = parseStrategyView({ ...both, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview } })
+    const both = parseStrategyView({ ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview, price_observation: null } })
+    const discoveryOnly = parseStrategyView({ ...both, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview, price_observation: null } })
     const bothHtml = render(createElement(StrategyMap, { view: both }))
     const discoveryHtml = render(createElement(StrategyMap, { view: discoveryOnly }))
     expect(bothHtml).toContain('href="/strategy?view=lab"')
@@ -195,7 +195,7 @@ describe('strategy publication display', () => {
   })
 
   it('shows a method-only comparison, or its aggregate without creating a fake case', () => {
-    const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview } }
+    const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview, price_observation: null } }
     const noCase = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: { ...discovery, research_case: null } }) }))
     expect(noCase).toContain('発掘方法の比較')
     expect(noCase).not.toMatch(/研究用の会社|買付条件の比較|まだ公開されていません/)
@@ -220,7 +220,7 @@ describe('strategy publication display', () => {
   })
 
   it('keeps map readable and shows an unpublished lab instead of fabricated results', () => {
-    const view = parseStrategyView({ ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: null } })
+    const view = parseStrategyView({ ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: null, price_observation: null } })
     expect(render(createElement(StrategyMap, { view }))).not.toContain('改善の判断・検証結果を見る')
     expect(render(createElement(StrategyLab, { view }))).toContain('改善案はまだ公開されていません。')
   })
@@ -231,10 +231,10 @@ describe('strategy publication display', () => {
       { ...synthetic, schema_version: 1 },
       { ...synthetic, discovery_comparison: undefined },
       { ...synthetic, reviews: undefined },
-      { ...synthetic, reviews: { policy: null, discovery: null } },
+      { ...synthetic, reviews: { policy: null, discovery: null, price_observation: null } },
       { ...synthetic, reviews: { policy: { ...policyReview, next_action: ' ' }, discovery: null } },
       { ...synthetic, reviews: { policy: { ...policyReview, comparison_sha256: 'bad' }, discovery: null } },
-      { ...synthetic, reviews: { policy: policyReview, discovery: discoveryReview } },
+      { ...synthetic, reviews: { policy: policyReview, discovery: discoveryReview, price_observation: null } },
       { ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: null } },
       { ...synthetic, discovery_comparison: { ...discovery, counts: { ...discovery.counts, prior_finance_paths_absent: null } } },
       { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, reported: { ...discovery.research_case.reported, source_doc_id: '../wrong' } } } },

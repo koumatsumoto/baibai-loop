@@ -38,7 +38,9 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert artifact.experiment is None
     assert artifact.discovery_comparison is None
     assert artifact.discovery_input is None
-    assert artifact.reviews == StrategyReviews(policy=None, discovery=None)
+    assert artifact.price_observation is None
+    assert artifact.price_observation_input is None
+    assert artifact.reviews == StrategyReviews(policy=None, discovery=None, price_observation=None)
     assert artifact.source_receipt is None
     assert artifact.input_seed_sha256 is None
     assert artifact.source_input is None
@@ -49,6 +51,7 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert "source_input" not in view.model_dump()
     assert "source_input" not in view.model_json_schema()["properties"]
     assert "discovery_input" not in view.model_json_schema()["properties"]
+    assert "price_observation_input" not in view.model_json_schema()["properties"]
     assert view.schema_version == 2
     assert decode_strategy_view(artifact_bytes(view)) == view
 
@@ -144,7 +147,7 @@ def test_fixed_reduced_source_is_replayable_private_and_result_cannot_be_substit
         current_strategy_map(),
         result,
         fixed,
-        reviews=StrategyReviews(policy=review_for(result), discovery=None),
+        reviews=StrategyReviews(policy=review_for(result), discovery=None, price_observation=None),
     )
     assert decode_artifact(artifact_bytes(artifact)).source_input == fixed
     view = publish_strategy_view(artifact, now=NOW)
@@ -175,7 +178,7 @@ def test_method_input_is_verified_and_not_a_second_signed_scenario_experiment():
         None,
         None,
         discovery_input=fixed,
-        reviews=StrategyReviews(policy=None, discovery=review_for(result)),
+        reviews=StrategyReviews(policy=None, discovery=review_for(result), price_observation=None),
     )
     assert artifact.experiment is None
     assert artifact.discovery_comparison == result
@@ -225,10 +228,13 @@ def test_v2_requires_explicit_nullable_discovery_slot_and_current_schema_version
     wire = publish_strategy_view(artifact, now=NOW).model_dump(mode="json")
     from baibai_engine.primitives.json import encode_json
 
-    for required in ("discovery_comparison", "reviews"):
+    for required in ("discovery_comparison", "price_observation", "reviews"):
         missing = {key: value for key, value in wire.items() if key != required}
         with pytest.raises(ValidationError):
             decode_strategy_view(encode_json(missing).encode())
+    missing_review = {**wire, "reviews": {"policy": None, "discovery": None}}
+    with pytest.raises(ValidationError):
+        decode_strategy_view(encode_json(missing_review).encode())
     for wrong in (1, None):
         payload = dict(wire)
         if wrong is None:
@@ -237,3 +243,81 @@ def test_v2_requires_explicit_nullable_discovery_slot_and_current_schema_version
             payload["schema_version"] = wrong
         with pytest.raises(ValidationError):
             decode_strategy_view(encode_json(payload).encode())
+
+
+def test_price_observation_is_review_bound_and_replayed_without_individual_prices():
+    from tests.engine.strategy_lab.test_historical_price import _input
+
+    from baibai_engine.strategy_lab.historical_price import (
+        HistoricalPriceInput,
+        observe_historical_prices,
+    )
+
+    fixed = HistoricalPriceInput.model_validate(_input())
+    result = observe_historical_prices(fixed)
+    method = method_fixed(case=example())
+    method_result = compare_discovery_method(method)
+    map_ = current_strategy_map()
+    draft = build_strategy_artifact(
+        map_, None, None, discovery_input=method, price_observation_input=fixed
+    )
+    now = max(fixed.lineage.outcome_fixed_at, method.source.after.published_at)
+    with pytest.raises(ValidationError, match="requires a review for each comparison"):
+        publish_strategy_view(draft, now=now)
+    reviewed = StrategyReviews(
+        policy=None, discovery=review_for(method_result), price_observation=review_for(result)
+    )
+    artifact = build_strategy_artifact(
+        map_, None, None, discovery_input=method, price_observation_input=fixed, reviews=reviewed
+    )
+    assert artifact.experiment is None
+    assert artifact.discovery_comparison == method_result
+    assert artifact.price_observation == result
+    assert decode_artifact(artifact_bytes(artifact)).price_observation_input == fixed
+    view = publish_strategy_view(artifact, now=now)
+    assert decode_strategy_view(artifact_bytes(view)) == view
+    assert view.price_observation == result
+    assert view.reviews.price_observation == reviewed.price_observation
+    payload = view.price_observation.model_dump(mode="json")
+    for private in ("rows", "lineage", "current_only_tickers"):
+        assert private not in payload
+    for private in (
+        b'"price_observation_input"',
+        b'"first_open"',
+        b'"last_close"',
+        b'"old_generation_id"',
+        b'"request_id"',
+        b'"current_only_tickers"',
+    ):
+        assert private not in artifact_bytes(view)
+    with pytest.raises(ValueError, match="precedes its fixed price observation sources"):
+        publish_strategy_view(
+            artifact, now=fixed.source.outcome_received_through - timedelta(seconds=1)
+        )
+    with pytest.raises(ValueError, match="precedes its fixed price observation sources"):
+        publish_strategy_view(artifact, now=fixed.source.outcome_received_through)
+    with pytest.raises(ValidationError, match="requires its fixed reduced input"):
+        decode_artifact(
+            artifact_bytes(artifact.model_copy(update={"price_observation_input": None}))
+        )
+    changed = HistoricalPriceInput.model_validate(
+        {
+            **fixed.model_dump(mode="python"),
+            "lineage": fixed.lineage.model_copy(update={"old_header_sha256": "0" * 64}),
+        }
+    )
+    with pytest.raises(ValidationError, match="differs from its fixed-input result"):
+        decode_artifact(
+            artifact_bytes(artifact.model_copy(update={"price_observation_input": changed}))
+        )
+    with pytest.raises(ValidationError, match="review differs from its exact comparison"):
+        build_strategy_artifact(
+            map_,
+            None,
+            None,
+            discovery_input=method,
+            price_observation_input=changed,
+            reviews=reviewed,
+        )
+    with pytest.raises(ValidationError, match="review differs from its exact comparison"):
+        build_strategy_artifact(map_, None, None, discovery_input=method, reviews=reviewed)

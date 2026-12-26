@@ -890,7 +890,7 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 <a id="strategy-review"></a>
 ## 戦略比較の準備と表示更新
 
-戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に一つの条件変更を重ねたAIの机上比較と、実際に受入済みの探索方法の変更比較を分ける。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。探索方法の比較は同じ銘柄集合の追加観測・調査先の差であり、収益成績ではない。
+戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に一つの条件変更を重ねたAIの机上比較と、実際に受入済みの探索方法の変更比較を分ける。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。探索方法の比較は同じ銘柄集合の追加観測・調査先の差であり、収益成績ではない。過去の価格観測は当時の固定選抜に対し、その公開を確認した後の最初の立会の無調整始値から最終立会の無調整終値までを別に集計する。株式単位・権利が変わった銘柄や同一と確かめられない銘柄、必要な日足が欠けた銘柄は未観測のまま集計に含め、配当・費用・実際の約定や将来の利益とは区別する。
 
 現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
 
@@ -903,7 +903,7 @@ uv run --offline --no-sync baibai-engine strategy build \
   --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_DRAFT"
 ```
 
-変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。画面には集計と選んだ調査例だけを出し、全行・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・必要な探索比較を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
+変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。過去価格の観測を追加する場合は、当時の選抜全行・公開受入時刻・後続の日足原本と株式単位／権利を独立に照合した縮約入力に限り `--price-observation-input "$PRIVATE_PRICE_OBSERVATION_INPUT"` を付ける。画面には各群の集計・観測範囲と選んだ調査例だけを出し、全行・個別価格・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery / price_observation に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・探索比較・価格観測を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
 
 ```bash
 STRATEGY_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_STRATEGY_ARTIFACT" | cut -d ' ' -f 1)

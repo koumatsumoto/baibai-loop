@@ -33,6 +33,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--discovery-input", type=Path, help="fixed private DiscoveryMethodInput JSON"
     )
     build.add_argument(
+        "--price-observation-input", type=Path, help="fixed private HistoricalPriceInput JSON"
+    )
+    build.add_argument(
         "--reviews", type=Path, help="authored comparison-bound StrategyReviews JSON"
     )
     build.add_argument("--out", required=True, type=Path, help="new private artifact outside Git")
@@ -68,6 +71,7 @@ def _build(args: argparse.Namespace) -> None:
         build_strategy_artifact,
     )
     from baibai_engine.strategy_lab.discovery_method import DiscoveryMethodInput
+    from baibai_engine.strategy_lab.historical_price import read_historical_price_input
     from baibai_engine.strategy_lab.source import read_strategy_input
 
     fixed = read_strategy_input(args.input)
@@ -86,6 +90,11 @@ def _build(args: argparse.Namespace) -> None:
         if args.discovery_input is not None
         else None
     )
+    observation = (
+        read_historical_price_input(args.price_observation_input)
+        if args.price_observation_input is not None
+        else None
+    )
     reviews = (
         StrategyReviews.model_validate(
             json.loads(args.reviews.read_bytes(), object_pairs_hook=unique_json_object)
@@ -94,7 +103,12 @@ def _build(args: argparse.Namespace) -> None:
         else None
     )
     artifact = build_strategy_artifact(
-        current_strategy_map(), result, fixed, discovery_input=discovery, reviews=reviews
+        current_strategy_map(),
+        result,
+        fixed,
+        discovery_input=discovery,
+        price_observation_input=observation,
+        reviews=reviews,
     )
     write_private_bytes_new(args.out, artifact_bytes(artifact))
 
