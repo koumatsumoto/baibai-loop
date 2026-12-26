@@ -95,7 +95,10 @@ describe('strategy publication display', () => {
       end = start
     }
     expect(html).toContain('href="/strategy?view=lab"')
-    expect(html).not.toMatch(/保存|実行する|売買注文/)
+    expect(html).toContain('>改善の判断・検証結果を見る</span>')
+    expect(html).toContain('>買付条件</span>')
+    expect(html).not.toMatch(/保存|実行する|売買注文|AIの改善案を見る/)
+    expect(html).not.toContain(synthetic.experiment.proposal.label)
   })
 
   it('renders the paired comparison, actual rate plot and missing evidence without making it a result', () => {
@@ -175,6 +178,22 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
+  it('links the map to both published review types or to a discovery-only lab', () => {
+    const both = parseStrategyView({ ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview } })
+    const discoveryOnly = parseStrategyView({ ...both, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview } })
+    const bothHtml = render(createElement(StrategyMap, { view: both }))
+    const discoveryHtml = render(createElement(StrategyMap, { view: discoveryOnly }))
+    expect(bothHtml).toContain('href="/strategy?view=lab"')
+    expect(bothHtml).toContain('>改善の判断・検証結果を見る</span>')
+    expect(bothHtml).toContain('>発掘方法・買付条件</span>')
+    expect(discoveryHtml).toContain('href="/strategy?view=lab"')
+    expect(discoveryHtml).toContain('>改善の判断・検証結果を見る</span>')
+    expect(discoveryHtml).toContain('>発掘方法</span>')
+    expect(discoveryHtml).not.toContain('発掘方法・買付条件')
+    expect(bothHtml).not.toContain(synthetic.experiment.proposal.label)
+    expect(bothHtml).not.toContain(discoveryReview.conclusion)
+  })
+
   it('shows a method-only comparison, or its aggregate without creating a fake case', () => {
     const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: discoveryReview } }
     const noCase = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: { ...discovery, research_case: null } }) }))
@@ -202,7 +221,7 @@ describe('strategy publication display', () => {
 
   it('keeps map readable and shows an unpublished lab instead of fabricated results', () => {
     const view = parseStrategyView({ ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null, reviews: { policy: null, discovery: null } })
-    expect(render(createElement(StrategyMap, { view }))).not.toContain('AIの改善案を見る')
+    expect(render(createElement(StrategyMap, { view }))).not.toContain('改善の判断・検証結果を見る')
     expect(render(createElement(StrategyLab, { view }))).toContain('改善案はまだ公開されていません。')
   })
 

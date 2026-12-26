@@ -71,6 +71,10 @@ function StageNode({ item }: { item: StrategyStage }) {
 
 export function StrategyMap({ view }: { view: StrategyView }) {
   const byId = new Map(view.map.map(stage => [stage.id, stage]))
+  const reviewedTopics = [
+    ...(view.discovery_comparison !== null ? ['発掘方法'] : []),
+    ...(view.experiment !== null ? ['買付条件'] : []),
+  ]
   return <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
       <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
@@ -90,9 +94,14 @@ export function StrategyMap({ view }: { view: StrategyView }) {
           {index < PHASES.length - 1 && <ArrowDown aria-hidden="true" className="mx-auto size-5 text-primary-ink" />}
         </li>)}
       </ol>
-      {view.experiment !== null && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-        <p className="type-body">{view.experiment.proposal.label}</p>
-        <Button asChild variant="outline" className="min-h-11"><Link to={LAB_PATH} state={{ pageTop: true }}>AIの改善案を見る<ChevronRight aria-hidden="true" /></Link></Button>
+      {reviewedTopics.length > 0 && <div className="border-t pt-3">
+        <Link to={LAB_PATH} state={{ pageTop: true }} className="route-choice flex min-h-11 items-center justify-between gap-3 p-2 focus-visible:outline-2 focus-visible:outline-ring">
+          <span className="min-w-0">
+            <span className="block type-heading text-foreground">改善の判断・検証結果を見る</span>
+            <span className="mt-0.5 block type-meta text-muted-foreground">{reviewedTopics.join('・')}</span>
+          </span>
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        </Link>
       </div>}
     </div>
   </SectionCard>

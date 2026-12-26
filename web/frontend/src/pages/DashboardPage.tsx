@@ -301,7 +301,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
           {reservation.route_label && <span className="ml-2 type-meta text-muted-foreground">{reservation.route_label}</span>}
         </TableCell>
         <TableCell className="text-right">
-          <span className="type-numeric">{reservation.remaining_quantity.toLocaleString('ja-JP')}</span> 株
+          <span className="type-numeric">{reservation.remaining_quantity.toLocaleString('ja-JP')}</span>{' '}
           <span className="ml-2 type-meta text-muted-foreground">× <NumericText text={formatUnitPriceYen(Number(reservation.price_guard_yen))} /></span>
         </TableCell>
         <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="type-body font-medium" value={reservation.reserved_yen} />}</TableCell>
