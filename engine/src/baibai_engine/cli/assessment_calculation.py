@@ -23,6 +23,10 @@ from baibai_engine.investment_judgment.stock_assessment.earnings_sensitivity imp
     EarningsSensitivityInput,
     calculate_earnings_sensitivity,
 )
+from baibai_engine.investment_judgment.stock_assessment.owner_cash_sensitivity import (
+    OwnerCashSensitivityInput,
+    calculate_owner_cash_sensitivity,
+)
 from baibai_engine.investment_judgment.stock_assessment.scenario import proportional_fee_factors
 from baibai_engine.opportunities.model import OpportunityAssessment
 from baibai_engine.primitives.json import unique_json_object
@@ -46,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--earnings-sensitivity",
         type=Path,
         help="Pretax profit excluding specified nonrecurring effects (JPY/USD, YAML/JSON)",
+    )
+    parser.add_argument(
+        "--owner-cash-sensitivity",
+        type=Path,
+        help="Read-only explicit owner cash valuation and reverse requirement (JPY/USD, YAML/JSON)",
     )
     parser.add_argument(
         "--opportunity-fees",
@@ -160,7 +169,12 @@ def _opportunity_fees(
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    paths = (args.inputs, args.cash_share_cb, args.earnings_sensitivity)
+    paths = (
+        args.inputs,
+        args.cash_share_cb,
+        args.earnings_sensitivity,
+        args.owner_cash_sensitivity,
+    )
     fees = args.opportunity_fees
     hypothetical = args.hypothetical_d0_entry_price
     target = args.target_d0_return_fraction
@@ -173,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     if sum(path is not None for path in (*paths, fees)) != 1:
         print(
             "error: supply exactly one of inputs, --cash-share-cb, --earnings-sensitivity "
-            "or --opportunity-fees",
+            "or --owner-cash-sensitivity or --opportunity-fees",
             file=sys.stderr,
         )
         return 2
@@ -193,6 +207,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.earnings_sensitivity is not None:
                 result = calculate_earnings_sensitivity(
                     EarningsSensitivityInput.model_validate(raw)
+                )
+            elif args.owner_cash_sensitivity is not None:
+                result = calculate_owner_cash_sensitivity(
+                    OwnerCashSensitivityInput.model_validate(raw)
                 )
             elif args.cash_share_cb is not None:
                 result = calculate_cash_share_cb(CashShareCBInput.model_validate(raw))
