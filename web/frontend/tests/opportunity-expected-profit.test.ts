@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
-import { formatModeledProfit } from '../src/lib/format'
+import { formatModeledProfit, formatPriceProfit } from '../src/lib/format'
 import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
 describe('modeled per-share profit', () => {
@@ -25,6 +25,16 @@ describe('modeled per-share profit', () => {
     ['JPY', '0', '0 JPY'],
   ] as const)('renders %s %s as %s', (currency, value, expected) => {
     expect(formatModeledProfit(value, currency)).toBe(expected)
+  })
+
+  it.each([
+    ['JPY', '99.5', '101', '約-2 JPY'],
+    ['JPY', '10000000000000000.01', '10000000000000000', '1 JPY未満の利益'],
+    ['USD', '100.0000000001', '100.0000000002', '0.01 USD未満の損失'],
+    ['USD', '101.005', '100', '約1.01 USD'],
+    ['USD', '100.0000', '0100.0', '0 USD'],
+  ] as const)('subtracts the exact price amounts before rounding %s %s − %s', (currency, terminal, quote, expected) => {
+    expect(formatPriceProfit(terminal, quote, currency)).toBe(expected)
   })
 
   it('keeps the source quote and scenario breakdown exact while shortening modeled profit', () => {
