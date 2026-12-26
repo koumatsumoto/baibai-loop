@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import random
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -538,7 +539,20 @@ pytestmark = pytest.mark.usefixtures(
 )
 
 
-@pytest.mark.parametrize("change", [None, "source", "proof_io"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "source",
+        "proof_io",
+        "append_day",
+        "append_month",
+        "append_many",
+        "append_backfill",
+        "mixed_boundary_append",
+        "mixed_boundary_new_month",
+    ],
+)
 def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
     tmp_path, monkeypatch, change
 ):
@@ -549,8 +563,17 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
     rebuilt_dataset = "jquants.source_pages"
     database, old_mirror = tmp_path / "source.sqlite", tmp_path / "published"
     open_connection(database).close()
-    import_responses(database, (response(1, 1), response(2, 2)))
-    path, original = build(database, old_mirror, "retained-base")
+    large = change == "append_many"
+    rng = random.Random(42)
+    previous_rows = (
+        tuple(response(i, i, body=rng.randbytes(256 * 1024)) for i in range(1, 21))
+        if large
+        else (response(1, 1), response(2, 2))
+    )
+    import_responses(database, previous_rows)
+    mixed = change in ("mixed_boundary_append", "mixed_boundary_new_month")
+    original_contract = replace(DATASET, object_date_grain=None) if mixed else DATASET
+    path, original = build(database, old_mirror, "retained-base", dataset=original_contract)
     narrow_release_policy(monkeypatch, datasets=(DATASET.name, rebuilt_dataset))
     store = MemoryR2Store()
     publish_release(mirror_root=old_mirror, release_manifest_path=path, store=store)
@@ -570,7 +593,9 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
             session, cache, store=market, release=original, bucket=None, mode="daily"
         )
     assert report.retained_rows is not None
+    assert report.retained_rows.last_partition_daily is not mixed
     prior = original.dataset_manifest(DATASET.name)
+    assert report.retained_rows.observed_as_of == prior.data_as_of
     for part in prior.partitions:
         for item in part.objects:
             (mirror / item.key).unlink()
@@ -593,6 +618,35 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
                 "UPDATE equity_web_source_responses SET body_gzip=? WHERE receipt_id=?",
                 (gzip.compress(b"changed!", mtime=0), response(1, 1).receipt_id),
             )
+    if change in (
+        "append_day",
+        "append_month",
+        "append_many",
+        "append_backfill",
+        "mixed_boundary_append",
+        "mixed_boundary_new_month",
+    ):
+        day = 35 if change in ("append_month", "mixed_boundary_new_month") else 21 if large else 3
+        suffix = response(21, day, body=rng.randbytes(256 * 1024)) if large else response(3, day)
+        import_responses(market, (suffix,))
+        if change == "append_backfill":
+            import_responses(market, (response(4, 1),))
+    retained = change in (
+        None,
+        "append_day",
+        "append_month",
+        "append_many",
+        "mixed_boundary_new_month",
+    )
+    appended = retained and change is not None
+    built_keys = []
+    validate = writer._validate_parquet
+
+    def observe(*args, **kwargs):
+        built_keys.append(kwargs["expected_object"].key)
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(writer, "_validate_parquet", observe)
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "b" * 40)
     original_key = str(original.manifest_key)
     old_release_body = store.values[original_key].body
@@ -607,27 +661,43 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
         base=base,
     ) as prepared:
         actual = prepared.export.datasets[DATASET.name].manifest
-        if change is not None:
+        if not retained:
             assert not prepared.retained_datasets
             assert actual != prior
         else:
             assert prepared.retained_datasets == {DATASET.name}
             assert actual != prior
             assert actual.producer_git_commit == "b" * 40
-            assert actual.totals == prior.totals
-            assert (actual.coverage_start, actual.data_as_of, actual.coverage_status) == (
-                prior.coverage_start,
-                prior.data_as_of,
-                prior.coverage_status,
-            )
-            assert tuple(part.objects for part in actual.partitions) == tuple(
-                part.objects for part in prior.partitions
-            )
-            assert all(
-                not (mirror / obj.key).exists()
+            assert actual.coverage_start == prior.coverage_start
+            assert actual.coverage_status == prior.coverage_status
+            assert actual.totals.rows == prior.totals.rows + int(appended)
+            assert actual.totals.objects == prior.totals.objects + int(appended)
+            new_parts = {
+                tuple(sorted(part.values.items())): part.objects for part in actual.partitions
+            }
+            for part in prior.partitions:
+                assert (
+                    new_parts[tuple(sorted(part.values.items()))][: len(part.objects)]
+                    == part.objects
+                )
+            assert all(not (mirror / key).exists() for key in old_objects)
+            assert not old_objects.intersection(built_keys), "retained raw was decoded again"
+            new = [
+                obj
                 for part in actual.partitions
                 for obj in part.objects
-            )
+                if obj.key not in old_objects
+            ]
+            if appended:
+                assert len(new) == 1
+                assert new[0].rows == 1
+                assert (mirror / new[0].key).is_file()
+                assert new[0].key in built_keys
+                assert actual.data_as_of == suffix.received_at_utc.date()
+            else:
+                assert actual.totals == prior.totals
+                assert actual.data_as_of == prior.data_as_of
+
         rebuilt = prepared.export.datasets[rebuilt_dataset].manifest
         assert {
             source
@@ -652,6 +722,13 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
                     store=store,
                 )
             assert read_pointer_snapshot(store) == base
+        if appended:
+            missing = next(iter(old_objects))
+            saved = store.values.pop(missing)
+            with pytest.raises(LakePublishError, match="retained immutable object is missing"):
+                publication.stage_prepared_market_lake(prepared, store=store)
+            assert read_pointer_snapshot(store) == base
+            store.values[missing] = saved
         staged, _ = publication.stage_prepared_market_lake(prepared, store=store)
         assert staged.base == base
         assert read_pointer_snapshot(store) == base
@@ -662,7 +739,7 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
         )
         assert fixed.dataset_manifest(DATASET.name) == actual
         assert fixed.dataset_manifest(rebuilt_dataset) == rebuilt
-        if change is None:
+        if retained:
             # Read the staged graph without bringing any retained raw object back.
             assert not old_objects.intersection(store.get_keys[previous_gets:])
             assert not old_objects.intersection(store.put_keys[previous_puts:])
@@ -672,3 +749,35 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
             )
             assert {key: store.values[key].body for key in old_objects} == old_bodies
             assert store.values[original_key].body == old_release_body
+        if appended:
+            # The new full graph remains readable through the ordinary native hydrate.
+            restored = tmp_path / "append-readback.sqlite"
+            open_connection(restored).close()
+            with lake_session() as session:
+                hydrate_market_store(
+                    session,
+                    release=fixed,
+                    cache=LakeObjectCache(
+                        root=tmp_path / "append-readback",
+                        source=SimpleNamespace(read_bytes=store.get_bytes),
+                    ),
+                    store=restored,
+                    dataset_names=fixed.dataset_names(),
+                    catalog=write_cli.LAKE_DATASETS,
+                )
+            sql = "SELECT * FROM equity_web_source_responses ORDER BY receipt_id"
+            with (
+                closing(sqlite3.connect(restored)) as current_conn,
+                closing(sqlite3.connect(market)) as prior_conn,
+            ):
+                assert current_conn.execute(sql).fetchall() == prior_conn.execute(sql).fetchall()
+            ordinary = writer.export_dataset_snapshot(
+                dataset=DATASET,
+                mirror_root=tmp_path / "ordinary",
+                producer_git_commit="b" * 40,
+                source_snapshot=prepared.source_snapshot,
+                previous=prior,
+            )
+            assert [(dict(p.values), p.objects) for p in actual.partitions] == [
+                (dict(p.values), p.objects) for p in ordinary.manifest.partitions
+            ]

@@ -443,6 +443,47 @@ def stage_release(
     )
 
 
+def _retained_prior_keys(
+    prior: LakeDatasetManifest, current: LakeDatasetManifest
+) -> frozenset[str] | None:
+    """An unchanged input or the complete immutable receipt prefix of a later watermark."""
+    # Use the pinned partition field order, not JSON mapping insertion order.
+    before = {
+        tuple(part.values[name] for name in prior.partition_by): part.objects
+        for part in prior.partitions
+    }
+    after = {
+        tuple(part.values[name] for name in current.partition_by): part.objects
+        for part in current.partitions
+    }
+    if current.data_as_of == prior.data_as_of:
+        if tuple(before.items()) != tuple(after.items()) or prior.totals != current.totals:
+            return None
+    else:
+        if (
+            prior.dataset != "equity_web.source_responses"
+            or prior.partition_by != ("year", "month")
+            or current.data_as_of <= prior.data_as_of
+            or current.totals.objects <= prior.totals.objects
+            or current.totals.rows <= prior.totals.rows
+        ):
+            return None
+        boundary = (prior.data_as_of.year, prior.data_as_of.month)
+        if tuple(period for period in after if period in before) != tuple(before):
+            return None
+        # All old objects remain in their exact partition and original order;
+        # only the last prior month and newer months may have new local objects.
+        if any(
+            after.get(period, ())[: len(objects)] != objects for period, objects in before.items()
+        ):
+            return None
+        if any(
+            period < boundary and before.get(period) != objects for period, objects in after.items()
+        ):
+            return None
+    return frozenset(obj.key for objects in before.values() for obj in objects)
+
+
 def _stage_release(
     publication: _RemotePublication,
     mirror_root: Path,
@@ -498,8 +539,8 @@ def _stage_release(
         ):
             raise LakePublishError(f"release and dataset manifest disagree: {dataset_name}")
         manifests[dataset_name] = manifest
-        retained = dataset_name in retained_datasets
-        if retained:
+        retained_keys: frozenset[str] = frozenset()
+        if dataset_name in retained_datasets:
             prior = (
                 retained_base.dataset_manifests.get(dataset_name)
                 if retained_base is not None
@@ -525,9 +566,7 @@ def _stage_release(
                 or prior.layer != manifest.layer
                 or prior.contract_version != manifest.contract_version
                 or prior.partition_by != manifest.partition_by
-                or prior.totals != manifest.totals
                 or prior.coverage_start != manifest.coverage_start
-                or prior.data_as_of != manifest.data_as_of
                 or prior.coverage_status != manifest.coverage_status
                 or prior.population_count != manifest.population_count
                 or prior.unavailable_dates != manifest.unavailable_dates
@@ -543,12 +582,12 @@ def _stage_release(
                     for source in part.sources
                     if isinstance(source, LakeSQLiteSnapshotSourceRef)
                 }
-                or tuple((part.values, part.objects) for part in prior.partitions)
-                != tuple((part.values, part.objects) for part in manifest.partitions)
+                or (prior_keys := _retained_prior_keys(prior, manifest)) is None
             ):
                 raise LakePublishError(
                     f"retained input differs from the fixed base: {dataset_name}"
                 )
+            retained_keys = prior_keys
         for partition in manifest.partitions:
             for source in partition.sources:
                 if not isinstance(
@@ -559,7 +598,9 @@ def _stage_release(
             for item in partition.objects:
                 # The exact retained base object was already authenticated in
                 # hydration; remote closure is still required, but not a new copy.
-                object_path = None if retained else _mirror_path(mirror_root, item.key)
+                object_path = (
+                    None if item.key in retained_keys else _mirror_path(mirror_root, item.key)
+                )
                 if object_path is not None and (
                     sha256_file(object_path) != item.sha256
                     or object_path.stat().st_size != item.bytes

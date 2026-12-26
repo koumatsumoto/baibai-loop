@@ -23,13 +23,13 @@ from baibai_engine.data_collection.receipts.public_pages.receipts import (
 )
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.duck import lake_session
-from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
+from baibai_engine.storage.snapshots.hydrate import _boundary_daily_batches, hydrate_market_store
 from baibai_engine.storage.snapshots.keys import dataset_manifest_key
 from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
 from baibai_engine.storage.snapshots.reader import resolve_release
 from baibai_engine.storage.snapshots.release import create_release
-from baibai_engine.storage.snapshots.retained_rows import save_proof, take_proof
+from baibai_engine.storage.snapshots.retained_rows import RowSetDigest, save_proof, take_proof
 from baibai_engine.storage.snapshots.writer import (
     export_dataset_snapshot,
     retain_dataset_snapshot,
@@ -440,6 +440,7 @@ def immutable_web_rows(tmp_path, monkeypatch):
     proof = hydrated.retained_rows
     assert proof is not None
     assert proof.rows == 3
+    assert proof.observed_as_of == release.dataset_manifest(DATASET).data_as_of
     save_proof(mirror, proof)
     assert take_proof(mirror, release.manifest_sha256) == proof
     assert take_proof(mirror, release.manifest_sha256) is None
@@ -580,7 +581,9 @@ def test_retained_rows_need_no_parquet_reexport_or_local_object_files(immutable_
     assert read_pointer_snapshot(remote) == base
 
 
-@pytest.mark.parametrize("change", ["same_length_body", "metadata", "new_row", "missing_row"])
+@pytest.mark.parametrize(
+    "change", ["same_length_body", "metadata", "new_row", "same_watermark", "missing_row"]
+)
 def test_retained_rows_are_not_proven_by_count_id_or_date(immutable_web_rows, change):
     restored, mirror, release, proof, first, _ = immutable_web_rows
     with closing(sqlite3.connect(restored)) as conn, conn:
@@ -601,9 +604,23 @@ def test_retained_rows_are_not_proven_by_count_id_or_date(immutable_web_rows, ch
             )
         elif change == "new_row":
             _retain(conn)
+        elif change == "same_watermark":
+            _retain(conn, received_at_utc=DAY + timedelta(days=2))
         else:
             conn.execute("DELETE FROM equity_web_source_responses WHERE receipt_id=?", (first,))
     assert _attempt_retain(restored, mirror, release, proof) is None
+
+
+def test_receipt_append_boundary_rejects_duplicate_object_days(immutable_web_rows):
+    _, mirror, release, _, _, _ = immutable_web_rows
+    last = release.dataset_manifest(DATASET).partitions[-1]
+    dataset = LAKE_DATASETS[DATASET]
+    first = mirror / last.objects[0].key
+    identity = RowSetDigest()
+    names = tuple(column.name for column in dataset.columns)
+    # Two objects for the same date would not be an ordinary daily layout.
+    assert list(_boundary_daily_batches((first, first), names, dataset, last, identity))
+    assert not identity.last_partition_daily
 
 
 def test_retained_rows_belong_to_the_fixed_source_origin(immutable_web_rows):
@@ -611,6 +628,19 @@ def test_retained_rows_belong_to_the_fixed_source_origin(immutable_web_rows):
     assert (
         _attempt_retain(
             restored, mirror, release, proof.model_copy(update={"release_sha256": "0" * 64})
+        )
+        is None
+    )
+
+
+def test_retained_rows_require_the_observed_prior_watermark(immutable_web_rows):
+    restored, mirror, release, proof, _, _ = immutable_web_rows
+    assert (
+        _attempt_retain(
+            restored,
+            mirror,
+            release,
+            proof.model_copy(update={"observed_as_of": proof.observed_as_of - timedelta(days=1)}),
         )
         is None
     )
