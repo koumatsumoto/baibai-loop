@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Set
+from collections.abc import Sequence, Set
 from copy import deepcopy
 from datetime import date, datetime
 from math import isfinite
@@ -414,14 +414,72 @@ def reported_cash_flow_notes(
     return notes
 
 
+def market_context_evidence_roles(
+    scope: GenerationMetadata,
+    *,
+    subject: str,
+    models: Sequence[GeneratedModel],
+    shared_read: bool,
+) -> dict[str, object]:
+    """L2の同名modelでも、L3の観点と出典の役割は異なる。観測本文は変えない。"""
+    observations = [model for model in models if model.model_id == "market_context"]
+    issuer = next((model for model in observations if model.subject == subject), None)
+    shared = [
+        {"subject": model.subject, "scope": definition.scope, "model_id": model.model_id}
+        for model in observations
+        if (definition := scope.subject_plan.get(model.subject)) is not None
+        and definition.scope in ("market", "sector")
+    ]
+    if issuer is None and not shared:
+        return {}
+    roles: dict[str, object] = {
+        "shared_context_read": "stock_and_shared" if shared_read else "stock_only",
+        "shared_observations": shared,
+        "interpretation": (
+            "個社の価格・相対値・売買代金はテクニカル/執行の観測で、単独では市場環境の強弱や事業価値を示さない。"
+            "共有市場・業種の観測は、個社の需要・費用・資金調達・要求収益率に届く経路を確かめてから市場環境に使う。"
+        ),
+    }
+    if issuer is not None:
+        price_fields = [
+            key for key in ("price", "relative", "price_path_relative") if key in issuer.payload
+        ]
+        if price_fields:
+            roles["issuer_price_observation"] = {
+                "subject": subject,
+                "model_id": issuer.model_id,
+                "payload_fields": price_fields,
+                "perspective": "technical_analysis",
+            }
+        event_fields = [
+            key for key in ("nonpublic_event", "listed_successor_plan") if key in issuer.payload
+        ]
+        if event_fields:
+            roles["issuer_event_observation"] = {
+                "subject": subject,
+                "model_id": issuer.model_id,
+                "payload_fields": event_fields,
+                "interpretation": (
+                    "個社の権利・成立条件を別に評価し、マクロや価格時系列の観測と混同しない。"
+                ),
+            }
+    return {"market_context_evidence_roles": roles}
+
+
 def evidence_notes(
     scope: GenerationMetadata,
     model: GeneratedModel | None,
     *,
     issuer_market_context: GeneratedModel | None = None,
 ) -> dict[str, object]:
-    """財務の原数値を保ち、報告期間の試算と比較上の注意を添える。"""
-    if model is None or model.model_id != "company_financials":
+    """原数値を保ち、比較上の注意や調査での役割を添える。"""
+    if model is None:
+        return {}
+    if model.model_id == "market_context":
+        return market_context_evidence_roles(
+            scope, subject=model.subject, models=(model,), shared_read=False
+        )
+    if model.model_id != "company_financials":
         return {}
     if scope.market == "US":
         from baibai_engine.investment_judgment.workflow.us_selection_context import (
