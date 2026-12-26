@@ -73,8 +73,31 @@ def test_current_discount_and_horizon_return_are_different_quantities():
     assert item["value_upside"] == "0.25"
     assert item["scenarios"][0]["profit_per_share"] == "-2"
     assert item["scenarios"][0]["return_fraction"] == "-0.025"
+    assert item["scenarios"][0]["price_return_fraction"] == "-0.05"
     assert item["expected_return"] is None
     assert item["probability_of_gain"] is None
+
+
+def test_price_only_return_uses_signed_quote_and_terminal_not_dividend_adjusted_comparison():
+    a = draft(
+        quote_price="100",
+        current_value_per_share="120",
+        ex_distribution_comparison={
+            "excluded_eligible_distribution_pv_per_share": "5",
+            "evidence_label": "Synthetic filing",
+        },
+        scenarios=[case("Cash received", "96", dividend="6"), case("Cash excluded", "96")],
+    )
+    signed = a.digest()
+    reviewed = cleared(a)
+    public = reviewed.public_view()
+    assert public.assessment_id == signed == a.digest()
+    assert public.comparison_quote_price == "95"
+    assert [row.price_return_fraction for row in public.scenarios] == ["-0.04", "-0.04"]
+    assert [row.return_fraction for row in public.scenarios] == ["0.02", "-0.04"]
+    assert [row.distributions for row in public.scenarios] == ["6", "0"]
+    assert [row.profit_per_share for row in public.scenarios] == ["2", "-4"]
+    assert a.draft_public_view() == public
 
 
 def test_zero_common_residual_is_an_estimate_not_an_unknown_value_or_a_gain_probability():

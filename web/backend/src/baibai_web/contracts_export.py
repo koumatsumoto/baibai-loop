@@ -25,7 +25,7 @@ from baibai_web.readmodel.models import DashboardView
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
 PUBLIC_EVIDENCE_PATH = Path("web/contracts/public-evidence.json")
-CONTRACT_SCHEMA_VERSION = 23
+CONTRACT_SCHEMA_VERSION = 24
 
 # Artifacts written by the App materializer, keyed by their public serving paths.
 ROOT_VIEWS: Mapping[str, type[BaseModel]] = {

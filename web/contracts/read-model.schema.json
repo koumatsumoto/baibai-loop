@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 23,
+  "schemaVersion": 24,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -1096,6 +1096,11 @@
         "return_fraction": {
           "title": "Return Fraction",
           "type": "string"
+        },
+        "price_return_fraction": {
+          "description": "同じ基準価格と期末価格の配当抜き累計収益率（現地通貨、税・売買費用前）。",
+          "title": "Price Return Fraction",
+          "type": "string"
         }
       },
       "required": [
@@ -1103,7 +1108,8 @@
         "terminal_value",
         "distributions",
         "profit_per_share",
-        "return_fraction"
+        "return_fraction",
+        "price_return_fraction"
       ],
       "title": "OpportunityScenario",
       "type": "object"

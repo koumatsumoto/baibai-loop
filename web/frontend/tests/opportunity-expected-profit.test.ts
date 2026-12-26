@@ -38,7 +38,7 @@ describe('modeled per-share profit', () => {
       probability_kind: 'subjective', probability_basis: '開示を基にした仮定。', probability_of_gain: '1',
       scenarios: [{
         label: '試算例', terminal_value: '105.000000', distributions: '0',
-        profit_per_share: '4.999999', return_fraction: '0.0499999895', probability: '1',
+        profit_per_share: '4.999999', return_fraction: '0.0499999895', price_return_fraction: '0.0499999895', probability: '1',
       }],
     } satisfies OpportunityItem
 

@@ -318,6 +318,7 @@ def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> Opp
                 probability=None if scenario.probability is None else _number(scenario.probability),
                 profit_per_share=_number(profit),
                 return_fraction=_number(profit / quote),
+                price_return_fraction=_number((scenario.terminal_value - quote) / quote),
             )
         )
         if scenario.probability is not None:

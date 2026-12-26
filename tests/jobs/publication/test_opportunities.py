@@ -115,6 +115,7 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
         scenarios=[{"label": "Recovery", "terminal_value": "120", "distributions": "0"}],
     )
     assert draft["scenarios"][0]["return_fraction"] == "0.2"
+    assert draft["scenarios"][0]["price_return_fraction"] == "0.2"
     draft_args = ["publish-opportunities", "--store", str(unfinished), "--market", "JP"]
     assert main(draft_args) == 0
     preview = json.loads(capsys.readouterr().out)
