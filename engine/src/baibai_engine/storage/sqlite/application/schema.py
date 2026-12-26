@@ -39,37 +39,6 @@ CREATE TABLE market_context_assessment_head (
 CREATE INDEX market_context_assessment_asof_idx
     ON market_context_assessment(as_of, published_at, context_id);
 
-CREATE TABLE stock_assessment (
-    assessment_id TEXT PRIMARY KEY,
-    ticker TEXT NOT NULL,
-    as_of TEXT NOT NULL,
-    stance TEXT NOT NULL CHECK (stance IN ('supported', 'uncertain', 'unsupported')),
-    published_at TEXT NOT NULL,
-    supersedes_id TEXT REFERENCES stock_assessment(assessment_id),
-    payload TEXT NOT NULL CHECK (json_valid(payload)),
-    core_sha256 TEXT NOT NULL,
-    CHECK (supersedes_id IS NULL OR supersedes_id <> assessment_id)
-) STRICT;
-CREATE INDEX stock_assessment_latest_idx
-ON stock_assessment(ticker, as_of, published_at, assessment_id);
-CREATE TRIGGER stock_assessment_immutable
-BEFORE UPDATE ON stock_assessment
-BEGIN
-    SELECT RAISE(ABORT, 'published Stock Assessment is immutable');
-END;
-
-CREATE TABLE stock_assessment_review (
-    review_id TEXT PRIMARY KEY,
-    assessment_id TEXT UNIQUE NOT NULL REFERENCES stock_assessment(assessment_id),
-    reviewed_at TEXT NOT NULL,
-    payload TEXT NOT NULL CHECK (json_valid(payload))
-) STRICT;
-CREATE TRIGGER stock_assessment_review_immutable
-BEFORE UPDATE ON stock_assessment_review
-BEGIN
-    SELECT RAISE(ABORT, 'published Assessment Review is immutable');
-END;
-
 CREATE TABLE position_decision_reference (
     reference TEXT PRIMARY KEY,
     ticker TEXT NOT NULL,

@@ -18,8 +18,6 @@ EXPECTED_TABLES = (
     "market_context_assessment_head",
     "ledger_event",
     "ledger_meta",
-    "stock_assessment",
-    "stock_assessment_review",
     "position_decision_reference",
 )
 
@@ -30,23 +28,6 @@ def connection():
         connection.execute("PRAGMA foreign_keys=ON")
         connection.executescript(SCHEMA_SQL)
         yield connection
-
-
-def assessment(connection, identifier="stock-assessment-synthetic"):
-    connection.execute(
-        "INSERT INTO stock_assessment VALUES (?,?,?,?,?,?,?,?)",
-        (
-            identifier,
-            "1234",
-            "2026-10-14",
-            "supported",
-            "2026-10-14T16:00:00+09:00",
-            None,
-            "{}",
-            "0" * 64,
-        ),
-    )
-    return identifier
 
 
 def test_schema_has_only_current_research_and_fact_tables(tmp_path):
@@ -86,48 +67,6 @@ def test_company_research_is_immutable_and_prior_is_an_existing_other_record(con
                 "INSERT INTO company_research VALUES (?,?,?,?,?,?,?)",
                 ("research-two", *values[1:], prior, "{}", "0" * 64),
             )
-
-
-def test_exactly_one_review_and_reference_fk_protects_assessment(connection):
-    identifier = assessment(connection)
-    connection.execute(
-        "INSERT INTO stock_assessment_review VALUES (?,?,?,?)",
-        ("review-one", identifier, "2026-10-14T16:01:00+09:00", "{}"),
-    )
-    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
-        connection.execute(
-            "INSERT INTO stock_assessment_review VALUES (?,?,?,?)",
-            ("review-two", identifier, "2026-10-14T16:02:00+09:00", "{}"),
-        )
-    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
-        connection.execute("DELETE FROM stock_assessment WHERE assessment_id=?", (identifier,))
-
-
-@pytest.mark.parametrize("table", ["stock_assessment", "stock_assessment_review"])
-def test_published_payload_and_identity_headers_are_immutable(connection, table):
-    identifier = assessment(connection)
-    connection.execute(
-        "INSERT INTO stock_assessment_review VALUES (?,?,?,?)",
-        ("review-one", identifier, "2026-10-14T16:01:00+09:00", "{}"),
-    )
-    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
-        connection.execute(f'UPDATE "{table}" SET payload=?', ('{"changed":true}',))
-    column = (
-        "ticker"
-        if table == "stock_assessment"
-        else "reviewed_at"
-        if table == "stock_assessment_review"
-        else "request_scope"
-    )
-    value = (
-        "5678"
-        if column == "ticker"
-        else "2026-10-14T16:02:00+09:00"
-        if column == "reviewed_at"
-        else "discover_new"
-    )
-    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
-        connection.execute(f'UPDATE "{table}" SET "{column}"=?', (value,))
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,14 @@ def old_app(tmp_path):
         db.executescript(
             "CREATE TABLE investment_proposal(proposal_id TEXT PRIMARY KEY, payload TEXT);"
             "CREATE TABLE task(task_id TEXT PRIMARY KEY, payload TEXT);"
+            "CREATE TABLE stock_assessment(assessment_id TEXT PRIMARY KEY, ticker TEXT, "
+            "as_of TEXT, stance TEXT, published_at TEXT, supersedes_id TEXT "
+            "REFERENCES stock_assessment(assessment_id), payload TEXT, core_sha256 TEXT);"
+            "CREATE TABLE stock_assessment_review(review_id TEXT PRIMARY KEY, "
+            "assessment_id TEXT UNIQUE REFERENCES stock_assessment(assessment_id), "
+            "reviewed_at TEXT, payload TEXT);"
+            "CREATE TABLE investment_proposal_item(proposal_id TEXT REFERENCES investment_proposal(proposal_id), "
+            "assessment_id TEXT REFERENCES stock_assessment(assessment_id));"
             + SCHEMA_SQL.replace(
                 "proposal_id TEXT,", "proposal_id TEXT REFERENCES investment_proposal(proposal_id),"
             )
@@ -55,6 +63,7 @@ def old_app(tmp_path):
         db.execute(
             "INSERT INTO stock_assessment_review VALUES ('r1','a1','2026-12-25T09:01:00+09:00','{}')"
         )
+        db.execute("INSERT INTO investment_proposal_item VALUES ('p1','a1')")
     shutil.copyfile(source, archive)
     return source, archive
 
@@ -68,8 +77,14 @@ def test_migration_keeps_source_and_archive_exact_and_current_rows_only(old_app,
     assert result["candidate_sha256"] == sha256_file(output)
     assert result["source_schema"] == 31
     assert result["candidate_schema"] == 32
-    assert result["archived_rows"] == {"investment_proposal": 1, "task": 1}
-    assert len(result["active_rows"]) == 8
+    assert result["archived_rows"] == {
+        "investment_proposal": 1,
+        "investment_proposal_item": 1,
+        "stock_assessment": 1,
+        "stock_assessment_review": 1,
+        "task": 1,
+    }
+    assert len(result["active_rows"]) == 6
     with closing(connect_read_only(output)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 32
         assert tuple(db.execute("SELECT * FROM position_decision_reference").fetchone()) == (
@@ -82,10 +97,9 @@ def test_migration_keeps_source_and_archive_exact_and_current_rows_only(old_app,
             "a" * 64,
         )
         assert db.execute("SELECT decision_reference FROM ledger_event").fetchone()[0] == "unbound"
-        assert db.execute("SELECT count(*) FROM stock_assessment_review").fetchone()[0] == 1
         assert (
             db.execute(
-                "SELECT name FROM sqlite_schema WHERE name IN ('investment_proposal', 'task')"
+                "SELECT name FROM sqlite_schema WHERE name IN ('investment_proposal', 'investment_proposal_item', 'stock_assessment', 'stock_assessment_review', 'task')"
             ).fetchall()
             == []
         )
@@ -94,6 +108,10 @@ def test_migration_keeps_source_and_archive_exact_and_current_rows_only(old_app,
             "recorded prior proposal",
         )
         assert db.execute("SELECT payload FROM task").fetchone() == ("recorded prior task",)
+        assert db.execute("SELECT assessment_id FROM investment_proposal_item").fetchone() == (
+            "a1",
+        )
+        assert db.execute("SELECT assessment_id FROM stock_assessment_review").fetchone() == ("a1",)
     with pytest.raises(RuntimeError, match="obsolete application database schema"):
         connect_read_only(source)
 

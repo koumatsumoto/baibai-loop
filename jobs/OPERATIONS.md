@@ -443,14 +443,14 @@ Appの反映と資産状況の表示更新は別。Appの反映だけが成功�
 <a id="app-v32-cutover"></a>
 ### 一回だけのApp v31 → v32切替
 
-旧提案・旧作業管理等の非現用表は現用Appのschemaから外す。実行・待機中のApp writerを終え、下の入口が現行v31を同じETag・byte長に固定して1回取得する。別途pullしてETagを転用しない。すでに現行v32のときはこの切替を再実行しない。
+旧提案・旧銘柄評価・旧作業管理等の非現用表は現用Appのschemaから外す。実行・待機中のApp writerを終え、下の入口が現行v31を同じETag・byte長に固定して1回取得する。別途pullしてETagを転用しない。すでに現行v32のときはこの切替を再実行しない。
 
 ```bash
 umask 077
 uv run baibai-jobs application-cutover-v32 --output "$CANDIDATE" > "$RECEIPT"
 ```
 
-`CANDIDATE` は未作成の私有ファイル、`RECEIPT` は私有の実施記録を指定する。既存の私有R2 bucket `baibai-stores` 内の `app-archive/v31/<元本文SHA-256>.sqlite.gz` に原本全体を決定的gzipで条件付き保存し、同一ETagの読戻しから圧縮本文と解凍した元本文を照合した後だけ、新規Appを作る。既存archiveがあれば上書きせず同じ検証を行う。旧提案参照ID・台帳・調査/評価の現用8表は同じ値を全て保持し、既存の未解決referenceに補作をしない。旧表は完全な元本文のみに残し、通常処理はarchiveを参照しない。
+`CANDIDATE` は未作成の私有ファイル、`RECEIPT` は私有の実施記録を指定する。既存の私有R2 bucket `baibai-stores` 内の `app-archive/v31/<元本文SHA-256>.sqlite.gz` に原本全体を決定的gzipで条件付き保存し、同一ETagの読戻しから圧縮本文と解凍した元本文を照合した後だけ、新規Appを作る。既存archiveがあれば上書きせず同じ検証を行う。旧提案参照ID・台帳・途中調査/市場判断の現用6表は同じ値を全て保持し、既存の未解決referenceに補作をしない。旧表は完全な元本文のみに残し、通常処理はarchiveを参照しない。
 
 archiveの読戻し・現用表の同値・台帳と読取結果、候補とarchiveを合わせた保存容量を確認してから、空のApp作業ツリーに候補を反映用固定パスと対の取得ETagとして置く。receiptの `source_etag` は取得時の裸のETagなので、通常の `pull-app` と同じ引用符付の形式にした上で保存する。
 
