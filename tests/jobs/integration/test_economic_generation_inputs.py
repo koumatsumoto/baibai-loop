@@ -530,8 +530,8 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
         after = require_runs_publication(current.pointer, args["runs"])
         assert after.as_of == DAY
         if mode == "prior-selection-method":
-            assert result["selection_method"] == "opportunity-discovery-v5"
-            assert result["selection_id"].endswith("-opportunity-discovery-v5")
+            assert result["selection_method"] == "opportunity-discovery-v6"
+            assert result["selection_id"].endswith("-opportunity-discovery-v6")
         assert after.producer_recipe_sha256 == (
             "b" * 64 if mode == "producer-recipe-changed" else "a" * 64
         )

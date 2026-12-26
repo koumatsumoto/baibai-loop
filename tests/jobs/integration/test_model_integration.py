@@ -176,7 +176,7 @@ def integration(tmp_path, monkeypatch):
         release_prepared()
         assert events[-1] == "release-snapshot"
         assert read_publication(path=runs).selection_id == (
-            "selection-models-new-release-opportunity-discovery-v5"
+            "selection-models-new-release-opportunity-discovery-v6"
         )
         while_held()
         events.append("publish")
@@ -226,8 +226,8 @@ def test_models_policy_and_lake_share_the_same_fixed_inputs_without_web(integrat
         },
         "US": None,
     }
-    assert publication.selection.result.policy.method == "opportunity-discovery-v5"
-    assert result["selection_method"] == "opportunity-discovery-v5"
+    assert publication.selection.result.policy.method == "opportunity-discovery-v6"
+    assert result["selection_method"] == "opportunity-discovery-v6"
     assert (
         not {"screening_status", "market_updated", "delta_measured", "entered", "exited"}
         & result.keys()

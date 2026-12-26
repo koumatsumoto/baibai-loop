@@ -145,7 +145,7 @@ def interim_coordinates(documents, statements):
         sector="海運業",
         as_of=date(2026, 11, 14),
         growth=CompanyGrowthReader(growth.payload),
-        review_unmatched_recovery=False,
+        review_independent_price_gap=False,
     )
     return paths
 

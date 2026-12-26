@@ -89,7 +89,7 @@ def project_discovery_row(
         sector=sector,
         as_of=metadata.as_of,
         growth=path_growth,
-        review_unmatched_recovery=master.get("is_common_stock") is True,
+        review_independent_price_gap=master.get("is_common_stock") is True,
         reported_cash_cutoff=(
             metadata.evaluation_time if operating_cash_sector(confirmed_sector) else None
         ),
