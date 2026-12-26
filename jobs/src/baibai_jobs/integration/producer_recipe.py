@@ -15,6 +15,7 @@ from baibai_engine.storage.snapshots.identity import source_repo_root
 
 # Keep shared modules, source bindings, schemas and scripts in scope without
 # maintaining a fragile import graph. The full Git SHA remains in Lake manifests.
+# CI forbids generation imports of the excluded opportunity publisher.
 _INDEPENDENT = {
     "jobs/src/baibai_jobs/publication/opportunities.py",
     "jobs/scripts/verify-opportunity-release.mjs",
