@@ -274,7 +274,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
-日本株の法定原本を探すときは、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）を使い、[EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) のように文書IDから直接たどる。照会した原本の会計範囲・対象期・提出時刻を確かめ、保存されていない期間は別に調べる。
+日本株の法定原本を探すときは、まず手元の受領済み原本（対象文書・受領時刻・本文SHAを照合）、なければ同じ固定世代が参照する保管原本を再利用する。中間期の現金創出は下記の `--edinet-cash-flow` で保存済み通期・中間CSVを読む。公開済み評価の出典URLや原稿の査読署名は、本文の受領・保存を証明しない。判断を左右する未確認の原表・注記、対象期や後続の開示は、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）から [EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) 等の公式資料を必要な分だけ確認する。会計範囲・対象期・提出時刻と取得時点を区別し、取得した原本と受領記録を別担当の査読にも共有する。同一資料と分かっている場合は別掲載先から取り直さず、独立した裏付けにも数えない。
 
 日本株の中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。日次は固定原本の参照だけを保持する。固定した世代に同一の発行体・連単・会計基準（日本基準／IFRS）の直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。法人税の支払・還付・純額や利息等の符号付き報告科目は各期別に示し、3期全て同じ標準科目で確認できた値だけをTTMの補足とする。これは報告FCFや維持投資後の普通株主現金ではない。日本基準の兼用科目の区分、税の純額と内訳、期限・訂正・証拠不明は原典を確認し、別の科目を自動合算・控除しない。通常読取は通信せず、補助額の欠測で選抜は変えない。
 
@@ -890,7 +890,7 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 <a id="strategy-review"></a>
 ## 戦略比較の準備と表示更新
 
-戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に一つの条件変更を重ねたAIの机上比較と、実際に受入済みの探索方法の変更比較を分ける。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。探索方法の比較は同じ銘柄集合の追加観測・調査先の差であり、収益成績ではない。
+戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に一つの条件変更を重ねたAIの机上比較と、実際に受入済みの探索方法の変更比較を分ける。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。探索方法の比較は同じ銘柄集合の追加観測・調査先の差であり、収益成績ではない。過去の価格観測は当時の固定選抜に対し、その公開を確認した後の最初の立会の無調整始値から最終立会の無調整終値までを別に集計する。株式単位・権利が変わった銘柄や同一と確かめられない銘柄、必要な日足が欠けた銘柄は未観測のまま集計に含め、配当・費用・実際の約定や将来の利益とは区別する。
 
 現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
 
@@ -903,7 +903,7 @@ uv run --offline --no-sync baibai-engine strategy build \
   --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_DRAFT"
 ```
 
-変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。画面には集計と選んだ調査例だけを出し、全行・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・必要な探索比較を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
+変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。過去価格の観測を追加する場合は、当時の選抜全行・公開受入時刻・後続の日足原本と株式単位／権利を独立に照合した縮約入力に限り `--price-observation-input "$PRIVATE_PRICE_OBSERVATION_INPUT"` を付ける。画面には各群の集計・観測範囲と選んだ調査例だけを出し、全行・個別価格・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery / price_observation に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・探索比較・価格観測を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
 
 ```bash
 STRATEGY_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_STRATEGY_ARTIFACT" | cut -d ' ' -f 1)

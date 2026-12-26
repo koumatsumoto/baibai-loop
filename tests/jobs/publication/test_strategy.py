@@ -203,6 +203,8 @@ def _previous_v1_wire(artifact):
             "generation",
             "source_input",
             "discovery_input",
+            "price_observation_input",
+            "price_observation",
             "discovery_comparison",
             "reviews",
         },
@@ -318,3 +320,65 @@ def test_unreviewed_draft_cannot_reach_any_publication_store():
     assert not serving.get_keys
     assert not serving.head_keys
     assert not serving.put_keys
+
+
+def test_exact_predecessor_v2_wire_replaced_without_nullable_legacy_decoder():
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    artifact = _map_only()
+    # The previous v2 projection had exactly these two review slots and no price observation.
+    content = artifact.model_dump(
+        mode="json",
+        exclude={
+            "generation",
+            "source_input",
+            "discovery_input",
+            "price_observation_input",
+            "price_observation",
+        },
+    )
+    content["reviews"].pop("price_observation")
+    prior_generation = sha256(encode_json(content).encode()).hexdigest()
+    old_artifact = encode_json(
+        {**content, "generation": prior_generation, "source_input": None, "discovery_input": None}
+    ).encode()
+    old_wire = encode_json(
+        {**content, "generation": prior_generation, "published_at": NOW.isoformat()}
+    ).encode()
+    old_key = f"strategy/artifacts/{prior_generation}.json"
+    private.store_object(old_key, old_artifact)
+    serving.store_object(STRATEGY_VIEW_KEY, old_wire)
+    with pytest.raises(ValidationError):
+        decode_strategy_view(old_wire)
+    with pytest.raises(ValidationError):
+        decode_artifact(old_artifact)
+    with pytest.raises(LakeCASConflict):
+        publish_artifact(
+            artifact_bytes(artifact),
+            expected_current_wire_sha256="absent",
+            private=private,
+            serving=serving,
+            now=NOW,
+        )
+    assert not private.put_keys
+    assert not serving.put_keys
+    published = publish_artifact(
+        artifact_bytes(artifact),
+        expected_current_wire_sha256=sha256(old_wire).hexdigest(),
+        private=private,
+        serving=serving,
+        now=NOW,
+    )
+    assert published.changed
+    assert private.values[old_key].body == old_artifact
+    assert decode_strategy_view(published.serving.payload).price_observation is None
+    retry = publish_artifact(
+        artifact_bytes(artifact),
+        expected_current_wire_sha256=sha256(old_wire).hexdigest(),
+        private=private,
+        serving=serving,
+        now=NOW + timedelta(days=1),
+    )
+    assert not retry.changed
+    assert retry.serving == published.serving
+    assert private.put_keys == [published.archive_key]
+    assert serving.put_keys == [STRATEGY_VIEW_KEY]

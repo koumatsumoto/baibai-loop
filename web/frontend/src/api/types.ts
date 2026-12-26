@@ -133,6 +133,66 @@ export interface HistoricalCashSensitivity {
   research_conclusion: string
 }
 
+export interface HistoricalPriceCoverage {
+  population: number
+  observed: number
+  unresolved: number
+  old_only_current: number
+  current_only_excluded: number
+  unresolved_reasons: HistoricalPriceReasons
+}
+
+export interface HistoricalPriceGroup {
+  lane: HistoricalResearchLane
+  population: number
+  observed: number
+  unresolved: number
+  p25: string | null
+  median: string | null
+  p75: string | null
+}
+
+/**
+ * Only aggregate factual price observations, without individual prices or IDs.
+ */
+export interface HistoricalPriceObservation {
+  source: HistoricalPriceSource
+  basis: 'raw_first_open_to_raw_last_close_no_share_or_rights_change'
+  dividends_excluded: true
+  groups: HistoricalPriceGroup[]
+  coverage: HistoricalPriceCoverage
+  input_sha256: string
+}
+
+/**
+ * Overlapping counts of original subjects, never a sum of outcomes.
+ */
+export interface HistoricalPriceReasons {
+  reported_no_trade: number
+  missing_primary_row: number
+  invalid_or_nontraded_ohlcv: number
+  action_or_unproved_share_unit: number
+  conflicting_or_invalid_primary_identity: number
+}
+
+/**
+ * Public observation scope; publication and first verified availability differ.
+ */
+export interface HistoricalPriceSource {
+  market: 'JP'
+  method: 'opportunity-discovery-v3'
+  as_of: string
+  selection_published_at: string
+  first_verified_readback_at: string
+  first_session: string
+  last_session: string
+  session_count: number
+  population_count: number
+  outcome_received_through: string
+}
+
+export type HistoricalResearchLane = 'growth_research' | 'alternative_financial_research' | 'input_review' | 'no_current_hypothesis'
+
 export interface HoldingView {
   ticker: string
   company_name: string | null
@@ -302,6 +362,7 @@ export interface StrategyPolicy {
 export interface StrategyReviews {
   policy: TrialReview | null
   discovery: TrialReview | null
+  price_observation: TrialReview | null
 }
 
 /**
@@ -358,6 +419,7 @@ export interface StrategyView {
   input_seed_sha256: string | null
   experiment: StrategyComparison | null
   discovery_comparison: DiscoveryMethodComparison | null
+  price_observation: HistoricalPriceObservation | null
   reviews: StrategyReviews
   generation: string
   published_at: string
