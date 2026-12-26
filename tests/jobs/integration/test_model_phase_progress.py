@@ -2,7 +2,7 @@
 
 import io
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -463,3 +463,77 @@ def test_input_read_boundaries_preserve_failure(tmp_path, monkeypatch, progress,
             assert_started(progress, failure)
     assert CANARY not in progress.getvalue()
     assert CANARY not in caplog.text
+
+
+def test_machine_publication_releases_the_checked_input_after_market_before_runs(
+    tmp_path, monkeypatch, progress
+):
+    market = market_store(tmp_path / "market.sqlite")
+    mirror = tmp_path / "mirror"
+    events = []
+    release = SimpleNamespace(manifest=object())
+    previous = object()
+    staged = SimpleNamespace(pointer=SimpleNamespace(release_id="new", manifest_sha256="a" * 64))
+    pointer = SimpleNamespace(
+        machine=SimpleNamespace(market=SimpleNamespace(size=6), runs=SimpleNamespace(size=10))
+    )
+    monkeypatch.setattr(models, "resolve_release", lambda *args, **kwargs: release)
+    monkeypatch.setattr(models, "edinet_metrics_contract_is_current", lambda _: True)
+
+    with ExitStack() as preparation:
+        sealed = preparation.enter_context(
+            writer.sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror)
+        )
+        prepared = SimpleNamespace(
+            source_snapshot=sealed, export=SimpleNamespace(store_origin=previous)
+        )
+
+        def compact(source, output, **kwargs):
+            assert_started(progress, "machine_market_transfer")
+            assert source is sealed
+            assert source.path.is_file()
+            assert kwargs["release"] is release
+            assert kwargs["expected_seal_origin"] is previous
+            events.append("market")
+            output.touch()
+
+        def close_prepared():
+            assert events == ["market"]
+            assert sealed.path.is_file()
+            preparation.close()
+            assert not sealed.path.exists()
+            events.append("close")
+
+        def runs(source, output, **kwargs):
+            assert_started(progress, "machine_runs_transfer")
+            assert events == ["market", "close"]
+            events.append("runs")
+            output.touch()
+
+        def remote(*args, **kwargs):
+            assert_started(progress, "machine_pair_publish")
+            assert events == ["market", "close", "runs", "lease"]
+            assert kwargs["market"].is_file()
+            assert kwargs["runs"].is_file()
+            events.append("remote")
+            return SimpleNamespace(current=SimpleNamespace(pointer=pointer)), True
+
+        monkeypatch.setattr(models, "prepare_market_transfer", compact)
+        monkeypatch.setattr(models, "create_snapshot", runs)
+        monkeypatch.setattr(models, "publish_staged_machine", remote)
+        result = models._publish_machine(
+            store=object(),
+            staged=staged,
+            base=object(),
+            prepared=prepared,
+            release_prepared=close_prepared,
+            runs=tmp_path / "runs.sqlite",
+            mirror=mirror,
+            bucket=None,
+            while_held=lambda: events.append("lease"),
+        )
+    assert result["market_bytes"] == 6
+    assert result["runs_bytes"] == 10
+    assert events == ["market", "close", "runs", "lease", "remote"]
+    for phase in ("machine_market_transfer", "machine_runs_transfer", "machine_pair_publish"):
+        assert f"phase={phase} state=done elapsed_seconds=" in progress.flushed

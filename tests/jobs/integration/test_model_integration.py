@@ -169,8 +169,11 @@ def integration(tmp_path, monkeypatch):
         events.append("stage")
         return "candidate", SimpleNamespace(as_dict=lambda: {"release_id": "new-release"})
 
-    def publish(*, staged, runs, while_held, **_kwargs):
+    def publish(*, staged, prepared, release_prepared, runs, while_held, **_kwargs):
         assert staged == "candidate"
+        assert prepared.source_snapshot.path == market
+        assert events[-1] == "stage"
+        release_prepared()
         assert events[-1] == "release-snapshot"
         assert read_publication(path=runs).selection_id == (
             "selection-models-new-release-opportunity-discovery-v5"

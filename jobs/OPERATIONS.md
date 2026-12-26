@@ -376,6 +376,8 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 
 遅れて起動した共通統合は、元のrun対象日と原本の取得日時・対象日を保ったまま、照合済みRunsの日本株Generation基準日より統合・公開を逆戻りさせない。明示EDINET受入条件が現行より古ければ比較条件を変えず停止する。遅延runで同じ版の原本・モデル入力・対象期と既存の市場観測を確認でき、未sealの引渡しもなければ、既存Machineを維持して再生成・再公開を省く（`retained_current=true`）。同日訂正・追加原本・判断に効く時点の変化・未確認入力では通常の生成に進む。既存の公開を新規公開件数として数えず、取得失敗の報告・旧組の後処理・保有表示更新・lease返却は省略しない。生成元の全Git commitはLakeに残し、再利用の判断ではMarket/Runsの生成責務に属するコード・依存関係・実行環境のrecipeを照合する。独立したWeb・文書・試験・銘柄評価公開だけの変更は再生成の理由にしない。recipeを持たない既存世代は、通常の生成で一度更新する。
 
+日次hydrateでは、株式サイトの公開原本 (`equity_web.source_responses`) を固定Lakeから読む際に、全行・全列（圧縮本文を含む）の内容識別を一時的に記録する。同じ作業の固定SQLiteと完全一致した場合だけ前回の原本manifestを維持し、Parquetを再出力しない。原本が変化した、又は一時照合が得られない場合は通常の完全出力を行う。維持したobjectも既存の公開先の内容識別・容量を確認し、欠損・不一致では公開を停止する。行数や日時だけでは一致としない。一時照合は使用時に除去し、新たなデータ所管や恒久cacheを設けない。
+
 経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
 
 `push-indicators` と `upload-portfolio-views` には `PUBLICATION_LEASE_HANDLE` が必要。App更新とsource固有CASのnative L1はこのleaseの対象外。途中でownerが失効・交代したら次writeを止める。leaseのverifyは延長ではない。

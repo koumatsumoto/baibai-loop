@@ -60,12 +60,14 @@ from baibai_engine.storage.snapshots.reader import (
 )
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.release import create_release as create_lake_release
+from baibai_engine.storage.snapshots.retained_rows import take_proof
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.snapshots.writer import (
     LakeBuildReport,
     LakeExportReport,
     SealedSQLiteSnapshot,
     export_market_snapshot,
+    retain_dataset_snapshot,
     sealed_sqlite_snapshot,
     sqlite_seal_capacity,
 )
@@ -152,6 +154,8 @@ class PreparedMarketLake:
     margin_alerts_identity: InputSnapshot | None = None
     short_sale_reports_identity: InputSnapshot | None = None
     previous_datasets: Mapping[str, DatasetManifest] | None = None
+    retained_base: LakeFixedRelease | None = None
+    retained_datasets: frozenset[str] = frozenset()
 
 
 @contextmanager
@@ -294,6 +298,31 @@ def prepare_market_lake(
             and not (fixed_edinet is not None and name == "edinet.source_archives")
         }
         git_commit = lake_verified_git_commit()
+        retained: dict[str, LakeBuildReport] = {}
+        # The daily hydrate already read the authenticated original object bytes.
+        # A complete row-set match against this seal can retain that immutable
+        # dataset; changes or an absent local proof take the ordinary export.
+        if base is not None and serving_release is not None:
+            proof = take_proof(mirror_root, serving_release.manifest_sha256)
+            name = "equity_web.source_responses"
+            previous_dataset = serving_release.dataset_manifests.get(name)
+            if (
+                proof is not None
+                and proof.release_sha256 == serving_release.manifest_sha256
+                and previous_dataset is not None
+                and name in catalog
+            ):
+                retained_report = retain_dataset_snapshot(
+                    dataset=catalog[name],
+                    source_snapshot=snapshot,
+                    mirror_root=mirror_root,
+                    previous=previous_dataset,
+                    proof=proof,
+                    previous_manifest_sha256=serving_release.dataset_manifest_sha256[name],
+                )
+                if retained_report is not None:
+                    retained[name] = retained_report
+                    del catalog[name]
         export = export_market_snapshot(
             source_snapshot=snapshot,
             mirror_root=mirror_root,
@@ -301,10 +330,10 @@ def prepare_market_lake(
             expected_store_origin=_pointer_origin(previous),
             catalog=catalog,
             previous=serving_release.dataset_manifests if serving_release is not None else None,
-            allow_empty=bool(derived_names),
+            allow_empty=bool(derived_names or retained),
         )
-        if derived_names:
-            datasets = dict(export.datasets)
+        if derived_names or retained:
+            datasets = {**export.datasets, **retained}
             if "jquants.daily_bars" in derived_names:
                 datasets["jquants.daily_bars"] = export_prices_from_native_input(
                     source_snapshot=snapshot,
@@ -363,6 +392,8 @@ def prepare_market_lake(
                 previous_datasets=(
                     serving_release.dataset_manifests if serving_release is not None else None
                 ),
+                retained_base=serving_release if retained else None,
+                retained_datasets=frozenset(retained),
             )
 
 
@@ -384,6 +415,8 @@ def stage_prepared_market_lake(
         expected_release_sha256=prepared.release_sha256,
         store=store,
         base=prepared.serving,
+        retained_base=prepared.retained_base,
+        retained_datasets=prepared.retained_datasets,
         retain_verified_readback=retain_verified_readback,
     )
     advance_lake_store_origin(

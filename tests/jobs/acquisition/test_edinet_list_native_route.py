@@ -730,7 +730,7 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
         assert contents(target)["edinet_list_responses"] == []
         assert len(contents(target)["edinet_document_lists"]) == 1
         seen.append(command)
-        return SimpleNamespace(as_dict=lambda: {"status": "ok"})
+        return SimpleNamespace(as_dict=lambda: {"status": "ok"}, retained_rows=None)
 
     monkeypatch.setattr(cli, command + "_market_store", write)
     assert (

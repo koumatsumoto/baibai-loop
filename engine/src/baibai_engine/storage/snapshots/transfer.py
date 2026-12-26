@@ -16,6 +16,7 @@ from baibai_engine.storage.snapshots.hydrate import (
     durable_replace,
 )
 from baibai_engine.storage.snapshots.reader import FixedRelease
+from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot
 from baibai_engine.storage.sqlite.snapshot import backup_to_new_file, validate_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import (
     SQLITE_SCHEMA_VERSION,
@@ -27,12 +28,15 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _project(source: Path, output: Path, omit: Set[str]) -> tuple[dict[str, int], int] | None:
+def _project(
+    source: Path | SealedSQLiteSnapshot, output: Path, omit: Set[str]
+) -> tuple[dict[str, int], int] | None:
     """None means unsupported physical schema, not bad data or a failed transfer."""
     with closing(sqlite3.connect(output, timeout=30, uri=True)) as db:
         # The working file may have committed WAL frames. Pin the schema, all counts,
         # the release origin and every copied value in this one read transaction.
-        db.execute("ATTACH DATABASE ? AS src", (source.resolve().as_uri() + "?mode=ro",))
+        source_path = source.path if isinstance(source, SealedSQLiteSnapshot) else source
+        db.execute("ATTACH DATABASE ? AS src", (source_path.resolve().as_uri() + "?mode=ro",))
         db.execute("BEGIN")
         schema = db.execute(
             "SELECT type,name,tbl_name,sql FROM src.sqlite_schema ORDER BY rowid"
@@ -65,7 +69,11 @@ def _project(source: Path, output: Path, omit: Set[str]) -> tuple[dict[str, int]
             ):
                 return None
             columns[name] = [row[1] for row in info]
-        if db.execute("PRAGMA src.quick_check").fetchone() != ("ok",):
+        # Only the operation-scoped private seal was already fully checked by
+        # backup_to_new_file. An ordinary mutable path still needs this scan.
+        if not isinstance(source, SealedSQLiteSnapshot) and db.execute(
+            "PRAGMA src.quick_check"
+        ).fetchone() != ("ok",):
             raise sqlite3.DatabaseError("working market SQLite quick_check failed")
         omitted: dict[str, int] = {}
         for name, ddl in tables.items():
@@ -96,7 +104,7 @@ def _project(source: Path, output: Path, omit: Set[str]) -> tuple[dict[str, int]
 
 
 def make_market_transfer(
-    source: Path,
+    source: Path | SealedSQLiteSnapshot,
     output: Path,
     *,
     release: FixedRelease,
@@ -104,10 +112,16 @@ def make_market_transfer(
     still_current: Callable[[], tuple[str, str]] | None = None,
     prepare_copy: Callable[[Path], None] | None = None,
 ) -> DehydrateReport:
-    """Keep source untouched. A schema fallback does not relax the publication checks."""
-    if not source.is_file():
+    """Keep source untouched, including the already validated private daily seal.
+
+    A schema fallback does not relax the publication checks.
+    """
+    source_path = source.path if isinstance(source, SealedSQLiteSnapshot) else source
+    if not source_path.is_file():
         raise FileNotFoundError("working market SQLite does not exist")
-    if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
+    if source_path.resolve() == output.resolve() or (
+        output.exists() and source_path.samefile(output)
+    ):
         raise ValueError("market transfer output must be separate from its source")
     if any(Path(str(output) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
         raise ValueError("market transfer output is not a closed upload file")
@@ -126,7 +140,7 @@ def make_market_transfer(
         omitted: dict[str, int]
         if projected is None:
             copy.unlink()
-            backup_to_new_file(source, copy)
+            backup_to_new_file(source_path, copy)
             omitted, size = {}, copy.stat().st_size
         else:
             omitted, size = projected

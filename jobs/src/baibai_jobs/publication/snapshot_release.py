@@ -41,6 +41,7 @@ from baibai_engine.storage.snapshots.models import (
 from baibai_engine.storage.snapshots.models import (
     validate_release_policy as validate_lake_release_policy,
 )
+from baibai_engine.storage.snapshots.reader import FixedRelease
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.sources import sha256_file, stream_checksums
 from baibai_jobs.publication.datasets import LAKE_DATASETS
@@ -420,6 +421,8 @@ def stage_release(
     store: ObjectStore,
     base: PointerSnapshot,
     expected_release_sha256: str | None = None,
+    retained_base: FixedRelease | None = None,
+    retained_datasets: frozenset[str] = frozenset(),
     verified_readback_root: Path | None = None,
     retain_verified_readback: Callable[[str, Path], None] | None = None,
 ) -> StagedLake:
@@ -430,7 +433,13 @@ def stage_release(
         retain_verified_readback=retain_verified_readback,
     )
     return _stage_release(
-        publication, mirror_root, release_manifest_path, expected_release_sha256, base=base
+        publication,
+        mirror_root,
+        release_manifest_path,
+        expected_release_sha256,
+        base=base,
+        retained_base=retained_base,
+        retained_datasets=retained_datasets,
     )
 
 
@@ -441,7 +450,18 @@ def _stage_release(
     expected_release_sha256: str | None,
     *,
     base: PointerSnapshot | None = None,
+    retained_base: FixedRelease | None = None,
+    retained_datasets: frozenset[str] = frozenset(),
 ) -> StagedLake:
+    if retained_datasets and (
+        retained_base is None
+        or base is None
+        or base.pointer is None
+        or retained_base.release_id != base.pointer.release_id
+        or retained_base.manifest_sha256 != base.pointer.manifest_sha256
+        or retained_base.manifest_key != base.pointer.manifest_key
+    ):
+        raise LakePublishError("retained datasets require the fixed serving base")
     local_graph_started = _phase_progress("local_graph")
     root = mirror_root.resolve()
     resolved_release_path = release_manifest_path.resolve()
@@ -452,12 +472,14 @@ def _stage_release(
     if expected_release_sha256 is not None and release_sha256 != expected_release_sha256:
         raise LakePublishError("release manifest changed after its publication was planned")
     release = load_lake_model_json(release_payload, LakeReleaseManifest)
+    if not retained_datasets <= set(release.datasets):
+        raise LakePublishError("retained dataset is missing from the new release")
     expected_release_key = lake_release_manifest_key(release_id=release.release_id)
     expected_release_path = _mirror_path(mirror_root, expected_release_key)
     if resolved_release_path != expected_release_path:
         raise LakePublishError("release manifest path does not match its release_id")
 
-    uploads: list[tuple[str, Path, str, str, int]] = []
+    uploads: list[tuple[str, Path | None, str, str, int]] = []
     manifests: dict[str, LakeDatasetManifest] = {}
     for dataset_name, release_dataset in sorted(release.datasets.items()):
         manifest_key = lake_dataset_manifest_key(
@@ -476,6 +498,14 @@ def _stage_release(
         ):
             raise LakePublishError(f"release and dataset manifest disagree: {dataset_name}")
         manifests[dataset_name] = manifest
+        retained = dataset_name in retained_datasets
+        if retained and (
+            retained_base is None
+            or retained_base.dataset_manifests.get(dataset_name) != manifest
+            or retained_base.dataset_manifest_sha256.get(dataset_name)
+            != release_dataset.manifest_sha256
+        ):
+            raise LakePublishError(f"retained input differs from the fixed base: {dataset_name}")
         for partition in manifest.partitions:
             for source in partition.sources:
                 if not isinstance(
@@ -484,8 +514,10 @@ def _stage_release(
                 ):
                     raise LakePublishError("lake graph contains an unsupported source reference")
             for item in partition.objects:
-                object_path = _mirror_path(mirror_root, item.key)
-                if (
+                # The exact retained base object was already authenticated in
+                # hydration; remote closure is still required, but not a new copy.
+                object_path = None if retained else _mirror_path(mirror_root, item.key)
+                if object_path is not None and (
                     sha256_file(object_path) != item.sha256
                     or object_path.stat().st_size != item.bytes
                 ):
@@ -597,7 +629,7 @@ def _ensure_immutable(
     publication: _RemotePublication,
     *,
     key: str,
-    path: Path,
+    path: Path | None,
     content_type: str,
     expected_sha256: str,
     expected_size: int,
@@ -613,6 +645,8 @@ def _ensure_immutable(
         )
         publication.reused_objects += 1
         return False
+    if path is None:
+        raise LakePublishError(f"retained immutable object is missing: {key}")
     with _sealed_upload(path) as (sealed, digest, content_md5, size):
         if digest != expected_sha256 or size != expected_size:
             raise LakePublishError(f"local upload source differs from graph identity: {key}")

@@ -38,6 +38,7 @@ from baibai_engine.storage.snapshots.reader import (
     partition_objects,
     selected_partitions,
 )
+from baibai_engine.storage.snapshots.retained_rows import RetainedRowsProof, RowSetDigest
 from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import backup_to_new_file, validate_snapshot
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
@@ -150,6 +151,7 @@ class HydrateReport:
     schema_version: int
     rows: Mapping[str, int]
     transfers: TransferAccounting
+    retained_rows: RetainedRowsProof | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -174,6 +176,7 @@ def hydrate_market_store(
     still_current: Callable[[], tuple[str, str]] | None = None,
     require_empty_dataset: str | None = None,
     prepare_copy: Callable[[Path], None] | None = None,
+    prove_retained_dataset: str | None = None,
 ) -> HydrateReport:
     """Replace the lake-owned tables of ``store`` with the contents of one release.
 
@@ -196,6 +199,7 @@ def hydrate_market_store(
         before = cache.transfers.as_dict()
         temporary = store.with_name(f".{store.name}.{os.getpid()}.{uuid.uuid4().hex}.hydrating")
         rows: dict[str, int] = {}
+        retained_rows: RetainedRowsProof | None = None
         try:
             schema_version = backup_to_new_file(store, temporary)
             if prepare_copy is not None:
@@ -228,6 +232,11 @@ def hydrate_market_store(
                     # Loading into an indexed table costs several times the load itself.
                     indexes = _detach_secondary_indexes(connection, dataset)
                     connection.execute(f"DELETE FROM {dataset.sqlite_table}")  # nosec B608
+                    identity = (
+                        RowSetDigest()
+                        if name == prove_retained_dataset and dataset == catalog[name]
+                        else None
+                    )
                     rows[name] = load_dataset_rows(
                         connection,
                         session=session,
@@ -235,7 +244,17 @@ def hydrate_market_store(
                         dataset=dataset,
                         destination=catalog[name],
                         partitions=partitions[name],
+                        row_identity=identity,
                     )
+                    if identity is not None:
+                        count, digest = identity.result()
+                        retained_rows = RetainedRowsProof(
+                            release_sha256=release.manifest_sha256,
+                            dataset_manifest_sha256=release.dataset_manifest_sha256[name],
+                            dataset=name,
+                            rows=count,
+                            row_sha256=digest,
+                        )
                     for statement in indexes:
                         connection.execute(statement)
                 write_lake_store_origin(
@@ -272,6 +291,7 @@ def hydrate_market_store(
         schema_version=schema_version,
         rows=dict(sorted(rows.items())),
         transfers=cache.transfers.since(before),
+        retained_rows=retained_rows,
     )
 
 
@@ -564,6 +584,7 @@ def load_dataset_rows(
     dataset: LakeDataset,
     partitions: Sequence[PartitionManifest],
     destination: LakeDataset | None = None,
+    row_identity: RowSetDigest | None = None,
 ) -> int:
     """Load one dataset a partition at a time, in bounded row batches.
 
@@ -590,6 +611,8 @@ def load_dataset_rows(
                 else iter_partition_rows(session, dataset=dataset, paths=paths, columns=names)
             )
             for batch in batches:
+                if row_identity is not None:
+                    row_identity.add(batch)
                 connection.executemany(
                     statement,
                     batch

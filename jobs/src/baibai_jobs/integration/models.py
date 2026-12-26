@@ -244,13 +244,13 @@ def _publish_machine(
     store: MachineWriteStore,
     staged: StagedLake,
     base: ReadyMachineBase,
-    market: Path,
+    prepared: PreparedMarketLake,
+    release_prepared: Callable[[], None],
     runs: Path,
     mirror: Path,
     bucket: str | None,
     while_held: Callable[[], None],
 ) -> dict[str, object]:
-    # The preparation context (large SQLite seal) has closed before these two copies.
     release = resolve_release(
         LocalMirrorSource(mirror),
         staged.pointer.release_id,
@@ -261,14 +261,23 @@ def _publish_machine(
     with tempfile.TemporaryDirectory(prefix=".machine-publish-", dir=mirror) as directory:
         transfer_market = Path(directory) / "market.sqlite"
         transfer_runs = Path(directory) / "runs.sqlite"
+        started = _phase_progress("machine_market_transfer")
         prepare_market_transfer(
-            market,
+            prepared.source_snapshot,
             transfer_market,
             release=release,
             mirror=mirror,
             bucket=bucket,
+            expected_seal_origin=prepared.export.store_origin,
         )
+        _phase_progress("machine_market_transfer", started)
+        # The compact Market came from the exact seal already used by models and
+        # export. Free the large seal before the Runs copy or any remote publication.
+        release_prepared()
+        started = _phase_progress("machine_runs_transfer")
         create_snapshot(runs, transfer_runs, compact=True)
+        _phase_progress("machine_runs_transfer", started)
+        started = _phase_progress("machine_pair_publish")
         while_held()
         committed, retired = publish_staged_machine(
             store,
@@ -278,6 +287,7 @@ def _publish_machine(
             runs=transfer_runs,
             while_held=while_held,
         )
+        _phase_progress("machine_pair_publish", started)
     pointer = committed.current.pointer
     assert pointer is not None
     assert pointer.machine is not None
@@ -608,15 +618,14 @@ def integrate_models(
                 prepared, store=store, **readback_options
             )
             _phase_progress("lake_stage", phase_started)
-            # Free the large input seal before making the transfer copies. The
-            # working Runs stays the previous seed until the next pair is current.
-            run.close()
+            # The working Runs stays the previous seed until the next pair is current.
             phase_started = _phase_progress("machine_publish")
             committed = _publish_machine(
                 store=machine_writer,
                 staged=staged,
                 base=ready,
-                market=market,
+                prepared=prepared,
+                release_prepared=run.close,
                 runs=next_runs,
                 mirror=mirror,
                 bucket=bucket,
