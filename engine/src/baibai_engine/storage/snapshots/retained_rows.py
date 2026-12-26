@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import marshal
 from collections.abc import Callable, Iterable, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Annotated, cast
 
@@ -34,6 +35,8 @@ class RowSetDigest:
 
     def __init__(self) -> None:
         self._rows: list[bytes] = []
+        # Only the verified hydrate can establish an appendable boundary layout.
+        self.last_partition_daily = False
 
     def add(self, rows: Iterable[Sequence[object]]) -> None:
         for row in rows:
@@ -58,6 +61,8 @@ class RetainedRowsProof(BaseModel):
     dataset: str
     rows: Annotated[int, Field(gt=0)]
     row_sha256: Digest
+    observed_as_of: date
+    last_partition_daily: bool
 
 
 def proof_path(mirror: Path, release_sha256: str) -> Path:

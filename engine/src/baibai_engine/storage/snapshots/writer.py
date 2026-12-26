@@ -464,47 +464,106 @@ def retain_dataset_snapshot(
         raise LakeBuildError("retained input manifest differs from its verified identity")
     if hashlib.sha256(canonical_lake_model_bytes(previous)).hexdigest() != previous_manifest_sha256:
         return None
+    if proof.observed_as_of != previous.data_as_of or previous.unavailable_dates:
+        return None
+    now = datetime.now(UTC)
+    build_id = f"{now:%Y%m%dT%H%M%SZ}-sqlite-{uuid.uuid4().hex[:8]}"
+    parts = {
+        tuple(int(part.values[name]) for name in previous.partition_by): part.model_copy(
+            update={"sources": (source_snapshot.ref,)}
+        )
+        for part in previous.partitions
+    }
+    new_objects = 0
     with _open_immutable(source_snapshot.path) as connection:
         _validate_sqlite_contract(connection, dataset)
         origin = read_lake_store_origin_from_connection(connection)
         if origin is None or origin.release_manifest_sha256 != proof.release_sha256:
             return None
-        # A different count already proves change. Equality still requires all values.
-        count_sql = f"SELECT COUNT(*) FROM {dataset.sqlite_table}"  # nosec B608
-        if connection.execute(count_sql).fetchone()[0] != proof.rows:
+        cutoff = previous.data_as_of.isoformat()
+        table = dataset.sqlite_table
+        column = dataset.date_column
+        scope = f"FROM {table} WHERE {column}<=?"
+        # A different prefix count proves change. Equality still requires all values.
+        count = connection.execute(f"SELECT COUNT(*) {scope}", (cutoff,)).fetchone()[0]  # nosec B608
+        if count != proof.rows:
+            return None
+        whole_count = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosec B608
+        coverage_status, coverage_start, data_as_of, population_count = _coverage_assessment(
+            connection, dataset
+        )
+        if (coverage_status, coverage_start, population_count) != (
+            previous.coverage_status,
+            previous.coverage_start,
+            previous.population_count,
+        ):
+            return None
+        days: tuple[date, ...] = ()
+        if whole_count != proof.rows:
+            # Only the existing receipt-owner day layout supports this optional append.
+            boundary = (previous.data_as_of.year, previous.data_as_of.month)
+            if (
+                dataset.name != "equity_web.source_responses"
+                or dataset.object_date_grain != "day"
+                or dataset.partition_by != ("year", "month")
+                or max(parts) != boundary
+            ):
+                return None
+            day_sql = f"SELECT DISTINCT {column} FROM {table} WHERE {column}>? ORDER BY {column}"  # nosec B608
+            days = tuple(
+                _iso_date(row[0], dataset=dataset) for row in connection.execute(day_sql, (cutoff,))
+            )
+            if not days or days[-1] != data_as_of or days[0] <= previous.data_as_of:
+                return None
+            if (days[0].year, days[0].month) == boundary and not proof.last_partition_daily:
+                return None
+        elif data_as_of != previous.data_as_of:
             return None
         started = _phase_progress(f"retain.{dataset.name}")
         names = ", ".join(column.name for column in dataset.columns)
         identity = RowSetDigest()
-        identity.add(connection.execute(f"SELECT {names} FROM {dataset.sqlite_table}"))  # nosec B608
+        # The whole-column comparison uses one table scan, not a BLOB lookup per date key.
+        prefix_sql = f"SELECT {names} FROM {table} NOT INDEXED WHERE {column}<=?"  # nosec B608
+        identity.add(connection.execute(prefix_sql, (cutoff,)))
         matches = identity.result() == (proof.rows, proof.row_sha256)
+        _phase_progress(f"retain.{dataset.name}", started)
         if not matches:
-            _phase_progress(f"retain.{dataset.name}", started)
             return None
-        coverage_status, coverage_start, data_as_of, population_count = _coverage_assessment(
-            connection, dataset
-        )
-    _phase_progress(f"retain.{dataset.name}", started)
-    if (coverage_status, coverage_start, data_as_of, population_count) != (
-        previous.coverage_status,
-        previous.coverage_start,
-        previous.data_as_of,
-        previous.population_count,
-    ) or previous.unavailable_dates:
-        # Coverage is not inherited: normal export owns any changed assessment.
-        return None
-    # The same raw objects describe the current seal's rows. Like normal verified
-    # partition reuse, their new manifest must name this seal, not its predecessor.
-    now = datetime.now(UTC)
-    build_id = f"{now:%Y%m%dT%H%M%SZ}-sqlite-{uuid.uuid4().hex[:8]}"
+        if days:
+            appended, new_objects = _append_new_receipt_days(
+                connection=connection,
+                dataset=dataset,
+                mirror_root=mirror_root,
+                build_id=build_id,
+                snapshot=source_snapshot,
+                days=days,
+            )
+            if (
+                sum(obj.rows for part in appended for obj in part.objects)
+                != whole_count - proof.rows
+            ):
+                raise LakeBuildError("receipt append does not cover the complete suffix")
+            for part in appended:
+                period = tuple(int(part.values[name]) for name in dataset.partition_by)
+                if (old := parts.get(period)) is not None:
+                    part = part.model_copy(update={"objects": old.objects + part.objects})
+                parts[period] = part
+    # The retained objects and any independently checked suffix describe this seal.
+    ordered = tuple(part for _, part in sorted(parts.items()))
     manifest = previous.model_copy(
         update={
             "build_id": build_id,
             "producer_git_commit": producer_git_commit,
             "created_at": now,
-            "partitions": tuple(
-                part.model_copy(update={"sources": (source_snapshot.ref,)})
-                for part in previous.partitions
+            "coverage_start": coverage_start,
+            "data_as_of": data_as_of,
+            "coverage_status": coverage_status,
+            "population_count": population_count,
+            "partitions": ordered,
+            "totals": ManifestTotals(
+                objects=sum(len(part.objects) for part in ordered),
+                bytes=sum(obj.bytes for part in ordered for obj in part.objects),
+                rows=sum(obj.rows for part in ordered for obj in part.objects),
             ),
         }
     )
@@ -516,8 +575,59 @@ def retain_dataset_snapshot(
         manifest_path=manifest_path,
         manifest=manifest,
         partitions=len(manifest.partitions),
-        new_objects=0,
+        new_objects=new_objects,
     )
+
+
+def _append_new_receipt_days(
+    *,
+    connection: sqlite3.Connection,
+    dataset: LakeDataset,
+    mirror_root: Path,
+    build_id: str,
+    snapshot: SealedSQLiteSnapshot,
+    days: tuple[date, ...],
+) -> tuple[tuple[PartitionManifest, ...], int]:
+    """Build and check only the strictly later days of a proved unchanged receipt prefix."""
+    started = _phase_progress(f"append.{dataset.name}")
+    staging_root = _workspace_path(mirror_root, "staging", build_id)
+    staging_root.mkdir(parents=True)
+    built = []
+    for day in days:
+        period = (day.year, day.month)
+        label = day.isoformat()
+        built.append(
+            _build_period(
+                dataset=dataset,
+                period=period,
+                staging_root=staging_root,
+                rows=_period_rows(connection, dataset, period, on=label),
+                sources=(snapshot.ref,),
+                object_label=label,
+            )
+        )
+    new_objects = _promote_partitions(mirror_root, built)
+    for day, item in zip(days, built, strict=True):
+        obj = item.manifest.objects[0]
+        _validate_parquet(
+            _mirror_path(mirror_root, obj.key),
+            dataset=dataset,
+            period=item.period,
+            expected_rows=_period_rows(connection, dataset, item.period, on=day.isoformat()),
+            expected_object=obj,
+            unversioned=True,
+        )
+    partitions = tuple(
+        PartitionManifest(
+            values=period_values(dataset, period),
+            objects=tuple(obj for item in group for obj in item.manifest.objects),
+            sources=(snapshot.ref,),
+        )
+        for period, group in groupby(built, key=lambda item: item.period)
+    )
+    shutil.rmtree(staging_root)
+    _phase_progress(f"append.{dataset.name}", started)
+    return partitions, new_objects
 
 
 def export_market_snapshot(
