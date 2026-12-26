@@ -146,8 +146,8 @@ describe('Dashboard valuation display', () => {
 
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {
     const reservations: ReservationView[] = [
-      { reservation_id: 'buy', side: 'buy', ticker: '1111', sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
-      { reservation_id: 'sell', side: 'sell', ticker: '2222', sector: '情報・通信業', remaining_quantity: 100, price_guard_yen: '900', reserved_yen: 0, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
+      { reservation_id: 'buy', side: 'buy', ticker: '1111', company_name: null, sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
+      { reservation_id: 'sell', side: 'sell', ticker: '2222', company_name: null, sector: '情報・通信業', remaining_quantity: 100, price_guard_yen: '900', reserved_yen: 0, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
     ]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
@@ -165,7 +165,7 @@ describe('Dashboard valuation display', () => {
   it('distinguishes the remaining order quantity from the original quantity after a partial fill', () => {
     // The 2331 broker-fact fixture opens a sale of 200, fills 100 and keeps 100 outstanding.
     const sale: ReservationView = {
-      reservation_id: 'partial-sale', side: 'sell', ticker: '2331', sector: 'サービス業',
+      reservation_id: 'partial-sale', side: 'sell', ticker: '2331', company_name: null, sector: 'サービス業',
       remaining_quantity: 100, price_guard_yen: '1000', reserved_yen: 0,
       expires_at: '2026-07-20T15:30:00+09:00', expiry_label: '本日中', route_label: null,
     }
@@ -186,7 +186,7 @@ describe('Dashboard valuation display', () => {
 
   it('distinguishes passed deadlines using the generated view, not now or a reported expiry label', () => {
     const base: ReservationView = {
-      reservation_id: 'base', side: 'buy', ticker: '1111', sector: '合成',
+      reservation_id: 'base', side: 'buy', ticker: '1111', company_name: null, sector: '合成',
       remaining_quantity: 100, price_guard_yen: '1000', reserved_yen: 100000,
       expires_at: null, expiry_label: '今週中', route_label: null,
     }
@@ -534,7 +534,7 @@ it('preserves fractional holding prices and order guards while notionals remain 
           unrealized_pnl_yen: 0, unrealized_pnl_pct: 0 }], warnings: [],
       }),
       createElement(PendingOrdersCard, { generatedAt: '2026-10-16T06:00:00Z', reservations: [{
-        reservation_id: 'fractional', side: 'buy', ticker: '2222', sector: 'test',
+        reservation_id: 'fractional', side: 'buy', ticker: '2222', company_name: null, sector: 'test',
         remaining_quantity: 100, price_guard_yen: '1052.5', reserved_yen: 105_250,
         expires_at: null, expiry_label: null, route_label: null,
       }] }),

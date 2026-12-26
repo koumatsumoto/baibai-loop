@@ -46,7 +46,7 @@ function dashboard(): DashboardView {
   }
 }
 const pendingBuy: DashboardView['reservations'][number] = {
-  reservation_id: 'reservation-8929-pending', side: 'buy', ticker: '8929', sector: '不動産業',
+  reservation_id: 'reservation-8929-pending', side: 'buy', ticker: '8929', company_name: null, sector: '不動産業',
   remaining_quantity: 100, price_guard_yen: '1190', reserved_yen: 119_000,
   expires_at: '2026-07-31T15:30:00+09:00', expiry_label: '2026-07-31', route_label: null,
 }
