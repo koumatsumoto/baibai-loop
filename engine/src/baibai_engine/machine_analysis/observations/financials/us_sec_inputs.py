@@ -43,13 +43,45 @@ _SEC_MIC = {
 _CLASS_LABEL = re.compile(r"([A-Z][A-Z0-9]*)[.-]([A-Z])")
 
 
+type _FamilyBasis = Literal["american_family", "bats_family"]
+
+
+@dataclass(frozen=True, slots=True)
+class _FamilyRule:
+    venue: Literal["XASE", "BATS"]
+    generic_label: str
+    precise_labels: tuple[str, ...]
+    basis: _FamilyBasis
+
+
+# Only these witnessed SEC directory family labels may nominate exact originals.
+# They are not aliases for a primary listing venue.
+_FAMILY_RULES = (
+    _FamilyRule("XASE", "NYSE", ("NYSE American",), "american_family"),
+    _FamilyRule(
+        "BATS",
+        "CBOE",
+        ("Cboe BZX", "CboeBZX", "Cboe BZX Exchange", "Cboe BZX Exchange Inc"),
+        "bats_family",
+    ),
+)
+_FAMILY_BY_VENUE: dict[str, _FamilyRule] = {rule.venue: rule for rule in _FAMILY_RULES}
+_FAMILY_BY_BASIS: dict[str, _FamilyRule] = {rule.basis: rule for rule in _FAMILY_RULES}
+
+
 @dataclass(frozen=True, slots=True)
 class SecListingIssuer:
     listing_key: ListingKey
     directory_pointer: str
     directory_ticker: str
     reported_ticker: SecReportedTicker
-    directory_match_basis: Literal["exact_directory", "american_family"] = "exact_directory"
+    directory_match_basis: Literal["exact_directory"] | _FamilyBasis = "exact_directory"
+
+    @property
+    def family_venue(self) -> Literal["XASE", "BATS"] | None:
+        """The precise venue a nominated family association must prove by its cover."""
+        rule = _FAMILY_BY_BASIS.get(self.directory_match_basis)
+        return rule.venue if rule is not None else None
 
     @property
     def issuer_cik(self) -> str:
@@ -109,13 +141,14 @@ def _identities(
 
 
 @dataclass(frozen=True, slots=True)
-class _AmericanHint:
-    """NYSE-family metadata nominates an original but does not prove its listing."""
+class _FamilyHint:
+    """Generic exchange-family metadata nominates an original, not its listing."""
 
     row: SecTickerExchangeRow
+    rule: _FamilyRule
 
 
-type _DirectoryCandidate = SecTickerExchangeRow | _AmericanHint | str
+type _DirectoryCandidate = SecTickerExchangeRow | _FamilyHint | str
 
 
 def _directory_candidates(
@@ -136,15 +169,15 @@ def _directory_candidates(
             candidates[key] = "issuer_ambiguous"
         elif match is None:
             same_symbol = by_symbol[alias[1]]
-            # SEC's directory can name the NYSE family for an American security.
+            rule = _FAMILY_BY_VENUE.get(key[0])
             # Only nominate a uniquely identified literal symbol, never a venue alias.
             if (
-                key[0] == "XASE"
+                rule is not None
                 and symbol_counts[alias[1]] == len(same_symbol) == 1
                 and same_symbol[0].ticker == key[1]
-                and same_symbol[0].exchange.casefold() == "nyse"
+                and same_symbol[0].exchange.casefold() == rule.generic_label.casefold()
             ):
-                candidates[key] = _AmericanHint(same_symbol[0])
+                candidates[key] = _FamilyHint(same_symbol[0], rule)
             else:
                 candidates[key] = "issuer_not_listed"
         else:
@@ -154,7 +187,7 @@ def _directory_candidates(
 
 def _issuer_ciks(candidates: Iterable[_DirectoryCandidate]) -> set[str]:
     return {
-        (candidate.row if isinstance(candidate, _AmericanHint) else candidate).issuer_cik
+        (candidate.row if isinstance(candidate, _FamilyHint) else candidate).issuer_cik
         for candidate in candidates
         if not isinstance(candidate, str)
     }
@@ -163,7 +196,7 @@ def _issuer_ciks(candidates: Iterable[_DirectoryCandidate]) -> set[str]:
 def sec_submissions_request_scope(
     current: CurrentListingMarket, rows: tuple[SecTickerExchangeRow, ...]
 ) -> set[str]:
-    """Exact matches and uniquely nominated American originals may select an issuer."""
+    """Exact matches and uniquely nominated family originals may select an issuer."""
     if current.source != ALPACA_ASSETS_SOURCE:
         raise ValueError("SEC capture requires the Alpaca US census")
     return _issuer_ciks(_directory_candidates(active_us_listing_ids(current), rows).values())
@@ -250,7 +283,7 @@ def bind_us_sec_inputs(
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
     deferred_period_ciks: Set[str] = frozenset(),
     on_observed_issuer: Callable[[str, SecEdgarReceipt, int], None] | None = None,
-    on_american_hint: Callable[[str, SecListingIssuer], None] | None = None,
+    on_family_hint: Callable[[str, SecListingIssuer], None] | None = None,
 ) -> USSecInputs:
     """Use Submissions to corroborate directory candidates, keeping each share class distinct."""
     if price_close_at.utcoffset() is None:
@@ -273,14 +306,14 @@ def bind_us_sec_inputs(
         raise ValueError("US SEC inputs require unique listing and instrument IDs")
     bindings: dict[str, SecListingIssuer] = {}
     unbound: dict[str, str] = {}
-    candidates: dict[
-        str, list[tuple[int, ListingKey, str, SecTickerExchangeRow | _AmericanHint]]
-    ] = defaultdict(list)
+    candidates: dict[str, list[tuple[int, ListingKey, str, SecTickerExchangeRow | _FamilyHint]]] = (
+        defaultdict(list)
+    )
     for position, ((key, instrument_id), candidate) in enumerate(directory.by_listing.items()):
         if isinstance(candidate, str):
             unbound[instrument_id] = candidate
         else:
-            row = candidate.row if isinstance(candidate, _AmericanHint) else candidate
+            row = candidate.row if isinstance(candidate, _FamilyHint) else candidate
             candidates[row.issuer_cik].append((position, key, instrument_id, candidate))
             unbound[instrument_id] = (
                 "periodic_source_missing"
@@ -292,28 +325,29 @@ def bind_us_sec_inputs(
             continue
         first_position: int | None = None
         for position, key, instrument_id, candidate in candidates.get(cik, ()):
-            hint = isinstance(candidate, _AmericanHint)
-            row = candidate.row if isinstance(candidate, _AmericanHint) else candidate
-            ticker = (
-                observe_reported_ticker(
-                    receipt,
-                    symbol=row.ticker,
-                    expected_cik=row.issuer_cik,
-                    expected_exchange=row.exchange,
-                    cutoff=cutoff,
-                )
-                if hint
-                else _bound_reported_ticker(receipt, row, cutoff=cutoff)
-            )
-            if hint and ticker == "exchange_not_reported":
-                # A precise American label is stronger than the generic NYSE family.
+            hint = candidate if isinstance(candidate, _FamilyHint) else None
+            row = candidate.row if isinstance(candidate, _FamilyHint) else candidate
+            if hint is None:
+                ticker = _bound_reported_ticker(receipt, row, cutoff=cutoff)
+            else:
                 ticker = observe_reported_ticker(
                     receipt,
                     symbol=row.ticker,
                     expected_cik=row.issuer_cik,
-                    expected_exchange="NYSE American",
+                    expected_exchange=hint.rule.generic_label,
                     cutoff=cutoff,
                 )
+                # A precise venue label can corroborate the generic directory family.
+                for label in hint.rule.precise_labels:
+                    if ticker != "exchange_not_reported":
+                        break
+                    ticker = observe_reported_ticker(
+                        receipt,
+                        symbol=row.ticker,
+                        expected_cik=row.issuer_cik,
+                        expected_exchange=label,
+                        cutoff=cutoff,
+                    )
             if isinstance(ticker, str):
                 unbound[instrument_id] = ticker
                 continue
@@ -322,14 +356,14 @@ def bind_us_sec_inputs(
                 row.json_pointer,
                 row.ticker,
                 ticker,
-                "american_family" if hint else "exact_directory",
+                hint.rule.basis if hint is not None else "exact_directory",
             )
-            if hint:
+            if hint is not None:
                 # Not a security binding until the existing accepted filing cover is read.
                 unbound[instrument_id] = "precise_cover_unverified"
-                if on_american_hint is None:
+                if on_family_hint is None:
                     continue
-                on_american_hint(instrument_id, association)
+                on_family_hint(instrument_id, association)
             else:
                 del unbound[instrument_id]
                 bindings[instrument_id] = association

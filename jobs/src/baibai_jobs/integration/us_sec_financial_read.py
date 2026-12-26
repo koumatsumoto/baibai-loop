@@ -94,7 +94,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v35"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v36"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -569,7 +569,7 @@ def _read_fixed(
 
     # Bind issuer-sized originals as they arrive; retain the smallest exact financial matches,
     # not every issuer's raw JSON. The read wave and reuse cache bound the live bodies.
-    american_hints: dict[str, SecListingIssuer] = {}
+    family_hints: dict[str, SecListingIssuer] = {}
     sec = bind_us_sec_inputs(
         matched,
         price_session=target.price_session,
@@ -583,10 +583,10 @@ def _read_fixed(
         filings={},
         deferred_period_ciks=proof.submissions.keys() - by_cik.keys(),
         on_observed_issuer=keep_observed_issuer,
-        on_american_hint=american_hints.__setitem__,
+        on_family_hint=family_hints.__setitem__,
     )
     stocks: dict[str, list[tuple[str, SecListingIssuer]]] = defaultdict(list)
-    for instrument_id, binding in (*sec.by_instrument.items(), *american_hints.items()):
+    for instrument_id, binding in (*sec.by_instrument.items(), *family_hints.items()):
         stocks[binding.issuer_cik].append((instrument_id, binding))
 
     type _Input = tuple[
@@ -660,16 +660,16 @@ def _read_fixed(
         promoted = {
             instrument_id: association
             for instrument_id, association in stocks[cik]
-            if instrument_id in american_hints
+            if instrument_id in family_hints
             and (cover_witness := cover_observations.get(instrument_id)) is not None
             and cover_witness.common_stock is True
             and cover_witness.symbol == association.listing_key[1]
-            and cover_witness.primary_mic == "XASE"
+            and cover_witness.primary_mic == association.family_venue
         }
         admitted = [
             (instrument_id, association)
             for instrument_id, association in stocks[cik]
-            if instrument_id not in american_hints or instrument_id in promoted
+            if instrument_id not in family_hints or instrument_id in promoted
         ]
         if not admitted:
             return None, {}, {}
