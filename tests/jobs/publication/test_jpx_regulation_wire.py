@@ -122,7 +122,7 @@ def test_current_full_market_refuses_v1_but_portfolio_can_read_unchanged_dataset
         == 0
     )
     with closing(open_connection(market)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SQLITE_SCHEMA_VERSION == 56
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SQLITE_SCHEMA_VERSION == 57
         assert db.execute("SELECT * FROM jpx_regulation_flags").fetchall() == []
         assert db.execute("SELECT COUNT(*) FROM jquants_daily_bars").fetchone()[0] == 1
 

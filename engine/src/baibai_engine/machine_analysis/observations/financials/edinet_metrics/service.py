@@ -428,6 +428,7 @@ def _metric_record_payload(
         "ocf_contract_liabilities_cash_effect": record.ocf_contract_liabilities_cash_effect,
         "ocf_advances_received_cash_effect": record.ocf_advances_received_cash_effect,
         "ocf_unearned_revenue_cash_effect": record.ocf_unearned_revenue_cash_effect,
+        "ocf_construction_advances_cash_effect": record.ocf_construction_advances_cash_effect,
         "ocf_other_payables_cash_effect": record.ocf_other_payables_cash_effect,
         "capex_ppe_reported": record.capex_ppe_reported,
         "capex_intangible_reported": record.capex_intangible_reported,

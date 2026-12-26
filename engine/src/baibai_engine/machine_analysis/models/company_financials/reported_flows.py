@@ -99,6 +99,7 @@ def _reported_flows(record: EdinetMetricRecord | None) -> dict[str, object] | No
             "ocf_contract_liabilities_cash_effect": record.ocf_contract_liabilities_cash_effect,
             "ocf_advances_received_cash_effect": record.ocf_advances_received_cash_effect,
             "ocf_unearned_revenue_cash_effect": record.ocf_unearned_revenue_cash_effect,
+            "ocf_construction_advances_cash_effect": record.ocf_construction_advances_cash_effect,
             "ocf_other_payables_cash_effect": record.ocf_other_payables_cash_effect,
             # 設備取得の内訳は支出額の大きさ。原本のCF符号ではない。
             "capex_ppe_reported": record.capex_ppe_reported,

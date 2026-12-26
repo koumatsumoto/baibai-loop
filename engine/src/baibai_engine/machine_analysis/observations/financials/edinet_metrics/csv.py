@@ -164,6 +164,7 @@ def parse_csv_zip_metric_record(
         ocf_contract_liabilities_cash_effect=details.get("ocf_contract_liabilities_cash_effect"),
         ocf_advances_received_cash_effect=details.get("ocf_advances_received_cash_effect"),
         ocf_unearned_revenue_cash_effect=details.get("ocf_unearned_revenue_cash_effect"),
+        ocf_construction_advances_cash_effect=details.get("ocf_construction_advances_cash_effect"),
         ocf_other_payables_cash_effect=details.get("ocf_other_payables_cash_effect"),
         capex_ppe_reported=details.get("capex_ppe_reported"),
         capex_intangible_reported=details.get("capex_intangible_reported"),
@@ -304,8 +305,13 @@ _TAGS: dict[str, tuple[str, ...]] = {
 _COMBINED_RECEIVABLES_TAG = (
     "jppfs_cor:DecreaseIncreaseInAccountsReceivableTradeAndContractAssetsOpeCF"
 )
-# A separate reported detail, not an alias or an economic addend to other obligations.
-_UNEARNED_REVENUE_TAG = "jppfs_cor:IncreaseDecreaseInUnearnedRevenueOpeCF"
+# Separate reported details, not aliases or economic addends to other obligations.
+_JGAAP_REPORTED_CASH_DETAIL_TAGS = {
+    "ocf_unearned_revenue_cash_effect": "jppfs_cor:IncreaseDecreaseInUnearnedRevenueOpeCF",
+    "ocf_construction_advances_cash_effect": (
+        "jppfs_cor:IncreaseDecreaseInAdvancesReceivedOnUncompletedConstructionContractsOpeCFCNS"
+    ),
+}
 
 
 def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
@@ -724,11 +730,12 @@ def _operating_cash_details(
             value = _single_metric(current, (_COMBINED_RECEIVABLES_TAG,))
             if value is not None and isfinite(value):
                 details[receivables] = value
-        # Preserve the reported line separately. Contract liabilities may be
-        # presented as unearned revenue; their amounts are not additive by default.
-        value = _single_metric(current, (_UNEARNED_REVENUE_TAG,))
-        if value is not None and isfinite(value):
-            details["ocf_unearned_revenue_cash_effect"] = value
+        # Present separately; prior-period timing and overlapping obligations
+        # cannot justify another deduction from the reported total.
+        for field, tag in _JGAAP_REPORTED_CASH_DETAIL_TAGS.items():
+            value = _single_metric(current, (tag,))
+            if value is not None and isfinite(value):
+                details[field] = value
     return details
 
 
