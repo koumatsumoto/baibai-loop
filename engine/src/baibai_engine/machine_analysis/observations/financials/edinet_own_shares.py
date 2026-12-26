@@ -13,8 +13,7 @@ import re
 import unicodedata
 from datetime import date, datetime
 from hashlib import sha256
-from typing import Literal
-from xml.etree.ElementTree import Element
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
@@ -35,6 +34,9 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
     read_instance,
     xml_root,
 )
+
+if TYPE_CHECKING:
+    from xml.etree.ElementTree import Element  # nosec B405 -- type only
 
 _JST = ZoneInfo("Asia/Tokyo")
 _CONTEXT = "FilingDateInstant"
