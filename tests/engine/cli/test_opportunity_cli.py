@@ -16,7 +16,7 @@ from tests.helpers.price_native import project_price_records
 
 from baibai_engine.cli.app import main
 from baibai_engine.cli.investment_judgment import main as judgment_main
-from baibai_engine.machine_analysis.generation.contracts import GenerationSubject
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
@@ -185,6 +185,82 @@ def test_multiple_subject_evidence_keeps_exact_observation_and_missing_state(
     absent_rows = json.loads(capsys.readouterr().out)["observations"]
     assert [row["subject"] for row in absent_rows] == [missing, absent]
     assert all(row["observation"] is None for row in absent_rows)
+
+
+def test_market_context_evidence_separates_stock_price_events_and_shared_observations(
+    tmp_path, capsys
+):
+    fixed = generation()
+    stock = GeneratedModel(
+        model_id="market_context",
+        subject="1234",
+        calculation_revision="v1",
+        payload={
+            "master": {"market_segment": "synthetic"},
+            "price": {"avg_turnover_20d_oku": 0.05},
+            "relative": {"relative_20d": -0.1},
+            "price_path_relative": {"comparisons": []},
+            "listed_successor_plan": {"conditions": ["shareholder_approval"]},
+        },
+    )
+    shared = fixed.result("market_context", "market")
+    sector = shared.model_copy(update={"subject": "sector:related"})
+    unrelated = shared.model_copy(update={"subject": "sector:unrelated"})
+    plan = {
+        **fixed.subject_plan,
+        "1234": fixed.subject_plan["1234"].model_copy(
+            update={"related_subjects": ("sector:related",)}
+        ),
+        "sector:related": GenerationSubject(scope="sector", model_ids=("market_context",)),
+        "sector:unrelated": GenerationSubject(scope="sector", model_ids=("market_context",)),
+    }
+    fixed = fixed.model_copy(
+        update={"subject_plan": plan, "models": (*fixed.models, stock, sector, unrelated)}
+    )
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    original = runs.read_bytes()
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--generation-id",
+        fixed.generation_id,
+        "--subject",
+        "1234",
+        "--market",
+        "JP",
+    ]
+    assert main(args) == 0
+    full = json.loads(capsys.readouterr().out)
+    assert full["models"] == [
+        row.model_dump(mode="json")
+        for row in sorted(fixed.models, key=lambda row: (row.model_id, row.subject))
+        if row.subject != unrelated.subject
+    ]
+    roles = full["market_context_evidence_roles"]
+    assert roles["issuer_price_observation"] == {
+        "subject": "1234",
+        "model_id": "market_context",
+        "payload_fields": ["price", "relative", "price_path_relative"],
+        "perspective": "technical_analysis",
+    }
+    assert roles["issuer_event_observation"]["payload_fields"] == ["listed_successor_plan"]
+    assert roles["shared_context_read"] == "stock_and_shared"
+    assert roles["shared_observations"] == [
+        {"subject": "market", "scope": "market", "model_id": "market_context"},
+        {"subject": "sector:related", "scope": "sector", "model_id": "market_context"},
+    ]
+    assert main([*args, "--model", "market_context"]) == 0
+    single = json.loads(capsys.readouterr().out)
+    assert single["observation"] == stock.model_dump(mode="json")
+    assert single["market_context_evidence_roles"] == {
+        **roles,
+        "shared_context_read": "stock_only",
+        "shared_observations": [],
+    }
+    assert runs.read_bytes() == original
 
 
 def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(

@@ -71,6 +71,7 @@ uv run lint-imports
 | 公開CLIの追加・削除 | [CLIのコマンド契約](../tests/contracts/test_public_cli_contract.py) |
 | Web配信ビュー・schemaVersion | [公開と私有入力の境界](../tests/web/test_serving_contract.py) |
 | 受領の読戻しとseal | [JPX原本・投影のseal](../tests/jobs/publication/test_jpx_verification.py) |
+| Lakeの差分再利用・公開 | [旧object再利用と別datasetの通常出力を一つの新sealでrelease作成・stage・読戻し](../tests/jobs/publication/test_public_page_day_objects.py) |
 | [経済指標の読取](../jobs/OPERATIONS.md#指標観測とregistryの修正) | [公表日で選ぶ系列と後日改定を含む系列の違い](../tests/engine/machine_analysis/observations/economic_indicators/test_indicator_owner_read.py) |
 | 探索の問いとページ送り | [入力不足・分類・固定した個社比較](../tests/engine/investment_judgment/workflow/test_discovery_questions.py) |
 | 日米の評価を記録・表示する境界 | [同じ本文の独立査読・保存と市場別読戻し](../tests/integration/test_opportunity_system.py) |

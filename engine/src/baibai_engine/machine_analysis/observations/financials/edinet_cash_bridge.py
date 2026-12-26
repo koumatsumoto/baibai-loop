@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
@@ -148,6 +149,98 @@ def _integer_amount(raw: str | None) -> int | None:
         return None
 
 
+# JGAAP has distinct balance-sheet deposits and cash-flow equivalents. IFRS
+# reports the cash-equivalent concept itself; do not alias it to deposits.
+_BALANCE_CASH_CONCEPTS: dict[
+    str, dict[str, Literal["cash_and_deposits", "cash_and_cash_equivalents"]]
+] = {
+    "Japan GAAP": {
+        "jppfs_cor:CashAndDeposits": "cash_and_deposits",
+        "jppfs_cor:CashAndCashEquivalents": "cash_and_cash_equivalents",
+    },
+    "IFRS": {"jpigp_cor:CashAndCashEquivalentsIFRS": "cash_and_cash_equivalents"},
+}
+_RECONCILIATION_NOTE = (
+    "jpcrp_cor:ReconciliationOfEndingBalanceOfCashAndCashEquivalents"
+    "WithAccountBalancesPerBalanceSheetTextBlock"
+)
+
+
+class _CashBalanceFact(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    kind: Literal["cash_and_deposits", "cash_and_cash_equivalents"]
+    source_concept: str
+    source_context: str
+    amount_jpy: int
+
+
+class _CashReconciliationNote(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    source_concept: str
+    source_context: str
+    text: str
+
+
+class _CashBalanceEvidence(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    measurement_date: date
+    read_semantics: Literal["point_in_time_not_ttm_or_surplus_cash"] = (
+        "point_in_time_not_ttm_or_surplus_cash"
+    )
+    facts: tuple[_CashBalanceFact, ...]
+    reconciliation_note: _CashReconciliationNote | None = None
+
+
+def _cash_balance_evidence(
+    rows: Sequence[Mapping[str, str]],
+    *,
+    standard: str,
+    basis: str,
+    annual: bool,
+    measurement_date: date,
+) -> _CashBalanceEvidence | None:
+    # The bridge has already proved filing identity, declared accounting
+    # standard, scope and current dates. These are instant facts, never an
+    # additional flow operand or an alternative to the selected balance metric.
+    period = "CurrentYear" if annual else "Interim"
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    instant = period + "Instant" + suffix
+    duration = period + "Duration" + suffix
+    concepts = _BALANCE_CASH_CONCEPTS[standard]
+    amounts = exact_jpy_amounts(rows, tuple(concepts), instant, _integer_amount)
+    if not amounts:
+        return None
+    note = None
+    if standard == "Japan GAAP":
+        # Type5 flattens the XHTML table into text, sometimes joining numeric
+        # cells. Preserve the issuer's exact note, not numbers guessed from it.
+        notes = {
+            (row["ユニットID"], row["値"])
+            for row in rows
+            if row["要素ID"] == _RECONCILIATION_NOTE and row["コンテキストID"] == duration
+        }
+        if len(notes) == 1:
+            unit, text = next(iter(notes))
+            if unit == "－" and text and text.strip():
+                note = _CashReconciliationNote(
+                    source_concept=_RECONCILIATION_NOTE, source_context=duration, text=text
+                )
+    return _CashBalanceEvidence(
+        measurement_date=measurement_date,
+        facts=tuple(
+            _CashBalanceFact(
+                kind=kind,
+                source_concept=concept,
+                source_context=instant,
+                amount_jpy=amounts[concept],
+            )
+            for concept, kind in concepts.items()
+            if concept in amounts
+        ),
+        reconciliation_note=note,
+    )
+
+
 class Period(BaseModel):
     start: date
     end: date
@@ -173,7 +266,7 @@ def _period_payload(period: Period) -> dict[str, object]:
 
 def _periods(
     content: bytes, ticker: str, source: Filing, *, annual: bool, basis: str
-) -> tuple[str, str, tuple[Period, ...]] | None:
+) -> tuple[str, str, tuple[Period, ...], _CashBalanceEvidence | None] | None:
     rows = read_csv_zip_rows(content)
 
     def dei(name: str) -> str | None:
@@ -239,7 +332,17 @@ def _periods(
                 "Prior1InterimDuration", "PreviousFiscalYearStartDate", "ComparativePeriodEndDate"
             ),
         ]
-    return (issuer, standard, tuple(p for p in values if p is not None)) if all(values) else None
+    if not all(values):
+        return None
+    periods = tuple(p for p in values if p is not None)
+    return (
+        issuer,
+        standard,
+        periods,
+        _cash_balance_evidence(
+            rows, standard=standard, basis=basis, annual=annual, measurement_date=periods[0].end
+        ),
+    )
 
 
 def read_cash_bridge(
@@ -315,6 +418,11 @@ def read_cash_bridge(
         & cur.reported_cash_amounts.keys()
         & prior.reported_cash_amounts.keys()
     )
+    balance_evidence = {
+        name: observation.model_dump(mode="json", exclude_none=True)
+        for name, observation in (("annual", a[3]), ("interim", h[3]))
+        if observation is not None
+    }
     return {
         "ticker": ticker,
         "issuer": a[0],
@@ -328,6 +436,7 @@ def read_cash_bridge(
             name: _period_payload(p)
             for name, p in (("annual", fy), ("interim", cur), ("comparative_interim", prior))
         },
+        **({"reported_cash_balance_evidence": balance_evidence} if balance_evidence else {}),
         **totals,
         "concepts": _core_concepts(a[1]),
         "arithmetic_fcf": cfo - ppe - intangible

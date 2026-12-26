@@ -345,7 +345,10 @@ def _cash_flow_evidence(
 
 
 def _evidence(args: argparse.Namespace) -> dict[str, object]:
-    from baibai_engine.investment_judgment.workflow.generated_inputs import evidence_notes
+    from baibai_engine.investment_judgment.workflow.generated_inputs import (
+        evidence_notes,
+        market_context_evidence_roles,
+    )
     from baibai_engine.machine_analysis.generation.query import (
         read_research_model_inputs,
         stream_generation_subjects,
@@ -377,6 +380,9 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "market": scope.market,
             "subject": subject,
             **evidence_notes(scope, financial),
+            **market_context_evidence_roles(
+                scope, subject=subject, models=scope.models, shared_read=True
+            ),
             **(_cash_flow_evidence(scope, financial) if args.edinet_cash_flow else {}),
             **scope.model_dump(
                 mode="json",

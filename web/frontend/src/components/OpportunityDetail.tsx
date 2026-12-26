@@ -134,6 +134,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             </div>
             <InfoHint label="割安評価">
               <p>{OPPORTUNITY_QUOTE_BASIS}</p>
+              {item.quote_date !== item.as_of && <p className="mt-2">基準価格の日付：<time dateTime={item.quote_date}>{item.quote_date}</time></p>}
               {comparisonPrice != null && <p className="mt-2">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</p>}
             </InfoHint>
           </div>

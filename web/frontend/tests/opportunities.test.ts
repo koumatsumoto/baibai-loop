@@ -461,6 +461,8 @@ describe('published opportunities', () => {
     const explanation = '基準価格は評価に用いた当時の株価です。表示値はこの価格での試算で、現在の株価では異なる場合があります。'
     expect(listHint).toContain(explanation)
     expect(detailHint).toContain(explanation)
+    expect(detailHint).toContain('基準価格の日付：<time dateTime="2026-12-22">2026-12-22</time>')
+    expect(listHint).not.toContain('2026-12-22')
     for (const html of [list, detail]) {
       expect(html).not.toContain(explanation)
       expect(html).toContain('3,250 JPY')
@@ -470,6 +472,15 @@ describe('published opportunities', () => {
       expect(html).toContain('評価日 <time dateTime="2026-12-23">2026-12-23</time>')
       expect(html).not.toContain('2026-12-22')
     }
+  })
+
+  it('does not repeat an identical price and evaluation date even in the detail hint', () => {
+    const sameDate = parseOpportunityView({ ...frame, items: [{ ...item, quote_date: item.as_of }] }, 'us').items[0]
+    const { html, hint } = renderDetailWithHint(sameDate, '割安評価')
+    expect(html).toContain('評価日 <time dateTime="2026-12-09">2026-12-09</time>')
+    expect(hint).not.toContain('基準価格の日付')
+    expect(hint).not.toContain(sameDate.as_of)
+    expect(hint).toContain('基準価格は評価に用いた当時の株価です。')
   })
 
   it('rejects incomplete authored report context without requiring it for existing reports', () => {
@@ -1189,7 +1200,9 @@ describe('published opportunities', () => {
     expect(() => parseOpportunityView(frame, 'jp')).toThrow()
     expect(() => parseOpportunityView({ ...frame, items: [{ ...item, currency: 'JPY' }] }, 'us')).toThrow()
     expect(() => parseOpportunityView({ ...frame, items: [{ ...item, quote_date: '2026-12-10' }] }, 'us')).toThrow()
-    expect(() => parseOpportunityView({ ...frame, items: [{ ...item, quote_date: undefined }] }, 'us')).toThrow()
+    for (const quote_date of [undefined, null, '2026-12-00']) {
+      expect(() => parseOpportunityView({ ...frame, items: [{ ...item, quote_date }] }, 'us')).toThrow('Invalid opportunity view')
+    }
     expect(() => parseOpportunityView({ ...frame, items: [{ ...item, as_of: undefined }] }, 'us')).toThrow()
     expect(() => parseOpportunityView({ ...frame, items: [item, item] }, 'us')).toThrow()
   })
