@@ -26,8 +26,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalYearInput,
 )
 
-_TTM_CONTEXT = Context(prec=34)
-_TTM_CONTEXT.traps[Inexact] = True
+_AMOUNT_CONTEXT = Context(prec=34)
+_AMOUNT_CONTEXT.traps[Inexact] = True
 
 type SecOperandUnavailable = _UnavailableReceipt | _MissingAmount | Literal["invalid_fact"]
 type SecTTMUnavailable = (
@@ -173,11 +173,27 @@ def _parent_equity(
 ) -> SecParentEquity | SecOperandUnavailable:
     try:
         result = _read_amount(source, end, "us-gaap:StockholdersEquity")
+        if isinstance(result, str):
+            # Some filings report consolidated equity and the minority share
+            # separately, without a parent subtotal. Both must be explicit in
+            # the same accepted filing and instant; absence is not zero.
+            total = _read_amount(
+                source,
+                end,
+                "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+            )
+            if isinstance(total, str):
+                return result
+            minority = _read_amount(source, end, "us-gaap:MinorityInterest")
+            if isinstance(minority, str):
+                return result
+            with localcontext(_AMOUNT_CONTEXT) as context:
+                amount = context.subtract(total[0], minority[0])
+            paths = total[1] + minority[1]
+        else:
+            amount, paths = result
     except (ValueError, ArithmeticError):
         return "invalid_fact"
-    if isinstance(result, str):
-        return result
-    amount, paths = result
     return SecParentEquity(
         amount_usd=amount,
         period_end=end,
@@ -245,7 +261,7 @@ def _ttm_operating_income(
         and annual_bridge.amount != previous.amount
     ):
         return "incomparable_periods"
-    with localcontext(_TTM_CONTEXT) as context:
+    with localcontext(_AMOUNT_CONTEXT) as context:
         try:
             # Avoid intermediate rounding that can change a sign near zero.
             amount = context.add(year.amount, context.subtract(current.amount, previous.amount))

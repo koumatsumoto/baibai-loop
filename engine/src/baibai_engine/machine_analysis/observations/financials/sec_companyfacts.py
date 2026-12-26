@@ -570,6 +570,8 @@ def _read_amount(
     concept: SecReportedConcept
     | Literal[
         "us-gaap:StockholdersEquity",
+        "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+        "us-gaap:MinorityInterest",
         "us-gaap:CostOfRevenue",
         "us-gaap:CostOfGoodsAndServicesSold",
         "us-gaap:GrossProfit",
