@@ -311,7 +311,7 @@ describe('strategy publication display', () => {
       expect(hints).toContain('期間中に取引なしの日あり 2件')
       expect(hints).toContain('原表で行を確認できない日あり 1件')
       expect(hints).toContain('理由（重複あり）')
-      expect(hints).toContain('今だけの 2件は加えていません。')
+      expect(hints).toContain('比較時点だけの 2件は加えていません。')
       expect(hints).toContain('約定・運用損益・長期の投資成績・分類の因果効果ではありません。')
       expect(card).not.toContain(priceObservation.input_sha256)
       expect(card).not.toContain(observationReview.comparison_sha256)

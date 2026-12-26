@@ -60,7 +60,7 @@ export function StrategyPriceObservationCard({ observation, review }: { observat
     <p>配当・売買費用を含まない値動きであり、約定・運用損益・長期の投資成績・分類の因果効果ではありません。観測の有無は流動性など、各群の値動きは業種・企業規模などにも左右されます。</p>
     <p>分類時点（旧v3） <time dateTime={source.as_of}>{source.as_of}</time>。公開 <time dateTime={source.selection_published_at}>{formatJstDateTime(source.selection_published_at)}</time>、公開確認 <time dateTime={source.first_verified_readback_at}>{formatJstDateTime(source.first_verified_readback_at)}</time>。</p>
     {coverage.unresolved > 0 && <p>価格未観測の理由（重複あり）：{unresolvedReasons.filter(([key]) => coverage.unresolved_reasons[key] > 0).map(([key, label]) => label + ' ' + count(coverage.unresolved_reasons[key]) + '件').join('、')}。</p>}
-    {(coverage.old_only_current > 0 || coverage.current_only_excluded > 0) && <p>今の銘柄群にない当時の {count(coverage.old_only_current)}件も母集団に残し、今だけの {count(coverage.current_only_excluded)}件は加えていません。</p>}
+    {(coverage.old_only_current > 0 || coverage.current_only_excluded > 0) && <p>検証に使った比較時点の銘柄群にない当時の {count(coverage.old_only_current)}件も母集団に残し、比較時点だけの {count(coverage.current_only_excluded)}件は加えていません。</p>}
   </div>} padded>
     <div className="grid min-w-0 gap-4">
       <TrialDecision review={review} />
