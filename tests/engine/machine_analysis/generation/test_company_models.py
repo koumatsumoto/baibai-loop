@@ -23,6 +23,9 @@ from baibai_engine.machine_analysis.observations.financials import (
     financial_documents,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence import (
+    EdinetReportedCashFact,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
 )
@@ -1168,3 +1171,39 @@ def test_old_cash_equivalent_payload_is_not_backfilled_with_a_source():
     saved = old.model_dump_json()
     assert GeneratedModel.model_validate_json(saved).model_dump_json() == saved
     assert "cash_eq_source" not in saved
+
+
+def test_source_cash_evidence_is_published_only_as_independent_reported_facts():
+    record = reported_edinet(
+        kind="160",
+        start=date(2025, 4, 1),
+        end=date(2026, 3, 31),
+        ocf=100.0,
+        capex=30.0,
+    )
+    facts = (
+        EdinetReportedCashFact("jppfs_cor:IncomeTaxesPaidOpeCF", "InterimDuration", -20.0),
+        EdinetReportedCashFact("jppfs_cor:IncomeTaxesRefundOpeCF", "InterimDuration", 5.0),
+        EdinetReportedCashFact(
+            "jppfs_cor:InterestAndDividendsIncomeReceivedOpeCFInvCF", "InterimDuration", 8.0
+        ),
+        EdinetReportedCashFact("jppfs_cor:InterestExpensesPaidOpeCFFinCF", "InterimDuration", -3.0),
+    )
+    inputs = dict(documents=(document(),), bars=(PriceBar(ASOF, 10.0, None),))
+    baseline = generate(**inputs, edinet=record)
+    generated = generate(**inputs, edinet=replace(record, reported_cash_flow_evidence=facts))
+    saved = GeneratedModel.model_validate_json(generated[0].model_dump_json())
+    flows = saved.payload["financial"]["edinet_reported_flows"]
+    assert flows["amounts"]["operating_cash_flow"] == 100.0
+    assert flows["amounts"]["free_cash_flow"] == 70.0
+    assert flows["period_kind"] == "interim"
+    assert flows["reported_cash_flow_evidence"] == [
+        fact.evidence_payload() for fact in sorted(facts, key=lambda fact: fact.source_concept)
+    ]
+    assert (
+        saved.calculation_revision
+        == baseline[0].calculation_revision + "-edinet-reported-cash-evidence-v1"
+    )
+    flows.pop("reported_cash_flow_evidence")
+    assert saved.payload == baseline[0].payload
+    assert generated[1:] == baseline[1:]

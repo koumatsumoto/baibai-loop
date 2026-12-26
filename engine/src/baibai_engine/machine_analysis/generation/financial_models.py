@@ -185,7 +185,12 @@ def generate_financial_and_price_models(
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
             + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
             + ("-edinet-comparisons-v2" if reported else "")
-            + ("-edinet-cash-bridge-sources-v1" if cash_bridge_sources else ""),
+            + ("-edinet-cash-bridge-sources-v1" if cash_bridge_sources else "")
+            + (
+                "-edinet-reported-cash-evidence-v1"
+                if edinet is not None and edinet.reported_cash_flow_evidence
+                else ""
+            ),
             payload=normalize_json_object(
                 {
                     "as_of": as_of,

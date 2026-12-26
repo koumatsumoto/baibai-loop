@@ -16,6 +16,12 @@ from math import isfinite
 from typing import Literal
 
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence import (
+    EdinetReportedCashFact,
+    canonical_cash_evidence,
+    reported_cash_concepts,
+    reported_cash_context,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import to_float
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
     ordinary_share_basis,
@@ -193,6 +199,13 @@ def parse_csv_zip_metric_record(
             doc_type=doc_type_code,
             period_end=period_end,
             submit_datetime=submit_datetime,
+        ),
+        reported_cash_flow_evidence=_reported_cash_flow_evidence(
+            native_rows,
+            rows,
+            accounting_standard=accounting_standard,
+            basis=basis,
+            doc_type_code=doc_type_code,
         ),
         capex_source="purchase_of_fixed_assets" if capex_abs is not None else None,
         failure_reasons=tuple(dict.fromkeys(failures)),
@@ -815,3 +828,42 @@ def csv_amount_text(raw: str | None) -> str:
 
 def _csv_value(raw: str | None) -> float | None:
     return to_float(csv_amount_text(raw))
+
+
+def _reported_cash_flow_evidence(
+    native_rows: Sequence[Mapping[str, str]],
+    selected_rows: Sequence[Mapping[str, str]],
+    *,
+    accounting_standard: _DeclaredAccountingStandard | None,
+    basis: str | None,
+    doc_type_code: str,
+) -> tuple[EdinetReportedCashFact, ...] | None:
+    # A cash detail is not an independent statement or scope anchor. Require a
+    # genuine current CFO from the already selected accounting standard and basis.
+    context = reported_cash_context(doc_type_code, basis)
+    if accounting_standard is None or context is None:
+        return None
+    current = [row for row in selected_rows if _row_context(row) == context]
+    ocf = _single_metric(current, _TAGS["ocf"])
+    if ocf is None or not isfinite(ocf):
+        return None
+
+    # Use native, exact qualified concepts, not normalized metric aliases. Equal
+    # repeated JPY values are one fact; any invalid/conflicting value leaves that
+    # concept unresolved, without erasing the other observed lines.
+    concepts = reported_cash_concepts(accounting_standard)
+    values: dict[str, set[float | None]] = {}
+    for row in native_rows:
+        concept = _row_element(row)
+        if concept not in concepts or _row_context(row) != context:
+            continue
+        value = _csv_value(row.get("値")) if row.get("ユニットID") == "JPY" else None
+        values.setdefault(concept, set()).add(value)
+    facts = []
+    for concept, observed in values.items():
+        if len(observed) != 1:
+            continue
+        value = next(iter(observed))
+        if value is not None and isfinite(value):
+            facts.append(EdinetReportedCashFact(concept, context, value))
+    return canonical_cash_evidence(tuple(facts))

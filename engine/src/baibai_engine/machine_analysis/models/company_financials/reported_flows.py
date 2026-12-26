@@ -121,6 +121,15 @@ def _reported_flows(record: EdinetMetricRecord | None) -> dict[str, object] | No
         },
         "consolidation_basis": record.consolidation_basis,
         "source_doc_id": record.source_doc_id,
+        **(
+            {
+                "reported_cash_flow_evidence": [
+                    fact.evidence_payload() for fact in record.reported_cash_flow_evidence
+                ]
+            }
+            if record.reported_cash_flow_evidence is not None
+            else {}
+        ),
         "annual_quality": {
             "sales": record.ttm_quality_p_s,
             "operating_cash_flow": record.ttm_quality_pcfr,

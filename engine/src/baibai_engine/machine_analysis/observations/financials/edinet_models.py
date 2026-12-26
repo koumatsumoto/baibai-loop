@@ -6,6 +6,11 @@ from typing import Annotated, Literal, Self
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.dataclasses import dataclass
 
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence import (
+    EdinetReportedCashFact,
+    canonical_cash_evidence,
+    reported_cash_context,
+)
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 from baibai_engine.machine_analysis.observations.scalars import JpTicker, ObservedFloat
 
@@ -75,6 +80,26 @@ class EdinetMetricRecord:
     capex_source: str | None = None
     failure_reasons: tuple[str, ...] = ()
     reported_ordinary_share_basis: EdinetOrdinaryShareBasis | None = None
+    reported_cash_flow_evidence: tuple[EdinetReportedCashFact, ...] | None = None
+
+    @field_validator("reported_cash_flow_evidence")
+    @classmethod
+    def _canonical_cash_evidence(
+        cls, value: tuple[EdinetReportedCashFact, ...] | None
+    ) -> tuple[EdinetReportedCashFact, ...] | None:
+        return canonical_cash_evidence(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _cash_evidence_selected_statement(self) -> Self:
+        facts = self.reported_cash_flow_evidence
+        if facts is not None and (
+            not self.source_doc_id
+            or self.ocf_ttm is None
+            or facts[0].source_context
+            != reported_cash_context(self.document_type, self.consolidation_basis)
+        ):
+            raise ValueError("EDINET cash evidence is outside the selected statement")
+        return self
 
     @property
     def debt_is_lower_bound(self) -> bool:

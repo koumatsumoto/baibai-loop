@@ -9,11 +9,12 @@ import shutil
 import sqlite3
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing, suppress
 from pathlib import Path
 
 from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.storage.snapshots.contracts import LakeDataset
 from baibai_engine.storage.snapshots.duck import LakeSession
 from baibai_engine.storage.snapshots.hydrate import (
     DehydrateReport,
@@ -213,6 +214,7 @@ def hydrate_release(
     bucket: str | None,
     mode: str,
     still_current: Callable[[], tuple[str, str]] | None = None,
+    catalog: Mapping[str, LakeDataset] = LAKE_DATASETS,
 ) -> HydrateReport:
     """Fill the working store from one resolved release, never from a second head."""
     deferred = None
@@ -250,7 +252,7 @@ def hydrate_release(
             store=store,
             dataset_names=dataset_names,
             still_current=still_current,
-            catalog=LAKE_DATASETS,
+            catalog=catalog,
             require_empty_dataset=deferred,
             prepare_copy=(
                 lambda path: _clear_independent_list_cache(

@@ -137,3 +137,18 @@ EDINET固定選抜 `f66162223b46254937a743257bc2bdabb310f547dac1a873b5b49e47f83d
 | S100YILD / 1826 | `488aa7fa7c26db631e47d772f4001b7742007583532640851fcf3e0bcea059cc` | FY連結 +88,000,000円 |
 | S100ZD33 / 1866 | `3cfb9e976a67a57f0a64d9a72a720896fdd3dc74053962f437b0878cf1cbc207` | H1連結 +7,291,000,000円 |
 | S100ZHY7 / 1853 | `2b1ef0f103e0454962e6393e4f38e8a24a3d68f62946bc2f7acefe63d4334218` | H1個別 +1,381,000,000円 |
+
+### Cash taxes and interest/dividend receipt/payment source evidence
+
+Saved type=5 original archives only (no new retrieval). `cash_evidence/` contains exact standard DEI, reported cash and related CFO/capex/P&L lines in the current and comparable contexts, with CSV values, signs, unit and source concept preserved. Neither JGAAP shared-role interest cash lines nor separate paid/refund concepts assert automatic deductions or additive totals. The current CFO and FCF stay unmodified.
+
+| docID / ticker | Original type=5 ZIP SHA256 | Source example |
+| --- | --- | --- |
+| S100ZPXW / 6466 | `32790cc6975d45ecbf8f9e3e6dd9a02d625ceb78979a01269a9ddc93ad3c989f` | FY consolidated tax paid −256,649,000; separate refund +6,000; shared-role receipts and interest |
+| S100ZOJY / 625A | `8a8cba48caeebd748ff57c888545a80752bc8469e0bb13286cd11bf6d6c45da8` | FY standalone positive net tax refund +123,210,000 |
+| S100YUKF / 2193 | `679d18d558a9164c62f6762ffdab4f30a4594996e03330212248460bc17875df` | IFRS H1 consolidated net tax refund +10,617,000, operating interest receipt/payment |
+| S100ZK98 / 414A | `08a28d706d0959247c817b1884f2b133c4294a9254044f5e1bcbcc00bb129720` | IFRS FY consolidated investing receipt +8m and financing interest payment −109m, not OCF |
+| S100ZAUK / 2411 | `9383723cab9745fb4bf6e2ab796c308ce5175cd36bb013366b2317ed182186e2` | H1 consolidated paid −197m, reported refund nil; accrued expense not the cash payment |
+| S100ZOFZ / 2122 | `e0b1e4e5f40c79d1f718dac642fe87750b669478c8ccc8dcd833be20941a148f` | FY separate paid −198,571,000, refund +67,536,000 and equity-method dividends +29,351,000 |
+| S100ZOAI / 4769 | `6fb97b2543a929fbb5c7b29f7bdf4012e09ed7811686ec66cc0ad8175b7947b5` | FY consolidated tax paid −218,025,000, JGAAP shared receipts +83,422,000 |
+| S100Z38M / 3426 | `e455736fc12206ac1f881a6131a5098e9f4b6caf247350ab0cff4ce7fbc74a77` | FY standalone net tax −188,447,000, JGAAP shared receipts +56,480,000 |
