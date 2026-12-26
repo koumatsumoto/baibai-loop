@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
 import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src/api/strategy'
-import type { StrategyView } from '../src/api/types'
+import type { DiscoveryMethodComparison, StrategyView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
 import { strategyScatterData } from '../src/lib/strategy-presentation'
@@ -29,7 +29,7 @@ const unknown = {
   recession_unavailable_reason: 'ケースの対応付け未確認', proposal_status: 'unavailable', cohort: 'unknown',
 } satisfies StrategyRow
 const synthetic = {
-  schema_version: 1, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 2, discovery_comparison: null, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -55,6 +55,17 @@ const synthetic = {
     rows: [first, dropped, unknown], input_sha256: 'f'.repeat(64),
   },
 } satisfies StrategyView
+
+const discovery = {
+  source: { market: 'JP', as_of: '2030-01-01', population_count: 120, before_method: 'opportunity-discovery-v3', after_method: 'opportunity-discovery-v4', before_published_at: '2030-01-01T01:00:00Z', after_published_at: '2030-01-01T02:00:00Z' },
+  counts: { reported_cash_added: 17, ordinary_added: 16, nonpublic_event_overlap: 1, prior_finance_paths_absent: 5, lane_changed: 3, changed_to_research: 2, changed_to_input_review: 1 },
+  research_case: {
+    ticker: '123A', company_name: '研究用の会社', prior_lane: 'no_current_hypothesis', new_lane: 'alternative_financial_research', prior_finance_paths_absent: true,
+    reported: { source_doc_id: 'S100ABCD', period_start: '2029-01-01', period_end: '2029-12-31', consolidation_basis: 'consolidated', operating_cash_yen: 480_000_000, capex_yen: 80_000_000, cash_after_capex_yen: 400_000_000, reported_cash_yield: '0.084' },
+    interpretation: { cash_after_adjustments_yen: 100_000_000, prior_year_cash_after_adjustments_yen: 80_000_000, adjustment_basis: '運転資金の調整例。持続性は未確認。', decision_question: '来期の回収を確認する。', research_conclusion: 'この条件では買付の根拠はない。' },
+  },
+  input_sha256: 'a1'.repeat(32),
+} satisfies DiscoveryMethodComparison
 
 function render(node: ReturnType<typeof createElement>) {
   return renderToStaticMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null, node)))
@@ -115,6 +126,50 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
+  it('shows the actual method comparison before the existing threshold trial without mixing their meanings', () => {
+    const view = parseStrategyView({ ...synthetic, discovery_comparison: discovery })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyLab, { view }))
+      const card = html.slice(html.indexOf('発掘方法の比較'),html.indexOf('AIの改善提案'))
+      const hints = info.mock.calls.filter(([props]) => props.label === '発掘方法の比較').map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(card).toContain('同じ日本株 ')
+      expect(card).toContain('120')
+      expect(card).toMatch(/年次CFの価格比較<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*旧財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>3<\/span>/)
+      expect(hints).toContain('通常の探索 ')
+      expect(hints).toContain('非公開化関連の別枠との重複 ')
+      expect(hints).toContain('買付件数や投資成績ではありません。')
+      expect(card).toContain('個社の研究例（正式評価ではない）')
+      expect(card).toContain('研究用の会社 · 123A')
+      expect(card).toContain('従来：有力な仮説なし')
+      expect(card).toContain('変更後：財務の別の根拠から調査')
+      expect(card).toContain('報告年次CF（設備取得後）')
+      expect(card).toContain('調整後の参考額')
+      expect(card).toContain('4.<span class="numeric-fraction">00</span>億円')
+      expect(card).toContain('1.<span class="numeric-fraction">00</span>億円')
+      expect(card).toContain('width:100%')
+      expect(card).toContain('width:25%')
+      expect(card).toContain(discovery.research_case.interpretation.research_conclusion)
+      expect(card).toMatch(/<details class="type-body"><summary[^>]*>調整の根拠と次の確認<\/summary>[\s\S]*運転資金の調整例。[\s\S]*来期の回収を確認する。/)
+      expect(card).toContain('href="https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ABCD.pdf"')
+      expect(card).not.toMatch(/勝率|利益確率|購入する|採用する|href="\/opportunities|opportunity-discovery-v[34]/)
+      expect(card).not.toContain(discovery.input_sha256)
+      const unchanged = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
+      expect(html.slice(html.indexOf('AIの改善提案')).replace(/:R[0-9a-z]+:/g, '')).toEqual(unchanged.slice(unchanged.indexOf('AIの改善提案')).replace(/:R[0-9a-z]+:/g, ''))
+    } finally { info.mockRestore() }
+  })
+
+  it('shows a method-only comparison, or its aggregate without creating a fake case', () => {
+    const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null }
+    const noCase = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: { ...discovery, research_case: null } }) }))
+    expect(noCase).toContain('発掘方法の比較')
+    expect(noCase).not.toMatch(/研究用の会社|未採用の試案|まだ公開されていません/)
+    const negative = { ...discovery, research_case: { ...discovery.research_case, interpretation: { ...discovery.research_case.interpretation, cash_after_adjustments_yen: -50_000_000 } } }
+    const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: negative }) }))
+    expect(html).toContain('-0.<span class="numeric-fraction">50</span>億円')
+    expect(html).toContain('inset-y-0 w-px bg-foreground')
+  })
+
   it('plots only paired finite returns and includes zero and both proposal thresholds on one common scale', () => {
     const experiment = synthetic.experiment
     const chart = strategyScatterData(experiment)
@@ -138,6 +193,11 @@ describe('strategy publication display', () => {
   it('refuses missing required numeric/status fields rather than displaying an apparent zero', () => {
     for (const change of [
       { ...synthetic, experiment: undefined },
+      { ...synthetic, schema_version: 1 },
+      { ...synthetic, discovery_comparison: undefined },
+      { ...synthetic, discovery_comparison: { ...discovery, counts: { ...discovery.counts, prior_finance_paths_absent: null } } },
+      { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, reported: { ...discovery.research_case.reported, source_doc_id: '../wrong' } } } },
+      { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, interpretation: { ...discovery.research_case.interpretation, cash_after_adjustments_yen: undefined } } } },
       { ...synthetic, map: synthetic.map.slice(0, -1) },
       { ...synthetic, map: [...synthetic.map].reverse() },
       { ...synthetic, experiment: { ...synthetic.experiment, rows: [{ ...first, recession_return: undefined }] } },

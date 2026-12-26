@@ -10,6 +10,7 @@ import { NumericText } from '../components/NumericText'
 import { PageShell } from '../components/PageShell'
 import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
+import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
@@ -225,10 +226,14 @@ function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
 
 export function StrategyLab({ view }: { view: StrategyView }) {
   const experiment = view.experiment
-  if (experiment === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
+  const discovery = view.discovery_comparison
+  if (experiment === null && discovery === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
   return <>
-    <ComparisonSummary view={view} experiment={experiment} />
-    <ReportComparison experiment={experiment} />
+    {discovery && <StrategyDiscoveryCard comparison={discovery} />}
+    {experiment && <>
+      <ComparisonSummary view={view} experiment={experiment} />
+      <ReportComparison experiment={experiment} />
+    </>}
   </>
 }
 

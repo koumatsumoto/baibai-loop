@@ -1,0 +1,110 @@
+import { ArrowRight, ExternalLink } from 'lucide-react'
+
+import { publicOpportunityEvidence } from '../api/opportunities'
+import type { DiscoveryMethodCaseResult, DiscoveryMethodComparison, ResearchLane } from '../api/types'
+import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, formatYen } from '../lib/format'
+import { NumericText } from './NumericText'
+import { SectionCard } from './SectionCard'
+import { CardDisclosureSummary } from './ui/card'
+
+const LANES = {
+  alternative_financial_research: '財務の別の根拠から調査',
+  conditional_event_research: '企業再編などを調査',
+  growth_research: '成長を調査',
+  input_review: '資料を確認',
+  no_current_hypothesis: '有力な仮説なし',
+} as const satisfies Record<ResearchLane, string>
+
+const hundredMillions = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+function cashAmount(yen: number) {
+  return yen !== 0 && Math.abs(yen) < 1_000_000 ? formatYen(yen) : `${hundredMillions.format(yen / 100_000_000)}億円`
+}
+
+function Count({ label, count }: { label: string; count: number }) {
+  return <div className="grid min-w-0 gap-1">
+    <dt className="type-meta text-muted-foreground">{label}</dt>
+    <dd className="type-heading text-lg"><NumericText text={formatGroupedDecimal(String(count))} /><span className="ml-1 type-meta font-normal">件</span></dd>
+  </div>
+}
+
+function CashComparison({ item }: { item: DiscoveryMethodCaseResult }) {
+  const raw = item.reported.cash_after_capex_yen
+  const sensitivity = item.interpretation.cash_after_adjustments_yen
+  const min = Math.min(0, raw, sensitivity)
+  const max = Math.max(0, raw, sensitivity)
+  const span = max - min || 1
+  const position = (amount: number) => 100 * (amount - min) / span
+  const rows = [
+    { label: '報告年次CF（設備取得後）', amount: raw, color: 'bg-muted-foreground' },
+    { label: '調整後の参考額', amount: sensitivity, color: 'bg-primary-ink' },
+  ]
+  return <figure className="grid min-w-0 gap-3">
+    <figcaption className="type-meta text-muted-foreground">同じ年度の報告額と分析上の調整感応</figcaption>
+    {rows.map(({ label, amount, color }) => <div className="grid gap-1" key={label}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 type-body">
+        <span>{label}</span><NumericText className="font-semibold" text={cashAmount(amount)} />
+      </div>
+      <div aria-hidden="true" className="relative h-2 rounded-full bg-surface-subtle">
+        <div className={`absolute h-2 rounded-full ${color}`} style={{ left: `${Math.min(position(0), position(amount))}%`, width: `${100 * Math.abs(amount) / span}%` }} />
+        {min < 0 && <div className="absolute inset-y-0 w-px bg-foreground" style={{ left: `${position(0)}%` }} />}
+      </div>
+    </div>)}
+  </figure>
+}
+
+function MethodCase({ item }: { item: DiscoveryMethodCaseResult }) {
+  const { reported, interpretation } = item
+  const source = /^S[0-9A-Z]{7}$/.test(reported.source_doc_id)
+    ? publicOpportunityEvidence(`https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/${reported.source_doc_id}.pdf`) : undefined
+  const fiscalPeriod = `${reported.period_end.slice(0, 4)}年${Number(reported.period_end.slice(5, 7))}月期`
+  const basis = reported.consolidation_basis === 'consolidated' ? '連結' : '単体'
+  return <section className="grid min-w-0 gap-3 border-t pt-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-3">
+      <div className="min-w-0">
+        <p className="type-meta text-muted-foreground">個社の研究例（正式評価ではない）</p>
+        <h3 className="type-heading wrap-anywhere">{item.company_name} · {item.ticker}</h3>
+      </div>
+      {source && <a href={source} target="_blank" rel="noreferrer noopener" className="inline-flex min-h-11 items-center gap-1 type-meta text-muted-foreground underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        有価証券報告書<ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+      </a>}
+    </div>
+    <div className="flex flex-wrap items-center gap-2 type-body">
+      <span className="text-muted-foreground">従来：{LANES[item.prior_lane]}</span>
+      <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <span className="font-medium text-primary-ink">変更後：{LANES[item.new_lane]}</span>
+    </div>
+    <p className="type-meta text-muted-foreground"><time dateTime={reported.period_end}>{fiscalPeriod}</time> · {basis}</p>
+    <CashComparison item={item} />
+    <p className="border-l-2 border-primary-action pl-3 type-body report-prose">{interpretation.research_conclusion}</p>
+    <details className="type-body">
+      <CardDisclosureSummary>調整の根拠と次の確認</CardDisclosureSummary>
+      <div className="grid gap-2 type-body">
+        <p className="type-meta text-muted-foreground"><time dateTime={reported.period_start}>{reported.period_start}</time>〜<time dateTime={reported.period_end}>{reported.period_end}</time> · {basis}</p>
+        <p>営業CF <NumericText text={cashAmount(reported.operating_cash_yen)} /> − 設備取得 <NumericText text={cashAmount(reported.capex_yen)} /> · 報告額の保存時価比 <NumericText text={formatComparisonFraction(reported.reported_cash_yield)} /></p>
+        <p className="report-prose">{interpretation.adjustment_basis}</p>
+        <p className="report-prose">{interpretation.decision_question}</p>
+      </div>
+    </details>
+  </section>
+}
+
+export function StrategyDiscoveryCard({ comparison }: { comparison: DiscoveryMethodComparison }) {
+  const { source, counts, research_case: researchCase } = comparison
+  return <SectionCard title="発掘方法の比較" hint={<div className="grid gap-2">
+    <p>同じ母集団と共通の保存データで探索方法の違いを比較。各件数は異なる指標で、買付件数や投資成績ではありません。</p>
+    <p>新しい年次CFの価格比較：通常の探索 {counts.ordinary_added}件、非公開化関連の別枠との重複 {counts.nonpublic_event_overlap}件。主な調査経路の変更：別の財務根拠による調査 {counts.changed_to_research}件、資料の確認 {counts.changed_to_input_review}件。</p>
+    <p>固定時の公開時刻：従来 <time dateTime={source.before_published_at}>{formatJstDateTime(source.before_published_at)}</time>、変更後 <time dateTime={source.after_published_at}>{formatJstDateTime(source.after_published_at)}</time>。</p>
+  </div>} padded>
+    <div className="grid min-w-0 gap-3">
+      <p className="type-body report-prose">利益だけでは拾えない銘柄も、設備取得後の年次CFから調べる。</p>
+      <p className="type-meta text-muted-foreground">同じ日本株 <NumericText text={formatGroupedDecimal(String(source.population_count))} />銘柄 · <time dateTime={source.as_of}>{source.as_of}</time> · 調査の比較</p>
+      <dl className="grid grid-cols-3 gap-2 rounded-lg bg-surface-subtle p-3 sm:gap-4 sm:p-4">
+        <Count label="年次CFの価格比較" count={counts.reported_cash_added} />
+        <Count label="旧財務経路なし" count={counts.prior_finance_paths_absent} />
+        <Count label="主な調査経路の変更" count={counts.lane_changed} />
+      </dl>
+      {researchCase && <MethodCase item={researchCase} />}
+    </div>
+  </SectionCard>
+}
