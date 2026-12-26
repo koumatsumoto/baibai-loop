@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pyarrow as pa  # type: ignore[import-untyped]
 
 from baibai_engine.storage.snapshots.contracts import LakeColumn, LakeDataset
@@ -27,13 +25,13 @@ JQUANTS_FIN_SUMMARIES = LakeDataset(
     ),
 )
 
-EDINET_METRICS_V5 = LakeDataset(
+EDINET_METRICS = LakeDataset(
     name="edinet.metrics",
     layer="l2_processed",
     sqlite_table="edinet_metrics",
     date_column="asof_date",
     coverage_authority="unproven",
-    contract_version=5,
+    contract_version=6,
     columns=(
         LakeColumn("asof_date", "TEXT", _TEXT, False, 1),
         LakeColumn("ticker", "TEXT", _TEXT, False, 2),
@@ -77,19 +75,8 @@ EDINET_METRICS_V5 = LakeDataset(
         LakeColumn("financing_noncontrolling_dividends_cash_effect", "REAL", _REAL, True),
         LakeColumn("reported_ordinary_share_basis", "TEXT", _TEXT, True),
         LakeColumn("ocf_unearned_revenue_cash_effect", "REAL", _REAL, True),
-    ),
-)
-
-# The prior current contract is accepted only for the verified one-time migration.
-EDINET_METRICS = replace(
-    EDINET_METRICS_V5,
-    contract_version=6,
-    columns=(
-        *EDINET_METRICS_V5.columns,
         LakeColumn("ocf_construction_advances_cash_effect", "REAL", _REAL, True),
     ),
-    legacy_read_contracts=(EDINET_METRICS_V5,),
-    legacy_read_defaults=(("ocf_construction_advances_cash_effect", None),),
 )
 
 EDINET_SEGMENT_FACTS = LakeDataset(
