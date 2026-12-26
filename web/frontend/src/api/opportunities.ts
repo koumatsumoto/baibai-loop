@@ -133,7 +133,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
       && text(source.label) && optional(source.public_url, text))
     && Array.isArray(value.scenarios) && value.scenarios.every(scenario => record(scenario)
       && text(scenario.label) && decimal(scenario.terminal_value) && decimal(scenario.distributions)
-      && decimal(scenario.profit_per_share) && decimal(scenario.return_fraction)
+      && decimal(scenario.profit_per_share) && decimal(scenario.return_fraction) && decimal(scenario.price_return_fraction)
       && optional(scenario.probability, probability))
     && ['company_name', 'sector', 'gi_effect', 'probability_basis'].every(key => optional(value[key], text))
     && optional(value.probability_kind, kind => typeof kind === 'string' && Object.hasOwn(PROBABILITY_KINDS, kind))

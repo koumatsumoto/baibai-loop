@@ -18,7 +18,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
-import { formatComparisonFraction, formatLocalAmount, formatModeledProfit, formatProbability } from '../lib/format'
+import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { REPORT_WIDE_VIEW, reportFocusTarget, startsMarketListAtTop } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -39,30 +39,30 @@ function scenarioRange(item: OpportunityItem) {
   let low = first
   let high = first
   for (const sample of others) {
-    if (Number(sample.return_fraction) < Number(low.return_fraction)) low = sample
-    if (Number(sample.return_fraction) > Number(high.return_fraction)) high = sample
+    if (Number(sample.price_return_fraction) < Number(low.price_return_fraction)) low = sample
+    if (Number(sample.price_return_fraction) > Number(high.price_return_fraction)) high = sample
   }
-  if (low === high && item.expected_return != null) return null
+  // A weighted value with no distributions already expresses the same single price outcome.
+  if (low === high && item.expected_return != null && item.scenarios.every(s => Number(s.distributions) === 0)) return null
   return { low, high, count: item.scenarios.length }
 }
 
-function ScenarioOutcomes({ range, currency, scale }: {
+function ScenarioOutcomes({ range, scale }: {
   range: { low: OpportunityScenario; high: OpportunityScenario; count: number }
-  currency: OpportunityItem['currency']
   scale: number
 }) {
   const { low, high, count } = range
-  const lowRate = formatComparisonFraction(low.return_fraction)
-  if (low === high && count > 1) return <span>全{count}条件で同じ累計収益率 <NumericText text={lowRate} /></span>
-  const highRate = high === low ? lowRate : formatComparisonFraction(high.return_fraction)
-  const accessibleLabel = low === high ? 'シナリオ別の1株損益（期間累計）' : '条件別の1株損益（累計の最小・最大）'
-  const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${formatModeledProfit(scenario.profit_per_share, currency)}（${rate}）`
-  const x = (scenario: OpportunityScenario) => 50 + 50 * (Number(scenario.return_fraction) / scale)
+  const lowRate = formatComparisonFraction(low.price_return_fraction)
+  if (low === high && count > 1) return <span>全{count}条件で同じ価格収益率（配当抜き） <NumericText text={lowRate} /></span>
+  const highRate = high === low ? lowRate : formatComparisonFraction(high.price_return_fraction)
+  const accessibleLabel = low === high ? '価格収益率（配当抜き・期間累計）' : '条件別価格収益率（配当抜き・累計の最小・最大）'
+  const describe = (scenario: OpportunityScenario, rate: string) => `${scenario.label}：${rate}`
+  const x = (scenario: OpportunityScenario) => 50 + 50 * (Number(scenario.price_return_fraction) / scale)
   return (
     <span>
       <span className="sr-only">{accessibleLabel} {describe(low, lowRate)}{high !== low && ` ／ ${describe(high, highRate)}`}</span>
       {low === high ? (
-        <span aria-hidden="true">試算（累計） {low.label}：<NumericText text={lowRate} /></span>
+        <span aria-hidden="true">価格収益率（配当抜き） {low.label}：<NumericText text={lowRate} /></span>
       ) : (
         <span aria-hidden="true" className="grid grid-cols-[4rem_minmax(0,1fr)_4rem] items-center gap-x-1">
           <NumericText text={lowRate} />
@@ -90,7 +90,7 @@ function candidateList(items: OpportunityItem[]) {
     if (peers) peers.push(item)
     else byTicker.set(item.ticker, [item])
     if (range && range.low !== range.high) {
-      scale = Math.max(scale, Math.abs(Number(range.low.return_fraction)), Math.abs(Number(range.high.return_fraction)))
+      scale = Math.max(scale, Math.abs(Number(range.low.price_return_fraction)), Math.abs(Number(range.high.price_return_fraction)))
     }
   }
   const choices = rows.map(({ item, range }) => {
@@ -129,13 +129,13 @@ function candidateList(items: OpportunityItem[]) {
           </span>
           {item.expected_return != null && (
             <span className="flex flex-wrap gap-x-3">
-              <span>期待収益率（期間累計） <NumericText text={formatComparisonFraction(item.expected_return)} /></span>
+              <span>期待収益率（期間累計{item.scenarios.some(scenario => Number(scenario.distributions) > 0) && '・分配込み'}） <NumericText text={formatComparisonFraction(item.expected_return)} /></span>
               {kind && <span>{item.probability_of_gain == null
                 ? `確率：${kind}`
                 : <>利益確率 <NumericText text={formatProbability(item.probability_of_gain)} />（{kind}）</>}</span>}
             </span>
           )}
-          {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
+          {range && <ScenarioOutcomes range={range} scale={scale} />}
           <span className={cn('grid min-h-10 content-center gap-1', chart && 'pr-10')}>
             <span>基準価格 <NumericText text={formatLocalAmount(item.quote_price, item.currency)} /></span>
             <span className="flex flex-wrap gap-x-1">
@@ -172,13 +172,14 @@ function OpportunityChoiceLink({ id, search, current, children }: {
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   const { choices, scale } = useMemo(() => candidateList(items), [items])
   const showsDiscount = items.some(item => item.comparison_quote_price != null && item.value_discount != null)
-  const showsReturns = items.some(item => item.expected_return != null || item.scenarios.length > 0)
+  const showsPriceReturns = items.some(item => item.scenarios.length > 0)
+  const showsExpectedReturns = items.some(item => item.expected_return != null)
   const includesDistributions = items.some(item => item.scenarios.some(scenario => Number(scenario.distributions) > 0))
   const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
       title={`公開レポート · ${items.length}件`}
-      description={scale > 0 ? '条件別累計収益率' : undefined}
+      description={scale > 0 ? '条件別累計価格収益率（配当抜き）' : undefined}
       hint={items.length > 0 ? (
         <div className="grid gap-2">
           <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -186,8 +187,9 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
               <span className="inline-flex items-center gap-1" key={label}><Icon aria-hidden="true" className={`size-4 ${color}`} />{label}</span>
             ))}
           </div>
-          {scale > 0 && <p>棒は条件別累計収益率の最小・最大で、実際の上下限ではありません。目盛りは共通（中央0.0%）。試算期間は銘柄によって異なります。詳細で確認できます。</p>}
-          {showsReturns && <p>収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}{includesDistributions && '（分配を含む条件あり）'}</p>}
+          {scale > 0 && <p>棒は条件別累計価格収益率（配当抜き）の最小・最大で、実際の上下限ではありません。目盛りは共通（中央0.0%）。試算期間は銘柄によって異なります。詳細で確認できます。</p>}
+          {showsPriceReturns && <p>価格収益率：配当抜き、{OPPORTUNITY_RETURN_BASIS}。{includesDistributions && '分配を含む試算は詳細で確認できます。'}</p>}
+          {showsExpectedReturns && <p>期待収益率{showsGain && '・利益確率'}：{OPPORTUNITY_RETURN_BASIS}。元の分配条件を含む試算です。</p>}
           <p>{OPPORTUNITY_QUOTE_BASIS}</p>
           {showsDiscount && <p>{OPPORTUNITY_DISCOUNT_EXPLANATION}</p>}
         </div>
