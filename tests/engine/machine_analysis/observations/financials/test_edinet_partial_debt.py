@@ -514,3 +514,249 @@ def test_numeric_and_explicit_zero_bank_debt_keep_the_existing_calculation():
     assert not record.debt_is_lower_bound
     assert record.net_cash == 1_970_000_000
     assert record.ttm_quality_net_cash == TTMQuality.EXACT
+
+
+GAS_MIXED = "CurrentPortionOfNoncurrentLiabilitiesCLGAS"
+GAS_REASON = f"mixed_debt_component:jppfs_cor:{GAS_MIXED}"
+
+
+@pytest.mark.parametrize(
+    ("ticker", "doc_id", "cash", "debt_floor", "sales", "ocf"),
+    [
+        ("9534", "S100ZEYP", 2_093_000_000, 41_951_000_000, 71_690_000_000, 10_926_000_000),
+        ("9535", "S100ZCO5", 14_874_000_000, 35_452_000_000, 42_662_000_000, 1_389_000_000),
+        ("9537", "S100ZEJJ", 7_171_877_000, 45_062_000, 27_760_525_000, 2_752_729_000),
+    ],
+)
+def test_gas_native_selected_balance_is_only_the_known_debt_floor(
+    ticker, doc_id, cash, debt_floor, sales, ocf
+):
+    # Fixed 12/25 native type=5 ZIP excerpts. Raw archive hashes are in the fixture README.
+    fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc_id}.tsv"
+    record = parse_csv_zip_metric_record(
+        ticker=ticker,
+        doc_id=doc_id,
+        doc_type_code="160",
+        content=csv_archive(fixture.read_text(encoding="utf-8"), encoding="utf-16-le"),
+        period_start=date(2026, 4, 1),
+        period_end=date(2026, 9, 30),
+    )
+    assert record.consolidation_basis == "consolidated"
+    assert record.source_doc_id == doc_id
+    assert record.cash == cash
+    assert record.debt == record.reported_debt_lower_bound == debt_floor
+    assert GAS_REASON in record.failure_reasons
+    assert "metric_unavailable:debt" not in record.failure_reasons
+    assert record.net_cash is None
+    assert record.ttm_quality_net_cash == TTMQuality.UNAVAILABLE
+    assert record.sales_ttm == sales
+    assert record.ocf_ttm == ocf
+
+    # Nonmissing synthetic denominators prove this flag blocks the exact ratios,
+    # while the existing observation remains available to research. They are not
+    # the issuer's 12-month values or market capitalization.
+    statement = JQuantsFinancialSummary(
+        ticker=ticker,
+        disclosed_at=date(2026, 11, 12),
+        fiscal_period="FY",
+        fiscal_year_end=date(2026, 9, 30),
+        period_start=date(2025, 10, 1),
+        period_end=date(2026, 9, 30),
+        document_type="FYFinancialStatements_Consolidated_JP",
+        total_assets=record.total_assets,
+        shares_outstanding=10_000_000.0,
+        treasury_shares=0.0,
+    )
+    annualized = replace(record, ebitda_ttm=1e9, ttm_quality_ev_ebitda=TTMQuality.EXACT)
+    snapshot = build_financial_snapshot(
+        1000,
+        [statement],
+        annualized,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=date(2026, 12, 25),
+    )
+    payload = financial_observation_payload(snapshot, annualized)
+    assert snapshot.market_cap == 10e9
+    assert payload["debt"] is payload["net_cash"] is payload["net_cash_to_market_cap"] is None
+    assert payload["ev_ebitda"] is None
+    balances = payload["edinet_reported_balances"]
+    assert balances["amounts"]["reported_debt_lower_bound"] == debt_floor
+    assert balances["amounts"]["debt"] is balances["amounts"]["net_cash"] is None
+    assert balances["source_doc_id"] == doc_id
+    assert balances["interpretation"] == "reported_debt_components_lower_bound_not_total_debt"
+
+
+@pytest.mark.parametrize(
+    "mixed_rows",
+    [
+        [(GAS_MIXED, "JPY", "100")],
+        [(GAS_MIXED, "JPY", "－")],
+        [(GAS_MIXED, "JPY", "0"), (GAS_MIXED, "JPY", "100")],
+        [(GAS_MIXED, "USD", "0")],
+        [(GAS_MIXED, "JPY", "0"), (GAS_MIXED, "USD", "0")],
+        [(GAS_MIXED, "JPY", "-100")],
+    ],
+)
+@pytest.mark.parametrize(
+    ("kind", "instant", "consolidated"),
+    [
+        ("120", "CurrentYearInstant", True),
+        ("160", "InterimInstant", True),
+        ("160", "InterimInstant", False),
+        ("140", "CurrentQuarterInstant", True),
+    ],
+)
+def test_selected_unresolved_mixed_gas_balance_never_augments_known_debt(
+    mixed_rows, kind, instant, consolidated
+):
+    record = parse_reported_bank_debt(
+        [(SHORT, "JPY", "10"), (LONG, "JPY", "20"), *mixed_rows],
+        kind=kind,
+        instant=instant,
+        consolidated=consolidated,
+    )
+    assert record.debt == record.reported_debt_lower_bound == 30
+    assert record.net_cash is None
+    assert GAS_REASON in record.failure_reasons
+
+
+@pytest.mark.parametrize("explicit_zero", ["0", "-"])
+def test_explicit_zero_mixed_gas_balance_does_not_degrade_exact_subtotal(explicit_zero):
+    record = parse_reported_bank_debt([(LONG, "JPY", "20"), (GAS_MIXED, "JPY", explicit_zero)])
+    assert record.debt == 20
+    assert record.net_cash == 1_999_999_980
+    assert not record.debt_is_lower_bound
+    assert GAS_REASON not in record.failure_reasons
+
+
+@pytest.mark.parametrize(
+    ("tag", "context"),
+    [
+        (f"jppfs_cor:{GAS_MIXED}", "Prior1YearInstant"),
+        (f"jppfs_cor:{GAS_MIXED}", "CurrentYearInstant_NonConsolidatedMember"),
+        (f"jppfs_cor:{GAS_MIXED}", "CurrentYearInstant_SegmentMember"),
+        (f"jppfs_cor:{GAS_MIXED}", "CurrentYearDuration"),
+        (f"issuer:{GAS_MIXED}", "CurrentYearInstant"),
+    ],
+)
+def test_old_other_scope_duration_or_homonym_is_not_a_selected_mixed_gas_balance(tag, context):
+    record = parse([(tag, context, "JPY", "100")])
+    assert record.debt == 19_212_463_000_000
+    assert not record.debt_is_lower_bound
+    assert GAS_REASON not in record.failure_reasons
+
+
+@pytest.mark.parametrize(
+    "known_rows",
+    [
+        [],
+        [(SHORT, "JPY", "0")],
+        [(SHORT, "JPY", "10"), (LONG, "JPY", "-5")],
+        [(SHORT, "JPY", "10"), (LONG, "USD", "5")],
+        [(SHORT, "JPY", "10"), (LONG, "JPY", "")],
+        [(SHORT, "JPY", "10"), (LONG, "JPY", "－"), (LONG, "JPY", "5")],
+        [(SHORT, "JPY", "10"), (LONG, "JPY", "5"), (LONG, "JPY", "7")],
+        [(SHORT, "JPY", "NaN")],
+        [(SHORT, "JPY", "1e308"), (LONG, "JPY", "1e308")],
+    ],
+)
+def test_mixed_gas_balance_cannot_create_debt_floor_from_unverified_components(known_rows):
+    record = parse_reported_bank_debt([*known_rows, (GAS_MIXED, "JPY", "100")])
+    assert record.debt is record.reported_debt_lower_bound is record.net_cash is None
+    assert not record.debt_is_lower_bound
+    assert GAS_REASON in record.failure_reasons
+
+
+def test_explicit_nil_debt_component_does_not_erase_confirmed_mixed_gas_lower_bound():
+    record = parse_reported_bank_debt(
+        [(SHORT, "JPY", "10"), (LONG, "JPY", "－"), (GAS_MIXED, "JPY", "100")]
+    )
+    assert record.debt == record.reported_debt_lower_bound == 10
+    assert record.net_cash is None
+    assert GAS_REASON in record.failure_reasons
+
+
+def test_mixed_gas_balance_does_not_relax_unsupported_bank_debt_handling():
+    record = parse_reported_bank_debt(
+        [(SHORT, "JPY", "10"), (GAS_MIXED, "JPY", "100"), (UNSUPPORTED[0], "JPY", "1")]
+    )
+    assert record.debt is record.net_cash is None
+    assert not record.debt_is_lower_bound
+    assert f"unsupported_debt_component:jppfs_cor:{UNSUPPORTED[0]}" in record.failure_reasons
+
+
+def test_gas_reference_balance_does_not_contaminate_declared_ifrs():
+    rows = [(f"jppfs_cor:{GAS_MIXED}", "CurrentYearInstant", "JPY", "100")]
+    rows += [
+        (f"jpigp_cor:{tag}", "CurrentYearInstant", "JPY", "20")
+        for tag in (
+            "BondsAndBorrowingsCLIFRS",
+            "BondsAndBorrowingsNCLIFRS",
+            "LeaseLiabilitiesCLIFRS",
+            "LeaseLiabilitiesNCLIFRS",
+        )
+    ]
+    rows.append(("jpigp_cor:CashAndCashEquivalentsIFRS", "CurrentYearInstant", "JPY", "100"))
+    record = parse(rows, standard="IFRS")
+    assert record.debt == 80
+    assert record.net_cash == 20
+    assert not record.debt_is_lower_bound
+    assert GAS_REASON not in record.failure_reasons
+
+
+@pytest.mark.parametrize("same_scope", [False, True])
+def test_mixed_gas_marker_cannot_select_statement_scope_without_dei(same_scope):
+    solo = "CurrentYearInstant_NonConsolidatedMember"
+    mixed_context = solo if same_scope else "CurrentYearInstant"
+    rows = [
+        ("jppfs_cor:CashAndDeposits", solo, "JPY", "100"),
+        ("jppfs_cor:LongTermLoansPayable", solo, "JPY", "20"),
+        (f"jppfs_cor:{GAS_MIXED}", mixed_context, "JPY", "40"),
+        (
+            "jppfs_cor:NetCashProvidedByUsedInOperatingActivities",
+            "CurrentYearDuration_NonConsolidatedMember",
+            "JPY",
+            "50",
+        ),
+    ]
+    record = parse_csv_zip_metric_record(
+        ticker="1234",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=csv_archive(
+            "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(r) for r in rows)
+        ),
+    )
+    assert record.consolidation_basis == "non_consolidated"
+    assert record.cash == 100
+    assert record.ocf_ttm == 50
+    assert record.debt == 20
+    assert record.debt_is_lower_bound is same_scope
+    assert record.net_cash == (None if same_scope else 80)
+    assert (GAS_REASON in record.failure_reasons) is same_scope
+
+
+def test_mixed_gas_marker_alone_does_not_establish_declared_consolidated_scope():
+    rows = [
+        ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", "Japan GAAP"),
+        (
+            "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI",
+            "FilingDateInstant",
+            "－",
+            "true",
+        ),
+        (f"jppfs_cor:{GAS_MIXED}", "CurrentYearInstant", "JPY", "40"),
+        ("jppfs_cor:CashAndDeposits", "CurrentYearInstant_NonConsolidatedMember", "JPY", "100"),
+    ]
+    record = parse_csv_zip_metric_record(
+        ticker="1234",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=csv_archive(
+            "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(r) for r in rows)
+        ),
+    )
+    assert record.consolidation_basis is None
+    assert record.cash is record.debt is record.net_cash is None
+    assert "consolidated_dei_no_supported_current_facts" in record.failure_reasons
