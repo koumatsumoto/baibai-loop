@@ -152,10 +152,17 @@ def _cash_flow_evidence(
 
     financial = model.payload.get("financial") if model else None
     pair = financial.get("cash_bridge_sources") if isinstance(financial, dict) else None
+    basis = financial.get("consolidation_basis") if isinstance(financial, dict) else None
     saved = scope.inputs.get("edinet")
     result = None
     reason = "no_eligible_retained_source_pair"
-    if pair is not None and saved is not None and model is not None:
+    if (
+        pair is not None
+        and saved is not None
+        and model is not None
+        and isinstance(basis, str)
+        and basis in {"consolidated", "non_consolidated"}
+    ):
         try:
             reason = "incomparable_or_unproven_periods"
             with closing(
@@ -167,6 +174,7 @@ def _cash_flow_evidence(
                         model.subject,
                         CashBridgeSources.model_validate(pair),
                         fixed.archives,
+                        basis=basis,
                         cutoff=scope.evaluation_time,
                     )
         except (

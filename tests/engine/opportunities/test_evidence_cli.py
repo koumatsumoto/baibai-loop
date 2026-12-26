@@ -298,12 +298,14 @@ def test_interim_cash_uses_only_the_same_filing_even_without_a_yield(
 
 @pytest.mark.parametrize("model_args", [[], ["--model", "company_financials"]])
 @pytest.mark.parametrize("http_status", [403, 429])
+@pytest.mark.parametrize("basis", ["non_consolidated", None])
 def test_optional_edinet_storage_stop_preserves_saved_issuer_context(
-    tmp_path, capsys, monkeypatch, model_args, http_status
+    tmp_path, capsys, monkeypatch, model_args, http_status, basis
 ):
     fixed = generation()
     financial = fixed.result("company_financials", "1234")
     financial.payload["financial"] = {
+        "consolidation_basis": basis,
         "cash_bridge_sources": {
             "annual": {
                 "doc_id": "S1000001",
@@ -315,7 +317,7 @@ def test_optional_edinet_storage_stop_preserves_saved_issuer_context(
                 "sha256": "b" * 64,
                 "submitted_at": "2026-10-22T00:00:00Z",
             },
-        }
+        },
     }
     selection = "c" * 64
     descriptor = {"format": "edinet-input-v1", "selection_sha256": selection}
@@ -357,10 +359,16 @@ def test_optional_edinet_storage_stop_preserves_saved_issuer_context(
     assert json.loads(captured.out) == {
         **core,
         "supplemental_edinet_cash_flow": None,
-        "edinet_cash_flow_unavailable": "retained_source_read_failed",
+        "edinet_cash_flow_unavailable": "no_eligible_retained_source_pair"
+        if basis is None
+        else "retained_source_read_failed",
     }
-    assert calls == [f"fixed-inputs/edinet/v1/selections/{selection}.json", "closed"]
-    assert "R2OperationStopped" in captured.err
+    if basis is None:
+        assert calls == []
+        assert not captured.err
+    else:
+        assert calls == [f"fixed-inputs/edinet/v1/selections/{selection}.json", "closed"]
+        assert "R2OperationStopped" in captured.err
     assert "private test sentinel" not in captured.err
 
 

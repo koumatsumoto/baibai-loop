@@ -1,7 +1,8 @@
 """固定EDINET→日次の参照→単銘柄調査。数値は原本を模倣した小さな対照。"""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
@@ -25,6 +26,8 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
     ObservedFilingHistory,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+    CashBridgeSources,
+    Filing,
     read_cash_bridge,
     select_cash_bridge_sources,
 )
@@ -40,12 +43,24 @@ KEYS = (
 )
 
 
-def body(annual, *, deis=None, prior=("50", "-7", "-3"), prior_intangible_unit="JPY"):
+def body(
+    annual,
+    *,
+    standard="IFRS",
+    basis="non_consolidated",
+    deis=None,
+    prior=("50", "-7", "-3"),
+    prior_intangible_unit="JPY",
+    cash_facts=None,
+    extra_rows=(),
+):
     ids = {
         "SecurityCode": "12340",
         "EDINETCode": "E1234",
-        "AccountingStandards": "IFRS",
-        "WhetherConsolidatedFinancialStatementsArePrepared": "false",
+        "AccountingStandards": standard,
+        "WhetherConsolidatedFinancialStatementsArePrepared": "true"
+        if basis == "consolidated"
+        else "false",
     }
     ids.update(
         {"CurrentFiscalYearStartDate": "2025-05-01", "CurrentFiscalYearEndDate": "2026-04-30"}
@@ -64,29 +79,56 @@ def body(annual, *, deis=None, prior=("50", "-7", "-3"), prior_intangible_unit="
         if annual
         else {"InterimDuration": ("70", "-12", "-3"), "Prior1InterimDuration": prior}
     )
-    for ctx, values in periods.items():
-        ctx += "_NonConsolidatedMember"
+    prefix = "jpigp_cor:" if standard == "IFRS" else "jppfs_cor:"
+    keys = KEYS if standard == "IFRS" else tuple(k.removesuffix("IFRS") for k in KEYS)
+    for name, values in periods.items():
+        ctx = name + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
         rows.extend(
             (
-                "jpigp_cor:" + tag,
+                prefix + tag,
                 ctx,
-                prior_intangible_unit if ctx.startswith("Prior1") and tag == KEYS[2] else "JPY",
+                prior_intangible_unit if ctx.startswith("Prior1") and tag == keys[2] else "JPY",
                 value,
             )
-            for tag, value in zip(KEYS, values, strict=True)
+            for tag, value in zip(keys, values, strict=True)
         )
-        rows.append(("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", ctx, "JPY", "9999"))
+        other = (
+            "jppfs_cor:NetCashProvidedByUsedInOperatingActivities"
+            if standard == "IFRS"
+            else "jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS"
+        )
+        rows.append((other, ctx, "JPY", "9999"))
+        rows.extend(
+            (tag, ctx, unit, value) for tag, unit, value in (cash_facts or {}).get(name, ())
+        )
+    rows.extend(extra_rows)
     return csv_archive(
         "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(r) for r in rows)
     )
 
 
-def saved(tmp_path, monkeypatch, **case):
+def saved(
+    tmp_path,
+    monkeypatch,
+    *,
+    standard="IFRS",
+    basis="non_consolidated",
+    annual_case=None,
+    receipt_at=AT,
+    receipt_time_known=True,
+    **case,
+):
     store, lists, native = native_edinet_store(tmp_path, monkeypatch)
-    fixed = native.publish(
-        NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
-        for doc, raw in [(FY, body(True)), (H, body(False, **case))]
-    )
+    archives = []
+    for doc, raw in (
+        (FY, body(True, standard=standard, basis=basis, **(annual_case or {}))),
+        (H, body(False, standard=standard, basis=basis, **case)),
+    ):
+        item = NativeArchive.from_response(doc, 5, EdinetResponse(receipt_at, raw))
+        if not receipt_time_known:
+            item = NativeArchive(item.metadata.model_copy(update={"received_at_utc": None}), raw)
+        archives.append(item)
+    fixed = native.publish(archives)
     annual = {
         **_edinet_document(ticker="12340", doc_id=FY),
         "docInfoEditStatus": "0",
@@ -100,7 +142,7 @@ def saved(tmp_path, monkeypatch, **case):
         source_doc_id=H,
         document_type="160",
         source_submit_datetime="2026-12-05 15:00",
-        consolidation_basis="non_consolidated",
+        consolidation_basis=basis,
     )
 
     def select(others=(), cutoff=AT):
@@ -127,15 +169,18 @@ def test_distinct_prior_year_edit_preserves_the_cash_bridge(tmp_path, monkeypatc
     assert select([{**edit, "docInfoEditStatus": "0", "withdrawalStatus": "1"}]) == {}
     pair = select([edit])["1234"]
     assert pair == select()["1234"]
-    result = read_cash_bridge("1234", pair, archives, cutoff=AT)
+    result = read_cash_bridge("1234", pair, archives, basis="non_consolidated", cutoff=AT)
     assert result is not None
     assert result["arithmetic_fcf"] == 115
 
 
+@pytest.mark.parametrize(
+    ("standard", "basis"), [("IFRS", "non_consolidated"), ("Japan GAAP", "consolidated")]
+)
 def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, standard, basis
 ):
-    store, lists, archives, select = saved(tmp_path, monkeypatch)
+    store, lists, archives, select = saved(tmp_path, monkeypatch, standard=standard, basis=basis)
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
     reads = []
     get = store.get_bytes
@@ -166,6 +211,7 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         as_of=AT.date(),
         input_release=release,
         ttm_rules=rules,
+        edinet=EdinetMetricRecord(ticker="1234", consolidation_basis=basis),
     )
     base = generate_financial_and_price_models(**kwargs)
     financial, *other = generate_financial_and_price_models(**kwargs, cash_bridge_sources=sources)
@@ -213,6 +259,8 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
     out = json.loads(capsys.readouterr().out)
     assert out["observation"] == before["observation"]
     cf = out["supplemental_edinet_cash_flow"]
+    assert cf["accounting_standard"] == standard
+    assert cf["consolidation_basis"] == basis
     assert (
         cf["operating_cash_flow"],
         cf["ppe_acquisitions"],
@@ -265,7 +313,9 @@ def test_unproven_period_entity_scope_or_component_never_becomes_fcf(
     tmp_path, monkeypatch, change, partial
 ):
     _, _, archives, select = saved(tmp_path, monkeypatch, **change)
-    result = read_cash_bridge("1234", select()["1234"], archives, cutoff=AT)
+    result = read_cash_bridge(
+        "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
+    )
     if partial:
         assert result["intangible_acquisitions"] is None
         assert result["arithmetic_fcf"] is None
@@ -280,7 +330,307 @@ def test_cash_bridge_keeps_reported_zero_separate_from_missing(
     tmp_path, monkeypatch, reported_zero
 ):
     _, _, archives, select = saved(tmp_path, monkeypatch, prior=("50", "-7", reported_zero))
-    result = read_cash_bridge("1234", select()["1234"], archives, cutoff=AT)
+    result = read_cash_bridge(
+        "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
+    )
     assert result["periods"]["comparative_interim"]["amounts"]["intangible_acquisitions"] == 0
     assert result["intangible_acquisitions"] == 8
     assert result["arithmetic_fcf"] == 112
+
+
+JGAAP = "jppfs_cor:"
+IFRS = "jpigp_cor:"
+TAX_PAID = JGAAP + "IncomeTaxesPaidOpeCF"
+TAX_REFUND = JGAAP + "IncomeTaxesRefundOpeCF"
+TAX_NET = JGAAP + "IncomeTaxesPaidRefundOpeCF"
+RECEIPTS = JGAAP + "InterestAndDividendsIncomeReceivedOpeCFInvCF"
+INTEREST = JGAAP + "InterestExpensesPaidOpeCFFinCF"
+
+
+def _facts(values):
+    return [(concept, "JPY", value) for concept, value in values.items()]
+
+
+def _ttm_facts(result):
+    return {
+        row["source_concept"]: (row["amount_jpy"], row["role"])
+        for row in result["reported_cash_ttm_evidence"]
+    }
+
+
+def test_jgaap_standalone_same_concept_and_scope(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        annual_case={
+            "cash_facts": {
+                "CurrentYearDuration": _facts(
+                    {TAX_PAID: "-40", TAX_REFUND: "3", RECEIPTS: "5", INTEREST: "-8"}
+                )
+            },
+            "extra_rows": [(TAX_PAID, "CurrentYearDuration", "JPY", "999")],
+        },
+        cash_facts={
+            "InterimDuration": _facts(
+                {TAX_PAID: "-22", TAX_REFUND: "-", RECEIPTS: "4", INTEREST: "-3"}
+            ),
+            "Prior1InterimDuration": _facts(
+                {TAX_PAID: "-18", TAX_REFUND: "1", RECEIPTS: "2", INTEREST: "-4"}
+            ),
+        },
+        extra_rows=[
+            (
+                IFRS + "IncomeTaxesPaidOpeCFIFRS",
+                "InterimDuration_NonConsolidatedMember",
+                "JPY",
+                "999",
+            )
+        ],
+    )
+    result = read_cash_bridge(
+        "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
+    )
+    assert result["accounting_standard"] == "Japan GAAP"
+    assert result["consolidation_basis"] == "non_consolidated"
+    assert result["arithmetic_fcf"] == 115
+    assert _ttm_facts(result) == {
+        TAX_PAID: (-44, "operating"),
+        TAX_REFUND: (2, "operating"),
+        RECEIPTS: (7, "operating_or_investing"),
+        INTEREST: (-7, "operating_or_financing"),
+    }
+    current = result["periods"]["interim"]["reported_cash_facts"]
+    assert next(f for f in current if f["source_concept"] == TAX_REFUND)["amount_jpy"] == 0
+    assert {f["source_context"] for f in current} == {"InterimDuration_NonConsolidatedMember"}
+
+
+def test_ifrs_consolidated_role_change_is_not_an_exact_total(tmp_path, monkeypatch):
+    fin = IFRS + "InterestPaidFinCFIFRS"
+    op = IFRS + "InterestPaidOpeCFIFRS"
+    recv = IFRS + "InterestReceivedOpeCFIFRS"
+    div = IFRS + "DividendsReceivedOpeCFIFRS"
+    shared = IFRS + "InterestAndDividendsReceivedInvCFIFRS"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        basis="consolidated",
+        annual_case={
+            "cash_facts": {
+                "CurrentYearDuration": _facts({fin: "-12", recv: "4", div: "3", shared: "7"})
+            },
+            "extra_rows": [(recv, "CurrentYearDuration_NonConsolidatedMember", "JPY", "999")],
+        },
+        cash_facts={
+            "InterimDuration": _facts({op: "-8", recv: "5", div: "2", shared: "3"}),
+            "Prior1InterimDuration": _facts({fin: "-4", recv: "2", div: "1", shared: "1"}),
+        },
+    )
+    pair = select()["1234"]
+    result = read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
+    assert result["arithmetic_fcf"] == 115
+    assert _ttm_facts(result) == {
+        recv: (7, "operating"),
+        div: (4, "operating"),
+        shared: (9, "investing"),
+    }
+    assert {
+        row["source_concept"] for row in result["periods"]["interim"]["reported_cash_facts"]
+    } == {op, recv, div, shared}
+    assert read_cash_bridge("1234", pair, archives, basis="non_consolidated", cutoff=AT) is None
+
+
+@pytest.mark.parametrize(
+    ("extra_rows", "unavailable"),
+    [
+        ([(TAX_PAID, "InterimDuration", "JPY", "-23")], TAX_PAID),
+        ([(RECEIPTS, "Prior1InterimDuration", "USD", "2")], RECEIPTS),
+        ([(INTEREST, "InterimDuration", "JPY", "－")], INTEREST),
+    ],
+)
+def test_cash_fact_conflict_is_local_to_the_concept(tmp_path, monkeypatch, extra_rows, unavailable):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        annual_case={
+            "cash_facts": {
+                "CurrentYearDuration": _facts({TAX_PAID: "-40", RECEIPTS: "5", INTEREST: "-8"})
+            }
+        },
+        cash_facts={
+            "InterimDuration": _facts({TAX_PAID: "-22", RECEIPTS: "4", INTEREST: "-3"}),
+            "Prior1InterimDuration": _facts({TAX_PAID: "-18", RECEIPTS: "2", INTEREST: "-4"}),
+        },
+        extra_rows=extra_rows,
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    expected = {
+        TAX_PAID: (-44, "operating"),
+        RECEIPTS: (7, "operating_or_investing"),
+        INTEREST: (-7, "operating_or_financing"),
+    }
+    del expected[unavailable]
+    assert _ttm_facts(result) == expected
+    assert result["arithmetic_fcf"] == 115
+
+
+def test_accounting_standard_change_or_invalid_declaration_is_not_a_bridge(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        deis={"AccountingStandards": "IFRS"},
+    )
+    assert (
+        read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+        is None
+    )
+
+
+def test_receipt_availability_uses_fixed_storage_day_without_guessing_timestamp(
+    tmp_path, monkeypatch
+):
+    _, _, archives, select = saved(tmp_path, monkeypatch, receipt_time_known=False)
+    assert (
+        read_cash_bridge("1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT)[
+            "arithmetic_fcf"
+        ]
+        == 115
+    )
+
+
+@pytest.mark.parametrize(
+    ("delta", "receipt_time_known"), [(timedelta(hours=1), True), (timedelta(days=1), False)]
+)
+def test_future_receipt_is_not_read_even_when_doc_submission_is_known(
+    tmp_path, monkeypatch, delta, receipt_time_known
+):
+    store, _, archives, select = saved(
+        tmp_path, monkeypatch, receipt_at=AT + delta, receipt_time_known=receipt_time_known
+    )
+    assert select() == {}
+    pair = select(cutoff=AT + timedelta(days=2))["1234"]
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    assert read_cash_bridge("1234", pair, archives, basis="non_consolidated", cutoff=AT) is None
+    assert not reads
+
+
+@pytest.mark.parametrize(
+    ("ticker", "annual", "interim", "expected"),
+    [
+        (
+            "1826",
+            "S100YILD",
+            "S100ZE2Y",
+            {TAX_NET: -524000000, RECEIPTS: 14000000, INTEREST: -31000000},
+        ),
+        (
+            "8769",
+            "S100YKPM",
+            "S100ZHCM",
+            {TAX_NET: -156618000, RECEIPTS: 24547000, INTEREST: -20019000},
+        ),
+        (
+            "9534",
+            "S100YGOL",
+            "S100ZEYP",
+            {RECEIPTS: 231000000, INTEREST: -400000000},
+        ),
+        (
+            "9537",
+            "S100YIW6",
+            "S100ZEJJ",
+            {TAX_PAID: -898469000, RECEIPTS: 195549000},
+        ),
+    ],
+)
+def test_original_jgaap_period_evidence_excerpts(
+    tmp_path, monkeypatch, ticker, annual, interim, expected
+):
+    # Exact relevant native rows and their original document identities; the
+    # fixture archive is a reduced copy, not the native original ZIP digest.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    directory = Path(__file__).parents[4] / "fixtures" / "edinet" / "cash_bridge"
+    originals = []
+    filings = []
+    for doc in (annual, interim):
+        text = (directory / (doc + ".tsv")).read_text(encoding="utf-8")
+        date_line = next(
+            line
+            for line in text.splitlines()
+            if line.startswith("jpcrp_cor:FilingDateCoverPage	")
+        )
+        # The filing cover-page date proves period chronology, not the filing time.
+        filed_on = date_line.split("	")[-1]
+        raw = csv_archive(text)
+        item = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        originals.append(item)
+        filings.append(
+            Filing(
+                doc_id=doc,
+                sha256=item.metadata.sha256,
+                submitted_at=datetime.fromisoformat(filed_on).replace(tzinfo=UTC),
+            )
+        )
+    fixed = native.publish(originals)
+    result = read_cash_bridge(
+        ticker,
+        CashBridgeSources(annual=filings[0], interim=filings[1]),
+        fixed,
+        basis="consolidated",
+        cutoff=AT,
+    )
+    assert result["accounting_standard"] == "Japan GAAP"
+    assert result["consolidation_basis"] == "consolidated"
+    assert {k: v[0] for k, v in _ttm_facts(result).items()} == expected
+    assert (result["ttm_start"], result["ttm_end"]) == ("2025-10-01", "2026-09-30")
+    if ticker == "9534":
+        facts = result["periods"]["annual"]["reported_cash_facts"]
+        assert {f["source_concept"] for f in facts} >= {TAX_PAID, TAX_REFUND}
+        assert TAX_NET not in _ttm_facts(result)
+    if ticker == "9537":
+        assert INTEREST not in _ttm_facts(result)
+
+
+def test_ambiguous_declaration_does_not_choose_a_statement_scope(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "JPY", "Japan GAAP")],
+    )
+    assert (
+        read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+        is None
+    )
+
+
+def test_missing_core_cfo_does_not_erase_independently_observed_source_facts(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        annual_case={"cash_facts": {"CurrentYearDuration": _facts({TAX_PAID: "-40"})}},
+        cash_facts={
+            "InterimDuration": _facts({TAX_PAID: "-22"}),
+            "Prior1InterimDuration": _facts({TAX_PAID: "-18"}),
+        },
+        prior=("－", "-7", "-3"),
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result["operating_cash_flow"] is None
+    assert result["arithmetic_fcf"] is None
+    assert _ttm_facts(result) == {TAX_PAID: (-44, "operating")}

@@ -1,0 +1,17 @@
+要素ID	コンテキストID	ユニットID	値
+jppfs_cor:InterestAndDividendsIncomeReceivedOpeCFInvCF	CurrentYearDuration	JPY	16637000
+jppfs_cor:InterestExpensesPaidOpeCFFinCF	CurrentYearDuration	JPY	-18897000
+jppfs_cor:IncomeTaxesPaidRefundOpeCF	CurrentYearDuration	JPY	-143487000
+jppfs_cor:NetCashProvidedByUsedInOperatingActivities	CurrentYearDuration	JPY	1926622000
+jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF	CurrentYearDuration	JPY	-13090000
+jppfs_cor:PurchaseOfIntangibleAssetsInvCF	CurrentYearDuration	JPY	-710197000
+jpcrp_cor:FilingDateCoverPage	FilingDateInstant	－	2026-06-25
+jpdei_cor:EDINETCodeDEI	FilingDateInstant	－	E05648
+jpdei_cor:SecurityCodeDEI	FilingDateInstant	－	87690
+jpdei_cor:AccountingStandardsDEI	FilingDateInstant	－	Japan GAAP
+jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI	FilingDateInstant	－	true
+jpdei_cor:CurrentFiscalYearStartDateDEI	FilingDateInstant	－	2025-04-01
+jpdei_cor:CurrentPeriodEndDateDEI	FilingDateInstant	－	2026-03-31
+jpdei_cor:CurrentFiscalYearEndDateDEI	FilingDateInstant	－	2026-03-31
+jpdei_cor:PreviousFiscalYearStartDateDEI	FilingDateInstant	－	2024-04-01
+jpdei_cor:ComparativePeriodEndDateDEI	FilingDateInstant	－	2025-03-31

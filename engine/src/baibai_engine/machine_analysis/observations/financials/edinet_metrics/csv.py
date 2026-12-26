@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from math import isfinite
 from typing import Literal
@@ -830,6 +830,31 @@ def _csv_value(raw: str | None) -> float | None:
     return to_float(csv_amount_text(raw))
 
 
+def exact_jpy_amounts[CashAmount: (int, float)](
+    native_rows: Sequence[Mapping[str, str]],
+    concepts: tuple[str, ...],
+    context: str,
+    parse_value: Callable[[str | None], CashAmount | None],
+) -> dict[str, CashAmount]:
+    """Read one qualified native statement context, rejecting conflicting/non-JPY facts.
+
+    The caller establishes statement scope and the financial concept semantics.
+    Each amount is independent: do not infer financial components from other tags.
+    """
+    values: dict[str, set[CashAmount | None]] = {}
+    for row in native_rows:
+        concept = _row_element(row)
+        if concept not in concepts or _row_context(row) != context:
+            continue
+        value = parse_value(row.get("値")) if row.get("ユニットID") == "JPY" else None
+        values.setdefault(concept, set()).add(value)
+    result: dict[str, CashAmount] = {}
+    for concept, observed in values.items():
+        if len(observed) == 1 and (amount := next(iter(observed))) is not None:
+            result[concept] = amount
+    return result
+
+
 def _reported_cash_flow_evidence(
     native_rows: Sequence[Mapping[str, str]],
     selected_rows: Sequence[Mapping[str, str]],
@@ -851,19 +876,13 @@ def _reported_cash_flow_evidence(
     # Use native, exact qualified concepts, not normalized metric aliases. Equal
     # repeated JPY values are one fact; any invalid/conflicting value leaves that
     # concept unresolved, without erasing the other observed lines.
-    concepts = reported_cash_concepts(accounting_standard)
-    values: dict[str, set[float | None]] = {}
-    for row in native_rows:
-        concept = _row_element(row)
-        if concept not in concepts or _row_context(row) != context:
-            continue
-        value = _csv_value(row.get("値")) if row.get("ユニットID") == "JPY" else None
-        values.setdefault(concept, set()).add(value)
-    facts = []
-    for concept, observed in values.items():
-        if len(observed) != 1:
-            continue
-        value = next(iter(observed))
-        if value is not None and isfinite(value):
-            facts.append(EdinetReportedCashFact(concept, context, value))
-    return canonical_cash_evidence(tuple(facts))
+    values = exact_jpy_amounts(
+        native_rows, reported_cash_concepts(accounting_standard), context, _csv_value
+    )
+    return canonical_cash_evidence(
+        tuple(
+            EdinetReportedCashFact(concept, context, value)
+            for concept, value in values.items()
+            if isfinite(value)
+        )
+    )
