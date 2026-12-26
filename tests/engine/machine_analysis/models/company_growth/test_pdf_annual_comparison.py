@@ -9,6 +9,7 @@ from tests.engine.machine_analysis.observations.financials.test_pdf_selection im
     document,
     models,
 )
+from tests.helpers.model_generation import fixture_plan
 from tests.helpers.pdf_statements import ASOF, base, pages, statement
 
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -63,6 +64,8 @@ def discovery_paths(generated):
         payload={"master": {"sector_33": "卸売業"}},
     )
     metadata = GenerationMetadata(
+        schema_version=2,
+        subject_plan=fixture_plan(stocks=("9268",)),
         generation_id="synthetic-restated-fy",
         as_of=ASOF,
         evaluation_time=datetime(2026, 11, 1, tzinfo=UTC),

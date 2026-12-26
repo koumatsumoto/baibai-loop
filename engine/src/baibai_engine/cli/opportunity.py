@@ -265,12 +265,9 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
             }
         if multiple:
-            if not evidence and (
-                metadata.subject_plan is None
-                or not any(
-                    planned.scope == "stock" and args.model in planned.model_ids
-                    for planned in metadata.subject_plan.values()
-                )
+            if not evidence and not any(
+                planned.scope == "stock" and args.model in planned.model_ids
+                for planned in metadata.subject_plan.values()
             ):
                 raise ValueError("no saved observation or planned stock model in this generation")
             return {

@@ -21,6 +21,9 @@ class OpportunityScenario(BaseModel):
     probability: str | None = None
     profit_per_share: str
     return_fraction: str
+    price_return_fraction: str = Field(
+        description="同じ基準価格と期末価格の配当抜き累計収益率（現地通貨、税・売買費用前）。"
+    )
 
 
 class OpportunityModelAssessment(BaseModel):

@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
@@ -508,6 +509,8 @@ def test_dated_book_reaches_candidate_with_current_cap_and_its_original_measurem
             ),
         ),
         metadata=GenerationMetadata(
+            schema_version=2,
+            subject_plan=fixture_plan(stocks=("9434",)),
             generation_id="test-generation",
             as_of=evaluation_day,
             evaluation_time=datetime(2026, 11, 24, tzinfo=UTC),

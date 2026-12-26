@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
@@ -69,7 +69,11 @@ def test_materialized_fixture_rejects_partial_input_before_stream_publication(tm
         payload={"earnings_price": {"earnings_yield": 0.2}},
     )
     full = ModelGeneration.model_validate(
-        {**first.model_dump(), "models": (*first.models, second_company)}
+        {
+            **first.model_dump(),
+            "subject_plan": fixture_plan(stocks=("1234", "5678"), market=True),
+            "models": (*first.models, second_company),
+        }
     )
     publish_generation(full, path=path)
     partial = read_model_inputs(full.generation_id, subjects=("1234",), path=path)

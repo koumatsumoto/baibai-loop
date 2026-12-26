@@ -158,6 +158,10 @@ export interface OpportunityScenario {
   probability?: string | null
   profit_per_share: string
   return_fraction: string
+  /**
+   * 同じ基準価格と期末価格の配当抜き累計収益率（現地通貨、税・売買費用前）。
+   */
+  price_return_fraction: string
 }
 
 export interface OpportunityView {

@@ -470,13 +470,13 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
     assert actual["saved_company_context"] == prior["saved_company_context"]
     displayed = actual["model_inputs"]["securities"]["1234"]
     unrelated = prior["model_inputs"]["securities"]["1234"]
-    assert displayed["company_growth"] == expected
-    assert displayed["company_growth"]["input_release"] == expected["input_release"]
-    assert displayed["company_growth"]["comparison_basis"] == (
+    assert displayed["models"]["company_growth"] == expected
+    assert displayed["models"]["company_growth"]["input_release"] == expected["input_release"]
+    assert displayed["models"]["company_growth"]["comparison_basis"] == (
         "source_reported_economic_scope_unverified"
     )
-    assert displayed["company_financials"] == unrelated["company_financials"]
-    assert "company_growth" not in unrelated
+    assert displayed["models"]["company_financials"] == unrelated["models"]["company_financials"]
+    assert "company_growth" not in unrelated["models"]
     assert "company_growth" in unrelated["not_generated"]
     assert runs.read_bytes() == original
 
@@ -516,7 +516,7 @@ def test_current_selection_without_growth_keeps_its_serialized_inputs(tmp_path):
     recorded = read_publication(path=runs, selection_id=selected[1])
     assert recorded.selection.universe_tickers == ("1234",)
     displayed = result["model_inputs"]["securities"]["1234"]
-    assert "company_growth" not in displayed
+    assert "company_growth" not in displayed["models"]
     assert "company_growth" in displayed["not_generated"]
     assert runs.read_bytes() == original
 
@@ -547,8 +547,8 @@ def test_growth_research_leaves_fixed_inputs_and_requested_range_unchanged(
     )
 
     displayed = project_generated_inputs(saved, detail_targets={"1234"})["securities"]["1234"][
-        "company_growth"
-    ]
+        "models"
+    ]["company_growth"]
     assert displayed == growth
     assert displayed["requested_start"] == (start.isoformat() if start else None)
     assert displayed["requested_end"] == "2025-03-31"

@@ -7,7 +7,12 @@ from unittest.mock import Mock
 
 import pytest
 from tests.helpers.archived_technical_financial import seed_archived_context
-from tests.helpers.model_generation import generation, publish_generation, seed_retired_header
+from tests.helpers.model_generation import (
+    fixture_plan,
+    generation,
+    publish_generation,
+    seed_retired_header,
+)
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow.discovery import PriceCoordinateMinimum, _explore
@@ -232,7 +237,14 @@ def test_jp_continuation_cannot_switch_to_a_new_selection(tmp_path, monkeypatch,
     universe = tuple(str(i) for i in range(1001, 1027))
 
     def publish(key, at, omitted=None):
-        fixed = seed.model_copy(update={"generation_id": key, "evaluation_time": at})
+        fixed = seed.model_copy(
+            update={
+                "generation_id": key,
+                "evaluation_time": at,
+                "subject_plan": fixture_plan(stocks=universe),
+                "models": (),
+            }
+        )
         publish_generation(fixed, path=runs)
         matched = dict(
             screening_lane="growth_research",

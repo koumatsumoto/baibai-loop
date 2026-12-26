@@ -334,19 +334,12 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             continue
         if model.model_id not in {"company_financials", "company_growth", "market_context"}:
             continue
-        if models.subject_plan is None:
-            payload = (
-                model_inputs["market_context"]
-                if model.subject == "market"
-                else model_inputs["securities"][model.subject][model.model_id]
-            )
-        else:
-            group = (
-                "securities"
-                if models.subject_plan[model.subject].scope == "stock"
-                else "shared_subjects"
-            )
-            payload = model_inputs[group][model.subject]["models"][model.model_id]
+        group = (
+            "securities"
+            if models.subject_plan[model.subject].scope == "stock"
+            else "shared_subjects"
+        )
+        payload = model_inputs[group][model.subject]["models"][model.model_id]
         projected = payload.pop("full_result_ref", None) is not None
         if (
             model.model_id == "company_financials"

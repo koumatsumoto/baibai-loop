@@ -2,14 +2,13 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.machine_analysis.generation import query
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationMetadata,
     GenerationSubject,
-    ModelGeneration,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only, initialize_run_store
@@ -45,6 +44,7 @@ def test_subject_stream_filters_fixed_generation_and_materializes_one_company_at
     fixed = generation()
     fixed = fixed.model_copy(
         update={
+            "subject_plan": fixture_plan(stocks=("1234", "5678", "9999"), market=True),
             "models": (
                 *fixed.models,
                 GeneratedModel(
@@ -59,7 +59,7 @@ def test_subject_stream_filters_fixed_generation_and_materializes_one_company_at
                     calculation_revision="v1",
                     payload={"earnings_price": {"earnings_yield": 100.0}},
                 ),
-            )
+            ),
         }
     )
     publish_generation(fixed, path=path)
@@ -150,21 +150,9 @@ def test_subject_stream_closes_when_consumer_stops_before_the_next_company(tmp_p
 
 
 @pytest.mark.parametrize("model_ids", [("company_financials",), ()])
-@pytest.mark.parametrize("schema_version", [1, 2])
-def test_subject_stream_filters_model_keys_before_decoding(tmp_path, model_ids, schema_version):
+def test_subject_stream_filters_model_keys_before_decoding(tmp_path, model_ids):
     path = tmp_path / "runs.sqlite"
     fixed = generation()
-    if schema_version == 2:
-        fixed = ModelGeneration(
-            **fixed.model_dump(exclude={"schema_version"}),
-            schema_version=2,
-            subject_plan={
-                "1234": GenerationSubject(
-                    scope="stock", model_ids=("company_financials", "technical_analysis")
-                ),
-                "market": GenerationSubject(scope="market", model_ids=("market_context",)),
-            },
-        )
     publish_generation(fixed, path=path)
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
@@ -205,7 +193,7 @@ def test_subject_stream_rejects_selected_models_outside_the_saved_plan(tmp_path,
     if invalid == "model":
         plan["1234"] = GenerationSubject(scope="stock", model_ids=("technical_analysis",))
     metadata = GenerationMetadata(
-        **fixed.model_dump(exclude={"models", "schema_version"}),
+        **fixed.model_dump(exclude={"models", "schema_version", "subject_plan"}),
         schema_version=2,
         subject_plan=plan,
     )
@@ -232,7 +220,7 @@ def test_subject_stream_rejects_selected_models_outside_the_saved_plan(tmp_path,
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("schema_version", [2, 99])
+@pytest.mark.parametrize("schema_version", [1, 99])
 def test_subject_stream_rejects_invalid_saved_header_before_models(tmp_path, schema_version):
     path = tmp_path / "runs.sqlite"
     fixed = generation()

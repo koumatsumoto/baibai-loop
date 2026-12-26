@@ -3,7 +3,6 @@
 import json
 from datetime import UTC, date, datetime
 
-import pytest
 from tests.helpers.model_generation import publish_generation
 from tests.helpers.retained_model_generation import seed_generation
 
@@ -27,7 +26,7 @@ NOW = datetime(2026, 10, 25, 9, tzinfo=UTC)
 AS_OF = date(2026, 10, 23)
 
 
-def seed_economic_generation(path, *, scoped=True, shared_market=None):
+def seed_economic_generation(path, *, shared_market=None):
     original = seed_generation(path, now=NOW, as_of=AS_OF)
     stock_ids = tuple(model.model_id for model in original.models if model.subject == "1234")
     models = [
@@ -120,8 +119,7 @@ def seed_economic_generation(path, *, scoped=True, shared_market=None):
         {
             **original.model_dump(),
             "generation_id": "economic-fixed",
-            "schema_version": 2 if scoped else 1,
-            **({"subject_plan": plan} if scoped else {}),
+            "subject_plan": plan,
             "models": models,
         }
     )
@@ -129,14 +127,11 @@ def seed_economic_generation(path, *, scoped=True, shared_market=None):
     return generation
 
 
-@pytest.mark.parametrize("scoped", [False, True])
-def test_generation_only_context_cli_keeps_complete_growth_and_all_detail_models(
-    tmp_path, capsys, scoped
-):
+def test_generation_only_context_cli_keeps_complete_growth_and_all_detail_models(tmp_path, capsys):
     from baibai_engine.cli.investment_judgment import main
 
     runs = tmp_path / "runs"
-    generation = seed_economic_generation(runs, scoped=scoped)
+    generation = seed_economic_generation(runs)
     before = runs.read_bytes()
     assert (
         main(
@@ -169,7 +164,7 @@ def test_generation_only_context_cli_keeps_complete_growth_and_all_detail_models
     assert set(result["model_inputs"]["securities"]) == {"1234", "9999"}
     for ticker in ("1234", "9999"):
         detail = result["model_inputs"]["securities"][ticker]
-        models = detail["models"] if scoped else detail
+        models = detail["models"]
         assert models["stress_probe"] == generation.result("stress_probe", ticker).payload
         assert models["catalyst_probe"] == generation.result("catalyst_probe", ticker).payload
         growth = models["company_growth"]

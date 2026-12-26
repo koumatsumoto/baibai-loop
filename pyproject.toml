@@ -16,7 +16,6 @@ dependencies = [
   "defusedxml>=0.7.1",
   "openpyxl>=3.1.0",
   "pandas>=2.3.0",
-  "playwright>=1.62.0",
   "pydantic>=2.13.4",
   "pyarrow>=25.0.1",
   # PDF読取の既知脆弱性を解消したpatchを下限に保つ（#1696）。
@@ -50,6 +49,8 @@ test = [
   "coverage[toml]>=7.15.4",
   "httpx2>=2.10.0",
   "hypothesis>=6.165.6",
+  # The manual PMI index renderer is also exercised by native tests (dev includes test).
+  "playwright>=1.62.0",
   "pytest>=9.1.1",
   "pytest-cov>=7.0.0",
   "pytest-mock>=3.15.0",

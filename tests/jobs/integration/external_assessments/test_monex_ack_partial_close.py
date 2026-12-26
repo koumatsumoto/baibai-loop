@@ -18,7 +18,7 @@ from tests.helpers.external_assessment_publication import (
 )
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.external_assessment_responses import response
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.query import read_generation
@@ -146,7 +146,12 @@ def test_partial_close_after_identical_html_reuses_only_exact_ack(publication):
         payload=payload,
     )
     issued = generation().model_copy(
-        update={"as_of": price.snapshot_date, "evaluation_time": RECEIVED, "models": (generated,)}
+        update={
+            "as_of": price.snapshot_date,
+            "evaluation_time": RECEIVED,
+            "subject_plan": fixture_plan(stocks=(_TICKER,)),
+            "models": (generated,),
+        }
     )
     ledger = directory / "runs.sqlite"
     assert publish_generation(issued, path=ledger)

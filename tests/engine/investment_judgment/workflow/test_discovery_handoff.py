@@ -4,7 +4,12 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
+from tests.helpers.model_generation import (
+    fixture_plan,
+    generation,
+    indexed_fixture_selection,
+    publish_generation,
+)
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.opportunity import main as opportunity_main
@@ -20,6 +25,7 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
     runs, app = tmp_path / "runs", tmp_path / "app"
     source = generation().model_copy(
         update={
+            "subject_plan": fixture_plan(stocks=("1234", "9999")),
             "models": (
                 GeneratedModel(
                     model_id="company_financials",
@@ -34,9 +40,9 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
         }
     )
     publish_generation(source, path=runs)
-    index_id, published = indexed_fixture_selection(source, ("1234",))
+    index_id, published = indexed_fixture_selection(source, ("1234", "9999"))
     ScreeningSelectionStore(runs).publish(index_id, published)
-    assert published.universe_tickers == ("1234",)
+    assert published.universe_tickers == ("1234", "9999")
     before = runs.read_bytes()
     result = load_generated_selection_context(
         request=ResearchRequest(
@@ -52,7 +58,7 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
     assert result["requested_tickers"] == ("9999",)
     assert not result["candidate_tickers"]
     assert result["screening_selection_id"] is None
-    financial = result["model_inputs"]["securities"]["9999"]["company_financials"]
+    financial = result["model_inputs"]["securities"]["9999"]["models"]["company_financials"]
     assert financial["financial"]["ocf_ttm"] is None
     assert financial["earnings_price"]["profit_ttm_yen"] == -7.0
     assert runs.read_bytes() == before
@@ -316,7 +322,7 @@ def _read_named_cash_views(tmp_path, capsys, financial, *, sector="石油・石�
     assert detail["screening_selection_id"] == selection_id
     assert detail["discovery"]["view"] == "explicit_evidence"
     evidence = detail["model_inputs"]["securities"]["1234"]
-    assert evidence["company_financials"] == financial
+    assert evidence["models"]["company_financials"] == financial
     evidence_args = [
         "evidence",
         "--runs-path",

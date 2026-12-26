@@ -8,7 +8,7 @@ from hashlib import sha256
 import pytest
 from pydantic import TypeAdapter
 from tests.helpers.external_assessment_observations import valuation
-from tests.helpers.model_generation import materialize_generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, materialize_generation, publish_generation
 
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -47,8 +47,10 @@ from baibai_engine.machine_analysis.screening.selection_store import ScreeningSe
 from baibai_engine.primitives.json import canonical_json
 
 
-def metadata():
+def metadata(stocks=("1234",)):
     return GenerationMetadata(
+        schema_version=2,
+        subject_plan=fixture_plan(stocks=stocks),
         generation_id="economic-fixed",
         as_of=date(2026, 1, 5),
         evaluation_time=datetime(2026, 1, 5, 12, tzinfo=UTC),
@@ -418,7 +420,7 @@ def test_each_comparison_publishes_only_its_selected_variant_in_saved_order():
 
 
 def test_current_selection_id_and_digest_preserve_published_rows():
-    meta = metadata()
+    meta = metadata(("1234", "9999"))
     row = project(payloads())
     selection = evaluate_discovery_rows(meta, tickers=("1234", "9999"), rows={"1234": row})
     assert (

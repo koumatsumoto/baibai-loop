@@ -2,6 +2,7 @@
 
 import gzip
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -19,6 +20,41 @@ from baibai_engine.machine_analysis.screening.discovery_contract import discover
 from baibai_engine.machine_analysis.screening.policies.discovery import evaluate_discovery_rows
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
+
+_FIXTURE_STOCK_MODELS = (
+    "company_financials",
+    "company_growth",
+    "technical_analysis",
+    "external_assessment",
+    "market_context",
+)
+
+
+def fixture_plan(
+    models: Iterable[GeneratedModel] = (), *, stocks: Iterable[str] = (), market: bool = False
+) -> dict[str, GenerationSubject]:
+    """Create a declared plan for synthetic tests, never for saved historical evidence."""
+    memberships = {ticker: list(_FIXTURE_STOCK_MODELS) for ticker in stocks}
+    if market:
+        memberships["market"] = ["market_context"]
+    for model in models:
+        shared = model.subject == "market" or model.subject.startswith("sector:")
+        expected = memberships.setdefault(
+            model.subject, [] if shared else list(_FIXTURE_STOCK_MODELS)
+        )
+        if model.model_id not in expected:
+            expected.append(model.model_id)
+    return {
+        subject: GenerationSubject(
+            scope="market"
+            if subject == "market"
+            else "sector"
+            if subject.startswith("sector:")
+            else "stock",
+            model_ids=tuple(ids),
+        )
+        for subject, ids in memberships.items()
+    }
 
 
 def materialize_generation(stream: ModelGenerationStream) -> ModelGeneration:
@@ -44,7 +80,13 @@ def indexed_fixture_selection(generation, tickers):
 
 
 def empty_selection(generation_id, *, tickers=("1234",)):
-    fixed = generation().model_copy(update={"generation_id": generation_id})
+    fixed = generation().model_copy(
+        update={
+            "generation_id": generation_id,
+            "subject_plan": fixture_plan(stocks=tickers),
+            "models": (),
+        }
+    )
     return indexed_fixture_selection(fixed, tickers)[1]
 
 
@@ -67,6 +109,8 @@ def seed_retired_header(path, generation_id, identity, published_at):
 
 def generation(*, value=0.100049):
     return ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(stocks=("1234",), market=True),
         generation_id="synthetic-generation",
         as_of=date(2026, 10, 23),
         evaluation_time=datetime(2026, 10, 25, tzinfo=UTC),

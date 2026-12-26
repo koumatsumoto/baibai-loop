@@ -53,7 +53,11 @@ def test_generated_context_does_not_reselect_and_keeps_non_candidates(tmp_path, 
         comparison_tickers=("5678",),
     )
     assert result["generation_id"] == "fixed-synthetic"
-    assert result["model_inputs"]["securities"]["5678"]["not_generated"]
+    assert (
+        result["model_inputs"]["securities"]["5678"]["generation_scope_status"]
+        == "outside_generation_scope"
+    )
+    assert result["model_inputs"]["securities"]["5678"]["not_generated"] == []
     assert "candidate_tickers" not in result
     assert set(result["model_inputs"]["securities"]) == {"5678"}
 
@@ -81,8 +85,8 @@ def test_price_path_and_turnover_use_published_generation(tmp_path, with_price_p
     entry = context["model_inputs"]["securities"]["1234"]
     assert "machine_valuation" not in entry
     assert "not_generated" in entry
-    assert ("price_path" in entry["technical_analysis"]) == with_price_path
-    assert entry["market_context"]["price"]["avg_turnover_20d_oku"] == 1.25
+    assert ("price_path" in entry["models"]["technical_analysis"]) == with_price_path
+    assert entry["models"]["market_context"]["price"]["avg_turnover_20d_oku"] == 1.25
     assert context["screening"] is None
     assert runs.read_bytes() == original
 
@@ -93,7 +97,9 @@ def test_projection_is_detached_from_saved_financial_model(tmp_path):
     saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=runs)
     before = saved.model_dump_json()
     projection = project_generated_inputs(saved)
-    projection["securities"]["1234"]["company_financials"]["earnings_price"]["earnings_yield"] = 999
+    projection["securities"]["1234"]["models"]["company_financials"]["earnings_price"][
+        "earnings_yield"
+    ] = 999
     assert saved.model_dump_json() == before
     assert (
         read_model_inputs(
@@ -131,8 +137,9 @@ def test_fixed_selection_preserves_actual_and_forecast_dividends_and_signed_fina
     publish_generation(fixed, path=runs)
     evidence = _fixed_context(runs, fixed, tickers=("1234", "5678"))
     securities = evidence["model_inputs"]["securities"]
-    assert securities["1234"]["company_financials"]["financial"] == financial
-    assert "company_financials" in securities["5678"]["not_generated"]
+    assert securities["1234"]["models"]["company_financials"]["financial"] == financial
+    assert securities["5678"]["generation_scope_status"] == "outside_generation_scope"
+    assert securities["5678"]["not_generated"] == []
 
 
 def test_generation_after_cutoff_is_rejected(tmp_path):
@@ -197,7 +204,11 @@ def test_context_cli_uses_fixed_generation_and_keeps_comparison_subjects(tmp_pat
     assert result["discovery"]["outside_universe"] == ["5678"]
     assert not result["discovery"]["rows"]
     assert set(result["model_inputs"]["securities"]) == {"5678"}
-    assert result["model_inputs"]["securities"]["5678"]["not_generated"]
+    assert (
+        result["model_inputs"]["securities"]["5678"]["generation_scope_status"]
+        == "outside_generation_scope"
+    )
+    assert result["model_inputs"]["securities"]["5678"]["not_generated"] == []
     assert runs.read_bytes() == before
 
 
@@ -322,7 +333,7 @@ def test_scoped_additional_models_reach_research_with_only_relevant_shared_subje
     assert "9999" not in context["securities"]
 
 
-def test_v1_generation_metadata_and_fixed_slice_do_not_gain_new_default_fields(tmp_path):
+def test_v2_generation_metadata_and_fixed_slice_keep_the_saved_identity(tmp_path):
     import json
     import sqlite3
 
@@ -335,7 +346,21 @@ def test_v1_generation_metadata_and_fixed_slice_do_not_gain_new_default_fields(t
     runs = tmp_path / "runs.sqlite"
     original = seed_generation(runs, now=NOW, as_of=AS_OF)
     expected = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "subject_plan": {
+            "1234": {
+                "scope": "stock",
+                "model_ids": [
+                    "company_financials",
+                    "company_growth",
+                    "technical_analysis",
+                    "external_assessment",
+                    "market_context",
+                ],
+                "related_subjects": [],
+            },
+            "market": {"scope": "market", "model_ids": ["market_context"], "related_subjects": []},
+        },
         "generation_id": "fixed-synthetic",
         "as_of": "2026-10-23",
         "evaluation_time": "2026-10-25T08:59:00Z",
@@ -354,7 +379,7 @@ def test_v1_generation_metadata_and_fixed_slice_do_not_gain_new_default_fields(t
     )
     fixed = read_model_inputs(original.generation_id, subjects=("1234", "market"), path=runs)
     raw = fixed.model_dump(mode="json")
-    assert "subject_plan" not in raw
+    assert raw["subject_plan"] == expected["subject_plan"]
     assert ModelInputSlice.model_validate(raw).model_dump(mode="json") == raw
 
 
@@ -559,8 +584,7 @@ def test_market_display_does_not_invent_metadata_for_partial_rows(row):
     assert _project_market_context(original, full_result_ref="unused") == original
 
 
-@pytest.mark.parametrize("schema_version", [1, 2])
-def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path, schema_version):
+def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path):
     from baibai_engine.machine_analysis.generation.contracts import (
         GenerationSubject,
         ModelInputSlice,
@@ -612,8 +636,7 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
             **saved.model_dump(),
             "subjects": subjects,
             "models": models,
-            "schema_version": schema_version,
-            "subject_plan": plan if schema_version == 2 else None,
+            "subject_plan": plan,
         }
     )
     before = saved.model_dump_json()
@@ -631,11 +654,7 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
     )
     assert visits == len(saved.models)
     assert set(view["securities"]) == {"1234", *additional_tickers}
-    projected = (
-        view["market_context"]
-        if schema_version == 1
-        else view["shared_subjects"]["market"]["models"]["market_context"]
-    )
+    projected = view["shared_subjects"]["market"]["models"]["market_context"]
     index = next(i for i, m in enumerate(saved.models) if m.subject == "market")
     assert projected["full_result_ref"] == f"/inputs/generation/models/{index}/payload"
     assert projected["reading"]["series"][0]["read_semantics"] == {"vintage_cutoff": None}
@@ -643,10 +662,9 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
     assert saved.model_dump_json() == before
 
 
-@pytest.mark.parametrize("schema_version", [1, 2])
 @pytest.mark.parametrize("shared_input", [False, True])
 def test_native_descriptor_is_compact_in_research_and_refers_to_exact_generation(
-    tmp_path, schema_version, shared_input
+    tmp_path, shared_input
 ):
     import hashlib
     import json
@@ -721,8 +739,7 @@ def test_native_descriptor_is_compact_in_research_and_refers_to_exact_generation
         update={
             "generation_id": "native-input-reference",
             "inputs": {**original.inputs, "financial": financial},
-            "schema_version": schema_version,
-            "subject_plan": plan if schema_version == 2 else None,
+            "subject_plan": plan,
         }
     )
     publish_generation(generation, path=runs)

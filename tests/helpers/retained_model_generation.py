@@ -11,7 +11,11 @@ from baibai_engine.machine_analysis.generation.contracts import (
 )
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
-from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
+from tests.helpers.model_generation import (
+    fixture_plan,
+    indexed_fixture_selection,
+    publish_generation,
+)
 
 
 def seed_generation(path, *, now, as_of, with_price_path=False):
@@ -45,6 +49,8 @@ def seed_generation(path, *, now, as_of, with_price_path=False):
         )
     )
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="fixed-synthetic",
         as_of=as_of,
         evaluation_time=now - timedelta(minutes=1),

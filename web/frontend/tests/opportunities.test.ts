@@ -24,7 +24,7 @@ const item = {
   ],
   comparison_quote_price: '100', current_value_per_share: '125', value_discount: '0.2', value_upside: '0.25',
   scenarios: [{
-    label: '基本', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1',
+    label: '基本', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1', price_return_fraction: '0.1',
   }],
 } satisfies OpportunityItem
 
@@ -89,8 +89,8 @@ describe('published opportunities', () => {
       expected_return: '0.00049', probability_of_gain: '0.999999', probability_kind: 'observed',
       rationale: '原本では約1.230億円、前年同期は8.50%。', evidence: [{ label: '資料1.09（第1.5版）' }],
       scenarios: [
-        { label: '1.5%を想定', terminal_value: '10.02', distributions: '0.00', profit_per_share: '-10.50', return_fraction: '-0.123', probability: '0.2' },
-        { label: '回復', terminal_value: '20.05', distributions: '1.05', profit_per_share: '10.50', return_fraction: '0.1', probability: '0.8' },
+        { label: '1.5%を想定', terminal_value: '10.02', distributions: '0.00', profit_per_share: '-10.50', return_fraction: '-0.123', price_return_fraction: '-0.123', probability: '0.2' },
+        { label: '回復', terminal_value: '20.05', distributions: '1.05', profit_per_share: '10.50', return_fraction: '0.1', price_return_fraction: '0.0895', probability: '0.8' },
       ],
     }
     const list = renderRawMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null,
@@ -161,9 +161,9 @@ describe('published opportunities', () => {
       quote_price: '2318', comparison_quote_price: '2217.63', current_value_per_share: '2072.3',
       scenarios: [
         { label: '採算改善が定着', terminal_value: '2258.81', distributions: '109.4', profit_per_share: '50.21',
-          return_fraction: '0.02166091458153580672993960311' },
+          return_fraction: '0.02166091458153580672993960311', price_return_fraction: '-0.0255349439171700' },
         { label: '減産・原価高', terminal_value: '2007.83', distributions: '109.4', profit_per_share: '-200.77',
-          return_fraction: '-0.08661345987920621225194132873' },
+          return_fraction: '-0.08661345987920621225194132873', price_return_fraction: '-0.1338093183779120' },
       ],
     },
     {
@@ -171,9 +171,9 @@ describe('published opportunities', () => {
       quote_price: '37.76', comparison_quote_price: null, current_value_per_share: '35.58',
       scenarios: [
         { label: '販売減を補う', terminal_value: '35.58', distributions: '3.84', profit_per_share: '1.66',
-          return_fraction: '0.04396186440677966101694915254' },
+          return_fraction: '0.04396186440677966101694915254', price_return_fraction: '-0.0577330508474576' },
         { label: '予想下限', terminal_value: '31.09', distributions: '3.84', profit_per_share: '-2.83',
-          return_fraction: '-0.07494703389830508474576271186' },
+          return_fraction: '-0.07494703389830508474576271186', price_return_fraction: '-0.1766419491525424' },
       ],
     },
   ] satisfies OpportunityItem[])('explains distribution-inclusive gains in the existing list hint ($ticker)', report => {
@@ -188,11 +188,11 @@ describe('published opportunities', () => {
   it('notes a mixed distribution case even when the extrema receive no distribution', () => {
     const cases: OpportunityItem['scenarios'] = [
       { label: '弱気', terminal_value: '2515.43', distributions: '0.00', profit_per_share: '-102.57',
-        return_fraction: '-0.03917876241405653170359052712' },
+        return_fraction: '-0.03917876241405653170359052712', price_return_fraction: '-0.03917876241405653170359052712' },
       { label: '中心の配当条件', terminal_value: '2898.21', distributions: '52', profit_per_share: '332.21',
-        return_fraction: '0.1268945760122230710466004584' },
+        return_fraction: '0.1268945760122230710466004584', price_return_fraction: '0.1070320855614973' },
       { label: '強気', terminal_value: '3171.62', distributions: '0', profit_per_share: '553.62',
-        return_fraction: '0.2114667685255920550038197097' },
+        return_fraction: '0.2114667685255920550038197097', price_return_fraction: '0.2114667685255920550038197097' },
     ]
     const report: OpportunityItem = {
       ...item, ticker: '7481', market: 'JP', currency: 'JPY', share_class: 'ordinary', quote_price: '2618', scenarios: cases,
@@ -284,9 +284,9 @@ describe('published opportunities', () => {
         ...item, market, currency, probability_kind: 'subjective', probability_basis: '需要の仮定',
         expected_profit_per_share: '-2', expected_return: '-0.02', probability_of_gain: '0.8',
         scenarios: [
-          { label: '好転', terminal_value: '105', distributions: '0', profit_per_share: '5', return_fraction: '0.05', probability: '0.8' },
-          { label: '低迷', terminal_value: '70', distributions: '0', profit_per_share: '-30', return_fraction: '-0.3', probability: '0.2' },
-          { label: '横ばい', terminal_value: '100', distributions: '0', profit_per_share: '0', return_fraction: '0', probability: '0' },
+          { label: '好転', terminal_value: '105', distributions: '0', profit_per_share: '5', return_fraction: '0.05', price_return_fraction: '0.05', probability: '0.8' },
+          { label: '低迷', terminal_value: '70', distributions: '0', profit_per_share: '-30', return_fraction: '-0.3', price_return_fraction: '-0.3', probability: '0.2' },
+          { label: '横ばい', terminal_value: '100', distributions: '0', profit_per_share: '0', return_fraction: '0', price_return_fraction: '0', probability: '0' },
         ],
         model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
       }
@@ -320,8 +320,8 @@ describe('published opportunities', () => {
         ...item, market, currency, probability_kind: 'subjective', probability_basis: '需要の仮定',
         expected_profit_per_share: expectedProfit, expected_return: expectedReturn, probability_of_gain: gain,
         scenarios: [
-          { label: '好転', terminal_value: '105', distributions: '0', profit_per_share: '5', return_fraction: '0.05', probability: gain },
-          { label: '低迷', terminal_value: '70', distributions: '0', profit_per_share: '-30', return_fraction: '-0.3', probability: loss },
+          { label: '好転', terminal_value: '105', distributions: '0', profit_per_share: '5', return_fraction: '0.05', price_return_fraction: '0.05', probability: gain },
+          { label: '低迷', terminal_value: '70', distributions: '0', profit_per_share: '-30', return_fraction: '-0.3', price_return_fraction: '-0.3', probability: loss },
         ],
       }
       const view = parseOpportunityView({ ...frame, market, items: [entry] }, route)
@@ -415,7 +415,7 @@ describe('published opportunities', () => {
       comparison_quote_price: '3094.37647585566685', current_value_per_share: '3176.55',
       value_discount: '0.02586879606627729769718719995', value_upside: '0.02655576164875357161596189583',
       scenarios: [{ label: '比較基準（配当受取なし）', terminal_value: '3352.93', distributions: '0',
-        profit_per_share: '102.93', return_fraction: '0.03167076923076923076923076923' }],
+        profit_per_share: '102.93', return_fraction: '0.03167076923076923076923076923', price_return_fraction: '0.03167076923076923076923076923' }],
     }
     const { html: list, hint: listHint } = renderListWithHint([report])
     const { html: detail, hint: detailHint } = renderDetailWithHint(report, '割安評価')
@@ -730,7 +730,7 @@ describe('published opportunities', () => {
   it('identifies a two-year return including distributions as cumulative on list and report', () => {
     const assessment: OpportunityItem = { ...item, horizon_end: '2028-12-09', expected_profit_per_share: '16', expected_return: '0.16',
       probability_of_gain: '1', probability_kind: 'subjective', probability_basis: '仮定を固定した例。',
-      scenarios: [{ label: '基本', terminal_value: '110', distributions: '6', profit_per_share: '16', return_fraction: '0.16', probability: '1' }],
+      scenarios: [{ label: '基本', terminal_value: '110', distributions: '6', profit_per_share: '16', return_fraction: '0.16', price_return_fraction: '0.1', probability: '1' }],
     }
     const { html: list, hint } = renderListWithHint([assessment])
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
@@ -754,7 +754,7 @@ describe('published opportunities', () => {
     const scenarios = [-10, 10, 30].map((gain, index) => {
       const cash = distributions[index]
       return { label: index === 0 ? '税引後の平常現金' : '条件' + (index + 1), terminal_value: String(100 + gain), distributions: String(cash),
-        profit_per_share: String(gain + cash), return_fraction: String((gain + cash) / 100) }
+        profit_per_share: String(gain + cash), return_fraction: String((gain + cash) / 100), price_return_fraction: String(gain / 100) }
     })
     const report = { ...item, scenarios }
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
@@ -780,7 +780,7 @@ describe('published opportunities', () => {
     const render = (profits: number[]) => renderToStaticMarkup(createElement(OpportunityDetail, { item: {
       ...item, market, currency, scenarios: profits.map(profit => ({
         label: '条件' + profit, terminal_value: String(100 + profit), distributions: '0',
-        profit_per_share: String(profit), return_fraction: String(profit / 100),
+        profit_per_share: String(profit), return_fraction: String(profit / 100), price_return_fraction: String(profit / 100),
       })),
     } }))
     const html = render([-10, 0, 20])
@@ -889,7 +889,7 @@ describe('published opportunities', () => {
   it('changes only the active link when comparing candidates on the same scale', () => {
     const items = ['first', 'second'].map((assessment_id, i) => ({
       ...item, assessment_id, ticker: i ? 'BBB' : 'AAA',
-      scenarios: [item.scenarios[0], { ...item.scenarios[0], profit_per_share: '-20', terminal_value: '80', return_fraction: '-0.2' }],
+      scenarios: [item.scenarios[0], { ...item.scenarios[0], profit_per_share: '-20', terminal_value: '80', return_fraction: '-0.2', price_return_fraction: '-0.2' }],
     }))
     const list = (selected: string | null) => renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(OpportunityList, { items, selected })))
@@ -910,9 +910,9 @@ describe('published opportunities', () => {
       probability_kind: 'subjective', probability_basis: '比較用の仮定',
       scenarios: [
         { label: '僅かな損失', terminal_value: '99.999999', distributions: '0',
-          profit_per_share: '-0.000001', return_fraction: '-0.00000001', probability: '0' },
+          profit_per_share: '-0.000001', return_fraction: '-0.00000001', price_return_fraction: '-0.00000001', probability: '0' },
         { label: '僅かな利益', terminal_value: '100.000001', distributions: '0',
-          profit_per_share: '0.000001', return_fraction: '0.00000001', probability: '1' },
+          profit_per_share: '0.000001', return_fraction: '0.00000001', price_return_fraction: '0.00000001', probability: '1' },
       ],
     }
     const { items } = parseOpportunityView({ ...frame, items: [entry] }, 'us')
@@ -935,7 +935,7 @@ describe('published opportunities', () => {
     const items = inputs.map((returns, i) => ({
       ...item, assessment_id: String(i), horizon_end: i === 1 ? '2027-03-09' : item.horizon_end, scenarios: returns.map(percent => ({
         ...item.scenarios[0], terminal_value: String(100 + percent), profit_per_share: String(percent),
-        return_fraction: String(percent / 100),
+        return_fraction: String(percent / 100), price_return_fraction: String(percent / 100),
       })),
     }))
     const { html, hint } = renderListWithHint(items)
@@ -958,7 +958,7 @@ describe('published opportunities', () => {
     const html = render({
       ...item, expected_return: '0', expected_profit_per_share: '0',
       probability_of_gain: '0', probability_kind: 'subjective', probability_basis: '価格は横ばいと仮定。',
-      scenarios: [{ label: '横ばい', terminal_value: '100', distributions: '0', probability: '1', profit_per_share: '0', return_fraction: '0' }],
+      scenarios: [{ label: '横ばい', terminal_value: '100', distributions: '0', probability: '1', profit_per_share: '0', return_fraction: '0', price_return_fraction: '0' }],
     })
     expect(html).toContain('基準価格 100.00 USD</span>')
     expect(html).toContain('評価日 <time dateTime="2026-12-09">2026-12-09</time>')
@@ -976,19 +976,19 @@ describe('published opportunities', () => {
     expect(unknown).not.toContain('期待収益率')
     expect(unknown).toContain('未算出')
     const ordinary = item.scenarios[0]
-    const downside = { ...ordinary, label: '減益継続', terminal_value: '87.4999999999', profit_per_share: '-12.5000000001', return_fraction: '-0.125000000001' }
+    const downside = { ...ordinary, label: '減益継続', terminal_value: '87.4999999999', profit_per_share: '-12.5000000001', return_fraction: '-0.125000000001', price_return_fraction: '-0.125000000001' }
     const single = render({ ...item, expected_return: null, scenarios: [downside] })
     expect(single).toContain('<span aria-hidden="true">試算（累計） 減益継続：-12.5%</span>')
     expect(single).toContain('シナリオ別の1株損益（期間累計） 減益継続：約-12.5 USD（-12.5%）')
     expect(single).not.toMatch(/期待収益率|共通軸/)
     const unweighted = render({ ...item, expected_return: null, scenarios: [
-      { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
+      { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4', price_return_fraction: '0.4' }, ordinary,
       downside,
     ] })
     expect(unweighted).toContain('<span class="sr-only">条件別の1株損益（累計の最小・最大） 減益継続：約-12.5 USD（-12.5%） ／ 需要回復：40 USD（40.0%）</span>')
     expect(unweighted).toContain('<span aria-hidden="true" class="grid')
     expect(unweighted).not.toMatch(/基本：|期待収益率|勝率|利益となる確率/)
-    const tied = render({ ...item, expected_return: null, scenarios: [ordinary, { ...ordinary, label: '別の仮定', terminal_value: '108', distributions: '2' }] })
+    const tied = render({ ...item, expected_return: null, scenarios: [ordinary, { ...ordinary, label: '別の仮定', terminal_value: '108', distributions: '2', price_return_fraction: '0.08' }] })
     expect(tied.replace(/<!--.*?-->/g, '')).toContain('全2条件で同じ累計収益率 10.0%')
     expect(tied).not.toMatch(/1株損益|期待収益率|共通軸/)
     const noCases = render({ ...item, scenarios: [] })
@@ -1002,7 +1002,7 @@ describe('published opportunities', () => {
     const fixed = (terminal: string, profit: string, rate: string, gain: string) => ({
       ...item, expected_return: rate, expected_profit_per_share: profit, probability_of_gain: gain,
       probability_kind: 'subjective' as const, probability_basis: '単一ケースの比較例。',
-      scenarios: [{ ...item.scenarios[0], terminal_value: terminal, profit_per_share: profit, return_fraction: rate, probability: '1' }],
+      scenarios: [{ ...item.scenarios[0], terminal_value: terminal, profit_per_share: profit, return_fraction: rate, price_return_fraction: rate, probability: '1' }],
     })
     const rows = [
       { ...fixed('100', '0', '0', '0'), assessment_id: 'flat', ticker: 'AAA', share_class: 'A' },
@@ -1019,7 +1019,7 @@ describe('published opportunities', () => {
   it('shows different downside exposures even when two assessments have the same weighted return', () => {
     const scenario = (label: string, profit: number) => ({
       label, terminal_value: String(100 + profit), distributions: '0', probability: '0.5',
-      profit_per_share: String(profit), return_fraction: String(profit / 100),
+      profit_per_share: String(profit), return_fraction: String(profit / 100), price_return_fraction: String(profit / 100),
     })
     const render = (up: number, down: number, probabilityOfGain: string) => renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(OpportunityList, { selected: null, items: [{
@@ -1042,7 +1042,7 @@ describe('published opportunities', () => {
       probability_kind: null, probability_basis: null, probability_of_gain: null,
       expected_profit_per_share: null, expected_return: null,
       scenarios: [{ label: '減益', terminal_value: String(quote - loss), distributions: '0', probability: null,
-        profit_per_share: String(-loss), return_fraction: String(-loss / quote) }],
+        profit_per_share: String(-loss), return_fraction: String(-loss / quote), price_return_fraction: String(-loss / quote) }],
     })
     const { items } = parseOpportunityView({ ...frame, items: [
       assessment('A', 50, '62.5', 10), assessment('B', 200, '250', 20),

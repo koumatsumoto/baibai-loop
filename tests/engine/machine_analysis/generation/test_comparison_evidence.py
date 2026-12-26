@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from tests.helpers.financial_native import fixed_empty_financial_input
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
-from tests.helpers.model_generation import materialize_generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, materialize_generation, publish_generation
 
 from baibai_engine.machine_analysis.generation import query
 from baibai_engine.machine_analysis.generation.comparison_evidence import SavedComparisonEvidence
@@ -31,6 +31,8 @@ MARKET = InputSnapshot(kind="lake_release", reference="serving", sha256="a" * 64
 
 def generation(*, reference="serving", market=MARKET, as_of=DAY, evaluated=AT):
     return ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(stocks=("1234", "5678", "9999")),
         generation_id=f"models-{reference}",
         as_of=as_of,
         evaluation_time=evaluated,

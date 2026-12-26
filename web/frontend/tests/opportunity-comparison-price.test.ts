@@ -16,8 +16,8 @@ const assessed = {
   current_value_per_share: '1100', value_discount: '0.090909090909', value_upside: '0.1',
   rationale: '現金創出を確認した。', countercase: '受注が減る場合。', revisit_when: '次の開示。',
   scenarios: [
-    { label: '分配の対象外', terminal_value: '1100', distributions: '0', profit_per_share: '70', return_fraction: '0.067961165049' },
-    { label: '分配を受け取る場合', terminal_value: '1100', distributions: '30', profit_per_share: '100', return_fraction: '0.097087378641' },
+    { label: '分配の対象外', terminal_value: '1100', distributions: '0', profit_per_share: '70', return_fraction: '0.067961165049', price_return_fraction: '0.067961165049' },
+    { label: '分配を受け取る場合', terminal_value: '1100', distributions: '30', profit_per_share: '100', return_fraction: '0.097087378641', price_return_fraction: '0.067961165049' },
   ],
   evidence: [],
 } satisfies OpportunityItem

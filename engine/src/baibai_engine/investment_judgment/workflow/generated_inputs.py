@@ -27,13 +27,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.capital im
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 
-_LEGACY_COMPANY_MODELS = (
-    "company_financials",
-    "company_growth",
-    "technical_analysis",
-    "external_assessment",
-    "market_context",
-)
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
 _AFTER_REPORTED_LEASE = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
 _AFTER_PPE_REPORTED_LEASE = "operating_cash_flow_after_ppe_and_lease_repayments"
@@ -560,9 +553,7 @@ def project_generated_inputs(
     for index, model in enumerate(saved.models):
         by_subject.setdefault(model.subject, []).append((index, model))
     for ticker in saved.subjects:
-        if plan is None and ticker == "market":
-            continue
-        definition = None if plan is None else plan.get(ticker)
+        definition = plan.get(ticker)
         scope = "stock" if definition is None else definition.scope
         models: dict[str, JsonValue] = {}
         revisions: dict[str, str] = {}
@@ -587,11 +578,7 @@ def project_generated_inputs(
                 payload = deepcopy(model.payload)
             models[model.model_id] = payload
             revisions[model.model_id] = model.calculation_revision
-        expected = (
-            _LEGACY_COMPANY_MODELS
-            if plan is None
-            else (() if definition is None else definition.model_ids)
-        )
+        expected = () if definition is None else definition.model_ids
         row: dict[str, object] = {
             "calculation_revisions": revisions,
             "not_generated": [name for name in expected if name not in available],
@@ -613,50 +600,20 @@ def project_generated_inputs(
                     financial["full_result_ref"] = (
                         f"/inputs/generation/models/{financial_index}/payload"
                     )
-        if plan is None:
-            securities[ticker] = {**models, **row}
-        else:
-            row["generation_scope_status"] = (
-                "outside_generation_scope" if definition is None else "planned"
-            )
-            row["models"] = models
-            row["related_subjects"] = (
-                [] if definition is None else list(definition.related_subjects)
-            )
-            if scope == "stock":
-                securities[ticker] = row
-            else:
-                shared_subjects[ticker] = {"scope": scope, **row}
-    if plan is not None:
-        return cast(
-            dict[str, JsonValue],
-            {
-                "analysis_source": _analysis_source(saved),
-                "securities": securities,
-                "shared_subjects": shared_subjects,
-            },
+        row["generation_scope_status"] = (
+            "outside_generation_scope" if definition is None else "planned"
         )
-    common = next(
-        (
-            (i, model)
-            for i, model in by_subject.get("market", ())
-            if model.model_id == "market_context"
-        ),
-        None,
-    )
+        row["models"] = models
+        row["related_subjects"] = [] if definition is None else list(definition.related_subjects)
+        if scope == "stock":
+            securities[ticker] = row
+        else:
+            shared_subjects[ticker] = {"scope": scope, **row}
     return cast(
         dict[str, JsonValue],
         {
             "analysis_source": _analysis_source(saved),
-            "market_context": None
-            if common is None
-            else _project_market_context(
-                common[1].payload,
-                full_result_ref=f"/inputs/generation/models/{common[0]}/payload",
-            ),
-            "market_context_calculation_revision": None
-            if common is None
-            else common[1].calculation_revision,
             "securities": securities,
+            "shared_subjects": shared_subjects,
         },
     )

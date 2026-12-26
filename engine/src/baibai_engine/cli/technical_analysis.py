@@ -100,8 +100,6 @@ def _saved(args: argparse.Namespace) -> None:
             if header is None:
                 raise ValueError("unknown model generation")
             metadata = header[0]
-        if metadata.subject_plan is None:
-            raise ValueError("--all-stocks requires a saved subject plan; use --ticker for V1")
         subjects = tuple(
             sorted(
                 subject
@@ -122,9 +120,7 @@ def _saved(args: argparse.Namespace) -> None:
             models = {}
             if current is not None and current[0] == subject:
                 models = {model.model_id: model for model in current[1]}
-            definition = (
-                None if metadata.subject_plan is None else metadata.subject_plan.get(subject)
-            )
+            definition = metadata.subject_plan.get(subject)
             sections = {}
             missing = []
             for model_id, section in args.section:

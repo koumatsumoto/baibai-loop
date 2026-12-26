@@ -19,7 +19,7 @@ INDUSTRY = "industry:unlinked-survey"
 GLOBAL = "market:global"
 
 
-def seed(path, *, legacy=False, market="JP"):
+def seed(path, *, market="JP"):
     original = generation()
     plan = {
         "1234": GenerationSubject(
@@ -62,10 +62,10 @@ def seed(path, *, legacy=False, market="JP"):
         payload={"observations": [{"schedule_status": "date_reached_implementation_unconfirmed"}]},
     )
     fixed = ModelGeneration(
-        **original.model_dump(exclude={"models", "schema_version", "market"}),
+        **original.model_dump(exclude={"models", "schema_version", "market", "subject_plan"}),
         market=market,
-        schema_version=1 if legacy else 2,
-        subject_plan=None if legacy else plan,
+        schema_version=2,
+        subject_plan=plan,
         models=(*original.models, industry, social),
     )
     publish_generation(fixed, path=path)
@@ -160,16 +160,29 @@ def test_stock_and_unknown_scope_cannot_become_shared_context(tmp_path, capsys, 
     assert capsys.readouterr().out == ""
 
 
-def test_v1_scope_is_unknown_not_todays_catalog_or_inferred_market(tmp_path, capsys):
+@pytest.mark.parametrize("invalid", ["v1", "missing_version", "missing_plan"])
+def test_retired_or_incomplete_header_is_never_inferred(tmp_path, capsys, invalid):
     path = tmp_path / "runs.sqlite"
-    seed(path, legacy=True)
-    assert main(args(path)) == 0
-    old = json.loads(capsys.readouterr().out)
-    assert old["scope_status"] == "not_recorded"
-    assert old["subjects"] == []
-    assert old["next_after_subject"] is None
+    fixed = seed(path)
+    header = fixed.model_dump(mode="json", exclude={"models"})
+    if invalid == "v1":
+        header["schema_version"] = 1
+        header.pop("subject_plan")
+    elif invalid == "missing_version":
+        header.pop("schema_version")
+    else:
+        header.pop("subject_plan")
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE model_generation SET header=? WHERE generation_id=?",
+            (json.dumps(header), fixed.generation_id),
+        )
+    before = path.read_bytes()
+    assert main(args(path)) == 3
+    assert capsys.readouterr().out == ""
     assert main(args(path, "--subject", "market")) == 3
     assert capsys.readouterr().out == ""
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("mode", ["missing_store", "missing_generation", "unreadable_payload"])

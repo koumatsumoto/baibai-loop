@@ -54,7 +54,9 @@ def test_financial_model_preserves_reported_zero_and_distinguishes_missing_ratio
     market = saved.result("market_context", "1234").payload
     market["master"] = {"snapshot_date": AS_OF.isoformat(), "sector_33": "銀行業"}
     original = saved.model_dump_json()
-    full = project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
+    full = project_generated_inputs(saved)["securities"]["1234"]["models"]["company_financials"][
+        "financial"
+    ]
     assert full["reported_cash_flow_basis"]["reported_cfo_less_capex_to_market_cap"] == 0
     assert full["reported_cash_flow_basis"]["reported_fcf_period_quality"] == "exact"
     assert full["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
@@ -64,7 +66,9 @@ def test_financial_model_preserves_reported_zero_and_distinguishes_missing_ratio
     assert saved.model_dump_json() == original
     market["master"]["sector_33"] = "化学"
     assert (
-        project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
+        project_generated_inputs(saved)["securities"]["1234"]["models"]["company_financials"][
+            "financial"
+        ]
         == payload["financial"]
     )
     assert full["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 0
@@ -75,7 +79,7 @@ def test_financial_model_preserves_reported_zero_and_distinguishes_missing_ratio
 
     market["master"]["sector_33"] = "銀行業"
     market["ticker"] = "5678"
-    context = project_generated_inputs(saved)["securities"]["1234"]["company_financials"]
+    context = project_generated_inputs(saved)["securities"]["1234"]["models"]["company_financials"]
     assert context["financial"]["reported_cash_flow_basis"]["reason"] == "business_model_unverified"
 
 
@@ -101,9 +105,9 @@ def test_author_inputs_use_current_sector_for_both_directions_of_the_operating_c
     market = saved.result("market_context", "1234").payload
     market["master"] = {"snapshot_date": "2026-10-24", "sector_33": sector}
     before = saved.model_dump_json()
-    projected = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
-        "financial"
-    ]
+    projected = project_generated_inputs(saved)["securities"]["1234"]["models"][
+        "company_financials"
+    ]["financial"]
     assert saved.model_dump_json() == before
     if reason is None:
         assert projected == payload["financial"]
@@ -145,9 +149,9 @@ def test_research_labels_latest_annual_fcf_without_promoting_it_to_ttm(
         "sector_33": sector,
     }
     original = saved.model_dump_json()
-    projected = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
-        "financial"
-    ]
+    projected = project_generated_inputs(saved)["securities"]["1234"]["models"][
+        "company_financials"
+    ]["financial"]
     assert "fcf_yield" not in projected
     assert "ttm_quality_fcf_yield" not in projected
     basis = projected["reported_cash_flow_basis"] if sector == "銀行業" else projected

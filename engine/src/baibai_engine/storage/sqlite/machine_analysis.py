@@ -69,13 +69,10 @@ def register_run_clock(connection: sqlite3.Connection) -> None:
 
 def initialize_run_store(path: Path | None = None) -> int:
     with closing(connect_rw(path)) as connection:
-        current = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        current = written_schema_version(connection)
         if current == RUN_STORE_SCHEMA_VERSION:
             return current
-        tables = connection.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
-        ).fetchone()
-        if current != 0 or tables is not None:
+        if current is not None:
             raise RuntimeError(
                 "machine-analysis store uses an obsolete schema; explicit migration is required "
                 f"(found user_version={current}, expected={RUN_STORE_SCHEMA_VERSION})"
