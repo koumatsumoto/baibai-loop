@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.sec_edgar import (
@@ -48,6 +49,7 @@ class SecListingIssuer:
     directory_pointer: str
     directory_ticker: str
     reported_ticker: SecReportedTicker
+    directory_match_basis: Literal["exact_directory", "american_family"] = "exact_directory"
 
     @property
     def issuer_cik(self) -> str:
@@ -106,33 +108,62 @@ def _identities(
     return matched
 
 
+@dataclass(frozen=True, slots=True)
+class _AmericanHint:
+    """NYSE-family metadata nominates an original but does not prove its listing."""
+
+    row: SecTickerExchangeRow
+
+
+type _DirectoryCandidate = SecTickerExchangeRow | _AmericanHint | str
+
+
 def _directory_candidates(
     keys: Iterable[ListingKey], rows: tuple[SecTickerExchangeRow, ...]
-) -> dict[ListingKey, SecTickerExchangeRow | str]:
+) -> dict[ListingKey, _DirectoryCandidate]:
     keys = tuple(keys)
     identities = _identities(rows)
     counts = Counter(_issuer_key(*key) for key in keys)
-    candidates: dict[ListingKey, SecTickerExchangeRow | str] = {}
+    symbol_counts = Counter(_class_aliases(symbol)[0] for _, symbol in keys)
+    by_symbol: dict[str, list[SecTickerExchangeRow]] = defaultdict(list)
+    for row in rows:
+        by_symbol[_class_aliases(row.ticker)[0]].append(row)
+    candidates: dict[ListingKey, _DirectoryCandidate] = {}
     for key in keys:
         alias = _issuer_key(*key)
         match = identities.get(alias)
         if counts[alias] > 1 or (match is None and alias in identities):
             candidates[key] = "issuer_ambiguous"
         elif match is None:
-            candidates[key] = "issuer_not_listed"
+            same_symbol = by_symbol[alias[1]]
+            # SEC's directory can name the NYSE family for an American security.
+            # Only nominate a uniquely identified literal symbol, never a venue alias.
+            if (
+                key[0] == "XASE"
+                and symbol_counts[alias[1]] == len(same_symbol) == 1
+                and same_symbol[0].ticker == key[1]
+                and same_symbol[0].exchange.casefold() == "nyse"
+            ):
+                candidates[key] = _AmericanHint(same_symbol[0])
+            else:
+                candidates[key] = "issuer_not_listed"
         else:
             candidates[key] = match
     return candidates
 
 
-def _issuer_ciks(candidates: Iterable[SecTickerExchangeRow | str]) -> set[str]:
-    return {row.issuer_cik for row in candidates if isinstance(row, SecTickerExchangeRow)}
+def _issuer_ciks(candidates: Iterable[_DirectoryCandidate]) -> set[str]:
+    return {
+        (candidate.row if isinstance(candidate, _AmericanHint) else candidate).issuer_cik
+        for candidate in candidates
+        if not isinstance(candidate, str)
+    }
 
 
 def sec_submissions_request_scope(
     current: CurrentListingMarket, rows: tuple[SecTickerExchangeRow, ...]
 ) -> set[str]:
-    """Only unambiguous current stock/venue matches select issuers to request."""
+    """Exact matches and uniquely nominated American originals may select an issuer."""
     if current.source != ALPACA_ASSETS_SOURCE:
         raise ValueError("SEC capture requires the Alpaca US census")
     return _issuer_ciks(_directory_candidates(active_us_listing_ids(current), rows).values())
@@ -176,7 +207,7 @@ class SecListingDirectory:
     cutoff: datetime
     body_sha256: str | None
     received_at: datetime | None
-    by_listing: dict[tuple[ListingKey, str], SecTickerExchangeRow | str]
+    by_listing: dict[tuple[ListingKey, str], _DirectoryCandidate]
 
     @property
     def issuer_ciks(self) -> set[str]:
@@ -218,7 +249,8 @@ def bind_us_sec_inputs(
     submissions: Iterable[tuple[str, SecEdgarReceipt | None]],
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
     deferred_period_ciks: Set[str] = frozenset(),
-    on_bound_issuer: Callable[[str, SecEdgarReceipt, int], None] | None = None,
+    on_observed_issuer: Callable[[str, SecEdgarReceipt, int], None] | None = None,
+    on_american_hint: Callable[[str, SecListingIssuer], None] | None = None,
 ) -> USSecInputs:
     """Use Submissions to corroborate directory candidates, keeping each share class distinct."""
     if price_close_at.utcoffset() is None:
@@ -241,36 +273,70 @@ def bind_us_sec_inputs(
         raise ValueError("US SEC inputs require unique listing and instrument IDs")
     bindings: dict[str, SecListingIssuer] = {}
     unbound: dict[str, str] = {}
-    candidates: dict[str, list[tuple[int, ListingKey, str, SecTickerExchangeRow]]] = defaultdict(
-        list
-    )
+    candidates: dict[
+        str, list[tuple[int, ListingKey, str, SecTickerExchangeRow | _AmericanHint]]
+    ] = defaultdict(list)
     for position, ((key, instrument_id), candidate) in enumerate(directory.by_listing.items()):
         if isinstance(candidate, str):
             unbound[instrument_id] = candidate
         else:
-            candidates[candidate.issuer_cik].append((position, key, instrument_id, candidate))
+            row = candidate.row if isinstance(candidate, _AmericanHint) else candidate
+            candidates[row.issuer_cik].append((position, key, instrument_id, candidate))
             unbound[instrument_id] = (
                 "periodic_source_missing"
-                if candidate.issuer_cik in deferred_period_ciks
+                if row.issuer_cik in deferred_period_ciks
                 else "submissions_missing"
             )
     for cik, receipt in submissions:
         if receipt is None:
             continue
         first_position: int | None = None
-        for position, key, instrument_id, row in candidates.get(cik, ()):
-            ticker = _bound_reported_ticker(receipt, row, cutoff=cutoff)
+        for position, key, instrument_id, candidate in candidates.get(cik, ()):
+            hint = isinstance(candidate, _AmericanHint)
+            row = candidate.row if isinstance(candidate, _AmericanHint) else candidate
+            ticker = (
+                observe_reported_ticker(
+                    receipt,
+                    symbol=row.ticker,
+                    expected_cik=row.issuer_cik,
+                    expected_exchange=row.exchange,
+                    cutoff=cutoff,
+                )
+                if hint
+                else _bound_reported_ticker(receipt, row, cutoff=cutoff)
+            )
+            if hint and ticker == "exchange_not_reported":
+                # A precise American label is stronger than the generic NYSE family.
+                ticker = observe_reported_ticker(
+                    receipt,
+                    symbol=row.ticker,
+                    expected_cik=row.issuer_cik,
+                    expected_exchange="NYSE American",
+                    cutoff=cutoff,
+                )
             if isinstance(ticker, str):
                 unbound[instrument_id] = ticker
+                continue
+            association = SecListingIssuer(
+                key,
+                row.json_pointer,
+                row.ticker,
+                ticker,
+                "american_family" if hint else "exact_directory",
+            )
+            if hint:
+                # Not a security binding until the existing accepted filing cover is read.
+                unbound[instrument_id] = "precise_cover_unverified"
+                if on_american_hint is None:
+                    continue
+                on_american_hint(instrument_id, association)
             else:
                 del unbound[instrument_id]
-                bindings[instrument_id] = SecListingIssuer(
-                    key, row.json_pointer, row.ticker, ticker
-                )
-                if first_position is None:
-                    first_position = position
-        if first_position is not None and on_bound_issuer is not None:
-            on_bound_issuer(cik, receipt, first_position)
+                bindings[instrument_id] = association
+            if first_position is None:
+                first_position = position
+        if first_position is not None and on_observed_issuer is not None:
+            on_observed_issuer(cik, receipt, first_position)
     # Receipt reads follow CIK order; the prepared market model follows the listing order.
     bindings = {uid: bindings[uid] for _, uid in directory.by_listing if uid in bindings}
     alpaca_symbols: dict[str, list[str]] = {}

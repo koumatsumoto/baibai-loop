@@ -210,8 +210,8 @@ def read_sec_ticker_exchange(
             or (exchange is not None and not isinstance(exchange, str))
         ):
             return "invalid_directory"
-        if exchange:
-            result.append(SecTickerExchangeRow(cik, ticker, exchange, f"/data/{index}"))
+        # Preserve unknown venues for symbol ambiguity, never as a venue match.
+        result.append(SecTickerExchangeRow(cik, ticker, exchange or "", f"/data/{index}"))
     return tuple(result)
 
 

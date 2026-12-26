@@ -467,3 +467,109 @@ def test_no_future_roster_in_current_financial_binding():
     future = _CUTOFF + timedelta(seconds=1)
     with pytest.raises(ValueError, match="current Alpaca roster"):
         _bind(master=_master(seen=future, received=future))
+
+
+@pytest.mark.parametrize(
+    ("venue", "symbol", "directory_rows", "other_listing", "expected_hint"),
+    [
+        ("XASE", "FAMX", [[int(_CIK), "Fixture", "FAMX", "NYSE"]], None, True),
+        ("ARCX", "FAMX", [[int(_CIK), "Fixture", "FAMX", "NYSE"]], None, False),
+        ("BATS", "FAMX", [[int(_CIK), "Fixture", "FAMX", "CBOE"]], None, False),
+        ("XASE", "FAMX", [[int(_CIK), "Fixture", "FAMX", "Nasdaq"]], None, False),
+        ("XASE", "FAMX.A", [[int(_CIK), "Fixture", "FAMX-A", "NYSE"]], None, False),
+        (
+            "XASE",
+            "FAMX",
+            [[int(_CIK), "Fixture", "FAMX", "NYSE"]],
+            ("XNYS", "FAMX", "other"),
+            False,
+        ),
+        (
+            "XASE",
+            "FAMX",
+            [[int(_CIK), "Fixture", "FAMX", "NYSE"], [int(_OTHER), "Other", "FAMX", None]],
+            None,
+            False,
+        ),
+        (
+            "XASE",
+            "FAMX",
+            [[int(_CIK), "Fixture", "FAMX", "NYSE"], [int(_OTHER), "Other", "FAMX", "Nasdaq"]],
+            None,
+            False,
+        ),
+    ],
+)
+def test_american_family_hint_is_only_unique_literal_acquisition_candidate(
+    venue, symbol, directory_rows, other_listing, expected_hint
+):
+    listings = ((venue, symbol, "hint"),) + ((other_listing,) if other_listing else ())
+    matched = match_sec_directory(
+        _master(listings=listings), _directory(directory_rows), cutoff=_CUTOFF
+    )
+    hints = {}
+    result = bind_us_sec_inputs(
+        matched,
+        price_session=_SESSION,
+        price_close_at=_CLOSE,
+        submissions=[(_CIK, _submissions(symbol, venue="NYSE"))],
+        filings={},
+        on_american_hint=hints.__setitem__,
+    )
+    assert ("hint" in hints) is expected_hint
+    assert "hint" not in result.by_instrument
+    if expected_hint:
+        assert matched.issuer_ciks == {_CIK}
+        assert result.unbound["hint"] == "precise_cover_unverified"
+    else:
+        assert result.unbound["hint"] == "issuer_not_listed"
+
+
+@pytest.mark.parametrize(
+    ("symbol", "venue", "reason"),
+    [
+        ("OTHER", "NYSE", "ticker_not_reported"),
+        ("FAMX", "Nasdaq", "exchange_not_reported"),
+        ("FAMX", "NYSE Arca", "exchange_not_reported"),
+    ],
+)
+def test_american_hint_does_not_nominate_without_exact_submissions(symbol, venue, reason):
+    matched = match_sec_directory(
+        _master(listings=(("XASE", "FAMX", "hint"),)),
+        _directory([[int(_CIK), "Fixture", "FAMX", "NYSE"]]),
+        cutoff=_CUTOFF,
+    )
+    hints = {}
+    result = bind_us_sec_inputs(
+        matched,
+        price_session=_SESSION,
+        price_close_at=_CLOSE,
+        submissions=[(_CIK, _submissions(symbol, venue=venue))],
+        filings={},
+        on_american_hint=hints.__setitem__,
+    )
+    assert not hints
+    assert not result.by_instrument
+    assert not result.by_issuer
+    assert result.unbound["hint"] == reason
+
+
+def test_american_hint_accepts_precise_american_submissions_without_generic_venue():
+    matched = match_sec_directory(
+        _master(listings=(("XASE", "FAMX", "hint"),)),
+        _directory([[int(_CIK), "Fixture", "FAMX", "NYSE"]]),
+        cutoff=_CUTOFF,
+    )
+    hints = {}
+    result = bind_us_sec_inputs(
+        matched,
+        price_session=_SESSION,
+        price_close_at=_CLOSE,
+        submissions=[(_CIK, _submissions("FAMX", venue="NYSE American"))],
+        filings={},
+        on_american_hint=hints.__setitem__,
+    )
+    assert hints["hint"].directory_match_basis == "american_family"
+    assert not result.by_instrument
+    assert not result.by_issuer
+    assert result.unbound["hint"] == "precise_cover_unverified"

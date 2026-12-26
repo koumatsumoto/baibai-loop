@@ -94,7 +94,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v34"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v35"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -544,7 +544,7 @@ def _read_fixed(
     remaining = _MAX_REUSED_SUBMISSIONS_BYTES
     retained: list[tuple[int, int, str]] = []
 
-    def keep_bound_issuer(cik: str, receipt: SecEdgarReceipt, position: int) -> None:
+    def keep_observed_issuer(cik: str, receipt: SecEdgarReceipt, position: int) -> None:
         nonlocal remaining
         industries[cik] = observe_sec_issuer_industry(receipt, expected_cik=cik, cutoff=cutoff)
         ref = identity_receipts[cik]
@@ -569,6 +569,7 @@ def _read_fixed(
 
     # Bind issuer-sized originals as they arrive; retain the smallest exact financial matches,
     # not every issuer's raw JSON. The read wave and reuse cache bound the live bodies.
+    american_hints: dict[str, SecListingIssuer] = {}
     sec = bind_us_sec_inputs(
         matched,
         price_session=target.price_session,
@@ -581,16 +582,21 @@ def _read_fixed(
         ),
         filings={},
         deferred_period_ciks=proof.submissions.keys() - by_cik.keys(),
-        on_bound_issuer=keep_bound_issuer,
+        on_observed_issuer=keep_observed_issuer,
+        on_american_hint=american_hints.__setitem__,
     )
     stocks: dict[str, list[tuple[str, SecListingIssuer]]] = defaultdict(list)
-    for instrument_id, binding in sec.by_instrument.items():
+    for instrument_id, binding in (*sec.by_instrument.items(), *american_hints.items()):
         stocks[binding.issuer_cik].append((instrument_id, binding))
 
     type _Input = tuple[
-        str, SecIssuerReceipts, SecIssuerFinancialObservations, SecEdgarReceipt | None
+        str, SecIssuerReceipts, SecIssuerFinancialObservations | None, SecEdgarReceipt | None
     ]
-    type _Output = tuple[SecIssuerFinancialObservations | None, dict[str, USFinancialOperands]]
+    type _Output = tuple[
+        SecIssuerFinancialObservations | None,
+        dict[str, USFinancialOperands],
+        dict[str, SecListingIssuer],
+    ]
 
     def replay_one(job: _Input) -> _Output:
         cik, refs, initial, recent = job
@@ -600,50 +606,90 @@ def _read_fixed(
             try:
                 recent = read_json(refs.submissions, SecEdgarQuery("submissions", cik))
             except (OSError, ValueError, LakePublishError):
-                return None, {}
+                return None, {}, {}
         try:
             native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
         except (OSError, ValueError, LakePublishError):
-            return None, {}
+            return None, {}, {}
         if native is None:
-            return None, {}
+            return None, {}, {}
         if isinstance(native, str):
-            return replace(
-                initial, periodic=native
-            ), {}  # Supersede the old quarter for this issuer.
+            return (replace(initial, periodic=native) if initial is not None else None), {}, {}
         selected, filing_metadata, amended_years = native
         primary = filing_metadata.primary_document
         period, year = selected.periodic, selected.preceding_year
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
             # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
-            return replace(initial, periodic="annual_amendment_unresolved"), {}
+            return (
+                (
+                    replace(initial, periodic="annual_amendment_unresolved")
+                    if initial is not None
+                    else None
+                ),
+                {},
+                {},
+            )
         if year is not None and year.report_end in amended_years:
             year = None  # Quarterly statements and quarter-end equity remain independently valid.
+        cover = refs.filings[period.filing.accession].cover
+        original_cover = None
+        if cover is not None:
+            try:
+                cover_bytes = body(cover)
+            except (OSError, ValueError, LakePublishError):
+                pass  # Exact directory associations can still use verified issuer facts.
+            else:
+                original_cover = SecFilingCoverCapture(
+                    cover.url,
+                    cover.url,
+                    cover.received_at,
+                    200,
+                    True,
+                    False,
+                    cover.body_sha256,
+                    cover_bytes,
+                )
+        cover_observations: dict[str, SecCoverSecurity] = {}
+        if original_cover is not None:
+            cover_reader = SecFilingCoverReader(original_cover, period.filing, primary, cutoff)
+            for instrument_id, association in stocks[cik]:
+                if association.listing_key[0] in US_PRIMARY_VENUES:
+                    cover_match = cover_reader.observe(association)
+                    if isinstance(cover_match, SecCoverSecurity):
+                        cover_observations[instrument_id] = cover_match
+        promoted = {
+            instrument_id: association
+            for instrument_id, association in stocks[cik]
+            if instrument_id in american_hints
+            and (cover_witness := cover_observations.get(instrument_id)) is not None
+            and cover_witness.common_stock is True
+            and cover_witness.symbol == association.listing_key[1]
+            and cover_witness.primary_mic == "XASE"
+        }
+        admitted = [
+            (instrument_id, association)
+            for instrument_id, association in stocks[cik]
+            if instrument_id not in american_hints or instrument_id in promoted
+        ]
+        if not admitted:
+            return None, {}, {}
         (replayed,) = observe_sec_issuer_financials(
-            tuple(binding.reported_ticker for _, binding in stocks[cik]),
+            tuple(binding.reported_ticker for _, binding in admitted),
             {cik: period},
             cutoff=cutoff,
         )
-        observed_issuer = replace(replayed, symbols=initial.symbols)
-        balance_only = isinstance(period, SecFiscalYearInput) and period.prior_year is None
-        issuer_without_cover = None if balance_only else observed_issuer
-        cover = refs.filings[period.filing.accession].cover
-        if cover is None:
-            return issuer_without_cover, {}
-        try:
-            cover_bytes = body(cover)
-        except (OSError, ValueError, LakePublishError):
-            return issuer_without_cover, {}
-        original_cover = SecFilingCoverCapture(
-            cover.url,
-            cover.url,
-            cover.received_at,
-            200,
-            True,
-            False,
-            cover.body_sha256,
-            cover_bytes,
+        if promoted and replayed.periodic_accession != period.filing.accession:
+            # The family hint needs an accepted filing, not merely a usable cover.
+            admitted = [(uid, binding) for uid, binding in admitted if uid not in promoted]
+            promoted = {}
+            if not admitted:
+                return None, {}, {}
+        observed_issuer = replace(
+            replayed, symbols=tuple(sorted(binding.listing_key[1] for _, binding in admitted))
         )
+        balance_only = isinstance(period, SecFiscalYearInput) and period.prior_year is None
+        if original_cover is None:
+            return (None if balance_only else observed_issuer), {}, {}
         industry = _issuer_industry(industries.get(cik), recent, cik=cik, cutoff=cutoff)
         margin_applicable = (
             None
@@ -726,12 +772,9 @@ def _read_fixed(
                 actual_clocks.append(witness.publicly_observed_by.observed_at)
 
         operands: dict[str, USFinancialOperands] = {}
-        cover_reader = SecFilingCoverReader(original_cover, period.filing, primary, cutoff)
-        for instrument_id, association in stocks[cik]:
-            if association.listing_key[0] not in US_PRIMARY_VENUES:
-                continue
-            observed = cover_reader.observe(association)
-            if not isinstance(observed, SecCoverSecurity):
+        for instrument_id, _ in admitted:
+            observed = cover_observations.get(instrument_id)
+            if observed is None:
                 continue
             operands[instrument_id] = USFinancialOperands(
                 issuer_cik=cik,
@@ -741,14 +784,15 @@ def _read_fixed(
                 operating_margin_applicable=margin_applicable,
                 equity=equity if not balance_only or observed.common_stock is True else None,
                 annual=annual_amount,
+                listing_cover_witness=observed if instrument_id in promoted else None,
             )
         if balance_only and not any(stock.equity is not None for stock in operands.values()):
             # No comparable statements or usable balance independently worth publishing.
-            return None, {}
-        return observed_issuer, operands
+            return None, {}, {}
+        return observed_issuer, operands, promoted
 
     work = (
-        (cik, refs, sec.by_issuer[cik], reusable.pop(cik, None))
+        (cik, refs, sec.by_issuer.get(cik), reusable.pop(cik, None))
         for cik, refs in sorted(by_cik.items())
         if cik in stocks and refs.submissions is not None
     )
@@ -769,13 +813,23 @@ def _read_fixed(
         refs_to_read = (refs.submissions, refs.companyfacts, *originals, *q4)
         return sum(ref.size for ref in refs_to_read if ref)
 
-    for observation, issuer_operands in _ordered_read_waves(
+    for observation, issuer_operands, promoted in _ordered_read_waves(
         work, replay_one, width=width, weight=bytes_for
     ):
         if observation is not None:
             validated = True
             sec.by_issuer[observation.issuer_cik] = observation
+        for instrument_id, association in promoted.items():
+            sec.by_instrument[instrument_id] = association
+            del sec.unbound[instrument_id]
         operands.update(issuer_operands)
+    # Preserve the existing listing order even when a family hint is admitted later.
+    sec = replace(
+        sec,
+        by_instrument={
+            uid: sec.by_instrument[uid] for _, uid in matched.by_listing if uid in sec.by_instrument
+        },
+    )
     if not validated:
         return None
     if unavailable:
