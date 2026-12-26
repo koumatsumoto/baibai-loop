@@ -188,7 +188,7 @@ def test_sqlite_user_prefix_is_not_sqlite_internal_schema(tmp_path):
         assert path.read_bytes() == before
 
 
-def test_real_sqlite_internal_sequence_alone_keeps_the_unwritten_contract(tmp_path):
+def test_internal_catalog_is_evidence_of_a_previously_written_store(tmp_path):
     path = tmp_path / "only-internal.sqlite"
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("CREATE TABLE example (value INTEGER PRIMARY KEY AUTOINCREMENT)")
@@ -198,8 +198,35 @@ def test_real_sqlite_internal_sequence_alone_keeps_the_unwritten_contract(tmp_pa
         ]
 
     before = path.read_bytes()
-    with closing(application_read.connect_read_only(path)) as connection:
-        assert read.written_schema_version(connection) is None
-        assert load_ledger_document(connection) is None
-    assert read.read_rows(path, "SELECT * FROM ledger_meta") == []
+    with closing(read.connect_read_only(path)) as connection:
+        assert read.written_schema_version(connection) == 0
+        with pytest.raises(LedgerSchemaError, match="incomplete"):
+            load_ledger_document(connection)
+    for owner in READERS[1:]:
+        with pytest.raises(RuntimeError, match="schema"):
+            owner(path).close()
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        read.read_rows(path, "SELECT * FROM ledger_meta")
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "foreign_owner", ["CREATE VIEW unrelated_view AS SELECT 1", "PRAGMA application_id = 42"]
+)
+def test_table_free_database_owned_or_prepared_elsewhere_is_not_unwritten(tmp_path, foreign_owner):
+    path = tmp_path / "foreign.sqlite"
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(foreign_owner)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+    before = path.read_bytes()
+    with closing(read.connect_read_only(path)) as connection:
+        assert read.written_schema_version(connection) == 0
+        with pytest.raises(LedgerSchemaError, match="incomplete"):
+            load_ledger_document(connection)
+    assert read.is_unwritten_database(path) is False
+    for owner in READERS[1:]:
+        with pytest.raises(RuntimeError, match="schema"):
+            owner(path).close()
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        read.read_rows(path, "SELECT * FROM ledger_meta")
     assert path.read_bytes() == before

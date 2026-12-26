@@ -84,16 +84,26 @@ def test_app_publication_rejects_obsolete_replacement_after_initialization(
 
 
 @pytest.mark.parametrize(
-    ("version", "has_table"), [(0, False), (0, True), (APPLICATION_SCHEMA_VERSION - 1, True)]
+    ("version", "setup"),
+    [
+        (0, ""),
+        (0, "CREATE TABLE unknown_owner(value TEXT)"),
+        (0, "CREATE VIEW unknown_owner AS SELECT 1"),
+        (0, "PRAGMA application_id = 42"),
+        (
+            0,
+            "CREATE TABLE old_sequence(value INTEGER PRIMARY KEY AUTOINCREMENT); DROP TABLE old_sequence;",
+        ),
+        (APPLICATION_SCHEMA_VERSION - 1, "CREATE TABLE unknown_owner(value TEXT)"),
+    ],
 )
-def test_app_read_bootstrap_and_append_agree_on_current_admission(tmp_path, version, has_table):
+def test_app_read_bootstrap_and_append_agree_on_current_admission(tmp_path, version, setup):
     path = tmp_path / "app.sqlite"
     with closing(sqlite3.connect(path)) as db, db:
         db.execute(f"PRAGMA user_version={version}")
-        if has_table:
-            db.execute("CREATE TABLE unknown_owner(value TEXT)")
+        db.executescript(setup)
     before = path.read_bytes()
-    if version == 0 and not has_table:
+    if version == 0 and not setup:
         with closing(connect_read_only(path)) as db:
             assert written_schema_version(db) is None
         with pytest.raises(RuntimeError, match="append requires the current existing schema"):
