@@ -60,7 +60,7 @@ def project_economic_coordinates(
     sector: str | None,
     as_of: date,
     growth: CompanyGrowthReader,
-    review_unmatched_recovery: bool,
+    review_independent_price_gap: bool,
     reported_cash_cutoff: datetime | None = None,
 ) -> tuple[list[EconomicCoordinate], str | None]:
     # 業種不明は比較群ではない。元の財務モデルは照会できるが、座標は公表しない。
@@ -86,7 +86,7 @@ def project_economic_coordinates(
     if not pricing_valid:
         cap = None
     y = _number(earnings.get("earnings_yield")) if pricing_valid else None
-    price_input_reason = recovery_price_reason = None
+    price_input_reason = independent_price_reason = None
     if earnings_read is not None and _positive(earnings_read.price_yen) is not None:
         share_gap = (
             earnings_read.unavailable_reason
@@ -109,8 +109,8 @@ def project_economic_coordinates(
         reason = earnings_read.unavailable_reason
         if share_gap or (older_price and reason == "stale_price"):
             price_input_reason = reason
-        # 親会社利益の未取得は、独立した営業回復の価格確認を妨げない。
-        recovery_price_reason = (
+        # 親会社利益の未取得は、独立した営業回復や報告CFの価格確認を妨げない。
+        independent_price_reason = (
             "stale_price"
             if older_price and reason == "unavailable_annual_profit"
             else price_input_reason
@@ -259,15 +259,15 @@ def project_economic_coordinates(
                     recovery_price = _ratio(improvement, cap)
                     recovery_period = quarter if variant == "quarter" else annual
                     if (
-                        review_unmatched_recovery
+                        review_independent_price_gap
                         and cap is None
-                        and recovery_price_reason is not None
+                        and independent_price_reason is not None
                         and expected_date is not None
                         and expected_date <= as_of
                         and recovery_period is not None
                         and recovery_period.period_end <= as_of
                     ):
-                        review_reason = recovery_price_reason
+                        review_reason = independent_price_reason
                     if _is_positive(recovery_price):
                         coordinates.append(
                             EconomicCoordinate(
@@ -307,16 +307,18 @@ def project_economic_coordinates(
                     business_group=f"{sector}:reported_profit_book",
                 )
             )
-    if (
-        reported_cash_cutoff is not None
-        and (
-            cash := _reported_cash_coordinate(
-                financial, sector=sector, cap=cap, as_of=as_of, cutoff=reported_cash_cutoff
-            )
+    if reported_cash_cutoff is not None:
+        cash, cash_review = _reported_cash_coordinate(
+            financial,
+            sector=sector,
+            cap=cap,
+            as_of=as_of,
+            cutoff=reported_cash_cutoff,
+            price_review=independent_price_reason if review_independent_price_gap else None,
         )
-        is not None
-    ):
-        coordinates.append(cash)
+        if cash is not None:
+            coordinates.append(cash)
+        review_reason = review_reason or cash_review
     return coordinates, review_reason or uncertainty or expansion_issue or recovery_issue
 
 
@@ -327,11 +329,9 @@ def _reported_cash_coordinate(
     cap: float | None,
     as_of: date,
     cutoff: datetime,
-) -> EconomicCoordinate | None:
-    """同じ年次書類の設備取得後報告CF。持続的な普通株主CFではない。"""
-    if cap is None or financial.get("ttm_quality_fcf_yield") != "exact":
-        return None
-    financial_cap = _positive(financial.get("market_cap"))
+    price_review: str | None,
+) -> tuple[EconomicCoordinate | None, str | None]:
+    """同じ年次の設備取得後報告CF。持続的な普通株主CFではない。"""
     flows = _object(financial.get("edinet_reported_flows"))
     scope = _text(flows.get("consolidation_basis"))
     period = _object(flows.get("filing_fiscal_period"))
@@ -340,13 +340,11 @@ def _reported_cash_coordinate(
     try:
         stamp = filing_submitted_at(submitted) if submitted else None
     except ValueError:
-        return None
+        return None, None
     doc_id = _text(financial.get("edinet_source_doc_id"))
     reasons = (_text(financial.get("edinet_failure_reasons")) or "").split(",")
     if (
-        financial_cap is None
-        or not isclose(cap, financial_cap, rel_tol=1e-12, abs_tol=0)
-        or flows.get("period_kind") != "annual"
+        flows.get("period_kind") != "annual"
         or flows.get("amount_unit") != "JPY"
         or scope not in {"consolidated", "non_consolidated"}
         or scope != financial.get("consolidation_basis")
@@ -363,19 +361,17 @@ def _reported_cash_coordinate(
         or stamp > cutoff
         or ENTITY_SCALE_MISMATCH in reasons
     ):
-        return None
+        return None, None
     quality = _object(flows.get("annual_quality"))
     if any(
         quality.get(key) != "exact" for key in ("operating_cash_flow", "free_cash_flow", "sales")
     ):
-        return None
+        return None, None
     amounts = _object(flows.get("amounts"))
     sales = _positive(amounts.get("sales"))
     cfo = _number(amounts.get("operating_cash_flow"))
     capex = _number(amounts.get("capex"))
     fcf = _positive(amounts.get("free_cash_flow"))
-    saved_yield = _positive(financial.get("fcf_yield"))
-    price_value = _ratio(fcf, cap)
     margin = _ratio(fcf, sales)
     if (
         cfo is None
@@ -383,19 +379,35 @@ def _reported_cash_coordinate(
         or capex < 0
         or fcf is None
         or cfo - capex != fcf
+        or margin is None
+    ):
+        return None, None
+    # 価格座標だけが不足したとき、原額の根拠から既存の不足理由を引き継ぐ。
+    # 未確定な時価や利回りの代わりに推定値を作らない。
+    if cap is None:
+        return None, price_review
+    financial_cap = _positive(financial.get("market_cap"))
+    saved_yield = _positive(financial.get("fcf_yield"))
+    price_value = _ratio(fcf, cap)
+    if (
+        financial.get("ttm_quality_fcf_yield") != "exact"
+        or financial_cap is None
+        or not isclose(cap, financial_cap, rel_tol=1e-12, abs_tol=0)
         or saved_yield is None
         or price_value is None
         or not isclose(saved_yield, price_value, rel_tol=1e-12, abs_tol=0)
-        or margin is None
     ):
-        return None
-    return EconomicCoordinate(
-        path_id=REPORTED_CASH_GENERATION,
-        variant=f"reported_annual_{scope}",
-        price_value=price_value,
-        business_value=margin,
-        price_group=f"market:reported_annual_fcf:{scope}",
-        business_group=f"{sector}:reported_annual_fcf_margin:{scope}",
+        return None, None
+    return (
+        EconomicCoordinate(
+            path_id=REPORTED_CASH_GENERATION,
+            variant=f"reported_annual_{scope}",
+            price_value=price_value,
+            business_value=margin,
+            price_group=f"market:reported_annual_fcf:{scope}",
+            business_group=f"{sector}:reported_annual_fcf_margin:{scope}",
+        ),
+        None,
     )
 
 

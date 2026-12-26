@@ -302,7 +302,7 @@ def test_annual_conflict_prevents_pricing_old_profit_but_preserves_reported_peri
             sector="海運業",
             as_of=date(2026, 11, 14),
             growth=CompanyGrowthReader(history.payload),
-            review_unmatched_recovery=False,
+            review_independent_price_gap=False,
         )
         return [path["variant"] for path in paths if path["path_id"] == "earning_power"]
 

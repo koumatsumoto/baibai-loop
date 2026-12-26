@@ -429,13 +429,13 @@ def test_current_selection_id_and_digest_preserve_published_rows():
     selection = evaluate_discovery_rows(meta, tickers=("1234", "9999"), rows={"1234": row})
     assert (
         discovery_publication_id(meta.generation_id)
-        == "selection-economic-fixed-opportunity-discovery-v5"
+        == "selection-economic-fixed-opportunity-discovery-v6"
     )
     payload = TypeAdapter(ScreeningSelection).dump_python(selection, mode="json")
-    assert payload["result"]["policy"] == {"method": "opportunity-discovery-v5"}
+    assert payload["result"]["policy"] == {"method": "opportunity-discovery-v6"}
     assert (
         sha256(canonical_json(payload).encode()).hexdigest()
-        == "72385180f2a4903526d5c47355329284b745320422e87e716ca209c4db2dd0c6"
+        == "9ce244052cf5f891524e4e30429f43eed6edeac7132c8a45fda6cbee99c40300"
     )
     # 後継予定の原本なしなら旧v4との違いは方法の版だけ。
     previous_shape = deepcopy(payload)
@@ -1052,6 +1052,99 @@ def test_reported_cash_generation_unavailable_does_not_erase_other_paths(section
     # 既存の経路を金融業/未分類等の従来の意味で評価し、cashの不足だけで消さない。
     if section != "master":
         assert active(result, "earning_power") is not None
+
+
+def _reported_cash_price_gap_payload(*, reason="missing_capital_basis"):
+    data = _reported_cash_payload()
+    data.pop("company_growth")
+    data["market_context"]["master"]["is_common_stock"] = True
+    financial = data["company_financials"]["financial"]
+    earnings = data["company_financials"]["earnings_price"]
+    earnings.update(
+        earnings_yield=None,
+        profit_ttm_yen=None,
+        profit_components=[],
+        unavailable_reason=reason,
+    )
+    financial.update(fcf_yield=None, ttm_quality_fcf_yield="unavailable")
+    if reason in {"stale_price", "unavailable_annual_profit"}:
+        earnings["price_date"] = "2026-01-04"
+    else:
+        earnings.update(shares_ex_treasury=None, market_cap_yen=None)
+        financial["market_cap"] = None
+    return data
+
+
+@pytest.mark.parametrize(
+    ("reason", "review"),
+    [
+        ("missing_capital_basis", "missing_capital_basis"),
+        (
+            "indeterminate_treasury_after_later_issued_observation",
+            "indeterminate_treasury_after_later_issued_observation",
+        ),
+        (
+            "indeterminate_treasury_after_capital_action",
+            "indeterminate_treasury_after_capital_action",
+        ),
+        ("stale_price", "stale_price"),
+        ("unavailable_annual_profit", "stale_price"),
+    ],
+)
+def test_reported_cash_price_gap_is_input_review_without_coordinate(reason, review):
+    data = _reported_cash_price_gap_payload(reason=reason)
+    before = deepcopy(data)
+    result = project(data)
+    assert data == before
+    assert result["financial_state"] == "input_unresolved"
+    assert result["screening_lane"] == "input_review"
+    assert f"financial:{review}" in result["missing"]
+    assert result["matched_paths"] == {"financial": [], "growth": []}
+    assert result["coordinates"] == []
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("master", "is_common_stock", None),
+        ("master", "sector_33", "銀行業"),
+        ("master", "snapshot_date", "2026-01-06"),
+        ("financial", "edinet_source_doc_id", "another-doc"),
+        ("financial", "edinet_source_submit_datetime", "2026-01-05 21:01"),
+        ("financial", "edinet_failure_reasons", "entity_scale_mismatch"),
+        ("financial", "consolidation_basis", "non_consolidated"),
+        ("flows", "period_kind", "interim"),
+        ("flows", "amount_unit", "USD"),
+        ("amounts", "capex", None),
+        ("amounts", "capex", 300),
+        ("amounts", "sales", 0),
+        ("amounts", "free_cash_flow", 0),
+        ("quality", "free_cash_flow", "approximated"),
+        ("earnings", "unavailable_reason", "unknown_price_gap"),
+        ("earnings", "price_date", "2026-01-04"),
+        ("earnings", "shares_ex_treasury", 0.0),
+        ("earnings", "price_yen", 0.0),
+    ],
+)
+def test_reported_cash_gap_requires_same_exact_source_and_explicit_price_reason(
+    section, field, value
+):
+    data = _reported_cash_price_gap_payload()
+    financial = data["company_financials"]["financial"]
+    flows = financial["edinet_reported_flows"]
+    sections = {
+        "master": data["market_context"]["master"],
+        "financial": financial,
+        "flows": flows,
+        "amounts": flows["amounts"],
+        "quality": flows["annual_quality"],
+        "earnings": data["company_financials"]["earnings_price"],
+    }
+    sections[section][field] = value
+    result = project(data)
+    assert result["screening_lane"] == "no_current_hypothesis"
+    assert result["coordinates"] == []
+    assert not any(reason.startswith("financial:") for reason in result["missing"])
 
 
 def test_listed_successor_plan_preserves_economic_rows_and_source_identity():

@@ -535,10 +535,11 @@ def test_prior_lineage_does_not_admit_an_ambiguous_or_mismatched_publication(tmp
     assert runs.read_bytes() == before
 
 
-def test_prior_lineage_does_not_interpret_older_policy_rows(tmp_path):
+@pytest.mark.parametrize("method", ["opportunity-discovery-v4", "opportunity-discovery-v5"])
+def test_prior_lineage_does_not_interpret_older_policy_rows(tmp_path, method):
     pointer = _lake("prior")
     _, runs = _files(tmp_path, pointer)
-    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v4")
+    identity = seed_previous_selection_method(runs, "models-prior", method)
     with closing(sqlite3.connect(runs)) as db, db:
         (payload,) = db.execute("SELECT payload_gzip FROM screening_selection").fetchone()
         body = json.loads(gzip.decompress(payload))

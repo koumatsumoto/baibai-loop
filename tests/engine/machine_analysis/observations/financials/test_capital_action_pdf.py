@@ -214,3 +214,191 @@ def test_late_disclosure_reader_respects_both_publication_and_exact_receipt_cuto
         assert subject.read_capital_action_observations(
             conn, as_of=date(2026, 11, 12), tickers=["7640"], known_at=receipt
         ).completed["7640"] == (action,)
+
+
+# Synthetic equivalents of the two observed table orders. No inferred treasury
+# or gross totals are emitted by either source format.
+ISSUE_HEADER = (
+    "2026年6月期決算短信〔日本基準〕(非連結)2026年8月10日"
+    "上場会社名株式会社例示上場取引所東コード番号5838URLhttps://example.invalid"
+    "1.2026年6月期の業績(2025年7月1日～2026年6月30日)"
+)
+ISSUE_Q1_HEADER = (
+    "2027年6月期第１四半期決算短信〔日本基準〕(非連結)2026年11月10日"
+    "上場会社名株式会社例示上場取引所東コード番号5838URLhttps://example.invalid"
+    "1.2027年6月期第1四半期の業績(2026年7月1日～2026年9月30日)"
+)
+ISSUE_FY_PAGE = (
+    "株式会社例示（5838）(重要な後発事象)(一般募集による新株式の発行)"
+    "当社は、上場にあたり、次のとおり新株式の発行を決議し、2026年7月5日に払込が完了いたしました。"
+    "2発行する株式の種類及び数:普通株式15,000株3発行価格:100円"
+    "9払込期日:2026年7月5日10資金の使途:運転資金"
+)
+ISSUE_Q1_PAGE = (
+    "(1)募集株式の種類及び数普通株式21,500株(2)払込金額1株につき100円"
+    "(3)払込期日2026年10月5日(4)割当先及び割当株式数証券会社21,500株"
+    "(重要な後発事象の注記)(第三者割当による新株式の発行)"
+    "当社は、上場いたしました。この上場にあたり、第三者割当増資による"
+    "新株式の発行を下記のとおり決議し、2026年10月5日に払込が完了いたしました。"
+    "株式会社例示（5838）"
+)
+ISSUE_CLOCK = datetime(2026, 11, 12, tzinfo=UTC)
+
+
+def _issue_pdf(monkeypatch, texts):
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            return self.text
+
+    class Reader:
+        def __init__(self, data):
+            self.pages = [Page(text) for text in texts]
+
+    monkeypatch.setattr(subject, "PdfReader", Reader)
+
+
+def parse_issue(monkeypatch, texts, *, as_of=date(2026, 11, 12), known_at=ISSUE_CLOCK):
+    _issue_pdf(monkeypatch, texts)
+    return subject.extract_capital_action_observation(
+        b"%PDF-synthetic-issue",
+        source_url=URL,
+        received_at=ISSUE_CLOCK,
+        as_of=as_of,
+        known_at=known_at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("header", "page", "quantity", "period_end", "paid_on", "published_on"),
+    [
+        (
+            ISSUE_HEADER,
+            ISSUE_FY_PAGE,
+            15000,
+            date(2026, 6, 30),
+            date(2026, 7, 5),
+            date(2026, 8, 10),
+        ),
+        (
+            ISSUE_Q1_HEADER,
+            ISSUE_Q1_PAGE,
+            21500,
+            date(2026, 9, 30),
+            date(2026, 10, 5),
+            date(2026, 11, 10),
+        ),
+    ],
+)
+def test_completed_ordinary_issue_is_delta_not_total(
+    monkeypatch, header, page, quantity, period_end, paid_on, published_on
+):
+    value = parse_issue(monkeypatch, [header, page])
+    assert isinstance(value, subject.CompletedOrdinaryIssueDelta)
+    assert (
+        value.issued_shares_delta,
+        value.source_period_end,
+        value.paid_on,
+        value.published_on,
+    ) == (quantity, period_end, paid_on, published_on)
+    assert value.effective_date == paid_on
+    assert value.received_at == ISSUE_CLOCK
+    assert value.disclosure_number == "20260930543771"
+    assert not hasattr(value, "issued_shares")
+    assert not hasattr(value, "treasury_shares")
+    assert parse_issue(monkeypatch, [header, page], as_of=paid_on) is None
+    assert parse_issue(monkeypatch, [header, page], known_at=ISSUE_CLOCK.replace(day=11)) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("払込が完了いたしました", "払込を予定しております"),
+        ("2026年7月5日に", "2026年7月6日に"),
+        ("2026年7月5日", "2026年6月30日"),
+        ("2026年7月5日", "2026年8月11日"),
+        ("普通株式15,000株", "優先株式15,000株"),
+        ("普通株式15,000株", "普通株式0株"),
+        ("普通株式15,000株", "普通株式1,50株"),
+        ("普通株式15,000株", "普通株式15,000株(予定)"),
+        ("当社は、", "当社の子会社は、"),
+        ("当社は、", "当社は、連結子会社の"),
+        ("株式会社例示（5838）", "株式会社他社（5838）"),
+        ("(重要な後発事象)", "(株主資本の金額に著しい変動があった場合の注記)"),
+        ("(一般募集による新株式の発行)", "(新株予約権の発行)"),
+        ("(一般募集による新株式の発行)", "(第三者割当による新株式の発行)"),
+    ],
+)
+def test_issue_delta_requires_actual_issuer_ordinary_payment_after_period(
+    monkeypatch, before, after
+):
+    assert parse_issue(monkeypatch, [ISSUE_HEADER, ISSUE_FY_PAGE.replace(before, after)]) is None
+
+
+def test_ordinary_issue_rejects_ambiguous_period_and_multiple_tables(monkeypatch):
+    assert (
+        parse_issue(
+            monkeypatch, [ISSUE_HEADER.replace("2026年6月30日", "2026年7月1日"), ISSUE_FY_PAGE]
+        )
+        is None
+    )
+    assert (
+        parse_issue(monkeypatch, [ISSUE_HEADER.replace("5838URL", "5839URL"), ISSUE_FY_PAGE])
+        is None
+    )
+    assert parse_issue(monkeypatch, [ISSUE_HEADER, ISSUE_FY_PAGE, ISSUE_FY_PAGE]) is None
+    assert (
+        parse_issue(
+            monkeypatch,
+            [ISSUE_HEADER, ISSUE_FY_PAGE + "2発行する株式の種類及び数:普通株式8,000株3発行価格"],
+        )
+        is None
+    )
+
+
+def test_reader_classifies_completed_ordinary_delta_only_after_receipt(tmp_path, monkeypatch):
+    action = parse_issue(monkeypatch, [ISSUE_HEADER, ISSUE_FY_PAGE])
+    assert isinstance(action, subject.CompletedOrdinaryIssueDelta)
+    with closing(open_connection(tmp_path / "market.sqlite")) as conn, conn:
+        bundle = create_bundle(
+            conn, "capital_actions", ISSUE_CLOCK.date(), ISSUE_CLOCK, (("pdf:20260930543771", URL),)
+        )
+        retain_bundle_response(
+            conn,
+            bundle,
+            "pdf:20260930543771",
+            JPXResponse(URL, ISSUE_CLOCK, "application/pdf", b"%PDF-synthetic-issue"),
+        )
+        complete_bundle(conn, bundle)
+        prior = subject.read_capital_action_observations(
+            conn, as_of=ISSUE_CLOCK.date(), tickers=["5838"], known_at=ISSUE_CLOCK.replace(day=11)
+        )
+        assert prior.completed == prior.listed_successor_plans == {}
+        current = subject.read_capital_action_observations(
+            conn, as_of=ISSUE_CLOCK.date(), tickers=["5838"], known_at=ISSUE_CLOCK
+        )
+        assert current.completed["5838"] == (action,)
+        assert not current.listed_successor_plans
+
+
+def test_completed_classification_extracts_pages_once(monkeypatch):
+    count = 0
+
+    def texts(content):
+        nonlocal count
+        count += 1
+        return [ISSUE_HEADER, ISSUE_FY_PAGE.replace("（", "(").replace("）", ")")]
+
+    monkeypatch.setattr(subject, "_capital_pdf_texts", texts)
+    # The helper normally normalizes source text; use the same canonical period separator.
+    value = subject.extract_capital_action_observation(
+        b"%PDF-synthetic-issue",
+        source_url=URL,
+        received_at=ISSUE_CLOCK,
+        as_of=ISSUE_CLOCK.date(),
+        known_at=ISSUE_CLOCK,
+    )
+    assert isinstance(value, subject.CompletedOrdinaryIssueDelta)
+    assert count == 1

@@ -20,7 +20,10 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CapitalAction,
+    CompletedOrdinaryIssueDelta,
+)
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
 
@@ -95,7 +98,7 @@ def test_complete_share_basis_does_not_stay_in_input_review(expansion):
     assert not any(k.startswith("financial:") for k in after["missing"])
 
 
-def native_generation(*, completed_action):
+def native_generation(*, completed_action, delta=False):
     action = CapitalAction(
         ticker="1001",
         issued_shares=130,
@@ -107,6 +110,18 @@ def native_generation(*, completed_action):
         disclosure_number="synthetic-completed-conversion",
         description="completed common-share conversion",
     )
+    if delta:
+        action = CompletedOrdinaryIssueDelta(
+            ticker=action.ticker,
+            issued_shares_delta=30,
+            source_period_end=date(2025, 3, 31),
+            paid_on=action.effective_date,
+            published_on=date(2025, 7, 2),
+            received_at=action.received_at,
+            source_url=action.source_url,
+            source_sha256=action.source_sha256,
+            disclosure_number=action.disclosure_number,
+        )
     release = InputRelease(release_id="capital-review-fixture", manifest_sha256="b" * 64)
     return materialize_generation(
         generate_models(
@@ -161,3 +176,21 @@ def test_normal_generation_retains_action_unknown_in_review_not_pricing():
         assert cf["earnings_price"][key] is None
     assert cf["capital_action_evidence"][0]["issued_shares"] == 130
     assert fixed.model_dump_json() == before
+
+
+def test_normal_generation_exposes_delta_source_without_inventing_new_basis():
+    fixed = native_generation(completed_action=True, delta=True)
+    row = project_discovery_row("1001", models=fixed.models, metadata=fixed)
+    assert row["screening_lane"] == "input_review"
+    assert row["coordinates"] == []
+    assert row["capital_action"]["observations"] == 1
+    assert [s for s in row["missing"] if s.startswith("financial:")] == [f"financial:{REASON}"]
+    cf = next(model.payload for model in fixed.models if model.model_id == "company_financials")
+    assert cf["earnings_price"]["unavailable_reason"] == REASON
+    assert cf["earnings_price"]["market_cap_yen"] is None
+    source = cf["capital_action_evidence"][0]
+    assert source["description"] == "completed_post_period_ordinary_issue_delta"
+    assert source["issued_shares_delta"] == 30
+    assert source["paid_on"] == "2025-07-01"
+    assert source["source_period_end"] == "2025-03-31"
+    assert "issued_shares" not in source

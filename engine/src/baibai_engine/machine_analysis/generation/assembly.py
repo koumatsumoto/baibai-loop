@@ -27,7 +27,9 @@ from baibai_engine.machine_analysis.observations.external_assessments.history im
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
     MonexEPSReceipt,
 )
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CompletedCapitalAction,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     CashBridgeSources,
 )
@@ -60,7 +62,7 @@ class CompanyModelInputs:
     comparisons: Sequence[FilingComparisons] = ()
     pdf_statements: Sequence[PdfStatement] = ()
     forecast_pdfs: Sequence[ForecastPdfEvidence] = ()
-    capital_actions: Sequence[CapitalAction] = ()
+    capital_actions: Sequence[CompletedCapitalAction] = ()
     cash_bridge_sources: CashBridgeSources | None = None
     market_context: dict[str, object] | None = None
 

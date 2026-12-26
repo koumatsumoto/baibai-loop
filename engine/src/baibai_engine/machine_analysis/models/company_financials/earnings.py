@@ -21,7 +21,9 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
     _actual_rows,
     _ttm_components,
 )
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CompletedCapitalAction,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     AccountingPeriodKey,
@@ -132,7 +134,7 @@ def earnings_price(
     as_of: date,
     ttm_rules: TTMRules,
     pdf_selection: PdfFinancialSelection | None = None,
-    capital_actions: Sequence[CapitalAction] = (),
+    capital_actions: Sequence[CompletedCapitalAction] = (),
     edinet: EdinetMetricRecord | None = None,
 ) -> EarningsPrice:
     """同一基準へ揃えた株数と価格で時価総額を作り、年間利益を一度だけ割る。

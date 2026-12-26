@@ -242,7 +242,7 @@ def test_multi_pdf_bundle_is_not_known_until_its_final_capture(tmp_path, mocker)
     )
     mocker.patch.object(
         capital_action_pdf,
-        "extract_completed_conversion",
+        "_extract_completed_conversion",
         side_effect=lambda content, **_: conversion if content == conversion_body else None,
     )
     _fake_parser(mocker, ((plan_body, plan),))
