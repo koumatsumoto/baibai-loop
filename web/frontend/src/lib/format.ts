@@ -6,6 +6,13 @@ type ReportCurrency = OpportunityItem['currency']
 
 export const EMPTY = '—'
 
+// Shared by HTML numeric values and SVG chart labels. Only one formatted value
+// qualifies: not report prose, dates, identifiers or a range.
+const formattedDecimal = /^((?:約)?[-+−]?[￥¥$]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.)([0-9]+)((?: (?:JPY|USD)|円|[%％])?(?:(?:超|未満)(?:の(?:利益|損失))?)?)$/
+export function formattedDecimalParts(text: string) {
+  return formattedDecimal.exec(text)
+}
+
 const JST = 'Asia/Tokyo'
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
