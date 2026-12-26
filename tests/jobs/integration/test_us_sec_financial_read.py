@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 from botocore.exceptions import ReadTimeoutError
+from pydantic import TypeAdapter
 from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_sec_filing_cover as cover
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec
@@ -340,8 +341,17 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
             False,
         ),
         (":recipe:native-fiscal-v33", "Common Stock", True),
+        (":recipe:native-fiscal-v34", "Common Stock", True),
     ],
-    ids=["legacy", "v29", "v30-cover", "v31-debt-cover", "v32-rights-cover", "v33-equity"],
+    ids=[
+        "legacy",
+        "v29",
+        "v30-cover",
+        "v31-debt-cover",
+        "v32-rights-cover",
+        "v33-equity",
+        "v34-parent-equity",
+    ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe, quarter_cover_title, current_common
@@ -374,7 +384,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v34"
+    assert result.reference == bundle + ":recipe:native-fiscal-v35"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -1707,3 +1717,179 @@ def test_unavailable_required_index_never_falls_back(target, originals, monkeypa
     assert (
         read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
     )
+
+
+def _american_replay_fixture(store, target, period, original_cover, cutoff, case):
+    """Extend the held synthetic issuer to include a separate American security."""
+    saved = read_sec_intake_current(store)
+    cik = period.filing.issuer_cik
+    refs = saved.checkpoint.issuers[cik]
+    recent = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
+    native = json.loads(recent.body)
+    native["tickers"].append("FAMX")
+    native["exchanges"].append("NYSE")
+    recent_ref = _save_sec_original(store, replace(recent, body=json.dumps(native).encode()))
+    directory = sec._directory([*sec._ALPHABET, [int(cik), "Fixture Inc.", "FAMX", "NYSE"]])
+    directory_ref = _save_sec_original(store, directory)
+    target = replace(
+        target,
+        listing=sec._master(listings=(*sec._STANDARD_LISTINGS, ("XASE", "FAMX", "hint"))),
+    )
+    original_cover_rows = cover._row("Common Stock", symbol="GOOG", venue="Nasdaq")
+    title, exchange = {
+        "valid": ("Common Stock, $2.50 par value", "NYSE American"),
+        "wrong_venue": ("Common Stock", "NYSE"),
+        "noncommon": ("Preferred Stock", "NYSE American"),
+        "unknown_class": ("Capital Stock", "NYSE American"),
+        "ambiguous": ("Common Stock", "NYSE American"),
+        "wrong_symbol": ("Common Stock", "NYSE American"),
+        "future": ("Common Stock", "NYSE American"),
+        "missing_cover": ("Common Stock", "NYSE American"),
+    }[case]
+    rows = original_cover_rows + cover._row(
+        title, symbol="OTHER" if case == "wrong_symbol" else "FAMX", venue=exchange, ref="american"
+    )
+    contexts = cover._context(cik=cik) + cover._context(ref="american", cik=cik)
+    if case == "ambiguous":
+        rows += cover._row(title, symbol="FAMX", venue=exchange, ref="other")
+        contexts += cover._context(ref="other", cik=cik)
+    raw = cover._capture(rows, contexts=contexts).body
+    source_cover = original_cover.model_copy(
+        update={
+            "body_sha256": sha256(raw).hexdigest(),
+            "size": len(raw),
+            "received_at": cutoff + timedelta(seconds=1)
+            if case == "future"
+            else original_cover.received_at,
+        }
+    )
+    write_sec_original(store, source_cover, raw)
+    filing = refs.filings[period.filing.accession].model_copy(
+        update={
+            "cover": None if case == "missing_cover" else source_cover,
+        }
+    )
+    identity = saved.checkpoint.identity.model_copy(
+        update={
+            "listing_sha256": target.listing_sha256,
+            "directory": directory_ref,
+            "submissions": {cik: recent_ref},
+        }
+    )
+    native_refs = refs.model_copy(
+        update={
+            "submissions": recent_ref,
+            "filings": refs.filings | {period.filing.accession: filing},
+        }
+    )
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(update={"identity": identity, "issuers": {cik: native_refs}}),
+        previous=saved,
+    )
+    return target, source_cover
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "valid",
+        "wrong_venue",
+        "noncommon",
+        "unknown_class",
+        "ambiguous",
+        "wrong_symbol",
+        "future",
+        "missing_cover",
+    ],
+)
+def test_american_hint_only_attaches_after_same_filing_visible_common_cover(
+    target, originals, case
+):
+    store, period, original_cover, cutoff = originals
+    exact = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    target, cover_ref = _american_replay_fixture(
+        store, target, period, original_cover, cutoff, case
+    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert exact is not None
+    assert result is not None
+    assert result.reference.endswith(":recipe:native-fiscal-v35")
+    # The existing direct exact associations survive even if their cover is not usable.
+    assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
+    if case == "valid":
+        assert result.sec.by_instrument["hint"].listing_key == ("XASE", "FAMX")
+        assert result.sec.by_instrument["hint"].directory_match_basis == "american_family"
+        assert result.sec.by_issuer[sec._CIK].symbols == ("FAMX", "GOOG", "GOOGL")
+        assert "hint" not in result.sec.unbound
+        stock = result.operands_by_instrument["hint"]
+        witness = stock.listing_cover_witness
+        assert stock.common_stock is True
+        assert stock.equity.amount_usd == 80
+        assert stock.annual.amount_usd == 140
+        assert stock.capitalization is None
+        assert witness.symbol == "FAMX"
+        assert witness.primary_mic == "XASE"
+        assert witness.issuer_cik == sec._CIK
+        assert witness.accession == period.filing.accession
+        assert witness.security_title == "Common Stock, $2.50 par value"
+        assert witness.body_sha256 == cover_ref.body_sha256
+        assert witness.received_at == cover_ref.received_at
+        adapter = TypeAdapter(type(result))
+        serialized = adapter.dump_json(result)
+        assert adapter.validate_json(serialized, strict=True) == result
+        # A family association must not decode with the actual witness omitted or null.
+        for missing in ("omitted_witness", "null_witness", "omitted_operand"):
+            malformed = json.loads(serialized)
+            if missing == "omitted_witness":
+                del malformed["operands_by_instrument"]["hint"]["listing_cover_witness"]
+            elif missing == "null_witness":
+                malformed["operands_by_instrument"]["hint"]["listing_cover_witness"] = None
+            else:
+                del malformed["operands_by_instrument"]["hint"]
+            with pytest.raises(ValueError, match="exact admitted filing cover"):
+                adapter.validate_json(json.dumps(malformed), strict=True)
+        model = project_us_listing_financials(
+            "hint",
+            ("XASE", "FAMX"),
+            price_session=target.price_session,
+            cutoff=cutoff,
+            sec=result.sec,
+            operands_by_instrument=result.operands_by_instrument,
+        ).model
+        assert (
+            model.payload["operands"]["listing_cover_witness"]["body_sha256"]
+            == cover_ref.body_sha256
+        )
+        assert model.payload["directory_match_basis"] == "american_family"
+        with pytest.raises(ValueError, match="exact admitted filing cover"):
+            replace(
+                result,
+                operands_by_instrument={
+                    **result.operands_by_instrument,
+                    "hint": replace(
+                        stock, listing_cover_witness=replace(witness, primary_mic="XNYS")
+                    ),
+                },
+            )
+        for bad_accession in (None, "0000000000-26-000001"):
+            malformed = json.loads(serialized)
+            malformed["sec"]["by_issuer"][sec._CIK]["periodic_accession"] = bad_accession
+            with pytest.raises(ValueError, match="exact admitted filing cover"):
+                adapter.validate_json(json.dumps(malformed), strict=True)
+        malformed = json.loads(serialized)
+        malformed["sec"]["by_instrument"]["hint"]["directory_match_basis"] = "exact_directory"
+        with pytest.raises(ValueError, match="exact admitted filing cover"):
+            adapter.validate_json(json.dumps(malformed), strict=True)
+    else:
+        assert "hint" not in result.sec.by_instrument
+        assert "hint" not in result.operands_by_instrument
+        assert result.sec.unbound["hint"] == "precise_cover_unverified"
+        assert result.sec.by_issuer[sec._CIK].symbols == exact.sec.by_issuer[sec._CIK].symbols
+    if case not in {"future", "missing_cover"}:
+        direct = result.operands_by_instrument["us:alpaca:class-c"]
+        assert direct.listing_cover_witness is None
+        assert (
+            replace(direct, reference=exact.reference)
+            == exact.operands_by_instrument["us:alpaca:class-c"]
+        )

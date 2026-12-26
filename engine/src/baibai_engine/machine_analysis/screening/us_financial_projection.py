@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pydantic import TypeAdapter
 
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import SecCoverSecurity
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecIssuerFinancialObservations,
 )
@@ -21,7 +22,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v14"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v15"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +41,7 @@ class USFinancialOperands:
     equity: USQuarterEndEquity | None = None
     annual: USTTMOperatingIncome | None = None
     capitalization: USIssuerCapitalization | None = None
+    listing_cover_witness: SecCoverSecurity | None = None
 
 
 _ISSUER = TypeAdapter(SecIssuerFinancialObservations)
@@ -59,7 +61,14 @@ class USFinancialPublicationInput:
         # bundle as a freshly built handoff, independently of when they arrived.
         if not self.reference.strip():
             raise ValueError("US financial input requires a fixed SEC source")
-        for operand in self.operands_by_instrument.values():
+        for instrument_id, binding in self.sec.by_instrument.items():
+            if binding.directory_match_basis == "american_family":
+                operand = self.operands_by_instrument.get(instrument_id)
+                if operand is None or operand.listing_cover_witness is None:
+                    raise ValueError(
+                        "American listing hint requires its exact admitted filing cover"
+                    )
+        for instrument_id, operand in self.operands_by_instrument.items():
             if operand.reference != self.reference:
                 raise ValueError("US stock operands differ from the fixed SEC source")
             if any(
@@ -67,6 +76,33 @@ class USFinancialPublicationInput:
                 for amount in (operand.annual, operand.equity, operand.capitalization)
             ):
                 raise ValueError("US stock operands include an amount for a different issuer")
+            witness = operand.listing_cover_witness
+            if witness is not None:
+                association = self.sec.by_instrument.get(instrument_id)
+                issuer = self.sec.by_issuer.get(operand.issuer_cik)
+                if (
+                    association is None
+                    or association.directory_match_basis != "american_family"
+                    or issuer is None
+                    or association.issuer_cik != operand.issuer_cik
+                    or witness.issuer_cik != operand.issuer_cik
+                    or association.listing_key != ("XASE", witness.symbol)
+                    or witness.primary_mic != "XASE"
+                    or association.directory_ticker != witness.symbol
+                    or association.reported_ticker.symbol != witness.symbol
+                    or witness.common_stock is not True
+                    or operand.common_stock is not True
+                    or witness.received_at.utcoffset() is None
+                    or operand.available_at.utcoffset() is None
+                    or not witness.received_at <= operand.available_at <= self.sec.cutoff
+                    or issuer.periodic_accession != witness.accession
+                    or (
+                        operand.equity is not None and operand.equity.accession != witness.accession
+                    )
+                ):
+                    raise ValueError(
+                        "American listing hint requires its exact admitted filing cover"
+                    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +153,10 @@ def project_us_listing_financials(
             raise ValueError("US stock operands require a receipt clock")
         if operands.available_at > cutoff:
             operands = None
+    if association.directory_match_basis == "american_family" and (
+        operands is None or operands.listing_cover_witness is None
+    ):
+        raise ValueError("American listing hint requires its exact admitted filing cover")
     common_stock = operands.common_stock if operands else None
     discovery = evaluate_us_financial_discovery(
         listing[1],
@@ -141,6 +181,11 @@ def project_us_listing_financials(
             "issuer_cik": issuer.issuer_cik,
             "directory_sha256": sec.directory_sha256,
             "directory_pointer": association.directory_pointer,
+            **(
+                {"directory_match_basis": "american_family"}
+                if association.directory_match_basis == "american_family"
+                else {}
+            ),
             "submissions_ticker": association.reported_ticker.symbol,
             "submissions_ref": association.reported_ticker.identity_ref,
             "submissions_sha256": association.reported_ticker.body_sha256,
@@ -149,7 +194,15 @@ def project_us_listing_financials(
                 mode="json",
                 exclude={"year_end_release"} if issuer.year_end_release is None else None,
             ),
-            "operands": _OPERANDS.dump_python(operands, mode="json") if operands else None,
+            "operands": _OPERANDS.dump_python(
+                operands,
+                mode="json",
+                exclude={"listing_cover_witness"}
+                if operands.listing_cover_witness is None
+                else None,
+            )
+            if operands
+            else None,
         },
     )
     return USListingFinancialResult(discovery, model, common_stock)

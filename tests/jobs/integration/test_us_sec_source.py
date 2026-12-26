@@ -435,3 +435,25 @@ def test_optional_source_uses_the_existing_single_attempt_boto_paths(target, mon
     assert source.capture_identity(target, deadline=target.price_close_at) == "unchanged"
     assert len(starts) == 2
     assert set(observed) == {"get_checked_object", "get_verified_object", "head", "put_file"}
+
+
+def test_american_directory_hint_uses_existing_identity_and_periodic_request_budget(monkeypatch):
+    target = USSecDailyTarget(
+        sec_fixture._master(listings=(("XASE", "FAMX", "hint"),)), sec_fixture._CLOSE
+    )
+    monkeypatch.setattr(
+        sec_fixture, "_ALPHABET", [[int(sec_fixture._CIK), "Fixture", "FAMX", "NYSE"]]
+    )
+    store = _Store()
+    source, starts = _source(store, target)
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    assert len(starts) == 2  # One directory and one issuer submission, not a new source.
+    first, _ = _days(target)
+    saved, plan = source.queue_periodic_filings(
+        target,
+        deadline=target.price_close_at,
+        expected_index_days=[first],
+        max_filings=1,
+    )
+    assert plan.requested == ((sec_fixture._CIK, _ACCESSION),)
+    assert saved.checkpoint.pending == plan.requested
