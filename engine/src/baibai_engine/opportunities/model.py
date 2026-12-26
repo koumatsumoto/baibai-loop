@@ -4,7 +4,7 @@ import hashlib
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,13 @@ from pydantic import (
 )
 
 from baibai_engine.opportunities.public_evidence import projected_public_permalink
+from baibai_engine.opportunities.public_view import (
+    OpportunityEvidence,
+    OpportunityItem,
+    OpportunityModelAssessment,
+    OpportunityReportContext,
+    OpportunityScenario,
+)
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
 from baibai_engine.primitives.stocks import PrimaryUSVenue, normalize_ticker
@@ -91,8 +98,10 @@ class Evidence(_Record):
             raise ValueError("use a public HTTPS permalink without credentials, or label only")
         return value
 
-    def public_view(self) -> dict[str, str | None]:
-        return {"label": self.label, "public_url": projected_public_permalink(self.public_url)}
+    def public_view(self) -> OpportunityEvidence:
+        return OpportunityEvidence(
+            label=self.label, public_url=projected_public_permalink(self.public_url)
+        )
 
 
 class Scenario(_Record):
@@ -259,7 +268,7 @@ class OpportunityAssessment(_Record):
         canonical = encode_json(self.model_dump(mode="json"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def draft_public_view(self) -> dict[str, Any]:
+    def draft_public_view(self) -> OpportunityItem:
         """Show an unsigned preview of this assessment's public fields."""
         return _public_assessment_view(self, self.digest())
 
@@ -289,50 +298,27 @@ class ReviewedOpportunity(_Record):
     def assessment_id(self) -> str:
         return self.review.assessment_sha256
 
-    def public_view(self) -> dict[str, Any]:
+    def public_view(self) -> OpportunityItem:
         """Project only public fields; percentage-like results are fractional decimal strings."""
         return _public_assessment_view(self.assessment, self.assessment_id)
 
 
-def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> dict[str, Any]:
+def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> OpportunityItem:
     quote = a.quote_price
-    out = a.model_dump(
-        mode="json",
-        include={
-            "market",
-            "ticker",
-            "company_name",
-            "sector",
-            "share_class",
-            "primary_mic",
-            "currency",
-            "as_of",
-            "quote_date",
-            "quote_price",
-            "horizon_end",
-            "conclusion",
-            "report_context",
-            "rationale",
-            "countercase",
-            "revisit_when",
-            "gi_effect",
-            "model_assessments",
-            "current_value_per_share",
-            "probability_kind",
-            "probability_basis",
-        },
-    )
     values = []
     weighted_profit = Decimal(0)
     gain_probability = Decimal(0)
     for scenario in a.scenarios:
         profit = scenario.profit_per_share(quote)
         values.append(
-            {
-                **scenario.model_dump(mode="json"),
-                "profit_per_share": _number(profit),
-                "return_fraction": _number(profit / quote),
-            }
+            OpportunityScenario(
+                label=scenario.label,
+                terminal_value=_number(scenario.terminal_value),
+                distributions=_number(scenario.distributions),
+                probability=None if scenario.probability is None else _number(scenario.probability),
+                profit_per_share=_number(profit),
+                return_fraction=_number(profit / quote),
+            )
         )
         if scenario.probability is not None:
             weighted_profit += scenario.probability * profit
@@ -341,19 +327,60 @@ def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> dic
     weighted = a.probability_kind is not None
     v = a.current_value_per_share
     comparison = a.comparison_quote_price
-    return {
-        **out,
-        "assessment_id": assessment_id,
-        "evidence": [source.public_view() for source in a.evidence],
-        "scenarios": values,
-        "comparison_quote_price": _number(comparison) if comparison is not None else None,
-        "value_discount": _number((v - comparison) / v)
-        if comparison is not None and v is not None and v > 0
-        else None,
-        "value_upside": _number((v - comparison) / comparison)
-        if comparison is not None and v is not None
-        else None,
-        "expected_profit_per_share": _number(weighted_profit) if weighted else None,
-        "expected_return": _number(weighted_profit / quote) if weighted else None,
-        "probability_of_gain": _number(gain_probability) if weighted else None,
-    }
+    context = a.report_context
+    return OpportunityItem(
+        assessment_id=assessment_id,
+        market=a.market,
+        ticker=a.ticker,
+        company_name=a.company_name,
+        sector=a.sector,
+        share_class=a.share_class,
+        primary_mic=a.primary_mic,
+        currency=a.currency,
+        as_of=a.as_of,
+        quote_date=a.quote_date,
+        quote_price=_number(quote),
+        horizon_end=a.horizon_end,
+        conclusion=a.conclusion,
+        report_context=(
+            None
+            if context is None
+            else OpportunityReportContext(
+                company_overview=context.company_overview,
+                company_background=context.company_background,
+                finance_and_growth=context.finance_and_growth,
+            )
+        ),
+        rationale=a.rationale,
+        countercase=a.countercase,
+        revisit_when=a.revisit_when,
+        evidence=[source.public_view() for source in a.evidence],
+        gi_effect=a.gi_effect,
+        model_assessments=[
+            OpportunityModelAssessment(
+                model_id=row.model_id,
+                strength=cast(Literal[-2, -1, 0, 1, 2], row.strength),
+                confidence=row.confidence,
+                summary=row.summary,
+            )
+            for row in a.model_assessments
+        ],
+        scenarios=values,
+        probability_kind=a.probability_kind,
+        probability_basis=a.probability_basis,
+        current_value_per_share=_number(v) if v is not None else None,
+        comparison_quote_price=_number(comparison) if comparison is not None else None,
+        value_discount=(
+            _number((v - comparison) / v)
+            if comparison is not None and v is not None and v > 0
+            else None
+        ),
+        value_upside=(
+            _number((v - comparison) / comparison)
+            if comparison is not None and v is not None
+            else None
+        ),
+        expected_profit_per_share=_number(weighted_profit) if weighted else None,
+        expected_return=_number(weighted_profit / quote) if weighted else None,
+        probability_of_gain=_number(gain_probability) if weighted else None,
+    )

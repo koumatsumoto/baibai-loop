@@ -18,8 +18,8 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from baibai_engine.opportunities.public_evidence import PUBLIC_SOURCE_ROUTES
+from baibai_engine.opportunities.public_view import OpportunityView
 from baibai_web.readmodel.models import DashboardView
-from baibai_web.readmodel.opportunities import OpportunityView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
@@ -38,7 +38,7 @@ INDEPENDENT_VIEWS: Mapping[str, type[BaseModel]] = {
 }
 
 _GENERATED_HEADER = """\
-// Generated from the Python models in web/backend/src/baibai_web/readmodel/.
+// Generated from the Python serving models by web/backend/src/baibai_web/contracts_export.py.
 // Run `uv run python -m baibai_web.contracts_export` after changing those models;
 // `tools/quality/drift/check_readmodel_contract.py` refuses a stale copy.
 """

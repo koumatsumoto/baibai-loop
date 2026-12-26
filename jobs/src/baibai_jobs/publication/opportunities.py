@@ -13,9 +13,10 @@ from contextlib import ExitStack
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, Protocol
 
 from baibai_engine.opportunities.model import ReviewedOpportunity
+from baibai_engine.opportunities.public_view import OpportunityView
 from baibai_engine.opportunities.store import accept_revision, read_current
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.filesystem import write_private_bytes_new
@@ -48,20 +49,11 @@ class _ShareClassRegistrationError(ValueError):
 class ServingStore(ObjectStore, CheckedObjectMetadataReader, Protocol): ...
 
 
-class MarketView(TypedDict):
-    schema_version: Literal[1]
-    market: Market
-    status: Literal["ready", "empty"]
-    items: list[dict[str, object]]
-    generation: str
-    published_at: str
-
-
 def _version(content: dict[str, object]) -> str:
     return sha256(encode_json(content).encode()).hexdigest()
 
 
-def project_current(path: Path, market: Market, *, published_at: datetime) -> MarketView:
+def project_current(path: Path, market: Market, *, published_at: datetime) -> OpportunityView:
     """Only reviewed public views enter the projection. A missing source is not empty."""
     return _project(read_current(path, market), market, published_at=published_at)
 
@@ -76,7 +68,7 @@ def _require_reviewed_by(records: Iterable[ReviewedOpportunity], instant: dateti
 
 def _project(
     records: tuple[ReviewedOpportunity, ...], market: Market, *, published_at: datetime
-) -> MarketView:
+) -> OpportunityView:
     if market not in ("JP", "US"):
         raise ValueError("a supported market is required")
     _require_reviewed_by(records, published_at)
@@ -86,15 +78,22 @@ def _project(
         if record.assessment.current_value_per_share is not None
     ]
     status: Literal["ready", "empty"] = "ready" if items else "empty"
-    generation = _version({"schema_version": 1, "market": market, "status": status, "items": items})
-    return {
-        "schema_version": 1,
-        "market": market,
-        "status": status,
-        "items": items,
-        "generation": generation,
-        "published_at": published_at.astimezone(UTC).isoformat(),
-    }
+    generation = _version(
+        {
+            "schema_version": 1,
+            "market": market,
+            "status": status,
+            "items": [item.model_dump(mode="json") for item in items],
+        }
+    )
+    return OpportunityView(
+        schema_version=1,
+        market=market,
+        status=status,
+        items=items,
+        generation=generation,
+        published_at=published_at.astimezone(UTC),
+    )
 
 
 def _serving_key(market: Market) -> str:
@@ -135,11 +134,16 @@ def _write(store: ServingStore, key: str, payload: bytes, before: SavedObject | 
 
 
 def _publish_view(
-    view: MarketView, serving: ServingStore, before: SavedObject | None, actual: str
+    view: OpportunityView, serving: ServingStore, before: SavedObject | None, actual: str
 ) -> str:
-    generation = view["generation"]
+    generation = view.generation
     if actual != generation:
-        _write(serving, _serving_key(view["market"]), encode_json(view).encode(), before)
+        _write(
+            serving,
+            _serving_key(view.market),
+            encode_json(view.model_dump(mode="json")).encode(),
+            before,
+        )
     return generation
 
 
@@ -287,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            print(encode_json(view))
+            print(encode_json(view.model_dump(mode="json")))
             return 0
         with ExitStack() as stack:
             private = Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")

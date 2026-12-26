@@ -18,10 +18,10 @@ from baibai_engine.opportunities.model import (
     OpportunityReview,
     ReviewedOpportunity,
 )
+from baibai_engine.opportunities.public_view import OpportunityView
 from baibai_engine.primitives.perspectives import PerspectiveModel
 from baibai_jobs.cli import main as jobs_main
 from baibai_jobs.publication import opportunities
-from baibai_web.readmodel.opportunities import OpportunityView
 
 _PERSPECTIVES: list[dict[str, object]] = [
     {"model_id": model, "strength": strength, "confidence": confidence, "summary": summary}
@@ -376,14 +376,18 @@ def test_equivalent_split_basis_preserves_rates_without_reusing_old_review() -> 
                 "probability_basis": "Fixed illustrative scenario weights for unit invariance.",
             }
         )
-        return ReviewedOpportunity(
-            assessment=assessment,
-            review=OpportunityReview(
-                assessment_sha256=assessment.digest(),
-                reviewer="fixture-reviewer",
-                reviewed_at=datetime(2026, 12, 11, tzinfo=UTC),
-            ),
-        ).public_view()
+        return (
+            ReviewedOpportunity(
+                assessment=assessment,
+                review=OpportunityReview(
+                    assessment_sha256=assessment.digest(),
+                    reviewer="fixture-reviewer",
+                    reviewed_at=datetime(2026, 12, 11, tzinfo=UTC),
+                ),
+            )
+            .public_view()
+            .model_dump(mode="json")
+        )
 
     before = view(Decimal(1), "2026-12-09")
     after = view(Decimal("0.5"), "2026-12-10")

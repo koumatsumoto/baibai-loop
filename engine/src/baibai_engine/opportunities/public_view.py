@@ -1,9 +1,9 @@
-"""The authenticated read-only projection produced by Jobs, not the App exporter."""
+"""The typed public projection used by the opportunity writer and Web contract."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, field_serializer
 
 from baibai_engine.primitives.perspectives import PerspectiveModel
 from baibai_engine.primitives.stocks import PrimaryUSVenue
@@ -82,5 +82,10 @@ class OpportunityView(BaseModel):
     market: Literal["JP", "US"]
     status: Literal["ready", "empty"]
     generation: str
-    published_at: AwareDatetime
+    published_at: AwareDatetime = Field(json_schema_extra={"format": "date-time"})
     items: list[OpportunityItem]
+
+    # Publication records use the explicit UTC offset; preserve that wire spelling.
+    @field_serializer("published_at", when_used="json")
+    def _iso_publication_time(self, value: datetime) -> str:
+        return value.isoformat()
