@@ -454,6 +454,9 @@ def _metric_record_payload(
         "reported_ordinary_share_basis": asdict(record.reported_ordinary_share_basis)
         if record.reported_ordinary_share_basis is not None
         else None,
+        "reported_cash_flow_evidence": [asdict(fact) for fact in record.reported_cash_flow_evidence]
+        if record.reported_cash_flow_evidence is not None
+        else None,
         "extractor_revision": extractor_revision,
         "source_document_revision": source_document_revision,
     }

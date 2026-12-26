@@ -1,14 +1,32 @@
 """Current EDINET Lake wire preserves the reported signed evidence without aliases."""
 
-import json
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from pathlib import Path
 
+import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 from tests.helpers.lake_policy import narrow_release_policy
 
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
     decode_ordinary_share_basis,
+    decode_reported_cash_flow_evidence,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
+    parse_csv_zip_metric_record,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
+    EDINET_METRIC_REVISION,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
+    _metric_record_payload,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
+    read_edinet_metric_baseline,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
+    store_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.snapshot_contracts import EDINET_METRICS
 from baibai_engine.storage.snapshots import writer
@@ -34,21 +52,38 @@ SHARE_EVIDENCE = {
 }
 
 
-def test_current_v6_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatch):
+def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatch):
     dataset = EDINET_METRICS
-    assert dataset.contract_version == 6
+    assert dataset.contract_version == 7
     assert not dataset.legacy_read_contracts
     narrow_release_policy(monkeypatch, datasets=(dataset.name,))
     policy = release_policy_for_profile("production")
     source = tmp_path / "current.sqlite"
-    with closing(open_connection(source)) as connection, connection:
-        connection.execute(
-            "INSERT INTO edinet_metrics(asof_date,ticker,fcf_ttm,"
-            "financing_lease_repayments_cash_effect,financing_noncontrolling_dividends_cash_effect,"
-            "reported_ordinary_share_basis,ocf_unearned_revenue_cash_effect,ocf_construction_advances_cash_effect) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            ("2026-11-16", "1826", 80, -3, -5, json.dumps(SHARE_EVIDENCE), -12, -32),
+    record, payload = _native_cash_evidence()
+    assert (
+        store_edinet_metrics(
+            source,
+            NOW.date(),
+            [
+                {
+                    "ticker": "1826",
+                    "fcf_ttm": 80,
+                    "financing_lease_repayments_cash_effect": -3,
+                    "financing_noncontrolling_dividends_cash_effect": -5,
+                    "reported_ordinary_share_basis": SHARE_EVIDENCE,
+                    "ocf_unearned_revenue_cash_effect": -12,
+                    "ocf_construction_advances_cash_effect": -32,
+                    "extractor_revision": EDINET_METRIC_REVISION,
+                },
+                payload,
+            ],
         )
+        == 2
+    )
+    baseline = read_edinet_metric_baseline(source, NOW.date())
+    assert baseline is not None
+    assert baseline.rows["6466"].record == record
+    assert baseline.rows["1826"].record.reported_cash_flow_evidence is None
     mirror = tmp_path / "mirror"
     with writer.sealed_sqlite_snapshot(sqlite_path=source, mirror_root=mirror) as sealed:
         exported = writer.export_dataset_snapshot(
@@ -59,7 +94,7 @@ def test_current_v6_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
             created_at=NOW,
             build_id="current-edinet",
         )
-    assert exported.manifest.contract_version == 6
+    assert exported.manifest.contract_version == 7
     path, release = create_release(
         catalog={dataset.name: dataset},
         policy=policy,
@@ -95,8 +130,46 @@ def test_current_v6_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
         (row,) = connection.execute(
             "SELECT fcf_ttm,financing_lease_repayments_cash_effect,"
             "financing_noncontrolling_dividends_cash_effect,reported_ordinary_share_basis,"
-            "ocf_unearned_revenue_cash_effect,ocf_construction_advances_cash_effect FROM edinet_metrics"
+            "ocf_unearned_revenue_cash_effect,ocf_construction_advances_cash_effect FROM edinet_metrics WHERE ticker='1826'"
         ).fetchall()
     assert row[:3] == (80, -3, -5)
     assert decode_ordinary_share_basis(row[3]) == decode_ordinary_share_basis(SHARE_EVIDENCE)
     assert row[4:] == (-12, -32)
+    with (
+        closing(sqlite3.connect(hydrated)) as connection,
+        closing(sqlite3.connect(source)) as original,
+    ):
+        sql = "SELECT reported_cash_flow_evidence FROM edinet_metrics WHERE ticker='6466'"
+        (wire_value,) = connection.execute(sql).fetchone()
+        assert (wire_value,) == original.execute(sql).fetchone()
+        assert decode_reported_cash_flow_evidence(wire_value) == record.reported_cash_flow_evidence
+        assert connection.execute(
+            "SELECT reported_cash_flow_evidence FROM edinet_metrics WHERE ticker='1826'"
+        ).fetchone() == (None,)
+
+
+def _native_cash_evidence():
+    fixture = Path(__file__).parents[3] / "fixtures/edinet/cash_evidence/S100ZPXW.tsv"
+    record = parse_csv_zip_metric_record(
+        ticker="6466",
+        doc_id="S100ZPXW",
+        doc_type_code="120",
+        content=csv_archive(fixture.read_text()),
+        period_start=date(2025, 10, 1),
+        period_end=date(2026, 9, 30),
+    )
+    assert record.reported_cash_flow_evidence is not None
+    return record, _metric_record_payload(
+        record, extractor_revision=EDINET_METRIC_REVISION, source_document_revision="a" * 64
+    )
+
+
+def test_wrong_record_scope_cannot_replace_a_valid_cash_evidence_baseline(tmp_path):
+    source = tmp_path / "current.sqlite"
+    record, payload = _native_cash_evidence()
+    assert store_edinet_metrics(source, NOW.date(), [payload]) == 1
+    with pytest.raises(ValueError, match="outside the selected statement"):
+        store_edinet_metrics(source, NOW.date(), [{**payload, "document_type": "160"}])
+    baseline = read_edinet_metric_baseline(source, NOW.date())
+    assert baseline is not None
+    assert baseline.rows["6466"].record == record

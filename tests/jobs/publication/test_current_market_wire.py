@@ -53,7 +53,7 @@ def _publish_fixture(tmp_path, monkeypatch, *, archived):
     )
     current = LAKE_DATASETS[METRICS]
     # A synthetic obsolete wire is test-only; no production reader for it.
-    metrics = replace(current, contract_version=5, columns=current.columns[:-1])
+    metrics = replace(current, contract_version=6, columns=current.columns[:-1])
     catalog = {name: LAKE_DATASETS[name] for name in datasets}
     version = SQLITE_SCHEMA_VERSION
     with closing(sqlite3.connect(source)) as connection, connection:
@@ -189,7 +189,7 @@ def test_implicit_market_requires_current_wire_before_mutation(
     if archived:
         assert result == 1
         assert output.out == ""
-        assert "this reader accepts only v6" in output.err
+        assert "this reader accepts only v7" in output.err
         assert target.read_bytes() == before
         assert working.read_bytes() == source_before
         assert reads == dict.fromkeys(keys, 1)
@@ -216,10 +216,10 @@ def test_explicit_pin_cannot_restore_obsolete_derived_edinet_wire(tmp_path, monk
     obj = manifests[METRICS].manifest.partitions[0].objects[0]
     before = target.read_bytes()
     assert _command("hydrate", mirror, target, *pin) == 1
-    assert "this reader accepts only v6" in capsys.readouterr().err
+    assert "this reader accepts only v7" in capsys.readouterr().err
     assert target.read_bytes() == before
     assert _command("dehydrate", mirror, target, *pin) == 1
-    assert "this reader accepts only v6" in capsys.readouterr().err
+    assert "this reader accepts only v7" in capsys.readouterr().err
     assert target.read_bytes() == before
     assert sha256_file(mirror / obj.key) == obj.sha256
     assert sha256_file(mirror / pointer.manifest_key) == pointer.manifest_sha256
@@ -267,7 +267,7 @@ def test_current_machine_pull_never_upgrades_an_archived_wire(
     before = dict(store.values)
     work = tmp_path / "incoming"
     with (
-        pytest.raises(LakeReadError, match="this reader accepts only v6"),
+        pytest.raises(LakeReadError, match="this reader accepts only v7"),
         pull_current_machine(
             store, LocalMirrorSource(mirror), directory=work, portfolio_only=portfolio_only
         ),
