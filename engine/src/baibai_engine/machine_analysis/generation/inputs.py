@@ -54,6 +54,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.history im
     latest_monex,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.monex_generation import (
+    MonexEPSSeed,
     read_generation_monex_eps,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.reader import (
@@ -484,6 +485,7 @@ def read_and_generate_models(
     read_prices = partial(
         _read_market_price_inputs, path, as_of=price_through, subjects=subjects, master=master
     )
+    monex_seeds: dict[str, MonexEPSSeed] = {}
     with ExitStack() as reads, closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
         # Only fixed native EDINET waits on archives. The other lane reads the same
@@ -499,7 +501,7 @@ def read_and_generate_models(
             known_at=evaluation_time,
             archives=edinet_input.archives if edinet_input is not None else None,
             prior_observations=comparison_evidence.observations(
-                tickers=subjects, known_at=evaluation_time
+                tickers=subjects, known_at=evaluation_time, monex_seeds=monex_seeds
             )
             if comparison_evidence is not None
             else (),
@@ -549,6 +551,7 @@ def read_and_generate_models(
             latest=latest,
             cutoff=monex_window.received_through,
             as_of=monex_window.as_of,
+            prior_usable=monex_seeds,
         )
 
     def companies() -> Iterator[CompanyModelInputs]:

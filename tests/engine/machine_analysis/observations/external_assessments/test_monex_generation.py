@@ -24,6 +24,9 @@ from baibai_engine.machine_analysis.observations.external_assessments.history im
     MonexGenerationWindow,
     latest_monex,
 )
+from baibai_engine.machine_analysis.observations.external_assessments.monex_receipt import (
+    project_monex_eps,
+)
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import monex
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
@@ -97,7 +100,7 @@ def test_seal_reads_only_unique_selected_bodies_and_reuses_one_identity_checked_
     assert capsys.readouterr().err.strip() == (
         "model inputs: phase=monex_fiscal_eps eligible=4 indexed_days=2 unique_body_reads=3 "
         f"decoded_bodies=2 decoded_bytes={len(current.body) + len(prior.body)} "
-        "ambiguous=1 failed=1 accepted=2"
+        "ambiguous=1 failed=1 accepted=2 reused_usable=0"
     )
     assert {t: r.receipt_id for t, r in result.items()} == {
         "7203": current.receipt_id,
@@ -241,3 +244,61 @@ def test_single_cutoff_and_day_pair_keep_distinct_payloads_in_runs(tmp_path):
         assert stored.payload == result.model_dump(mode="json")
         assert ExternalAssessment.model_validate(stored.payload) == result
     assert "monex_fiscal_eps" not in models[0][1].model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    "case", ["same", "new_receipt", "changed_price", "attempt_mismatch", "ambiguous", "missing"]
+)
+def test_verified_prior_usable_can_only_replace_the_unique_exact_current_operand(
+    tmp_path, case, capsys
+):
+    prior = receipt("7203")
+    prior_price = decode_attempt((prior,))
+    assert prior_price is not None
+    seed = monex_generation.MonexEPSSeed(
+        prior_price,
+        project_monex_eps(prior, ticker="7203", cutoff=NOW, expected_prices=prior_price),
+    )
+    current = receipt("7203") if case == "new_receipt" else prior
+    price = decode_attempt((current,))
+    assert price is not None
+    if case == "changed_price":
+        price = price.model_copy(update={"pbr": 123456.0})
+    if case == "attempt_mismatch":
+        seed = monex_generation.MonexEPSSeed(
+            seed.prices, seed.receipt.model_copy(update={"attempt_id": receipt("7203").attempt_id})
+        )
+    unavailable = receipt("6758", extra="")
+    unavailable_price = decode_attempt((unavailable,))
+    assert unavailable_price is not None
+    with closing(open_connection(tmp_path / "snapshot.sqlite")) as conn, conn:
+        insert_response(conn, unavailable)
+        if case != "missing":
+            insert_response(conn, current)
+        if case == "ambiguous":
+            insert_response(conn, receipt("7203"))
+        latest = {"7203": price, "6758": unavailable_price}
+        cold = monex_generation.read_generation_monex_eps(
+            conn, latest=latest, cutoff=NOW, as_of=price.snapshot_date
+        )
+        capsys.readouterr()
+        with patch.object(
+            monex_generation, "read_responses", wraps=monex_generation.read_responses
+        ) as read:
+            warm = monex_generation.read_generation_monex_eps(
+                conn,
+                latest=latest,
+                cutoff=NOW,
+                as_of=price.snapshot_date,
+                prior_usable={"7203": seed},
+            )
+        assert warm == cold
+        if case == "same":
+            assert warm["7203"].reference_eps.current_fy.eps_jpy_per_share == -3.5
+            assert warm["7203"].reference_eps.next_fy.eps_jpy_per_share == 0
+        reads = {call.args[1][0] for call in read.call_args_list}
+        assert unavailable.receipt_id in reads
+        assert (current.receipt_id in reads) is (
+            case in {"new_receipt", "changed_price", "attempt_mismatch"}
+        )
+        assert f"reused_usable={int(case == 'same')}" in capsys.readouterr().err
