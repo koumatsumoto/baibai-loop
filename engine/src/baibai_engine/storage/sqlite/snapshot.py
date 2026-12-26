@@ -9,34 +9,48 @@ from contextlib import closing
 from pathlib import Path
 
 
-def backup_to_new_file(source: Path, output: Path) -> int:
-    """Use SQLite backup so committed WAL pages belong to the captured generation."""
+def backup_to_new_file(source: Path, output: Path, *, full_integrity: bool = False) -> int:
+    """Publish one checked SQLite generation without replacing an existing output.
+
+    Backup reads include committed WAL pages. Both transfer and application
+    checkpoints use this capture path; application restore candidates also
+    check index and foreign-key integrity.
+    """
     if not source.is_file():
         raise FileNotFoundError(f"SQLite source does not exist: {source}")
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise FileExistsError(f"SQLite snapshot output already exists: {output}")
-    source_uri = f"{source.resolve().as_uri()}?mode=ro"
-    try:
+    with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=output.parent) as directory:
+        temporary = Path(directory) / "snapshot.sqlite"
+        temporary.touch(mode=0o600, exist_ok=False)
+        source_uri = f"{source.resolve().as_uri()}?mode=ro"
         with (
             closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source_db,
-            closing(sqlite3.connect(output, timeout=30)) as target_db,
+            closing(sqlite3.connect(temporary, timeout=30)) as target_db,
             target_db,
         ):
             source_db.backup(target_db, pages=1024, sleep=0.05)
-        return validate_snapshot(output)
-    except Exception:
-        output.unlink(missing_ok=True)
-        raise
+        version = validate_snapshot(temporary, full_integrity=full_integrity)
+        # Publish the verified inode exclusively. A concurrent checkpoint with
+        # the same name (or an existing symlink) must never be overwritten.
+        try:
+            output.hardlink_to(temporary)
+        except FileExistsError:
+            raise FileExistsError(f"SQLite snapshot output already exists: {output}") from None
+        return version
 
 
-def validate_snapshot(path: Path) -> int:
+def validate_snapshot(path: Path, *, full_integrity: bool = False) -> int:
     """Return schema version after integrity validation of a sealed snapshot."""
     uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
     with closing(sqlite3.connect(uri, uri=True, timeout=30)) as connection:
-        row = connection.execute("PRAGMA quick_check").fetchone()
+        check = "integrity_check" if full_integrity else "quick_check"
+        row = connection.execute(f"PRAGMA {check}").fetchone()
         if row is None or row[0] != "ok":
-            raise sqlite3.DatabaseError(f"SQLite quick_check failed: {path}")
+            raise sqlite3.DatabaseError(f"SQLite {check} failed: {path}")
+        if full_integrity and connection.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("backup foreign_key_check failed")
         return _schema_version(connection, path)
 
 

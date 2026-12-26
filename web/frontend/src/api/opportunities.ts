@@ -1,3 +1,4 @@
+import publicEvidenceRoutes from '../../../contracts/public-evidence.json'
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import type { OpportunityItem, OpportunityView, PrimaryUSVenue } from './types'
 import { ApiError, UnpublishedViewError } from './client'
@@ -13,51 +14,33 @@ export const OPPORTUNITY_MARKETS = {
   us: { market: 'US', currency: 'USD', label: '米国株', path: '/api/opportunities/us' },
 } as const
 
-// Jobs selects public document links. The browser limits their destination independently;
-// an unlinked source still keeps its label.
-const PUBLIC_EVIDENCE = {
-  'www.sec.gov': ['/Archives/edgar/data/'],
-  'www.jpx.co.jp': ['/'],
-  'www2.jpx.co.jp': ['/'],
-  'www.fsa.go.jp': ['/'],
-  'disclosure2.edinet-fsa.go.jp': ['/'],
-  'www.federalreserve.gov': ['/'],
-  'fred.stlouisfed.org': ['/series/'],
-  'www.boj.or.jp': ['/'],
-  'www.mof.go.jp': ['/'],
-  'www.ecb.europa.eu': ['/'],
-} satisfies Record<string, readonly string[]>
+// Jobs projects approved public disclosure routes. Re-check the received address
+// before rendering a link, using the generated policy rather than a second list.
+type PublicSourceRoute = {
+  prefixes?: readonly string[]
+  patterns?: readonly string[]
+  canonical?: boolean
+}
+const PUBLIC_EVIDENCE: Readonly<Record<string, PublicSourceRoute>> = publicEvidenceRoutes
 
 export function publicOpportunityEvidence(value: string | null | undefined): string | undefined {
-  if (!value) return undefined
+  if (!value || /\s/u.test(value) || value.includes('\\') || [...value].some(char => char.charCodeAt(0) < 32)) return undefined
   try {
+    const raw = /^https:\/\/([^/?#]+)(\/[^?#]*)$/i.exec(value)
+    if (!raw) return undefined
+    const [, authority, path] = raw
     const url = new URL(value)
-    const paths: Readonly<Record<string, readonly string[]>> = PUBLIC_EVIDENCE
-    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) return undefined
-    if (url.hostname === 'www.pmi.spglobal.com') {
-      const canonical = `https://${url.hostname}${url.pathname}`
-      return value === canonical && /^\/Public\/Home\/PressRelease\/[a-f0-9]{32}$/.test(url.pathname) ? value : undefined
-    }
-    if (url.hostname === 'disclosure2dl.edinet-fsa.go.jp') {
-      return /^\/searchdocument\/pdf\/S[A-Z0-9]{7}\.pdf$/.test(url.pathname) ? url.href : undefined
-    }
-    if (url.hostname === 'www.mhlw.go.jp') {
-      const canonical = 'https://www.mhlw.go.jp' + url.pathname
-      // Same published press releases, attachments and policy pages as the server projection.
-      const document = /^\/(?:stf\/newpage_[0-9]+\.html|content\/[0-9]{8}\/[0-9]{9}\.pdf|stf\/seisakunitsuite\/bunya\/[a-zA-Z0-9_/-]+\.html)$/
-      return value === canonical && document.test(url.pathname) ? value : undefined
-    }
-    if (url.hostname === 'www2.census.gov') {
-      const canonical = 'https://www2.census.gov' + url.pathname
-      const archive = /^\/retail\/releases\/historical\/marts\/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf$/
-      return value === canonical && archive.test(url.pathname) ? value : undefined
-    }
-    if (url.hostname === 'www.federalregister.gov') {
-      const canonical = `https://${url.hostname}${url.pathname}`
-      const document = /^\/documents\/[0-9]{4}\/(?:0[1-9]|1[0-2])\/(?:0[1-9]|[12][0-9]|3[01])\/[0-9]{4}-[0-9]{5}\/[a-z0-9]+(?:-[a-z0-9]+)*$/
-      return value === canonical && document.test(url.pathname) ? value : undefined
-    }
-    return Object.hasOwn(paths, url.hostname) && paths[url.hostname]?.some(prefix => url.pathname.startsWith(prefix))
+    const { hostname } = url
+    const decodedPath = decodeURIComponent(path)
+    // Check the raw authority and path, not a normalized substitution by URL.
+    if (url.protocol !== 'https:' || url.username || url.password || url.port
+      || ![hostname, hostname + ':443'].includes(authority.toLowerCase())
+      || decodedPath.split('/').includes('..') || decodedPath.includes('\\')
+      || !Object.hasOwn(PUBLIC_EVIDENCE, hostname)) return undefined
+    const route = PUBLIC_EVIDENCE[hostname]
+    if (route.canonical && value !== 'https://' + hostname + path) return undefined
+    return route.prefixes?.some(prefix => path.startsWith(prefix))
+      || route.patterns?.some(pattern => new RegExp('^(?:' + pattern + ')$', 'u').test(path))
       ? url.href : undefined
   } catch {
     return undefined

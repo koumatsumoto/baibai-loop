@@ -1,8 +1,9 @@
-"""二つの表示生成元に共通のJSON SchemaとUIの型を生成する。
+"""二つの表示生成元に共通のJSON SchemaとUIの型・出典リンク経路を生成する。
 
 保有・約定履歴はAppの表示生成、銘柄評価は市場別のJobsが書く。
 配信項目の必須・省略可は各表示モデルのserialization schemaで決まり、
 TypeScriptでは表せない値の制約もJSON Schemaには残る。
+銘柄評価の公開資料経路は評価の正本側の規則から生成し、UIでも同じ経路を照合する。
 """
 
 from __future__ import annotations
@@ -16,11 +17,13 @@ from pathlib import Path
 from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
+from baibai_engine.opportunities.public_evidence import PUBLIC_SOURCE_ROUTES
 from baibai_web.readmodel.models import DashboardView
 from baibai_web.readmodel.opportunities import OpportunityView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
+PUBLIC_EVIDENCE_PATH = Path("web/contracts/public-evidence.json")
 CONTRACT_SCHEMA_VERSION = 22
 
 # Artifacts written by the App materializer, keyed by their public serving paths.
@@ -179,6 +182,7 @@ def generated_files(root: Path) -> dict[Path, str]:
     return {
         root / SCHEMA_PATH: render_schema(schema),
         root / TYPES_PATH: render_typescript(schema),
+        root / PUBLIC_EVIDENCE_PATH: render_schema(PUBLIC_SOURCE_ROUTES),
     }
 
 
