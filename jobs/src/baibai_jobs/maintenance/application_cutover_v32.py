@@ -319,7 +319,9 @@ def archive_and_convert(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="baibai-jobs application-cutover-v32", description=__doc__
+    )
     parser.add_argument("--source-etag", help="optional expected current ETag")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--local-archive-dir", required=True, type=Path)
