@@ -1,12 +1,15 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
 import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src/api/strategy'
 import type { StrategyView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
+import { StrategyScatter } from '../src/components/StrategyScatter'
+import { strategyScatterData } from '../src/lib/strategy-presentation'
+import * as infoHint from '../src/components/InfoHint'
 import { StrategyLab, StrategyMap } from '../src/pages/StrategyPage'
 
 // Deliberately synthetic. No real private report IDs, source digests or research result.
@@ -30,7 +33,7 @@ const synthetic = {
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
-    { id: 'discovery', label: '発掘', summary: '発掘の説明例', status: 'implemented', details: [] },
+    { id: 'discovery', label: '発掘', summary: '発掘の説明例', status: 'implemented', details: ['利益と現金の確認', '事業成長の確認'] },
     { id: 'valuation', label: '評価', summary: '評価の説明例', status: 'implemented', details: [] },
     { id: 'entry', label: '入口', summary: '入口の説明例', status: 'manual', details: [] },
     { id: 'hold', label: '保有', summary: '保有の説明例', status: 'manual', details: [] },
@@ -58,15 +61,18 @@ function render(node: ReturnType<typeof createElement>) {
 }
 
 describe('strategy publication display', () => {
-  it('draws six current stages in decision order and distinguishes human decisions from implemented logic', () => {
+  it('draws grouped business decisions, source details and no implementation-status markers', () => {
     const html = render(createElement(StrategyMap, { view: parseStrategyView(synthetic) }))
     expect(html).toContain('現行の戦略')
-    expect(html).toContain('実装済み')
-    expect(html).toContain('人が判断')
-    expect(html).toContain('検討中')
+    expect(html).not.toMatch(/実装済み|人が判断|検討中|詳しく見る/)
+    expect(html).toContain('候補を見つける')
+    expect(html).toContain('価値と買値を決める')
+    expect(html).toContain('保有と出口を見直す')
+    expect(html).toContain('利益と現金の確認')
+    expect(html).toContain('事業成長の確認')
     let end = 0
     for (const item of synthetic.map) {
-      const start = html.indexOf(`>${item.label}</h3>`)
+      const start = html.indexOf(`>${item.label}</h4>`)
       expect(start).toBeGreaterThan(end)
       end = start
     }
@@ -74,33 +80,54 @@ describe('strategy publication display', () => {
     expect(html).not.toMatch(/保存|実行する|売買注文/)
   })
 
-  it('renders comparable counts, actual typed criteria, signed-reference labels and missing evidence without making it a result', () => {
-    const html = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
-    expect(html).toContain('本番戦略には未採用')
-    expect(html).toContain('試案間の適合数：2件から1件')
-    expect(html).toContain('比較可能 2 / 3件')
-    expect(html).toContain('既刊の査読結果（A・参照）')
-    expect(html).toContain('固定時の公開一覧 3件中')
-    expect(html).toContain('将来の運用実績は未検証です。')
-    expect(html).toContain('変更で脱落 · 1件')
-    expect(html).toContain('残った例')
-    expect(html).toContain('通常想定の高い脱落例')
-    expect(html).toContain('比較不能 · 1件')
-    expect(html).toContain('景気悪化想定 2/3件')
-    expect(html).toContain('ケースの対応付け未確認')
-    expect(html).toContain('未確認')
-    expect(html).toContain('B1 不明')
-    expect(html).toContain('href="/opportunities/jp?assessment=' + first.assessment_id + '"')
-    expect(html).toContain('14.<span class="numeric-fraction">3</span>%')
-    expect(html).toContain('-30.<span class="numeric-fraction">4</span>%')
-    expect(html).not.toMatch(/勝率|利益確率|注文する|採用する/)
-    expect(html).not.toContain(synthetic.experiment.input_sha256)
-    expect(html).not.toContain(synthetic.experiment.source.collection_sha256)
+  it('renders the paired comparison, actual rate plot and missing evidence without making it a result', () => {
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
+      const hints = info.mock.calls.filter(([props]) => props.label === 'AIの改善提案')
+        .map(([props]) => renderToStaticMarkup(createElement('div', null, props.children))).join('')
+      expect(html).toContain('未採用の試案')
+      expect(html).toContain('比較可能な銘柄の適合数：2件から1件')
+      expect(html).toContain('条件適合数（2/3件）')
+      expect(hints).toContain('既刊の正式評価（参照のみ）：支持 ')
+      expect(html).toContain('固定時の公開一覧3件中')
+      expect(html).toContain('将来の運用実績は未検証です。')
+      expect(html).toContain('変更で外れた · 1件')
+      expect(html).toContain('変更後も適合する例')
+      expect(html).toContain('通常想定の高い脱落例')
+      expect(html).toContain('比較不能 · 1件')
+      expect(html).toContain('両想定を確認 2/3件（未確認 1件はグラフに含めない）')
+      expect(html).toContain('ケースの対応付け未確認')
+      expect(html).toContain('変更案 不明')
+      expect(html).toContain('href="/opportunities/jp?assessment=' + first.assessment_id + '"')
+      expect(html).toContain('14.<span class="numeric-fraction">3</span>%')
+      expect(html).toContain('-30.<span class="numeric-fraction">4</span>%')
+      expect(html.match(/data-strategy-point=/g)).toHaveLength(2)
+      expect(html).toContain('data-strategy-threshold="usual"')
+      expect(html).toContain('data-strategy-threshold="recession"')
+      expect(html).not.toMatch(/data-strategy-point="unknown"|勝率|利益確率|注文する|採用する|仮基準 B0|変更案 B1/)
+      expect(html).not.toContain(synthetic.experiment.input_sha256)
+      expect(html).not.toContain(synthetic.experiment.source.collection_sha256)
+    } finally { info.mockRestore() }
+  })
+
+  it('plots only paired finite returns and includes zero and both proposal thresholds on one common scale', () => {
+    const experiment = synthetic.experiment
+    const chart = strategyScatterData(experiment)
+    expect(chart.points.map(point => point.row.ticker)).toEqual([first.ticker, dropped.ticker])
+    expect(chart.points[0]).toMatchObject({ usual: 0.1431, recession: -0.02587 })
+    expect(chart.missing).toBe(1)
+    expect(chart.usualMinimum).toBe(0.1)
+    expect(chart.recessionMinimum).toBe(-0.2)
+    expect(chart.limit).toBeGreaterThan(0.30419)
+    expect(render(createElement(StrategyScatter, { experiment: { ...experiment, rows: [unknown] } }))).toContain('両方を確認できる銘柄がありません。')
+    const noWeakCutoff = { ...experiment, proposal: { ...experiment.proposal, recession_minimum_return: null } }
+    expect(render(createElement(StrategyScatter, { experiment: noWeakCutoff }))).not.toContain('data-strategy-threshold="recession"')
   })
 
   it('keeps map readable and shows an unpublished lab instead of fabricated results', () => {
     const view = parseStrategyView({ ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null })
-    expect(render(createElement(StrategyMap, { view }))).not.toContain('次の改善案')
+    expect(render(createElement(StrategyMap, { view }))).not.toContain('AIの改善案を見る')
     expect(render(createElement(StrategyLab, { view }))).toContain('改善案はまだ公開されていません。')
   })
 

@@ -38,17 +38,17 @@ interface NavTab {
 
 export const NAV_TABS = {
   portfolio: {
-    to: PORTFOLIO_PATH, label: '資産状況', activeHref: (pathname) =>
+    to: PORTFOLIO_PATH, label: '資産', activeHref: (pathname) =>
       pathname === '/' || matchPath(PORTFOLIO_PATH, pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
         ? PORTFOLIO_PATH : undefined,
-  },
-  opportunities: {
-    to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>
-      matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
-        : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
   strategy: {
     to: STRATEGY_PATH, label: '戦略', activeHref: (pathname) =>
       matchPath(STRATEGY_PATH, pathname) ? STRATEGY_PATH : undefined,
+  },
+  opportunities: {
+    to: '/opportunities/jp', label: '調査', activeHref: (pathname) =>
+      matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
+        : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
 } as const satisfies Record<'portfolio' | 'opportunities' | 'strategy', NavTab>

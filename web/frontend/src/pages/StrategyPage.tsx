@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, CircleCheck, CircleDashed, Hand, Workflow, FlaskConical, ChevronRight } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowLeftRight, Globe, Search, Scale, ShieldCheck, Target, Workflow, FlaskConical, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
@@ -9,10 +9,11 @@ import { LoadingIndicator } from '../components/LoadingIndicator'
 import { NumericText } from '../components/NumericText'
 import { PageShell } from '../components/PageShell'
 import { SectionCard } from '../components/SectionCard'
+import { StrategyScatter } from '../components/StrategyScatter'
 import { Button } from '../components/ui/button'
-import { CardDisclosureSummary } from '../components/ui/card'
 import { formatComparisonFraction } from '../lib/format'
 import { STRATEGY_PATH } from '../lib/nav'
+import { STRATEGY_GROUPS } from '../lib/strategy-presentation'
 
 const MAP_PATH = STRATEGY_PATH
 const LAB_PATH = `${STRATEGY_PATH}?view=lab`
@@ -21,19 +22,15 @@ type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
   | { status: 'loaded', view: StrategyView }
 
-const STAGE_STATUS = {
-  implemented: { label: '実装済み', Icon: CircleCheck, color: 'text-positive' },
-  manual: { label: '人が判断', Icon: Hand, color: 'text-muted-foreground' },
-  planned: { label: '検討中', Icon: CircleDashed, color: 'text-muted-foreground' },
-} as const satisfies Record<StrategyStage['status'], { label: string; Icon: typeof CircleCheck; color: string }>
+// Presentation groups the actual strategy's ordered decisions. Their financial
+// content remains in the versioned strategy map, not in the frontend.
+const PHASES = [
+  { label: '候補を見つける', ids: ['market', 'discovery'] },
+  { label: '価値と買値を決める', ids: ['valuation', 'entry'] },
+  { label: '保有と出口を見直す', ids: ['hold', 'exit'] },
+] as const
 
-const GROUPS = [
-  { id: 'both', label: '両方で適合', color: 'bg-chart-1' },
-  { id: 'baseline_only', label: '変更で脱落', color: 'bg-chart-edge' },
-  { id: 'proposal_only', label: '変更で追加', color: 'bg-chart-3' },
-  { id: 'unknown', label: '比較不能', color: 'bg-border-strong' },
-  { id: 'neither', label: '両方で非適合', color: 'bg-muted' },
-] as const satisfies ReadonlyArray<{ id: StrategyRow['cohort']; label: string; color: string }>
+const STAGE_ICONS = { market: Globe, discovery: Search, valuation: Scale, entry: Target, hold: ShieldCheck, exit: ArrowLeftRight } as const satisfies Record<StrategyStage['id'], typeof Globe>
 
 const DECISIONS = {
   meets: '適合', not_meet: '非適合', unavailable: '不明',
@@ -54,40 +51,47 @@ function StrategyNavigation({ lab }: { lab: boolean }) {
   </nav>
 }
 
-function StageCard({ item, index, last }: { item: StrategyStage; index: number; last: boolean }) {
-  const { Icon, label, color } = STAGE_STATUS[item.status]
-  return <li className="relative grid min-w-0 content-start gap-2 rounded-lg border bg-surface p-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-selection type-numeric font-semibold">{index + 1}</span>
-      <span className={`inline-flex items-center gap-1 type-meta ${color}`}><Icon aria-hidden="true" className="size-4" />{label}</span>
+function StageNode({ item }: { item: StrategyStage }) {
+  const Icon = STAGE_ICONS[item.id]
+  return <article className="grid min-w-0 content-start gap-2.5 rounded-lg border bg-surface p-4">
+    <div className="flex items-center gap-2">
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-selection text-primary-ink"><Icon aria-hidden="true" className="size-4" /></span>
+      <h4 className="type-heading">{item.label}</h4>
     </div>
-    <h3 className="type-heading">{item.label}</h3>
-    <p className="type-body report-prose">{item.summary}</p>
-    {item.details.length > 0 && <details className="type-meta text-muted-foreground">
-      <CardDisclosureSummary>詳しく見る</CardDisclosureSummary>
-      <ul className="grid list-disc gap-1.5 pl-4">{item.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>
-    </details>}
-    {!last && <><ArrowDown aria-hidden="true" className="absolute -bottom-[21px] left-[calc(50%-8px)] size-4 text-muted-foreground sm:hidden" /><ArrowRight aria-hidden="true" className="absolute top-[calc(50%-8px)] -right-5 z-10 hidden size-4 text-muted-foreground xl:block" /></>}
-  </li>
+    <p className="type-body font-medium report-prose">{item.summary}</p>
+    {item.details.length > 0 && <ul className={item.id === 'discovery' ? 'grid gap-1.5 sm:grid-cols-2' : 'grid list-disc gap-1.5 pl-4 type-body text-muted-foreground'}>
+      {item.details.map((detail, index) => <li key={index} className={item.id === 'discovery' ? 'min-w-0 rounded-md bg-surface-subtle p-2 type-body text-foreground' : 'report-prose'}>{detail}</li>)}
+    </ul>}
+  </article>
 }
 
 export function StrategyMap({ view }: { view: StrategyView }) {
-  return <>
-    <SectionCard title="現行の戦略" padded>
-      <p className="report-prose type-body">{view.objective}</p>
-    </SectionCard>
-    <SectionCard title="判断の流れ" hint="現状の判断の流れを示します。実装済みはシステムが処理している段階、人が判断は人の判断が必要な段階、検討中は未実装のものです。" padded>
-      <ol className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {view.map.map((item, index) => <StageCard key={item.id} item={item} index={index} last={index === view.map.length - 1} />)}
-      </ol>
-    </SectionCard>
-    {view.experiment !== null && <SectionCard title="次の改善案" padded>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="report-prose type-body">{view.experiment.proposal.label}</p>
-        <Button asChild variant="outline" className="min-h-11"><Link to={LAB_PATH} state={{ pageTop: true }}>戦略ラボを見る<ChevronRight aria-hidden="true" /></Link></Button>
+  const byId = new Map(view.map.map(stage => [stage.id, stage]))
+  return <SectionCard title="現行の戦略" padded>
+    <div className="grid gap-4">
+      <div className="flex items-start gap-3 rounded-lg bg-primary-soft p-4">
+        <Target aria-hidden="true" className="mt-0.5 size-6 shrink-0 text-primary-ink" />
+        <p className="type-heading report-prose">{view.objective}</p>
       </div>
-    </SectionCard>}
-  </>
+      <ol className="grid gap-2">
+        {PHASES.map((phase, index) => <li key={phase.label} className="grid gap-2">
+          <div className="grid gap-2 rounded-xl bg-surface-subtle p-3 sm:p-4">
+            <h3 className="type-heading">{phase.label}</h3>
+            <div className="grid items-stretch gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+              <StageNode item={byId.get(phase.ids[0])!} />
+              <div aria-hidden="true" className="grid place-items-center text-primary-ink"><ArrowDown className="size-5 md:hidden" /><ArrowRight className="hidden size-5 md:block" /></div>
+              <StageNode item={byId.get(phase.ids[1])!} />
+            </div>
+          </div>
+          {index < PHASES.length - 1 && <ArrowDown aria-hidden="true" className="mx-auto size-5 text-primary-ink" />}
+        </li>)}
+      </ol>
+      {view.experiment !== null && <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+        <p className="type-body">{view.experiment.proposal.label}</p>
+        <Button asChild variant="outline" className="min-h-11"><Link to={LAB_PATH} state={{ pageTop: true }}>AIの改善案を見る<ChevronRight aria-hidden="true" /></Link></Button>
+      </div>}
+    </div>
+  </SectionCard>
 }
 
 function Rate({ value, className }: { value: string | null; className?: string }) {
@@ -95,19 +99,16 @@ function Rate({ value, className }: { value: string | null; className?: string }
   return <NumericText text={formatComparisonFraction(value)} className={className} />
 }
 
-function Criteria({ title, rule }: { title: string; rule: StrategyExperiment['baseline'] }) {
-  return <div className="grid content-start gap-2 rounded-lg border bg-surface p-3">
-    <p className="type-meta font-medium text-muted-foreground">{title}</p>
-    <h3 className="type-heading">{rule.label}</h3>
-    <dl className="grid gap-1.5 type-body">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <dt>通常想定</dt><dd><Rate value={rule.usual_minimum_return} className="font-semibold" />以上</dd>
-      </div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <dt>景気悪化想定</dt><dd>{rule.recession_minimum_return === null ? '条件なし' : <><Rate value={rule.recession_minimum_return} className="font-semibold" />以上</>}</dd>
-      </div>
-    </dl>
-  </div>
+function CriteriaComparison({ experiment }: { experiment: StrategyExperiment }) {
+  const { baseline, proposal } = experiment
+  return <table className="w-full table-fixed border-collapse type-body">
+    <caption className="sr-only">比較する期末収益率の条件</caption>
+    <thead className="type-meta text-muted-foreground"><tr><th scope="col" className="py-2 text-left font-normal">条件</th><th scope="col" className="py-2 text-right font-normal">基準案</th><th scope="col" className="py-2 text-right font-normal">変更案</th></tr></thead>
+    <tbody className="divide-y border-y">
+      <tr><th scope="row" className="py-2 text-left font-medium">通常想定</th><td className="py-2 text-right"><Rate value={baseline.usual_minimum_return} />以上</td><td className="py-2 text-right font-medium"><Rate value={proposal.usual_minimum_return} />以上</td></tr>
+      <tr><th scope="row" className="py-2 text-left font-medium">景気悪化想定</th><td className="py-2 text-right">{baseline.recession_minimum_return === null ? '条件なし' : <><Rate value={baseline.recession_minimum_return} />以上</>}</td><td className="py-2 text-right font-medium text-primary-ink">{proposal.recession_minimum_return === null ? '条件なし' : <><Rate value={proposal.recession_minimum_return} />以上</>}</td></tr>
+    </tbody>
+  </table>
 }
 
 function reportHref(item: StrategyRow, market: StrategyExperiment['source']['market']) {
@@ -122,38 +123,51 @@ function TradeoffExample({ title, item, market }: { title: string; item: Strateg
   </Link>
 }
 
-function ComparisonSummary({ experiment }: { experiment: StrategyExperiment }) {
-  const { counts, coverage } = experiment
+function ComparisonSummary({ view, experiment }: { view: StrategyView; experiment: StrategyExperiment }) {
+  const { counts, coverage, source, cost, reference } = experiment
   const paired = coverage.paired_decidable
   const before = counts.both + counts.baseline_only
   const after = counts.both + counts.proposal_only
-  // Show the actual trade-off, not an additional candidate ranking. The example
-  // that meets both is a representative row; among dropped rows, the strongest
-  // already-computed normal case illustrates the upside forgone.
   const retained = experiment.rows.find(item => item.cohort === 'both')
+  // A representative trade-off, not a ranking or a new recommendation.
   const dropped = experiment.rows.filter(item => item.cohort === 'baseline_only' && item.usual_return !== null)
     .sort((a, b) => Number(b.usual_return) - Number(a.usual_return))[0]
-  return <SectionCard title="条件変更の比較" description={`比較可能 ${paired} / ${coverage.total}件`} hint="同じ評価原稿から条件適合だけを比較しています。発掘全体・価格の約定可能性・将来損益の検証ではありません。通常・景気悪化の収益率は、各社原稿の条件ごとの期末価格試算（配当抜き、売買費用控除後、税引前）です。各社の景気悪化想定の強さは異なります。" padded>
-    <div className="grid gap-4">
-      <div className="flex flex-wrap items-center justify-center gap-4" aria-label={`試案間の適合数：${before}件から${after}件`}>
-        <div className="grid justify-items-center"><p className="type-meta text-muted-foreground">仮基準 B0</p><span className="type-page type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
-        <ArrowRight className="size-7 text-muted-foreground" aria-hidden="true" />
-        <div className="grid justify-items-center"><p className="type-meta text-muted-foreground">変更案 B1</p><span className="type-page type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
+  const width = (count: number) => paired === 0 ? 0 : 100 * count / paired
+  return <SectionCard title="AIの改善提案" description="未採用の試案" hint={<div className="grid gap-2">
+    <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。</p>
+    <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
+    <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
+  </div>} padded>
+    <div className="grid min-w-0 gap-4">
+      <div className="grid gap-1">
+        <h3 className="type-heading">{experiment.proposal.label}</h3>
+        <p className="report-prose type-body">{experiment.change_reason}</p>
       </div>
-      {coverage.total > 0 && <div className="flex h-5 overflow-hidden rounded-md border border-border-strong" aria-hidden="true">
-        {GROUPS.map(group => counts[group.id] > 0 && <span key={group.id} className={group.color} style={{ flexGrow: counts[group.id] }} />)}
-      </div>}
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {GROUPS.map(group => <div key={group.id} className="grid content-start gap-1 rounded-lg bg-surface-subtle p-2">
-          <dt className="flex items-center gap-1.5 type-meta"><span aria-hidden="true" className={`size-2.5 shrink-0 rounded-sm border border-border-strong ${group.color}`} />{group.label}</dt>
-          <dd className="type-heading type-numeric">{counts[group.id]}<span className="ml-1 type-meta font-normal text-muted-foreground">件</span></dd>
-        </div>)}
-      </dl>
-      {(retained || dropped) && <div className="grid gap-2 sm:grid-cols-2">
-        {retained && <TradeoffExample title="残った例" item={retained} market={experiment.source.market} />}
-        {dropped && <TradeoffExample title="通常想定の高い脱落例" item={dropped} market={experiment.source.market} />}
-      </div>}
-      <div className="grid gap-1 type-meta text-muted-foreground"><p>通常想定 {coverage.usual_bound}/{coverage.total}件 · 景気悪化想定 {coverage.recession_bound}/{coverage.total}件</p><p>同一レポートの机上比較。将来の運用実績は未検証です。</p></div>
+      <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
+        <p className="type-meta text-muted-foreground">比較可能な銘柄の条件適合数（{paired}/{coverage.total}件）</p>
+        <div className="mt-2 flex items-center gap-3" aria-label={`比較可能な銘柄の適合数：${before}件から${after}件`}>
+          <div className="grid justify-items-start"><p className="type-meta">基準案</p><span className="type-page type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
+          <ArrowRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="grid justify-items-start"><p className="type-meta">変更案</p><span className="type-page type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
+          <div aria-hidden="true" className="ml-auto grid min-w-0 flex-1 gap-2 self-center">
+            <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-muted-foreground" style={{width: width(before) + '%'}} /></div>
+            <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-primary-ink" style={{width: width(after) + '%'}} /></div>
+          </div>
+        </div>
+      </div>
+      <CriteriaComparison experiment={experiment} />
+      <div className="grid gap-1 border-t pt-3">
+        <h3 className="type-heading">利益余地と景気悪化時の収益率</h3>
+        <p className="type-meta text-muted-foreground">各社の期末価格試算（配当抜き・売買費用控除後、税引前）</p>
+      </div>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)] lg:items-start">
+        <StrategyScatter experiment={experiment} />
+        {(retained || dropped) && <div className="grid gap-2">
+          {retained && <TradeoffExample title="変更後も適合する例" item={retained} market={source.market} />}
+          {dropped && <TradeoffExample title="通常想定の高い脱落例" item={dropped} market={source.market} />}
+        </div>}
+      </div>
+      <p className="type-meta text-muted-foreground">{source.market === 'JP' ? '日本株' : '米国株'} {source.report_count}件{view.source_receipt && `（固定時の公開一覧${view.source_receipt.public_report_count}件中）`} · 評価日 <time dateTime={source.as_of}>{source.as_of}</time> · 期末 <time dateTime={source.horizon_end}>{source.horizon_end}</time>。同一レポートの机上比較で、将来の運用実績は未検証です。</p>
     </div>
   </SectionCard>
 }
@@ -178,14 +192,14 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
         {item.recession_unavailable_reason !== null && <p className="type-meta text-muted-foreground">{item.recession_unavailable_reason}</p>}
       </div>
     </div>
-    <div className="flex flex-wrap items-center gap-2 px-1.5 type-meta lg:px-0"><span>B0 {DECISIONS[item.baseline_status]}</span><ArrowRight aria-hidden="true" className="size-3" /><span className="font-medium">B1 {DECISIONS[item.proposal_status]}</span></div>
+    <div className="flex flex-wrap items-center gap-2 px-1.5 type-meta lg:px-0"><span>基準案 {DECISIONS[item.baseline_status]}</span><ArrowRight aria-hidden="true" className="size-3" /><span className="font-medium">変更案 {DECISIONS[item.proposal_status]}</span></div>
   </li>
 }
 
 function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
   return <SectionCard title="銘柄別の比較" hint="固定時の元レポートへのリンクです。再評価で元レポートが現行一覧にない場合は表示できません。" padded>
     <div className="divide-y">
-      {GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
+      {STRATEGY_GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
         <details key={group.id}>
           <summary className="min-h-11 cursor-pointer rounded-sm py-3 type-heading focus-visible:outline-2 focus-visible:outline-ring">
             <span className="ml-1">{group.label} · {experiment.counts[group.id]}件</span>
@@ -200,29 +214,8 @@ function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
 export function StrategyLab({ view }: { view: StrategyView }) {
   const experiment = view.experiment
   if (experiment === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
-  const { source, reference, cost } = experiment
   return <>
-    <SectionCard title="AIの改善提案" description="試案 · 本番戦略には未採用" padded>
-      <div className="grid gap-4">
-        <p className="type-body report-prose">{experiment.change_reason}</p>
-        <p className="type-meta text-muted-foreground">期末収益率（配当抜き・売買費用控除後、税引前）</p>
-        <div className="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
-          <Criteria title="仮基準 B0" rule={experiment.baseline} />
-          <ArrowDown aria-hidden="true" className="mx-auto size-5 text-muted-foreground sm:hidden" /><ArrowRight aria-hidden="true" className="hidden size-5 text-muted-foreground sm:block" />
-          <Criteria title="変更案 B1" rule={experiment.proposal} />
-        </div>
-      </div>
-    </SectionCard>
-    <ComparisonSummary experiment={experiment} />
-    <SectionCard title="比較の対象" hint="既刊の正式評価は参照資料です。B0とB1の比較は同一資料を用いた条件変更の机上検証であり、正式評価の判定・発掘戦略・投資成果を変更するものではありません。" padded>
-      <div className="grid gap-3 type-body">
-        <div><p>{source.market === 'JP' ? '日本株' : '米国株'} · {source.report_count}件{view.source_receipt && <span className="type-meta text-muted-foreground">（固定時の公開一覧 {view.source_receipt.public_report_count}件中）</span>} · 評価日 <time dateTime={source.as_of}>{source.as_of}</time></p><p className="type-meta text-muted-foreground">価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time> · 期間末 <time dateTime={source.horizon_end}>{source.horizon_end}</time> · 売買費用：買付 <Rate value={cost.buy_fraction} /> / 売却 <Rate value={cost.sell_fraction} /></p></div>
-        <div className="rounded-lg bg-surface-subtle p-3">
-          <p className="type-meta font-medium">既刊の査読結果（A・参照）</p>
-          <p className="mt-1">支持 {reference.supported}件 · 判断保留 {reference.undetermined}件 · 不支持 {reference.not_supported}件</p>
-        </div>
-      </div>
-    </SectionCard>
+    <ComparisonSummary view={view} experiment={experiment} />
     <ReportComparison experiment={experiment} />
   </>
 }
