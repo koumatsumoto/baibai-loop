@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from baibai_engine.data_collection.providers.edinet.archive_native import NativeArchive
+    from baibai_engine.data_collection.providers.edinet.list_native import NativeListReceipt
     from baibai_engine.machine_analysis.generation.contracts import (
         GeneratedModel,
         GenerationMetadata,
@@ -65,6 +67,25 @@ def build_parser() -> argparse.ArgumentParser:
     jp_close.add_argument("--ticker", required=True, help="four-character JP code")
     jp_close.add_argument("--session", type=date.fromisoformat, required=True)
     jp_close.add_argument("--market-path", type=Path, required=True, help="fixed Market SQLite")
+    own_shares = commands.add_parser(
+        "retained-edinet-own-shares",
+        help="read one explicit EDINET own-share report from local original files",
+        description=(
+            "Read an exact type-1 original (220) and its native list receipt, optionally "
+            "an explicitly linked correction (230). No network, financial-period selection "
+            "or ledger update."
+        ),
+    )
+    own_shares.add_argument("--list-body", type=Path, required=True)
+    own_shares.add_argument("--list-receipt", type=Path, required=True)
+    own_shares.add_argument("--archive", type=Path, required=True)
+    own_shares.add_argument("--archive-metadata", type=Path, required=True)
+    own_shares.add_argument("--as-of", type=date.fromisoformat, required=True)
+    own_shares.add_argument("--known-at", type=datetime.fromisoformat, required=True)
+    own_shares.add_argument("--correction-list-body", type=Path)
+    own_shares.add_argument("--correction-list-receipt", type=Path)
+    own_shares.add_argument("--correction-archive", type=Path)
+    own_shares.add_argument("--correction-archive-metadata", type=Path)
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
@@ -133,6 +154,78 @@ def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
         "release_id": origin.release_id,
         "release_manifest_sha256": origin.release_manifest_sha256,
     }
+
+
+def _read_edinet_report_sources(
+    list_body: Path, list_entry: Path, archive_path: Path, archive_metadata: Path
+) -> tuple[NativeListReceipt, NativeArchive]:
+    from hashlib import sha256
+    from zlib import error as ZlibError
+
+    from baibai_engine.data_collection.providers.edinet.archive_native import (
+        ArchiveMetadata,
+        NativeArchive,
+    )
+    from baibai_engine.data_collection.providers.edinet.list_native import NativeListReceipt
+
+    entry = _read_authored_json(list_entry, flag="list receipt")
+    if (
+        not isinstance(entry, dict)
+        or set(entry) != {"receipt_id", "doc_date", "received_at_utc", "sha256"}
+        or not all(isinstance(value, str) for value in entry.values())
+    ):
+        raise ValueError("list receipt must be one native list head entry")
+    body = list_body.read_bytes()
+    if sha256(body).hexdigest() != entry["sha256"]:
+        raise ValueError("retained EDINET list body differs from its receipt digest")
+    try:
+        list_receipt = NativeListReceipt(
+            entry["receipt_id"],
+            date.fromisoformat(entry["doc_date"]),
+            datetime.fromisoformat(entry["received_at_utc"]),
+            body,
+        )
+    except (EOFError, ZlibError) as error:
+        raise ValueError("retained EDINET list body has an invalid gzip stream") from error
+    metadata = ArchiveMetadata.model_validate_json(
+        json.dumps(_read_authored_json(archive_metadata, flag="archive metadata"))
+    )
+    return list_receipt, NativeArchive(metadata, archive_path.read_bytes())
+
+
+def _retained_edinet_own_shares(args: argparse.Namespace) -> dict[str, object]:
+    from baibai_engine.machine_analysis.observations.financials.edinet_own_shares import (
+        read_own_share_report,
+    )
+
+    if args.known_at.utcoffset() is None or args.known_at > datetime.now(UTC):
+        raise ValueError("known-at must be a recorded, nonfuture instant with a timezone")
+    correction_paths = (
+        args.correction_list_body,
+        args.correction_list_receipt,
+        args.correction_archive,
+        args.correction_archive_metadata,
+    )
+    if any(path is not None for path in correction_paths) and not all(
+        path is not None for path in correction_paths
+    ):
+        raise ValueError("an explicit correction requires all four retained source files")
+    original = _read_edinet_report_sources(
+        args.list_body, args.list_receipt, args.archive, args.archive_metadata
+    )
+    if all(path is not None for path in correction_paths):
+        correction = _read_edinet_report_sources(*correction_paths)
+        # The interpretation and exact parent lineage belong to the source reader.
+        return read_own_share_report(
+            *original,
+            as_of=args.as_of,
+            known_at=args.known_at,
+            correction_list_receipt=correction[0],
+            correction_archive=correction[1],
+        ).model_dump(mode="json")
+    return read_own_share_report(*original, as_of=args.as_of, known_at=args.known_at).model_dump(
+        mode="json"
+    )
 
 
 def _cash_flow_evidence(
@@ -314,6 +407,10 @@ def main(argv: list[str] | None = None, /) -> int:
             print(json.dumps(_evidence(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "retained-jp-close":
             print(json.dumps(_retained_jp_close(args), ensure_ascii=False, allow_nan=False))
+        elif args.command == "retained-edinet-own-shares":
+            print(
+                json.dumps(_retained_edinet_own_shares(args), ensure_ascii=False, allow_nan=False)
+            )
         elif args.command == "list":
             rows = read_current(args.db, market=args.market)
             print(

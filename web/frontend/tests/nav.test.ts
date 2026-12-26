@@ -378,7 +378,7 @@ describe('deep links into the current market publication', () => {
     expect(html).toMatch(/評価の概要<\/h3><p[^>]*>割安の判断は未確定<\/p>[\s\S]*企業と評価<\/h3><a[^>]*href="#sources">出典へ<\/a><a[^>]*href="#countercase">反証へ<\/a>/)
     expect(html).toMatch(/企業と評価<\/h3><a [^>]*href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/id="sources" tabindex="-1">出典<\/h3>[\s\S]*?href="https:\/\/disclosure2dl\.edinet-fsa\.go\.jp\/searchdocument\/pdf\/S100Z7NE\.pdf"[\s\S]*?>半期報告書<\/a>/)
-    expect(html).toContain('<li>保存資料</li>')
+    expect(html).toMatch(/半期報告書<\/a>[\s\S]*<details class="type-body"><summary[^>]*>その他の参照資料<\/summary>[\s\S]*<li>保存資料<\/li>[\s\S]*?<\/details>/)
     const evidenceLinks = [...html.matchAll(/<a\b([^>]*)>(反証へ|出典へ|半期報告書)<\/a>/g)]
     expect(evidenceLinks.map(([, , label]) => label)).toEqual(['出典へ', '反証へ', '半期報告書'])
     for (const [, attributes] of evidenceLinks) {
@@ -397,7 +397,9 @@ describe('deep links into the current market publication', () => {
     const html = await renderPublication('/opportunities/us?assessment=current', { ...view, items: [{ ...entry, evidence }] })
     expect(html).not.toContain('href="#sources"')
     expect(html).toContain('href="#countercase"')
-    if (evidence.length) expect(html).toContain('<li>保存資料</li>')
+    if (evidence.length) {
+      expect(html).toMatch(/id="sources" tabindex="-1">出典<\/h3>[\s\S]*<details class="type-body"><summary[^>]*>参照資料<\/summary>[\s\S]*<li>保存資料<\/li>/)
+    } else expect(html).not.toContain('id="sources"')
   })
 
   it('opens the reviewed list without a tutorial or order disclaimer', async () => {

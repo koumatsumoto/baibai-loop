@@ -79,6 +79,29 @@ describe('published opportunities', () => {
   })
 
 
+  it('keeps all approved external links visible and all other labels in one closed disclosure without rewriting them', () => {
+    const renderSources = (evidence: OpportunityItem['evidence']) => {
+      const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, evidence } }))
+      return detail.slice(detail.indexOf('id="sources"'), detail.indexOf('</section>', detail.indexOf('id="sources"')))
+    }
+    const first = { label: '公表資料A', public_url: 'https://www.sec.gov/Archives/edgar/data/1234/report.htm' }
+    const second = { label: '公表資料B', public_url: 'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ABCD.pdf' }
+    const longLabel = '固定資料 識別子 abcdef123456 （原典参照） <略さない>'
+    const rejected = { label: '外部リンク未承認', public_url: 'https://example.com/report' }
+    const mixed = renderSources([{ label: longLabel }, first, rejected, second, { label: longLabel }])
+    const [visible, folded] = mixed.split('<details class="type-body">')
+    expect(visible).toMatch(/href="https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/1234\/report\.htm"[^>]*>公表資料A<\/a>[\s\S]*href="https:\/\/disclosure2dl\.edinet-fsa\.go\.jp\/searchdocument\/pdf\/S100ABCD\.pdf"[^>]*>公表資料B<\/a>/)
+    expect(visible).not.toMatch(/固定資料|外部リンク未承認|<details/)
+    expect(folded).toMatch(/<summary[^>]*>その他の参照資料<\/summary>[\s\S]*<li>固定資料 識別子 abcdef123456 （原典参照） &lt;略さない&gt;<\/li><li>外部リンク未承認<\/li><li>固定資料 識別子 abcdef123456 （原典参照） &lt;略さない&gt;<\/li>/)
+    expect(folded).not.toMatch(/href=|https:\/\/example\.com/)
+    expect(mixed).not.toMatch(/<details[^>]*\bopen(?:=|[ >])/)
+    expect(renderSources([first])).not.toMatch(/<details|参照資料/)
+    const plain = renderSources([rejected])
+    expect(plain).toMatch(/<details class="type-body"><summary[^>]*>参照資料<\/summary>[\s\S]*<li>外部リンク未承認<\/li>/)
+    expect(plain).not.toMatch(/href=|その他の参照資料/)
+    expect(renderSources([])).toBe('')
+  })
+
   it.each([
     ['JP', 'JPY', '1030.5000', '1,030.<span class="numeric-fraction">5000</span> JPY', '1 JPY未満の利益'],
     ['US', 'USD', '17.94000', '17.<span class="numeric-fraction">94000</span> USD', '0.<span class="numeric-fraction">01</span> USD未満の利益'],
