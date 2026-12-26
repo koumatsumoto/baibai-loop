@@ -1,13 +1,257 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 22,
+  "schemaVersion": 23,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
-    "views/portfolio-dashboard.json": "#/$defs/DashboardView"
+    "views/portfolio-dashboard.json": "#/$defs/DashboardView",
+    "views/strategy.json": "#/$defs/StrategyView"
   },
   "$defs": {
+    "Cohort": {
+      "enum": [
+        "both",
+        "baseline_only",
+        "proposal_only",
+        "neither",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ComparisonCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "both": {
+          "minimum": 0,
+          "title": "Both",
+          "type": "integer"
+        },
+        "baseline_only": {
+          "minimum": 0,
+          "title": "Baseline Only",
+          "type": "integer"
+        },
+        "proposal_only": {
+          "minimum": 0,
+          "title": "Proposal Only",
+          "type": "integer"
+        },
+        "neither": {
+          "minimum": 0,
+          "title": "Neither",
+          "type": "integer"
+        },
+        "unknown": {
+          "minimum": 0,
+          "title": "Unknown",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "both",
+        "baseline_only",
+        "proposal_only",
+        "neither",
+        "unknown"
+      ],
+      "title": "ComparisonCounts",
+      "type": "object"
+    },
+    "ComparisonCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "usual_bound": {
+          "minimum": 0,
+          "title": "Usual Bound",
+          "type": "integer"
+        },
+        "recession_bound": {
+          "minimum": 0,
+          "title": "Recession Bound",
+          "type": "integer"
+        },
+        "paired_decidable": {
+          "minimum": 0,
+          "title": "Paired Decidable",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "usual_bound",
+        "recession_bound",
+        "paired_decidable"
+      ],
+      "title": "ComparisonCoverage",
+      "type": "object"
+    },
+    "ComparisonRow": {
+      "additionalProperties": false,
+      "properties": {
+        "assessment_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Assessment Id",
+          "type": "string"
+        },
+        "ticker": {
+          "minLength": 1,
+          "title": "Ticker",
+          "type": "string"
+        },
+        "company_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Company Name"
+        },
+        "share_class": {
+          "minLength": 1,
+          "title": "Share Class",
+          "type": "string"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/Conclusion"
+        },
+        "quote_price": {
+          "gt": 0,
+          "title": "Quote Price",
+          "type": "string"
+        },
+        "usual_label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Usual Label"
+        },
+        "recession_label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Label"
+        },
+        "usual_terminal_value": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Usual Terminal Value"
+        },
+        "recession_terminal_value": {
+          "anyOf": [
+            {
+              "ge": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Terminal Value"
+        },
+        "usual_return": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Usual Return"
+        },
+        "recession_return": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Return"
+        },
+        "recession_unavailable_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Unavailable Reason"
+        },
+        "baseline_status": {
+          "$ref": "#/$defs/RuleStatus"
+        },
+        "proposal_status": {
+          "$ref": "#/$defs/RuleStatus"
+        },
+        "cohort": {
+          "$ref": "#/$defs/Cohort"
+        }
+      },
+      "required": [
+        "assessment_id",
+        "ticker",
+        "company_name",
+        "share_class",
+        "conclusion",
+        "quote_price",
+        "usual_label",
+        "recession_label",
+        "usual_terminal_value",
+        "recession_terminal_value",
+        "usual_return",
+        "recession_return",
+        "recession_unavailable_reason",
+        "baseline_status",
+        "proposal_status",
+        "cohort"
+      ],
+      "title": "ComparisonRow",
+      "type": "object"
+    },
+    "Conclusion": {
+      "enum": [
+        "supported",
+        "undetermined",
+        "not_supported"
+      ],
+      "type": "string"
+    },
     "DashboardView": {
       "properties": {
         "generated_at": {
@@ -419,6 +663,13 @@
       ],
       "title": "HoldingView",
       "type": "object"
+    },
+    "Market": {
+      "enum": [
+        "JP",
+        "US"
+      ],
+      "type": "string"
     },
     "OpportunityEvidence": {
       "properties": {
@@ -953,6 +1204,33 @@
       "title": "PurchaseLotView",
       "type": "object"
     },
+    "ReferenceCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "supported": {
+          "minimum": 0,
+          "title": "Supported",
+          "type": "integer"
+        },
+        "undetermined": {
+          "minimum": 0,
+          "title": "Undetermined",
+          "type": "integer"
+        },
+        "not_supported": {
+          "minimum": 0,
+          "title": "Not Supported",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "supported",
+        "undetermined",
+        "not_supported"
+      ],
+      "title": "ReferenceCounts",
+      "type": "object"
+    },
     "ReservationView": {
       "properties": {
         "reservation_id": {
@@ -1035,6 +1313,372 @@
         "route_label"
       ],
       "title": "ReservationView",
+      "type": "object"
+    },
+    "RuleStatus": {
+      "enum": [
+        "meets",
+        "not_meet",
+        "unavailable"
+      ],
+      "type": "string"
+    },
+    "StrategyComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/StrategyScope"
+        },
+        "cost": {
+          "$ref": "#/$defs/StrategyCost"
+        },
+        "baseline": {
+          "$ref": "#/$defs/StrategyPolicy"
+        },
+        "proposal": {
+          "$ref": "#/$defs/StrategyPolicy"
+        },
+        "change_reason": {
+          "minLength": 1,
+          "title": "Change Reason",
+          "type": "string"
+        },
+        "reference": {
+          "$ref": "#/$defs/ReferenceCounts"
+        },
+        "counts": {
+          "$ref": "#/$defs/ComparisonCounts"
+        },
+        "coverage": {
+          "$ref": "#/$defs/ComparisonCoverage"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/ComparisonRow"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "input_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "cost",
+        "baseline",
+        "proposal",
+        "change_reason",
+        "reference",
+        "counts",
+        "coverage",
+        "rows",
+        "input_sha256"
+      ],
+      "title": "StrategyComparison",
+      "type": "object"
+    },
+    "StrategyCost": {
+      "additionalProperties": false,
+      "description": "Illustrative proportional cost per side, not a recorded execution.",
+      "properties": {
+        "buy_fraction": {
+          "ge": 0,
+          "lt": 1,
+          "title": "Buy Fraction",
+          "type": "string"
+        },
+        "sell_fraction": {
+          "ge": 0,
+          "lt": 1,
+          "title": "Sell Fraction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "buy_fraction",
+        "sell_fraction"
+      ],
+      "title": "StrategyCost",
+      "type": "object"
+    },
+    "StrategyPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "usual_minimum_return": {
+          "ge": -1,
+          "title": "Usual Minimum Return",
+          "type": "string"
+        },
+        "recession_minimum_return": {
+          "anyOf": [
+            {
+              "ge": -1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Minimum Return"
+        }
+      },
+      "required": [
+        "label",
+        "usual_minimum_return",
+        "recession_minimum_return"
+      ],
+      "title": "StrategyPolicy",
+      "type": "object"
+    },
+    "StrategyScope": {
+      "additionalProperties": false,
+      "description": "One comparable recorded slice, not the whole market or historical backtest.",
+      "properties": {
+        "market": {
+          "$ref": "#/$defs/Market"
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "quote_date": {
+          "format": "date",
+          "title": "Quote Date",
+          "type": "string"
+        },
+        "horizon_end": {
+          "format": "date",
+          "title": "Horizon End",
+          "type": "string"
+        },
+        "collection_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Collection Sha256",
+          "type": "string"
+        },
+        "report_count": {
+          "exclusiveMinimum": 0,
+          "title": "Report Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "market",
+        "as_of",
+        "quote_date",
+        "horizon_end",
+        "collection_sha256",
+        "report_count"
+      ],
+      "title": "StrategyScope",
+      "type": "object"
+    },
+    "StrategySourceReceipt": {
+      "additionalProperties": false,
+      "description": "Evidence of a fixed reviewed collection and its serving readback.\n\nThe publication timestamp is for the collection, not first publication of\neach assessment. Both byte digests are kept because these are distinct\nartifacts produced by the existing opportunity owners.",
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "market": {
+          "$ref": "#/$defs/Market"
+        },
+        "published_generation": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Published Generation",
+          "type": "string"
+        },
+        "reviewed_collection_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Reviewed Collection Sha256",
+          "type": "string"
+        },
+        "public_collection_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Public Collection Sha256",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        },
+        "serving_last_modified_at": {
+          "format": "date-time",
+          "title": "Serving Last Modified At",
+          "type": "string"
+        },
+        "public_report_count": {
+          "exclusiveMinimum": 0,
+          "title": "Public Report Count",
+          "type": "integer"
+        },
+        "selected_report_count": {
+          "exclusiveMinimum": 0,
+          "title": "Selected Report Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "market",
+        "published_generation",
+        "reviewed_collection_sha256",
+        "public_collection_sha256",
+        "published_at",
+        "serving_last_modified_at",
+        "public_report_count",
+        "selected_report_count"
+      ],
+      "title": "StrategySourceReceipt",
+      "type": "object"
+    },
+    "StrategyStage": {
+      "additionalProperties": false,
+      "description": "An investment decision stage, not an automated order or workflow step.",
+      "properties": {
+        "id": {
+          "enum": [
+            "market",
+            "discovery",
+            "valuation",
+            "entry",
+            "hold",
+            "exit"
+          ],
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "implemented",
+            "manual",
+            "planned"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "details": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Details",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "summary",
+        "status",
+        "details"
+      ],
+      "title": "StrategyStage",
+      "type": "object"
+    },
+    "StrategyView": {
+      "additionalProperties": false,
+      "description": "The current authenticated view, without the private reduced input.",
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "map_revision": {
+          "title": "Map Revision",
+          "type": "string"
+        },
+        "objective": {
+          "title": "Objective",
+          "type": "string"
+        },
+        "map": {
+          "items": {
+            "$ref": "#/$defs/StrategyStage"
+          },
+          "title": "Map",
+          "type": "array"
+        },
+        "source_receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrategySourceReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_seed_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Input Seed Sha256"
+        },
+        "experiment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrategyComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Generation",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "map_revision",
+        "objective",
+        "map",
+        "source_receipt",
+        "input_seed_sha256",
+        "experiment",
+        "generation",
+        "published_at"
+      ],
+      "title": "StrategyView",
       "type": "object"
     },
     "WarningView": {

@@ -69,6 +69,10 @@ DOMAINS: Mapping[str, Domain] = {
         module="baibai_engine.cli.investment_judgment",
         summary="research discovery, company evidence, market context and valuation calculations",
     ),
+    "strategy": Domain(
+        module="baibai_engine.cli.strategy",
+        summary="offline comparison of one proposed strategy condition on fixed reviewed evidence",
+    ),
     "db": Domain(
         module="baibai_engine.cli.database",
         summary="application database maintenance: init, backup, and schema/row inspection",

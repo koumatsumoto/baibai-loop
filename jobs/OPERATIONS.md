@@ -887,6 +887,33 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 通知webhookのrotationは新規/再生成→DISCORD_WEBHOOK_URL更新→通常通知確認。旧webhookはDiscord側で消すまで有効。実credential変更は別の依頼範囲に従い、過去Screeningを再実行しない。
 
+<a id="strategy-review"></a>
+## 戦略比較の準備と表示更新
+
+戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に、AIが用意した一つの条件変更を重ねた机上比較である。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。
+
+現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
+
+```bash
+set +x; umask 077
+uv run --offline --no-sync baibai-engine strategy bind \
+  --reviewed-source "$PRIVATE_REVIEWED" --serving-source "$PRIVATE_SERVING" \
+  --bindings "$PRIVATE_BINDINGS" --out "$PRIVATE_STRATEGY_INPUT"
+uv run --offline --no-sync baibai-engine strategy build \
+  --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_ARTIFACT"
+```
+
+変更案の条件を変更する場合だけ `build` に `--proposal "$PRIVATE_PROPOSAL"` を付ける。出力はGit外の新規私有ファイル。入力・役割・条件・結果を確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
+
+```bash
+STRATEGY_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_STRATEGY_ARTIFACT" | cut -d ' ' -f 1)
+uv run --offline --no-sync baibai-jobs publish-strategy \
+  --artifact "$PRIVATE_STRATEGY_ARTIFACT" --artifact-sha256 "$STRATEGY_ARTIFACT_SHA" \
+  --expected-generation "$EXPECTED_STRATEGY_GENERATION" --receipt-dir "$PRIVATE_RECEIPT_DIR"
+```
+
+初回だけ、現行配信物がないことを確認して `EXPECTED_STRATEGY_GENERATION=absent` とする。以後は読み戻した現行世代を指定する。私有正本は縮約した固定入力と結果、認証済み配信 `/api/strategy` は結果と出典識別のみ。書込後は私有receiptとHTTP 200の本文を照合し、失敗時も日次Machine・App・個別評価を再公開しない。
+
 <a id="web-serving"></a>
 ## 資産状況の表示更新
 

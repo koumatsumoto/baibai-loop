@@ -1,0 +1,92 @@
+"""Prepare a private, fixed Strategy input and its comparison without live IO."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from baibai_engine.primitives.json import encode_json, unique_json_object
+from baibai_engine.storage.filesystem import write_private_bytes_new
+from baibai_engine.strategy_lab.comparison import StrategyProposal, compare_strategy
+from baibai_engine.strategy_lab.definition import current_strategy_map, initial_research_proposal
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="baibai-engine strategy")
+    commands = parser.add_subparsers(dest="command", required=True)
+    bind = commands.add_parser(
+        "bind",
+        help="bind an explicitly reviewed scenario set from retained source and serving bytes",
+    )
+    bind.add_argument("--reviewed-source", type=Path, required=True)
+    bind.add_argument("--serving-source", type=Path, required=True)
+    bind.add_argument("--bindings", type=Path, required=True, help="private StrategyBindingPlan")
+    bind.add_argument("--out", type=Path, required=True, help="new private input outside Git")
+    build = commands.add_parser(
+        "build", help="compare a proposed rule and create a private artifact"
+    )
+    build.add_argument("--input", required=True, type=Path, help="validated private StrategyInput")
+    build.add_argument("--proposal", type=Path, help="explicit finite StrategyProposal JSON")
+    build.add_argument("--out", required=True, type=Path, help="new private artifact outside Git")
+    return parser
+
+
+def _require_private_output(path: Path) -> None:
+    # The source checkout is public; private inputs and artifacts must stay outside Git.
+    if any((parent / ".git").exists() for parent in path.resolve().parents):
+        raise ValueError("strategy output destination must be outside Git")
+    if path.exists():
+        raise FileExistsError("strategy output already exists")
+
+
+def _bind(args: argparse.Namespace) -> None:
+    from baibai_engine.strategy_lab.source import bind_strategy_input, read_strategy_binding_plan
+
+    plan = read_strategy_binding_plan(args.bindings)
+    fixed = bind_strategy_input(
+        args.reviewed_source.read_bytes(),
+        args.serving_source.read_bytes(),
+        receipt=plan.receipt,
+        scope=plan.scope,
+        role_bindings=plan.role_bindings,
+    )
+    write_private_bytes_new(args.out, encode_json(fixed.model_dump(mode="json")).encode())
+
+
+def _build(args: argparse.Namespace) -> None:
+    from baibai_engine.strategy_lab.artifact import artifact_bytes, build_strategy_artifact
+    from baibai_engine.strategy_lab.source import read_strategy_input
+
+    fixed = read_strategy_input(args.input)
+    proposal = (
+        initial_research_proposal()
+        if args.proposal is None
+        else StrategyProposal.model_validate(
+            json.loads(args.proposal.read_bytes(), object_pairs_hook=unique_json_object)
+        )
+    )
+    result = compare_strategy(fixed.subjects, proposal, fixed.scope)
+    artifact = build_strategy_artifact(current_strategy_map(), result, fixed)
+    write_private_bytes_new(args.out, artifact_bytes(artifact))
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        _require_private_output(args.out)
+        if args.command == "bind":
+            _bind(args)
+        else:
+            _build(args)
+    except (OSError, RuntimeError, ValueError):
+        # Validation errors may contain private report values or identities. Do not print them.
+        print("error: strategy preparation failed; check private input and output", file=sys.stderr)
+        return 2
+    print(
+        "prepared private strategy input"
+        if args.command == "bind"
+        else "prepared private strategy artifact"
+    )
+    return 0

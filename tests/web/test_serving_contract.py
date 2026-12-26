@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from baibai_engine.opportunities.public_view import OpportunityReportContext, OpportunityView
+from baibai_engine.strategy_lab.artifact import StrategyView
 from baibai_web.contracts_export import INDEPENDENT_VIEWS, ROOT_VIEWS, build_schema
 from baibai_web.readmodel.models import DashboardView
 
@@ -15,8 +16,13 @@ def test_materialized_route_keys_match_the_generated_root_contract():
     assert independent == {
         "/api/opportunities/jp": "opportunities/jp.json",
         "/api/opportunities/us": "opportunities/us.json",
+        "/api/strategy": "views/strategy.json",
     }
-    assert dict.fromkeys(independent.values(), OpportunityView) == INDEPENDENT_VIEWS
+    assert {
+        "opportunities/jp.json": OpportunityView,
+        "opportunities/us.json": OpportunityView,
+        "views/strategy.json": StrategyView,
+    } == INDEPENDENT_VIEWS
     # A key permutation preserves the set of outputs but delivers the wrong model to a client.
     assert {route: ROOT_VIEWS[key] for route, key in routes.items()} == {
         "/api/dashboard": DashboardView,
@@ -38,3 +44,24 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
     assert prior.model_dump(mode="json") == existing
     expanded = existing | {"company_background": "Began in industrial components."}
     assert OpportunityReportContext.model_validate(expanded).model_dump(mode="json") == expanded
+
+
+def test_strategy_schema_exposes_the_projection_not_private_binding_input():
+    schema = build_schema()
+    assert schema["schemaVersion"] == 23
+    assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
+    definitions = schema["$defs"]
+    assert set(definitions["StrategyView"]["properties"]) == {
+        "schema_version",
+        "map_revision",
+        "objective",
+        "map",
+        "source_receipt",
+        "input_seed_sha256",
+        "experiment",
+        "generation",
+        "published_at",
+    }
+    assert "StrategyArtifact" not in definitions
+    assert "StrategyInput" not in definitions
+    assert "AssessmentRoleBinding" not in definitions
