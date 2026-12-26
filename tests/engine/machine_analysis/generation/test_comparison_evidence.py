@@ -9,6 +9,8 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.external_assessment_html import monex_eps_section, monex_html
+from tests.helpers.external_assessment_responses import response
 from tests.helpers.financial_native import fixed_empty_financial_input
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
 from tests.helpers.model_generation import fixture_plan, materialize_generation, publish_generation
@@ -23,6 +25,25 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGenerationStream,
 )
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
+from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
+from baibai_engine.machine_analysis.models.external_assessment.models import (
+    MONEX_DAY_PAIR_METHOD_VERSION,
+)
+from baibai_engine.machine_analysis.observations.external_assessments.history import (
+    ModelValuationHistory,
+    MonexGenerationWindow,
+    ObservationHistory,
+)
+from baibai_engine.machine_analysis.observations.external_assessments.monex_generation import (
+    MonexEPSSeed,
+)
+from baibai_engine.machine_analysis.observations.external_assessments.monex_receipt import (
+    project_monex_eps,
+)
+from baibai_engine.machine_analysis.observations.external_assessments.normalization import monex
+from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
+    decode_attempt,
+)
 
 DAY = date(2026, 11, 1)
 AT = datetime(2026, 11, 1, tzinfo=UTC)
@@ -270,6 +291,7 @@ def test_generation_reuses_saved_comparisons_with_identical_complete_output(
         assert observations_spy.call_args.kwargs == {
             "tickers": tuple(sorted(("436A", other_ticker))),
             "known_at": current_at,
+            "monex_seeds": {},
         }
         assert extract_spy.call_count == expected_parses
         assert all(call.kwargs["ticker"] != "436A" for call in extract_spy.call_args_list)
@@ -365,3 +387,63 @@ def test_pending_local_price_read_is_cancelled_on_disclosure_failure(monkeypatch
     with pytest.raises(ValueError, match="invalid disclosure"):
         fail_disclosure()
     assert drained.is_set()
+
+
+@pytest.mark.parametrize(
+    "case", ["proved", "no_proof", "old_prefix", "wrong_market", "wrong_method", "wrong_eval"]
+)
+def test_prior_monex_usable_seed_uses_same_pinned_stream_only_with_retained_raw_proof(
+    tmp_path, case
+):
+    ticker = "1234"
+    native = response(
+        "monex",
+        ticker,
+        (monex_html(ticker) + monex_eps_section()).encode(),
+        url=monex.public_url(ticker),
+        received_at_utc=AT,
+    )
+    price = decode_attempt((native,))
+    assert price is not None
+    eps = project_monex_eps(native, ticker=ticker, cutoff=AT, expected_prices=price)
+    external = analyze(
+        ObservationHistory(
+            ticker=ticker,
+            cutoff=AT,
+            monex_generation_window=MonexGenerationWindow(
+                as_of=price.snapshot_date, received_through=AT
+            ),
+            model_valuations=(ModelValuationHistory(latest=price),),
+        ),
+        evaluated_at=AT,
+        monex_fiscal_eps=eps,
+    )
+    if case == "wrong_eval":
+        external = external.model_copy(update={"evaluated_at": AT + timedelta(days=1)})
+    model = GeneratedModel(
+        model_id="external_assessment",
+        subject=ticker,
+        calculation_revision="old-method"
+        if case == "wrong_method"
+        else MONEX_DAY_PAIR_METHOD_VERSION,
+        payload=external.model_dump(mode="json"),
+    )
+    prior = generation()
+    prior = prior.model_copy(update={"models": (*prior.models, model)})
+    path = tmp_path / "runs.sqlite"
+    publish_generation(prior, path=path)
+    before = path.read_bytes()
+    evidence = SavedComparisonEvidence(
+        MARKET.model_copy(update={"sha256": "f" * 64}) if case == "wrong_market" else MARKET,
+        path,
+        retained_equity_through=(
+            None if case == "no_proof" else DAY - timedelta(days=1) if case == "old_prefix" else DAY
+        ),
+    )
+    seeds: dict[str, MonexEPSSeed] = {}
+    observations = list(evidence.observations(tickers=(ticker,), known_at=AT, monex_seeds=seeds))
+    assert observations == (
+        [] if case == "wrong_market" else [{"ticker": ticker, "document": "serving-1234"}]
+    )
+    assert seeds == ({ticker: MonexEPSSeed(price, eps)} if case == "proved" else {})
+    assert path.read_bytes() == before

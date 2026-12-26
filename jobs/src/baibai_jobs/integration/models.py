@@ -322,6 +322,32 @@ def _unchanged_us(runs: Path, next_runs: Path, status: str) -> bool:
         return False
 
 
+def _saved_comparison_evidence(
+    prepared: PreparedMarketLake, runs: Path, *, verified_pair: bool
+) -> SavedComparisonEvidence | None:
+    pointer = prepared.serving.pointer
+    if pointer is None:
+        return None
+    retained = prepared.retained_base if verified_pair else None
+    through = None
+    # The existing export has already checked every prior raw row (including
+    # the compressed body) in the current seal. No further wide proof is needed.
+    if (
+        retained is not None
+        and retained.release_id == pointer.release_id
+        and retained.manifest_sha256 == pointer.manifest_sha256
+        and "equity_web.source_responses" in prepared.retained_datasets
+    ):
+        through = retained.dataset_manifest("equity_web.source_responses").data_as_of
+    return SavedComparisonEvidence(
+        market=InputSnapshot(
+            kind="lake_release", reference=pointer.release_id, sha256=pointer.manifest_sha256
+        ),
+        runs=runs,
+        retained_equity_through=through,
+    )
+
+
 def integrate_models(
     *,
     store: ModelIntegrationStore,
@@ -553,16 +579,9 @@ def integrate_models(
             growth_start=growth_start,
             financial_input=financial_input,
             edinet_input=prepared.edinet_input,
-            comparison_evidence=SavedComparisonEvidence(
-                market=InputSnapshot(
-                    kind="lake_release",
-                    reference=prepared.serving.pointer.release_id,
-                    sha256=prepared.serving.pointer.manifest_sha256,
-                ),
-                runs=runs,
-            )
-            if prepared.serving.pointer is not None
-            else None,
+            comparison_evidence=_saved_comparison_evidence(
+                prepared, runs, verified_pair=previous_model_base is not None
+            ),
             price_identity=prepared.price_identity,
             current_master=current_master,
             calendar_identity=prepared.calendar_identity,

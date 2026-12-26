@@ -505,6 +505,47 @@ def test_comparison_evidence_uses_only_previous_serving_pointer(
         assert source is None
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "matching",
+        "unverified",
+        "wrong_id",
+        "wrong_sha",
+        "no_retained",
+        "other_dataset",
+        "no_pointer",
+    ],
+)
+def test_monex_previous_evidence_requires_the_exact_verified_retained_raw_prefix(tmp_path, case):
+    pointer = SimpleNamespace(release_id="canonical-serving", manifest_sha256="b" * 64)
+    raw = Mock(return_value=SimpleNamespace(data_as_of=date(2026, 10, 23)))
+    retained = SimpleNamespace(
+        release_id="other" if case == "wrong_id" else pointer.release_id,
+        manifest_sha256="c" * 64 if case == "wrong_sha" else pointer.manifest_sha256,
+        dataset_manifest=raw,
+    )
+    prepared = SimpleNamespace(
+        serving=SimpleNamespace(pointer=None if case == "no_pointer" else pointer),
+        retained_base=None if case == "no_retained" else retained,
+        retained_datasets=frozenset(
+            {"other_dataset" if case == "other_dataset" else "equity_web.source_responses"}
+        ),
+    )
+    evidence = job._saved_comparison_evidence(
+        prepared, tmp_path / "runs.sqlite", verified_pair=case != "unverified"
+    )
+    if case == "no_pointer":
+        assert evidence is None
+    else:
+        assert evidence.market.reference == pointer.release_id
+        assert evidence.market.sha256 == pointer.manifest_sha256
+        assert evidence.retained_equity_through == (
+            date(2026, 10, 23) if case == "matching" else None
+        )
+    assert raw.call_count == int(case == "matching")
+
+
 @pytest.mark.parametrize("advance", ["same-date", "stage-failure", "switch-failure"])
 def test_next_runs_keeps_only_new_publication_after_success(integration, monkeypatch, advance):
     arguments, _ = integration
