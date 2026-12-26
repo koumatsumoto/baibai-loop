@@ -79,7 +79,7 @@ describe('shared primary navigation', () => {
       if (isValidElement<NavigateProps>(leaf) && leaf.type === Navigate) {
         await router.navigate(leaf.props.to, { replace: leaf.props.replace })
       }
-      // AppLayout's read and loading scope remount when this key changes.
+      // Each page boundary still resets by pathname; the portfolio read scope is shared.
       expect(pathKeys).toEqual(expectedPathKeys)
       expect(router.state.location.pathname).toBe('/portfolio')
       await router.navigate(-1)

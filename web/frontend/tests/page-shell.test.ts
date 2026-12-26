@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useRoutes } from 'react-router'
 import { expect, it, vi } from 'vitest'
 
 import { AppLayout } from '../src/components/AppLayout'
+import { PortfolioReadScope } from '../src/api/use-dashboard'
 import { InfoHint } from '../src/components/InfoHint'
 import { LoadingPage } from '../src/components/LoadingIndicator'
 import { PageShell } from '../src/components/PageShell'
@@ -12,7 +13,7 @@ import { RouteErrorBoundary } from '../src/components/RouteErrorBoundary'
 import { DashboardPage } from '../src/pages/DashboardPage'
 import { applicationRoutes } from '../src/routes'
 
-function renderInLayout(page: ReactNode, pathname = '/'): string {
+function renderInLayout(page: ReactNode, pathname = '/portfolio'): string {
   return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [pathname] },
     createElement(Routes, null,
       createElement(Route, { element: createElement(AppLayout) },
@@ -86,13 +87,19 @@ it('keeps navigation outside a failed route boundary', () => {
 it.each([
   ['/', '/'],
   ['/portfolio', '/portfolio'],
+  ['/portfolio/executions', '/portfolio/executions'],
   ['/opportunities/us?assessment=abc#top', '/opportunities/us'],
 ])('keys the page boundary by pathname at %s', (entry, pathname) => {
   const boundaryKeys: (string | null)[] = []
   function InspectLayout() {
     const layout = AppLayout()
-    Children.forEach(layout.props.children, (child) => {
-      if (isValidElement(child) && child.type === RouteErrorBoundary) boundaryKeys.push(child.key)
+    Children.forEach(layout.props.children, child => {
+      if (!isValidElement<{ children?: ReactNode }>(child)) return
+      if (child.type === RouteErrorBoundary) boundaryKeys.push(child.key)
+      if (child.type === PortfolioReadScope) {
+        const page = child.props.children
+        if (isValidElement(page) && page.type === RouteErrorBoundary) boundaryKeys.push(page.key)
+      }
     })
     return layout
   }
@@ -100,4 +107,22 @@ it.each([
     createElement(InspectLayout),
   ))
   expect(boundaryKeys).toEqual([pathname])
+})
+
+// The owner's type and key stay fixed across sibling paths, while the nested
+// route boundary still resets by pathname. Other routes cannot retain that read.
+it.each([
+  ['/portfolio', true], ['/portfolio/', true], ['/portfolio/executions', true],
+  ['/portfolio/not-a-page', false], ['/opportunities/jp', false], ['/', false],
+])('scopes the dashboard read to the actual portfolio destinations (%s)', (pathname, ownsRead) => {
+  const scopes: (string | null)[] = []
+  function InspectLayout() {
+    const layout = AppLayout()
+    Children.forEach(layout.props.children, child => {
+      if (isValidElement(child) && child.type === PortfolioReadScope) scopes.push(child.key)
+    })
+    return layout
+  }
+  renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [pathname] }, createElement(InspectLayout)))
+  expect(scopes).toEqual(ownsRead ? [null] : [])
 })

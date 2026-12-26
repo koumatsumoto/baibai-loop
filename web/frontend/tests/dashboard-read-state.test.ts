@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
+import { PortfolioReadScope } from '../src/api/use-dashboard'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
@@ -13,10 +14,7 @@ const hooks = vi.hoisted(() => ({
   setDisplayed: vi.fn(),
   values: new Map<number, unknown>(),
   setters: [] as ReturnType<typeof vi.fn>[],
-  effects: [] as (() => void)[],
-}))
-vi.mock('react-router', async original => ({
-  ...await original<typeof import('react-router')>(), useOutletContext: () => hooks.setDisplayed,
+  effects: [] as (() => void | (() => void))[],
 }))
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
@@ -26,7 +24,7 @@ vi.mock('react', async original => ({
     hooks.setters.push(setter)
     return [hooks.values.has(index) ? hooks.values.get(index) : typeof initial === 'function' ? initial() : initial, setter]
   },
-  useEffect: (setup: () => void) => { hooks.effects.push(setup) },
+  useEffect: (setup: () => void | (() => void)) => { hooks.effects.push(setup) },
 }))
 vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
 
@@ -54,9 +52,9 @@ const pendingBuy: DashboardView['reservations'][number] = {
 }
 
 function render(Page = DashboardPage): string {
-  const page = Page()
+  const scope = PortfolioReadScope({ setDisplayed: hooks.setDisplayed, children: createElement(Page) })
   return renderToStaticMarkup(createElement(TooltipProvider, null,
-    createElement(MemoryRouter, null, page),
+    createElement(MemoryRouter, null, scope),
   ))
 }
 // Exercise the page's read effects and rerender with their results, without depending
@@ -308,6 +306,61 @@ describe('dashboard wire and execution history', () => {
       { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '60', cost_yen: 45_000, converted: false },
     ],
   } satisfies DashboardView['executions'][number]
+
+  it('uses one settled read for the summary and execution detail, and a fresh read after leaving', async () => {
+    const settled = { ...validDashboard, executions: [buy] }
+    vi.mocked(fetchJson).mockResolvedValueOnce(settled)
+    render()
+    const cleanup = hooks.effects[0]()
+    await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(settled))
+    const originalSignal = vi.mocked(fetchJson).mock.calls[0][1]?.signal
+    hooks.values.set(0, settled)
+    hooks.setters = []
+    hooks.effects = []
+    const summary = render()
+    expect(renderedText(summary)).toContain('1件')
+    expect(hooks.effects).toHaveLength(1)
+    hooks.setters = []
+    hooks.effects = []
+    // The route contract preserves the owner; changing its child does not start a leaf read.
+    const detail = render(ExecutionHistoryPage)
+    expect(detail).toContain('合成銘柄')
+    expect(detail).not.toContain('約定の記録はありません。')
+    expect(detail).not.toContain('role="status"')
+    expect(hooks.effects).toHaveLength(1)
+    expect(fetchJson).toHaveBeenCalledTimes(1)
+    expect(originalSignal?.aborted).toBe(false)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
+
+    cleanup?.()
+    expect(originalSignal?.aborted).toBe(true)
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
+    // A new portfolio scope (after visiting another route) has no persisted view.
+    hooks.values.clear()
+    hooks.setters = []
+    hooks.effects = []
+    vi.mocked(fetchJson).mockResolvedValueOnce({ ...validDashboard, executions: [] })
+    const fresh = await renderAfterReads(ExecutionHistoryPage)
+    expect(fresh).toContain('約定の記録はありません。')
+    expect(fresh).not.toContain('合成銘柄')
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a late dashboard response after its portfolio scope leaves', async () => {
+    let resolve!: (value: DashboardView) => void
+    const delayed = new Promise<DashboardView>(finish => { resolve = finish })
+    vi.mocked(fetchJson).mockReturnValueOnce(delayed)
+    render()
+    const cleanup = hooks.effects[0]()
+    const signal = vi.mocked(fetchJson).mock.calls[0][1]?.signal
+    cleanup?.()
+    resolve(validDashboard)
+    await delayed
+    await Promise.resolve()
+    expect(signal?.aborted).toBe(true)
+    expect(hooks.setters[0]).not.toHaveBeenCalled()
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
+  })
 
   async function loadWire(payload: unknown = validDashboard, Page = DashboardPage): Promise<string> {
     // Keep JSON parsing and the page effect; only fetch is local.
