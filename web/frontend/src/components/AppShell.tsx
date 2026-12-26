@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { Activity, ExternalLink, FileText, LayoutDashboard } from 'lucide-react'
+import { Activity, ExternalLink, FileText, LayoutDashboard, Workflow } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
 import { LoadingIndicator } from './LoadingIndicator'
@@ -112,20 +112,21 @@ export function AppShell({ displayed }: SystemInfoProps) {
           <BrandMark />
           <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
-        <nav className="primary-nav grid min-w-0 grid-cols-2 gap-1 md:w-60 md:flex-none" aria-label="メインナビゲーション">
+        <nav className="primary-nav grid min-w-0 grid-cols-3 gap-1 md:w-84 md:flex-none" aria-label="メインナビゲーション">
           {Object.values(NAV_TABS).map((item) => {
-            const isPortfolio = item === NAV_TABS.portfolio
-            const activeHref = isPortfolio ? portfolioHref : opportunityHref
-            const inactiveHref = !isPortfolio && portfolioHref ? lastMarketHref : item.to
+            const isOpportunity = item === NAV_TABS.opportunities
+            const activeHref = item.activeHref(pathname)
+            const inactiveHref = isOpportunity && (portfolioHref || NAV_TABS.strategy.activeHref(pathname)) ? lastMarketHref : item.to
+            const Icon = item === NAV_TABS.portfolio ? LayoutDashboard : isOpportunity ? FileText : Workflow
             return (
               <Link
                 aria-current={activeHref ? 'page' : undefined}
                 className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 type-body font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
                 to={activeHref ?? inactiveHref}
-                state={!isPortfolio && activeHref ? { marketListTop: true } : undefined}
+                state={isOpportunity && activeHref ? { marketListTop: true } : item === NAV_TABS.strategy ? { pageTop: true } : undefined}
               >
-                {isPortfolio ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
+                <Icon aria-hidden="true" className="size-4 shrink-0" />
                 {item.label}
               </Link>
             )

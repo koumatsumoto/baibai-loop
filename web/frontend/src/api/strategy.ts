@@ -1,0 +1,95 @@
+import type { StrategyView } from './types'
+import { isCalendarDay, isZonedTimestamp } from '../lib/format'
+import { ApiError, UnpublishedViewError } from './client'
+
+export type StrategyExperiment = NonNullable<StrategyView['experiment']>
+export type StrategyRow = StrategyExperiment['rows'][number]
+export type StrategyStage = StrategyView['map'][number]
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function decimal(value: unknown): value is string {
+  return typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value))
+}
+
+function digest(value: unknown): boolean {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+
+function oneOf(value: unknown, allowed: readonly string[]): boolean {
+  return typeof value === 'string' && allowed.includes(value)
+}
+
+function nullable(value: unknown, predicate: (x: unknown) => boolean): boolean {
+  return value === null || predicate(value)
+}
+
+function counts(value: unknown, keys: readonly string[]): boolean {
+  return record(value) && keys.every(key => typeof value[key] === 'number' && Number.isSafeInteger(value[key]) && value[key] >= 0)
+}
+
+const STAGES = ['market', 'discovery', 'valuation', 'entry', 'hold', 'exit'] as const
+const STAGE_STATUSES = ['implemented', 'manual', 'planned'] as const
+const STATUSES = ['meets', 'not_meet', 'unavailable'] as const
+const COHORTS = ['both', 'baseline_only', 'proposal_only', 'neither', 'unknown'] as const
+const CONCLUSIONS = ['supported', 'undetermined', 'not_supported'] as const
+
+function stage(value: unknown, index: number): boolean {
+  return record(value) && value.id === STAGES[index] && text(value.label) && text(value.summary)
+    && oneOf(value.status, STAGE_STATUSES) && Array.isArray(value.details) && value.details.every(text)
+}
+
+function row(value: unknown): boolean {
+  return record(value) && ['assessment_id', 'ticker', 'share_class'].every(key => text(value[key]))
+    && nullable(value.company_name, text) && oneOf(value.conclusion, CONCLUSIONS)
+    && decimal(value.quote_price)
+    && ['usual_label', 'recession_label', 'recession_unavailable_reason'].every(key => nullable(value[key], text))
+    && ['usual_terminal_value', 'recession_terminal_value', 'usual_return', 'recession_return'].every(key => nullable(value[key], decimal))
+    && oneOf(value.baseline_status, STATUSES) && oneOf(value.proposal_status, STATUSES)
+    && oneOf(value.cohort, COHORTS)
+}
+
+function threshold(value: unknown): boolean {
+  return record(value) && text(value.label) && decimal(value.usual_minimum_return)
+    && nullable(value.recession_minimum_return, decimal)
+}
+
+function receipt(value: unknown): boolean {
+  return record(value) && value.schema_version === 1 && oneOf(value.market, ['JP', 'US'])
+    && ['published_generation', 'reviewed_collection_sha256', 'public_collection_sha256'].every(key => digest(value[key]))
+    && isZonedTimestamp(value.published_at) && isZonedTimestamp(value.serving_last_modified_at)
+    && counts(value, ['public_report_count', 'selected_report_count'])
+}
+
+function experiment(value: unknown): boolean {
+  if (!record(value) || !record(value.source) || !record(value.cost)) return false
+  const { source, cost } = value
+  return oneOf(source.market, ['JP', 'US']) && isCalendarDay(source.as_of) && isCalendarDay(source.quote_date)
+    && isCalendarDay(source.horizon_end) && digest(source.collection_sha256) && counts(source, ['report_count'])
+    && decimal(cost.buy_fraction) && decimal(cost.sell_fraction) && threshold(value.baseline) && threshold(value.proposal)
+    && text(value.change_reason) && digest(value.input_sha256) && counts(value.reference, CONCLUSIONS)
+    && counts(value.counts, COHORTS) && counts(value.coverage, ['total', 'usual_bound', 'recession_bound', 'paired_decidable'])
+    && Array.isArray(value.rows) && value.rows.every(row) && value.rows.length === source.report_count
+}
+
+export function parseStrategyView(value: unknown): StrategyView {
+  if (!record(value) || value.schema_version !== 1 || !digest(value.generation) || !isZonedTimestamp(value.published_at)
+    || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
+    || !value.map.every(stage) || !nullable(value.experiment, experiment)
+    || (value.experiment === null ? value.source_receipt !== null || value.input_seed_sha256 !== null
+      : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
+  // Economic conditions, decisions and cohort counts belong to the engine. The
+  // browser only checks their shape before displaying the signed-source result.
+  return value as unknown as StrategyView
+}
+
+export function strategyReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {
+  if (reason instanceof UnpublishedViewError) return 'unpublished'
+  return reason instanceof ApiError && reason.status === 401 ? 'unauthorized' : 'error'
+}
