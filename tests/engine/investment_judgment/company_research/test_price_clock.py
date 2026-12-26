@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from tests.helpers.assessment_v1 import pair_payload, update_review_hash
+from tests.helpers.calculation_inputs import fixture_inputs
 
 from baibai_engine.cli.company_research import main
 from baibai_engine.investment_judgment.company_research.document import (
@@ -18,12 +18,6 @@ from baibai_engine.investment_judgment.company_research.store import (
     ResearchStoreService,
     load_research,
 )
-from baibai_engine.investment_judgment.independent_review.contracts import AssessmentReview
-from baibai_engine.investment_judgment.stock_assessment.document import (
-    StockAssessmentDocument,
-    UnpublishedAssessment,
-    evaluate_assessment,
-)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.write import connect_rw, initialize_database
@@ -34,8 +28,7 @@ BEFORE = "2026-10-14T15:00:00+09:00"
 
 
 def price_case(retrievals, observed_at=OBSERVED):
-    document, review = pair_payload()
-    snapshot = document["input_snapshot"]
+    snapshot = fixture_inputs()["input_snapshot"]
     price = next(source for source in snapshot["sources"] if source["source_id"] == "price")
     price["retrieved_at"] = retrievals[0]
     fact = snapshot["facts"][0]
@@ -44,9 +37,7 @@ def price_case(retrievals, observed_at=OBSERVED):
         source_id = f"price-{index}"
         snapshot["sources"].append({**price, "source_id": source_id, "retrieved_at": retrieved_at})
         fact["source_ids"].append(source_id)
-        review["checked_source_ids"].append(source_id)
-    update_review_hash(document, review)
-    draft = ResearchDraft(
+    return ResearchDraft(
         research_id="price-clock",
         document={
             "ticker": "1234",
@@ -56,7 +47,6 @@ def price_case(retrievals, observed_at=OBSERVED):
             "facts": [fact for fact in snapshot["facts"] if fact["fact_kind"] == "market_price"],
         },
     )
-    return draft, document, review
 
 
 @pytest.mark.parametrize(
@@ -84,20 +74,15 @@ def price_case(retrievals, observed_at=OBSERVED):
         "explicit-timed-close-retains-actual-clock",
     ],
 )
-def test_new_research_price_clock_matches_assessment(tmp_path, retrievals, observed_at, accepted):
-    draft, document, review = price_case(retrievals, observed_at)
-    evaluation = evaluate_assessment(
-        StockAssessmentDocument.model_validate(document),
-        review=AssessmentReview.model_validate(review),
-        identity=UnpublishedAssessment.DRAFT,
-        now=NOW,
-    )
+def test_new_research_price_clock_matches_source_receipts(
+    tmp_path, retrievals, observed_at, accepted
+):
+    draft = price_case(retrievals, observed_at)
     error = (
         "market_price close close date postdates all cited source retrievals"
         if observed_at is None
         else "market_price close postdates all cited source retrievals"
     )
-    assert evaluation.errors == (() if accepted else (error,))
     path = tmp_path / "app"
     service = ResearchStoreService(path, clock=lambda: NOW)
     if accepted:
@@ -184,7 +169,7 @@ def test_date_only_research_close_waits_for_its_native_session(
 
 
 def test_saved_preclosing_research_is_preserved_and_previous_day_can_still_be_added(tmp_path):
-    draft, _, _ = price_case((BEFORE,), observed_at=None)
+    draft = price_case((BEFORE,), observed_at=None)
     source = draft.model_dump(mode="json")
     source["document"]["sources"] = [
         s for s in source["document"]["sources"] if s["source_id"] == "price"
@@ -232,7 +217,7 @@ def test_saved_preclosing_research_is_preserved_and_previous_day_can_still_be_ad
 
 
 def test_legacy_price_clock_read_and_retry_leave_original_unchanged(tmp_path):
-    draft, _, _ = price_case((BEFORE,))
+    draft = price_case((BEFORE,))
     path = tmp_path / "app"
     payload = canonical_json(draft.document.model_dump(mode="json"))
     digest = research_sha256(draft.document)

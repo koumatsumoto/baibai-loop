@@ -350,8 +350,7 @@ name = "enterprise valuation is pure"
 type = "forbidden"
 source_modules = [
   "baibai_engine.investment_judgment.stock_assessment.scenario", "baibai_engine.investment_judgment.stock_assessment.valuation",
-  "baibai_engine.investment_judgment.stock_assessment.cash_share_cb", "baibai_engine.investment_judgment.stock_assessment.document",
-  "baibai_engine.investment_judgment.independent_review.contracts",
+  "baibai_engine.investment_judgment.stock_assessment.cash_share_cb",
 ]
 forbidden_modules = [
   "baibai_engine.storage",
@@ -359,15 +358,8 @@ forbidden_modules = [
   "baibai_engine.machine_analysis.observations.prices.price_reader",
   "baibai_engine.machine_analysis.observations.financials.edinet_metrics",
   "baibai_engine.machine_analysis.observations.financials.edinet_facts",
-  "baibai_engine.investment_judgment.stock_assessment.store",
   "baibai_engine.investment_judgment.draft_files",
 ]
-[[tool.importlinter.contracts]]
-name = "historical assessment reader does not depend on workflow orchestration"
-type = "forbidden"
-source_modules = ["baibai_engine.investment_judgment.stock_assessment.store"]
-forbidden_modules = ["baibai_engine.investment_judgment.workflow"]
-
 [[tool.importlinter.contracts]]
 name = "external assessment observation contracts stay independent of services"
 type = "forbidden"

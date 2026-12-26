@@ -1,34 +1,15 @@
-"""価値算術、独立Reviewの数値照合、保存済み評価の読取。"""
+"""価値算術の独立検算。"""
 
-import re
-from contextlib import closing
-from datetime import datetime
 from decimal import Decimal
 
 import pytest
-from tests.engine.investment_judgment.stock_assessment.test_stock_assessment import evaluation
-from tests.helpers.assessment_v1 import (
-    assessment_id,
-    pair_payload,
-    review_id,
-    update_review_hash,
-)
-from tests.helpers.db_seed import seed_historical_assessment
 
-from baibai_engine.investment_judgment.stock_assessment.document import (
-    StockAssessmentDocument,
-    assessment_core_hash,
-)
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
     Projection,
     maximum_entry_price,
     project_return,
     required_total_value,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
-from baibai_engine.storage.sqlite.application.read import connect_read_only
-
-NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
 
 def projection(terminal=1204, cash=30):
@@ -96,62 +77,6 @@ def test_horizon_rejects_invalid_numbers(bad):
 
 
 @pytest.mark.parametrize(
-    ("fault", "message"),
-    [
-        ("hash", "Assessment Review hash does not match assessment"),
-        ("terminal", "terminal_value_per_share_yen mismatch"),
-        ("cash", "cash_distribution_per_share_yen mismatch"),
-        ("source", "projection references unknown source"),
-        ("source_host", r"external source annual requires an HTTP\(S\) host"),
-        ("unit", "market_price requires unadjusted JPY_per_share basis"),
-    ],
-)
-def test_invalid_pair_fails_the_independent_review(fault, message):
-    assessment, review = pair_payload()
-    if fault == "hash":
-        review["reviewed_assessment_sha256"] = "0" * 64
-    elif fault in {"terminal", "cash"}:
-        key = (
-            "terminal_value_per_share_yen"
-            if fault == "terminal"
-            else "cash_distribution_per_share_yen"
-        )
-        review["recalculated_projections"][0][key] = str(
-            Decimal(review["recalculated_projections"][0][key]) + 1
-        )
-    elif fault == "source":
-        assessment["valuation"]["base"]["source_ids"] = ["missing"]
-    elif fault == "source_host":
-        assessment["input_snapshot"]["sources"][0]["ref"] = "https://"
-    else:
-        assessment["input_snapshot"]["facts"][0]["unit"] = "JPY"
-    if fault != "hash":
-        # Isolate semantic rejection from a stale Review hash.
-        update_review_hash(assessment, review)
-    errors = evaluation(assessment, review, now=NOW, refresh_hash=False).errors
-    assert any(re.search(message, error) for error in errors)
-
-
-def test_precheck_assessment_can_be_read_without_mutation(tmp_path):
-    path = tmp_path / "app"
-    document, review = pair_payload()
-    document["input_snapshot"]["sources"][0]["ref"] = "https://"
-    update_review_hash(document, review)
-    identity = assessment_id()
-    seed_historical_assessment(
-        path, {"assessment_id": identity, "document": document, "review": review}, NOW
-    )
-    with closing(connect_read_only(path)) as connection:
-        stored = load_reviewed_assessment(connection, identity)
-    assert stored.core_sha256 == review["reviewed_assessment_sha256"]
-    assert stored.document.input_snapshot.sources[0].ref == "https://"
-    before = path.read_bytes()
-    with closing(connect_read_only(path)) as connection:
-        assert load_reviewed_assessment(connection, identity) == stored
-    assert path.read_bytes() == before
-
-
-@pytest.mark.parametrize(
     ("terminal", "cash", "calculation", "wrong", "independent_terminal"),
     [
         (
@@ -192,30 +117,11 @@ def test_precheck_assessment_can_be_read_without_mutation(tmp_path):
 def test_independently_checked_financial_golden_cases(
     terminal, cash, calculation, wrong, independent_terminal
 ):
-    # Recalculate each fixture independently; evaluation checks agreement with the
-    # reviewed number, not the arithmetic written in the calculation prose.
     assert Decimal(terminal) == independent_terminal
-    assessment, review = pair_payload()
-    assessment["valuation"]["base"].update(
-        terminal_value_per_share_yen=terminal,
-        cash_distribution_per_share_yen=cash,
-        calculation=calculation,
-    )
-    review["recalculated_projections"][0].update(
-        terminal_value_per_share_yen=terminal, cash_distribution_per_share_yen=cash
-    )
-    review["reviewed_assessment_sha256"] = assessment_core_hash(
-        StockAssessmentDocument.model_validate(assessment)
-    )
-    assert evaluation(assessment, review, now=NOW, refresh_hash=False).errors == ()
-    assessment["valuation"]["base"]["terminal_value_per_share_yen"] = wrong
-    review["review_id"] = review_id(4)
-    review["reviewed_assessment_sha256"] = assessment_core_hash(
-        StockAssessmentDocument.model_validate(assessment)
-    )
-    # A current hash does not hide disagreement with the reviewer's recorded result.
-    errors = evaluation(assessment, review, now=NOW, refresh_hash=False).errors
-    assert any("terminal" in error for error in errors)
+    case = projection(terminal, cash).model_copy(update={"calculation": calculation})
+    actual = project_return(case, price_yen=Decimal(1000), horizon_months=12)
+    assert actual.total_value_yen == independent_terminal + cash
+    assert actual.total_value_yen != Decimal(wrong) + cash
 
 
 @pytest.mark.parametrize(
@@ -255,20 +161,3 @@ def test_required_wealth_keeps_valuation_precision_for_small_surplus():
         horizon_months=12,
     )
     assert result.total_value_yen - target == Decimal("1e-38")
-
-
-def test_valuation_owner_has_typed_canonical_assessment_identity():
-    import json
-
-    from baibai_engine.investment_judgment.stock_assessment.valuation import Valuation
-
-    assessment, review = pair_payload()
-    document = StockAssessmentDocument.model_validate(assessment)
-    assert isinstance(document.valuation, Valuation)
-    assert assessment_core_hash(document) == review["reviewed_assessment_sha256"]
-    encoded = document.model_dump(mode="json")
-    assert encoded["valuation"]["base"]["terminal_value_per_share_yen"] == "1100"
-    assert (
-        StockAssessmentDocument.model_validate_json(json.dumps(encoded)).model_dump(mode="json")
-        == encoded
-    )

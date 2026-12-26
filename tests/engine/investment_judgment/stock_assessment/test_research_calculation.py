@@ -8,22 +8,13 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
-from tests.helpers.assessment_v1 import pair_payload
+from tests.helpers.calculation_inputs import fixture_inputs
 
 import baibai_engine.cli.investment_judgment as workspace_cli
 from baibai_engine.cli.assessment_calculation import main
-from baibai_engine.investment_judgment.independent_review.contracts import (
-    AssessmentReview,
-)
 from baibai_engine.investment_judgment.stock_assessment.calculation import (
     CalculationInput,
     calculate,
-)
-from baibai_engine.investment_judgment.stock_assessment.document import (
-    StockAssessmentDocument,
-    UnpublishedAssessment,
-    assessment_core_hash,
-    evaluate_assessment,
 )
 
 NOW = datetime.fromisoformat("2026-09-07T18:00:00+09:00")
@@ -39,9 +30,8 @@ def forbid_database_and_network(monkeypatch):
 
 
 def inputs_payload(*, numerator=1, denominator=3, numerator_unit="JPY", denominator_unit="JPY"):
-    assessment, _ = pair_payload(as_of="2026-09-07", quote_as_of="2026-09-04")
-    assessment["input_snapshot"]["facts"][0]["value"] = 1000
-    payload = {key: deepcopy(assessment[key]) for key in ("input_snapshot", "valuation")}
+    payload = fixture_inputs(as_of="2026-09-07", quote_as_of="2026-09-04")
+    payload["input_snapshot"]["facts"][0]["value"] = 1000
     for name, value, unit in (
         ("numerator", numerator, numerator_unit),
         ("denominator", denominator, denominator_unit),
@@ -71,18 +61,6 @@ def inputs_payload(*, numerator=1, denominator=3, numerator_unit="JPY", denomina
         ]
     }
     return payload
-
-
-def evaluated_pair(assessment, review):
-    document = StockAssessmentDocument.model_validate(assessment)
-    review = deepcopy(review)
-    review["reviewed_assessment_sha256"] = assessment_core_hash(document)
-    return evaluate_assessment(
-        document,
-        review=AssessmentReview.model_validate(review),
-        identity=UnpublishedAssessment.DRAFT,
-        now=NOW,
-    )
 
 
 def _waiting_input():
@@ -581,14 +559,6 @@ def test_cli_generates_ratio_compatible_with_existing_tolerance_without_writes(t
     assert metric["value"] == 0.3333333333333333
     assert metric["formula"] == "ratio"
     assert metric["formula_version"] == "ratio-v1"
-    assessment, review = pair_payload(as_of="2026-09-07", quote_as_of="2026-09-04")
-    assessment.update(
-        input_snapshot=payload["input_snapshot"],
-        derived=result["derived"],
-    )
-    assert evaluated_pair(assessment, review).assessment_readiness == "ready"
-    assessment["derived"]["metrics"][0]["value"] = 0.3333
-    assert any("value mismatch" in error for error in evaluated_pair(assessment, review).errors)
     assert path.read_bytes() == before
     assert set(tmp_path.rglob("*")) == paths_before
 
@@ -969,22 +939,8 @@ def test_cli_rejects_ambiguous_ratio_document_without_output(tmp_path, capsys):
 
 
 def test_calculation_does_not_return_authored_inputs_as_independent_review():
-    assessment, review = pair_payload(as_of="2026-09-07", quote_as_of="2026-09-04")
-    inputs = {key: deepcopy(assessment[key]) for key in ("input_snapshot", "valuation")}
+    inputs = fixture_inputs(as_of="2026-09-07", quote_as_of="2026-09-04")
     result = calculate(CalculationInput.model_validate(inputs))
     assert "valuation" not in result
     assert "recalculated_projections" not in result
     assert result["projection_numbers"]["base"]["total_value_yen"] > 0
-    review["recalculated_projections"][0]["terminal_value_per_share_yen"] = "1260"
-    assert any("terminal" in error for error in evaluated_pair(assessment, review).errors)
-
-
-def test_assessment_ratio_reports_unit_and_value_errors_together():
-    payload = inputs_payload()
-    result = calculate(CalculationInput.model_validate(payload))
-    assessment, review = pair_payload(as_of="2026-09-07", quote_as_of="2026-09-04")
-    assessment.update(input_snapshot=payload["input_snapshot"], derived=result["derived"])
-    assessment["derived"]["metrics"][0].update(unit="percent", value=0.3333)
-    errors = evaluated_pair(assessment, review).errors
-    assert any("unit mismatch" in error for error in errors)
-    assert any("value mismatch" in error for error in errors)

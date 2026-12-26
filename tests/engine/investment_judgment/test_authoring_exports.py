@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from tests.helpers.assessment_v1 import NOW
+from tests.helpers.calculation_inputs import NOW
 
 from baibai_engine.cli import (
     _record_output,
