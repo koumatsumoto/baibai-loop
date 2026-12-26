@@ -500,7 +500,7 @@ def test_current_identity_is_not_latest_asof_with_more_recent_retained_selection
 def test_prior_lineage_does_not_admit_an_ambiguous_or_mismatched_publication(tmp_path, damage):
     pointer = _lake("prior")
     _, runs = _files(tmp_path, pointer)
-    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v3")
+    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v4")
     with closing(sqlite3.connect(runs)) as db, db:
         if damage == "multiple":
             db.execute(
@@ -538,7 +538,7 @@ def test_prior_lineage_does_not_admit_an_ambiguous_or_mismatched_publication(tmp
 def test_prior_lineage_does_not_interpret_older_policy_rows(tmp_path):
     pointer = _lake("prior")
     _, runs = _files(tmp_path, pointer)
-    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v3")
+    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v4")
     with closing(sqlite3.connect(runs)) as db, db:
         (payload,) = db.execute("SELECT payload_gzip FROM screening_selection").fetchone()
         body = json.loads(gzip.decompress(payload))
@@ -879,7 +879,7 @@ def test_daily_pull_reports_actual_previous_selection_but_full_pull_requires_cur
     synthetic = tmp_path / "previous-policy.sqlite"
     synthetic.write_bytes(store.get_bytes(old.machine.runs.key))
     identity = seed_previous_selection_method(
-        synthetic, f"models-{old.release_id}", "opportunity-discovery-v3"
+        synthetic, f"models-{old.release_id}", "opportunity-discovery-v4"
     )
     # The fake R2 pair is an exact prior-policy publication, not a mutation of
     # any real Machine data; both ETag and size describe the predecessor bytes.

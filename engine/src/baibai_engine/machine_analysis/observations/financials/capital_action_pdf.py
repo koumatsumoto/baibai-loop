@@ -1,4 +1,4 @@
-"""Conservatively identify completed issued-share changes in retained JPX PDFs."""
+"""Read completed share changes and separate signed listed-successor plans from JPX PDFs."""
 
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ from typing import TYPE_CHECKING
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from baibai_engine.machine_analysis.observations.disclosures.listed_successor import (
+    ListedSuccessorPlanEvidence,
+    extract_listed_successor_plan,
+)
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     disclosure_identity,
 )
@@ -161,48 +165,147 @@ def extract_completed_conversion(
     )
 
 
-def read_capital_actions(
+def extract_capital_action_observation(
+    content: bytes, *, source_url: str, received_at: datetime, as_of: date, known_at: datetime
+) -> CapitalAction | ListedSuccessorPlanEvidence | None:
+    """Classify one retained original without mapping a plan to an actual share change."""
+    if known_at.utcoffset() is None or received_at.utcoffset() is None:
+        raise ValueError("capital action clocks require timezones")
+    if received_at > known_at:
+        return None
+    action = extract_completed_conversion(
+        content, source_url=source_url, received_at=received_at, as_of=as_of
+    )
+    if action is not None:
+        return action
+    return extract_listed_successor_plan(
+        content,
+        source_url=source_url,
+        received_at=received_at,
+        as_of=as_of,
+        known_at=known_at,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CapitalActionObservations:
+    completed: dict[str, tuple[CapitalAction, ...]]
+    listed_successor_plans: dict[str, ListedSuccessorPlanEvidence]
+
+
+def _plan_terms(plan: ListedSuccessorPlanEvidence) -> tuple[object, ...]:
+    return (
+        tuple(sorted(plan.participants, key=lambda participant: participant.ticker)),
+        plan.initial_agreement_on,
+        plan.successor_legal_name,
+        plan.planned_effective_date,
+        plan.planned_last_trading_date,
+        plan.planned_delisting_date,
+        plan.planned_listing_date,
+        plan.listing_market,
+        tuple(sorted(plan.conditions)),
+    )
+
+
+def _latest_observed_plans(
+    candidates: dict[str, list[ListedSuccessorPlanEvidence]],
+) -> dict[str, ListedSuccessorPlanEvidence]:
+    result = {}
+    for ticker, observations in candidates.items():
+        identities = {
+            (
+                tuple(sorted(participant.ticker for participant in plan.participants)),
+                plan.initial_agreement_on,
+            )
+            for plan in observations
+        }
+        if len(identities) != 1:
+            # A different signed agreement is not an established supersession.
+            # The singular observation cannot resolve independent plans.
+            continue
+        latest = max(plan.published_on for plan in observations)
+        latest_terms = tuple(plan for plan in observations if plan.published_on == latest)
+        if len({_plan_terms(plan) for plan in latest_terms}) != 1:
+            # Capture order is not disclosure order. Conflicting signed terms on
+            # the same publication date cannot identify one observed plan.
+            continue
+        # Both parties may publish the same plan. Choose their own exact original
+        # where available, never duplicate the economic event or infer execution.
+        result[ticker] = min(
+            latest_terms,
+            key=lambda plan: (
+                plan.source_ticker != ticker,
+                plan.received_at,
+                plan.disclosure_number,
+                plan.source_sha256,
+            ),
+        )
+    return result
+
+
+def read_capital_action_observations(
     connection: sqlite3.Connection | duckdb.DuckDBPyConnection,
     *,
     as_of: date,
     tickers: Sequence[str],
     known_at: datetime,
-) -> dict[str, tuple[CapitalAction, ...]]:
-    """Read only completed retained originals known by the generation cutoff."""
+) -> CapitalActionObservations:
+    """Read retained originals once, preserving completed and planned meanings separately."""
     if known_at.utcoffset() is None:
         raise ValueError("capital action cutoff requires timezone")
     selected = set(tickers)
-    result: dict[str, list[CapitalAction]] = {}
+    if not selected:
+        return CapitalActionObservations({}, {})
+    completed: dict[str, list[CapitalAction]] = {}
+    plans: dict[str, list[ListedSuccessorPlanEvidence]] = {}
     rows = connection.execute(
-        "SELECT b.expected_resources_json, r.resource_name, r.requested_url, "
+        "SELECT b.expected_resources_json, b.completed_at_utc, r.resource_name, r.requested_url, "
         "r.received_at_utc, r.content_type, r.body_gzip FROM jpx_source_bundles b "
         "JOIN jpx_source_responses r ON r.bundle_id=b.bundle_id "
         "WHERE b.collection_name='capital_actions' AND b.completed_at_utc IS NOT NULL "
         "ORDER BY r.received_at_utc, b.bundle_id, r.resource_name"
     )
     while batch := rows.fetchmany(8):
-        for manifest, resource, url, received, media_type, compressed in batch:
+        for manifest, completed_at, resource, url, received, media_type, compressed in batch:
             ticker, disclosure = disclosure_identity(str(url))
-            if ticker not in selected:
+            try:
+                timestamp = datetime.fromisoformat(str(received))
+                bundle_complete = datetime.fromisoformat(str(completed_at))
+                if timestamp.utcoffset() is None or bundle_complete.utcoffset() is None:
+                    raise ValueError("capital action receipt has no timezone")
+                # A finite packet exists at its last captured original, not
+                # when the first document of its expected membership arrived.
+                if timestamp > known_at or bundle_complete > known_at:
+                    continue
+                if (
+                    dict(json.loads(str(manifest))).get(resource) != url
+                    or resource != "pdf:" + disclosure
+                ):
+                    raise ValueError("capital action original differs from source manifest")
+                if str(media_type).split(";", 1)[0].strip().lower() != "application/pdf":
+                    raise ValueError("capital action PDF has an incompatible media type")
+            except ValueError:
+                # A valid jointly disclosed plan can also be observed from the
+                # other participant's original. Unrelated malformed receipts are
+                # not evidence for a selected issuer.
+                if ticker in selected:
+                    raise
                 continue
-            timestamp = datetime.fromisoformat(str(received))
-            if timestamp.utcoffset() is None:
-                raise ValueError("capital action receipt has no timezone")
-            if timestamp > known_at:
-                continue
-            if (
-                dict(json.loads(str(manifest))).get(resource) != url
-                or resource != "pdf:" + disclosure
-            ):
-                raise ValueError("capital action original differs from source manifest")
-            if str(media_type).split(";", 1)[0].strip().lower() != "application/pdf":
-                raise ValueError("capital action PDF has an incompatible media type")
-            action = extract_completed_conversion(
+            observation = extract_capital_action_observation(
                 gzip.decompress(bytes(compressed)),
                 source_url=str(url),
                 received_at=timestamp,
                 as_of=as_of,
+                known_at=known_at,
             )
-            if action is not None and not action.after_as_of(as_of):
-                result.setdefault(ticker, []).append(action)
-    return {ticker: tuple(actions) for ticker, actions in result.items()}
+            if isinstance(observation, CapitalAction):
+                if ticker in selected and not observation.after_as_of(as_of):
+                    completed.setdefault(ticker, []).append(observation)
+            elif observation is not None:
+                for participant in observation.participants:
+                    if participant.ticker in selected:
+                        plans.setdefault(participant.ticker, []).append(observation)
+    return CapitalActionObservations(
+        completed={ticker: tuple(actions) for ticker, actions in completed.items()},
+        listed_successor_plans=_latest_observed_plans(plans),
+    )
