@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     read_alpaca_sip_day,
     save_alpaca_sip_day,
 )
+from baibai_engine.data_collection.providers.sec_edgar_native import SecOriginalStore
 from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     wait_for_read_retry,
@@ -44,6 +45,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
+    CheckedObjectMetadataReader,
     LakePublishError,
     R2Error,
     R2OperationStopped,
@@ -79,19 +81,27 @@ from baibai_jobs.integration.us_sec_daily import (
     USSecDailyTarget,
     USSecIdentityTarget,
 )
-from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
+from baibai_jobs.integration.us_sec_financial_read import (
+    incomplete_sec_replay_base,
+    read_fixed_us_sec_financial,
+)
 from baibai_jobs.integration.us_sec_prepared import (
     PreparedUSFinancialPin,
     prepare_us_financial,
     save_prepared_us_financial,
 )
-from baibai_jobs.integration.us_sec_source import USSecDailySource, USSecSourceConfig
+from baibai_jobs.integration.us_sec_source import (
+    USSecDailySource,
+    USSecSourceConfig,
+    sec_store_within,
+)
 from baibai_jobs.integration.us_sip_request_window import (
     SIPDailyRequestPending,
     sip_daily_request_end,
 )
 from baibai_jobs.integration.us_split_current import (
     read_current_us_split_wire,
+    read_saved_split_financial_pin,
     save_current_us_split,
     split_acquisition_status,
 )
@@ -521,13 +531,32 @@ def _prepare_sec_financial(
     clock: Callable[[], datetime],
     elapsed_ms: dict[str, int],
 ) -> str:
-    def within_budget() -> bool:
-        return clock() < deadline
-
     with _time_sec_phase(elapsed_ms, "split_pin"):
         pin = _read_sec_split_pin(store, raw, deadline=deadline, clock=clock)
     if isinstance(pin, str):
         return pin
+    return _prepare_pinned_financial(
+        store,
+        source.store_within,
+        pin,
+        deadline=deadline,
+        clock=clock,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def _prepare_pinned_financial(
+    store: ListingMasterStore,
+    store_within: Callable[[datetime], SecOriginalStore],
+    pin: PreparedUSFinancialPin,
+    *,
+    deadline: datetime,
+    clock: Callable[[], datetime],
+    elapsed_ms: dict[str, int],
+    complete_only: bool = False,
+) -> str:
+    def within_budget() -> bool:
+        return clock() < deadline
 
     cutoff = clock()
     if cutoff >= deadline:
@@ -542,7 +571,7 @@ def _prepare_sec_financial(
     # reads may overlap; EDGAR acquisition and the evidence cutoff stay fixed.
     with _time_sec_phase(elapsed_ms, "original_replay"):
         data = read_fixed_us_sec_financial(
-            source.store_within(deadline),
+            store_within(deadline),
             pin.target,
             cutoff=cutoff,
             previous_reference=None,
@@ -555,12 +584,57 @@ def _prepare_sec_financial(
         return "budget_exhausted"
     if data is None:
         return "source_unavailable"
+    if complete_only and incomplete_sec_replay_base(data.reference) is not None:
+        return "partial"
     with _time_sec_phase(elapsed_ms, "prepare_save"):
         packet = prepare_us_financial(pin, data, prepared_at=prepared_at)
         status = save_prepared_us_financial(
             store, packet, before_write=within_budget, partial_transport=partial_transport
         )
     return "budget_exhausted" if status == "cutoff" else status
+
+
+def run_us_saved_financial(
+    store: SecOriginalStore,
+    *,
+    run_created_at: datetime,
+    clock: Callable[[], datetime],
+) -> tuple[int, dict[str, object]]:
+    """Prepare only the current verified saved US inputs, under the existing writer."""
+    started = clock()
+    us_market_run_origin(run_created_at, started, allow_next_ny_day=True)
+    deadline = min(
+        started + _SEC_ACQUISITION_BUDGET + _SEC_REPLAY_EXTENSION,
+        run_created_at + timedelta(minutes=80),
+    )
+    report: dict[str, object] = {"scope": "prepare-saved"}
+    status = "budget_exhausted"
+    if started < deadline:
+        window = sec_store_within(store, deadline=deadline, clock=clock)
+        assert isinstance(window, CheckedObjectMetadataReader)
+        elapsed_ms: dict[str, int] = {}
+        try:
+            with _time_sec_phase(elapsed_ms, "split_pin"):
+                pin = read_saved_split_financial_pin(window, cutoff=started)
+            if clock() < deadline:
+                if isinstance(pin, str):
+                    status = pin
+                else:
+                    report["session"] = pin.target.price_session.isoformat()
+                    status = _prepare_pinned_financial(
+                        window,
+                        lambda _: window,
+                        pin,
+                        deadline=deadline,
+                        clock=clock,
+                        elapsed_ms=elapsed_ms,
+                        complete_only=True,
+                    )
+        except AcquisitionDeadlineExceeded:
+            status = "budget_exhausted"
+        report["elapsed_ms"] = elapsed_ms
+    report["sec_prepared"] = status
+    return int(status not in {"updated", "unchanged"}), report
 
 
 def run_us_market_daily(
@@ -848,10 +922,22 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-created-at", required=True, type=datetime.fromisoformat)
     parser.add_argument("--event", required=True, choices=("schedule", "workflow_dispatch"))
+    parser.add_argument("--scope", choices=("acquire", "prepare-saved"), default="acquire")
     args = parser.parse_args(argv)
+    if args.scope == "prepare-saved" and (
+        args.event != "workflow_dispatch" or os.environ.get("SEC_RESEARCH_REQUEST")
+    ):
+        parser.error("prepare-saved requires manual dispatch without a research request")
     try:
-        credentials = alpaca_paper_credentials_from_env()
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
+        if args.scope == "prepare-saved":
+            with closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as saved_store:
+                code, report = run_us_saved_financial(
+                    saved_store, run_created_at=args.run_created_at, clock=_now
+                )
+            print(json.dumps(report, sort_keys=True))
+            return code
+        credentials = alpaca_paper_credentials_from_env()
         with (
             closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
             HTTPTransport(trust_env=False, retries=0) as transport,

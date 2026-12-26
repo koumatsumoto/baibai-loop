@@ -290,6 +290,14 @@ class _WindowCheckedStore(_WindowStore):
         return self._store.get_checked_object(key, max_bytes=max_bytes)
 
 
+def sec_store_within(
+    store: SecOriginalStore, *, deadline: datetime, clock: Callable[[], datetime]
+) -> SecOriginalStore:
+    """Use the native bounded one-attempt store without constructing a provider."""
+    cls = _WindowCheckedStore if isinstance(store, CheckedObjectMetadataReader) else _WindowStore
+    return cls(store, deadline=deadline, clock=clock)
+
+
 def read_saved_sec_directory(
     store: VerifiedObjectMetadataReader, receipt: SecRawReceipt
 ) -> SecTickerExchangeReceipt:
@@ -667,12 +675,7 @@ class USSecDailySource:
 
     def store_within(self, deadline: datetime) -> SecOriginalStore:
         """Use the same bounded, one-attempt original store for this optional US stage."""
-        cls = (
-            _WindowCheckedStore
-            if isinstance(self._store, CheckedObjectMetadataReader)
-            else _WindowStore
-        )
-        return cls(self._store, deadline=deadline, clock=self._clock)
+        return sec_store_within(self._store, deadline=deadline, clock=self._clock)
 
     def capture_identity(
         self,
