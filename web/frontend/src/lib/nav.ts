@@ -5,6 +5,7 @@ export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
 const PORTFOLIO_PATH = '/portfolio'
+export const STRATEGY_PATH = '/strategy'
 export const EXECUTION_HISTORY_PATH = `${PORTFOLIO_PATH}/executions`
 export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
 
@@ -14,7 +15,9 @@ export function startsMarketListAtTop(location: Partial<Pick<Location, 'state'>>
 
 // History restoration, report selection and fragment links each own their scroll position.
 export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'> & Partial<Pick<Location, 'state'>>, navigation: NavigationType) {
-  return !next.hash && (startsMarketListAtTop(next, navigation) || (navigation === 'PUSH' && previousPath !== next.pathname))
+  return !next.hash && (startsMarketListAtTop(next, navigation)
+    || (navigation !== 'POP' && next.state?.pageTop === true)
+    || (navigation === 'PUSH' && previousPath !== next.pathname))
 }
 
 export function reportFocusTarget(panel: HTMLElement, hash: string, navigation: NavigationType, sameSelection: boolean) {
@@ -44,4 +47,8 @@ export const NAV_TABS = {
       matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
         : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
-} as const satisfies Record<'portfolio' | 'opportunities', NavTab>
+  strategy: {
+    to: STRATEGY_PATH, label: '戦略', activeHref: (pathname) =>
+      matchPath(STRATEGY_PATH, pathname) ? STRATEGY_PATH : undefined,
+  },
+} as const satisfies Record<'portfolio' | 'opportunities' | 'strategy', NavTab>

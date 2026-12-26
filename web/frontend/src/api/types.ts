@@ -2,6 +2,44 @@
 // Run `uv run python -m baibai_web.contracts_export` after changing those models;
 // `tools/quality/drift/check_readmodel_contract.py` refuses a stale copy.
 
+export type Cohort = 'both' | 'baseline_only' | 'proposal_only' | 'neither' | 'unknown'
+
+export interface ComparisonCounts {
+  both: number
+  baseline_only: number
+  proposal_only: number
+  neither: number
+  unknown: number
+}
+
+export interface ComparisonCoverage {
+  total: number
+  usual_bound: number
+  recession_bound: number
+  paired_decidable: number
+}
+
+export interface ComparisonRow {
+  assessment_id: string
+  ticker: string
+  company_name: string | null
+  share_class: string
+  conclusion: Conclusion
+  quote_price: string
+  usual_label: string | null
+  recession_label: string | null
+  usual_terminal_value: string | null
+  recession_terminal_value: string | null
+  usual_return: string | null
+  recession_return: string | null
+  recession_unavailable_reason: string | null
+  baseline_status: RuleStatus
+  proposal_status: RuleStatus
+  cohort: Cohort
+}
+
+export type Conclusion = 'supported' | 'undetermined' | 'not_supported'
+
 export interface DashboardView {
   generated_at: string
   ledger_exists: boolean
@@ -59,6 +97,8 @@ export interface HoldingView {
   unrealized_pnl_yen: number | null
   unrealized_pnl_pct: number | null
 }
+
+export type Market = 'JP' | 'US'
 
 export interface OpportunityEvidence {
   label: string
@@ -139,6 +179,12 @@ export interface PurchaseLotView {
   converted: boolean
 }
 
+export interface ReferenceCounts {
+  supported: number
+  undetermined: number
+  not_supported: number
+}
+
 export interface ReservationView {
   reservation_id: string
   side: 'buy' | 'sell'
@@ -150,6 +196,92 @@ export interface ReservationView {
   expires_at: string | null
   expiry_label: string | null
   route_label: string | null
+}
+
+export type RuleStatus = 'meets' | 'not_meet' | 'unavailable'
+
+export interface StrategyComparison {
+  source: StrategyScope
+  cost: StrategyCost
+  baseline: StrategyPolicy
+  proposal: StrategyPolicy
+  change_reason: string
+  reference: ReferenceCounts
+  counts: ComparisonCounts
+  coverage: ComparisonCoverage
+  rows: ComparisonRow[]
+  input_sha256: string
+}
+
+/**
+ * Illustrative proportional cost per side, not a recorded execution.
+ */
+export interface StrategyCost {
+  buy_fraction: string
+  sell_fraction: string
+}
+
+export interface StrategyPolicy {
+  label: string
+  usual_minimum_return: string
+  recession_minimum_return: string | null
+}
+
+/**
+ * One comparable recorded slice, not the whole market or historical backtest.
+ */
+export interface StrategyScope {
+  market: Market
+  as_of: string
+  quote_date: string
+  horizon_end: string
+  collection_sha256: string
+  report_count: number
+}
+
+/**
+ * Evidence of a fixed reviewed collection and its serving readback.
+ *
+ * The publication timestamp is for the collection, not first publication of
+ * each assessment. Both byte digests are kept because these are distinct
+ * artifacts produced by the existing opportunity owners.
+ */
+export interface StrategySourceReceipt {
+  schema_version?: 1
+  market: Market
+  published_generation: string
+  reviewed_collection_sha256: string
+  public_collection_sha256: string
+  published_at: string
+  serving_last_modified_at: string
+  public_report_count: number
+  selected_report_count: number
+}
+
+/**
+ * An investment decision stage, not an automated order or workflow step.
+ */
+export interface StrategyStage {
+  id: 'market' | 'discovery' | 'valuation' | 'entry' | 'hold' | 'exit'
+  label: string
+  summary: string
+  status: 'implemented' | 'manual' | 'planned'
+  details: string[]
+}
+
+/**
+ * The current authenticated view, without the private reduced input.
+ */
+export interface StrategyView {
+  schema_version: 1
+  map_revision: string
+  objective: string
+  map: StrategyStage[]
+  source_receipt: StrategySourceReceipt | null
+  input_seed_sha256: string | null
+  experiment: StrategyComparison | null
+  generation: string
+  published_at: string
 }
 
 export interface WarningView {

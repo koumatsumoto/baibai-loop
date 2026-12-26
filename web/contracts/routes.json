@@ -2,9 +2,10 @@
   "routes": {
     "/api/dashboard": "views/portfolio-dashboard.json",
     "/api/opportunities/jp": "opportunities/jp.json",
-    "/api/opportunities/us": "opportunities/us.json"
+    "/api/opportunities/us": "opportunities/us.json",
+    "/api/strategy": "views/strategy.json"
   },
-  "independent": ["/api/opportunities/jp", "/api/opportunities/us"],
+  "independent": ["/api/opportunities/jp", "/api/opportunities/us", "/api/strategy"],
   "computed": [
     "/api/health"
   ]

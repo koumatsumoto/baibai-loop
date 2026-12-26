@@ -97,8 +97,6 @@ Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採
 
 EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。JSONの検証済み `as_of` を日本株のモデル基準日として一度だけ指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
-法人税・利息等の実入出金証拠を追加するv35明示受入に限り、daily leaseの下で現行Lake v6・SQLite v57の固定Market/Runs一組を確認する。隔離Marketにnullable TEXT列を追加しv58の形を検証、固定Lakeはこの切替の読取だけで旧v6を展開し、厳密な受入成功時のみ通常のMachine一組CASでv7へ切替える。一般の読取・発行はv7のみ、旧原本・旧転送物・既存coverageは変えない。現行v7/v58と新世代の独立読戻し後、この一時切替経路を撤去する。
-
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。手動の `scope=daily` で全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
 [watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。[Actions履歴](src/baibai_jobs/observability/watchdog.py)から判定・通知するだけで、再実行や取消は行わない。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。経済の監視対象は全件取得（`economic all all`）だけ。[必要な系列だけを取り直して](#economic-acquisition)成功しても `MISSING` は解消しない。通知を消すために全件を再取得しない。
@@ -886,6 +884,33 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 全履歴監査を定例化しない。[指値の集計](../tools/experiments/measure_limit_outcomes.py)は、依頼があった場合に、日本時間の指定日までに発生した買付予約を台帳から一括集計する。個別注文や売付の確認には使わない。日足安値と指値の差は、約定可否・逸失利益や指値の効果を示さない。
 
 通知webhookのrotationは新規/再生成→DISCORD_WEBHOOK_URL更新→通常通知確認。旧webhookはDiscord側で消すまで有効。実credential変更は別の依頼範囲に従い、過去Screeningを再実行しない。
+
+<a id="strategy-review"></a>
+## 戦略比較の準備と表示更新
+
+戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に、AIが用意した一つの条件変更を重ねた机上比較である。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。
+
+現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
+
+```bash
+set +x; umask 077
+uv run --offline --no-sync baibai-engine strategy bind \
+  --reviewed-source "$PRIVATE_REVIEWED" --serving-source "$PRIVATE_SERVING" \
+  --bindings "$PRIVATE_BINDINGS" --out "$PRIVATE_STRATEGY_INPUT"
+uv run --offline --no-sync baibai-engine strategy build \
+  --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_ARTIFACT"
+```
+
+変更案の条件を変更する場合だけ `build` に `--proposal "$PRIVATE_PROPOSAL"` を付ける。出力はGit外の新規私有ファイル。入力・役割・条件・結果を確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
+
+```bash
+STRATEGY_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_STRATEGY_ARTIFACT" | cut -d ' ' -f 1)
+uv run --offline --no-sync baibai-jobs publish-strategy \
+  --artifact "$PRIVATE_STRATEGY_ARTIFACT" --artifact-sha256 "$STRATEGY_ARTIFACT_SHA" \
+  --expected-generation "$EXPECTED_STRATEGY_GENERATION" --receipt-dir "$PRIVATE_RECEIPT_DIR"
+```
+
+初回だけ、現行配信物がないことを確認して `EXPECTED_STRATEGY_GENERATION=absent` とする。以後は読み戻した現行世代を指定する。私有正本は縮約した固定入力と結果、認証済み配信 `/api/strategy` は結果と出典識別のみ。書込後は私有receiptとHTTP 200の本文を照合し、失敗時も日次Machine・App・個別評価を再公開しない。
 
 <a id="web-serving"></a>
 ## 資産状況の表示更新
