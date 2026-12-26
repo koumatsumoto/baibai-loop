@@ -135,7 +135,7 @@ describe('strategy publication display', () => {
       const hints = info.mock.calls.filter(([props]) => props.label === '発掘方法の比較').map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(card).toContain('同じ日本株 ')
       expect(card).toContain('120')
-      expect(card).toMatch(/年次CFの価格比較<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*旧財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>3<\/span>/)
+      expect(card).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*従来の財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>3<\/span>/)
       expect(hints).toContain('通常の探索 ')
       expect(hints).toContain('非公開化関連の別枠との重複 ')
       expect(hints).toContain('買付件数や投資成績ではありません。')
