@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.opportunities.model import Text
 from baibai_engine.primitives.json import encode_json, unique_json_object
 from baibai_engine.strategy_lab.comparison import (
     StrategyComparison,
@@ -34,6 +35,31 @@ def _generation(content: dict[str, object]) -> str:
     return sha256(encode_json(content).encode()).hexdigest()
 
 
+def comparison_sha256(comparison: StrategyComparison | DiscoveryMethodComparison) -> str:
+    """Bind an authored review to this exact comparison, not merely its source date."""
+    return _generation(comparison.model_dump(mode="json"))
+
+
+class TrialReview(BaseModel):
+    """An authored strategy judgment. It neither chooses trades nor adopts a rule."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    comparison_sha256: HexDigest
+    conclusion: Text
+    reason: Text
+    next_action: Text
+
+
+class StrategyReviews(BaseModel):
+    """One review per result; null in a private draft before review."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    policy: TrialReview | None
+    discovery: TrialReview | None
+
+
 class _StrategyContent(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
@@ -47,6 +73,7 @@ class _StrategyContent(BaseModel):
     input_seed_sha256: HexDigest | None
     experiment: StrategyComparison | None
     discovery_comparison: DiscoveryMethodComparison | None
+    reviews: StrategyReviews
     generation: HexDigest
 
     @model_validator(mode="after")
@@ -66,6 +93,14 @@ class _StrategyContent(BaseModel):
                 or source.report_count != self.source_receipt.selected_report_count
             ):
                 raise ValueError("strategy comparison differs from its fixed source receipt")
+        for comparison, review in (
+            (self.experiment, self.reviews.policy),
+            (self.discovery_comparison, self.reviews.discovery),
+        ):
+            if review is not None and (
+                comparison is None or review.comparison_sha256 != comparison_sha256(comparison)
+            ):
+                raise ValueError("strategy review differs from its exact comparison")
         content = self.model_dump(
             mode="json", exclude={"generation", "published_at", "source_input", "discovery_input"}
         )
@@ -123,6 +158,10 @@ class StrategyView(_StrategyContent):
 
     @model_validator(mode="after")
     def _validate_publication_time(self) -> Self:
+        if (self.experiment is not None and self.reviews.policy is None) or (
+            self.discovery_comparison is not None and self.reviews.discovery is None
+        ):
+            raise ValueError("strategy publication requires a review for each comparison")
         source = self.source_receipt
         if source is not None and self.published_at < max(
             source.published_at, source.serving_last_modified_at
@@ -142,9 +181,11 @@ def build_strategy_artifact(
     source_input: StrategyInput | None,
     *,
     discovery_input: DiscoveryMethodInput | None = None,
+    reviews: StrategyReviews | None = None,
 ) -> StrategyArtifact:
     """Bind strategy intent, fixed inputs and comparison to one version."""
     discovery = compare_discovery_method(discovery_input) if discovery_input is not None else None
+    reviewed = reviews if reviews is not None else StrategyReviews(policy=None, discovery=None)
     content = {
         "schema_version": 2,
         "map_revision": strategy_map.revision,
@@ -154,6 +195,7 @@ def build_strategy_artifact(
         "input_seed_sha256": source_input.seed_sha256 if source_input else None,
         "experiment": experiment.model_dump(mode="json") if experiment else None,
         "discovery_comparison": discovery.model_dump(mode="json") if discovery else None,
+        "reviews": reviewed.model_dump(mode="json"),
     }
     return StrategyArtifact.model_validate(
         {

@@ -1729,6 +1729,38 @@
       "title": "StrategyPolicy",
       "type": "object"
     },
+    "StrategyReviews": {
+      "additionalProperties": false,
+      "description": "One review per result; null in a private draft before review.",
+      "properties": {
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "policy",
+        "discovery"
+      ],
+      "title": "StrategyReviews",
+      "type": "object"
+    },
     "StrategyScope": {
       "additionalProperties": false,
       "description": "One comparable recorded slice, not the whole market or historical backtest.",
@@ -1956,6 +1988,9 @@
             }
           ]
         },
+        "reviews": {
+          "$ref": "#/$defs/StrategyReviews"
+        },
         "generation": {
           "pattern": "^[a-f0-9]{64}$",
           "title": "Generation",
@@ -1976,10 +2011,45 @@
         "input_seed_sha256",
         "experiment",
         "discovery_comparison",
+        "reviews",
         "generation",
         "published_at"
       ],
       "title": "StrategyView",
+      "type": "object"
+    },
+    "TrialReview": {
+      "additionalProperties": false,
+      "description": "An authored strategy judgment. It neither chooses trades nor adopts a rule.",
+      "properties": {
+        "comparison_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Comparison Sha256",
+          "type": "string"
+        },
+        "conclusion": {
+          "minLength": 1,
+          "title": "Conclusion",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "next_action": {
+          "minLength": 1,
+          "title": "Next Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "comparison_sha256",
+        "conclusion",
+        "reason",
+        "next_action"
+      ],
+      "title": "TrialReview",
       "type": "object"
     },
     "WarningView": {

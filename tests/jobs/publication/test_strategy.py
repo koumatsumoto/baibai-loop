@@ -199,7 +199,13 @@ def _previous_v1_wire(artifact):
     # Synthetic original schema bytes, not an old live decoder or a migration registry.
     content = artifact.model_dump(
         mode="json",
-        exclude={"generation", "source_input", "discovery_input", "discovery_comparison"},
+        exclude={
+            "generation",
+            "source_input",
+            "discovery_input",
+            "discovery_comparison",
+            "reviews",
+        },
     )
     content["schema_version"] = 1
     generation = sha256(encode_json(content).encode()).hexdigest()
@@ -291,3 +297,24 @@ def test_unvalidated_same_generation_is_not_an_idempotent_publication():
     )
     assert result.changed
     assert result.serving.payload == artifact_bytes(view)
+
+
+def test_unreviewed_draft_cannot_reach_any_publication_store():
+    from tests.engine.strategy_lab.test_discovery_method import fixed
+
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    draft = build_strategy_artifact(current_strategy_map(), None, None, discovery_input=fixed())
+    with pytest.raises(ValidationError, match="requires a review for each comparison"):
+        publish_artifact(
+            artifact_bytes(draft),
+            expected_current_wire_sha256="absent",
+            private=private,
+            serving=serving,
+            now=datetime(2026, 2, 1, tzinfo=UTC),
+        )
+    assert not private.get_keys
+    assert not private.head_keys
+    assert not private.put_keys
+    assert not serving.get_keys
+    assert not serving.head_keys
+    assert not serving.put_keys

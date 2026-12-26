@@ -296,6 +296,14 @@ export interface StrategyPolicy {
 }
 
 /**
+ * One review per result; null in a private draft before review.
+ */
+export interface StrategyReviews {
+  policy: TrialReview | null
+  discovery: TrialReview | null
+}
+
+/**
  * One comparable recorded slice, not the whole market or historical backtest.
  */
 export interface StrategyScope {
@@ -349,8 +357,19 @@ export interface StrategyView {
   input_seed_sha256: string | null
   experiment: StrategyComparison | null
   discovery_comparison: DiscoveryMethodComparison | null
+  reviews: StrategyReviews
   generation: string
   published_at: string
+}
+
+/**
+ * An authored strategy judgment. It neither chooses trades nor adopts a rule.
+ */
+export interface TrialReview {
+  comparison_sha256: string
+  conclusion: string
+  reason: string
+  next_action: string
 }
 
 export interface WarningView {

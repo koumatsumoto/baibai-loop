@@ -898,10 +898,10 @@ uv run --offline --no-sync baibai-engine strategy bind \
   --reviewed-source "$PRIVATE_REVIEWED" --serving-source "$PRIVATE_SERVING" \
   --bindings "$PRIVATE_BINDINGS" --out "$PRIVATE_STRATEGY_INPUT"
 uv run --offline --no-sync baibai-engine strategy build \
-  --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_ARTIFACT"
+  --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_DRAFT"
 ```
 
-変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。画面には集計と選んだ調査例だけを出し、全行・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。入力・役割・条件・結果を確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
+変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。画面には集計と選んだ調査例だけを出し、全行・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・必要な探索比較を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
 
 ```bash
 STRATEGY_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_STRATEGY_ARTIFACT" | cut -d ' ' -f 1)

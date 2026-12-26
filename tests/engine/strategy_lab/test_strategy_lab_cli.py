@@ -4,13 +4,14 @@ import socket
 import stat
 from decimal import Decimal
 
+from tests.engine.strategy_lab.test_artifact import review_for
 from tests.engine.strategy_lab.test_discovery_method import example
 from tests.engine.strategy_lab.test_discovery_method import fixed as method_fixed
 from tests.engine.strategy_lab.test_source import sample
 
 from baibai_engine.cli.strategy import main
 from baibai_engine.primitives.json import encode_json
-from baibai_engine.strategy_lab.artifact import decode_artifact
+from baibai_engine.strategy_lab.artifact import StrategyReviews, decode_artifact
 from baibai_engine.strategy_lab.comparison import StrategyPolicy, StrategyProposal, compare_strategy
 from baibai_engine.strategy_lab.definition import initial_research_proposal
 from baibai_engine.strategy_lab.discovery_method import compare_discovery_method
@@ -89,6 +90,34 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
     assert combined.discovery_comparison == compare_discovery_method(discovery)
     assert combined.generation != artifact.generation
     assert stat.S_IMODE(combined_path.stat().st_mode) == 0o600
+    assert combined.reviews == StrategyReviews(policy=None, discovery=None)
+    reviews = StrategyReviews(
+        policy=review_for(combined.experiment), discovery=review_for(combined.discovery_comparison)
+    )
+    reviews_path, reviewed_path = tmp_path / "reviews", tmp_path / "reviewed-artifact"
+    reviews_path.write_text(encode_json(reviews.model_dump(mode="json")))
+    assert (
+        main(
+            [
+                "build",
+                "--input",
+                str(seed_path),
+                "--discovery-input",
+                str(discovery_path),
+                "--reviews",
+                str(reviews_path),
+                "--out",
+                str(reviewed_path),
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == "prepared private strategy artifact\n"
+    reviewed = decode_artifact(reviewed_path.read_bytes())
+    assert reviewed.reviews == reviews
+    assert reviewed.experiment == combined.experiment
+    assert reviewed.discovery_comparison == combined.discovery_comparison
+    assert reviewed.generation != combined.generation
 
     initial = initial_research_proposal()
     alternative = StrategyProposal(
@@ -117,9 +146,33 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
         )
         == 0
     )
+    assert capsys.readouterr().out == "prepared private strategy artifact\n"
     other = decode_artifact(other_out.read_bytes())
     assert other.experiment == compare_strategy(fixed.subjects, alternative, fixed.scope)
     assert other.generation != artifact.generation
+
+    stale_path, rejected_path = tmp_path / "stale-reviews", tmp_path / "rejected"
+    stale_path.write_text(
+        encode_json(StrategyReviews(policy=reviews.policy, discovery=None).model_dump(mode="json"))
+    )
+    assert (
+        main(
+            [
+                "build",
+                "--input",
+                str(seed_path),
+                "--proposal",
+                str(proposal_path),
+                "--reviews",
+                str(stale_path),
+                "--out",
+                str(rejected_path),
+            ]
+        )
+        == 2
+    )
+    assert not rejected_path.exists()
+    assert capsys.readouterr().out == ""
 
 
 def test_private_output_cannot_be_written_in_git_or_leak_invalid_input(tmp_path, capsys):
