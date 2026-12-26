@@ -1109,6 +1109,13 @@ def test_listed_successor_plan_uses_source_cutoff_not_planned_effectiveness():
         {"participants": [evidence["participants"][0]] * 2},
         {
             "participants": [
+                evidence["participants"][0],
+                {**evidence["participants"][1], "legal_name": "合成甲株式会社"},
+            ]
+        },
+        {"successor_legal_name": evidence["participants"][0]["legal_name"]},
+        {
+            "participants": [
                 {**evidence["participants"][0], "successor_shares_per_old_ordinary_share": "0"},
                 evidence["participants"][1],
             ]

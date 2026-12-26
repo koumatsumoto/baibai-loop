@@ -76,8 +76,12 @@ def _one_page(pages: Sequence[str], marker: str) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def _alias(legal_name: str) -> str:
-    return legal_name.removeprefix("株式会社").removesuffix("株式会社")
+def old_issuer_aliases(legal_names: Sequence[str]) -> list[str] | None:
+    """Distinguish the old issuers whose ordinary shares enter the same plan."""
+    aliases = [name.removeprefix("株式会社").removesuffix("株式会社") for name in legal_names]
+    if any(not alias or alias == name for alias, name in zip(aliases, legal_names, strict=True)):
+        return None
+    return aliases if len(set(aliases)) == len(legal_names) else None
 
 
 def _canonical_ratio(raw: str) -> str | None:
@@ -153,10 +157,8 @@ def _parse_pages(
         return None
     if source_ticker not in {ticker for _, ticker in names}:
         return None
-    aliases = [_alias(name) for name, _ in names]
-    if any(not alias or alias == name for alias, (name, _) in zip(aliases, names, strict=True)):
-        return None
-    if len(set(aliases)) != 2:
+    aliases = old_issuer_aliases([name for name, _ in names])
+    if aliases is None:
         return None
     anchor = _day(_DATE + "に両社間で締結した経営統合に関する基本合意書", first)
     effective = _day(_DATE + r"\(以下「効力発生日」といいます。\)をもって", first)

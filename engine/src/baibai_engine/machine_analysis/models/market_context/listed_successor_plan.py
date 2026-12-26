@@ -5,6 +5,9 @@ from typing import Annotated, Literal, TypedDict
 
 from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
+from baibai_engine.machine_analysis.observations.disclosures.listed_successor import (
+    old_issuer_aliases,
+)
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     disclosure_identity,
 )
@@ -67,12 +70,15 @@ def parse_listed_successor_plan(
     except (ValidationError, ValueError):
         return None
     participants = {item["ticker"] for item in record["participants"]}
+    names = [item["legal_name"] for item in record["participants"]]
     if (
         received.utcoffset() is None
         or received > cutoff
         or published > min(as_of, received.astimezone(JST).date())
         or not initial < published < last < delisting <= effective <= listing
         or len(participants) != len(record["participants"])
+        or old_issuer_aliases(names) is None
+        or record["successor_legal_name"] in names
         or not {ticker, record["source_ticker"]} <= participants
         or source != (record["source_ticker"], record["disclosure_number"])
         or set(record["conditions"]) != {"shareholder_approval", "regulatory_approval"}
