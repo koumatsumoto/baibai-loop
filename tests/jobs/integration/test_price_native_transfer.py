@@ -174,7 +174,7 @@ def test_transfer_or_coverage_failure_rolls_back_all_replaced_tables(
     with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
-            ("old", 0, "daily_bars", "{}", AT.isoformat(), DAY.isoformat(), b"old"),
+            ("old", 0, "financial_summaries", "{}", AT.isoformat(), DAY.isoformat(), b"old"),
         )
         price_native.record_source_coverage(
             connection,

@@ -23,11 +23,15 @@ from tests.helpers.jquants_receipts import (
     source_record,
 )
 from tests.helpers.lake_policy import narrow_release_policy
-from tests.helpers.master_calendar_native import seed_calendar
 from tests.helpers.native_margin_sources import seed_projected_partition
 from tests.helpers.price_native import project_price_records, read_price_marks
 from tests.helpers.r2_store import MemoryR2Store
 
+from baibai_engine.data_collection.providers.jquants.calendar_native import (
+    CalendarAttempt,
+    CalendarL1,
+)
+from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.http import (
     JQuantsHTTP,
 )
@@ -415,18 +419,35 @@ def test_offline_readers_use_projected_rows_without_writing(db_path, monkeypatch
             },
         ],
     )
-    receive(
-        db_path,
-        "market_calendar",
-        {"from": DAY, "to": DAY},
-        body([{"Date": DAY, "HolDiv": "3"}]),
-        FIRST_AT,
+    financial_records = [source_record("financial_summaries", DAY)]
+    financial_receipt = receive(
+        db_path, "financial_summaries", {"date": DAY}, body(financial_records), FIRST_AT
     )
     store = MemoryR2Store()
-    calendar_source = seed_calendar(store, db_path, db_path.parent / "native", as_of=day)
+    calendar_source = CalendarL1(store, db_path.parent / "native")
+    calendar_source.initialize()
+    calendar_source.commit(
+        [
+            CalendarAttempt(
+                "calendar",
+                day,
+                day,
+                None,
+                (
+                    JQuantsPage(
+                        "market_calendar",
+                        {"from": DAY, "to": DAY},
+                        FIRST_AT,
+                        body([{"Date": DAY, "HolDiv": "3"}]),
+                    ),
+                ),
+            )
+        ]
+    )
     calendar_model_input(
         store, calendar_source.fixed(), as_of=day, evaluated_at=FIRST_AT, market=db_path
     )
+    assert retained_records(db_path, financial_receipt) == financial_records
     original_db = db_path.read_bytes()
 
     def unexpected_http(*args, **kwargs):

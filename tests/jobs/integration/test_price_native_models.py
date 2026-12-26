@@ -452,7 +452,8 @@ def test_held_is_not_complete(tmp_path):
     assert pq.read_table(tmp_path / "held/daily_bars.parquet").to_pylist()[0]["close"] == 100
 
 
-def test_native_refresh_removes_only_daily_price_legacy_originals(tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_native_refresh_preserves_financial_raw_and_rejects_old_price_raw(tmp_path, legacy):
     import gzip
 
     store = MemoryR2Store()
@@ -460,8 +461,9 @@ def test_native_refresh_removes_only_daily_price_legacy_originals(tmp_path):
     owner.initialize()
     owner.commit([attempt("native")])
     market = market_store(tmp_path / "market.sqlite")
+    sources = ("financial_summaries", "daily_bars") if legacy else ("financial_summaries",)
     with closing(sqlite3.connect(market)) as connection, connection:
-        for source in ("daily_bars", "market_calendar"):
+        for source in sources:
             connection.execute(
                 "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
                 (
@@ -474,11 +476,25 @@ def test_native_refresh_removes_only_daily_price_legacy_originals(tmp_path):
                     gzip.compress(b'{"data":[]}'),
                 ),
             )
-    model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
-    with closing(sqlite3.connect(market)) as connection:
-        assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
-            ("market_calendar",)
-        ]
+
+    def rows():
+        with closing(sqlite3.connect(market)) as connection:
+            return tuple(
+                connection.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
+                for table in ("jquants_source_pages", "jquants_daily_bars", "source_coverage")
+            )
+
+    before = rows()
+    if legacy:
+        with pytest.raises(ValueError, match="daily_bars legacy raw pages"):
+            model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
+        assert rows() == before
+    else:
+        model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
+        raw, prices, coverage = rows()
+        assert raw == before[0]
+        assert prices
+        assert coverage
 
 
 def test_partial_normalization_never_claims_complete_coverage(tmp_path):

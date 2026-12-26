@@ -16,7 +16,6 @@ from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     require_visible_full_day_scopes,
-    verify_migrated_full_day_receipts,
 )
 from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
     FixedMarginAlertsL1,
@@ -50,6 +49,7 @@ from baibai_engine.storage.sqlite.source_cache.coverage import (
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.native_projection_cache import (
     SavedProjectionRevisionMismatch,
+    require_native_source_layout,
     reusable_projection_days,
 )
 from baibai_jobs.integration.trading_activity_selection import (
@@ -222,11 +222,8 @@ def model_input(
         previous_input=previous_input,
     )
     with closing(open_connection(market)) as connection, connection:
-        verify_migrated_full_day_receipts(
-            connection, head["receipts"], fixed_type=FixedMarginAlertsL1
-        )
+        require_native_source_layout(connection, source=FixedMarginAlertsL1.contract.source)
         connection.execute("DELETE FROM source_coverage WHERE source=?", (MARGIN_ALERT_SOURCE,))
-        connection.execute("DELETE FROM jquants_source_pages WHERE source='margin_alerts'")
         if reusable:
             # Year-prefix parity does not read legacy keys such as YYYYMMDD.
             # Keep its verified canonical rows, not rows outside those partitions.

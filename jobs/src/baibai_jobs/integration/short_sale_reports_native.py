@@ -16,7 +16,6 @@ from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     require_visible_full_day_scopes,
-    verify_migrated_full_day_receipts,
 )
 from baibai_engine.data_collection.providers.jquants.short_sale_reports_native import (
     FixedShortSaleReportsL1,
@@ -54,6 +53,7 @@ from baibai_engine.storage.sqlite.source_cache.coverage import (
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.native_projection_cache import (
     SavedProjectionRevisionMismatch,
+    require_native_source_layout,
     reusable_projection_days,
 )
 from baibai_jobs.integration.trading_activity_selection import (
@@ -228,13 +228,10 @@ def model_input(
         previous_input=previous_input,
     )
     with closing(open_connection(market)) as connection, connection:
-        verify_migrated_full_day_receipts(
-            connection, head["receipts"], fixed_type=FixedShortSaleReportsL1
-        )
+        require_native_source_layout(connection, source=FixedShortSaleReportsL1.contract.source)
         connection.execute(
             "DELETE FROM source_coverage WHERE source=?", (SHORT_SALE_REPORT_SOURCE,)
         )
-        connection.execute("DELETE FROM jquants_source_pages WHERE source='short_sale_reports'")
         # Exact-day replay cannot replace noncanonical keys inside the text interval.
         connection.execute(
             "DELETE FROM jquants_short_sale_reports WHERE disclosed_at < ? OR disclosed_at > ? "

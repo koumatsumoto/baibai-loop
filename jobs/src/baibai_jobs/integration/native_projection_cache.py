@@ -35,6 +35,17 @@ class SavedProjectionRevisionMismatch(ValueError):
     """The saved projection must not be rebuilt with a different interpretation."""
 
 
+def require_native_source_layout(connection: sqlite3.Connection, *, source: str) -> None:
+    """Reject old SQL originals for an independently owned native projection."""
+    if (
+        connection.execute(
+            "SELECT 1 FROM jquants_source_pages WHERE source=? LIMIT 1", (source,)
+        ).fetchone()
+        is not None
+    ):
+        raise ValueError(f"{source} legacy raw pages are outside the current native layout")
+
+
 def require_current_projection_revision(summary: dict[str, JsonValue]) -> str:
     """Require the numeric revision before treating a selection as a projection."""
     if summary.get("projection_revision") != JQUANTS_NUMERIC_PROJECTION_REVISION:
