@@ -130,12 +130,12 @@ def verify_release_history(
         names = tuple(column.name for column in dataset.columns)
         digest = hashlib.sha256()
         manifest = release.dataset_manifests.get(dataset.name)
-        source_dataset = accepted_dataset(release, dataset) if manifest is not None else dataset
-        source_names = tuple(column.name for column in source_dataset.columns)
+        if manifest is not None:
+            accepted_dataset(release, dataset)
         paths = (
             materialize_partitions(
                 cache,
-                dataset=source_dataset,
+                dataset=dataset,
                 partitions=tuple(
                     part
                     for part in manifest.partitions
@@ -146,11 +146,8 @@ def verify_release_history(
             if manifest is not None
             else ()
         )
-        for batch in iter_partition_rows(
-            session, dataset=source_dataset, paths=paths, columns=source_names
-        ):
-            for source_row in batch:
-                row = dataset.project_read_row(source_dataset, tuple(source_row))
+        for batch in iter_partition_rows(session, dataset=dataset, paths=paths, columns=names):
+            for row in batch:
                 digest.update(_row_bytes(row))
                 key = (cast("str", row[0]), cast("str", row[1]))
                 if key in expected:

@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import timedelta
 
 from tests.helpers.external_assessment_universe import RECEIVED
+from tests.helpers.lake_policy import narrow_release_policy
 
 from baibai_engine.machine_analysis.observations.external_assessments.contract import (
     ANALYST_FORECAST_TABLE,
@@ -15,21 +16,32 @@ from baibai_engine.machine_analysis.observations.external_assessments.contract i
     QUANTS_SCORE_TABLE,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
+    AnalystForecastObservation,
     AnalystRatingObservation,
     ModelValuationObservation,
+    QuantsScoreObservation,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.reader import (
     read_observations,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
+from baibai_engine.storage.snapshots import writer
+from baibai_engine.storage.snapshots.duck import lake_session
+from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
+from baibai_engine.storage.snapshots.reader import resolve_release
+from baibai_engine.storage.snapshots.release import create_release
+from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     write_lake_store_origin,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
+from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.external_assessment_verification import (
     history_digests,
+    verify_release_history,
 )
+from baibai_jobs.publication.policy import release_policy_for_profile
 
 
 def model(at=RECEIVED, **kwargs):
@@ -154,3 +166,93 @@ def test_history_digests_cover_all_tables_and_old_rows_without_mutating_other_ta
     before_read = hashlib.sha256(database.read_bytes()).hexdigest()
     assert history_digests(database) == changed_rating
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before_read
+
+
+def test_current_wire_readback_preserves_all_four_histories(tmp_path, monkeypatch):
+    database = tmp_path / "market.sqlite"
+    latest = RECEIVED + timedelta(days=31)
+    observations = (
+        model(),
+        model(latest, consensus_target=None),
+        rating(),
+        rating(latest, rating=None),
+        QuantsScoreObservation(
+            ticker="7203",
+            fetched_at_utc=RECEIVED,
+            source_url="https://synthetic.invalid/quants",
+            parser_version="synthetic-1",
+            score_as_of_date=RECEIVED.date(),
+            growth_score=0,
+        ),
+        QuantsScoreObservation(
+            ticker="7203",
+            fetched_at_utc=latest,
+            source_url="https://synthetic.invalid/quants",
+            parser_version="synthetic-1",
+            availability="not_computed",
+        ),
+        AnalystForecastObservation(
+            ticker="7203",
+            fetched_at_utc=RECEIVED,
+            source_url="https://synthetic.invalid/forecasts",
+            parser_version="synthetic-1",
+            display_as_of_date=RECEIVED.date(),
+            strong_buy_count=0,
+            analyst_eps_yen=-2.5,
+        ),
+        AnalystForecastObservation(
+            ticker="7203",
+            fetched_at_utc=latest,
+            source_url="https://synthetic.invalid/forecasts",
+            parser_version="synthetic-1",
+            availability="not_covered",
+        ),
+    )
+    assert save_observations(database, observations) == 8
+    expected = history_digests(database)
+    before = sha256_file(database)
+    catalog = {
+        name: dataset for name, dataset in LAKE_DATASETS.items() if dataset.sqlite_table in expected
+    }
+    assert len(catalog) == 4
+    narrow_release_policy(monkeypatch, datasets=catalog)
+    mirror = tmp_path / "mirror"
+    with writer.sealed_sqlite_snapshot(sqlite_path=database, mirror_root=mirror) as sealed:
+        manifests = [
+            writer.export_dataset_snapshot(
+                dataset=dataset,
+                source_snapshot=sealed,
+                mirror_root=mirror,
+                producer_git_commit="a" * 40,
+                created_at=latest,
+            )
+            for dataset in catalog.values()
+        ]
+    manifest_path, release = create_release(
+        catalog=catalog,
+        policy=release_policy_for_profile("production"),
+        dataset_manifest_paths=[item.manifest_path for item in manifests],
+        mirror_root=mirror,
+        created_at=latest,
+        release_id="four-current-histories",
+    )
+    fixed = resolve_release(
+        LocalMirrorSource(mirror), release.release_id, manifest_sha256=sha256_file(manifest_path)
+    )
+    cache = LakeObjectCache(root=tmp_path / "cache", source=LocalMirrorSource(mirror))
+    objects = {
+        obj.key: obj.sha256
+        for item in manifests
+        for partition in item.manifest.partitions
+        for obj in partition.objects
+    }
+    with lake_session() as session:
+        verify_release_history(
+            session,
+            release=fixed,
+            cache=cache,
+            expected_history=expected,
+            observations=observations,
+        )
+    assert sha256_file(database) == before
+    assert {key: sha256_file(mirror / key) for key in objects} == objects

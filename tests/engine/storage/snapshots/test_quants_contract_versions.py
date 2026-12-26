@@ -178,6 +178,10 @@ def test_quants_current_admission_and_received_history(tmp_path, published):
         )
         with pytest.raises(LakeReadError, match="accepts only v2"):
             accepted_dataset(fixed, CURRENT)
+        with lake_session() as session, pytest.raises(LakeReadError, match="accepts only v2"):
+            verify_release_history(
+                session, release=fixed, cache=cache, expected_history={}, observations=()
+            )
         with pytest.raises(ValueError, match="accepts only v2"):
             create_release(
                 catalog=catalog,
