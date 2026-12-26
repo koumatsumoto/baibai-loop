@@ -67,6 +67,18 @@ def build_parser() -> argparse.ArgumentParser:
     jp_close.add_argument("--ticker", required=True, help="four-character JP code")
     jp_close.add_argument("--session", type=date.fromisoformat, required=True)
     jp_close.add_argument("--market-path", type=Path, required=True, help="fixed Market SQLite")
+    balance_sheet = commands.add_parser(
+        "retained-jp-balance-sheet",
+        help="read one explicit retained Japanese quarterly balance-sheet PDF",
+        description="Read a complete local JPX source bundle at a fixed receipt cutoff. "
+        "No new source retrieval, financial model or ledger update.",
+    )
+    balance_sheet.add_argument("--receipts-path", type=Path, required=True)
+    balance_sheet.add_argument("--bundle-id", required=True)
+    balance_sheet.add_argument("--resource-name", required=True)
+    balance_sheet.add_argument("--source-sha256", required=True)
+    balance_sheet.add_argument("--as-of", type=date.fromisoformat, required=True)
+    balance_sheet.add_argument("--known-at", type=datetime.fromisoformat, required=True)
     own_shares = commands.add_parser(
         "retained-edinet-own-shares",
         help="read one explicit EDINET own-share report from local original files",
@@ -154,6 +166,49 @@ def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
         "release_id": origin.release_id,
         "release_manifest_sha256": origin.release_manifest_sha256,
     }
+
+
+def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
+    from hashlib import sha256
+
+    from baibai_engine.data_collection.providers.jpx.receipt_store import validate_receipts
+    from baibai_engine.data_collection.providers.jpx.receipts import read_complete_bundle
+    from baibai_engine.machine_analysis.observations.financials.quarterly_balance_pdf import (
+        extract_quarterly_balance_sheet,
+    )
+
+    if args.known_at.utcoffset() is None or args.known_at > datetime.now(UTC):
+        raise ValueError("known-at must be a recorded, nonfuture instant with a timezone")
+    with closing(
+        sqlite3.connect(args.receipts_path.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as connection:
+        connection.execute("BEGIN")
+        validate_receipts(connection)
+        bundle = read_complete_bundle(connection, args.bundle_id)
+    if bundle.collection_name != "financial_statements":
+        raise ValueError("quarterly balance sheet requires a financial statements bundle")
+    assert bundle.completed_at is not None  # read_complete_bundle verifies the whole packet.
+    if bundle.completed_at > args.known_at:
+        raise ValueError("JPX bundle completed after the research cutoff")
+    receipt = next(
+        (item for item in bundle.responses if item.resource_name == args.resource_name), None
+    )
+    if receipt is None or not receipt.resource_name.startswith("pdf:"):
+        raise ValueError("one retained actual financial PDF resource is required")
+    response = receipt.response
+    if response.content_type != "application/pdf":
+        raise ValueError("retained JPX response is not a PDF")
+    if sha256(response.body).hexdigest() != args.source_sha256:
+        raise ValueError("retained JPX PDF differs from its pinned source digest")
+    return extract_quarterly_balance_sheet(
+        content=response.body,
+        source_url=response.requested_url,
+        received_at=response.received_at,
+        bundle_id=bundle.bundle_id,
+        resource_name=receipt.resource_name,
+        as_of=args.as_of,
+        known_at=args.known_at,
+    ).model_dump(mode="json")
 
 
 def _read_edinet_report_sources(
@@ -407,6 +462,8 @@ def main(argv: list[str] | None = None, /) -> int:
             print(json.dumps(_evidence(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "retained-jp-close":
             print(json.dumps(_retained_jp_close(args), ensure_ascii=False, allow_nan=False))
+        elif args.command == "retained-jp-balance-sheet":
+            print(json.dumps(_retained_jp_balance_sheet(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "retained-edinet-own-shares":
             print(
                 json.dumps(_retained_edinet_own_shares(args), ensure_ascii=False, allow_nan=False)
