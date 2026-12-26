@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import gzip
+import shutil
+import sqlite3
+from contextlib import closing
+
+import pytest
+from tests.helpers.r2_store import MemoryR2Store
+
+from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
+from baibai_engine.storage.snapshots.sources import sha256_file
+from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_engine.storage.sqlite.application.schema import SCHEMA_SQL
+from baibai_jobs.maintenance.application_cutover_v32 import archive_and_convert, convert
+
+
+@pytest.fixture
+def old_app(tmp_path):
+    source, archive = tmp_path / "v31.sqlite", tmp_path / "archive-readback.sqlite"
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(
+            "CREATE TABLE investment_proposal(proposal_id TEXT PRIMARY KEY, payload TEXT);"
+            "CREATE TABLE task(task_id TEXT PRIMARY KEY, payload TEXT);"
+            + SCHEMA_SQL.replace(
+                "proposal_id TEXT,", "proposal_id TEXT REFERENCES investment_proposal(proposal_id),"
+            )
+        )
+        db.execute("PRAGMA user_version=31")
+        db.execute("INSERT INTO investment_proposal VALUES ('p1', 'recorded prior proposal')")
+        db.execute("INSERT INTO task VALUES ('t1', 'recorded prior task')")
+        db.execute(
+            "INSERT INTO position_decision_reference VALUES (?,?,?,?,?,?,?)",
+            ("ref1", "1234", "buy", "proposal", "p1", "p1", "a" * 64),
+        )
+        # Existing unbound factual references are not fabricated or dropped.
+        db.execute(
+            "INSERT INTO ledger_event VALUES (?,?,?,?,?,?,?,?)",
+            (1, "e1", "2026-12-25T09:00:00+09:00", 0, "execution", "1234", "unbound", "{}"),
+        )
+        db.execute(
+            "INSERT INTO stock_assessment VALUES (?,?,?,?,?,?,?,?)",
+            (
+                "a1",
+                "1234",
+                "2026-12-25",
+                "supported",
+                "2026-12-25T09:00:00+09:00",
+                None,
+                "{}",
+                "b" * 64,
+            ),
+        )
+        db.execute(
+            "INSERT INTO stock_assessment_review VALUES ('r1','a1','2026-12-25T09:01:00+09:00','{}')"
+        )
+    shutil.copyfile(source, archive)
+    return source, archive
+
+
+def test_migration_keeps_source_and_archive_exact_and_current_rows_only(old_app, tmp_path):
+    source, archive = old_app
+    output = tmp_path / "candidate.sqlite"
+    fixed = sha256_file(source)
+    result = convert(source, archive, output, source_sha256=fixed)
+    assert sha256_file(source) == sha256_file(archive) == fixed
+    assert result["candidate_sha256"] == sha256_file(output)
+    assert result["source_schema"] == 31
+    assert result["candidate_schema"] == 32
+    assert result["archived_rows"] == {"investment_proposal": 1, "task": 1}
+    assert len(result["active_rows"]) == 8
+    with closing(connect_read_only(output)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 32
+        assert tuple(db.execute("SELECT * FROM position_decision_reference").fetchone()) == (
+            "ref1",
+            "1234",
+            "buy",
+            "proposal",
+            "p1",
+            "p1",
+            "a" * 64,
+        )
+        assert db.execute("SELECT decision_reference FROM ledger_event").fetchone()[0] == "unbound"
+        assert db.execute("SELECT count(*) FROM stock_assessment_review").fetchone()[0] == 1
+        assert (
+            db.execute(
+                "SELECT name FROM sqlite_schema WHERE name IN ('investment_proposal', 'task')"
+            ).fetchall()
+            == []
+        )
+    with closing(sqlite3.connect(archive)) as db:
+        assert db.execute("SELECT payload FROM investment_proposal").fetchone() == (
+            "recorded prior proposal",
+        )
+        assert db.execute("SELECT payload FROM task").fetchone() == ("recorded prior task",)
+    with pytest.raises(RuntimeError, match="obsolete application database schema"):
+        connect_read_only(source)
+
+
+def test_invalid_archive_or_existing_output_preserves_all_files(old_app, tmp_path):
+    source, archive = old_app
+    output = tmp_path / "candidate.sqlite"
+    fixed = sha256_file(source)
+    with pytest.raises(ValueError, match="distinct"):
+        convert(source, source, output, source_sha256=fixed)
+    output.write_bytes(b"occupied")
+    with pytest.raises(FileExistsError):
+        convert(source, archive, output, source_sha256=fixed)
+    with closing(sqlite3.connect(archive)) as db, db:
+        db.execute("INSERT INTO task VALUES ('t2', 'not the same archive')")
+    with pytest.raises(ValueError, match="fixed SHA"):
+        convert(source, archive, output, source_sha256=fixed)
+    assert output.read_bytes() == b"occupied"
+    assert sha256_file(source) == fixed
+    assert sha256_file(archive) != fixed
+
+
+def test_unverified_proposal_binding_or_changed_active_contract_is_not_migrated(old_app, tmp_path):
+    source, archive = old_app
+    output = tmp_path / "candidate.sqlite"
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("UPDATE position_decision_reference SET proposal_id='missing'")
+    shutil.copyfile(source, archive)
+    fixed = sha256_file(source)
+    with pytest.raises(sqlite3.IntegrityError, match="foreign_key_check"):
+        convert(source, archive, output, source_sha256=fixed)
+    assert not output.exists()
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("UPDATE position_decision_reference SET proposal_id='p1'")
+        db.execute("ALTER TABLE ledger_meta ADD COLUMN unexpected TEXT")
+    shutil.copyfile(source, archive)
+    fixed = sha256_file(source)
+    with pytest.raises(ValueError, match="column contract changed"):
+        convert(source, archive, output, source_sha256=fixed)
+    assert not output.exists()
+    assert sha256_file(source) == sha256_file(archive) == fixed
+
+
+def test_r2_archive_is_immutable_and_reused_without_writing_current(old_app, tmp_path):
+    source, _ = old_app
+    original = source.read_bytes()
+    fixed = sha256_file(source)
+    store = MemoryR2Store()
+    store.store_object("baibai.sqlite", original, content_type="application/x-sqlite3")
+    etag = store.values["baibai.sqlite"].etag
+    key = f"app-archive/v31/{fixed}.sqlite.gz"
+    first = archive_and_convert(store, tmp_path / "first.sqlite", source_etag=etag)
+    saved = store.values[key].body
+    assert gzip.decompress(saved) == original
+    assert first["archive_key"] == key
+    assert first["archive_etag"] == store.values[key].etag
+    assert first["archive_gzip_sha256"] == store.values[key].metadata["sha256"]
+    assert first["source_etag"] == etag
+    second = archive_and_convert(store, tmp_path / "second.sqlite")
+    assert store.put_keys == [key]
+    assert store.get_keys == ["baibai.sqlite", key, "baibai.sqlite", key]
+    assert store.values[key].body == saved
+    assert store.values["baibai.sqlite"].body == original
+    assert first["active_rows"] == second["active_rows"]
+    assert sha256_file(source) == fixed
+
+
+def test_r2_stale_current_or_wrong_archive_cannot_prepare_new_app(old_app, tmp_path):
+    source, _ = old_app
+    fixed = sha256_file(source)
+    original = source.read_bytes()
+    store = MemoryR2Store()
+    store.store_object("baibai.sqlite", original)
+    output = tmp_path / "candidate.sqlite"
+    with pytest.raises(LakeCASConflict, match="not current"):
+        archive_and_convert(store, output, source_etag="stale")
+    assert not store.put_keys
+    key = f"app-archive/v31/{fixed}.sqlite.gz"
+    store.store_object(key, gzip.compress(b"x" + original[1:]), content_type="application/gzip")
+    etag = store.values["baibai.sqlite"].etag
+    with pytest.raises(ValueError, match="fixed SHA"):
+        archive_and_convert(store, output, source_etag=etag)
+    assert not store.put_keys
+    assert not output.exists()
+    assert store.values["baibai.sqlite"].body == original
+
+
+def test_r2_competing_archive_is_verified_instead_of_replaced(old_app, tmp_path, monkeypatch):
+    source, _ = old_app
+    store = MemoryR2Store()
+    store.store_object("baibai.sqlite", source.read_bytes())
+    etag = store.values["baibai.sqlite"].etag
+    put = store.put_file
+
+    def competing(*args, **kwargs):
+        put(*args, **kwargs)
+        raise LakeCASConflict("concurrent immutable owner")
+
+    monkeypatch.setattr(store, "put_file", competing)
+    output = tmp_path / "candidate.sqlite"
+    result = archive_and_convert(store, output, source_etag=etag)
+    assert result["candidate_sha256"] == sha256_file(output)
+    assert len(store.put_keys) == 1
+    assert store.get_keys == ["baibai.sqlite", store.put_keys[0]]
+    key = store.put_keys[0]
+    # Fixed ETag/size may still present corrupted body bytes: verify the checksum.
+    original = store.values[key].body
+    store.values[key].body = b"x" + original[1:]
+    with pytest.raises(LakePublishError, match="compressed bytes differ"):
+        archive_and_convert(store, tmp_path / "bad.sqlite", source_etag=etag)
+    assert len(store.put_keys) == 1
+    assert not (tmp_path / "bad.sqlite").exists()
+
+
+def test_r2_current_read_pins_etag_and_detects_changed_or_corrupted_object(
+    old_app, tmp_path, monkeypatch
+):
+    source, _ = old_app
+    original = source.read_bytes()
+    store = MemoryR2Store()
+    store.store_object("baibai.sqlite", original)
+    download = store.download_file
+
+    def replace_current(key, path, **kwargs):
+        store.store_object(key, b"x" + original[1:])
+        return download(key, path, **kwargs)
+
+    monkeypatch.setattr(store, "download_file", replace_current)
+    output = tmp_path / "candidate.sqlite"
+    with pytest.raises(LakeCASConflict, match="selected download generation changed"):
+        archive_and_convert(store, output)
+    assert not output.exists()
+    assert not store.put_keys
+
+    # A valid same-size local alteration of active data has no path into this
+    # command: it accepts the output path only. Confirm pinned R2 bytes are
+    # authoritative even when same-size body corruption has an unchanged ETag.
+    monkeypatch.setattr(store, "download_file", download)
+    store.store_object("baibai.sqlite", original)
+    store.values["baibai.sqlite"].body = original[:-1] + bytes([original[-1] ^ 1])
+    with pytest.raises(LakePublishError, match="current App bytes differ"):
+        archive_and_convert(store, output)
+    assert not output.exists()
+    assert not store.put_keys

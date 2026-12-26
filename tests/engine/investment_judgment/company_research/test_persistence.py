@@ -101,7 +101,12 @@ def test_partial_search_failure_save_and_exact_read_has_no_valuation_or_review(t
             load_research(connection, "r1", expected_sha256=saved.reference.payload_sha256) == saved
         )
         assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM operation_session").fetchone()[0] == 0
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='operation_session'"
+            ).fetchone()
+            is None
+        )
         with pytest.raises(ResearchReadError, match="digest mismatch"):
             load_research(connection, "r1", expected_sha256="a" * 64)
     assert saved.document.sources == ()
