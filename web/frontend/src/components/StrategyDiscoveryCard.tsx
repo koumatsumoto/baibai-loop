@@ -1,20 +1,13 @@
 import { ArrowRight, ExternalLink } from 'lucide-react'
 
 import { publicOpportunityEvidence } from '../api/opportunities'
-import type { DiscoveryMethodCaseResult, DiscoveryMethodComparison, ResearchLane, TrialReview } from '../api/types'
+import type { DiscoveryMethodCaseResult, DiscoveryMethodComparison, TrialReview } from '../api/types'
 import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, formatYen } from '../lib/format'
+import { RESEARCH_LANE_LABELS } from '../lib/strategy-presentation'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
 import { TrialDecision, TrialNextAction } from './StrategyTrialReview'
 import { CardDisclosureSummary } from './ui/card'
-
-const LANES = {
-  alternative_financial_research: '財務の別の根拠から調査',
-  conditional_event_research: '企業再編などを調査',
-  growth_research: '成長を調査',
-  input_review: '資料を確認',
-  no_current_hypothesis: '有力な仮説なし',
-} as const satisfies Record<ResearchLane, string>
 
 const hundredMillions = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -71,9 +64,9 @@ function MethodCase({ item }: { item: DiscoveryMethodCaseResult }) {
       </a>}
     </div>
     <div className="flex flex-wrap items-center gap-2 type-body">
-      <span className="text-muted-foreground">従来：{LANES[item.prior_lane]}</span>
+      <span className="text-muted-foreground">従来：{RESEARCH_LANE_LABELS[item.prior_lane]}</span>
       <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-      <span className="font-medium text-primary-ink">変更後：{LANES[item.new_lane]}</span>
+      <span className="font-medium text-primary-ink">変更後：{RESEARCH_LANE_LABELS[item.new_lane]}</span>
     </div>
     <p className="type-meta text-muted-foreground"><time dateTime={reported.period_end}>{fiscalPeriod}</time> · {basis}</p>
     <CashComparison item={item} />

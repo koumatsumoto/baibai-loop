@@ -11,6 +11,7 @@ import { PageShell } from '../components/PageShell'
 import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
+import { StrategyPriceObservationCard } from '../components/StrategyPriceObservationCard'
 import { TrialDecision, TrialNextAction } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
@@ -73,6 +74,7 @@ export function StrategyMap({ view }: { view: StrategyView }) {
   const byId = new Map(view.map.map(stage => [stage.id, stage]))
   const reviewedTopics = [
     ...(view.discovery_comparison !== null ? ['発掘方法'] : []),
+    ...(view.price_observation !== null ? ['過去の値動き'] : []),
     ...(view.experiment !== null ? ['買付条件'] : []),
   ]
   return <SectionCard title="現行の戦略" padded>
@@ -236,10 +238,12 @@ function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
 export function StrategyLab({ view }: { view: StrategyView }) {
   const experiment = view.experiment
   const discovery = view.discovery_comparison
-  if (experiment === null && discovery === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
+  const observation = view.price_observation
+  if (experiment === null && discovery === null && observation === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
   return <>
     <p className="type-body text-muted-foreground report-prose">利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。</p>
     {discovery && view.reviews.discovery && <StrategyDiscoveryCard comparison={discovery} review={view.reviews.discovery} />}
+    {observation && view.reviews.price_observation && <StrategyPriceObservationCard observation={observation} review={view.reviews.price_observation} />}
     {experiment && view.reviews.policy && <>
       <ComparisonSummary view={view} experiment={experiment} review={view.reviews.policy} />
       <ReportComparison experiment={experiment} />
