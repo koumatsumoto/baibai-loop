@@ -12,7 +12,7 @@
 | 割安評価 `/opportunities/jp`・`/opportunities/us` | 一覧は評価日が新しい順。同じ評価日は銘柄コード・ティッカー順（同じなら株式クラス順）で、割安順ではない。社名（収録時）とコード、判定、基準価格・評価日を示し、割安度と期間累計の期待収益率を分ける。期間末は詳細で確認できる。確率を置いた評価では、期待収益率と利益確率を並べ、確率が観測か主観推定かを示す。一覧に載るのは[推定一株価値の算出済み評価](../jobs/OPERATIONS.md#reviewed-opportunities)だけ。推定値がゼロの場合も掲載し、その金額を示す（割安度は定義できない）。一覧の条件別価格収益率は、基準価格と期末価値から算出した配当抜き・費用前の累計収益率を中央0.0%の共通目盛りで比べる。詳細の棒も同じ配当抜き・費用前の1株価格損益と累計収益率を銘柄内で比べる。分配を含む条件の期末価値・分配・分配込みの1株損益と収益率は内訳で確認できる。出典は公開リンクを先に示し、リンクのない原文の参照資料は開閉欄から読める。[損益と七モデルの読み方](../docs/reference/stock-assessment.md#opportunity-report)を参照。未公開・公開済み0件・読取不能も区別する。 |
 | 戦略 `/strategy`・`/strategy?view=lab` | 戦略マップは現行の判断を発掘・価値と買値・保有と売却の3つの流れにまとめ、各段階の事業・財務・市場の判断観点を示す。戦略ラボは、それぞれの比較について著者が判断・理由・次に確認することを明示する。固定した同じ母集団で実際に変更した発掘方法の件数と、個社の研究例（報告年次CFと分析上の調整感応）を示す。投資成績や買付件数とは別である。引き続き同一の固定評価資料で一つの条件を変更したAIの試案を比較する。基準案・変更案の適合数、通常と景気悪化の費用後価格収益率の散布図（共通の0中心軸、変更案の条件線、未確認値は描画しない）、代表的な差と個別評価への入口を示す。正式評価の参照と試案の動機は補足に置く。将来の運用実績や真のリスク耐性の検証、注文・方針の変更ではない。入力・実行・採用ボタンは設けない。内部タブの切替は同じ認証済み配信物を読み、他の主タブに移動して戻ると再取得する。 |
 
-[業種アイコン](frontend/src/components/SectorIcon.tsx)を押すと、保有欄では台帳の分類名、割安評価の一覧と詳細では各レポートの分類名が分かる。米国株は日本株と同じ図柄でも元の分類名を示す。
+[業種アイコン](frontend/src/components/SectorIcon.tsx)を押すと、保有欄と注文状況では台帳の分類名、割安評価の一覧と詳細では各レポートの分類名が分かる。保有欄と注文状況の銘柄名は同じ固定銘柄一覧から読み、名称未確認ならコードのみを表示する。米国株は日本株と同じ図柄でも元の分類名を示す。
 
 右上のシステム情報で、資産表示データの生成時刻、台帳の最終記録、株価基準日、市場別の一覧公開時刻を確認できる。公開時刻は、個々の評価に使った価格の日付とは異なる。
 
@@ -26,7 +26,7 @@
 | 主：セクション見出し・銘柄名 | `type-heading`、16px、行間1.375、太字 | [セクション](frontend/src/components/SectionCard.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)、[約定](frontend/src/components/ExecutionHistoryCard.tsx)、[認証ラベル](frontend/src/components/PasswordGate.tsx) |
 | 主：金額・割安度などの判断値 | `NumericText`、画面で決めたサイズ・太さを継承 | [資産の全体額と損益](frontend/src/pages/DashboardPage.tsx)、[評価一覧](frontend/src/pages/OpportunityPage.tsx)と[詳細](frontend/src/components/OpportunityDetail.tsx) |
 | 次：本文・比較の補助となる値 | `type-body`、14px、行間1.5。長文は `report-prose` の行間1.75と行幅 | [保有](frontend/src/pages/DashboardPage.tsx)の終値、[約定](frontend/src/components/ExecutionHistoryCard.tsx)の主行の単価、[評価詳細](frontend/src/components/OpportunityDetail.tsx)の条件別損益、[ナビゲーション](frontend/src/components/AppShell.tsx)と[認証案内](frontend/src/components/PasswordGate.tsx)。実値は既存の精度、試算は既存の丸めと注記を保持 |
-| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報](frontend/src/components/AppShell.tsx)、[比較価格（試算）](frontend/src/components/OpportunityDetail.tsx)、[保有](frontend/src/pages/DashboardPage.tsx)の平均取得と[保有銘柄の社名](frontend/src/components/HoldingIdentity.tsx)、[買付明細](frontend/src/components/ExecutionHistoryCard.tsx)の単価と日付。日付や銘柄コードは全桁のまま |
+| 従：補助ラベル、状態・日付・識別子 | `type-meta`、12px、行間1.5。必要な強調は個別に保持 | [システム情報](frontend/src/components/AppShell.tsx)、[比較価格（試算）](frontend/src/components/OpportunityDetail.tsx)、[保有](frontend/src/pages/DashboardPage.tsx)の平均取得と[保有銘柄の社名](frontend/src/components/PortfolioSecurityIdentity.tsx)、[買付明細](frontend/src/components/ExecutionHistoryCard.tsx)の単価と日付。日付や銘柄コードは全桁のまま |
 
 複数の値を並べる場面では、`type-numeric` の等幅数字・通常の字間と、各列の既存の整列を使う。金額や率は既存フォーマッタで整形してから単一の値を `NumericText` に渡す。SVGでも同じ `formattedDecimalParts` と `numeric-fraction` を使う。小数点の後の数字だけを90%で表示し、符号・点・通貨・単位・「未満」などはそのまま読む。%は既存の小数第一位、実価格の精度や試算・欠測の意味は変えない。日付、銘柄コード、分数、原典やレポート本文の引用に小数の装飾はかけない。
 
