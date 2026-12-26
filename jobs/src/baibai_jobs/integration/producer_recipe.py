@@ -15,17 +15,24 @@ from baibai_engine.storage.snapshots.identity import source_repo_root
 
 # Keep shared modules, source bindings, schemas and scripts in scope without
 # maintaining a fragile import graph. The full Git SHA remains in Lake manifests.
-# CI forbids generation imports of the excluded opportunity publisher.
+# CI forbids generation imports of the excluded independent research publishers.
 _INDEPENDENT = {
     "jobs/src/baibai_jobs/publication/opportunities.py",
     "jobs/scripts/verify-opportunity-release.mjs",
     ".github/workflows/cloud-opportunities.yml",
+    "engine/src/baibai_engine/cli/strategy.py",
+    "jobs/src/baibai_jobs/publication/strategy.py",
 }
+_INDEPENDENT_PREFIXES = ("engine/src/baibai_engine/strategy_lab/",)
 _ROOT_FILES = {"pyproject.toml", "uv.lock", ".python-version", ".node-version", ".gitattributes"}
 
 
 def _owns(path: str) -> bool:
-    if path in _INDEPENDENT or path.endswith((".md", ".test.mjs")):
+    if (
+        path in _INDEPENDENT
+        or path.startswith(_INDEPENDENT_PREFIXES)
+        or path.endswith((".md", ".test.mjs"))
+    ):
         return False
     if path == "jobs/scripts/test-z1-l1-store.sh":
         return False
