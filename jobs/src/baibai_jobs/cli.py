@@ -43,6 +43,7 @@ _COMMANDS = {
     "market-evidence": "baibai_jobs.acquisition.market_context",
     "article-evidence": "baibai_jobs.acquisition.article_evidence",
     "acquire-economic": "baibai_jobs.acquisition.economic_cli",
+    "application-cutover-v32": "baibai_jobs.maintenance.application_cutover_v32",
     "maintain-market": "baibai_jobs.maintenance.market.cli",
     "validate-market-context-stores": "baibai_jobs.observability.source_stores",
 }

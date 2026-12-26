@@ -117,8 +117,7 @@ def test_failed_backup_validation_preserves_generations_and_next_success_retenti
         # A restore candidate with a broken application reference must not become
         # a retained generation, even though SQLite's structural check succeeds.
         connection.execute(
-            "INSERT INTO stock_assessment_review VALUES "
-            "('orphan-review', 'missing-assessment', '2026-08-29T12:00:00+09:00', '{}')"
+            "INSERT INTO market_context_assessment_head VALUES (1, 'missing-context')"
         )
         connection.commit()
         wal = path.with_name(path.name + "-wal")
@@ -129,7 +128,7 @@ def test_failed_backup_validation_preserves_generations_and_next_success_retenti
 
         assert {item: item.read_bytes() for item in backups.iterdir()} == kept
         assert (path.read_bytes(), wal.read_bytes()) == before
-        connection.execute("DELETE FROM stock_assessment_review")
+        connection.execute("DELETE FROM market_context_assessment_head")
         connection.commit()
         latest = backup_database(
             path, backup_dir=backups, now=instant + timedelta(minutes=3), keep=2

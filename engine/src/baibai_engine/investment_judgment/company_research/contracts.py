@@ -204,14 +204,6 @@ class InputSnapshot(BaseModel):
         return self
 
 
-class ValueRealization(BaseModel):
-    model_config = _CONFIG
-    mechanism: NonEmptyStr
-    timing: Literal["known", "uncertain"]
-    timing_reason: NonEmptyStr
-    delay_risk: NonEmptyStr
-
-
 class HypothesisCheck(BaseModel):
     model_config = _CONFIG
     statement: NonEmptyStr
@@ -230,18 +222,3 @@ class HypothesisCheck(BaseModel):
         if self.result != "unresolved" and not self.source_ids:
             raise ValueError("resolved hypothesis requires source references")
         return self
-
-
-class ResearchFindings(BaseModel):
-    model_config = _CONFIG
-    business_understanding: NonEmptyStr
-    value_gap_explanation: NonEmptyStr
-    realization: ValueRealization
-    hypotheses: tuple[HypothesisCheck, ...] = ()
-    unresolved_questions: tuple[NonEmptyStr, ...] = ()
-    source_ids: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
-
-    @field_validator("hypotheses", "unresolved_questions", "source_ids", mode="before")
-    @classmethod
-    def _sequences(cls, value: object) -> object:
-        return _tuple(value)

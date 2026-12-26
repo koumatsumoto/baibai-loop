@@ -5,8 +5,6 @@ from contextlib import closing
 from datetime import datetime, timedelta
 
 import pytest
-from tests.helpers.assessment_v1 import assessment_id, pair_payload
-from tests.helpers.db_seed import seed_historical_assessment
 from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.company_research.context import AvailableResearch, Unreadable
@@ -100,8 +98,12 @@ def test_partial_search_failure_save_and_exact_read_has_no_valuation_or_review(t
         assert (
             load_research(connection, "r1", expected_sha256=saved.reference.payload_sha256) == saved
         )
-        assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM operation_session").fetchone()[0] == 0
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name IN ('operation_session', 'stock_assessment', 'stock_assessment_review')"
+            ).fetchone()
+            is None
+        )
         with pytest.raises(ResearchReadError, match="digest mismatch"):
             load_research(connection, "r1", expected_sha256="a" * 64)
     assert saved.document.sources == ()
@@ -371,12 +373,8 @@ def test_current_revisit_does_not_require_receipts_from_earlier_information_days
     assert isinstance(earlier.research, Unreadable)
 
 
-def test_catalog_pages_distinct_researched_tickers_without_old_assessment_only_entries(tmp_path):
+def test_catalog_pages_distinct_researched_tickers_and_unresearched_comparisons(tmp_path):
     path, runs = tmp_path / "app", tmp_path / "runs"
-    document, review = pair_payload(ticker="5678")
-    seed_historical_assessment(
-        path, {"assessment_id": assessment_id(), "document": document, "review": review}, NOW
-    )
     store = ResearchStoreService(path, clock=lambda: NOW)
     first = store.save(draft())
     store.save(draft("r2", prior=first.reference))

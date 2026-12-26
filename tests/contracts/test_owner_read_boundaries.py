@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import gzip
-import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload
-from tests.helpers.db_seed import seed_historical_assessment
 from tests.helpers.model_generation import empty_selection, generation, publish_generation
 
 from baibai_engine.data_collection.receipts.native_sources.store import (
     initialize_database as initialize_indicator_database,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.machine_analysis.generation.runners.market_reading import reading_snapshot
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
@@ -118,67 +114,6 @@ def test_application_reader_rejects_an_obsolete_store_before_querying(tmp_path: 
         closing(connect_application_read_only(store)),
     ):
         pass
-
-
-@pytest.fixture
-def saved_assessment(tmp_path: Path):
-    app = tmp_path / "app.sqlite"
-    identity = assessment_id()
-    document, review = pair_payload()
-    seed_historical_assessment(
-        app, {"assessment_id": identity, "document": document, "review": review}, NOW
-    )
-    with closing(connect_application_read_only(app)) as connection:
-        return app, load_reviewed_assessment(connection, identity)
-
-
-@pytest.mark.parametrize("version", [0, 99, True, 1.0, "1"])
-def test_assessment_reader_rejects_noncurrent_or_nonstrict_payload_versions(
-    saved_assessment, version
-):
-    app, pair = saved_assessment
-    raw = pair.document.model_dump(mode="json")
-    raw["schema_version"] = version
-    with closing(sqlite3.connect(app)) as connection, connection:
-        connection.execute("DROP TRIGGER stock_assessment_immutable")
-        connection.execute("UPDATE stock_assessment SET payload=?", (json.dumps(raw),))
-    original = app.read_bytes()
-    with (
-        closing(connect_application_read_only(app)) as connection,
-        pytest.raises(ValueError, match="schema_version"),
-    ):
-        load_reviewed_assessment(connection, pair.assessment_id)
-    assert app.read_bytes() == original
-
-
-@pytest.mark.parametrize(
-    "mutation", ["corrupt-payload", "core-hash", "review-hash", "missing-review"]
-)
-def test_assessment_publications_never_degrade_a_corrupt_saved_pair(
-    saved_assessment, mutation: str
-) -> None:
-    app, pair = saved_assessment
-    with closing(sqlite3.connect(app)) as connection, connection:
-        if mutation == "missing-review":
-            connection.execute("DELETE FROM stock_assessment_review")
-        elif mutation == "review-hash":
-            raw = pair.review.model_dump(mode="json")
-            raw["reviewed_assessment_sha256"] = "0" * 64
-            connection.execute("DROP TRIGGER stock_assessment_review_immutable")
-            connection.execute("UPDATE stock_assessment_review SET payload=?", (json.dumps(raw),))
-        else:
-            connection.execute("DROP TRIGGER stock_assessment_immutable")
-            if mutation == "corrupt-payload":
-                connection.execute("UPDATE stock_assessment SET payload='{}'")
-            else:
-                connection.execute("UPDATE stock_assessment SET core_sha256=?", ("0" * 64,))
-    original = app.read_bytes()
-    with (
-        closing(connect_application_read_only(app)) as connection,
-        pytest.raises(ValueError, match="要再評価"),
-    ):
-        load_reviewed_assessment(connection, pair.assessment_id)
-    assert app.read_bytes() == original
 
 
 @pytest.mark.parametrize("storage", ["document", "native"])

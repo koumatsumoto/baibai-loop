@@ -4,20 +4,16 @@ from copy import deepcopy
 from decimal import Decimal
 
 import pytest
-from tests.helpers.assessment_v1 import pair_payload
+from tests.helpers.calculation_inputs import fixture_inputs
 
 from baibai_engine.investment_judgment.stock_assessment.calculation import (
     CalculationInput,
     calculate,
 )
-from baibai_engine.investment_judgment.stock_assessment.document import (
-    StockAssessmentDocument,
-    assessment_core_hash,
-)
 
 
 def document_payload(*, base=1200, downside=800, cash=0, months=12, rate=12):
-    document, _ = pair_payload()
+    document = fixture_inputs()
     document["input_snapshot"]["facts"][0]["value"] = 1000
     document["valuation"].update(horizon_months=months, required_annual_return_pct=rate)
     for name, value in (("base", base), ("downside", downside)):
@@ -118,8 +114,8 @@ def test_distribution_counts_once_and_hypothetical_price_and_quantity_do_not_cha
 
 def test_current_and_hypothetical_comparisons_use_their_own_price_without_an_order():
     # Alternative price arithmetic does not create an order or a portfolio decision.
-    document = StockAssessmentDocument.model_validate(document_payload(base=1120, downside=0))
-    before = assessment_core_hash(document)
+    document = CalculationInput.model_validate(document_payload(base=1120, downside=0))
+    before = document.model_dump()
     numbers = calculate(
         CalculationInput.model_validate(
             calculation_payload(document.model_dump(), price_comparison={"price_yen": "800"})
@@ -134,7 +130,7 @@ def test_current_and_hypothetical_comparisons_use_their_own_price_without_an_ord
     assert original["required_return"]["break_even_base_weight_pct"] == "100.00"
     assert limit["required_return"]["break_even_base_weight_pct"] == "80.00"
     assert limit["downside_profit_loss_per_share_yen"] == "-800"
-    assert assessment_core_hash(document) == before
+    assert document.model_dump() == before
 
 
 def test_unresolved_calculation_does_not_get_a_balance():

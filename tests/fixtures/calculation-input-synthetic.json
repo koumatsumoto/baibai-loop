@@ -1,0 +1,74 @@
+{
+  "input_snapshot": {
+    "snapshot_version": 1,
+    "producer_model_version": "synthetic-fixture-v1",
+    "ticker": "1234",
+    "company_name": "合成企業",
+    "sector": "情報・通信業",
+    "common_factors": [
+      "domestic-demand"
+    ],
+    "as_of": "2026-10-14",
+    "sources": [
+      {
+        "source_id": "annual",
+        "ticker": "1234",
+        "source_tier": "primary",
+        "ref": "https://example.invalid/synthetic-annual-report",
+        "provider": null,
+        "dataset": null,
+        "retrieved_at": "2026-10-14T16:00:00+09:00",
+        "as_of": "2026-10-14",
+        "used_for": "合成企業の価値とリスク"
+      },
+      {
+        "source_id": "price",
+        "ticker": "1234",
+        "source_tier": "local_data",
+        "ref": null,
+        "provider": "fixture",
+        "dataset": "daily_bars",
+        "retrieved_at": "2026-10-14T16:00:00+09:00",
+        "as_of": "2026-10-14",
+        "used_for": "合成終値"
+      }
+    ],
+    "facts": [
+      {
+        "fact_id": "close",
+        "fact_kind": "market_price",
+        "value": 1100,
+        "unit": "JPY_per_share",
+        "as_of": "2026-10-14",
+        "source_ids": [
+          "price"
+        ],
+        "observed_at": "2026-10-14T15:30:00+09:00",
+        "price_basis": "last_close_unadjusted"
+      }
+    ]
+  },
+  "valuation": {
+    "status": "resolved",
+    "market_price_fact_id": "close",
+    "horizon_months": 12,
+    "required_annual_return_pct": "10",
+    "base": {
+      "terminal_value_per_share_yen": "1100",
+      "cash_distribution_per_share_yen": "0",
+      "calculation": "合成ケース。12ヶ月後残余価値1100、分配0。",
+      "source_ids": [
+        "annual"
+      ]
+    },
+    "downside": {
+      "terminal_value_per_share_yen": "700",
+      "cash_distribution_per_share_yen": "0",
+      "calculation": "合成下振れケース。残余価値700、分配0。",
+      "source_ids": [
+        "annual"
+      ]
+    },
+    "unresolved_reason": null
+  }
+}

@@ -102,7 +102,6 @@ def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, n
     )
     with closing(connect_read_only(app)) as connection:
         assert load_research(connection, record.reference.research_id) == record
-        assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 0
     assert context.model_dump_json() == original
     assert (selected["generation_id"], selected["screening_selection_id"]) == selection
     assert (app.read_bytes(), runs.read_bytes()) == before

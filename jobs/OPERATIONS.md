@@ -439,6 +439,32 @@ Appは台帳と任意の調査記録の保存先で、[査読済みの銘柄評�
 3. **本番反映**: 対象の作業コピーと取得時のETagを使い、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` を実行する。競合時は未反映の変更を保ち、最新の正本に適用し直す。結果が不明なら正本を読み戻し、同じ変更を重ねない。
 
 Appの反映と資産状況の表示更新は別。Appの反映だけが成功したときは、Appを再送せず[表示生成](#web-serving)を再開する。
+
+<a id="app-v32-cutover"></a>
+### 一回だけのApp v31 → v32切替
+
+旧提案・旧銘柄評価・旧作業管理等の非現用表は現用Appのschemaから外す。実行・待機中のApp writerを終え、下の入口が現行v31を同じETag・byte長に固定して1回取得する。別途pullしてETagを転用しない。すでに現行v32のときはこの切替を再実行しない。
+
+```bash
+umask 077
+uv run baibai-jobs application-cutover-v32 --output "$CANDIDATE" \
+  --local-archive-dir "$HOME/.local/share/baibai-loop/app-archive/v31" > "$RECEIPT"
+```
+
+`CANDIDATE` は未作成の私有ファイル、`RECEIPT` は私有の実施記録を指定する。既存の私有R2 bucket `baibai-stores` 内の `app-archive/v31/<元本文SHA-256>.sqlite.gz` に原本全体を決定的gzipで条件付き保存し、同一ETagの読戻しから圧縮本文と解凍した元本文を照合した後だけ、新規Appを作る。既存archiveがあれば上書きせず同じ検証を行う。R2外部ライフサイクルが確かめられなくても原本を失わないよう、同じ検証済み圧縮本文を一時領域やcheckout外の本人所有の私有パスにも保存する（directory 0700、file 0600、同名は上書きせずSHA照合）。receiptにはR2世代と両本文SHA・私有local保存先を記録する。旧提案参照ID・台帳・途中調査/市場判断の現用6表は同じ値を全て保持し、既存の未解決referenceに補作をしない。旧表は完全な元本文のみに残し、通常処理はarchiveを参照しない。
+
+archiveの読戻し・現用表の同値・台帳と読取結果、候補とarchiveを合わせた保存容量を確認してから、空のApp作業ツリーに候補を反映用固定パスと対の取得ETagとして置く。receiptの `source_etag` は取得時の裸のETagなので、通常の `pull-app` と同じ引用符付の形式にした上で保存する。
+
+```bash
+SOURCE_ETAG=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).source_etag' "$RECEIPT")
+mkdir -p stores/application stores/.r2-generations
+ln -T -- "$CANDIDATE" stores/application/baibai.sqlite
+(set -o noclobber; printf '"%s"\n' "$SOURCE_ETAG" > stores/.r2-generations/baibai.sqlite.etag)
+jobs/scripts/publish.sh --bucket baibai-stores --app-only --check
+```
+
+新しいschemaの通常手順で一度反映し、実際に送信した世代と現用表、App/表示を読戻す。競合時は再送せず最新正本を取得し直し、既存archiveは保持する。403/不整合/容量増などを成功扱いしない。実受入が済んだら当移行入口・説明を除き、私有archiveのkey/ETag/両本文SHAと現行採用結果は実施記録に残す。
+
 <a id="inspect-local-application-db"></a>
 ### ローカルの application DB を確認する
 
