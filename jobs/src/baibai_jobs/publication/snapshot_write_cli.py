@@ -38,6 +38,7 @@ from baibai_engine.storage.snapshots.reader import (
     accepted_dataset,
     recheck_current_release,
 )
+from baibai_engine.storage.snapshots.retained_rows import save_proof
 from baibai_engine.storage.snapshots.retention import LakeRetentionError, apply_gc, plan_gc
 from baibai_engine.storage.snapshots.transfer import make_market_transfer
 from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot
@@ -245,7 +246,7 @@ def hydrate_release(
             hydration_cache.keep_for_export = _publication_web_inputs(
                 release, disk_free=shutil.disk_usage(hydration_cache.root).free
             )
-        return hydrate_market_store(
+        report = hydrate_market_store(
             session,
             release=release,
             cache=hydration_cache,
@@ -254,6 +255,7 @@ def hydrate_release(
             still_current=still_current,
             catalog=LAKE_DATASETS,
             require_empty_dataset=deferred,
+            prove_retained_dataset="equity_web.source_responses" if mode == "daily" else None,
             prepare_copy=(
                 lambda path: _clear_independent_list_cache(
                     release, path=path, mirror=cache.root, bucket=bucket, timed=True
@@ -262,6 +264,11 @@ def hydrate_release(
             if mode != "portfolio" and "edinet.list_responses" not in dataset_names
             else None,
         )
+        if report.retained_rows is not None:
+            # Optional local optimization only; the standard exact export remains valid.
+            with suppress(OSError):
+                save_proof(cache.root, report.retained_rows)
+        return report
 
 
 def _hydrate(args: argparse.Namespace) -> int:

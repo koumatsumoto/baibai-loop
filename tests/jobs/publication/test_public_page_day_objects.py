@@ -534,3 +534,65 @@ def test_checked_objects_decode_once_but_standalone_parity_never_inherits_the_pr
 pytestmark = pytest.mark.usefixtures(
     "native_price_publication", "native_master_calendar_publication"
 )
+
+
+@pytest.mark.parametrize("change", [None, "source", "proof_io"])
+def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
+    tmp_path, monkeypatch, change
+):
+    from baibai_jobs.publication.snapshot_release import read_pointer_snapshot
+
+    database, old_mirror = tmp_path / "source.sqlite", tmp_path / "published"
+    open_connection(database).close()
+    import_responses(database, (response(1, 1), response(2, 2)))
+    path, original = build(database, old_mirror, "retained-base")
+    store = MemoryR2Store()
+    publish_release(mirror_root=old_mirror, release_manifest_path=path, store=store)
+    base = read_pointer_snapshot(store)
+    market, mirror = tmp_path / "target.sqlite", tmp_path / "working"
+    open_connection(market).close()
+    mirror.mkdir()
+    cache = LakeObjectCache(root=mirror, source=LocalMirrorSource(old_mirror))
+    if change == "proof_io":
+
+        def unavailable(*_args):
+            raise OSError("local proof cannot be written")
+
+        monkeypatch.setattr(write_cli, "save_proof", unavailable)
+    with lake_session() as session:
+        report = write_cli.hydrate_release(
+            session, cache, store=market, release=original, bucket=None, mode="daily"
+        )
+    assert report.retained_rows is not None
+    prior = original.dataset_manifest(DATASET.name)
+    for part in prior.partitions:
+        for item in part.objects:
+            (mirror / item.key).unlink()
+    if change == "source":
+        with closing(sqlite3.connect(market)) as conn, conn:
+            conn.execute(
+                "UPDATE equity_web_source_responses SET body_gzip=? WHERE receipt_id=?",
+                (gzip.compress(b"changed!", mtime=0), response(1, 1).receipt_id),
+            )
+    monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
+    with publication.prepare_market_lake(
+        sqlite_path=market,
+        mirror_root=mirror,
+        store=store,
+        base=base,
+    ) as prepared:
+        actual = prepared.export.datasets[DATASET.name].manifest
+        if change is not None:
+            assert not prepared.retained_datasets
+            assert actual != prior
+        else:
+            assert prepared.retained_datasets == {DATASET.name}
+            assert actual == prior
+            assert all(
+                not (mirror / obj.key).exists()
+                for part in actual.partitions
+                for obj in part.objects
+            )
+        staged, _ = publication.stage_prepared_market_lake(prepared, store=store)
+        assert staged.base == base
+        assert read_pointer_snapshot(store) == base

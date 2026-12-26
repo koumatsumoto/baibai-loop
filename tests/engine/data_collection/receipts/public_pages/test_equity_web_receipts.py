@@ -14,18 +14,25 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from tests.helpers.external_assessment_responses import seed_response
 from tests.helpers.lake_policy import narrow_release_policy
+from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
 from baibai_engine.data_collection.receipts.public_pages.receipts import (
     EquityWebReceiptError,
     read_responses,
 )
+from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
 from baibai_engine.storage.snapshots.reader import resolve_release
 from baibai_engine.storage.snapshots.release import create_release
-from baibai_engine.storage.snapshots.writer import export_dataset_snapshot, sealed_sqlite_snapshot
+from baibai_engine.storage.snapshots.retained_rows import save_proof, take_proof
+from baibai_engine.storage.snapshots.writer import (
+    export_dataset_snapshot,
+    retain_dataset_snapshot,
+    sealed_sqlite_snapshot,
+)
 from baibai_engine.storage.sqlite.source_cache.equity_web_import import import_responses
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError, open_connection
 from baibai_jobs.publication.datasets import LAKE_DATASETS
@@ -34,6 +41,11 @@ from baibai_jobs.publication.public_page_verification import (
     history_digests,
     response_digest,
     verify_release_history,
+)
+from baibai_jobs.publication.snapshot_release import (
+    publish_release,
+    read_pointer_snapshot,
+    stage_release,
 )
 
 DAY = datetime(2026, 9, 30, 23, 59, tzinfo=UTC)
@@ -377,3 +389,195 @@ def test_complete_and_incomplete_attempts_roundtrip_through_fixed_lake_release(
                 expected_history={**expected, (2026, 9): "0" * 64},
                 selected_digests=selected,
             )
+
+
+@pytest.fixture
+def immutable_web_rows(tmp_path, monkeypatch):
+    narrow_release_policy(monkeypatch, datasets=(DATASET,))
+    market = tmp_path / "market.sqlite"
+    with closing(open_connection(market)) as conn:
+        first = _retain(conn, body=b"same length A")
+        _retain(conn, received_at_utc=DAY + timedelta(days=1), body=b"next day")
+        _retain(conn, received_at_utc=DAY + timedelta(days=2), body=b"another day")
+    mirror = tmp_path / "mirror"
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
+        old = export_dataset_snapshot(
+            dataset=LAKE_DATASETS[DATASET],
+            mirror_root=mirror,
+            producer_git_commit="a" * 40,
+            source_snapshot=snapshot,
+            build_id="immutable-web-old",
+        )
+    release_path, _ = create_release(
+        dataset_manifest_paths=[old.manifest_path],
+        mirror_root=mirror,
+        release_id="web-old",
+        catalog=LAKE_DATASETS,
+        policy=release_policy_for_profile("production"),
+    )
+    remote = MemoryR2Store()
+    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=remote)
+    source = LocalMirrorSource(mirror)
+    release = resolve_release(
+        source,
+        release_id="web-old",
+        manifest_sha256=hashlib.sha256(release_path.read_bytes()).hexdigest(),
+    )
+    restored = tmp_path / "restored.sqlite"
+    open_connection(restored).close()
+    with lake_session() as session:
+        hydrated = hydrate_market_store(
+            session,
+            release=release,
+            cache=LakeObjectCache(root=mirror, source=source),
+            store=restored,
+            dataset_names=(DATASET,),
+            catalog=LAKE_DATASETS,
+            prove_retained_dataset=DATASET,
+        )
+    proof = hydrated.retained_rows
+    assert proof is not None
+    assert proof.rows == 3
+    save_proof(mirror, proof)
+    assert take_proof(mirror, release.manifest_sha256) == proof
+    assert take_proof(mirror, release.manifest_sha256) is None
+    return restored, mirror, release, proof, first, remote
+
+
+def _attempt_retain(restored, mirror, release, proof):
+    with sealed_sqlite_snapshot(sqlite_path=restored, mirror_root=mirror) as snapshot:
+        return retain_dataset_snapshot(
+            dataset=LAKE_DATASETS[DATASET],
+            source_snapshot=snapshot,
+            mirror_root=mirror,
+            previous=release.dataset_manifest(DATASET),
+            proof=proof,
+            previous_manifest_sha256=release.dataset_manifest_sha256[DATASET],
+        )
+
+
+def test_retained_rows_need_no_parquet_reexport_or_local_object_files(immutable_web_rows):
+    restored, mirror, release, proof, _, remote = immutable_web_rows
+    original = release.dataset_manifest(DATASET)
+    object_keys = [item.key for part in original.partitions for item in part.objects]
+    # This mirrors the hosted hydrate's deliberate eviction of large verified originals.
+    for key in object_keys:
+        (mirror / key).unlink()
+    report = _attempt_retain(restored, mirror, release, proof)
+    assert report is not None
+    assert report.manifest == original
+    assert report.new_objects == 0
+    assert all(not (mirror / key).exists() for key in object_keys)
+    successor_path, _ = create_release(
+        dataset_manifest_paths=[report.manifest_path],
+        mirror_root=mirror,
+        release_id="web-next",
+        catalog=LAKE_DATASETS,
+        policy=release_policy_for_profile("production"),
+    )
+    base = read_pointer_snapshot(remote)
+    previous_puts = list(remote.put_keys)
+    previous_gets = list(remote.get_keys)
+    stage_release(
+        mirror_root=mirror,
+        release_manifest_path=successor_path,
+        store=remote,
+        base=base,
+        retained_base=release,
+        retained_datasets=frozenset({DATASET}),
+    )
+    assert not set(object_keys) & set(remote.put_keys[len(previous_puts) :])
+    assert not set(object_keys) & set(remote.get_keys[len(previous_gets) :])
+    with pytest.raises(LakePublishError, match="fixed serving base"):
+        stage_release(
+            mirror_root=mirror,
+            release_manifest_path=successor_path,
+            store=remote,
+            base=base,
+            retained_base=replace(release, manifest_sha256="0" * 64),
+            retained_datasets=frozenset({DATASET}),
+        )
+    obj = remote.values[object_keys[0]]
+    remote.values[object_keys[0]] = replace(obj, metadata={**obj.metadata, "sha256": "0" * 64})
+    with pytest.raises(LakePublishError, match="metadata postcondition failed"):
+        stage_release(
+            mirror_root=mirror,
+            release_manifest_path=successor_path,
+            store=remote,
+            base=base,
+            retained_base=release,
+            retained_datasets=frozenset({DATASET}),
+        )
+    assert read_pointer_snapshot(remote) == base
+    # Missing immutable base node cannot be silently replaced or published.
+    remote.values.pop(object_keys[0])
+    with pytest.raises(LakePublishError, match="retained immutable object is missing"):
+        stage_release(
+            mirror_root=mirror,
+            release_manifest_path=successor_path,
+            store=remote,
+            base=base,
+            retained_base=release,
+            retained_datasets=frozenset({DATASET}),
+        )
+    assert read_pointer_snapshot(remote) == base
+
+
+@pytest.mark.parametrize("change", ["same_length_body", "metadata", "new_row", "missing_row"])
+def test_retained_rows_are_not_proven_by_count_id_or_date(immutable_web_rows, change):
+    restored, mirror, release, proof, first, _ = immutable_web_rows
+    with closing(sqlite3.connect(restored)) as conn, conn:
+        if change == "same_length_body":
+            original = conn.execute(
+                "SELECT body_gzip FROM equity_web_source_responses WHERE receipt_id=?", (first,)
+            ).fetchone()[0]
+            changed = gzip.compress(b"same length B", mtime=0)
+            assert len(original) == len(changed)
+            conn.execute(
+                "UPDATE equity_web_source_responses SET body_gzip=? WHERE receipt_id=?",
+                (changed, first),
+            )
+        elif change == "metadata":
+            conn.execute(
+                "UPDATE equity_web_source_responses SET selected_encoding='utf-8' WHERE receipt_id=?",
+                (first,),
+            )
+        elif change == "new_row":
+            _retain(conn)
+        else:
+            conn.execute("DELETE FROM equity_web_source_responses WHERE receipt_id=?", (first,))
+    assert _attempt_retain(restored, mirror, release, proof) is None
+
+
+def test_retained_rows_belong_to_the_fixed_source_origin(immutable_web_rows):
+    restored, mirror, release, proof, _, _ = immutable_web_rows
+    assert (
+        _attempt_retain(
+            restored, mirror, release, proof.model_copy(update={"release_sha256": "0" * 64})
+        )
+        is None
+    )
+
+
+def test_retaining_requires_the_exact_canonical_predecessor_manifest(immutable_web_rows):
+    from baibai_engine.storage.snapshots.keys import dataset_manifest_key
+
+    restored, mirror, release, proof, _, _ = immutable_web_rows
+    prior = release.dataset_manifest(DATASET)
+    path = mirror / dataset_manifest_key(dataset=DATASET, build_id=prior.build_id)
+    # Valid logical JSON but not the immutable canonical bytes we will reuse.
+    different_wire = json.dumps(json.loads(path.read_bytes()), indent=2).encode()
+    path.write_bytes(different_wire)
+    digest = hashlib.sha256(different_wire).hexdigest()
+    with sealed_sqlite_snapshot(sqlite_path=restored, mirror_root=mirror) as snapshot:
+        assert (
+            retain_dataset_snapshot(
+                dataset=LAKE_DATASETS[DATASET],
+                source_snapshot=snapshot,
+                mirror_root=mirror,
+                previous=prior,
+                proof=proof.model_copy(update={"dataset_manifest_sha256": digest}),
+                previous_manifest_sha256=digest,
+            )
+            is None
+        )

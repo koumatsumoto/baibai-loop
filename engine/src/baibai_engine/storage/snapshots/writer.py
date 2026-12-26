@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import marshal
 import shutil
 import sqlite3
 import sys
@@ -53,6 +52,11 @@ from baibai_engine.storage.snapshots.models import (
     load_lake_model_json,
     parquet_source_kind,
     validate_dataset_contract,
+)
+from baibai_engine.storage.snapshots.retained_rows import (
+    RetainedRowsProof,
+    RowSetDigest,
+    update_row_digest,
 )
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
@@ -426,6 +430,59 @@ def export_dataset_snapshot(
         raise LakeBuildError(str(exc)) from exc
 
 
+def retain_dataset_snapshot(
+    *,
+    dataset: LakeDataset,
+    source_snapshot: SealedSQLiteSnapshot,
+    mirror_root: Path,
+    previous: DatasetManifest,
+    proof: RetainedRowsProof,
+    previous_manifest_sha256: str,
+) -> LakeBuildReport | None:
+    """Reuse a fixed immutable input only after exact equality of all sealed rows."""
+    if (
+        not dataset.has_binary_payload
+        or dataset.layer != "l1_source"
+        or proof.dataset != dataset.name
+        or proof.dataset_manifest_sha256 != previous_manifest_sha256
+        or proof.rows != previous.totals.rows
+    ):
+        return None
+    validate_dataset_contract(previous, dataset)
+    manifest_path = _mirror_path(
+        mirror_root, dataset_manifest_key(dataset=dataset.name, build_id=previous.build_id)
+    )
+    if sha256_file(manifest_path) != previous_manifest_sha256:
+        raise LakeBuildError("retained input manifest differs from its verified identity")
+    if hashlib.sha256(canonical_lake_model_bytes(previous)).hexdigest() != previous_manifest_sha256:
+        return None
+    with _open_immutable(source_snapshot.path) as connection:
+        _validate_sqlite_contract(connection, dataset)
+        origin = read_lake_store_origin_from_connection(connection)
+        if origin is None or origin.release_manifest_sha256 != proof.release_sha256:
+            return None
+        # A different count already proves change. Equality still requires all values.
+        if (
+            connection.execute(f"SELECT COUNT(*) FROM {dataset.sqlite_table}").fetchone()[0]
+            != proof.rows
+        ):  # nosec B608
+            return None
+        started = _phase_progress(f"retain.{dataset.name}")
+        names = ", ".join(column.name for column in dataset.columns)
+        identity = RowSetDigest()
+        identity.add(connection.execute(f"SELECT {names} FROM {dataset.sqlite_table}"))  # nosec B608
+        matches = identity.result() == (proof.rows, proof.row_sha256)
+    _phase_progress(f"retain.{dataset.name}", started)
+    if not matches:
+        return None
+    return LakeBuildReport(
+        manifest_path=manifest_path,
+        manifest=previous,
+        partitions=len(previous.partitions),
+        new_objects=0,
+    )
+
+
 def export_market_snapshot(
     *,
     catalog: Mapping[str, LakeDataset],
@@ -758,12 +815,7 @@ def _digest_rows(
     # Only SQLite scalar tuples cross this in-process comparison. Format 2 tags and
     # frames values without reference-identity encoding; no bytes are loaded or persisted.
     for row in rows:
-        # Keep a large source BLOB out of the encoding buffer. A tuple cannot be a
-        # SQLite scalar, so its framed length cannot alias an integer (or empty NULL).
-        update(marshal.dumps(tuple((len(v),) if isinstance(v, bytes) else v for v in row), 2))
-        for value in row:
-            if isinstance(value, bytes):
-                update(value)
+        update_row_digest(row, update)
         yield row
 
 
