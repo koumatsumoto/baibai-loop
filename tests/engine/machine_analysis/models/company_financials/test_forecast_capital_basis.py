@@ -18,7 +18,10 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CapitalAction,
+    CompletedOrdinaryIssueDelta,
+)
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     normalize_financial_summary,
 )
@@ -178,3 +181,30 @@ def test_normal_model_generation_keeps_current_capital_but_not_old_forward_multi
     assert financial["earnings_forecast_source"]["disclosed_at"] == "2026-08-01"
     assert payload["capital_action_evidence"][0]["issued_shares"] == 130
     assert payload["capital_action_evidence"][0]["source_sha256"] == ACTION.source_sha256
+
+
+def test_post_period_issue_delta_does_not_mutate_reported_profit_or_revive_pre_event_eps():
+    delta = CompletedOrdinaryIssueDelta(
+        ticker=ACTION.ticker,
+        issued_shares_delta=30,
+        source_period_end=date(2026, 6, 30),
+        paid_on=ACTION.effective_date,
+        received_at=ACTION.received_at,
+        source_url=ACTION.source_url,
+        source_sha256=ACTION.source_sha256,
+        disclosure_number=ACTION.disclosure_number,
+        published_on=date(2026, 8, 16),
+    )
+    rows = documents()
+    before = tuple(rows)
+    result = snapshot(rows, [delta])
+    assert result.market_cap is result.shares_ex_treasury is None
+    assert result.forecast_eps_yen is result.per_forward is None
+    assert result.forecast_profit_yen == 1600
+    assert result.forecast_ordinary_profit_yen == 1500
+    assert result.capital_basis_failure_reason == "indeterminate_treasury_after_capital_action"
+    assert tuple(rows) == before
+    later = snapshot(documents(complete_capital=True, forecast_day="2026-10-11"), [delta])
+    assert later.market_cap == 10800
+    assert later.forecast_eps_yen == 12
+    assert later.forecast_profit_yen == 1296

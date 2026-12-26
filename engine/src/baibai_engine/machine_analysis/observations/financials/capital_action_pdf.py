@@ -9,9 +9,10 @@ import json
 import re
 import sqlite3
 import unicodedata
+from calendar import monthrange
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from pypdf import PdfReader
@@ -24,9 +25,10 @@ from baibai_engine.machine_analysis.observations.disclosures.listed_successor im
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     disclosure_identity,
 )
+from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.time import JST
 
-CAPITAL_ACTION_REVISION = "capital-actions-v3-repeated-completion"
+CAPITAL_ACTION_REVISION = "capital-actions-v4-completed-issue-delta"
 _DATE = r"(20\d{2})年(\d{1,2})月(\d{1,2})日"
 
 if TYPE_CHECKING:
@@ -50,6 +52,32 @@ class CapitalAction:
         return self.effective_date > as_of or (
             self.published_on is not None and self.published_on > as_of
         )
+
+
+@dataclass(frozen=True, slots=True)
+class CompletedOrdinaryIssueDelta:
+    """A completed post-period increase, not an observed current share total."""
+
+    ticker: str
+    issued_shares_delta: int
+    source_period_end: date
+    paid_on: date
+    received_at: datetime
+    source_url: str
+    source_sha256: str
+    disclosure_number: str
+    published_on: date
+    description: str = "completed_post_period_ordinary_issue_delta"
+
+    @property
+    def effective_date(self) -> date:
+        return self.paid_on
+
+    def after_as_of(self, as_of: date) -> bool:
+        return self.paid_on > as_of or self.published_on > as_of
+
+
+type CompletedCapitalAction = CapitalAction | CompletedOrdinaryIssueDelta
 
 
 def _subsequent_conversion(texts: Sequence[str], *, issuer: str | None) -> tuple[int, date] | None:
@@ -98,22 +126,36 @@ def _subsequent_conversion(texts: Sequence[str], *, issuer: str | None) -> tuple
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _capital_pdf_texts(content: bytes) -> list[str]:
+    try:
+        return [
+            re.sub(r"\s+", "", unicodedata.normalize("NFKC", page.extract_text() or ""))
+            for page in PdfReader(io.BytesIO(content)).pages
+        ]
+    except (PdfReadError, ValueError):
+        return []
+
+
 def extract_completed_conversion(
     content: bytes, *, source_url: str, received_at: datetime, as_of: date
 ) -> CapitalAction | None:
     """Read explicit completed totals, never plans or inferred treasury balances."""
+    return _extract_completed_conversion(
+        content,
+        texts=_capital_pdf_texts(content),
+        source_url=source_url,
+        received_at=received_at,
+        as_of=as_of,
+    )
+
+
+def _extract_completed_conversion(
+    content: bytes, *, texts: Sequence[str], source_url: str, received_at: datetime, as_of: date
+) -> CapitalAction | None:
     ticker, disclosure_number = disclosure_identity(source_url)
     if received_at.utcoffset() is None:
         raise ValueError("capital action receipt requires a timezone")
-    try:
-        pages = PdfReader(io.BytesIO(content)).pages
-        if not pages:
-            return None
-        texts = [
-            re.sub(r"\s+", "", unicodedata.normalize("NFKC", page.extract_text() or ""))
-            for page in pages
-        ]
-    except (PdfReadError, ValueError):
+    if not texts:
         return None
     header = texts[0]
     match = re.search(_DATE, header)
@@ -165,19 +207,185 @@ def extract_completed_conversion(
     )
 
 
+_ISSUE_COVER = (
+    r"(20\d{2})年(\d{1,2})月期(第1四半期)?決算短信〔日本基準〕"
+    r"\((?:連結|非連結)\)" + _DATE + r"上場会社名(.+?)上場取引所"
+)
+_ISSUE_HEADING = (
+    r"\(重要な後発事象(?:の注記)?\)"
+    r"\((一般募集|第三者割当)による新株式の発行\)"
+)
+_ISSUE_QUANTITY_LABEL = r"(?:発行する株式の種類及び数|募集株式の種類及び数)"
+_ISSUE_SHARES = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)"
+_ISSUE_ITEM = r"(?:\([0-9]+\)|[0-9]+)"
+
+
+def _completed_issue_delta(
+    texts: Sequence[str], *, ticker: str, published_cutoff: date
+) -> tuple[int, date, date, date] | None:
+    if not texts:
+        return None
+    cover = re.match(_ISSUE_COVER, texts[0])
+    if cover is None or not re.search(
+        r"コード番号" + re.escape(ticker) + r"(?:URL|[^0-9A-Z]|$)", texts[0]
+    ):
+        return None
+    year, month, quarter, pub_year, pub_month, pub_day, issuer = cover.groups()
+    periods = re.findall(
+        year
+        + r"年"
+        + month
+        + r"月期"
+        + (quarter or "")
+        + r"の(?:連結)?業績\("
+        + _DATE
+        + r"[~〜～]"
+        + _DATE
+        + r"\)",
+        texts[0],
+    )
+    if len(periods) != 1:
+        return None
+    try:
+        published = date(int(pub_year), int(pub_month), int(pub_day))
+        fiscal_end = date(int(year), int(month), monthrange(int(year), int(month))[1])
+        start = date(*map(int, periods[0][:3]))
+        end = date(*map(int, periods[0][3:]))
+        if (
+            start != add_months_clamped(fiscal_end.replace(day=1), -11)
+            or end != (add_months_clamped(start, 3) - timedelta(days=1) if quarter else fiscal_end)
+            or not end < published <= published_cutoff
+        ):
+            return None
+    except (ValueError, OverflowError):
+        return None
+
+    sections = [(page, match) for page in texts for match in re.finditer(_ISSUE_HEADING, page)]
+    if len(sections) != 1:
+        return None
+    page, heading = sections[0]
+    if issuer + "(" + ticker + ")" not in page or page.count("重要な後発事象") != 1:
+        return None
+    # Text extraction can return a table before its heading. Bind one unique
+    # table and completion to the same issuer page, not a second issue or plan.
+    if len(re.findall(_ISSUE_QUANTITY_LABEL, page)) != 1 or page.count("払込期日") != 1:
+        return None
+    paragraph = page[heading.end() :]
+    completion = _DATE + r"に払込が完了(?:いたしました|しました)。"
+    if len(re.findall(completion, paragraph)) != 1:
+        return None
+    sentence = re.match(
+        r"当社は、(.*?)新株式の発行を(?:下記のとおり)?決議し、" + completion, paragraph
+    )
+    if sentence is None or any(word in sentence[1] for word in ("子会社", "新株予約権")):
+        return None
+    if heading[1] == "一般募集":
+        quantity_label, following_price, following_paid = (
+            "発行する株式の種類及び数",
+            "発行価格",
+            "資金の使途",
+        )
+    else:
+        quantity_label, following_price, following_paid = (
+            "募集株式の種類及び数",
+            "払込金額",
+            "割当先",
+        )
+    quantity = re.search(
+        quantity_label
+        + r":?普通株式("
+        + _ISSUE_SHARES
+        + r")株(?="
+        + _ISSUE_ITEM
+        + following_price
+        + r")",
+        page,
+    )
+    paid_date = re.search(
+        r"払込期日:?" + _DATE + r"(?=" + _ISSUE_ITEM + following_paid + r")", page
+    )
+    if quantity is None or paid_date is None or paid_date.groups() != tuple(sentence.groups()[1:]):
+        return None
+    # The two items must be part of one contiguous table on either side of the
+    # actual completed-issue paragraph, not on opposite sides of another event.
+    if not (
+        quantity.end() < paid_date.start()
+        and (
+            paid_date.end() <= heading.start() or quantity.start() >= heading.end() + sentence.end()
+        )
+    ):
+        return None
+    try:
+        paid = date(*map(int, paid_date.groups()))
+        amount = int(quantity[1].replace(",", ""))
+    except ValueError:
+        return None
+    if not end < paid <= published or not 0 < amount <= 2**53:
+        return None
+    return amount, end, paid, published
+
+
+def extract_completed_ordinary_issue(
+    content: bytes, *, source_url: str, received_at: datetime, as_of: date
+) -> CompletedOrdinaryIssueDelta | None:
+    """Read a completed ordinary issue delta with a separately measured period end."""
+    if not content.startswith(b"%PDF-") or len(content) > 16 * 1024 * 1024:
+        return None
+    return _extract_completed_ordinary_issue(
+        content,
+        texts=_capital_pdf_texts(content),
+        source_url=source_url,
+        received_at=received_at,
+        as_of=as_of,
+    )
+
+
+def _extract_completed_ordinary_issue(
+    content: bytes, *, texts: Sequence[str], source_url: str, received_at: datetime, as_of: date
+) -> CompletedOrdinaryIssueDelta | None:
+    ticker, disclosure_number = disclosure_identity(source_url)
+    if received_at.utcoffset() is None:
+        raise ValueError("capital action receipt requires a timezone")
+    if not content.startswith(b"%PDF-") or len(content) > 16 * 1024 * 1024 or len(texts) > 80:
+        return None
+    terms = _completed_issue_delta(
+        texts, ticker=ticker, published_cutoff=min(as_of, received_at.astimezone(JST).date())
+    )
+    if terms is None:
+        return None
+    amount, end, paid, published = terms
+    return CompletedOrdinaryIssueDelta(
+        ticker=ticker,
+        issued_shares_delta=amount,
+        source_period_end=end,
+        paid_on=paid,
+        received_at=received_at,
+        source_url=source_url,
+        source_sha256=hashlib.sha256(content).hexdigest(),
+        disclosure_number=disclosure_number,
+        published_on=published,
+    )
+
+
 def extract_capital_action_observation(
     content: bytes, *, source_url: str, received_at: datetime, as_of: date, known_at: datetime
-) -> CapitalAction | ListedSuccessorPlanEvidence | None:
+) -> CompletedCapitalAction | ListedSuccessorPlanEvidence | None:
     """Classify one retained original without mapping a plan to an actual share change."""
     if known_at.utcoffset() is None or received_at.utcoffset() is None:
         raise ValueError("capital action clocks require timezones")
     if received_at > known_at:
         return None
-    action = extract_completed_conversion(
-        content, source_url=source_url, received_at=received_at, as_of=as_of
+    texts = _capital_pdf_texts(content)
+    action = _extract_completed_conversion(
+        content, texts=texts, source_url=source_url, received_at=received_at, as_of=as_of
     )
     if action is not None:
         return action
+    issue = _extract_completed_ordinary_issue(
+        content, texts=texts, source_url=source_url, received_at=received_at, as_of=as_of
+    )
+    if issue is not None:
+        return issue
     return extract_listed_successor_plan(
         content,
         source_url=source_url,
@@ -189,7 +397,7 @@ def extract_capital_action_observation(
 
 @dataclass(frozen=True, slots=True)
 class CapitalActionObservations:
-    completed: dict[str, tuple[CapitalAction, ...]]
+    completed: dict[str, tuple[CompletedCapitalAction, ...]]
     listed_successor_plans: dict[str, ListedSuccessorPlanEvidence]
 
 
@@ -256,7 +464,7 @@ def read_capital_action_observations(
     selected = set(tickers)
     if not selected:
         return CapitalActionObservations({}, {})
-    completed: dict[str, list[CapitalAction]] = {}
+    completed: dict[str, list[CompletedCapitalAction]] = {}
     plans: dict[str, list[ListedSuccessorPlanEvidence]] = {}
     rows = connection.execute(
         "SELECT b.expected_resources_json, b.completed_at_utc, r.resource_name, r.requested_url, "
@@ -298,7 +506,7 @@ def read_capital_action_observations(
                 as_of=as_of,
                 known_at=known_at,
             )
-            if isinstance(observation, CapitalAction):
+            if isinstance(observation, (CapitalAction, CompletedOrdinaryIssueDelta)):
                 if ticker in selected and not observation.after_as_of(as_of):
                     completed.setdefault(ticker, []).append(observation)
             elif observation is not None:

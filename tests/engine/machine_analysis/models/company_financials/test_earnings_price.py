@@ -12,7 +12,10 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.financial_
     build_financial_snapshot,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import TTMRules
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CapitalAction,
+    CompletedOrdinaryIssueDelta,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -475,3 +478,86 @@ def test_conflicting_completed_totals_do_not_select_a_share_denominator():
     assert result.unavailable_reason == "conflicting_capital_actions"
     assert result.market_cap_yen is None
     assert result.shares_ex_treasury is None
+
+
+ISSUE_DELTA = CompletedOrdinaryIssueDelta(
+    ticker="1001",
+    issued_shares_delta=30,
+    source_period_end=date(2026, 3, 31),
+    paid_on=date(2026, 7, 1),
+    published_on=date(2026, 7, 2),
+    received_at=datetime(2026, 7, 3, tzinfo=UTC),
+    source_url="https://example.invalid/issue.pdf",
+    source_sha256="c" * 64,
+    disclosure_number="synthetic-issue",
+)
+
+
+@pytest.mark.parametrize("period_end", [date(2026, 3, 31), date(2026, 7, 1), date(2026, 7, 31)])
+def test_completed_issue_delta_blocks_only_strictly_older_capital_pair(period_end):
+    row = replace(annual(), period_end=period_end)
+    actions = [ISSUE_DELTA, replace(ISSUE_DELTA, source_sha256="d" * 64)]
+    result = earnings_price(
+        [row],
+        adjusted_price=PriceBar(ASOF, 10.0, None),
+        adjustment_events=(),
+        as_of=ASOF,
+        ttm_rules=RULES,
+        capital_actions=actions,
+    )
+    snapshot = build_financial_snapshot(
+        10.0, [row], None, RULES, adjustment_events=(), asof_date=ASOF, capital_actions=actions
+    )
+    control = observation([row])
+    assert result.profit_ttm_yen == control.profit_ttm_yen
+    if period_end < ISSUE_DELTA.paid_on:
+        assert result.market_cap_yen is None
+        assert snapshot.market_cap is None
+        assert result.shares_ex_treasury is snapshot.shares_ex_treasury is None
+        assert (
+            result.unavailable_reason
+            == snapshot.capital_basis_failure_reason
+            == "indeterminate_treasury_after_capital_action"
+        )
+    else:
+        assert result.market_cap_yen == snapshot.market_cap == control.market_cap_yen == 800
+        assert result.shares_ex_treasury == snapshot.shares_ex_treasury == 80
+        assert snapshot.capital_basis_failure_reason is None
+
+
+def test_delta_never_participates_in_same_day_total_conflict():
+    total = CapitalAction(
+        ticker="1001",
+        issued_shares=130,
+        effective_date=ISSUE_DELTA.paid_on,
+        received_at=ISSUE_DELTA.received_at,
+        source_url="https://example.invalid/total.pdf",
+        source_sha256="e" * 64,
+        disclosure_number="other-total",
+        description="completed",
+    )
+    for actions, reason in [
+        ([total, ISSUE_DELTA], "indeterminate_treasury_after_capital_action"),
+        ([total, ISSUE_DELTA, replace(total, issued_shares=140)], "conflicting_capital_actions"),
+    ]:
+        result = earnings_price(
+            [annual()],
+            adjusted_price=PriceBar(ASOF, 10.0, None),
+            adjustment_events=(),
+            as_of=ASOF,
+            ttm_rules=RULES,
+            capital_actions=actions,
+        )
+        assert result.market_cap_yen is None
+        assert result.unavailable_reason == reason
+    # The same-day measured pair must still match a separately reported total.
+    row = replace(annual(), period_end=ISSUE_DELTA.paid_on, shares_outstanding=130)
+    result = earnings_price(
+        [row],
+        adjusted_price=PriceBar(ASOF, 10.0, None),
+        adjustment_events=(),
+        as_of=ASOF,
+        ttm_rules=RULES,
+        capital_actions=[total, ISSUE_DELTA],
+    )
+    assert result.market_cap_yen == 1100

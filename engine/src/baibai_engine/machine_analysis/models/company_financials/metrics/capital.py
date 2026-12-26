@@ -18,7 +18,11 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
     _actual_rows,
     _latest_non_null_row,
 )
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CapitalAction,
+    CompletedCapitalAction,
+    CompletedOrdinaryIssueDelta,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     accounting_period_identity,
@@ -509,12 +513,12 @@ def _correct_period_end_share_basis(
 
 @dataclass(frozen=True, slots=True)
 class _CapitalActionUnits:
-    source: CapitalAction
+    source: CompletedCapitalAction
     factor_to_effective_units: float | None
 
     def supersedes(self, period_end: date | None, issued_on_model_basis: float | None) -> bool:
         effective = self.source.effective_date
-        if period_end != effective:
+        if isinstance(self.source, CompletedOrdinaryIssueDelta) or period_end != effective:
             return period_end is None or effective > period_end
         if issued_on_model_basis is None or self.factor_to_effective_units is None:
             return True
@@ -527,14 +531,18 @@ class _CapitalActionUnits:
 
 
 def _capital_action_units(
-    actions: Sequence[CapitalAction],
+    actions: Sequence[CompletedCapitalAction],
     adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
     as_of: date,
 ) -> tuple[_CapitalActionUnits, ...]:
     return tuple(
         _CapitalActionUnits(
             action,
-            cumulative_share_unit_factor_after(adjustment_events, action.effective_date, as_of),
+            None
+            if isinstance(action, CompletedOrdinaryIssueDelta)
+            else cumulative_share_unit_factor_after(
+                adjustment_events, action.effective_date, as_of
+            ),
         )
         for action in actions
     )
@@ -571,17 +579,20 @@ def _resolve_capital_basis(
     treasury_row = _latest_non_null_row(capital_rows, "treasury_shares")
     issued = issued_row.shares_outstanding if issued_row is not None else None
     treasury = treasury_row.treasury_shares if treasury_row is not None else None
-    # A completed later conversion reports a new gross common-share total, but
-    # does not establish the treasury balance on that date. Never combine the
-    # new issued total with a stale treasury count as though both were current.
+    # A completed later conversion or issue invalidates a stale pair, but
+    # a delta is not a new gross total and neither establishes treasury on that date.
     basis_end = issued_row.period_end if issued_row is not None else None
     later_actions = [
         action.source for action in capital_actions if action.supersedes(basis_end, issued)
     ]
     if later_actions:
         latest_day = max(action.effective_date for action in later_actions)
-        totals = {a.issued_shares for a in later_actions if a.effective_date == latest_day}
-        if len(totals) != 1:
+        totals = {
+            a.issued_shares
+            for a in later_actions
+            if isinstance(a, CapitalAction) and a.effective_date == latest_day
+        }
+        if len(totals) > 1:
             return _CapitalBasisResolution(None, treasury, None, "conflicting_capital_actions")
         return _CapitalBasisResolution(
             None, treasury, None, "indeterminate_treasury_after_capital_action"

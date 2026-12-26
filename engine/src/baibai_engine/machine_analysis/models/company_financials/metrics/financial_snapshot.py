@@ -39,7 +39,9 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.ratios imp
     _safe_ratio,
     _yoy_ratio,
 )
-from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CompletedCapitalAction,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
@@ -94,7 +96,7 @@ def build_financial_snapshot(
     adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
     asof_date: date,
     pdf_selection: PdfFinancialSelection | None = None,
-    capital_actions: Sequence[CapitalAction] = (),
+    capital_actions: Sequence[CompletedCapitalAction] = (),
 ) -> FinancialSnapshot:
     if any(action.after_as_of(asof_date) for action in capital_actions):
         raise ValueError("capital action is after the model as-of date")

@@ -201,7 +201,7 @@ def test_receipt_stage_with_wrong_shape_is_rejected(tmp_path):
         import_handoff(stage, target, ("bad",), collection="earnings_calendar")
 
 
-@pytest.mark.parametrize("case", ["same_day", "subsequent", "planned"])
+@pytest.mark.parametrize("case", ["same_day", "subsequent", "planned", "ordinary_delta"])
 def test_capital_action_handoff_keeps_receipts_and_defers_model_cutoffs(
     tmp_path, monkeypatch, case
 ):
@@ -221,6 +221,23 @@ def test_capital_action_handoff_keeps_receipts_and_defers_model_cutoffs(
         url = "https://www2.jpx.co.jp/disc/58380/140120260930543771.pdf"
         ticker, disclosure, published = "5838", "20260930543771", date(2026, 10, 1)
         received = datetime(2026, 9, 30, 15, 10, tzinfo=UTC)
+    elif case == "ordinary_delta":
+        texts = [
+            (
+                "2026年6月期決算短信〔日本基準〕(非連結)2026年8月10日"
+                "上場会社名株式会社例示上場取引所東コード番号5838URLhttps://example.invalid"
+                "1.2026年6月期の業績(2025年7月1日～2026年6月30日)"
+            ),
+            (
+                "株式会社例示(5838)(重要な後発事象)(一般募集による新株式の発行)"
+                "当社は、次のとおり新株式の発行を決議し、2026年7月5日に払込が完了いたしました。"
+                "2発行する株式の種類及び数:普通株式15,000株3発行価格:100円"
+                "9払込期日:2026年7月5日10資金の使途:運転資金"
+            ),
+        ]
+        url = "https://www2.jpx.co.jp/disc/58380/140120260810000001.pdf"
+        ticker, disclosure, published = "5838", "20260810000001", date(2026, 8, 10)
+        received = datetime(2026, 8, 10, 15, 10, tzinfo=UTC)
     else:
         texts = fixture["texts"]
         if case == "planned":
@@ -268,9 +285,11 @@ def test_capital_action_handoff_keeps_receipts_and_defers_model_cutoffs(
             tickers=[ticker],
             known_at=received - timedelta(microseconds=1),
         ).completed
-        actions = capital_action_pdf.read_capital_action_observations(
+        observed = capital_action_pdf.read_capital_action_observations(
             conn, as_of=published, tickers=[ticker], known_at=received
-        ).completed
+        )
+        assert not observed.listed_successor_plans
+        actions = observed.completed
         if case == "planned":
             assert not actions
         else:
@@ -278,6 +297,13 @@ def test_capital_action_handoff_keeps_receipts_and_defers_model_cutoffs(
             assert actions[ticker][0].received_at == received
             if case == "subsequent":
                 assert actions[ticker][0].effective_date == date(2026, 8, 31)
+            if case == "ordinary_delta":
+                delta = actions[ticker][0]
+                assert isinstance(delta, capital_action_pdf.CompletedOrdinaryIssueDelta)
+                assert delta.issued_shares_delta == 15000
+                assert delta.source_period_end == date(2026, 6, 30)
+                assert delta.paid_on == date(2026, 7, 5)
+                assert not hasattr(delta, "issued_shares")
 
 
 @pytest.mark.parametrize("resource_matches", [True, False])
