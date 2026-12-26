@@ -179,3 +179,90 @@ def test_committed_wal_and_private_independent_receipts_match_previous_transfer(
         assert projection(new) == projection(old)
         assert (source.read_bytes(), wal.read_bytes()) == before
         assert not Path(f"{new}-wal").exists()
+
+
+def test_daily_transfer_projects_the_already_checked_model_seal(inputs, tmp_path, monkeypatch):
+    from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
+    from baibai_engine.storage.sqlite.source_cache.lake_origin import LakeStoreOriginError
+    from baibai_jobs.publication.snapshot_write_cli import prepare_market_transfer
+
+    source, _ = inputs
+    previous = read_lake_store_origin(source)
+    mirror = tmp_path / "mirror"
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("UPDATE source_coverage SET error='from fixed seal'")
+
+    with sealed_sqlite_snapshot(sqlite_path=source, mirror_root=mirror) as sealed:
+        original = sealed.path.read_bytes()
+        publish_market_fixture(source, "next-transfer", created_at=datetime(2026, 5, 2, tzinfo=UTC))
+        target = read_lake_store_origin(source)
+        assert target is not None
+        assert target != previous
+        release = resolve_release(
+            LocalMirrorSource(mirror),
+            target.release_id,
+            manifest_sha256=target.release_manifest_sha256,
+        )
+        expected = tmp_path / "expected.sqlite"
+        prepare_market_transfer(source, expected, release=release, mirror=mirror, bucket=None)
+        # After the new Lake is prepared, non-Lake working rows must not be allowed
+        # to change the Machine paired with the earlier model input.
+        with closing(sqlite3.connect(source)) as db, db:
+            db.execute("UPDATE source_coverage SET error='later working change'")
+        working = source.read_bytes()
+
+        trace = []
+        connect = sqlite3.connect
+
+        def observed(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            db.set_trace_callback(trace.append)
+            return db
+
+        monkeypatch.setattr(transfer.sqlite3, "connect", observed)
+        monkeypatch.setattr(
+            transfer, "backup_to_new_file", lambda *_: pytest.fail("full copy of verified seal")
+        )
+        output = tmp_path / "daily.sqlite"
+        report = prepare_market_transfer(
+            sealed,
+            output,
+            release=release,
+            mirror=mirror,
+            bucket=None,
+            expected_seal_origin=previous,
+        )
+        assert "PRAGMA src.quick_check" not in trace
+        assert "PRAGMA quick_check" in trace  # compact output integrity remains checked
+        assert projection(output) == projection(expected)
+        with closing(sqlite3.connect(output)) as db:
+            assert db.execute("SELECT DISTINCT error FROM source_coverage").fetchall() == [
+                ("from fixed seal",)
+            ]
+        with closing(sqlite3.connect(source)) as db:
+            assert db.execute("SELECT DISTINCT error FROM source_coverage").fetchall() == [
+                ("later working change",)
+            ]
+        assert report.path == output
+        assert read_lake_store_origin(output) == target
+        assert read_lake_store_origin(sealed.path) == previous
+        assert sealed.path.read_bytes() == original
+        assert source.read_bytes() == working
+
+        good = output.read_bytes()
+        with pytest.raises(LakeStoreOriginError, match="origin changed"):
+            prepare_market_transfer(
+                sealed,
+                output,
+                release=release,
+                mirror=mirror,
+                bucket=None,
+                expected_seal_origin=target,
+            )
+        assert output.read_bytes() == good
+        assert not tuple(tmp_path.glob(".market-transfer-*"))
+        trace.clear()
+        prepare_market_transfer(
+            source, tmp_path / "ordinary.sqlite", release=release, mirror=mirror, bucket=None
+        )
+        assert "PRAGMA src.quick_check" in trace  # arbitrary paths retain full source check

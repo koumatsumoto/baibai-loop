@@ -40,9 +40,11 @@ from baibai_engine.storage.snapshots.reader import (
 )
 from baibai_engine.storage.snapshots.retention import LakeRetentionError, apply_gc, plan_gc
 from baibai_engine.storage.snapshots.transfer import make_market_transfer
+from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     LakeStoreOriginError,
+    advance_lake_store_origin,
     read_lake_store_origin_from_connection,
 )
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
@@ -293,15 +295,24 @@ def _hydrate(args: argparse.Namespace) -> int:
 
 
 def prepare_market_transfer(
-    source: Path,
+    source: Path | SealedSQLiteSnapshot,
     output: Path,
     *,
     release: FixedRelease,
     mirror: Path,
     bucket: str | None,
     still_current: Callable[[], tuple[str, str]] | None = None,
+    expected_seal_origin: LakeStoreOrigin | None = None,
 ) -> DehydrateReport:
     def prepare_copy(path: Path) -> None:
+        if isinstance(source, SealedSQLiteSnapshot):
+            # The seal remains the original model input. Only its compact transfer
+            # copy advances to the already staged release, using the prior export origin.
+            advance_lake_store_origin(
+                path,
+                expected=expected_seal_origin,
+                target=LakeStoreOrigin(release.release_id, release.manifest_sha256),
+            )
         _clear_independent_list_cache(release, path=path, mirror=mirror, bucket=bucket, timed=True)
         # A full fill of the previous release can leave these derived balances in the
         # working database. Only the transfer copy drops them; bounded research reads L1.
