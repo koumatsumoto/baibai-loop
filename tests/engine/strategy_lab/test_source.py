@@ -270,3 +270,14 @@ def test_explicit_binding_plan_reads_and_reproduces_seed(tmp_path):
     saved = read_strategy_binding_plan(path)
     assert saved == plan
     assert bind(source, public, saved.receipt, saved.scope, saved.role_bindings) == bind(*sample())
+
+
+def test_serving_metadata_and_publication_can_share_one_wall_clock_second():
+    _, _, receipt, _, _ = sample()
+    payload = receipt.model_dump(mode="python")
+    payload["published_at"] = PUBLISHED + timedelta(microseconds=999999)
+    payload["serving_last_modified_at"] = PUBLISHED
+    assert StrategySourceReceipt.model_validate(payload).published_at.microsecond == 999999
+    payload["serving_last_modified_at"] = PUBLISHED - timedelta(seconds=1)
+    with pytest.raises(ValueError, match="inconsistent strategy source receipt"):
+        StrategySourceReceipt.model_validate(payload)

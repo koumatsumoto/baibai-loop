@@ -46,7 +46,9 @@ class StrategySourceReceipt(_Record):
     def coherent_counts_and_time(self) -> Self:
         if (
             self.selected_report_count > self.public_report_count
-            or self.serving_last_modified_at < self.published_at
+            # R2 LastModified is a whole-second timestamp. The published
+            # payload can contain the fractional second of that same write.
+            or self.serving_last_modified_at < self.published_at.replace(microsecond=0)
         ):
             raise ValueError("inconsistent strategy source receipt")
         return self
