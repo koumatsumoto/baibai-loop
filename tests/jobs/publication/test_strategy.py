@@ -5,14 +5,17 @@ from hashlib import sha256
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
 from baibai_engine.strategy_lab.artifact import (
     artifact_bytes,
     build_strategy_artifact,
     decode_artifact,
     decode_strategy_view,
+    publish_strategy_view,
 )
 from baibai_engine.strategy_lab.definition import StrategyMap, current_strategy_map
 from baibai_jobs.publication.strategy import STRATEGY_VIEW_KEY, main, publish_artifact
@@ -32,7 +35,7 @@ def test_archive_and_current_are_distinct_and_retry_does_not_replace_either():
     artifact = _map_only()
     result = publish_artifact(
         artifact_bytes(artifact),
-        expected_generation="absent",
+        expected_current_wire_sha256="absent",
         private=private,
         serving=serving,
         now=NOW,
@@ -46,7 +49,7 @@ def test_archive_and_current_are_distinct_and_retry_does_not_replace_either():
     assert b'"source_input"' not in result.serving.payload
     retry = publish_artifact(
         artifact_bytes(artifact),
-        expected_generation="absent",
+        expected_current_wire_sha256="absent",
         private=private,
         serving=serving,
         now=NOW + timedelta(days=1),
@@ -62,15 +65,15 @@ def test_new_generation_requires_the_expected_current_and_preserves_prior_artifa
     before, after = _map_only(), _map_only("synthetic-v2")
     first = publish_artifact(
         artifact_bytes(before),
-        expected_generation="absent",
+        expected_current_wire_sha256="absent",
         private=private,
         serving=serving,
         now=NOW,
     )
-    with pytest.raises(LakeCASConflict, match="current generation differs"):
+    with pytest.raises(LakeCASConflict, match="current wire SHA differs"):
         publish_artifact(
             artifact_bytes(after),
-            expected_generation="absent",
+            expected_current_wire_sha256="absent",
             private=private,
             serving=serving,
             now=NOW,
@@ -79,7 +82,7 @@ def test_new_generation_requires_the_expected_current_and_preserves_prior_artifa
     assert serving.put_keys == [STRATEGY_VIEW_KEY]
     result = publish_artifact(
         artifact_bytes(after),
-        expected_generation=before.generation,
+        expected_current_wire_sha256=sha256(first.serving.payload).hexdigest(),
         private=private,
         serving=serving,
         now=NOW,
@@ -98,7 +101,7 @@ def test_conflicting_archive_is_not_overwritten_and_current_stays_absent():
     with pytest.raises(LakePublishError, match="artifact readback differs"):
         publish_artifact(
             artifact_bytes(artifact),
-            expected_generation="absent",
+            expected_current_wire_sha256="absent",
             private=private,
             serving=serving,
             now=NOW,
@@ -120,7 +123,7 @@ def test_current_cas_conflict_does_not_retry_or_discard_the_private_artifact(mon
     with pytest.raises(LakeCASConflict):
         publish_artifact(
             artifact_bytes(artifact),
-            expected_generation="absent",
+            expected_current_wire_sha256="absent",
             private=private,
             serving=serving,
             now=NOW,
@@ -145,7 +148,7 @@ def test_cli_private_receipt_and_no_payload_in_output(tmp_path, monkeypatch, cap
         str(path),
         "--artifact-sha256",
         sha256(payload).hexdigest(),
-        "--expected-generation",
+        "--expected-current-wire-sha256",
         "absent",
         "--receipt-dir",
         str(tmp_path / "receipt"),
@@ -178,7 +181,11 @@ def test_invalid_serialized_artifact_is_rejected_before_any_store_access():
     altered = artifact_bytes(artifact.model_copy(update={"objective": "Not the fixed artifact"}))
     with pytest.raises(ValueError, match="generation differs"):
         publish_artifact(
-            altered, expected_generation="absent", private=private, serving=serving, now=NOW
+            altered,
+            expected_current_wire_sha256="absent",
+            private=private,
+            serving=serving,
+            now=NOW,
         )
     assert not private.get_keys
     assert not private.head_keys
@@ -186,3 +193,101 @@ def test_invalid_serialized_artifact_is_rejected_before_any_store_access():
     assert not serving.get_keys
     assert not serving.head_keys
     assert not serving.put_keys
+
+
+def _previous_v1_wire(artifact):
+    # Synthetic original schema bytes, not an old live decoder or a migration registry.
+    content = artifact.model_dump(
+        mode="json",
+        exclude={"generation", "source_input", "discovery_input", "discovery_comparison"},
+    )
+    content["schema_version"] = 1
+    generation = sha256(encode_json(content).encode()).hexdigest()
+    return (
+        generation,
+        encode_json({**content, "generation": generation, "source_input": None}).encode(),
+        encode_json(
+            {**content, "generation": generation, "published_at": NOW.isoformat()}
+        ).encode(),
+    )
+
+
+def test_exact_previous_wire_pin_replaces_v1_without_a_legacy_decoder():
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    artifact = _map_only()
+    prior_generation, old_artifact, old_view = _previous_v1_wire(artifact)
+    old_key = f"strategy/artifacts/{prior_generation}.json"
+    private.store_object(old_key, old_artifact)
+    serving.store_object(STRATEGY_VIEW_KEY, old_view)
+    with pytest.raises(ValidationError):
+        decode_strategy_view(old_view)
+    # Even the verified old generation is not the complete wire SHA precondition.
+    with pytest.raises(LakeCASConflict, match="wire SHA differs"):
+        publish_artifact(
+            artifact_bytes(artifact),
+            expected_current_wire_sha256=prior_generation,
+            private=private,
+            serving=serving,
+            now=NOW,
+        )
+    assert not private.put_keys
+    assert not serving.put_keys
+    result = publish_artifact(
+        artifact_bytes(artifact),
+        expected_current_wire_sha256=sha256(old_view).hexdigest(),
+        private=private,
+        serving=serving,
+        now=NOW,
+    )
+    assert result.changed
+    assert private.values[old_key].body == old_artifact
+    assert decode_strategy_view(result.serving.payload).schema_version == 2
+
+
+def test_changed_previous_wire_stamp_is_not_the_pinned_predecessor():
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    artifact = _map_only()
+    _, _, old_view = _previous_v1_wire(artifact)
+    changed = old_view.replace(
+        NOW.isoformat().encode(), (NOW + timedelta(days=1)).isoformat().encode()
+    )
+    assert changed != old_view
+    serving.store_object(STRATEGY_VIEW_KEY, changed)
+    with pytest.raises(LakeCASConflict, match="wire SHA differs"):
+        publish_artifact(
+            artifact_bytes(artifact),
+            expected_current_wire_sha256=sha256(old_view).hexdigest(),
+            private=private,
+            serving=serving,
+            now=NOW,
+        )
+    assert not private.put_keys
+    assert not serving.put_keys
+
+
+def test_unvalidated_same_generation_is_not_an_idempotent_publication():
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    artifact = _map_only()
+    view = publish_strategy_view(artifact, now=NOW)
+    bad = encode_json({**view.model_dump(mode="json"), "unexpected": True}).encode()
+    serving.store_object(STRATEGY_VIEW_KEY, bad)
+    with pytest.raises(LakeCASConflict, match="wire SHA differs"):
+        publish_artifact(
+            artifact_bytes(artifact),
+            expected_current_wire_sha256="absent",
+            private=private,
+            serving=serving,
+            now=NOW,
+        )
+    assert not private.put_keys
+    assert not serving.put_keys
+    # A deliberate exact-wire replacement can repair it; it never receives an idempotence pass.
+    result = publish_artifact(
+        artifact_bytes(artifact),
+        expected_current_wire_sha256=sha256(bad).hexdigest(),
+        private=private,
+        serving=serving,
+        now=NOW,
+    )
+    assert result.changed
+    assert result.serving.payload == artifact_bytes(view)

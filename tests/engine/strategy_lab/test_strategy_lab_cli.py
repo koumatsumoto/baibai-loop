@@ -4,6 +4,8 @@ import socket
 import stat
 from decimal import Decimal
 
+from tests.engine.strategy_lab.test_discovery_method import example
+from tests.engine.strategy_lab.test_discovery_method import fixed as method_fixed
 from tests.engine.strategy_lab.test_source import sample
 
 from baibai_engine.cli.strategy import main
@@ -11,6 +13,7 @@ from baibai_engine.primitives.json import encode_json
 from baibai_engine.strategy_lab.artifact import decode_artifact
 from baibai_engine.strategy_lab.comparison import StrategyPolicy, StrategyProposal, compare_strategy
 from baibai_engine.strategy_lab.definition import initial_research_proposal
+from baibai_engine.strategy_lab.discovery_method import compare_discovery_method
 from baibai_engine.strategy_lab.source import StrategyBindingPlan, read_strategy_input
 
 
@@ -59,6 +62,33 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
     )
     assert stat.S_IMODE(artifact_path.stat().st_mode) == 0o600
     assert "published_at" not in artifact.model_dump()
+    assert artifact.discovery_comparison is None
+
+    discovery = method_fixed(case=example())
+    discovery_path, combined_path = tmp_path / "method-input", tmp_path / "combined"
+    discovery_path.write_text(encode_json(discovery.model_dump(mode="json")))
+    assert (
+        main(
+            [
+                "build",
+                "--input",
+                str(seed_path),
+                "--discovery-input",
+                str(discovery_path),
+                "--out",
+                str(combined_path),
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == "prepared private strategy artifact\n"
+    combined = decode_artifact(combined_path.read_bytes())
+    assert combined.source_input == artifact.source_input
+    assert combined.experiment == artifact.experiment
+    assert combined.discovery_input == discovery
+    assert combined.discovery_comparison == compare_discovery_method(discovery)
+    assert combined.generation != artifact.generation
+    assert stat.S_IMODE(combined_path.stat().st_mode) == 0o600
 
     initial = initial_research_proposal()
     alternative = StrategyProposal(

@@ -4,6 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
+from tests.engine.strategy_lab.test_discovery_method import example
+from tests.engine.strategy_lab.test_discovery_method import fixed as method_fixed
 
 from baibai_engine.strategy_lab.artifact import (
     artifact_bytes,
@@ -13,6 +15,7 @@ from baibai_engine.strategy_lab.artifact import (
     publish_strategy_view,
 )
 from baibai_engine.strategy_lab.definition import StrategyMap, current_strategy_map
+from baibai_engine.strategy_lab.discovery_method import compare_discovery_method
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -21,6 +24,8 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     artifact = build_strategy_artifact(current_strategy_map(), None, None)
     assert decode_artifact(artifact_bytes(artifact)) == artifact
     assert artifact.experiment is None
+    assert artifact.discovery_comparison is None
+    assert artifact.discovery_input is None
     assert artifact.source_receipt is None
     assert artifact.input_seed_sha256 is None
     assert artifact.source_input is None
@@ -30,6 +35,8 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert view.published_at != later.published_at
     assert "source_input" not in view.model_dump()
     assert "source_input" not in view.model_json_schema()["properties"]
+    assert "discovery_input" not in view.model_json_schema()["properties"]
+    assert view.schema_version == 2
     assert decode_strategy_view(artifact_bytes(view)) == view
 
 
@@ -133,3 +140,57 @@ def test_fixed_reduced_source_is_replayable_private_and_result_cannot_be_substit
         build_strategy_artifact(current_strategy_map(), wrong, fixed)
     with pytest.raises(ValidationError, match="publication precedes its fixed source"):
         publish_strategy_view(artifact, now=NOW - timedelta(seconds=1))
+
+
+def test_method_input_is_verified_and_not_a_second_signed_scenario_experiment():
+    fixed = method_fixed(case=example())
+    result = compare_discovery_method(fixed)
+    artifact = build_strategy_artifact(current_strategy_map(), None, None, discovery_input=fixed)
+    assert artifact.experiment is None
+    assert artifact.discovery_comparison == result
+    assert decode_artifact(artifact_bytes(artifact)).discovery_input == fixed
+    now = fixed.source.after.published_at
+    view = publish_strategy_view(artifact, now=now)
+    assert view.discovery_comparison == result
+    assert view.experiment is None
+    assert decode_strategy_view(artifact_bytes(view)) == view
+    wire = artifact_bytes(view)
+    for private in (
+        b'"discovery_input"',
+        b'"generation_id"',
+        b'"selection_id"',
+        b'"header_sha256"',
+        b'"selection_sha256"',
+        b'"financial_payload_sha256"',
+        b'"rows"',
+    ):
+        assert private not in wire
+    with pytest.raises(ValidationError, match="precedes its fixed discovery sources"):
+        publish_strategy_view(artifact, now=now - timedelta(seconds=1))
+    with pytest.raises(ValidationError, match="requires its fixed reduced input"):
+        decode_artifact(artifact_bytes(artifact.model_copy(update={"discovery_input": None})))
+    changed = fixed.model_copy(
+        update={"source": fixed.source.model_copy(update={"common_rows_sha256": "1" * 64})}
+    )
+    with pytest.raises(
+        ValidationError, match="discovery result differs from its fixed-input comparison"
+    ):
+        decode_artifact(artifact_bytes(artifact.model_copy(update={"discovery_input": changed})))
+
+
+def test_v2_requires_explicit_nullable_discovery_slot_and_current_schema_version():
+    artifact = build_strategy_artifact(current_strategy_map(), None, None)
+    wire = publish_strategy_view(artifact, now=NOW).model_dump(mode="json")
+    from baibai_engine.primitives.json import encode_json
+
+    missing = {key: value for key, value in wire.items() if key != "discovery_comparison"}
+    with pytest.raises(ValidationError):
+        decode_strategy_view(encode_json(missing).encode())
+    for wrong in (1, None):
+        payload = dict(wire)
+        if wrong is None:
+            payload.pop("schema_version")
+        else:
+            payload["schema_version"] = wrong
+        with pytest.raises(ValidationError):
+            decode_strategy_view(encode_json(payload).encode())

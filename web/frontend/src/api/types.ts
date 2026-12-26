@@ -74,6 +74,43 @@ export interface DashboardView {
   executions: ExecutionView[]
 }
 
+export interface DiscoveryMethodCaseResult {
+  ticker: string
+  company_name: string
+  reported: ReportedAnnualCashView
+  interpretation: HistoricalCashSensitivity
+  prior_lane: ResearchLane
+  new_lane: ResearchLane
+  prior_finance_paths_absent: boolean
+}
+
+export interface DiscoveryMethodComparison {
+  source: DiscoveryMethodViewScope
+  counts: DiscoveryMethodCounts
+  research_case: DiscoveryMethodCaseResult | null
+  input_sha256: string
+}
+
+export interface DiscoveryMethodCounts {
+  reported_cash_added: number
+  ordinary_added: number
+  nonpublic_event_overlap: number
+  prior_finance_paths_absent: number
+  lane_changed: number
+  changed_to_research: number
+  changed_to_input_review: number
+}
+
+export interface DiscoveryMethodViewScope {
+  market: 'JP'
+  as_of: string
+  population_count: number
+  before_method: 'opportunity-discovery-v3'
+  after_method: 'opportunity-discovery-v4'
+  before_published_at: string
+  after_published_at: string
+}
+
 export interface ExecutionView {
   ticker: string
   company_name: string | null
@@ -83,6 +120,17 @@ export interface ExecutionView {
   price_yen: string
   gross_pnl_yen: number | null
   purchase_lots: PurchaseLotView[]
+}
+
+/**
+ * A particular researcher's retrospective adjustment, not a recorded fact.
+ */
+export interface HistoricalCashSensitivity {
+  cash_after_adjustments_yen: number
+  prior_year_cash_after_adjustments_yen: number
+  adjustment_basis: string
+  decision_question: string
+  research_conclusion: string
 }
 
 export interface HoldingView {
@@ -189,6 +237,22 @@ export interface ReferenceCounts {
   not_supported: number
 }
 
+/**
+ * Same-filing reported cash amounts, not ordinary-shareholder cash.
+ */
+export interface ReportedAnnualCashView {
+  source_doc_id: string
+  period_start: string
+  period_end: string
+  consolidation_basis: 'consolidated' | 'non_consolidated'
+  operating_cash_yen: number
+  capex_yen: number
+  cash_after_capex_yen: number
+  reported_cash_yield: string
+}
+
+export type ResearchLane = 'alternative_financial_research' | 'conditional_event_research' | 'growth_research' | 'input_review' | 'no_current_hypothesis'
+
 export interface ReservationView {
   reservation_id: string
   side: 'buy' | 'sell'
@@ -274,16 +338,17 @@ export interface StrategyStage {
 }
 
 /**
- * The current authenticated view, without the private reduced input.
+ * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 1
+  schema_version: 2
   map_revision: string
   objective: string
   map: StrategyStage[]
   source_receipt: StrategySourceReceipt | null
   input_seed_sha256: string | null
   experiment: StrategyComparison | null
+  discovery_comparison: DiscoveryMethodComparison | null
   generation: string
   published_at: string
 }

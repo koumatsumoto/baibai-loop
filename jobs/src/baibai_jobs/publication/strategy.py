@@ -63,30 +63,48 @@ def _archive_artifact(private: ObjectStore, artifact: StrategyArtifact) -> tuple
     return key, saved
 
 
+def _matches_current_artifact(before: SavedObject, artifact: StrategyArtifact) -> bool:
+    """Only an exact current-schema projection can prove an idempotent publication."""
+    try:
+        current = decode_strategy_view(before.payload)
+    except ValueError:
+        # Replacement identity is the pinned wire body, not a decoded old schema.
+        return False
+    if current.generation != artifact.generation:
+        return False
+    expected = publish_strategy_view(artifact, now=current.published_at)
+    return before.payload == artifact_bytes(expected)
+
+
 def publish_artifact(
     artifact_payload: bytes,
     *,
-    expected_generation: str,
+    expected_current_wire_sha256: str,
     private: ObjectStore,
     serving: ObjectStore,
     now: datetime,
 ) -> PublishedStrategy:
     """Keep the fixed private comparison, then conditionally replace current.
 
-    No retry of a conflicting or unconfirmed current write. The same generation
-    is idempotent, and its original publication time is retained.
+    No retry of a conflicting or unconfirmed current write. Replacing current
+    requires its exact wire SHA and ETag, independent of its previous schema.
+    Only an exact current-schema projection of this generation is idempotent.
     """
-    if expected_generation != "absent" and _DIGEST.fullmatch(expected_generation) is None:
-        raise ValueError("expected strategy generation is invalid")
+    if (
+        expected_current_wire_sha256 != "absent"
+        and _DIGEST.fullmatch(expected_current_wire_sha256) is None
+    ):
+        raise ValueError("expected current strategy wire SHA is invalid")
     artifact = decode_artifact(artifact_payload)
     view = publish_strategy_view(artifact, now=now)
     payload = artifact_bytes(view)
     before = read_private(serving, STRATEGY_VIEW_KEY)
-    previous = decode_strategy_view(before.payload).generation if before else "absent"
-    if previous not in (expected_generation, artifact.generation):
-        raise LakeCASConflict("strategy current generation differs")
+    previous = sha256(before.payload).hexdigest() if before else "absent"
+    unchanged = before is not None and _matches_current_artifact(before, artifact)
+    if not unchanged and previous != expected_current_wire_sha256:
+        raise LakeCASConflict("strategy current wire SHA differs")
     key, archived = _archive_artifact(private, artifact)
-    changed = previous != artifact.generation
+    changed = not unchanged
     if changed:
         put_private(
             serving,
@@ -135,7 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs publish-strategy", description=__doc__)
     parser.add_argument("--artifact", type=Path, required=True)
     parser.add_argument("--artifact-sha256", required=True)
-    parser.add_argument("--expected-generation", required=True, help="current generation or absent")
+    parser.add_argument(
+        "--expected-current-wire-sha256", required=True, help="verified current wire SHA or absent"
+    )
     parser.add_argument(
         "--receipt-dir", type=Path, required=True, help="new private output directory"
     )
@@ -155,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
             stack.callback(serving.close)
             result = publish_artifact(
                 payload,
-                expected_generation=args.expected_generation,
+                expected_current_wire_sha256=args.expected_current_wire_sha256,
                 private=private,
                 serving=serving,
                 now=datetime.now(UTC),
