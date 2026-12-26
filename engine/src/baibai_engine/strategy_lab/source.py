@@ -75,6 +75,15 @@ class AssessmentRoleBinding(_Record):
         return self
 
 
+class StrategyBindingPlan(_Record):
+    """Private receipt and role choices fixed before reducing source bytes."""
+
+    schema_version: Literal[1] = 1
+    receipt: StrategySourceReceipt
+    scope: StrategyScope
+    role_bindings: tuple[AssessmentRoleBinding, ...]
+
+
 class StrategyInput(_Record):
     """Reduced private input, fixed before the policy comparison."""
 
@@ -315,3 +324,12 @@ def read_strategy_input(path: Path) -> StrategyInput:
         return StrategyInput.model_validate(body)
     except ValueError:
         raise ValueError("invalid fixed strategy input") from None
+
+
+def read_strategy_binding_plan(path: Path) -> StrategyBindingPlan:
+    """Read the explicit private plan for an offline source binding."""
+    try:
+        body = json.loads(path.read_bytes(), object_pairs_hook=unique_json_object)
+        return StrategyBindingPlan.model_validate(body)
+    except ValueError:
+        raise ValueError("invalid fixed strategy binding plan") from None

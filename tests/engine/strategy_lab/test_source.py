@@ -16,8 +16,10 @@ from baibai_engine.strategy_lab.comparison import StrategyScope
 from baibai_engine.strategy_lab.source import (
     AssessmentRoleBinding,
     ScenarioRoleBinding,
+    StrategyBindingPlan,
     StrategySourceReceipt,
     bind_strategy_input,
+    read_strategy_binding_plan,
     read_strategy_input,
     scenario_sha256,
 )
@@ -258,3 +260,13 @@ def test_reduced_input_requires_the_same_scope_on_every_row(tmp_path):
     path.write_text(encode_json(data), encoding="utf-8")
     with pytest.raises(ValueError, match="invalid fixed strategy input"):
         read_strategy_input(path)
+
+
+def test_explicit_binding_plan_reads_and_reproduces_seed(tmp_path):
+    source, public, receipt, scope, bindings = sample()
+    plan = StrategyBindingPlan(receipt=receipt, scope=scope, role_bindings=bindings)
+    path = tmp_path / "synthetic-binding-plan.json"
+    path.write_text(plan.model_dump_json(), encoding="utf-8")
+    saved = read_strategy_binding_plan(path)
+    assert saved == plan
+    assert bind(source, public, saved.receipt, saved.scope, saved.role_bindings) == bind(*sample())
