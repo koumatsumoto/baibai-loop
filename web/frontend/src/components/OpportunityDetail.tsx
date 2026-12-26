@@ -29,7 +29,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
           <h3 className="type-heading">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
           <p className="type-meta text-muted-foreground">{returnLabel}</p>
         </div>
-        <InfoHint label="1株損益">基準価格で取得した場合の{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。</InfoHint>
+        <InfoHint label="1株損益">基準価格で取得した場合の{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。{distributionCases > 0 && ' 一覧の価格収益率は分配を除いた試算です。'}</InfoHint>
       </figcaption>
       <ul className="grid gap-2 type-body">
         {scenarios.map((s, index) => (
@@ -178,6 +178,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>
                 <p>期間末価値 <NumericText text={formatLocalAmount(s.terminal_value, currency)} /> · 分配 <NumericText text={formatLocalAmount(s.distributions, currency)} /></p>
+                {Number(s.distributions) > 0 && <p>価格収益率（配当抜き） <NumericText text={formatComparisonFraction(s.price_return_fraction)} /></p>}
               </div>
             ))}
             {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
