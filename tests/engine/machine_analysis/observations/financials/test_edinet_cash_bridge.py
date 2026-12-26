@@ -180,7 +180,20 @@ def test_distinct_prior_year_edit_preserves_the_cash_bridge(tmp_path, monkeypatc
 def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
     tmp_path, monkeypatch, capsys, standard, basis
 ):
-    store, lists, archives, select = saved(tmp_path, monkeypatch, standard=standard, basis=basis)
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    cash_concept = (
+        "jpigp_cor:CashAndCashEquivalentsIFRS"
+        if standard == "IFRS"
+        else "jppfs_cor:CashAndCashEquivalents"
+    )
+    store, lists, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={"extra_rows": [(cash_concept, "CurrentYearInstant" + suffix, "JPY", "350")]},
+        extra_rows=[(cash_concept, "InterimInstant" + suffix, "JPY", "425")],
+    )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
     reads = []
     get = store.get_bytes
@@ -269,6 +282,17 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
     ) == (140, 20, 5, 115)
     assert [cf["ttm_start"], cf["ttm_end"]] == ["2025-11-01", "2026-10-31"]
     assert set(cf["sources"]) == {"annual", "interim"}
+    balances = cf["reported_cash_balance_evidence"]
+    assert balances["annual"]["measurement_date"] == "2026-04-30"
+    assert balances["interim"]["measurement_date"] == "2026-10-31"
+    assert balances["interim"]["facts"] == [
+        {
+            "kind": "cash_and_cash_equivalents",
+            "source_concept": cash_concept,
+            "source_context": "InterimInstant" + suffix,
+            "amount_jpy": 425,
+        }
+    ]
     assert len(reads) == 2
     # A missing retained object affects only this requested supplement, not other observations.
     store.delete_object(reads[0])
@@ -634,3 +658,164 @@ def test_missing_core_cfo_does_not_erase_independently_observed_source_facts(tmp
     assert result["operating_cash_flow"] is None
     assert result["arithmetic_fcf"] is None
     assert _ttm_facts(result) == {TAX_PAID: (-44, "operating")}
+
+
+BALANCE_DEPOSITS = JGAAP + "CashAndDeposits"
+BALANCE_EQ = JGAAP + "CashAndCashEquivalents"
+IFRS_BALANCE_EQ = IFRS + "CashAndCashEquivalentsIFRS"
+RECONCILIATION_NOTE = "jpcrp_cor:ReconciliationOfEndingBalanceOfCashAndCashEquivalentsWithAccountBalancesPerBalanceSheetTextBlock"
+
+
+def test_current_cash_balance_facts_do_not_become_ttm_or_replace_each_other(tmp_path, monkeypatch):
+    # The actual amounts are independent of the deliberately flattened note.
+    # No parsing or arithmetic of its columns is needed to retain source meaning.
+    note = "現金及び預金4,000千円2,800千円その他500千円現金及び現金同等物3,300千円"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        annual_case={
+            "extra_rows": [
+                (BALANCE_DEPOSITS, "CurrentYearInstant", "JPY", "4000"),
+                (BALANCE_EQ, "CurrentYearInstant", "JPY", "3500"),
+                (
+                    RECONCILIATION_NOTE,
+                    "CurrentYearDuration",
+                    "－",
+                    "預入期間が３か月を超える定期預金",
+                ),
+                (BALANCE_EQ, "CurrentYearInstant_NonConsolidatedMember", "JPY", "999"),
+            ]
+        },
+        extra_rows=[
+            (BALANCE_DEPOSITS, "InterimInstant", "JPY", "2800"),
+            (BALANCE_EQ, "InterimInstant", "JPY", "3300"),
+            (BALANCE_EQ, "InterimInstant", "JPY", "3300"),  # same reported fact, not a sum
+            (RECONCILIATION_NOTE, "InterimDuration", "－", note),
+            (RECONCILIATION_NOTE, "InterimDuration_NonConsolidatedMember", "－", "別範囲"),
+            (RECONCILIATION_NOTE, "Prior1InterimDuration", "－", "旧期注記"),
+            (BALANCE_EQ, "Prior1InterimInstant", "JPY", "999"),
+            (BALANCE_DEPOSITS, "InterimDuration", "JPY", "999"),
+            (IFRS_BALANCE_EQ, "InterimInstant", "JPY", "999"),
+            ("issuer_cor:CashAndCashEquivalents", "InterimInstant", "JPY", "999"),
+            (
+                "jpcrp_cor:CashAndCashEquivalentsSummaryOfBusinessResults",
+                "InterimInstant",
+                "JPY",
+                "999",
+            ),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result["arithmetic_fcf"] == 115
+    assert result["reported_cash_ttm_evidence"] == []
+    annual, interim = (result["reported_cash_balance_evidence"][x] for x in ("annual", "interim"))
+    assert annual["measurement_date"] == "2026-04-30"
+    assert interim["measurement_date"] == "2026-10-31"
+    assert interim["read_semantics"] == "point_in_time_not_ttm_or_surplus_cash"
+    assert interim["facts"] == [
+        {
+            "kind": "cash_and_deposits",
+            "source_concept": BALANCE_DEPOSITS,
+            "source_context": "InterimInstant",
+            "amount_jpy": 2800,
+        },
+        {
+            "kind": "cash_and_cash_equivalents",
+            "source_concept": BALANCE_EQ,
+            "source_context": "InterimInstant",
+            "amount_jpy": 3300,
+        },
+    ]
+    assert interim["reconciliation_note"] == {
+        "source_concept": RECONCILIATION_NOTE,
+        "source_context": "InterimDuration",
+        "text": note,
+    }
+    assert {f["amount_jpy"] for f in annual["facts"]} == {4000, 3500}
+    assert "net_cash" not in interim
+    assert "difference" not in interim
+
+
+def test_balance_fact_conflict_unit_and_note_conflict_are_independent(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="non_consolidated",
+        extra_rows=[
+            (BALANCE_DEPOSITS, "InterimInstant_NonConsolidatedMember", "JPY", "400"),
+            (BALANCE_DEPOSITS, "InterimInstant_NonConsolidatedMember", "USD", "400"),
+            (BALANCE_EQ, "InterimInstant_NonConsolidatedMember", "JPY", "-"),
+            (BALANCE_EQ, "InterimInstant", "JPY", "800"),
+            (RECONCILIATION_NOTE, "InterimDuration_NonConsolidatedMember", "－", "第一の注記"),
+            (RECONCILIATION_NOTE, "InterimDuration_NonConsolidatedMember", "－", "第二の注記"),
+        ],
+    )
+    result = read_cash_bridge(
+        "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
+    )
+    balance = result["reported_cash_balance_evidence"]
+    assert set(balance) == {"interim"}
+    facts = balance["interim"]["facts"]
+    assert facts == [
+        {
+            "kind": "cash_and_cash_equivalents",
+            "source_concept": BALANCE_EQ,
+            "source_context": "InterimInstant_NonConsolidatedMember",
+            "amount_jpy": 0,
+        }
+    ]
+    assert "reconciliation_note" not in balance["interim"]
+    assert result["arithmetic_fcf"] == 115
+
+
+def test_ifrs_cash_eq_is_one_exact_concept_not_domestic_balance_alias(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="IFRS",
+        basis="consolidated",
+        extra_rows=[
+            (BALANCE_DEPOSITS, "InterimInstant", "JPY", "1000"),
+            (BALANCE_EQ, "InterimInstant", "JPY", "2000"),
+            (IFRS_BALANCE_EQ, "InterimInstant", "JPY", "3000"),
+            (RECONCILIATION_NOTE, "InterimDuration", "－", "国内会計基準注記"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    interim = result["reported_cash_balance_evidence"]["interim"]
+    assert interim["facts"] == [
+        {
+            "kind": "cash_and_cash_equivalents",
+            "source_concept": IFRS_BALANCE_EQ,
+            "source_context": "InterimInstant",
+            "amount_jpy": 3000,
+        }
+    ]
+    assert "reconciliation_note" not in interim
+
+
+def test_note_with_no_qualified_current_fact_does_not_create_balance_evidence(
+    tmp_path, monkeypatch
+):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[
+            (BALANCE_DEPOSITS, "Prior1InterimInstant", "JPY", "1000"),
+            (BALANCE_EQ, "InterimInstant_NonConsolidatedMember", "JPY", "2000"),
+            (
+                RECONCILIATION_NOTE,
+                "InterimDuration",
+                "－",
+                "現金及び預金2,000現金及び現金同等物2,500",
+            ),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert "reported_cash_balance_evidence" not in result
+    assert result["arithmetic_fcf"] == 115
