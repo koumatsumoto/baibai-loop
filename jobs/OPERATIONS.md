@@ -370,7 +370,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
 
 Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。日次の `model-integration` だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。
 
-新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
+新しいRunsの日本株には、そのreleaseのGenerationと現行政策のSelectionだけを入れる。日次の直前版は、固定releaseのGenerationと実際に保存された一つのSelection識別子を入力系譜として読む。政策変更前の候補本文を現行の探索には使わず、現行政策のSelectionを生成・公開する。遅着入力でも識別子が現行政策と異なれば既存世代を維持しない。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
 [運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。
 

@@ -106,6 +106,7 @@ from baibai_jobs.publication.machine_current import (
     publish_staged_machine,
     read_machine_current,
     require_market_origin,
+    require_runs_model_base,
     require_runs_publication,
 )
 from baibai_jobs.publication.machine_origin import current_daily_run
@@ -346,11 +347,13 @@ def integrate_models(
     snapshot = read_pointer_snapshot(machine_writer) if base is None else base
     previous_inputs = None
     previous_generation = None
+    previous_model_base = None
     if base is not None:
         if base.pointer is None or base.pointer.machine is None:
             raise LakePublishError("current machine pair is required before model integration")
         require_market_origin(base.pointer, market)
-        previous_generation = require_runs_publication(base.pointer, runs)
+        previous_model_base = require_runs_model_base(base.pointer, runs)
+        previous_generation = previous_model_base.generation
         previous_inputs = previous_generation.inputs
         if as_of < previous_generation.as_of:
             raise ValueError("model integration date predates the current paired generation")
@@ -482,6 +485,9 @@ def integrate_models(
             allow_retain
             and late_requested_asof is not None
             and previous_generation is not None
+            and previous_model_base is not None
+            and previous_model_base.selection_id
+            == discovery_publication_id(previous_generation.generation_id)
             and growth_start is None
             and _unchanged_us(runs, next_runs, us_status)
             and can_retain_current(
@@ -502,7 +508,10 @@ def integrate_models(
             observed = read_pointer_snapshot(machine_writer)
             if observed != snapshot or observed.payload != snapshot.payload:
                 raise LakePublishError("current Machine changed during late integration")
-            selection_id = discovery_publication_id(previous_generation.generation_id)
+            # Retention is publication, not just lineage: require its current-policy body.
+            assert snapshot.pointer is not None
+            require_runs_publication(snapshot.pointer, runs)
+            selection_id = previous_model_base.selection_id
             headers = read_publication_headers(runs, selection_ids={"JP": selection_id, "US": None})
             return {
                 "asof": as_of.isoformat(),
