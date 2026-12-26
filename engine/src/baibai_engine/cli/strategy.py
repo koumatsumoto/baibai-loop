@@ -29,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--input", required=True, type=Path, help="validated private StrategyInput")
     build.add_argument("--proposal", type=Path, help="explicit finite StrategyProposal JSON")
+    build.add_argument(
+        "--discovery-input", type=Path, help="fixed private DiscoveryMethodInput JSON"
+    )
+    build.add_argument(
+        "--reviews", type=Path, help="authored comparison-bound StrategyReviews JSON"
+    )
     build.add_argument("--out", required=True, type=Path, help="new private artifact outside Git")
     return parser
 
@@ -56,7 +62,12 @@ def _bind(args: argparse.Namespace) -> None:
 
 
 def _build(args: argparse.Namespace) -> None:
-    from baibai_engine.strategy_lab.artifact import artifact_bytes, build_strategy_artifact
+    from baibai_engine.strategy_lab.artifact import (
+        StrategyReviews,
+        artifact_bytes,
+        build_strategy_artifact,
+    )
+    from baibai_engine.strategy_lab.discovery_method import DiscoveryMethodInput
     from baibai_engine.strategy_lab.source import read_strategy_input
 
     fixed = read_strategy_input(args.input)
@@ -68,7 +79,23 @@ def _build(args: argparse.Namespace) -> None:
         )
     )
     result = compare_strategy(fixed.subjects, proposal, fixed.scope)
-    artifact = build_strategy_artifact(current_strategy_map(), result, fixed)
+    discovery = (
+        DiscoveryMethodInput.model_validate(
+            json.loads(args.discovery_input.read_bytes(), object_pairs_hook=unique_json_object)
+        )
+        if args.discovery_input is not None
+        else None
+    )
+    reviews = (
+        StrategyReviews.model_validate(
+            json.loads(args.reviews.read_bytes(), object_pairs_hook=unique_json_object)
+        )
+        if args.reviews is not None
+        else None
+    )
+    artifact = build_strategy_artifact(
+        current_strategy_map(), result, fixed, discovery_input=discovery, reviews=reviews
+    )
     write_private_bytes_new(args.out, artifact_bytes(artifact))
 
 

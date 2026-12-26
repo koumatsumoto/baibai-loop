@@ -4,12 +4,14 @@ import { Link, useLocation } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
 import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage } from '../api/strategy'
-import type { StrategyView } from '../api/types'
+import type { StrategyView, TrialReview } from '../api/types'
 import { LoadingIndicator } from '../components/LoadingIndicator'
 import { NumericText } from '../components/NumericText'
 import { PageShell } from '../components/PageShell'
 import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
+import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
+import { TrialDecision, TrialNextAction } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
@@ -72,8 +74,8 @@ export function StrategyMap({ view }: { view: StrategyView }) {
   return <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
       <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
-        <Target aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary-ink" />
-        <p className="type-heading report-prose">{view.objective}</p>
+        <Target aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary-ink" />
+        <p className="type-body report-prose">{view.objective}</p>
       </div>
       <ol className="grid gap-3">
         {PHASES.map((phase, index) => <li key={phase.label} className="grid gap-3">
@@ -137,7 +139,7 @@ function TradeoffExample({ title, item, market }: { title: string; item: Strateg
   </Link>
 }
 
-function ComparisonSummary({ view, experiment }: { view: StrategyView; experiment: StrategyExperiment }) {
+function ComparisonSummary({ view, experiment, review }: { view: StrategyView; experiment: StrategyExperiment; review: TrialReview }) {
   const { counts, coverage, source, cost, reference } = experiment
   const paired = coverage.paired_decidable
   const before = counts.both + counts.baseline_only
@@ -147,16 +149,14 @@ function ComparisonSummary({ view, experiment }: { view: StrategyView; experimen
   const dropped = experiment.rows.filter(item => item.cohort === 'baseline_only' && item.usual_return !== null)
     .sort((a, b) => Number(b.usual_return) - Number(a.usual_return))[0]
   const width = (count: number) => paired === 0 ? 0 : 100 * count / paired
-  return <SectionCard title="AIの改善提案" description="未採用の試案" hint={<div className="grid gap-2">
+  return <SectionCard title="買付条件の比較" description={`${experiment.proposal.label}（試案）`} hint={<div className="grid gap-2">
+    <p>{experiment.change_reason}</p>
     <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。</p>
     <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
     <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
-      <div className="grid gap-1">
-        <h3 className="type-heading">{experiment.proposal.label}</h3>
-        <p className="report-prose type-body">{experiment.change_reason}</p>
-      </div>
+      <TrialDecision review={review} />
       <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
         <p className="type-meta text-muted-foreground">比較可能な銘柄の条件適合数（{paired}/{coverage.total}件）</p>
         <div className="mt-2 flex items-center gap-3" aria-label={`比較可能な銘柄の適合数：${before}件から${after}件`}>
@@ -182,6 +182,7 @@ function ComparisonSummary({ view, experiment }: { view: StrategyView; experimen
         </div>}
       </div>
       <p className="type-meta text-muted-foreground">{source.market === 'JP' ? '日本株' : '米国株'} {source.report_count}件{view.source_receipt && `（固定時の公開一覧${view.source_receipt.public_report_count}件中）`} · 評価日 <time dateTime={source.as_of}>{source.as_of}</time> · 期末 <time dateTime={source.horizon_end}>{source.horizon_end}</time>。同一レポートの机上比較で、将来の運用実績は未検証です。</p>
+      <TrialNextAction review={review} />
     </div>
   </SectionCard>
 }
@@ -225,10 +226,15 @@ function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
 
 export function StrategyLab({ view }: { view: StrategyView }) {
   const experiment = view.experiment
-  if (experiment === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
+  const discovery = view.discovery_comparison
+  if (experiment === null && discovery === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
   return <>
-    <ComparisonSummary view={view} experiment={experiment} />
-    <ReportComparison experiment={experiment} />
+    <p className="type-body text-muted-foreground report-prose">利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。</p>
+    {discovery && view.reviews.discovery && <StrategyDiscoveryCard comparison={discovery} review={view.reviews.discovery} />}
+    {experiment && view.reviews.policy && <>
+      <ComparisonSummary view={view} experiment={experiment} review={view.reviews.policy} />
+      <ReportComparison experiment={experiment} />
+    </>}
   </>
 }
 

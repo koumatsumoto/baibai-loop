@@ -39,6 +39,7 @@ const STAGE_STATUSES = ['implemented', 'manual', 'planned'] as const
 const STATUSES = ['meets', 'not_meet', 'unavailable'] as const
 const COHORTS = ['both', 'baseline_only', 'proposal_only', 'neither', 'unknown'] as const
 const CONCLUSIONS = ['supported', 'undetermined', 'not_supported'] as const
+const RESEARCH_LANES = ['alternative_financial_research', 'conditional_event_research', 'growth_research', 'input_review', 'no_current_hypothesis'] as const
 
 function stage(value: unknown, index: number): boolean {
   return record(value) && value.id === STAGES[index] && text(value.label) && text(value.summary)
@@ -78,10 +79,43 @@ function experiment(value: unknown): boolean {
     && Array.isArray(value.rows) && value.rows.every(row) && value.rows.length === source.report_count
 }
 
+function methodCase(value: unknown): boolean {
+  if (!record(value) || !record(value.reported) || !record(value.interpretation)) return false
+  const { reported, interpretation } = value
+  return typeof value.ticker === 'string' && /^[0-9A-Z]{4}$/.test(value.ticker) && text(value.company_name)
+    && oneOf(value.prior_lane, RESEARCH_LANES) && oneOf(value.new_lane, RESEARCH_LANES)
+    && typeof value.prior_finance_paths_absent === 'boolean'
+    && typeof reported.source_doc_id === 'string' && /^S[0-9A-Z]{7}$/.test(reported.source_doc_id)
+    && isCalendarDay(reported.period_start) && isCalendarDay(reported.period_end)
+    && oneOf(reported.consolidation_basis, ['consolidated', 'non_consolidated'])
+    && ['operating_cash_yen', 'capex_yen', 'cash_after_capex_yen'].every(key => Number.isSafeInteger(reported[key]))
+    && decimal(reported.reported_cash_yield) && Number(reported.reported_cash_yield) > 0
+    && ['cash_after_adjustments_yen', 'prior_year_cash_after_adjustments_yen'].every(key => Number.isSafeInteger(interpretation[key]))
+    && ['adjustment_basis', 'decision_question', 'research_conclusion'].every(key => text(interpretation[key]))
+}
+
+function discoveryComparison(value: unknown): boolean {
+  if (!record(value) || !record(value.source)) return false
+  const { source } = value
+  return source.market === 'JP' && isCalendarDay(source.as_of) && counts(source, ['population_count']) && Number(source.population_count) > 0
+    && source.before_method === 'opportunity-discovery-v3' && source.after_method === 'opportunity-discovery-v4'
+    && isZonedTimestamp(source.before_published_at) && isZonedTimestamp(source.after_published_at)
+    && counts(value.counts, ['reported_cash_added', 'ordinary_added', 'nonpublic_event_overlap', 'prior_finance_paths_absent', 'lane_changed', 'changed_to_research', 'changed_to_input_review'])
+    && nullable(value.research_case, methodCase) && digest(value.input_sha256)
+}
+
+function trialReview(value: unknown): boolean {
+  return record(value) && digest(value.comparison_sha256)
+    && ['conclusion', 'reason', 'next_action'].every(key => text(value[key]))
+}
+
 export function parseStrategyView(value: unknown): StrategyView {
-  if (!record(value) || value.schema_version !== 1 || !digest(value.generation) || !isZonedTimestamp(value.published_at)
+  if (!record(value) || value.schema_version !== 2 || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
-    || !value.map.every(stage) || !nullable(value.experiment, experiment)
+    || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
+    || !record(value.reviews)
+    || (value.experiment === null ? value.reviews.policy !== null : !trialReview(value.reviews.policy))
+    || (value.discovery_comparison === null ? value.reviews.discovery !== null : !trialReview(value.reviews.discovery))
     || (value.experiment === null ? value.source_receipt !== null || value.input_seed_sha256 !== null
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The

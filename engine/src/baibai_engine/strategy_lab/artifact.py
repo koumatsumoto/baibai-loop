@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.opportunities.model import Text
 from baibai_engine.primitives.json import encode_json, unique_json_object
 from baibai_engine.strategy_lab.comparison import (
     StrategyComparison,
@@ -20,6 +21,11 @@ from baibai_engine.strategy_lab.comparison import (
     compare_strategy,
 )
 from baibai_engine.strategy_lab.definition import StrategyMap, StrategyStage
+from baibai_engine.strategy_lab.discovery_method import (
+    DiscoveryMethodComparison,
+    DiscoveryMethodInput,
+    compare_discovery_method,
+)
 from baibai_engine.strategy_lab.source import StrategyInput, StrategySourceReceipt
 
 HexDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -29,18 +35,45 @@ def _generation(content: dict[str, object]) -> str:
     return sha256(encode_json(content).encode()).hexdigest()
 
 
+def comparison_sha256(comparison: StrategyComparison | DiscoveryMethodComparison) -> str:
+    """Bind an authored review to this exact comparison, not merely its source date."""
+    return _generation(comparison.model_dump(mode="json"))
+
+
+class TrialReview(BaseModel):
+    """An authored strategy judgment. It neither chooses trades nor adopts a rule."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    comparison_sha256: HexDigest
+    conclusion: Text
+    reason: Text
+    next_action: Text
+
+
+class StrategyReviews(BaseModel):
+    """One review per result; null in a private draft before review."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    policy: TrialReview | None
+    discovery: TrialReview | None
+
+
 class _StrategyContent(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
     )
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2]
     map_revision: str
     objective: str
     map: tuple[StrategyStage, ...]
     source_receipt: StrategySourceReceipt | None
     input_seed_sha256: HexDigest | None
     experiment: StrategyComparison | None
+    discovery_comparison: DiscoveryMethodComparison | None
+    reviews: StrategyReviews
     generation: HexDigest
 
     @model_validator(mode="after")
@@ -60,8 +93,16 @@ class _StrategyContent(BaseModel):
                 or source.report_count != self.source_receipt.selected_report_count
             ):
                 raise ValueError("strategy comparison differs from its fixed source receipt")
+        for comparison, review in (
+            (self.experiment, self.reviews.policy),
+            (self.discovery_comparison, self.reviews.discovery),
+        ):
+            if review is not None and (
+                comparison is None or review.comparison_sha256 != comparison_sha256(comparison)
+            ):
+                raise ValueError("strategy review differs from its exact comparison")
         content = self.model_dump(
-            mode="json", exclude={"generation", "published_at", "source_input"}
+            mode="json", exclude={"generation", "published_at", "source_input", "discovery_input"}
         )
         if self.generation != _generation(content):
             raise ValueError("strategy artifact generation differs from its content")
@@ -72,6 +113,7 @@ class StrategyArtifact(_StrategyContent):
     """Create-only private comparison input and result, independent of publication."""
 
     source_input: StrategyInput | None
+    discovery_input: DiscoveryMethodInput | None
 
     @model_validator(mode="after")
     def _validate_private_input(self) -> Self:
@@ -99,19 +141,37 @@ class StrategyArtifact(_StrategyContent):
             raise ValueError("strategy result differs from its fixed-input comparison")
         return self
 
+    @model_validator(mode="after")
+    def _validate_discovery_input(self) -> Self:
+        fixed, comparison = self.discovery_input, self.discovery_comparison
+        if (fixed is None) != (comparison is None):
+            raise ValueError("discovery comparison requires its fixed reduced input")
+        if fixed is not None and compare_discovery_method(fixed) != comparison:
+            raise ValueError("discovery result differs from its fixed-input comparison")
+        return self
+
 
 class StrategyView(_StrategyContent):
-    """The current authenticated view, without the private reduced input."""
+    """The current authenticated view, without the private reduced inputs."""
 
     published_at: AwareDatetime
 
     @model_validator(mode="after")
     def _validate_publication_time(self) -> Self:
+        if (self.experiment is not None and self.reviews.policy is None) or (
+            self.discovery_comparison is not None and self.reviews.discovery is None
+        ):
+            raise ValueError("strategy publication requires a review for each comparison")
         source = self.source_receipt
         if source is not None and self.published_at < max(
             source.published_at, source.serving_last_modified_at
         ):
             raise ValueError("strategy publication precedes its fixed source")
+        discovery = self.discovery_comparison
+        if discovery is not None and self.published_at < max(
+            discovery.source.before_published_at, discovery.source.after_published_at
+        ):
+            raise ValueError("strategy publication precedes its fixed discovery sources")
         return self
 
 
@@ -119,19 +179,31 @@ def build_strategy_artifact(
     strategy_map: StrategyMap,
     experiment: StrategyComparison | None,
     source_input: StrategyInput | None,
+    *,
+    discovery_input: DiscoveryMethodInput | None = None,
+    reviews: StrategyReviews | None = None,
 ) -> StrategyArtifact:
     """Bind strategy intent, fixed inputs and comparison to one version."""
+    discovery = compare_discovery_method(discovery_input) if discovery_input is not None else None
+    reviewed = reviews if reviews is not None else StrategyReviews(policy=None, discovery=None)
     content = {
-        "schema_version": 1,
+        "schema_version": 2,
         "map_revision": strategy_map.revision,
         "objective": strategy_map.objective,
         "map": [stage.model_dump(mode="json") for stage in strategy_map.stages],
         "source_receipt": source_input.receipt.model_dump(mode="json") if source_input else None,
         "input_seed_sha256": source_input.seed_sha256 if source_input else None,
         "experiment": experiment.model_dump(mode="json") if experiment else None,
+        "discovery_comparison": discovery.model_dump(mode="json") if discovery else None,
+        "reviews": reviewed.model_dump(mode="json"),
     }
     return StrategyArtifact.model_validate(
-        {**content, "generation": _generation(content), "source_input": source_input}
+        {
+            **content,
+            "generation": _generation(content),
+            "source_input": source_input,
+            "discovery_input": discovery_input,
+        }
     )
 
 
@@ -140,7 +212,7 @@ def publish_strategy_view(artifact: StrategyArtifact, *, now: datetime) -> Strat
         raise ValueError("strategy publication time must be timezone-aware")
     return StrategyView.model_validate(
         {
-            **artifact.model_dump(mode="python", exclude={"source_input"}),
+            **artifact.model_dump(mode="python", exclude={"source_input", "discovery_input"}),
             "published_at": now.astimezone(UTC),
         }
     )

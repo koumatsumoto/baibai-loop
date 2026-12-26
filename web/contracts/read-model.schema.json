@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 24,
+  "schemaVersion": 25,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -493,6 +493,184 @@
       "title": "DashboardView",
       "type": "object"
     },
+    "DiscoveryMethodCaseResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "pattern": "^[A-Z0-9]{4}$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "company_name": {
+          "minLength": 1,
+          "title": "Company Name",
+          "type": "string"
+        },
+        "reported": {
+          "$ref": "#/$defs/ReportedAnnualCashView"
+        },
+        "interpretation": {
+          "$ref": "#/$defs/HistoricalCashSensitivity"
+        },
+        "prior_lane": {
+          "$ref": "#/$defs/ResearchLane"
+        },
+        "new_lane": {
+          "$ref": "#/$defs/ResearchLane"
+        },
+        "prior_finance_paths_absent": {
+          "title": "Prior Finance Paths Absent",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ticker",
+        "company_name",
+        "reported",
+        "interpretation",
+        "prior_lane",
+        "new_lane",
+        "prior_finance_paths_absent"
+      ],
+      "title": "DiscoveryMethodCaseResult",
+      "type": "object"
+    },
+    "DiscoveryMethodComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/DiscoveryMethodViewScope"
+        },
+        "counts": {
+          "$ref": "#/$defs/DiscoveryMethodCounts"
+        },
+        "research_case": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryMethodCaseResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "counts",
+        "research_case",
+        "input_sha256"
+      ],
+      "title": "DiscoveryMethodComparison",
+      "type": "object"
+    },
+    "DiscoveryMethodCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "reported_cash_added": {
+          "minimum": 0,
+          "title": "Reported Cash Added",
+          "type": "integer"
+        },
+        "ordinary_added": {
+          "minimum": 0,
+          "title": "Ordinary Added",
+          "type": "integer"
+        },
+        "nonpublic_event_overlap": {
+          "minimum": 0,
+          "title": "Nonpublic Event Overlap",
+          "type": "integer"
+        },
+        "prior_finance_paths_absent": {
+          "minimum": 0,
+          "title": "Prior Finance Paths Absent",
+          "type": "integer"
+        },
+        "lane_changed": {
+          "minimum": 0,
+          "title": "Lane Changed",
+          "type": "integer"
+        },
+        "changed_to_research": {
+          "minimum": 0,
+          "title": "Changed To Research",
+          "type": "integer"
+        },
+        "changed_to_input_review": {
+          "minimum": 0,
+          "title": "Changed To Input Review",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reported_cash_added",
+        "ordinary_added",
+        "nonpublic_event_overlap",
+        "prior_finance_paths_absent",
+        "lane_changed",
+        "changed_to_research",
+        "changed_to_input_review"
+      ],
+      "title": "DiscoveryMethodCounts",
+      "type": "object"
+    },
+    "DiscoveryMethodViewScope": {
+      "additionalProperties": false,
+      "properties": {
+        "market": {
+          "const": "JP",
+          "title": "Market",
+          "type": "string"
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "population_count": {
+          "exclusiveMinimum": 0,
+          "title": "Population Count",
+          "type": "integer"
+        },
+        "before_method": {
+          "const": "opportunity-discovery-v3",
+          "title": "Before Method",
+          "type": "string"
+        },
+        "after_method": {
+          "const": "opportunity-discovery-v4",
+          "title": "After Method",
+          "type": "string"
+        },
+        "before_published_at": {
+          "format": "date-time",
+          "title": "Before Published At",
+          "type": "string"
+        },
+        "after_published_at": {
+          "format": "date-time",
+          "title": "After Published At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "market",
+        "as_of",
+        "population_count",
+        "before_method",
+        "after_method",
+        "before_published_at",
+        "after_published_at"
+      ],
+      "title": "DiscoveryMethodViewScope",
+      "type": "object"
+    },
     "ExecutionView": {
       "properties": {
         "ticker": {
@@ -561,6 +739,44 @@
         "purchase_lots"
       ],
       "title": "ExecutionView",
+      "type": "object"
+    },
+    "HistoricalCashSensitivity": {
+      "additionalProperties": false,
+      "description": "A particular researcher's retrospective adjustment, not a recorded fact.",
+      "properties": {
+        "cash_after_adjustments_yen": {
+          "title": "Cash After Adjustments Yen",
+          "type": "integer"
+        },
+        "prior_year_cash_after_adjustments_yen": {
+          "title": "Prior Year Cash After Adjustments Yen",
+          "type": "integer"
+        },
+        "adjustment_basis": {
+          "minLength": 1,
+          "title": "Adjustment Basis",
+          "type": "string"
+        },
+        "decision_question": {
+          "minLength": 1,
+          "title": "Decision Question",
+          "type": "string"
+        },
+        "research_conclusion": {
+          "minLength": 1,
+          "title": "Research Conclusion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cash_after_adjustments_yen",
+        "prior_year_cash_after_adjustments_yen",
+        "adjustment_basis",
+        "decision_question",
+        "research_conclusion"
+      ],
+      "title": "HistoricalCashSensitivity",
       "type": "object"
     },
     "HoldingView": {
@@ -1237,6 +1453,75 @@
       "title": "ReferenceCounts",
       "type": "object"
     },
+    "ReportedAnnualCashView": {
+      "additionalProperties": false,
+      "description": "Same-filing reported cash amounts, not ordinary-shareholder cash.",
+      "properties": {
+        "source_doc_id": {
+          "pattern": "^S[0-9A-Z]{7}$",
+          "title": "Source Doc Id",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "consolidation_basis": {
+          "enum": [
+            "consolidated",
+            "non_consolidated"
+          ],
+          "title": "Consolidation Basis",
+          "type": "string"
+        },
+        "operating_cash_yen": {
+          "title": "Operating Cash Yen",
+          "type": "integer"
+        },
+        "capex_yen": {
+          "minimum": 0,
+          "title": "Capex Yen",
+          "type": "integer"
+        },
+        "cash_after_capex_yen": {
+          "title": "Cash After Capex Yen",
+          "type": "integer"
+        },
+        "reported_cash_yield": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Reported Cash Yield",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_doc_id",
+        "period_start",
+        "period_end",
+        "consolidation_basis",
+        "operating_cash_yen",
+        "capex_yen",
+        "cash_after_capex_yen",
+        "reported_cash_yield"
+      ],
+      "title": "ReportedAnnualCashView",
+      "type": "object"
+    },
+    "ResearchLane": {
+      "enum": [
+        "alternative_financial_research",
+        "conditional_event_research",
+        "growth_research",
+        "input_review",
+        "no_current_hypothesis"
+      ],
+      "type": "string"
+    },
     "ReservationView": {
       "properties": {
         "reservation_id": {
@@ -1444,6 +1729,38 @@
       "title": "StrategyPolicy",
       "type": "object"
     },
+    "StrategyReviews": {
+      "additionalProperties": false,
+      "description": "One review per result; null in a private draft before review.",
+      "properties": {
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "policy",
+        "discovery"
+      ],
+      "title": "StrategyReviews",
+      "type": "object"
+    },
     "StrategyScope": {
       "additionalProperties": false,
       "description": "One comparable recorded slice, not the whole market or historical backtest.",
@@ -1607,11 +1924,10 @@
     },
     "StrategyView": {
       "additionalProperties": false,
-      "description": "The current authenticated view, without the private reduced input.",
+      "description": "The current authenticated view, without the private reduced inputs.",
       "properties": {
         "schema_version": {
-          "const": 1,
-          "default": 1,
+          "const": 2,
           "title": "Schema Version",
           "type": "integer"
         },
@@ -1662,6 +1978,19 @@
             }
           ]
         },
+        "discovery_comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryMethodComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviews": {
+          "$ref": "#/$defs/StrategyReviews"
+        },
         "generation": {
           "pattern": "^[a-f0-9]{64}$",
           "title": "Generation",
@@ -1681,10 +2010,46 @@
         "source_receipt",
         "input_seed_sha256",
         "experiment",
+        "discovery_comparison",
+        "reviews",
         "generation",
         "published_at"
       ],
       "title": "StrategyView",
+      "type": "object"
+    },
+    "TrialReview": {
+      "additionalProperties": false,
+      "description": "An authored strategy judgment. It neither chooses trades nor adopts a rule.",
+      "properties": {
+        "comparison_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Comparison Sha256",
+          "type": "string"
+        },
+        "conclusion": {
+          "minLength": 1,
+          "title": "Conclusion",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "next_action": {
+          "minLength": 1,
+          "title": "Next Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "comparison_sha256",
+        "conclusion",
+        "reason",
+        "next_action"
+      ],
+      "title": "TrialReview",
       "type": "object"
     },
     "WarningView": {

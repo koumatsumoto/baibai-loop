@@ -21,6 +21,7 @@ it.each([
   [formatHoldingPnlPct(-0.04), '0.', '0', '%未満'],
   [formatProbability('0.9998'), '99.', '9', '%超'],
   ['20.00円', '20.', '00', '円'],
+  ['7.42億円', '7.', '42', '億円'],
 ])('scales only the already formatted fractional digits in %s', (text, prefix, fraction, suffix) => {
   const html = renderToStaticMarkup(createElement(NumericText, { text, className: 'text-right' }))
   expect(html).toBe(`<span class="type-numeric text-right">${prefix}<span class="numeric-fraction">${fraction}</span>${suffix}</span>`)
@@ -28,7 +29,7 @@ it.each([
 })
 
 it.each([
-  formatYen(1234567), '6.1%\n', '—', '未算出', '2026-12-17', 'TAP.B', '41/2', '1.25%程度を想定', '2.0% ～ 7.5%',
+  formatYen(1234567), '6.1%\n', '—', '未算出', '2026-12-17', 'TAP.B', '41/2', '1.25%程度を想定', '2.0% ～ 7.5%', '7.42億円から1.23億円',
 ])('does not split an integer, absence, identifier, date, label, or composite value (%s)', text => {
   const html = renderToStaticMarkup(createElement(NumericText, { text }))
   expect(html).toBe(`<span class="type-numeric">${text}</span>`)
