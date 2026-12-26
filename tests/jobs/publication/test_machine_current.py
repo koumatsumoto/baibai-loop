@@ -1,5 +1,6 @@
 """The current head switches a complete pair, or leaves the preceding pair readable."""
 
+import gzip
 import hashlib
 import json
 import sqlite3
@@ -7,12 +8,16 @@ from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from botocore.exceptions import ClientError
 from tests.helpers.lake_release import lake as lake
 from tests.helpers.lake_release import market_store
-from tests.helpers.model_generation import publish_machine_generation
+from tests.helpers.model_generation import (
+    publish_machine_generation,
+    seed_previous_selection_method,
+)
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
@@ -484,6 +489,73 @@ def test_current_identity_is_not_latest_asof_with_more_recent_retained_selection
         assert (
             machine.require_runs_publication(pair.current.pointer, pair.runs) == chosen.generation
         )
+        prior = machine.require_runs_model_base(pair.current.pointer, pair.runs)
+        assert prior.generation == chosen.generation
+        assert prior.selection_id == selection
+
+
+@pytest.mark.parametrize(
+    "damage", ["multiple", "generation", "method", "universe", "origin", "clock"]
+)
+def test_prior_lineage_does_not_admit_an_ambiguous_or_mismatched_publication(tmp_path, damage):
+    pointer = _lake("prior")
+    _, runs = _files(tmp_path, pointer)
+    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v3")
+    with closing(sqlite3.connect(runs)) as db, db:
+        if damage == "multiple":
+            db.execute(
+                "INSERT INTO screening_selection(selection_id,generation_id,published_at,payload_gzip) "
+                "SELECT 'other-selection',generation_id,published_at,payload_gzip "
+                "FROM screening_selection WHERE selection_id=?",
+                (identity,),
+            )
+        elif damage == "origin":
+            (header,) = db.execute("SELECT header FROM model_generation").fetchone()
+            body = json.loads(header)
+            body["inputs"]["market"]["sha256"] = "f" * 64
+            db.execute("UPDATE model_generation SET header=?", (json.dumps(body),))
+        elif damage == "clock":
+            db.execute("UPDATE screening_selection SET published_at='2026-01-05T12:00:00'")
+        else:
+            (payload,) = db.execute("SELECT payload_gzip FROM screening_selection").fetchone()
+            body = json.loads(gzip.decompress(payload))
+            if damage == "generation":
+                body["generation_id"] = "models-other"
+            elif damage == "method":
+                body["result"]["policy"]["method"] = "foreign-method"
+            else:
+                body["universe_tickers"] = ["other"]
+            db.execute(
+                "UPDATE screening_selection SET payload_gzip=?",
+                (gzip.compress(json.dumps(body).encode()),),
+            )
+    before = runs.read_bytes()
+    with pytest.raises(LakePublishError, match="selected"):
+        machine.require_runs_model_base(pointer, runs)
+    assert runs.read_bytes() == before
+
+
+def test_prior_lineage_does_not_interpret_older_policy_rows(tmp_path):
+    pointer = _lake("prior")
+    _, runs = _files(tmp_path, pointer)
+    identity = seed_previous_selection_method(runs, "models-prior", "opportunity-discovery-v3")
+    with closing(sqlite3.connect(runs)) as db, db:
+        (payload,) = db.execute("SELECT payload_gzip FROM screening_selection").fetchone()
+        body = json.loads(gzip.decompress(payload))
+        # The lineage reader has no use for older result-row semantics.
+        body["result"]["rows"] = [{"predecessor": "not a current candidate record"}]
+        db.execute(
+            "UPDATE screening_selection SET payload_gzip=?",
+            (gzip.compress(json.dumps(body).encode()),),
+        )
+    before = runs.read_bytes()
+    base = machine.require_runs_model_base(pointer, runs)
+    assert base.selection_id == identity
+    assert base.generation.generation_id == "models-prior"
+    with pytest.raises(LakePublishError, match="selected Lake release"):
+        machine.require_runs_publication(pointer, runs)
+    assert read_publication(path=runs, selection_id=identity) is None
+    assert runs.read_bytes() == before
 
 
 class ReadStore(MemoryR2Store):
@@ -799,6 +871,70 @@ def _patch_machine_pull_transport(monkeypatch, store):
     )
 
 
+def test_daily_pull_reports_actual_previous_selection_but_full_pull_requires_current_policy(
+    incumbent, tmp_path, monkeypatch, capsys
+):
+    store, old, _ = incumbent
+    assert old.machine is not None
+    synthetic = tmp_path / "previous-policy.sqlite"
+    synthetic.write_bytes(store.get_bytes(old.machine.runs.key))
+    identity = seed_previous_selection_method(
+        synthetic, f"models-{old.release_id}", "opportunity-discovery-v3"
+    )
+    # The fake R2 pair is an exact prior-policy publication, not a mutation of
+    # any real Machine data; both ETag and size describe the predecessor bytes.
+    store.store_object(
+        old.machine.runs.key, synthetic.read_bytes(), content_type="application/vnd.sqlite3"
+    )
+    stored = store.head(old.machine.runs.key)
+    member = old.machine.runs.model_copy(update={"etag": stored.etag, "size": stored.size})
+    previous = old.model_copy(update={"machine": old.machine.model_copy(update={"runs": member})})
+    store.store_object(HEAD, canonical_lake_model_bytes(previous))
+    with (
+        pytest.raises(LakePublishError, match="selected Lake release"),
+        pull_current_machine(store, store, directory=tmp_path / "full"),
+    ):
+        pytest.fail("full pull exposed a retired policy")
+    _patch_machine_pull_transport(monkeypatch, store)
+    handle = SimpleNamespace(purpose="daily")
+    checks = []
+    monkeypatch.setattr(machine_pull, "_load_handle", lambda path: handle)
+    monkeypatch.setattr(machine_pull, "verify_held", lambda _store, item: checks.append(item))
+    market = tmp_path / "work/market.sqlite"
+    runs = tmp_path / "work/runs.sqlite"
+    argv = [
+        "pull",
+        "--mode",
+        "daily",
+        "--runs",
+        str(runs),
+        "--market",
+        str(market),
+        "--mirror",
+        str(tmp_path / "mirror"),
+        "--bucket",
+        "fake-stores",
+        "--lease-handle",
+        str(tmp_path / "lease"),
+    ]
+    handle.purpose = "other"
+    assert machine_pull.main(argv) == 1
+    assert "LeaseError" in capsys.readouterr().err
+    assert not checks
+    assert not runs.exists()
+    handle.purpose = "daily"
+    assert machine_pull.main(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["selection_id"] == identity
+    assert report["generation_id"] == f"models-{old.release_id}"
+    assert (
+        report["model_as_of"]
+        == machine.require_runs_model_base(previous, runs).generation.as_of.isoformat()
+    )
+    assert checks == [handle, handle]
+    assert runs.read_bytes() == synthetic.read_bytes()
+
+
 def test_daily_cli_pins_old_origin_during_the_later_hydrate(
     incumbent,
     tmp_path,
@@ -808,7 +944,7 @@ def test_daily_cli_pins_old_origin_during_the_later_hydrate(
     store, old, _ = incumbent
     new = _candidate(store, tmp_path, "later")
     _patch_machine_pull_transport(monkeypatch, store)
-    handle = object()
+    handle = SimpleNamespace(purpose="daily")
     checks = []
     monkeypatch.setattr(machine_pull, "_load_handle", lambda path: handle)
     monkeypatch.setattr(machine_pull, "verify_held", lambda _store, item: checks.append(item))

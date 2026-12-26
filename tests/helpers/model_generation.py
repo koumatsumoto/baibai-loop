@@ -1,6 +1,7 @@
 """モデル保存と現行候補政策の接続を調べる有限の合成入力。"""
 
 import gzip
+import json
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
@@ -173,3 +174,20 @@ def publish_machine_generation(
             discovery_publication_id(metadata.generation_id),
             evaluate_discovery_rows(metadata, tickers=("1234",), rows={}),
         )
+
+
+def seed_previous_selection_method(path: Path, generation_id: str, method: str) -> str:
+    """A finite predecessor wire for testing policy transition, never a real migration."""
+    old_id = discovery_publication_id(generation_id)
+    prior_id = f"selection-{generation_id}-{method}"
+    with closing(sqlite3.connect(path)) as connection, connection:
+        (payload,) = connection.execute(
+            "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (old_id,)
+        ).fetchone()
+        body = json.loads(gzip.decompress(payload))
+        body["result"]["policy"]["method"] = method
+        connection.execute(
+            "UPDATE screening_selection SET selection_id=?,payload_gzip=? WHERE selection_id=?",
+            (prior_id, gzip.compress(json.dumps(body).encode(), mtime=0), old_id),
+        )
+    return prior_id

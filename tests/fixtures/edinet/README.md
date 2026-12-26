@@ -152,3 +152,16 @@ Saved type=5 original archives only (no new retrieval). `cash_evidence/` contain
 | S100ZOFZ / 2122 | `e0b1e4e5f40c79d1f718dac642fe87750b669478c8ccc8dcd833be20941a148f` | FY separate paid −198,571,000, refund +67,536,000 and equity-method dividends +29,351,000 |
 | S100ZOAI / 4769 | `6fb97b2543a929fbb5c7b29f7bdf4012e09ed7811686ec66cc0ad8175b7947b5` | FY consolidated tax paid −218,025,000, JGAAP shared receipts +83,422,000 |
 | S100Z38M / 3426 | `e455736fc12206ac1f881a6131a5098e9f4b6caf247350ab0cff4ce7fbc74a77` | FY standalone net tax −188,447,000, JGAAP shared receipts +56,480,000 |
+
+### On-demand comparable cash periods
+
+`cash_bridge/` contains relevant, unaltered native DEI and standard cash-flow rows from four saved type=5 pairs (no new retrieval). Each company reports Japan GAAP consolidated FY2025-04-01 to 2026-03-31 and H1 2026-04-01 to 2026-09-30 with comparative H1 2025. The original ZIP identity is shown below; reduced fixture ZIPs have their own digest and use the cover-page filing date with a test clock, not a claim of the true filing timestamp.
+
+| Ticker | FY doc / original ZIP SHA256 | H1 doc / original ZIP SHA256 | Exact-source comparison |
+| --- | --- | --- | --- |
+| 1826 | S100YILD / `488aa7fa7c26db631e47d772f4001b7742007583532640851fcf3e0bcea059cc` | S100ZE2Y / `a9de275fa982e45ad1c794c4f0be74d78dff3f2f517a7380ca0c5e259b900b7a` | Tax net −524m, shared receipts +14m and paid interest −31m TTM |
+| 8769 | S100YKPM / `e0a9e47ec7c7b2ac86bd542d07d78c3147f6af042e8ed9f33328809482134541` | S100ZHCM / `b3565917cb6ed894146c5438efb1dfb2a68e9d3e5af5f9d1deeb5d92071bc132` | Tax net −156.618m, shared receipts +24.547m, paid interest −20.019m |
+| 9534 | S100YGOL / `77879d1ac9a5b222fc125e175e669603f543f222f4ed7c49c69d1c79e70c6dfe` | S100ZEYP / `aca0ea1402f4f8a597863b88a32919fe6e4e047b940d055da6ee9c426042cb09` | FY split tax paid/refund versus H1 tax net; no same-concept tax TTM |
+| 9537 | S100YIW6 / `2961417df383c49199697d8223336d2410bd22c86e2697dba197df728d67381d` | S100ZEJJ / `f65220d7eb6a4b0a6fba65be9866472e85d896b7e902b2314842ff59341ca920` | Tax paid −898.469m, shared receipts +195.549m; current interest nil, not zero |
+
+Amounts are signed JPY millions (m). Exact qualified concept, reported pay/receive sign, period and role are retained. JGAAP shared interest/payment concepts do not assert one statement section or an additive cash adjustment.

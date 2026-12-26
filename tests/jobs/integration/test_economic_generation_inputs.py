@@ -11,6 +11,7 @@ from tests.helpers.financial_native import seed_empty_financial
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_calendar
+from tests.helpers.model_generation import seed_previous_selection_method
 from tests.helpers.price_native import seed_prices
 from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.helpers.tradingview_market import CLOCK, capture
@@ -34,6 +35,7 @@ from baibai_engine.machine_analysis.screening.discovery_contract import Discover
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key
+from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
 from baibai_jobs.cli import main as jobs_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.machine_current import require_market_origin, require_runs_publication
@@ -301,6 +303,7 @@ def test_economic_fixed_input_failure_does_not_publish_generation_or_lake(
         "identical",
         "git-only",
         "producer-recipe-changed",
+        "prior-selection-method",
         "prior-recipe-missing",
         "new-economic",
         "new-price",
@@ -344,6 +347,29 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
     assert base.pointer is not None
     before = require_runs_publication(base.pointer, args["runs"])
     assert before.producer_recipe_sha256 == (None if mode == "prior-recipe-missing" else "a" * 64)
+    if mode == "prior-selection-method":
+        assert base.pointer.machine is not None
+        pointer = base.pointer
+        seed_previous_selection_method(
+            args["runs"], before.generation_id, "opportunity-discovery-v3"
+        )
+        # Represent the older publication on the synthetic store, including its
+        # exact immutable transfer identity. The previous producer recipe is
+        # deliberately equal, so policy identity itself must prevent retention.
+        key = pointer.machine.runs.key
+        store.store_object(key, args["runs"].read_bytes(), content_type="application/vnd.sqlite3")
+        member = store.head(key)
+        old_runs = pointer.machine.runs.model_copy(
+            update={"etag": member.etag, "size": member.size}
+        )
+        previous = pointer.model_copy(
+            update={"machine": pointer.machine.model_copy(update={"runs": old_runs})}
+        )
+        store.store_object(current_release_pointer_key(), canonical_lake_model_bytes(previous))
+        base = job.read_machine_current(store)
+        monkeypatch.setattr(
+            job, "can_retain_current", lambda **_: pytest.fail("prior policy cannot be retained")
+        )
     if mode == "git-only":
         monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "b" * 40)
     if mode == "producer-recipe-changed":
@@ -503,6 +529,9 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
         assert current.pointer is not None
         after = require_runs_publication(current.pointer, args["runs"])
         assert after.as_of == DAY
+        if mode == "prior-selection-method":
+            assert result["selection_method"] == "opportunity-discovery-v4"
+            assert result["selection_id"].endswith("-opportunity-discovery-v4")
         assert after.producer_recipe_sha256 == (
             "b" * 64 if mode == "producer-recipe-changed" else "a" * 64
         )

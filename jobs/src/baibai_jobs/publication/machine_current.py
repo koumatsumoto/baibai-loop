@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import logging
 import tempfile
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
+from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 from typing import Protocol
@@ -16,7 +18,10 @@ from uuid import uuid4
 
 from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
-from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.machine_analysis.screening.selection_query import (
+    parse_selection_json,
+    read_publication,
+)
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     ImmutableMultipartWriter,
@@ -39,6 +44,7 @@ from baibai_engine.storage.snapshots.release import (
     machine_member_key,
 )
 from baibai_engine.storage.snapshots.sources import upload_checksums
+from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     read_lake_store_origin,
@@ -152,19 +158,92 @@ def require_market_origin(pointer: LakeReleasePointer, market: Path) -> None:
         raise LakePublishError("Market origin differs from the selected Lake release")
 
 
-def require_runs_publication(pointer: LakeReleasePointer, runs: Path) -> GenerationMetadata:
-    generation_id, selection_id = machine_publication_ids(pointer)
-    stored = read_publication(path=runs, selection_id=selection_id)
-    if stored is None or stored.generation.generation_id != generation_id:
-        raise LakePublishError("Runs lacks the selection for the selected Lake release")
-    market = stored.generation.inputs.get("market")
+def _require_runs_generation(pointer: LakeReleasePointer, generation: GenerationMetadata) -> None:
+    market = generation.inputs.get("market")
     if (
-        market is None
+        generation.generation_id != f"models-{pointer.release_id}"
+        or generation.market != "JP"
+        or market is None
         or market.kind != "lake_release"
         or market.reference != pointer.release_id
         or market.sha256 != pointer.manifest_sha256
     ):
         raise LakePublishError("Runs generation differs from the selected Lake release")
+
+
+@dataclass(frozen=True, slots=True)
+class RunsModelBase:
+    """The previous fixed generation and its actual saved selection identity."""
+
+    generation: GenerationMetadata
+    selection_id: str
+
+
+def require_runs_model_base(pointer: LakeReleasePointer, runs: Path) -> RunsModelBase:
+    """Read prior lineage for daily generation, without executing a saved policy.
+
+    The selected Lake release fixes the generation, not today's discovery method
+    or a latest-date lookup. A policy change must be able to generate its own new
+    selection from this prior input. The old rows are never research candidates
+    here; only the existing envelope and its one persisted identity are read.
+    """
+    if not runs.is_file():
+        raise LakePublishError("Runs lacks the selection for the selected Lake release")
+    generation_id = f"models-{pointer.release_id}"
+    with closing(connect_read_only(runs)) as connection:
+        connection.execute("BEGIN")
+        rows = connection.execute(
+            "SELECT g.header,g.as_of,g.evaluation_time, "
+            "s.selection_id,s.published_at,s.payload_gzip "
+            "FROM model_generation g JOIN screening_selection s USING(generation_id) "
+            "WHERE g.generation_id=?",
+            (generation_id,),
+        ).fetchmany(2)
+    if len(rows) != 1:
+        raise LakePublishError("Runs lacks one selection for the selected Lake release")
+    header, as_of, evaluation_time, selection_id, published_at, compressed = rows[0]
+    generation = GenerationMetadata.model_validate_json(header)
+    _require_runs_generation(pointer, generation)
+    evaluated, published = (
+        datetime.fromisoformat(evaluation_time),
+        datetime.fromisoformat(published_at),
+    )
+    if (
+        evaluated.utcoffset() is None
+        or published.utcoffset() is None
+        or generation.evaluation_time != evaluated
+        or generation.as_of != date.fromisoformat(as_of)
+    ):
+        raise LakePublishError("Runs publication clock differs from the selected generation")
+    envelope = parse_selection_json(gzip.decompress(compressed))
+    if not isinstance(envelope, dict):
+        raise LakePublishError("Runs selection envelope differs from the selected generation")
+    result = envelope.get("result")
+    policy = result.get("policy") if isinstance(result, dict) else None
+    method = policy.get("method") if isinstance(policy, dict) else None
+    if (
+        not isinstance(method, str)
+        or not method
+        or selection_id != f"selection-{generation_id}-{method}"
+        or envelope.get("generation_id") != generation_id
+        or envelope.get("universe_tickers")
+        != sorted(
+            ticker
+            for ticker, definition in generation.subject_plan.items()
+            if definition.scope == "stock"
+        )
+    ):
+        raise LakePublishError("Runs selection envelope differs from the selected generation")
+    return RunsModelBase(generation, selection_id)
+
+
+def require_runs_publication(pointer: LakeReleasePointer, runs: Path) -> GenerationMetadata:
+    """Serve or stage only a complete selection of the current policy."""
+    generation_id, selection_id = machine_publication_ids(pointer)
+    stored = read_publication(path=runs, selection_id=selection_id)
+    if stored is None or stored.generation.generation_id != generation_id:
+        raise LakePublishError("Runs lacks the selection for the selected Lake release")
+    _require_runs_generation(pointer, stored.generation)
     return stored.generation
 
 

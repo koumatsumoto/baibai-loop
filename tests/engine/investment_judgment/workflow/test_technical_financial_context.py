@@ -56,7 +56,7 @@ def test_named_comparison_uses_its_publication_without_promoting_the_comparison(
                 for t in stocks
             },
         )
-        selection_id = f"selection-{fixed.generation_id}-opportunity-discovery-v3"
+        selection_id = f"selection-{fixed.generation_id}-opportunity-discovery-v4"
         ScreeningSelectionStore(runs).publish(selection_id, source)
         now = read_publication(path=runs, selection_id=selection_id).published_at + timedelta(
             seconds=1

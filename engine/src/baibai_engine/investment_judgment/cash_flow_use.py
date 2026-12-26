@@ -7,40 +7,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-# 業種不明を「非金融」と扱わない。J-QuantsのS33Nmには半角の中点もある。
-_OPERATING_SECTORS = frozenset(
-    [
-        "水産・農林業",
-        "鉱業",
-        "建設業",
-        "食料品",
-        "繊維製品",
-        "パルプ・紙",
-        "化学",
-        "医薬品",
-        "石油・石炭製品",
-        "ゴム製品",
-        "ガラス・土石製品",
-        "鉄鋼",
-        "非鉄金属",
-        "金属製品",
-        "機械",
-        "電気機器",
-        "輸送用機器",
-        "精密機器",
-        "その他製品",
-        "電気・ガス業",
-        "陸運業",
-        "海運業",
-        "空運業",
-        "倉庫・運輸関連業",
-        "情報・通信業",
-        "卸売業",
-        "小売業",
-        "不動産業",
-        "サービス業",
-    ]
+from baibai_engine.machine_analysis.models.market_context.sector_observation import (
+    observed_sector_33,
+    operating_cash_sector,
 )
+
 _LIMITS = {
     "銀行業": (
         "bank_funding_flows",
@@ -93,25 +64,9 @@ class CashFlowLimit:
 
 def cash_flow_limit(market: object, *, ticker: str, known_on: date) -> CashFlowLimit | None:
     """判断時点で取得済みの個社の業種だけを使い、価格日とは照合しない。"""
-    master = market.get("master") if isinstance(market, Mapping) else None
-    sector = day = None
-    if (
-        isinstance(market, Mapping)
-        and market.get("ticker", ticker) == ticker
-        and isinstance(master, Mapping)
-        and master.get("ticker", ticker) == ticker
-    ):
-        stamp, raw = master.get("snapshot_date"), master.get("sector_33")
-        if isinstance(stamp, str) and isinstance(raw, str):
-            try:
-                measured = date.fromisoformat(stamp)
-            except ValueError:
-                pass
-            else:
-                if measured <= known_on and raw.strip():
-                    sector, day = raw.strip(), measured.isoformat()
+    sector, day = observed_sector_33(market, ticker=ticker, known_on=known_on)
     label = sector.replace("･", "・").replace("、", "・") if sector else None
-    if label in _OPERATING_SECTORS:
+    if operating_cash_sector(sector):
         return None
     reason, reading = (
         _OTHER_FINANCE

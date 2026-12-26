@@ -10,7 +10,6 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 
 from baibai_engine.storage.filesystem import fsync_directory
@@ -37,11 +36,13 @@ from baibai_engine.storage.sqlite.snapshot import validate_snapshot
 from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
 from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION
 from baibai_jobs.publication.datasets import LAKE_DATASETS
-from baibai_jobs.publication.lease import _load_handle, verify_held
+from baibai_jobs.publication.lease import LeaseError, _load_handle, verify_held
 from baibai_jobs.publication.machine_current import (
     MachineMemberUnavailable,
+    RunsModelBase,
     machine_publication_ids,
     require_market_origin,
+    require_runs_model_base,
     require_runs_publication,
 )
 from baibai_jobs.publication.policy import release_policy_for_profile
@@ -55,7 +56,7 @@ class PulledMachine:
     release: FixedRelease
     market: Path
     runs: Path | None
-    model_as_of: date | None = None
+    model_base: RunsModelBase | None = None
 
 
 def resolve_machine_lake(
@@ -75,6 +76,7 @@ def pull_current_machine(
     *,
     directory: Path,
     portfolio_only: bool = False,
+    daily_preflight: bool = False,
 ) -> Iterator[PulledMachine]:
     """Expose no working files until every requested member has been accepted together.
 
@@ -113,11 +115,16 @@ def pull_current_machine(
             if validate_snapshot(market) != SQLITE_SCHEMA_VERSION:
                 raise sqlite3.DatabaseError("current Market requires the current SQLite schema")
             require_market_origin(pointer, market)
-            model_as_of = None
+            model_base = None
             if runs is not None:
                 validate_snapshot(runs)
-                model_as_of = require_runs_publication(pointer, runs).as_of
-            yield PulledMachine(before, release, market, runs, model_as_of)
+                if daily_preflight:
+                    model_base = require_runs_model_base(pointer, runs)
+                else:
+                    generation = require_runs_publication(pointer, runs)
+                    _, selection_id = machine_publication_ids(pointer)
+                    model_base = RunsModelBase(generation, selection_id)
+            yield PulledMachine(before, release, market, runs, model_base)
             return
 
 
@@ -169,6 +176,8 @@ def _install_working_files(pulled: PulledMachine, *, market: Path, runs: Path | 
 
 def _pull(args: argparse.Namespace) -> dict[str, object]:
     handle = None if args.lease_handle is None else _load_handle(args.lease_handle)
+    if handle is not None and handle.purpose != "daily":
+        raise LeaseError("daily preflight requires the daily publication lease")
     with (
         closing(Boto3R2Store(bucket=args.bucket)) as store,
         open_lake_source(mirror=args.mirror, bucket=args.bucket) as source,
@@ -181,6 +190,7 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
             source,
             directory=args.market.parent,
             portfolio_only=args.mode == "portfolio",
+            daily_preflight=args.mode == "daily",
         ) as pulled:
             hydrated_datasets = 0
             if session is not None:
@@ -205,13 +215,11 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
                 "hydrated_datasets": hydrated_datasets,
             }
             if pulled.runs is not None:
-                assert pulled.current.pointer is not None
-                generation, selection = machine_publication_ids(pulled.current.pointer)
-                assert pulled.model_as_of is not None
+                assert pulled.model_base is not None
                 result.update(
-                    generation_id=generation,
-                    selection_id=selection,
-                    model_as_of=pulled.model_as_of.isoformat(),
+                    generation_id=pulled.model_base.generation.generation_id,
+                    selection_id=pulled.model_base.selection_id,
+                    model_as_of=pulled.model_base.generation.as_of.isoformat(),
                 )
             return result
 

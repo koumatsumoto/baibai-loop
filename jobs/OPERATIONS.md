@@ -249,7 +249,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。多数の行を手元で比較する場合は、日本株の選んだ問い、または米国株の `universe`・`input_gap` に `--all-screening-rows --out <local.json>` を足せば、固定した同じ選抜の全行を1回で保存できる。標準出力には世代・選抜ID、件数と保存先だけを返す。米国株の候補は `subjects[].admits_research` で取り出し、モデル根拠は従来通り個社のコマンドで調べる。財務を含む `universe` の全行から問いを重ねて絞る場合は、`admits_research=true` のうち、増益は `financial.growth.matched_paths` に `profit_growth`、営業回復は同欄に `operating_recovery` または `financial.operating_recovery` が非null、`financial_only`（テクニカル未判定も含む）は `technical_state != matched` の行を選ぶ（[正式な問いの絞り込み](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)と同じ条件）。この索引比較だけなら個社モデル付きの各ページを繰り返し読まず、証券IDで重複を除いてから個社の根拠を調べる。通常のページ操作と選抜・順位は変えない。
 
-日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
+日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。 `--discovery-question reported_cash_generation` では利益や成長とは独立した設備取得後の年次報告CFを探せる。分子の年度・連結範囲・実際に普通株へ残り続ける額を[同じ書類から調べる](../docs/reference/screening-runtime.md#candidate-discovery)。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
 
 米国株で続きを調べるには、同じRuns・問いを使い、初回応答の `research_as_of`、`input_known_at`、`screening_selection_id` と直前の `next_page` を渡す。対応する世代は選抜IDから決まる。別の記録の世代と照合したい場合だけ `--generation-id` を指定する。
 
@@ -276,7 +276,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 日本株の法定原本を探すときは、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）を使い、[EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) のように文書IDから直接たどる。照会した原本の会計範囲・対象期・提出時刻を確かめ、保存されていない期間は別に調べる。
 
-日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で選抜は変えない。
+日本株の中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。日次は固定原本の参照だけを保持する。固定した世代に同一の発行体・連単・会計基準（日本基準／IFRS）の直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。法人税の支払・還付・純額や利息等の符号付き報告科目は各期別に示し、3期全て同じ標準科目で確認できた値だけをTTMの補足とする。これは報告FCFや維持投資後の普通株主現金ではない。日本基準の兼用科目の区分、税の純額と内訳、期限・訂正・証拠不明は原典を確認し、別の科目を自動合算・控除しない。通常読取は通信せず、補助額の欠測で選抜は変えない。
 
 日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。固定releaseの部分復元等で、非空の当日受領記録があっても日足行が全部ない場合は、`retained_jp_price_rows_unavailable` が返る（銘柄の終値なしとは別）。照合済みの日足を持つ作業コピーか、下記の取得済み原本を使う。
 
@@ -370,7 +370,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
 
 Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。日次の `model-integration` だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。
 
-新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
+新しいRunsの日本株には、そのreleaseのGenerationと現行政策のSelectionだけを入れる。日次の直前版は、固定releaseのGenerationと実際に保存された一つのSelection識別子を入力系譜として読む。政策変更前の候補本文を現行の探索には使わず、現行政策のSelectionを生成・公開する。遅着入力でも識別子が現行政策と異なれば既存世代を維持しない。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
 [運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。
 

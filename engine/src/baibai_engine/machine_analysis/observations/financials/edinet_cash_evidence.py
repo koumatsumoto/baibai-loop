@@ -78,11 +78,11 @@ class EdinetReportedCashFact:
 
     @property
     def role(self) -> CashFlowRole:
-        return _CONCEPTS[self.source_concept][1]
+        return reported_cash_semantics(self.source_concept)[1]
 
     @property
     def kind(self) -> CashFlowKind:
-        return _CONCEPTS[self.source_concept][0]
+        return reported_cash_semantics(self.source_concept)[0]
 
     def evidence_payload(self) -> dict[str, object]:
         # Role and meaning are derived from the source concept, so they cannot
@@ -94,6 +94,11 @@ class EdinetReportedCashFact:
             "role": self.role,
             "kind": self.kind,
         }
+
+
+def reported_cash_semantics(concept: str) -> tuple[CashFlowKind, CashFlowRole]:
+    """One exact source concept owns the economic meaning in both observation and research."""
+    return _CONCEPTS[concept]
 
 
 def reported_cash_concepts(accounting_standard: str) -> tuple[str, ...]:

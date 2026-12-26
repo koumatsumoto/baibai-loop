@@ -1195,7 +1195,7 @@ def test_unknown_discovery_population_does_not_fall_back_to_old_candidate_count(
             "model_count": 5,
             "candidate_count": 2,
             "screening_summary": summary,
-            "selection_method": "opportunity-discovery-v3",
+            "selection_method": "opportunity-discovery-v4",
         }
     ) == ["日本株のモデル生成: 完了 / 件数未確認"]
 

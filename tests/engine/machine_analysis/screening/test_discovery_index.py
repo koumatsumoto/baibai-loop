@@ -44,15 +44,16 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
     assert discovery_index.read_discovery_index(path=path).status == "no_publication"
     meta, compact, identity = fixed(path)
     store = ScreeningSelectionStore(path)
-    seed_retired_header(path, meta.generation_id, "historic", meta.evaluation_time)
+    retired_identity = f"selection-{meta.generation_id}-opportunity-discovery-v3"
+    seed_retired_header(path, meta.generation_id, retired_identity, meta.evaluation_time)
     with monkeypatch.context() as m:
         m.setattr(gzip, "decompress", lambda *_: pytest.fail("legacy lookup opened the full body"))
         none = discovery_index.read_discovery_index(path=path, selection_id="unknown")
         assert none.status == "no_publication"
-        old = discovery_index.read_discovery_index(path=path, selection_id="historic")
+        old = discovery_index.read_discovery_index(path=path, selection_id=retired_identity)
         assert (old.status, old.selection_id, old.generation_id, old.rows) == (
             "noncurrent_index",
-            "historic",
+            retired_identity,
             meta.generation_id,
             (),
         )
@@ -65,7 +66,7 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
         compact.result.rows,
     )
     assert current.universe_tickers == compact.universe_tickers
-    assert identity != "historic"
+    assert identity != retired_identity
     assert (
         discovery_index.read_discovery_index(
             path=path, selection_id=identity, known_at=current.published_at
@@ -90,7 +91,7 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
         discovery_index.read_discovery_index(
             path=path, known_at=meta.evaluation_time.replace(tzinfo=None)
         )
-    assert read_publication(path=path, selection_id="historic", market="JP") is None
+    assert read_publication(path=path, selection_id=retired_identity, market="JP") is None
 
 
 @pytest.mark.parametrize("alteration", ["omit", "extra", "replace"])

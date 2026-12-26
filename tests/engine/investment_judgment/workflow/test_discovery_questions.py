@@ -76,6 +76,7 @@ def test_observed_zero_missing_price_and_non_neutral_coverage_remain_separate():
     counts = {q["key"]: q["company_count"] for q in menu["questions"]}
     assert counts == {
         "earning_power": 1,
+        "reported_cash_generation": 0,
         "operating_recovery": 1,
         "reinvestment": 1,
         "reported_assets": 2,
@@ -210,6 +211,57 @@ def test_existing_capital_and_new_investment_answer_different_questions():
     narrowed = _explore(rows, universe, question="earning_power", page=0, minimum=exact)
     assert narrowed["coordinate_comparison"]["not_comparable"] == 2
     assert narrowed["rows"] == []
+
+
+def test_reported_cash_question_is_independent_and_scope_comparisons_do_not_mix():
+    def cash(scope, value):
+        return {
+            "path_id": "reported_cash_generation",
+            "variant": f"reported_annual_{scope}",
+            "price_group": f"market:reported_annual_fcf:{scope}",
+            "business_group": f"サービス業:reported_annual_fcf_margin:{scope}",
+            "price_value": value,
+            "business_value": 0.1,
+        }
+
+    rows = [
+        observation(
+            "1001",
+            matched_paths={"growth": [], "financial": ["reported_cash_generation"]},
+            coordinates=[cash("consolidated", 0.09)],
+            technical_state="matched",
+        ),
+        observation(
+            "1002",
+            matched_paths={"growth": [], "financial": ["reported_cash_generation"]},
+            coordinates=[cash("non_consolidated", 0.15)],
+        ),
+        observation("1003", matched_paths={"growth": ["profit_growth"], "financial": []}),
+        observation(
+            "1004",
+            matched_paths={"growth": [], "financial": ["reported_cash_generation"]},
+            coordinates=[cash("consolidated", 0.12)],
+            nonpublic_event={},
+        ),
+    ]
+    universe = [r["ticker"] for r in rows]
+    cash_only = _explore(rows, universe, question="reported_cash_generation", page=0)
+    assert [r["ticker"] for r in cash_only["rows"]] == ["1001", "1002"]
+    assert [
+        r["ticker"] for r in _explore(rows, universe, question="earning_power", page=0)["rows"]
+    ] == ["1003"]
+    assert not _explore(rows, universe, question="technical_only", page=0)["rows"]
+    minimum = PriceCoordinateMinimum(
+        "reported_cash_generation",
+        "reported_annual_consolidated",
+        "market:reported_annual_fcf:consolidated",
+        0.08,
+    )
+    compared = _explore(
+        rows, universe, question="reported_cash_generation", page=0, minimum=minimum
+    )
+    assert [r["ticker"] for r in compared["rows"]] == ["1001"]
+    assert compared["coordinate_comparison"]["not_comparable"] == 1
 
 
 def test_question_pages_reach_every_match_without_promotion_or_replacement():
