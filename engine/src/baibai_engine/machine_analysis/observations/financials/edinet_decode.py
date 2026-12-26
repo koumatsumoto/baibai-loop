@@ -13,6 +13,10 @@ from baibai_engine.data_collection.providers.edinet.fields import (
     parse_sec_code,
     text_or_none,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence import (
+    EdinetReportedCashFact,
+    canonical_cash_evidence,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetMetricRecord,
     EdinetOrdinaryShareBasis,
@@ -73,10 +77,22 @@ def normalize_metric_record(record: Mapping[str, Any]) -> EdinetMetricRecord:
         reported_ordinary_share_basis=decode_ordinary_share_basis(
             record.get("reported_ordinary_share_basis")
         ),
+        reported_cash_flow_evidence=decode_reported_cash_flow_evidence(
+            record.get("reported_cash_flow_evidence")
+        ),
     )
 
 
 _ORDINARY_SHARE_BASIS = TypeAdapter(EdinetOrdinaryShareBasis)
+_CASH_FLOW_EVIDENCE = TypeAdapter(tuple[EdinetReportedCashFact, ...])
+
+
+def decode_reported_cash_flow_evidence(value: Any) -> tuple[EdinetReportedCashFact, ...] | None:
+    if value is None:
+        return None
+    return canonical_cash_evidence(
+        _CASH_FLOW_EVIDENCE.validate_json(value if isinstance(value, str) else json.dumps(value))
+    )
 
 
 def decode_ordinary_share_basis(value: Any) -> EdinetOrdinaryShareBasis | None:
