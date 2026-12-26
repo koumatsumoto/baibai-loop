@@ -83,6 +83,7 @@ def generate_models(
     market_context_revision: str,
     shared_market_context_revision: str | None = None,
     growth_start: date | None = None,
+    producer_recipe_sha256: str | None = None,
 ) -> ModelGenerationStream:
     """各ownerへ共有入力を渡す。参照母集団を候補集合へ縮めない。
 
@@ -125,6 +126,7 @@ def generate_models(
         as_of=as_of,
         evaluation_time=evaluation_time,
         inputs=inputs,
+        producer_recipe_sha256=producer_recipe_sha256,
     )
 
     def models() -> Iterator[GeneratedModel]:

@@ -32,10 +32,11 @@ from baibai_jobs.publication.snapshot_publication import PreparedMarketLake
 
 
 def _dataset_equal(previous: DatasetManifest, current: DatasetManifest) -> bool:
-    # A new execution seal/build clock is not new market data. Retain all coverage,
-    # contract and producer revisions, object bytes, and actual native source identities.
+    # A new execution seal/build clock is not new market data. The caller has
+    # already established producer recipe equivalence; full Git commit records
+    # remain provenance. Retain coverage, contracts, object bytes and native lineage.
     # SQLite-only lineage names a disposable capture of these same verified rows.
-    fields = {"build_id", "created_at", "partitions"}
+    fields = {"build_id", "created_at", "partitions", "producer_git_commit"}
     if previous.model_dump(exclude=fields) != current.model_dump(exclude=fields):
         return False
     if len(previous.partitions) != len(current.partitions):
@@ -119,8 +120,14 @@ def can_retain_current(
     economic: EconomicModelInput,
     master: PinnedGenerationMaster | None,
     industry: USIndustryMarketObservation | None,
+    producer_recipe_sha256: str,
 ) -> bool:
     """Use the prior current pair, not equal row counts, as the comparison baseline."""
+    if (
+        previous.producer_recipe_sha256 is None
+        or previous.producer_recipe_sha256 != producer_recipe_sha256
+    ):
+        return _regenerate("producer_recipe")
     old = previous.inputs
     if (
         previous.as_of != economic.as_of

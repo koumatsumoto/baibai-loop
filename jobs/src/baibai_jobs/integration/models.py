@@ -81,6 +81,7 @@ from baibai_jobs.integration.financial_native import model_input as native_finan
 from baibai_jobs.integration.financial_native import report_financial_r2_failure
 from baibai_jobs.integration.late_common import can_retain_current
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
+from baibai_jobs.integration.producer_recipe import producer_recipe_sha256
 from baibai_jobs.integration.us_history_current import open_current_us_split_archive
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
@@ -399,6 +400,8 @@ def integrate_models(
                 )
             )
         evaluation_time = max(evaluated_at, prepared.source_snapshot.sealed_at)
+        # The Lake export above verified the checkout and recorded the full Git SHA.
+        recipe = producer_recipe_sha256()
         # Seed only this fresh private file, before JP writes any rows. A normal
         # pointer-backed invocation owns the exact prior Runs from its existing pull.
         previous_runs = runs if base is not None else None
@@ -491,6 +494,7 @@ def integrate_models(
                 economic=economic_input,
                 master=current_master,
                 industry=us_industry,
+                producer_recipe_sha256=recipe,
             )
         ):
             # Neither a stage nor a new publication: keep exactly the pulled pair.
@@ -525,6 +529,7 @@ def integrate_models(
             us_industry=us_industry,
             as_of=as_of,
             evaluation_time=evaluation_time,
+            producer_recipe_sha256=recipe,
             ttm_rules=DEFAULT_TTM_RULES,
             growth_start=growth_start,
             financial_input=financial_input,

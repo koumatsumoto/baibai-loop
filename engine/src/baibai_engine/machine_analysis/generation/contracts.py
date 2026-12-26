@@ -103,6 +103,12 @@ class GenerationMetadata(BaseModel):
     as_of: date
     evaluation_time: AwareDatetime
     inputs: dict[Identifier, InputSnapshot] = Field(min_length=1)
+    # A recorded Machine generation can prove its producer recipe separately
+    # from the full Git provenance in its bound Lake release. Older generations
+    # do not prove recipe equivalence and must be regenerated before retaining.
+    producer_recipe_sha256: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     # V1 must serialize byte-for-byte as before, including when explicitly parsed
     # again. A missing plan is not today's catalog applied to historical output.
