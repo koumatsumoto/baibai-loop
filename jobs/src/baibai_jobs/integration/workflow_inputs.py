@@ -47,8 +47,15 @@ def daily_effective_date(requested: str, manual: str, pulled: str) -> str:
             raise ValueError
     except (TypeError, KeyError, ValueError) as exc:
         raise WorkflowInputError("invalid current paired model date") from exc
-    if manual and requested < value:
-        raise WorkflowInputError("Explicit EDINET acceptance predates current Models")
+    if manual:
+        from baibai_jobs.integration.edinet_metric_acceptance import validate_acceptance_asof
+
+        try:
+            validate_acceptance_asof(date.fromisoformat(manual))
+        except ValueError as exc:
+            raise WorkflowInputError(str(exc)) from exc
+        if requested < value:
+            raise WorkflowInputError("Explicit EDINET acceptance predates current Models")
     return max(requested, value)
 
 
