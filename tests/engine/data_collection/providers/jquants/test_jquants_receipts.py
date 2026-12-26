@@ -23,13 +23,9 @@ from baibai_engine.data_collection.providers.jquants.contract import JQUANTS_SOU
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsAcquisitionError,
 )
-from baibai_engine.data_collection.providers.jquants.full_day_native import (
-    verify_migrated_full_day_receipts,
-)
 from baibai_engine.data_collection.providers.jquants.http import (
     JQuantsHTTP,
 )
-from baibai_engine.data_collection.providers.jquants.price_native import FixedPriceL1
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
@@ -187,7 +183,7 @@ def test_wrong_second_page_query_is_rejected(conn):
         read_complete_request(conn, request_id)
 
 
-def test_missing_first_sqlite_page_is_not_a_complete_or_migrated_request(conn):
+def test_missing_first_sqlite_page_is_not_a_complete_request(conn):
     request_id = acquire_request(conn, client(Session(*two_pages())), "daily_bars", {})
     with conn:
         conn.execute(
@@ -196,8 +192,6 @@ def test_missing_first_sqlite_page_is_not_a_complete_or_migrated_request(conn):
         )
     with pytest.raises(JQuantsAcquisitionError, match="starts at a continuation page"):
         read_complete_request(conn, request_id)
-    with pytest.raises(ValueError, match="missing pages"):
-        verify_migrated_full_day_receipts(conn, {}, fixed_type=FixedPriceL1)
 
 
 def test_repeated_continuation_is_retained_but_rejected(conn):

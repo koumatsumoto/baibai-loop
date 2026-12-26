@@ -1,4 +1,4 @@
-"""Margin-source cutovers preserve originals and publish current native observations."""
+"""Current native source publication preserves unrelated historical originals."""
 
 import gzip
 import json
@@ -46,10 +46,10 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
     monkeypatch.setattr(publication, "LAKE_DATASETS", {name: LAKE_DATASETS[name] for name in names})
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
 
-    def create(remaining=(), *, migrated=True, both=False):
+    def create(remaining=(), *, legacy=False, committed=True):
         store = MemoryR2Store()
         market = market_store(tmp_path / "market.sqlite")
-        sources = ("margin_alerts", "short_sale_reports") if both else (native_source,)
+        sources = (native_source,)
         if "short_sale_reports" in sources:
             with closing(sqlite3.connect(market)) as connection, connection:
                 connection.execute("DELETE FROM jquants_short_sale_reports")
@@ -67,22 +67,23 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
                 writer = store_jquants_short_sale_reports
             owner.initialize()
             received = replace(received, attempted_at=None)
-            if migrated:
+            if committed:
                 owner.commit([received])
             with closing(sqlite3.connect(market)) as connection, connection:
-                for index, page in enumerate(received.pages):
-                    connection.execute(
-                        "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
-                        (
-                            received.request_id,
-                            index,
-                            page.source,
-                            json.dumps(dict(page.query)),
-                            page.received_at.isoformat(),
-                            page.received_at.date().isoformat(),
-                            gzip.compress(page.body, mtime=0),
-                        ),
-                    )
+                if legacy:
+                    for index, page in enumerate(received.pages):
+                        connection.execute(
+                            "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
+                            (
+                                received.request_id,
+                                index,
+                                page.source,
+                                json.dumps(dict(page.query)),
+                                page.received_at.isoformat(),
+                                page.received_at.date().isoformat(),
+                                gzip.compress(page.body, mtime=0),
+                            ),
+                        )
                 writer(
                     connection,
                     json.loads(received.pages[0].body)["data"],
@@ -105,8 +106,8 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
                     ),
                 )
         mirror = tmp_path / "mirror"
-        # A historical release is made from the old SQLite projection, without
-        # invoking the current native-only publication route.
+        # Seed an exact prior release, including an unexpected old layout only
+        # in the rejection cases. Current publication owns the native projection.
         from tests.helpers.lake_release import export_market_fixture
 
         from baibai_engine.storage.snapshots.release import create_release
@@ -148,10 +149,21 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
     return create
 
 
-def test_margin_cutover_exports_remaining_sources_and_preserves_originals(native_margin_release):
+def test_native_margin_exports_remaining_sources_and_preserves_originals(
+    native_margin_release, native_source
+):
     store, market, mirror, originals = native_margin_release(
         [("financial_summaries", "2026-10-02")]
     )
+    query = {
+        "margin_alerts": "SELECT * FROM jquants_margin_alerts ORDER BY 1,2",
+        "short_sale_reports": "SELECT * FROM jquants_short_sale_reports ORDER BY 1,2",
+    }[native_source]
+    with closing(sqlite3.connect(market)) as connection:
+        raw = connection.execute("SELECT * FROM jquants_source_pages").fetchall()
+        normalized = connection.execute(query).fetchall()
+    assert raw[0][2] == "financial_summaries"
+    assert normalized
     with publication.prepare_market_lake(
         sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="native-margin"
     ) as prepared:
@@ -161,12 +173,11 @@ def test_margin_cutover_exports_remaining_sources_and_preserves_originals(native
         publication.publish_prepared_market_lake(prepared, store=store)
     assert all(store.values[key].body == body for key, body in originals.items())
     with closing(sqlite3.connect(market)) as connection:
-        assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
-            ("financial_summaries",)
-        ]
+        assert connection.execute("SELECT * FROM jquants_source_pages").fetchall() == raw
+        assert connection.execute(query).fetchall() == normalized
 
 
-def test_margin_native_only_pages_may_leave_optional_dataset(
+def test_native_margin_without_historical_pages_omits_optional_dataset(
     native_margin_release,
 ):
     store, market, mirror, originals = native_margin_release()
@@ -178,23 +189,35 @@ def test_margin_native_only_pages_may_leave_optional_dataset(
     assert all(store.values[key].body == body for key, body in originals.items())
 
 
-def test_unmigrated_margin_receipt_still_blocks_publication(native_margin_release, native_source):
-    store, market, mirror, _ = native_margin_release(
-        [("financial_summaries", "2026-10-02")], migrated=False
+@pytest.mark.parametrize("committed", [True, False])
+def test_old_margin_receipt_is_rejected_even_if_already_in_native_l1(
+    native_margin_release, native_source, committed
+):
+    store, market, mirror, originals = native_margin_release(
+        [("financial_summaries", "2026-10-02")], legacy=True, committed=committed
     )
     pointer = store.values[POINTER].body
+    with closing(sqlite3.connect(market)) as connection:
+        before = connection.execute(
+            "SELECT * FROM jquants_source_pages ORDER BY request_id,page_index"
+        ).fetchall()
+    assert len(before) == 2
     with (
-        pytest.raises(ValueError, match="absent from or differs from the native cutover"),
+        pytest.raises(ValueError, match=f"{native_source} legacy raw pages"),
         publication.prepare_market_lake(
-            sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="unmigrated"
+            sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="old-layout"
         ),
     ):
-        pytest.fail("an enabled flag does not prove the raw receipt was migrated")
+        pytest.fail("the current owner must not migrate an old SQL raw layout")
     assert store.values[POINTER].body == pointer
+    assert all(store.values[key].body == body for key, body in originals.items())
     with closing(sqlite3.connect(market)) as connection:
-        assert connection.execute(
-            "SELECT COUNT(*) FROM jquants_source_pages WHERE source=?", (native_source,)
-        ).fetchone() == (1,)
+        assert (
+            connection.execute(
+                "SELECT * FROM jquants_source_pages ORDER BY request_id,page_index"
+            ).fetchall()
+            == before
+        )
 
 
 pytestmark = pytest.mark.usefixtures(
