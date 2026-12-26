@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { DashboardView, HoldingView, ReservationView } from '../src/api/types'
 import { AllocationTooltip } from '../src/components/AllocationChart'
-import { HoldingIdentity } from '../src/components/HoldingIdentity'
+import { PortfolioSecurityIdentity } from '../src/components/PortfolioSecurityIdentity'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { HoldingsTable, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
 
@@ -146,7 +146,7 @@ describe('Dashboard valuation display', () => {
 
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {
     const reservations: ReservationView[] = [
-      { reservation_id: 'buy', side: 'buy', ticker: '1111', company_name: null, sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
+      { reservation_id: 'buy', side: 'buy', ticker: '1111', company_name: '合成注文企業', sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
       { reservation_id: 'sell', side: 'sell', ticker: '2222', company_name: null, sector: '情報・通信業', remaining_quantity: 100, price_guard_yen: '900', reserved_yen: 0, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
     ]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
@@ -154,8 +154,12 @@ describe('Dashboard valuation display', () => {
     ))
     expect(html).toContain('>注文状況</div>')
     expect(html).toMatch(/data-slot="table-container"[^>]*overflow-x-auto/)
-    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>買付<\/span><span[^>]*>1111<\/span>/)
-    expect(html).toMatch(/<td[^>]*whitespace-nowrap[^>]*><span[^>]*>売却<\/span><span[^>]*>2222<\/span>/)
+    const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
+    const buy = rows.find(row => row.includes('>1111<'))!
+    const sell = rows.find(row => row.includes('>2222<'))!
+    expect(buy).toMatch(/>買付<\/span>[\s\S]*aria-label="1111 の業種：情報・通信業"[\s\S]*>1111<\/span>[\s\S]*>合成注文企業<\/span>/)
+    expect(sell).toMatch(/>売却<\/span>[\s\S]*aria-label="2222 の業種：情報・通信業"[\s\S]*>2222<\/span>/)
+    expect(sell).not.toContain('合成注文企業')
     expect(html).toContain('￥200,000')
     expect(html).not.toContain('￥90,000')
     expect(html.match(/今週中/g)).toHaveLength(2)
@@ -362,7 +366,7 @@ describe('Dashboard valuation display', () => {
       '倉庫・運輸関連業 情報・通信業 卸売業 小売業 銀行業 証券、商品先物取引業 保険業 その他金融業 不動産業 サービス業',
     ].join(' ').split(' ')
     function glyph(sector: string) {
-      const html = renderToStaticMarkup(createElement(HoldingIdentity, { holding: { ...holding('130A'), sector } }))
+      const html = renderToStaticMarkup(createElement(PortfolioSecurityIdentity, { security: { ...holding('130A'), sector } }))
       expect(html).toContain(`aria-label="130A の業種：${sector}"`)
       return html.match(/<svg.*?<\/svg>/)?.[0]
     }

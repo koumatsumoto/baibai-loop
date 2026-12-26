@@ -10,7 +10,7 @@ import type {
   WarningView,
 } from '../api/types'
 import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboard'
-import { HoldingIdentity } from '../components/HoldingIdentity'
+import { PortfolioSecurityIdentity } from '../components/PortfolioSecurityIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingIndicator } from '../components/LoadingIndicator'
 import { NumericText } from '../components/NumericText'
@@ -243,7 +243,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
             return (
               <TableRow key={holding.ticker}>
                 <TableHead className="h-auto p-2 pl-3 font-normal sm:pl-5" scope="row">
-                  <HoldingIdentity holding={holding} />
+                  <PortfolioSecurityIdentity security={holding} />
                 </TableHead>
                 <TableCell className="text-right">
                   {holding.market_value_yen === null
@@ -289,16 +289,20 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   return <SectionCard hint={HINT.reservations} meta={<Badge variant="secondary">{reservations.length} 件</Badge>} title="注文状況">
     <Table>
       <TableHeader className="bg-muted/60 type-body"><TableRow className="hover:bg-transparent">
-        <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
+        <TableHead className="pl-3 sm:pl-5">銘柄</TableHead>
         <TableHead className="text-right">残数量 / 指値</TableHead>
         <TableHead className="text-right">予約額</TableHead>
         <TableHead className="pr-5 text-right sm:pr-6">期限</TableHead>
       </TableRow></TableHeader>
       <TableBody>{reservations.map((reservation) => <TableRow key={reservation.reservation_id}>
-        <TableCell className="pl-5 sm:pl-6">
-          <span className="mr-1 type-meta">{TRADE_SIDE_LABELS[reservation.side]}</span>
-          <span className="type-numeric font-semibold text-foreground">{reservation.ticker}</span>
-          {reservation.route_label && <span className="ml-2 type-meta text-muted-foreground">{reservation.route_label}</span>}
+        <TableCell className="pl-3 sm:pl-5">
+          <div className="grid gap-0.5">
+            <div className="flex flex-wrap items-baseline gap-x-2 pl-1 type-meta whitespace-normal">
+              <span>{TRADE_SIDE_LABELS[reservation.side]}</span>
+              {reservation.route_label && <span className="text-muted-foreground">{reservation.route_label}</span>}
+            </div>
+            <PortfolioSecurityIdentity security={reservation} />
+          </div>
         </TableCell>
         <TableCell className="text-right">
           <span className="type-numeric">{reservation.remaining_quantity.toLocaleString('ja-JP')}</span>{' '}

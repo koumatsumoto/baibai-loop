@@ -471,6 +471,20 @@ describe('dashboard wire and execution history', () => {
     }))
   })
 
+  it('reads a named pending order while a null listing name remains a ticker', async () => {
+    const html = await loadWire({ ...validDashboard, reservations: [{ ...pendingBuy, company_name: '合成注文企業' }] })
+    expect(html).toContain('合成注文企業')
+    expect(html).toContain('aria-label="8929 の業種：不動産業"')
+    expect(html).toContain('>8929</span>')
+    expect(html).not.toContain('資産状況の表示データが不正です。')
+  })
+
+  it.each([undefined, 123, {}])('rejects an absent or malformed order name field (%s)', async company_name => {
+    const html = await loadWire({ ...validDashboard, reservations: [{ ...pendingBuy, company_name }] })
+    expect(html).toContain('資産状況の表示データが不正です。')
+    expect(html).not.toContain('>注文状況</div>')
+  })
+
   it('keeps explicit gaps distinct from a measured zero', async () => {
     const html = await loadWire({
       ...validDashboard, available_cash_yen: 0, cash_pct: null, reserved_cash_yen: 100_001,

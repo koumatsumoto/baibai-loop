@@ -40,7 +40,8 @@ export function readableDashboard(view: DashboardView): boolean {
       && (row.market_price_as_of === null || displayDate(row.market_price_as_of))
       && [row.market_value_yen, row.unrealized_pnl_yen, row.unrealized_pnl_pct].every(numberOrNull))
     && recordRows(view.reservations, row => typeof row.reservation_id === 'string'
-      && typeof row.ticker === 'string' && typeof row.sector === 'string' && (row.side === 'buy' || row.side === 'sell')
+      && typeof row.ticker === 'string' && typeof row.sector === 'string' && textOrNull(row.company_name)
+      && (row.side === 'buy' || row.side === 'sell')
       && Number.isInteger(row.remaining_quantity) && displayPrice(row.price_guard_yen)
       && textOrNull(row.expiry_label) && textOrNull(row.route_label)
       && Number.isFinite(row.reserved_yen) && (row.expires_at === null || displayDate(row.expires_at)))
