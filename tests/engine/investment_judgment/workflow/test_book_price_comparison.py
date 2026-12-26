@@ -9,7 +9,7 @@ from shutil import copyfile
 
 import pytest
 from tests.engine.investment_judgment.workflow.test_discovery_questions import observation
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow.book_prices import BookPriceComparison, _observed
@@ -110,6 +110,7 @@ def test_assets_cli_uses_all_unfiltered_peers_and_same_book_period(tmp_path, cap
         cases[ticker] = ("s", source)
     gen = gen.model_copy(
         update={
+            "subject_plan": fixture_plan(stocks=cases),
             "models": tuple(
                 GeneratedModel(
                     model_id="company_financials",
@@ -282,6 +283,7 @@ def test_discovery_response_uses_one_runs_copy_during_replacement(
 
     original = generation().model_copy(
         update={
+            "subject_plan": fixture_plan(stocks=("1001",)),
             "models": (
                 GeneratedModel(
                     model_id="company_financials",

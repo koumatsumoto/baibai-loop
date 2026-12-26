@@ -22,7 +22,7 @@ NOW = datetime(2026, 11, 12, 9, tzinfo=UTC)
 AS_OF = date(2026, 11, 11)
 
 
-def _saved_generation(runs, schema_version):
+def _saved_generation(runs):
     original = seed_generation(runs, now=NOW, as_of=AS_OF)
     semantics = {"known_at_applied": False, "point_in_time_guaranteed": False}
     market = {
@@ -62,8 +62,7 @@ def _saved_generation(runs, schema_version):
         {
             **original.model_dump(),
             "generation_id": "readable-shared-synthetic",
-            "schema_version": schema_version,
-            "subject_plan": plan if schema_version == 2 else None,
+            "subject_plan": plan,
             "models": models,
         }
     )
@@ -75,11 +74,10 @@ def _saved_generation(runs, schema_version):
     return generation, identity
 
 
-@pytest.mark.parametrize("schema_version", [1, 2])
 @pytest.mark.parametrize("scope", ["specified_stocks", "discover_new"])
-def test_selection_context_references_read_the_same_fixed_models(tmp_path, schema_version, scope):
+def test_selection_context_references_read_the_same_fixed_models(tmp_path, scope):
     runs = tmp_path / "runs.sqlite"
-    generation, identity = _saved_generation(runs, schema_version)
+    generation, identity = _saved_generation(runs)
     context = load_generated_selection_context(
         comparison_tickers=("1234", "9999", "1234"),
         request=ResearchRequest(
@@ -97,19 +95,13 @@ def test_selection_context_references_read_the_same_fixed_models(tmp_path, schem
     inputs = context["model_inputs"]
     assert set(inputs["securities"]) == {"1234", "9999"}
     unknown = inputs["securities"]["9999"]
-    if schema_version == 2:
-        assert unknown["generation_scope_status"] == "outside_generation_scope"
-        assert unknown["models"] == {}
-    else:
-        assert "company_growth" in unknown["not_generated"]
+    assert unknown["generation_scope_status"] == "outside_generation_scope"
+    assert unknown["models"] == {}
+    assert unknown["not_generated"] == []
     if scope == "discover_new":
         assert [row["ticker"] for row in context["discovery"]["rows"]] == ["1234"]
         assert context["discovery"]["outside_universe"] == ["9999"]
-    projected = (
-        inputs["market_context"]
-        if schema_version == 1
-        else inputs["shared_subjects"]["market"]["models"]["market_context"]
-    )
+    projected = inputs["shared_subjects"]["market"]["models"]["market_context"]
     assert "full_result_ref" not in projected  # There is no saved Selection in this context.
     reference = projected["generation_model_ref"]
     assert reference == {
@@ -128,9 +120,6 @@ def test_selection_context_references_read_the_same_fixed_models(tmp_path, schem
     }
     assert reconstructed == exact.payload["reading"]["series"][0]["read_semantics"]
     assert projected["reading"]["series"][0]["observed_at"] == "2026-10-31"
-    growth = inputs["securities"]["1234"]
-    if schema_version == 2:
-        growth = growth["models"]
-    growth = growth["company_growth"]
+    growth = inputs["securities"]["1234"]["models"]["company_growth"]
     assert "full_result_ref" not in growth
     assert growth == generation.result("company_growth", "1234").payload

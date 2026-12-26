@@ -96,7 +96,7 @@ class GenerationMetadata(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: Literal[1, 2] = 1
+    schema_version: Literal[2]
     generation_id: Identifier
     # A US generation is explicit. Existing JP headers keep their original bytes.
     market: GenerationMarket = Field(default="JP", exclude_if=lambda market: market == "JP")
@@ -110,30 +110,17 @@ class GenerationMetadata(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
 
-    # V1 must serialize byte-for-byte as before, including when explicitly parsed
-    # again. A missing plan is not today's catalog applied to historical output.
-    subject_plan: dict[Identifier, GenerationSubject] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-    @model_validator(mode="after")
-    def versioned_scope(self) -> Self:
-        if (self.schema_version == 1) != (self.subject_plan is None):
-            raise ValueError("generation V1 has no subject plan; V2 requires its fixed plan")
-        if self.market == "US" and self.schema_version != 2:
-            raise ValueError("US generation requires a fixed subject plan")
-        return self
+    # The fixed plan is part of the identity; never infer one from stored models.
+    subject_plan: dict[Identifier, GenerationSubject]
 
     def require_stock_target(self, subject: str) -> None:
-        definition = self.subject_plan.get(subject) if self.subject_plan is not None else None
+        definition = self.subject_plan.get(subject)
         if definition is not None and definition.scope != "stock":
             raise ValueError("research target names a shared context instead of a stock")
 
 
 def validate_full_plan(metadata: GenerationMetadata) -> None:
     plan = metadata.subject_plan
-    if plan is None:
-        return
     for subject, definition in plan.items():
         for related in definition.related_subjects:
             if related not in plan or plan[related].scope == "stock" or related == subject:
@@ -143,8 +130,6 @@ def validate_full_plan(metadata: GenerationMetadata) -> None:
 def research_subjects(metadata: GenerationMetadata, targets: Sequence[str]) -> tuple[str, ...]:
     """対象株とその共有文脈を解決する。別企業を候補へ増やさない。"""
     plan = metadata.subject_plan
-    if plan is None:
-        return tuple(sorted({"market", *targets}))
     selected = set(targets)
     for target in selected:
         metadata.require_stock_target(target)
@@ -164,8 +149,6 @@ def research_subjects(metadata: GenerationMetadata, targets: Sequence[str]) -> t
 
 
 def validate_model_scope(metadata: GenerationMetadata, model: GeneratedModel) -> None:
-    if metadata.subject_plan is None:
-        return
     definition = metadata.subject_plan.get(model.subject)
     if definition is None or model.model_id not in definition.model_ids:
         raise ValueError("generated model is outside the generation subject plan")
@@ -214,7 +197,7 @@ class ModelInputSlice(_ModelCollection):
         declared = set(self.subjects)
         if len(declared) != len(self.subjects):
             raise ValueError("input slice subjects must be unique")
-        if self.subject_plan is not None and not declared.issuperset(self.subject_plan):
+        if not declared.issuperset(self.subject_plan):
             raise ValueError("subject plan is outside the input slice scope")
         if any(model.subject not in declared for model in self.models):
             raise ValueError("model is outside the input slice subjects")

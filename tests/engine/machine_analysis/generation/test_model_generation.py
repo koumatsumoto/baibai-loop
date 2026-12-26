@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
+from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
@@ -12,6 +13,8 @@ from baibai_engine.machine_analysis.generation.contracts import (
 
 def generation(models):
     return ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="synthetic-generation",
         as_of=date(2026, 10, 23),
         evaluation_time=datetime(2026, 10, 25, tzinfo=UTC),

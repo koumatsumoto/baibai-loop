@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
 from tests.helpers.external_assessment_responses import response
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
@@ -227,6 +227,7 @@ def test_single_cutoff_and_day_pair_keep_distinct_payloads_in_runs(tmp_path):
         payload = generation().model_copy(
             update={
                 "generation_id": version,
+                "subject_plan": fixture_plan(stocks=("7203",)),
                 "models": (model,),
                 "as_of": price.snapshot_date,
                 "evaluation_time": NOW,

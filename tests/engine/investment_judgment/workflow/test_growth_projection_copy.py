@@ -107,13 +107,11 @@ def containers(value):
             yield from containers(child)
 
 
-def _growth_inputs(payload, schema_version=1):
+def _growth_inputs(payload):
     ticker = payload["ticker"]
     return ModelInputSlice(
-        schema_version=schema_version,
-        subject_plan={ticker: {"scope": "stock", "model_ids": ("company_growth",)}}
-        if schema_version == 2
-        else None,
+        schema_version=2,
+        subject_plan={ticker: {"scope": "stock", "model_ids": ("company_growth",)}},
         generation_id="fixture",
         as_of=date(2026, 10, 24),
         evaluation_time=datetime(2026, 10, 24, tzinfo=UTC),
@@ -135,19 +133,18 @@ def displayed_growth(payload):
     ticker = payload["ticker"]
     return generated_inputs.project_generated_inputs(saved, detail_targets={ticker})["securities"][
         ticker
-    ]["company_growth"]
+    ]["models"]["company_growth"]
 
 
 @pytest.mark.parametrize("kind", ["current", "legacy", "pdf", "unavailable"])
-@pytest.mark.parametrize("schema_version", [1, 2])
-def test_shown_periods_keep_reported_values_and_their_fixed_input(kind, schema_version):
+def test_shown_periods_keep_reported_values_and_their_fixed_input(kind):
     payload = growth_payload(kind)
     ticker = payload["ticker"]
-    saved = _growth_inputs(payload, schema_version)
+    saved = _growth_inputs(payload)
     before = canonical_json(saved.model_dump(mode="json"))
     actual = generated_inputs.project_generated_inputs(saved, detail_targets={ticker})
     row = actual["securities"][ticker]
-    growth = (row["models"] if schema_version == 2 else row)["company_growth"]
+    growth = row["models"]["company_growth"]
     assert canonical_json(growth) == canonical_json(payload)
     assert "full_result_ref" not in growth
     assert "display_scope" not in growth

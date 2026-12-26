@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 from hashlib import sha256
 
 import pytest
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.cli.app import main
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -408,6 +408,7 @@ def test_older_same_scope_interim_balance_filing_is_identified_in_named_evidence
         update={
             "as_of": date(2026, 11, 27),
             "evaluation_time": datetime(2026, 11, 28, tzinfo=UTC),
+            "subject_plan": fixture_plan(stocks=("7505",)),
             "models": (financial,),
         }
     )

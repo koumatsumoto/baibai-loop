@@ -5,6 +5,7 @@ from io import BytesIO
 
 import pytest
 from tests.helpers.edinet_csv_zip import _edinet_csv_zip
+from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -185,6 +186,8 @@ def test_owner_results_round_trip_into_selection_without_legacy_er(profit):
         ],
     )
     generated = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="synthetic-generation",
         as_of=ASOF,
         evaluation_time=datetime(2026, 9, 1, tzinfo=UTC),
@@ -383,6 +386,8 @@ def test_selected_book_survives_generation_serialization_and_l3_projection():
         bars=(PriceBar(ASOF, 10.0, None),),
     )
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="book-source",
         as_of=ASOF,
         evaluation_time=datetime(2026, 9, 1, tzinfo=UTC),
@@ -401,7 +406,10 @@ def test_selected_book_survives_generation_serialization_and_l3_projection():
     assert book["disclosure_number"] == "synthetic-annual"
     selected = ModelInputSlice(**saved.model_dump(), subjects=("1001",))
     projected = project_generated_inputs(selected)
-    assert projected["securities"]["1001"]["company_financials"]["financial"]["book_equity"] == book
+    assert (
+        projected["securities"]["1001"]["models"]["company_financials"]["financial"]["book_equity"]
+        == book
+    )
 
 
 def assert_unclassified_financial_facts(projected, raw):
@@ -429,6 +437,8 @@ def test_actual_dividend_source_survives_generation_and_l3_without_claiming_fore
         bars=(PriceBar(ASOF, 10.0, None),),
     )
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="actual-dividend-source",
         as_of=ASOF,
         evaluation_time=datetime(2026, 9, 1, tzinfo=UTC),
@@ -441,9 +451,9 @@ def test_actual_dividend_source_survives_generation_and_l3_without_claiming_fore
     )
     saved = ModelGeneration.model_validate_json(generation.model_dump_json())
     selected = ModelInputSlice(**saved.model_dump(), subjects=("1001",))
-    financial = project_generated_inputs(selected)["securities"]["1001"]["company_financials"][
-        "financial"
-    ]
+    financial = project_generated_inputs(selected)["securities"]["1001"]["models"][
+        "company_financials"
+    ]["financial"]
     assert_unclassified_financial_facts(financial, models[0].payload["financial"])
     assert financial["dps_actual_annual"] == 0.0
     assert financial["dps_forecast_annual"] is None
@@ -959,6 +969,8 @@ def test_reported_cfo_source_survives_generation_and_l3_without_relabeling_edine
     )
     models = generate(documents=(annual, current, prior), bars=(), edinet=record)
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="reported-cfo-source",
         as_of=ASOF,
         evaluation_time=datetime(2026, 9, 1, tzinfo=UTC),
@@ -971,9 +983,9 @@ def test_reported_cfo_source_survives_generation_and_l3_without_relabeling_edine
     )
     saved = ModelGeneration.model_validate_json(generation.model_dump_json())
     selected = ModelInputSlice(**saved.model_dump(), subjects=("1001",))
-    financial = project_generated_inputs(selected)["securities"]["1001"]["company_financials"][
-        "financial"
-    ]
+    financial = project_generated_inputs(selected)["securities"]["1001"]["models"][
+        "company_financials"
+    ]["financial"]
     assert_unclassified_financial_facts(financial, models[0].payload["financial"])
     assert financial["cfo"] == annual.cfo
     assert financial["latest_financial_disclosure_date"] == "2026-08-06"
@@ -1131,6 +1143,8 @@ def test_cash_equivalent_source_survives_l3_without_becoming_edinet_cash():
     )
     models = generate(documents=(annual, current), bars=(), edinet=record)
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="cash-equivalent-source",
         as_of=ASOF,
         evaluation_time=datetime(2026, 9, 1, tzinfo=UTC),
@@ -1143,9 +1157,9 @@ def test_cash_equivalent_source_survives_l3_without_becoming_edinet_cash():
     )
     saved = ModelGeneration.model_validate_json(generation.model_dump_json())
     selected = ModelInputSlice(**saved.model_dump(), subjects=("1001",))
-    financial = project_generated_inputs(selected)["securities"]["1001"]["company_financials"][
-        "financial"
-    ]
+    financial = project_generated_inputs(selected)["securities"]["1001"]["models"][
+        "company_financials"
+    ]["financial"]
     assert_unclassified_financial_facts(financial, models[0].payload["financial"])
     assert financial["cash_eq"] == 100.0
     assert financial["cash_eq_source"]["period_end"] == "2026-03-31"

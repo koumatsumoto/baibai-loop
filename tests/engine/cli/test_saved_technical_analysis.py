@@ -19,7 +19,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
 _MODEL_IDS = ("technical_analysis", "market_context")
 
 
-def _seed(path, *, schema_version=2):
+def _seed(path):
     original = generation()
     ta = original.result("technical_analysis", "1234").model_copy(
         update={
@@ -62,9 +62,9 @@ def _seed(path, *, schema_version=2):
         "market": GenerationSubject(scope="market", model_ids=("market_context",)),
     }
     fixed = ModelGeneration(
-        **original.model_dump(exclude={"models", "schema_version"}),
-        schema_version=schema_version,
-        subject_plan=plan if schema_version == 2 else None,
+        **original.model_dump(exclude={"models", "schema_version", "subject_plan"}),
+        schema_version=2,
+        subject_plan=plan,
         models=(ta, market, *[m for m in original.models if m.model_id != "technical_analysis"]),
     )
     publish_generation(fixed, path=path)
@@ -144,12 +144,11 @@ def test_all_stock_sections_preserve_values_dates_missingness_and_fixed_source(t
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("schema_version", [1, 2])
 def test_explicit_tickers_are_finite_normalized_and_can_read_full_original_sections(
-    tmp_path, capsys, monkeypatch, schema_version
+    tmp_path, capsys, monkeypatch
 ):
     path = tmp_path / "runs.sqlite"
-    fixed = _seed(path, schema_version=schema_version)
+    fixed = _seed(path)
     statements = []
     connect = query.connect_read_only
 
@@ -196,10 +195,6 @@ def test_explicit_tickers_are_finite_normalized_and_can_read_full_original_secti
     assert absent["planned_model_ids"] is None
     assert absent["missing_models"] == list(_MODEL_IDS)
     assert absent["not_recorded_sections"] == ["technical_analysis.price_path"]
-    if schema_version == 1:
-        assert first["planned_model_ids"] is None
-        assert main(_args(path, "--all-stocks", "--section", "market_context.price")) == 1
-        assert "saved subject plan" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

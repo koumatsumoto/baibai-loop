@@ -4,7 +4,7 @@ import json
 from datetime import UTC, date, datetime
 
 import pytest
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import fixture_plan, publish_generation
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow import generated_inputs
@@ -25,6 +25,8 @@ _NOW = datetime(2026, 12, 1, 9, tzinfo=UTC)
 
 def _saved_models(path, ticker, *models):
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="valuation-scope-fixture",
         as_of=_DAY,
         evaluation_time=_FREEZE,
@@ -186,7 +188,7 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
     assert basis.call_count == 1
 
     def annual(view):
-        ratios = view["securities"]["151A"]["company_financials"]["financial"]
+        ratios = view["securities"]["151A"]["models"]["company_financials"]["financial"]
         return ratios.get("reported_cash_flow_basis", ratios)["reported_annual_fcf_yield"]
 
     assert annual(fixed) == {
@@ -195,7 +197,7 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
         "reported_period_quality": "exact",
     }
     assert annual(shown) == {**annual(fixed), **({"consolidation_basis": scope} if scope else {})}
-    detail = shown["securities"]["151A"]["company_financials"]
+    detail = shown["securities"]["151A"]["models"]["company_financials"]
     if ev_ratio is not None:
         assert detail["financial"]["ev_ebitda_denominator"] == {
             "filing_fiscal_period": period,
@@ -232,11 +234,11 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
     fixed = project_generated_inputs(generation)
 
     def values(view):
-        return view["securities"]["4391"]["company_financials"]["financial"]
+        return view["securities"]["4391"]["models"]["company_financials"]["financial"]
 
     context = _model_context(generation, {"4391"})
     shown = values(context)
-    ref = context["securities"]["4391"]["company_financials"].get("generation_model_ref")
+    ref = context["securities"]["4391"]["models"]["company_financials"].get("generation_model_ref")
     assert shown["ev_ebitda"] == values(fixed)["ev_ebitda"] == 3.12
     if period_kind == "annual":
         assert ref == {
@@ -290,7 +292,7 @@ def test_named_context_keeps_the_annual_balance_filing_and_later_book_date_separ
         "ratios": ["ev_ebitda", "net_cash_to_market_cap"],
     }
     assert "valuation_scope_warning" not in named
-    shown = named["company_financials"]["financial"]
+    shown = named["models"]["company_financials"]["financial"]
     assert shown["ev_ebitda"] == values["ev_ebitda"]
     assert shown["net_cash_to_market_cap"] == values["net_cash_to_market_cap"]
     assert "reported_balance_filing" not in _model_context(generation, set())["securities"]["9627"]

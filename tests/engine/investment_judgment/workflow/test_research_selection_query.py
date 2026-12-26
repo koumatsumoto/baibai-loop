@@ -86,9 +86,13 @@ def test_comparisons_do_not_change_request_policy_or_saved_observations(tmp_path
     assert result["generation_id"] == baseline["generation_id"]
     assert "candidate_tickers" not in result
     assert result["discovery"]["outside_universe"] == ["9999"]
-    observed = result["model_inputs"]["securities"]["5678"]["company_financials"]
+    observed = result["model_inputs"]["securities"]["5678"]["models"]["company_financials"]
     assert observed == models[1].payload
-    assert result["model_inputs"]["securities"]["9999"]["not_generated"]
+    assert (
+        result["model_inputs"]["securities"]["9999"]["generation_scope_status"]
+        == "outside_generation_scope"
+    )
+    assert result["model_inputs"]["securities"]["9999"]["not_generated"] == []
     assert path.read_bytes() == before
 
 

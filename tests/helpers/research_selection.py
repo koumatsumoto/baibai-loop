@@ -10,7 +10,12 @@ from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
-from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
+from tests.helpers.model_generation import (
+    fixture_plan,
+    generation,
+    indexed_fixture_selection,
+    publish_generation,
+)
 
 
 def seed_research_index(
@@ -35,6 +40,17 @@ def seed_research_index(
             ).encode()
         ).hexdigest()[:16]
         fixed = fixed.model_copy(update={"generation_id": f"synthetic-{token}", "models": models})
+    if models is None:
+        fixed = fixed.model_copy(
+            update={
+                "models": tuple(
+                    model
+                    for model in fixed.models
+                    if model.subject == "market" or model.subject in tickers
+                )
+            }
+        )
+    fixed = fixed.model_copy(update={"subject_plan": fixture_plan(fixed.models, stocks=tickers)})
     publish_generation(fixed, path=runs)
     identity, selection = indexed_fixture_selection(fixed, tickers)
     ScreeningSelectionStore(runs).publish(identity, selection)

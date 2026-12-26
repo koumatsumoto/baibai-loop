@@ -190,8 +190,6 @@ def can_retain_current(
         # preparation above remains valid, so generate instead of claiming no change.
         return _regenerate("prior_fixed_evidence")
 
-    if previous.subject_plan is None:
-        return _regenerate("prior_model_plan")
     # A prior explicit growth window is not equivalent to this daily run's full
     # window. Generation applies one requested_start to every stock.
     stock = next(

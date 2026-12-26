@@ -7,7 +7,12 @@ from contextlib import closing
 
 import pytest
 from pydantic import ValidationError
-from tests.helpers.model_generation import generation, materialize_generation, publish_generation
+from tests.helpers.model_generation import (
+    fixture_plan,
+    generation,
+    materialize_generation,
+    publish_generation,
+)
 
 import baibai_engine.machine_analysis.generation.store as generation_store
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -67,8 +72,7 @@ def test_stream_consumed_once_and_encoded_before_next_row_without_partial_visibi
     assert retry.model_count == len(original.models)
 
 
-@pytest.mark.parametrize("schema_version", [1, 2])
-def test_generation_header_and_payload_keep_canonical_bytes_on_retry(tmp_path, schema_version):
+def test_generation_header_and_payload_keep_canonical_bytes_on_retry(tmp_path):
     path = tmp_path / "runs.sqlite"
     original = generation()
     legacy_payload = (
@@ -91,18 +95,6 @@ def test_generation_header_and_payload_keep_canonical_bytes_on_retry(tmp_path, s
             )
         }
     )
-    if schema_version == 2:
-        original = original.model_copy(
-            update={
-                "schema_version": 2,
-                "subject_plan": {
-                    "1234": GenerationSubject(
-                        scope="stock", model_ids=("company_financials", "technical_analysis")
-                    ),
-                    "market": GenerationSubject(scope="market", model_ids=("market_context",)),
-                },
-            }
-        )
     store = ModelGenerationStore(path)
     assert store.publish_stream(stream(original)).created
     with closing(sqlite3.connect(path)) as reader:
@@ -148,7 +140,9 @@ def test_late_generator_failure_rolls_back_all_rows_and_preserves_previous_gener
 )
 def test_stream_retry_cannot_hide_changed_or_missing_content(tmp_path, change):
     store = ModelGenerationStore(tmp_path / "runs.sqlite")
-    original = generation()
+    original = generation().model_copy(
+        update={"subject_plan": fixture_plan(stocks=("1234", "9999"), market=True)}
+    )
     publish_generation(original, path=tmp_path / "runs.sqlite")
     changed = original
     models = list(original.models)
@@ -267,7 +261,7 @@ def test_mutated_metadata_is_rejected_before_store_or_stream_access(tmp_path, ex
             }
         )
     else:
-        metadata = metadata.model_copy(update={"schema_version": 2})
+        metadata = metadata.model_copy(update={"subject_plan": None})
 
     def rows():
         raise AssertionError("invalid metadata must not consume the model stream")
@@ -283,23 +277,10 @@ def test_mutated_metadata_is_rejected_before_store_or_stream_access(tmp_path, ex
         assert read_generation(original.generation_id, path=path) is None
 
 
-@pytest.mark.parametrize("schema_version", [1, 2])
-def test_valid_metadata_copy_preserves_fixed_header_and_retry(tmp_path, schema_version):
+def test_valid_metadata_copy_preserves_fixed_header_and_retry(tmp_path):
     path = tmp_path / "runs.sqlite"
     original = generation()
     metadata = stream(original).metadata
-    if schema_version == 2:
-        metadata = metadata.model_copy(
-            update={
-                "schema_version": 2,
-                "subject_plan": {
-                    "1234": GenerationSubject(
-                        scope="stock", model_ids=("company_financials", "technical_analysis")
-                    ),
-                    "market": GenerationSubject(scope="market", model_ids=("market_context",)),
-                },
-            }
-        )
     metadata = metadata.model_copy(
         update={"evaluation_time": metadata.evaluation_time.replace(hour=1)}
     )

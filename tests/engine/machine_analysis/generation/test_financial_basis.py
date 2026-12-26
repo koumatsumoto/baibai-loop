@@ -10,7 +10,7 @@ from tests.engine.machine_analysis.observations.financials.test_pdf_jp_restateme
     docs,
     pdf,
 )
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import fixture_plan, publish_generation
 
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -217,6 +217,8 @@ def test_saved_historical_financial_payload_is_not_recalculated_or_relabelled(tm
         },
     )
     expected = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan((legacy,)),
         generation_id="historical-financial-basis",
         as_of=ASOF,
         evaluation_time=datetime(2026, 11, 3, tzinfo=UTC),
@@ -238,5 +240,5 @@ def test_saved_historical_financial_payload_is_not_recalculated_or_relabelled(tm
     )
     saved = read_research_model_inputs(expected.generation_id, targets=("9127",), path=path)
     assert saved is not None
-    research = project_generated_inputs(saved)["securities"]["9127"]["company_financials"]
+    research = project_generated_inputs(saved)["securities"]["9127"]["models"]["company_financials"]
     assert canonical_json(research) == canonical_json(legacy.payload)

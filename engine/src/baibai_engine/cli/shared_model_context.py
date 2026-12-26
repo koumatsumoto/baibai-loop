@@ -43,25 +43,23 @@ def _read(args: argparse.Namespace) -> dict[str, object]:
             # Catalog discovery never decompresses company or shared payloads.
             subjects = sorted(
                 subject
-                for subject, definition in (plan or {}).items()
+                for subject, definition in plan.items()
                 if definition.scope != "stock"
                 and (args.after_subject is None or subject > args.after_subject)
             )
             page = subjects[: args.limit]
             result.update(
-                scope_status="not_recorded" if plan is None else "recorded",
+                scope_status="recorded",
                 subjects=[
                     {
                         "subject": subject,
-                        "definition": (plan or {})[subject].model_dump(mode="json"),
+                        "definition": plan[subject].model_dump(mode="json"),
                     }
                     for subject in page
                 ],
                 next_after_subject=page[-1] if len(subjects) > len(page) else None,
             )
             return result
-        if plan is None:
-            raise ValueError("shared subject scope was not recorded in this generation")
         definition = plan.get(args.subject)
         if definition is None or definition.scope == "stock":
             raise ValueError("subject must be an exact shared subject in the saved plan")

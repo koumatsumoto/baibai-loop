@@ -285,10 +285,9 @@ def _read_collection[Collection: (ModelGeneration, ModelInputSlice)](
     fields = dict(metadata)
     if subjects is not None:
         fields["subjects"] = tuple(subjects)
-        if metadata.subject_plan is not None:
-            fields["subject_plan"] = {
-                subject: metadata.subject_plan[subject]
-                for subject in subjects
-                if subject in metadata.subject_plan
-            }
+        fields["subject_plan"] = {
+            subject: metadata.subject_plan[subject]
+            for subject in subjects
+            if subject in metadata.subject_plan
+        }
     return collection(**fields, models=models)

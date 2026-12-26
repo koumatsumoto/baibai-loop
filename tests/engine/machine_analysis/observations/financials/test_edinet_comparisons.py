@@ -13,6 +13,7 @@ from tests.helpers.edinet_comparisons import (
     metadata,
 )
 from tests.helpers.edinet_documents import store_edinet_documents
+from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
@@ -766,6 +767,8 @@ def test_consolidated_comparisons_reach_l3_without_replacing_series_or_ttm(doc):
     assert changed[1].payload["periods"] == baseline[1].payload["periods"]
     assert changed[1].payload["changes"] == baseline[1].payload["changes"]
     saved = ModelInputSlice(
+        schema_version=2,
+        subject_plan=fixture_plan(changed),
         generation_id="synthetic-role-comparison",
         as_of=ASOF,
         evaluation_time=datetime(2026, 10, 31, tzinfo=UTC),
@@ -775,7 +778,7 @@ def test_consolidated_comparisons_reach_l3_without_replacing_series_or_ttm(doc):
     )
     before = saved.model_dump_json()
     displayed = project_generated_inputs(saved)
-    reported = displayed["securities"][native.ticker]["company_financials"]["financial"][
+    reported = displayed["securities"][native.ticker]["models"]["company_financials"]["financial"][
         "reported_comparisons"
     ]
     assert reported == [comparison]

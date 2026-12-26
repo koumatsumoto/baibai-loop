@@ -15,10 +15,13 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
     SourceDocument,
     Value,
 )
+from tests.helpers.model_generation import fixture_plan
 
 
-def metadata():
+def metadata(stocks=("1234",)):
     return GenerationMetadata(
+        schema_version=2,
+        subject_plan=fixture_plan(stocks=stocks),
         generation_id="synthetic-fixed-generation",
         as_of=date(2026, 11, 13),
         evaluation_time=datetime(2026, 11, 14, 8, 41, tzinfo=UTC),

@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.financial_documents import document
+from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGeneration
 from baibai_engine.machine_analysis.generation.financial_models import (
@@ -157,6 +158,8 @@ def test_normal_model_generation_keeps_current_capital_but_not_old_forward_multi
         capital_actions=[ACTION],
     )
     generation = ModelGeneration(
+        schema_version=2,
+        subject_plan=fixture_plan(models),
         generation_id="synthetic-capital-forecast",
         as_of=ASOF,
         evaluation_time=datetime(2026, 10, 14, tzinfo=UTC),

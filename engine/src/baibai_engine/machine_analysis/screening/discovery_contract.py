@@ -126,7 +126,7 @@ def require_discovery_stock_plan(
     metadata: GenerationMetadata, universe_tickers: tuple[str, ...]
 ) -> None:
     plan = metadata.subject_plan
-    if plan is not None and set(universe_tickers) != {
+    if set(universe_tickers) != {
         ticker for ticker, definition in plan.items() if definition.scope == "stock"
     }:
         raise ValueError("discovery universe differs from the saved stock plan")

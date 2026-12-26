@@ -40,7 +40,7 @@ def rows(path):
         )
 
 
-def projected_stream(original, *, empty=False, schema_version=2):
+def projected_stream(original, *, empty=False):
     subjects = () if empty else ("1001", "1002", "1003", "9999")
     models = []
     plan = {}
@@ -70,16 +70,15 @@ def projected_stream(original, *, empty=False, schema_version=2):
         )
     metadata = original.metadata.model_copy(
         update={
-            "schema_version": schema_version,
-            "subject_plan": plan if schema_version == 2 else None,
+            "subject_plan": plan,
         }
     )
     return ModelGenerationStream(metadata, subjects, iter(models)), tuple(models)
 
 
-@pytest.mark.parametrize(("schema_version", "empty"), [(1, False), (2, False), (2, True)])
+@pytest.mark.parametrize("empty", [False, True])
 def test_normal_stream_matches_fixed_expectations_without_decoding_models_again(
-    integration, tmp_path, monkeypatch, schema_version, empty
+    integration, tmp_path, monkeypatch, empty
 ):
     arguments, _ = integration
     generate_models = job.read_and_generate_models
@@ -97,9 +96,7 @@ def test_normal_stream_matches_fixed_expectations_without_decoding_models_again(
         return connection
 
     def generate_stream(**kwargs):
-        stream, models = projected_stream(
-            generate_models(**kwargs), schema_version=schema_version, empty=empty
-        )
+        stream, models = projected_stream(generate_models(**kwargs), empty=empty)
         expected.append(ModelGeneration(**dict(stream.metadata), models=models))
         return stream
 
