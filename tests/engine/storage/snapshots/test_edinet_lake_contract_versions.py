@@ -55,7 +55,6 @@ SHARE_EVIDENCE = {
 def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatch):
     dataset = EDINET_METRICS
     assert dataset.contract_version == 7
-    assert not dataset.legacy_read_contracts
     narrow_release_policy(monkeypatch, datasets=(dataset.name,))
     policy = release_policy_for_profile("production")
     source = tmp_path / "current.sqlite"
@@ -113,7 +112,7 @@ def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
     pointer_path.write_bytes(canonical_lake_model_bytes(pointer))
     cache = LakeObjectCache(root=tmp_path / "cache", source=LocalMirrorSource(mirror))
     fixed = resolve_current_release(cache.source, catalog={dataset.name: dataset}, policy=policy)
-    assert accepted_dataset(fixed, dataset) == dataset
+    assert accepted_dataset(fixed, dataset) is dataset
     hydrated = tmp_path / "hydrated.sqlite"
     with closing(open_connection(hydrated)):
         pass
@@ -139,6 +138,8 @@ def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
         closing(sqlite3.connect(hydrated)) as connection,
         closing(sqlite3.connect(source)) as original,
     ):
+        all_rows = "SELECT * FROM edinet_metrics ORDER BY ticker"
+        assert connection.execute(all_rows).fetchall() == original.execute(all_rows).fetchall()
         sql = "SELECT reported_cash_flow_evidence FROM edinet_metrics WHERE ticker='6466'"
         (wire_value,) = connection.execute(sql).fetchone()
         assert (wire_value,) == original.execute(sql).fetchone()

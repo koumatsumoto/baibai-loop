@@ -226,23 +226,18 @@ def hydrate_market_store(
                         raise LakeHydrateError(f"{require_empty_dataset} is not empty in transfer")
                 for name in sorted(partitions):
                     dataset = accepted_dataset(release, catalog[name])
-                    _require_contract_shape(connection, catalog[name])
+                    _require_contract_shape(connection, dataset)
                     # The store's own DDL is what gets restored, so the fill cannot
                     # invent an index the schema does not declare or lose one it does.
                     # Loading into an indexed table costs several times the load itself.
                     indexes = _detach_secondary_indexes(connection, dataset)
                     connection.execute(f"DELETE FROM {dataset.sqlite_table}")  # nosec B608
-                    identity = (
-                        RowSetDigest()
-                        if name == prove_retained_dataset and dataset == catalog[name]
-                        else None
-                    )
+                    identity = RowSetDigest() if name == prove_retained_dataset else None
                     rows[name] = load_dataset_rows(
                         connection,
                         session=session,
                         cache=cache,
                         dataset=dataset,
-                        destination=catalog[name],
                         partitions=partitions[name],
                         row_identity=identity,
                     )
@@ -583,7 +578,6 @@ def load_dataset_rows(
     cache: LakeObjectCache,
     dataset: LakeDataset,
     partitions: Sequence[PartitionManifest],
-    destination: LakeDataset | None = None,
     row_identity: RowSetDigest | None = None,
 ) -> int:
     """Load one dataset a partition at a time, in bounded row batches.
@@ -594,12 +588,10 @@ def load_dataset_rows(
     partitions arrive in does not change the result.
     """
 
-    destination = destination or dataset
     names = tuple(column.name for column in dataset.columns)
-    target_names = tuple(column.name for column in destination.columns)
     statement = (
-        f"INSERT INTO {destination.sqlite_table}({', '.join(target_names)}) "  # nosec B608
-        f"VALUES ({', '.join('?' for _ in target_names)})"
+        f"INSERT INTO {dataset.sqlite_table}({', '.join(names)}) "  # nosec B608
+        f"VALUES ({', '.join('?' for _ in names)})"
     )
     loaded = 0
     for partition in partitions:
@@ -613,12 +605,7 @@ def load_dataset_rows(
             for batch in batches:
                 if row_identity is not None:
                     row_identity.add(batch)
-                connection.executemany(
-                    statement,
-                    batch
-                    if destination == dataset
-                    else (destination.project_read_row(dataset, tuple(row)) for row in batch),
-                )
+                connection.executemany(statement, batch)
                 loaded += len(batch)
         finally:
             # The R2 mirror is a derived cache. Retaining a 4 GB archive beside the
