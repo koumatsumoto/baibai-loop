@@ -64,7 +64,7 @@ def _archive_artifact(private: ObjectStore, artifact: StrategyArtifact) -> tuple
 
 
 def publish_artifact(
-    artifact: StrategyArtifact,
+    artifact_payload: bytes,
     *,
     expected_generation: str,
     private: ObjectStore,
@@ -78,7 +78,7 @@ def publish_artifact(
     """
     if expected_generation != "absent" and _DIGEST.fullmatch(expected_generation) is None:
         raise ValueError("expected strategy generation is invalid")
-    artifact = decode_artifact(artifact_bytes(artifact))
+    artifact = decode_artifact(artifact_payload)
     view = publish_strategy_view(artifact, now=now)
     payload = artifact_bytes(view)
     before = read_private(serving, STRATEGY_VIEW_KEY)
@@ -117,7 +117,7 @@ def _outside_checkout(path: Path) -> None:
         raise ValueError("private strategy files must be outside a Git checkout")
 
 
-def _load_artifact(path: Path, digest: str) -> StrategyArtifact:
+def _load_payload(path: Path, digest: str) -> bytes:
     if _DIGEST.fullmatch(digest) is None:
         raise ValueError("strategy artifact SHA-256 is invalid")
     _outside_checkout(path)
@@ -128,7 +128,7 @@ def _load_artifact(path: Path, digest: str) -> StrategyArtifact:
         payload = stream.read(MAX_PRIVATE_OBJECT_BYTES + 1)
     if len(payload) > MAX_PRIVATE_OBJECT_BYTES or sha256(payload).hexdigest() != digest:
         raise ValueError("strategy artifact does not match the fixed SHA")
-    return decode_artifact(payload)
+    return payload
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -145,16 +145,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        artifact = _load_artifact(args.artifact, args.artifact_sha256)
+        payload = _load_payload(args.artifact, args.artifact_sha256)
         _outside_checkout(args.receipt_dir)
         args.receipt_dir.mkdir(mode=0o700, exist_ok=False)
         with ExitStack() as stack:
-            private = Boto3R2Store(bucket="baibai-stores")
+            private = Boto3R2Store(bucket="baibai-stores", verify_put_with_head=False)
             stack.callback(private.close)
-            serving = Boto3R2Store(bucket="baibai-serving")
+            serving = Boto3R2Store(bucket="baibai-serving", verify_put_with_head=False)
             stack.callback(serving.close)
             result = publish_artifact(
-                artifact,
+                payload,
                 expected_generation=args.expected_generation,
                 private=private,
                 serving=serving,

@@ -31,7 +31,11 @@ def test_archive_and_current_are_distinct_and_retry_does_not_replace_either():
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     artifact = _map_only()
     result = publish_artifact(
-        artifact, expected_generation="absent", private=private, serving=serving, now=NOW
+        artifact_bytes(artifact),
+        expected_generation="absent",
+        private=private,
+        serving=serving,
+        now=NOW,
     )
     assert result.changed
     assert result.archive_key == f"strategy/artifacts/{artifact.generation}.json"
@@ -41,7 +45,7 @@ def test_archive_and_current_are_distinct_and_retry_does_not_replace_either():
     assert decode_strategy_view(result.serving.payload).published_at == NOW
     assert b'"source_input"' not in result.serving.payload
     retry = publish_artifact(
-        artifact,
+        artifact_bytes(artifact),
         expected_generation="absent",
         private=private,
         serving=serving,
@@ -57,16 +61,28 @@ def test_new_generation_requires_the_expected_current_and_preserves_prior_artifa
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     before, after = _map_only(), _map_only("synthetic-v2")
     first = publish_artifact(
-        before, expected_generation="absent", private=private, serving=serving, now=NOW
+        artifact_bytes(before),
+        expected_generation="absent",
+        private=private,
+        serving=serving,
+        now=NOW,
     )
     with pytest.raises(LakeCASConflict, match="current generation differs"):
         publish_artifact(
-            after, expected_generation="absent", private=private, serving=serving, now=NOW
+            artifact_bytes(after),
+            expected_generation="absent",
+            private=private,
+            serving=serving,
+            now=NOW,
         )
     assert private.put_keys == [first.archive_key]
     assert serving.put_keys == [STRATEGY_VIEW_KEY]
     result = publish_artifact(
-        after, expected_generation=before.generation, private=private, serving=serving, now=NOW
+        artifact_bytes(after),
+        expected_generation=before.generation,
+        private=private,
+        serving=serving,
+        now=NOW,
     )
     assert result.changed
     assert private.values[first.archive_key].body == artifact_bytes(before)
@@ -81,7 +97,11 @@ def test_conflicting_archive_is_not_overwritten_and_current_stays_absent():
     private.store_object(key, b'{"synthetic":"different"}')
     with pytest.raises(LakePublishError, match="artifact readback differs"):
         publish_artifact(
-            artifact, expected_generation="absent", private=private, serving=serving, now=NOW
+            artifact_bytes(artifact),
+            expected_generation="absent",
+            private=private,
+            serving=serving,
+            now=NOW,
         )
     assert not private.put_keys
     assert not serving.put_keys
@@ -99,7 +119,11 @@ def test_current_cas_conflict_does_not_retry_or_discard_the_private_artifact(mon
     monkeypatch.setattr(serving, "put_file", lose_cas)
     with pytest.raises(LakeCASConflict):
         publish_artifact(
-            artifact, expected_generation="absent", private=private, serving=serving, now=NOW
+            artifact_bytes(artifact),
+            expected_generation="absent",
+            private=private,
+            serving=serving,
+            now=NOW,
         )
     assert serving.put_keys == [STRATEGY_VIEW_KEY]
     assert private.values[f"strategy/artifacts/{artifact.generation}.json"].body == artifact_bytes(
@@ -127,7 +151,10 @@ def test_cli_private_receipt_and_no_payload_in_output(tmp_path, monkeypatch, cap
         str(tmp_path / "receipt"),
     ]
     source = Mock(
-        side_effect=lambda *, bucket: {"baibai-stores": private, "baibai-serving": serving}[bucket]
+        side_effect=lambda *, bucket, verify_put_with_head: {
+            "baibai-stores": private,
+            "baibai-serving": serving,
+        }[bucket]
     )
     monkeypatch.setattr(strategy, "Boto3R2Store", source)
     assert main(args) == 0
@@ -141,4 +168,21 @@ def test_cli_private_receipt_and_no_payload_in_output(tmp_path, monkeypatch, cap
     assert (receipt_dir / "view.json").read_bytes() == serving.values[STRATEGY_VIEW_KEY].body
     assert main(args) == 1  # Never reuse a previous receipt destination.
     assert source.call_count == 2
+    assert [call.kwargs["verify_put_with_head"] for call in source.call_args_list] == [False, False]
     assert serving.put_keys == [STRATEGY_VIEW_KEY]
+
+
+def test_invalid_serialized_artifact_is_rejected_before_any_store_access():
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    artifact = _map_only()
+    altered = artifact_bytes(artifact.model_copy(update={"objective": "Not the fixed artifact"}))
+    with pytest.raises(ValueError, match="generation differs"):
+        publish_artifact(
+            altered, expected_generation="absent", private=private, serving=serving, now=NOW
+        )
+    assert not private.get_keys
+    assert not private.head_keys
+    assert not private.put_keys
+    assert not serving.get_keys
+    assert not serving.head_keys
+    assert not serving.put_keys
