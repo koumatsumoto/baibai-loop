@@ -19,6 +19,7 @@ from baibai_engine.opportunities.model import Text
 from baibai_engine.primitives.json import canonical_json
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+EdinetPublicFilingId = Annotated[str, Field(pattern=r"^S[0-9A-Z]{7}$")]
 Ticker = Annotated[str, Field(pattern=r"^[A-Z0-9]{4}$")]
 Count = Annotated[int, Field(strict=True, ge=0)]
 PositiveCount = Annotated[int, Field(strict=True, gt=0)]
@@ -116,7 +117,7 @@ class DiscoveryMethodRow(_Record):
 class ReportedAnnualCashView(_Record):
     """Same-filing reported cash amounts, not ordinary-shareholder cash."""
 
-    source_doc_id: Text
+    source_doc_id: EdinetPublicFilingId
     period_start: date
     period_end: date
     consolidation_basis: Literal["consolidated", "non_consolidated"]

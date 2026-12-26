@@ -51,7 +51,7 @@ def example(ticker="1001"):
         ticker=ticker,
         company_name="Synthetic cash company",
         reported=ReportedAnnualCashCase(
-            source_doc_id="synthetic-annual-filing",
+            source_doc_id="SABC1234",
             financial_payload_sha256="f" * 64,
             period_start=date(2024, 11, 1),
             period_end=date(2025, 10, 31),
@@ -184,3 +184,13 @@ def test_no_new_coordinates_is_a_valid_experiment_not_performance():
     result = compare_discovery_method(fixed(rows=(sample("1001", added=False),)))
     assert result.counts.reported_cash_added == result.counts.lane_changed == 0
     assert result.research_case is None
+
+
+@pytest.mark.parametrize(
+    "invalid", ["SABC123", "Sabc1234", "SABC1234.pdf", "SABC1234?x=1", "S/../123"]
+)
+def test_reported_filing_identity_matches_only_canonical_public_edinet_path(invalid):
+    report = example().reported.model_dump(mode="json")
+    report["source_doc_id"] = invalid
+    with pytest.raises(ValidationError):
+        ReportedAnnualCashCase.model_validate(report)
