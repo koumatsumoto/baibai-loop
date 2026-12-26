@@ -22,7 +22,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v15"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v16"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,11 +62,11 @@ class USFinancialPublicationInput:
         if not self.reference.strip():
             raise ValueError("US financial input requires a fixed SEC source")
         for instrument_id, binding in self.sec.by_instrument.items():
-            if binding.directory_match_basis == "american_family":
+            if binding.family_venue is not None:
                 operand = self.operands_by_instrument.get(instrument_id)
                 if operand is None or operand.listing_cover_witness is None:
                     raise ValueError(
-                        "American listing hint requires its exact admitted filing cover"
+                        "SEC listing family hint requires its exact admitted filing cover"
                     )
         for instrument_id, operand in self.operands_by_instrument.items():
             if operand.reference != self.reference:
@@ -82,12 +82,12 @@ class USFinancialPublicationInput:
                 issuer = self.sec.by_issuer.get(operand.issuer_cik)
                 if (
                     association is None
-                    or association.directory_match_basis != "american_family"
+                    or association.family_venue is None
                     or issuer is None
                     or association.issuer_cik != operand.issuer_cik
                     or witness.issuer_cik != operand.issuer_cik
-                    or association.listing_key != ("XASE", witness.symbol)
-                    or witness.primary_mic != "XASE"
+                    or association.listing_key != (association.family_venue, witness.symbol)
+                    or witness.primary_mic != association.family_venue
                     or association.directory_ticker != witness.symbol
                     or association.reported_ticker.symbol != witness.symbol
                     or witness.common_stock is not True
@@ -101,7 +101,7 @@ class USFinancialPublicationInput:
                     )
                 ):
                     raise ValueError(
-                        "American listing hint requires its exact admitted filing cover"
+                        "SEC listing family hint requires its exact admitted filing cover"
                     )
 
 
@@ -153,10 +153,10 @@ def project_us_listing_financials(
             raise ValueError("US stock operands require a receipt clock")
         if operands.available_at > cutoff:
             operands = None
-    if association.directory_match_basis == "american_family" and (
+    if association.family_venue is not None and (
         operands is None or operands.listing_cover_witness is None
     ):
-        raise ValueError("American listing hint requires its exact admitted filing cover")
+        raise ValueError("SEC listing family hint requires its exact admitted filing cover")
     common_stock = operands.common_stock if operands else None
     discovery = evaluate_us_financial_discovery(
         listing[1],
@@ -182,8 +182,8 @@ def project_us_listing_financials(
             "directory_sha256": sec.directory_sha256,
             "directory_pointer": association.directory_pointer,
             **(
-                {"directory_match_basis": "american_family"}
-                if association.directory_match_basis == "american_family"
+                {"directory_match_basis": association.directory_match_basis}
+                if association.family_venue is not None
                 else {}
             ),
             "submissions_ticker": association.reported_ticker.symbol,

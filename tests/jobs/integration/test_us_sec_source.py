@@ -437,12 +437,15 @@ def test_optional_source_uses_the_existing_single_attempt_boto_paths(target, mon
     assert set(observed) == {"get_checked_object", "get_verified_object", "head", "put_file"}
 
 
-def test_american_directory_hint_uses_existing_identity_and_periodic_request_budget(monkeypatch):
+@pytest.mark.parametrize(("mic", "generic"), [("XASE", "NYSE"), ("BATS", "CBOE")])
+def test_family_directory_hint_uses_existing_identity_and_periodic_request_budget(
+    monkeypatch, mic, generic
+):
     target = USSecDailyTarget(
-        sec_fixture._master(listings=(("XASE", "FAMX", "hint"),)), sec_fixture._CLOSE
+        sec_fixture._master(listings=((mic, "FAMX", "hint"),)), sec_fixture._CLOSE
     )
     monkeypatch.setattr(
-        sec_fixture, "_ALPHABET", [[int(sec_fixture._CIK), "Fixture", "FAMX", "NYSE"]]
+        sec_fixture, "_ALPHABET", [[int(sec_fixture._CIK), "Fixture", "FAMX", generic]]
     )
     store = _Store()
     source, starts = _source(store, target)

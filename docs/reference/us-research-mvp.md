@@ -22,7 +22,7 @@
 
 SECのCIKは発行体の識別子で、株式クラスは特定しない。日次は `company_tickers_exchange.json` にあるCIK・ティッカー・上場先の組を、同じCIKの `Submissions` に照らす。`tickers` と `exchanges` は配列の位置で組にしない。提出書類の表紙で対象のティッカー・上場先と株式クラスを照合する。証券名だけで普通株か判断できない場合は、個別調査でそのクラスの権利を原典の注記から確かめる。過去の取扱銘柄一覧は突合しない。
 
-AlpacaのNYSE American銘柄に対してSECディレクトリが同じ記号の一意な発行体を一般のNYSEとして載せている場合は、通常の日次の既存取得候補に限る（個別の指定取得は従来のXNAS・XNYSのみ）。同一発行体のSubmissionsに同じ記号とNYSEまたは明示されたNYSE Americanがあり、採用期の法定提出書類の可視表紙で記号・NYSE American・普通株が一致して初めて財務を結合する。表紙欠測・曖昧なクラス・別市場を補完しない。結合した場合は `directory_match_basis` に候補由来を明示し、原表紙の証拠を `operands.listing_cover_witness` に必ず残す。この扱いをNYSE Arca、Cboe、別市場、記号表記違いには広げない。
+同じ記号の一意な発行体をSECディレクトリがNYSE一般（AlpacaのNYSE American）又はCBOE一般（AlpacaのCboe BZX）として載せている場合は、通常の日次の既存取得候補に限る（個別の指定取得は従来のXNAS・XNYSのみ）。同一発行体のSubmissionsに同じ記号と一般又は該当する明示市場があり、採用期の法定提出書類の可視表紙で記号・正確な主上場市場・普通株が一致して初めて財務を結合する。表紙欠測・曖昧なクラス・別市場を補完しない。結合した場合は `directory_match_basis` に候補由来を明示し、原表紙の証拠を `operands.listing_cover_witness` に必ず残す。この扱いをNYSE Arca、Cboeの別市場、TXSE、記号表記違いには広げない。
 
 公開原稿の `primary_mic` は約定場所ではなく主上場市場を指す。固定した米国の選抜行、または銘柄指定時に発行体・取引所の原典で確認した値を使い、出典を `evidence` に記す。査読者は同じティッカー・株式クラスの上場先か確かめる。確かめられなければ省略し、配信時に補わない。
 
