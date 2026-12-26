@@ -44,10 +44,7 @@ from baibai_jobs.publication.machine_current import (
     require_market_origin,
     require_runs_publication,
 )
-from baibai_jobs.publication.policy import (
-    jpx_regulation_contract_is_current,
-    release_policy_for_profile,
-)
+from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_release import PointerSnapshot, read_pointer_snapshot
 from baibai_jobs.publication.snapshot_write_cli import hydrate_release
 
@@ -64,16 +61,11 @@ class PulledMachine:
 def resolve_machine_lake(
     source: LakeObjectSource,
     pointer: LakeReleasePointer,
-    *,
-    portfolio_only: bool = False,
 ) -> FixedRelease:
     """Validate the pinned release under production policy, including for portfolio reads."""
-    release = resolve_policy_release(
+    return resolve_policy_release(
         source, pointer, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
     )
-    if not portfolio_only and jpx_regulation_contract_is_current(release.manifest) is False:
-        raise LakePublishError("current Market requires the current JPX regulation contract")
-    return release
 
 
 @contextmanager
@@ -95,7 +87,7 @@ def pull_current_machine(
         pointer = before.pointer
         if pointer is None or pointer.machine is None:
             raise MachineMemberUnavailable("current does not name a machine pair")
-        release = resolve_machine_lake(source, pointer, portfolio_only=portfolio_only)
+        release = resolve_machine_lake(source, pointer)
         with tempfile.TemporaryDirectory(dir=directory, prefix=".machine-pull-") as tmp:
             market = Path(tmp) / "market.sqlite"
             runs = None if portfolio_only else Path(tmp) / "runs.sqlite"

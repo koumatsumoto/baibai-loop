@@ -1,4 +1,4 @@
-"""Owner-declared current and retained physical snapshot contracts."""
+"""Owner-declared physical snapshot contracts."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.contract i
     MODEL_VALUATION_COLUMNS,
     MODEL_VALUATION_TABLE,
     QUANTS_SCORE_COLUMNS,
-    QUANTS_SCORE_SCHEMA50_COLUMNS,
     QUANTS_SCORE_TABLE,
     Column,
 )
@@ -67,20 +66,9 @@ EXTERNAL_ASSESSMENT_ANALYST_RATING_OBSERVATIONS = LakeDataset(
     columns=_lake_columns(ANALYST_RATING_COLUMNS),
 )
 
-EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS_V1 = LakeDataset(
-    name=QUANTS_SCORE_DATASET,
-    layer="l2_processed",
-    sqlite_table=QUANTS_SCORE_TABLE,
-    date_column="snapshot_date",
-    coverage_authority="unproven",
-    columns=_lake_columns(QUANTS_SCORE_SCHEMA50_COLUMNS),
-)
-
 EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS = LakeDataset(
     name=QUANTS_SCORE_DATASET,
     contract_version=2,
-    legacy_read_contracts=(EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS_V1,),
-    legacy_read_defaults=(("availability", "available"),),
     layer="l2_processed",
     sqlite_table=QUANTS_SCORE_TABLE,
     date_column="snapshot_date",
