@@ -6,6 +6,13 @@ type ReportCurrency = OpportunityItem['currency']
 
 export const EMPTY = '—'
 
+// Shared by HTML numeric values and SVG chart labels. Only one formatted value
+// qualifies: not report prose, dates, identifiers or a range.
+const formattedDecimal = /^((?:約)?[-+−]?[￥¥$]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.)([0-9]+)((?: (?:JPY|USD)|円|[%％])?(?:(?:超|未満)(?:の(?:利益|損失))?)?)$/
+export function formattedDecimalParts(text: string) {
+  return formattedDecimal.exec(text)
+}
+
 const JST = 'Asia/Tokyo'
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
@@ -111,6 +118,24 @@ export function formatEstimatedAmount(value: string, currency: ReportCurrency): 
 
 export function formatModeledProfit(value: string, currency: ReportCurrency): string {
   return formatDerivedAmount(value, currency, 'profit')
+}
+
+/** Price movement for presentation, using the original share's terminal price and raw quote.
+ * Subtract the saved decimal amounts before display rounding (not the adjusted comparison price).
+ */
+export function formatPriceProfit(terminal: string, quote: string, currency: ReportCurrency): string {
+  const parts = (value: string) => {
+    const [whole, fraction = ''] = value.split('.')
+    return { whole, fraction }
+  }
+  const t = parts(terminal)
+  const p = parts(quote)
+  const places = Math.max(t.fraction.length, p.fraction.length)
+  const units = (value: ReturnType<typeof parts>) => BigInt(value.whole + value.fraction.padEnd(places, '0'))
+  const delta = units(t) - units(p)
+  const magnitude = (delta < 0n ? -delta : delta).toString().padStart(places + 1, '0')
+  const decimal = places ? magnitude.slice(0, -places) + '.' + magnitude.slice(-places) : magnitude
+  return formatModeledProfit((delta < 0n ? '-' : '') + decimal, currency)
 }
 
 const percentPrecision = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const

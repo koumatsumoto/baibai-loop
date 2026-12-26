@@ -11,6 +11,8 @@ import { PageShell } from '../components/PageShell'
 import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
 import { Button } from '../components/ui/button'
+import { CardDisclosureSummary } from '../components/ui/card'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
 import { formatComparisonFraction } from '../lib/format'
 import { STRATEGY_PATH } from '../lib/nav'
 import { STRATEGY_GROUPS } from '../lib/strategy-presentation'
@@ -53,14 +55,14 @@ function StrategyNavigation({ lab }: { lab: boolean }) {
 
 function StageNode({ item }: { item: StrategyStage }) {
   const Icon = STAGE_ICONS[item.id]
-  return <article className="grid min-w-0 content-start gap-2.5 rounded-lg border bg-surface p-4">
+  return <article className="grid min-w-0 content-start gap-2 rounded-lg border p-3 sm:p-4">
     <div className="flex items-center gap-2">
-      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-selection text-primary-ink"><Icon aria-hidden="true" className="size-4" /></span>
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-subtle text-primary-ink"><Icon aria-hidden="true" className="size-5" strokeWidth={1.8} /></span>
       <h4 className="type-heading">{item.label}</h4>
     </div>
-    <p className="type-body font-medium report-prose">{item.summary}</p>
-    {item.details.length > 0 && <ul className={item.id === 'discovery' ? 'grid gap-1.5 sm:grid-cols-2' : 'grid list-disc gap-1.5 pl-4 type-body text-muted-foreground'}>
-      {item.details.map((detail, index) => <li key={index} className={item.id === 'discovery' ? 'min-w-0 rounded-md bg-surface-subtle p-2 type-body text-foreground' : 'report-prose'}>{detail}</li>)}
+    <p className="type-body report-prose">{item.summary}</p>
+    {item.details.length > 0 && <ul className={item.id === 'discovery' ? 'grid gap-2 sm:grid-cols-2' : 'grid list-disc gap-1.5 pl-4 type-body text-muted-foreground'}>
+      {item.details.map((detail, index) => <li key={index} className={item.id === 'discovery' ? 'min-w-0 rounded-lg bg-surface-subtle p-2 type-body text-foreground report-prose' : 'report-prose'}>{detail}</li>)}
     </ul>}
   </article>
 }
@@ -69,14 +71,14 @@ export function StrategyMap({ view }: { view: StrategyView }) {
   const byId = new Map(view.map.map(stage => [stage.id, stage]))
   return <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
-      <div className="flex items-start gap-3 rounded-lg bg-primary-soft p-4">
-        <Target aria-hidden="true" className="mt-0.5 size-6 shrink-0 text-primary-ink" />
+      <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
+        <Target aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary-ink" />
         <p className="type-heading report-prose">{view.objective}</p>
       </div>
-      <ol className="grid gap-2">
-        {PHASES.map((phase, index) => <li key={phase.label} className="grid gap-2">
-          <div className="grid gap-2 rounded-xl bg-surface-subtle p-3 sm:p-4">
-            <h3 className="type-heading">{phase.label}</h3>
+      <ol className="grid gap-3">
+        {PHASES.map((phase, index) => <li key={phase.label} className="grid gap-3">
+          <div className="grid gap-2">
+            <h3 className="type-body font-medium text-muted-foreground">{phase.label}</h3>
             <div className="grid items-stretch gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
               <StageNode item={byId.get(phase.ids[0])!} />
               <div aria-hidden="true" className="grid place-items-center text-primary-ink"><ArrowDown className="size-5 md:hidden" /><ArrowRight className="hidden size-5 md:block" /></div>
@@ -101,14 +103,26 @@ function Rate({ value, className }: { value: string | null; className?: string }
 
 function CriteriaComparison({ experiment }: { experiment: StrategyExperiment }) {
   const { baseline, proposal } = experiment
-  return <table className="w-full table-fixed border-collapse type-body">
+  return <Table className="table-fixed type-body">
     <caption className="sr-only">比較する期末収益率の条件</caption>
-    <thead className="type-meta text-muted-foreground"><tr><th scope="col" className="py-2 text-left font-normal">条件</th><th scope="col" className="py-2 text-right font-normal">基準案</th><th scope="col" className="py-2 text-right font-normal">変更案</th></tr></thead>
-    <tbody className="divide-y border-y">
-      <tr><th scope="row" className="py-2 text-left font-medium">通常想定</th><td className="py-2 text-right"><Rate value={baseline.usual_minimum_return} />以上</td><td className="py-2 text-right font-medium"><Rate value={proposal.usual_minimum_return} />以上</td></tr>
-      <tr><th scope="row" className="py-2 text-left font-medium">景気悪化想定</th><td className="py-2 text-right">{baseline.recession_minimum_return === null ? '条件なし' : <><Rate value={baseline.recession_minimum_return} />以上</>}</td><td className="py-2 text-right font-medium text-primary-ink">{proposal.recession_minimum_return === null ? '条件なし' : <><Rate value={proposal.recession_minimum_return} />以上</>}</td></tr>
-    </tbody>
-  </table>
+    <TableHeader className="bg-muted/60"><TableRow className="hover:bg-transparent">
+      <TableHead scope="col" className="h-auto py-2 type-meta text-muted-foreground">条件</TableHead>
+      <TableHead scope="col" className="h-auto py-2 text-right type-meta text-muted-foreground">基準案</TableHead>
+      <TableHead scope="col" className="h-auto py-2 text-right type-meta text-muted-foreground">変更案</TableHead>
+    </TableRow></TableHeader>
+    <TableBody className="border-b">
+      <TableRow className="hover:bg-transparent">
+        <TableHead scope="row" className="h-auto whitespace-normal">通常想定</TableHead>
+        <TableCell className="text-right whitespace-normal"><Rate value={baseline.usual_minimum_return} />以上</TableCell>
+        <TableCell className="text-right font-medium whitespace-normal"><Rate value={proposal.usual_minimum_return} />以上</TableCell>
+      </TableRow>
+      <TableRow className="hover:bg-transparent">
+        <TableHead scope="row" className="h-auto whitespace-normal">景気悪化想定</TableHead>
+        <TableCell className="text-right whitespace-normal">{baseline.recession_minimum_return === null ? '条件なし' : <><Rate value={baseline.recession_minimum_return} />以上</>}</TableCell>
+        <TableCell className="text-right font-medium whitespace-normal text-primary-ink">{proposal.recession_minimum_return === null ? '条件なし' : <><Rate value={proposal.recession_minimum_return} />以上</>}</TableCell>
+      </TableRow>
+    </TableBody>
+  </Table>
 }
 
 function reportHref(item: StrategyRow, market: StrategyExperiment['source']['market']) {
@@ -116,10 +130,10 @@ function reportHref(item: StrategyRow, market: StrategyExperiment['source']['mar
 }
 
 function TradeoffExample({ title, item, market }: { title: string; item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
-  return <Link to={reportHref(item, market)} className="route-choice grid min-w-0 gap-1.5 rounded-lg border p-3 focus-visible:outline-2 focus-visible:outline-ring">
+  return <Link to={reportHref(item, market)} className="route-choice grid min-w-0 gap-1.5 p-3 type-meta focus-visible:outline-2 focus-visible:outline-ring">
     <span className="type-meta">{title}</span>
     <span className="flex items-center justify-between gap-2 type-heading text-foreground"><span className="min-w-0 wrap-anywhere">{item.company_name ?? item.ticker}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" /></span>
-    <span className="grid grid-cols-2 gap-x-2 type-meta"><span>通常想定 <Rate value={item.usual_return} className="type-heading text-foreground" /></span><span>景気悪化想定 <Rate value={item.recession_return} className="type-heading text-foreground" /></span></span>
+    <span className="grid grid-cols-2 gap-x-2 type-meta"><span>通常想定<span className="block"><Rate value={item.usual_return} className="type-heading text-foreground" /></span></span><span>景気悪化想定<span className="block"><Rate value={item.recession_return} className="type-heading text-foreground" /></span></span></span>
   </Link>
 }
 
@@ -146,9 +160,9 @@ function ComparisonSummary({ view, experiment }: { view: StrategyView; experimen
       <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
         <p className="type-meta text-muted-foreground">比較可能な銘柄の条件適合数（{paired}/{coverage.total}件）</p>
         <div className="mt-2 flex items-center gap-3" aria-label={`比較可能な銘柄の適合数：${before}件から${after}件`}>
-          <div className="grid justify-items-start"><p className="type-meta">基準案</p><span className="type-page type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
+          <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">基準案</p><span className="text-lg font-semibold type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
           <ArrowRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div className="grid justify-items-start"><p className="type-meta">変更案</p><span className="type-page type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
+          <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">変更案</p><span className="text-lg font-semibold type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
           <div aria-hidden="true" className="ml-auto grid min-w-0 flex-1 gap-2 self-center">
             <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-muted-foreground" style={{width: width(before) + '%'}} /></div>
             <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-primary-ink" style={{width: width(after) + '%'}} /></div>
@@ -162,7 +176,7 @@ function ComparisonSummary({ view, experiment }: { view: StrategyView; experimen
       </div>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)] lg:items-start">
         <StrategyScatter experiment={experiment} />
-        {(retained || dropped) && <div className="grid gap-2">
+        {(retained || dropped) && <div className="divide-y border-y">
           {retained && <TradeoffExample title="変更後も適合する例" item={retained} market={source.market} />}
           {dropped && <TradeoffExample title="通常想定の高い脱落例" item={dropped} market={source.market} />}
         </div>}
@@ -200,10 +214,8 @@ function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
   return <SectionCard title="銘柄別の比較" hint="固定時の元レポートへのリンクです。再評価で元レポートが現行一覧にない場合は表示できません。" padded>
     <div className="divide-y">
       {STRATEGY_GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
-        <details key={group.id}>
-          <summary className="min-h-11 cursor-pointer rounded-sm py-3 type-heading focus-visible:outline-2 focus-visible:outline-ring">
-            <span className="ml-1">{group.label} · {experiment.counts[group.id]}件</span>
-          </summary>
+        <details key={group.id} className="type-body">
+          <CardDisclosureSummary>{group.label} · {experiment.counts[group.id]}件</CardDisclosureSummary>
           <ul className="divide-y border-t">{experiment.rows.filter(item => item.cohort === group.id).map(item => <ReportRow key={item.assessment_id} item={item} market={experiment.source.market} />)}</ul>
         </details>
       ))}

@@ -89,13 +89,13 @@ describe('published opportunities', () => {
       expected_return: '0.00049', probability_of_gain: '0.999999', probability_kind: 'observed',
       rationale: '原本では約1.230億円、前年同期は8.50%。', evidence: [{ label: '資料1.09（第1.5版）' }],
       scenarios: [
-        { label: '1.5%を想定', terminal_value: '10.02', distributions: '0.00', profit_per_share: '-10.50', return_fraction: '-0.123', price_return_fraction: '-0.123', probability: '0.2' },
-        { label: '回復', terminal_value: '20.05', distributions: '1.05', profit_per_share: '10.50', return_fraction: '0.1', price_return_fraction: '0.0895', probability: '0.8' },
+        { label: '1.5%を想定', terminal_value: market === 'JP' ? '903.7485' : '15.73338', distributions: '0.00', profit_per_share: market === 'JP' ? '-126.7515' : '-2.20662', return_fraction: '-0.123', price_return_fraction: '-0.123', probability: '0.2' },
+        { label: '回復', terminal_value: market === 'JP' ? '1122.72975' : '19.54563', distributions: '1.05', profit_per_share: market === 'JP' ? '93.27975' : '2.65563', return_fraction: market === 'JP' ? '0.09051892285395439' : '0.1480284280936455', price_return_fraction: '0.0895', probability: '0.8' },
       ],
     }
     const list = renderRawMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null,
       createElement(OpportunityList, { items: [report], selected: null }))))
-    const { html: detail, hint: scenarioHint } = renderDetailWithHint(report, '1株損益', renderRawMarkup)
+    const { html: detail, hint: scenarioHint } = renderDetailWithHint(report, '1株価格損益', renderRawMarkup)
     const fraction = (whole: string, digits: string, suffix: string) =>
       `${whole}.<span class="numeric-fraction">${digits}</span>${suffix}`
 
@@ -115,9 +115,9 @@ describe('published opportunities', () => {
     expect(detail).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
     expect(detail).toContain(styledSmallProfit)
     expect(detail).toContain(fraction('10', '4', '%'))
-    expect(detail).toContain(market === 'JP' ? '約-11 JPY' : fraction('-10', '5', ' USD'))
+    expect(detail).toContain(market === 'JP' ? '約-127 JPY' : fraction('約-2', '21', ' USD'))
     expect(detail).toContain(fraction('20', '0', '%'))
-    expect(detail).toContain(fraction('10', '02', ' ' + currency))
+    expect(detail).toContain(market === 'JP' ? fraction('903', '7485', ' JPY') : fraction('15', '73338', ' USD'))
     expect(detail).toContain(fraction('0', '00', ' ' + currency))
     expect(detail).toContain('原本では約1.230億円、前年同期は8.50%。')
     expect(detail).toContain('資料1.09（第1.5版）')
@@ -193,8 +193,11 @@ describe('published opportunities', () => {
       ? '減産・原価高：-13.4% ／ 採算改善が定着：-2.6%'
       : '予想下限：-17.7% ／ 販売減を補う：-5.8%')
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
-    expect(detail).toContain(report.ticker === '7239' ? '（2.2%）' : '（4.4%）')
-    expect(detail).toContain(report.ticker === '7239' ? '価格収益率（配当抜き） -2.6%' : '価格収益率（配当抜き） -5.8%')
+    const [chart, afterChart] = detail.split('</figure>')
+    expect(chart).toContain(report.ticker === '7239' ? '約-59 JPY（-2.6%）' : '-2.18 USD（-5.8%）')
+    expect(chart).not.toContain('fill-profit')
+    expect(chart.match(/fill-loss/g)).toHaveLength(2)
+    expect(afterChart).toContain(report.ticker === '7239' ? '分配込みの損益 約50 JPY（2.2%）' : '分配込みの損益 1.66 USD（4.4%）')
     expect(Number(negative.price_return_fraction)).toBeLessThan(Number(negative.return_fraction))
   })
 
@@ -313,7 +316,7 @@ describe('published opportunities', () => {
       expect(list).toContain('期待収益率（期間累計） -2.0%')
       expect(list).toContain('利益確率 80.0%（主観推定）')
       const chart = html.split('</figure>')[0]
-      expect(chart).toContain('aria-label="1株損益の説明"')
+      expect(chart).toContain('aria-label="1株価格損益の説明"')
       const rows = chart.split('</li>').slice(0, -1).map(row => row.replace(/(?:<[^>]*>)+/g, ' '))
       expect(rows[0]).toContain('好転 発生確率 80.0%')
       expect(rows[0]).toContain('5 ' + currency + '（5.0%）')
@@ -370,9 +373,9 @@ describe('published opportunities', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
     expect(headings.slice(0, 10)).toEqual([
-      '企業概要', 'マクロ・業界', '財務と成長', '評価の概要', '条件別の1株損益（確率未設定）', '7モデルの評価', '評価の根拠', '最大の反証', '見直す条件', '出典',
+      '企業概要', 'マクロ・業界', '財務と成長', '評価の概要', '条件別の1株価格損益（確率未設定）', '7モデルの評価', '評価の根拠', '最大の反証', '見直す条件', '出典',
     ])
-    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*沿革・理念[\s\S]*1999年に創業[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*割安の判断は未確定[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*累計収益率（一部の条件は分配込み）[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*7モデルの評価[\s\S]*今の株価を支える[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
+    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*沿革・理念[\s\S]*1999年に創業[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*割安の判断は未確定[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*累計価格収益率（配当抜き）[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*7モデルの評価[\s\S]*今の株価を支える[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
     expect(html).toMatch(/<\/figure><details class="type-body"><summary[^>]*>試算の内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*最大の反証/)
     expect(html).toMatch(/企業概要<\/h3><a[^>]*href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/7モデルの評価[\s\S]*<h3 class="type-heading">評価の根拠<\/h3><a[^>]*focus-visible:outline-ring[^>]*href="#countercase">反証へ<\/a><\/div><p[^>]*>既存機/)
@@ -751,20 +754,20 @@ describe('published opportunities', () => {
     expect(list).not.toContain('現地通貨、投資家の税・売買費用控除前')
     expect(list).toContain('期待収益率（期間累計・分配込み） 16.0%')
     expect(list).toContain('価格収益率（配当抜き） 基本：10.0%')
-    expect(detail).toContain('期待収益率（期間累計）</dt><dd>16.0%</dd>')
-    expect(detail).toContain('利益となる確率（投資家の税・売買費用控除前、主観推定）</dt><dd>100.0%</dd>')
-    expect(detail).toContain('分配込みの累計収益率</p>')
-    expect(detail).toContain('aria-label="1株損益の説明"')
-    expect(detail).toMatch(/発生確率 100\.0%[\s\S]*16 USD（16\.0%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*仮定を固定した例。/)
+    expect(detail).toContain('期待収益率（期間累計・分配込み）</dt><dd>16.0%</dd>')
+    expect(detail).toContain('利益となる確率（分配込み、投資家の税・売買費用控除前、主観推定）</dt><dd>100.0%</dd>')
+    expect(detail).toContain('累計価格収益率（配当抜き）</p>')
+    expect(detail).toContain('aria-label="1株価格損益の説明"')
+    expect(detail).toMatch(/発生確率 100\.0%[\s\S]*10 USD（10\.0%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*分配込みの損益 16 USD（16\.0%）[\s\S]*仮定を固定した例。/)
     expect(detail).not.toContain('確率未設定')
   })
 
   it.each([
-    ['no distributions', [0, 0, 0], '累計収益率'],
-    ['distributions in every case', [2, 2, 2], '分配込みの累計収益率'],
-    ['distributions in some later cases', [0, 2, 2], '累計収益率（一部の条件は分配込み）'],
-    ['distributions in some earlier cases', [2, 2, 0], '累計収益率（一部の条件は分配込み）'],
-  ] as const)('only changes the detail chart caption for %s', (_, distributions, caption) => {
+    ['no distributions', [0, 0, 0]],
+    ['distributions in every case', [2, 2, 2]],
+    ['distributions in some later cases', [0, 2, 2]],
+    ['distributions in some earlier cases', [2, 2, 0]],
+  ] as const)('uses the same price-only chart for %s', (_, distributions) => {
     const scenarios = [-10, 10, 30].map((gain, index) => {
       const cash = distributions[index]
       return { label: index === 0 ? '税引後の平常現金' : '条件' + (index + 1), terminal_value: String(100 + gain), distributions: String(cash),
@@ -774,16 +777,25 @@ describe('published opportunities', () => {
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
     const { html: list, hint } = renderListWithHint([report])
     const captionMarkup = detail.match(/<figcaption\b[^>]*>[\s\S]*?<\/figcaption>/)?.[0]
-    expect(captionMarkup).toContain(caption + '</p>')
-    expect(captionMarkup).toContain('aria-label="1株損益の説明"')
+    expect(captionMarkup).toContain('累計価格収益率（配当抜き）</p>')
+    expect(captionMarkup).toContain('aria-label="1株価格損益の説明"')
     expect(captionMarkup).not.toContain('現地通貨、投資家の税・売買費用控除前')
-    const { hint: scenarioHint } = renderDetailWithHint(report, '1株損益')
-    expect(scenarioHint).toContain('基準価格で取得した場合の' + caption + '：現地通貨、投資家の税・売買費用控除前。目盛りは銘柄別で中央0.0%です。')
+    const { hint: scenarioHint } = renderDetailWithHint(report, '1株価格損益')
+    expect(scenarioHint).toContain('基準価格から期間末価値までの値動き。累計価格収益率（配当抜き）：現地通貨、投資家の税・売買費用控除前。目盛りは銘柄別で中央0.0%です。')
+    const chart = detail.split('</figure>')[0]
+    expect(chart).toContain('-10 USD（-10.0%）')
+    expect(chart).toContain('10 USD（10.0%）')
+    expect(chart).toContain('30 USD（30.0%）')
+    expect(chart.match(/fill-profit/g)).toHaveLength(2)
+    expect(chart.match(/fill-loss/g)).toHaveLength(1)
     expect(detail).toContain('税引後の平常現金')
     const breakdown = detail.match(/<details class="type-body">[\s\S]*?<\/details>/)?.[0]
     expect(breakdown).toContain('試算の内訳（1株）</summary>')
     for (const condition of scenarios) {
       expect(breakdown).toContain('期間末価値 ' + condition.terminal_value + ' USD · 分配 ' + condition.distributions + ' USD')
+      if (Number(condition.distributions) > 0) {
+        expect(breakdown).toContain('分配込みの損益 ' + condition.profit_per_share + ' USD')
+      }
     }
     expect(list).toContain('<span class="sr-only">条件別価格収益率（配当抜き・累計の最小・最大） 税引後の平常現金：-10.0%')
     expect(list).not.toContain('一部の条件は分配込み')
@@ -798,9 +810,9 @@ describe('published opportunities', () => {
       })),
     } }))
     const html = render([-10, 0, 20])
-    expect(html).toContain('条件別の1株損益（確率未設定）</h3>')
-    expect(html).toContain('累計収益率</p>')
-    expect(html).toContain('aria-label="1株損益の説明"')
+    expect(html).toContain('条件別の1株価格損益（確率未設定）</h3>')
+    expect(html).toContain('累計価格収益率（配当抜き）</p>')
+    expect(html).toContain('aria-label="1株価格損益の説明"')
     expect(html).not.toContain('分配込みの')
     expect(html.match(/確率/g)).toHaveLength(1)
     expect(html).not.toMatch(/期待収益率|利益となる確率|発生確率|勝率/)
@@ -1009,7 +1021,7 @@ describe('published opportunities', () => {
       { ...ordinary, label: '分配あり', distributions: '2', profit_per_share: '12', return_fraction: '0.12' }] })
     expect(priceTied.replace(/<!--.*?-->/g, '')).toContain('全2条件で同じ価格収益率（配当抜き） 10.0%')
     const noCases = render({ ...item, scenarios: [] })
-    expect(noCases).not.toMatch(/1株損益|期待収益率/)
+    expect(noCases).not.toMatch(/1株価格損益|期待収益率/)
     expect(noCases).not.toContain('次の定期開示')
   })
 

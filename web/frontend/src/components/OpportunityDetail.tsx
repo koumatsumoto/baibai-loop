@@ -1,6 +1,6 @@
 import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
-import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatLocalAmount, formatProbability } from '../lib/format'
+import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatPriceProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { InfoHint } from './InfoHint'
 import { NumericText } from './NumericText'
@@ -16,20 +16,18 @@ const EVIDENCE_LINK_CLASS = 'type-body underline focus-visible:outline-2 focus-v
 function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const { scenarios, currency } = item
   const unweighted = scenarios.every(s => s.probability == null)
-  const distributionCases = scenarios.filter(s => Number(s.distributions) > 0).length
-  const allIncludeDistributions = distributionCases === scenarios.length
-  const mixedDistributionBasis = distributionCases > 0 && !allIncludeDistributions
-  const returnLabel = allIncludeDistributions ? '分配込みの累計収益率' : mixedDistributionBasis ? '累計収益率（一部の条件は分配込み）' : '累計収益率'
+  const hasDistributions = scenarios.some(s => Number(s.distributions) > 0)
+  const returnLabel = '累計価格収益率（配当抜き）'
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
-  const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.return_fraction)))) || 1
+  const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.price_return_fraction)))) || 1
   return (
     <figure className="min-w-0 space-y-2">
       <figcaption className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="type-heading">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
+          <h3 className="type-heading">{unweighted ? '条件別の1株価格損益（確率未設定）' : 'シナリオ別の1株価格損益'}</h3>
           <p className="type-meta text-muted-foreground">{returnLabel}</p>
         </div>
-        <InfoHint label="1株損益">基準価格で取得した場合の{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。{distributionCases > 0 && ' 一覧の価格収益率は分配を除いた試算です。'}</InfoHint>
+        <InfoHint label="1株価格損益">基準価格から期間末価値までの値動き。{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。{hasDistributions && ' 分配を含む損益は下の試算の内訳に示します。'}</InfoHint>
       </figcaption>
       <ul className="grid gap-2 type-body">
         {scenarios.map((s, index) => (
@@ -39,9 +37,9 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
                 <span>{s.label}</span>
                 {s.probability != null && <span className="type-meta whitespace-nowrap text-muted-foreground">発生確率 <NumericText text={formatProbability(s.probability)} /></span>}
               </span>
-              <span className="ms-auto font-semibold"><NumericText text={formatModeledProfit(s.profit_per_share, currency)} />（<NumericText text={formatComparisonFraction(s.return_fraction)} />）</span>
+              <span className="ms-auto font-semibold"><NumericText text={formatPriceProfit(s.terminal_value, item.quote_price, currency)} />（<NumericText text={formatComparisonFraction(s.price_return_fraction)} />）</span>
             </div>
-            <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
+            <OpportunityBar fraction={Number(s.price_return_fraction) / scale} kind="return" />
           </li>
         ))}
       </ul>
@@ -111,6 +109,7 @@ function ReportProse({ body }: { body: string }) {
 
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency, comparison_quote_price: comparisonPrice } = item
+  const includesDistributions = item.scenarios.some(s => Number(s.distributions) > 0)
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
   const evidence = item.evidence.map(({ label, public_url }) => ({ label, url: publicOpportunityEvidence(public_url) }))
@@ -160,11 +159,11 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd><NumericText text={formatComparisonFraction(item.value_upside)} /></dd></div>}
               </>
             )}
-            {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd><NumericText text={formatModeledProfit(item.expected_profit_per_share, currency)} /></dd></div>}
-            {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd><NumericText text={formatComparisonFraction(item.expected_return)} /></dd></div>}
+            {item.expected_profit_per_share != null && <div><dt>期待損益（1株{includesDistributions && '・分配込み'}）</dt><dd><NumericText text={formatModeledProfit(item.expected_profit_per_share, currency)} /></dd></div>}
+            {item.expected_return != null && <div><dt>期待収益率（期間累計{includesDistributions && '・分配込み'}）</dt><dd><NumericText text={formatComparisonFraction(item.expected_return)} /></dd></div>}
             {item.probability_of_gain != null && (
               <div>
-                <dt>利益となる確率（{OPPORTUNITY_INVESTOR_COST_BASIS}{item.probability_kind && `、${PROBABILITY_KINDS[item.probability_kind]}`}）</dt>
+                <dt>利益となる確率（{includesDistributions && '分配込み、'}{OPPORTUNITY_INVESTOR_COST_BASIS}{item.probability_kind && `、${PROBABILITY_KINDS[item.probability_kind]}`}）</dt>
                 <dd><NumericText text={formatProbability(item.probability_of_gain)} /></dd>
               </div>
             )}
@@ -178,7 +177,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>
                 <p>期間末価値 <NumericText text={formatLocalAmount(s.terminal_value, currency)} /> · 分配 <NumericText text={formatLocalAmount(s.distributions, currency)} /></p>
-                {Number(s.distributions) > 0 && <p>価格収益率（配当抜き） <NumericText text={formatComparisonFraction(s.price_return_fraction)} /></p>}
+                {Number(s.distributions) > 0 && <p>分配込みの損益 <NumericText text={formatModeledProfit(s.profit_per_share, currency)} />（<NumericText text={formatComparisonFraction(s.return_fraction)} />）</p>}
               </div>
             ))}
             {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}

@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v2"
+    assert current.revision == "baibai-strategy-map-v3"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -38,9 +38,36 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "社会動向",
         )
     )
-    assert len(stages["discovery"].details) == 5
+    assert len(stages["discovery"].details) == 6
+    assert "売買代金" in stages["discovery"].details[-2]
+    assert "出来高" not in stages["discovery"].details[-2]
+    assert all(phrase in stages["discovery"].details[-1] for phrase in ("年次", "現金", "設備支出"))
     valuation = " ".join((stages["valuation"].summary, *stages["valuation"].details))
-    assert all(phrase in valuation for phrase in ("普通株主", "一株価値", "景気悪化"))
+    assert all(
+        phrase in valuation
+        for phrase in (
+            "普通株主",
+            "一株価値",
+            "景気悪化",
+            "顧客が選ぶ理由",
+            "競合との差",
+            "継続売上",
+            "受注",
+            "価格転嫁",
+            "運転資金",
+            "一時要因",
+            "必要投資",
+            "借換・返済",
+            "決算後",
+            "余剰資金",
+            "株数",
+        )
+    )
+    assert "一株当たりの簿価" in stages["discovery"].details[3]
+    assert all(
+        phrase in stages["entry"].details[1]
+        for phrase in ("調整価格", "注文価格", "約定とは限らない")
+    )
     assert "一律" in stages["entry"].details[-1]
     assert "10%" not in overview
     assert "−10%" not in overview

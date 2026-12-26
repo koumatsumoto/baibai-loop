@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
 import type { StrategyExperiment, StrategyRow } from '../api/strategy'
-import { formatComparisonFraction, formatPct } from '../lib/format'
+import { formatComparisonFraction, formatPct, formattedDecimalParts } from '../lib/format'
 import { STRATEGY_GROUPS, strategyScatterData } from '../lib/strategy-presentation'
 
 // A square, zero-centered common scale lets the two return axes be compared.
@@ -10,8 +10,8 @@ const PLOT = { left: 53, top: 24, size: 254, width: 337, height: 324 } as const
 
 function AxisRate({ value, x, y, anchor }: { value: number; x: number; y: number; anchor: 'middle' | 'end' }) {
   const text = formatPct(value * 100)
-  const parts = /^(-?\d+\.)(\d)(%)$/.exec(text)
-  return <text x={x} y={y} textAnchor={anchor} fontSize={11} className="fill-muted-foreground">{parts ? <>{parts[1]}<tspan className="numeric-fraction">{parts[2]}</tspan>{parts[3]}</> : text}</text>
+  const parts = formattedDecimalParts(text)
+  return <text x={x} y={y} textAnchor={anchor} className="type-meta fill-muted-foreground">{parts ? <>{parts[1]}<tspan className="numeric-fraction">{parts[2]}</tspan>{parts[3]}</> : text}</text>
 }
 
 function Point({ row, x, y }: { row: StrategyRow; x: number; y: number }) {
@@ -51,8 +51,8 @@ export function StrategyScatter({ experiment }: { experiment: StrategyExperiment
       </g>)}
       <line data-strategy-threshold="usual" x1={x(usualMinimum)} y1={PLOT.top} x2={x(usualMinimum)} y2={bottom} className="stroke-primary-ink" strokeDasharray="5 3" strokeWidth={1.4} />
       {recessionMinimum !== null && <line data-strategy-threshold="recession" x1={PLOT.left} y1={y(recessionMinimum)} x2={right} y2={y(recessionMinimum)} className="stroke-primary-ink" strokeDasharray="5 3" strokeWidth={1.4} />}
-      <text x={PLOT.left} y={15} fontSize={12} fontWeight={600} className="fill-foreground">景気悪化想定</text>
-      <text x={PLOT.left + PLOT.size / 2} y={PLOT.height - 8} textAnchor="middle" fontSize={12} fontWeight={600} className="fill-foreground">通常想定</text>
+      <text x={PLOT.left} y={15} className="type-meta font-semibold fill-foreground">景気悪化想定</text>
+      <text x={PLOT.left + PLOT.size / 2} y={PLOT.height - 8} textAnchor="middle" className="type-meta font-semibold fill-foreground">通常想定</text>
       {/* Draw neutral points first so selected/dropped examples remain visible at overlaps. */}
       {[...points].sort((a,b) => Number(a.row.cohort !== 'neither') - Number(b.row.cohort !== 'neither')).map(({ row, usual, recession }) => <Point key={row.assessment_id} row={row} x={x(usual)} y={y(recession)} />)}
     </svg>
