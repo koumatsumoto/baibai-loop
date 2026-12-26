@@ -1,0 +1,160 @@
+"""A fixed Strategy comparison and its authenticated current read model.
+
+The private artifact retains the reduced, typed source input (never raw reports
+or a portfolio). The serving projection exposes only the result and its receipt.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from hashlib import sha256
+from typing import Annotated, Literal, Self
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+from baibai_engine.primitives.json import encode_json, unique_json_object
+from baibai_engine.strategy_lab.comparison import (
+    StrategyComparison,
+    StrategyProposal,
+    compare_strategy,
+)
+from baibai_engine.strategy_lab.definition import StrategyMap, StrategyStage
+from baibai_engine.strategy_lab.source import StrategyInput, StrategySourceReceipt
+
+HexDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+def _generation(content: dict[str, object]) -> str:
+    return sha256(encode_json(content).encode()).hexdigest()
+
+
+class _StrategyContent(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
+    )
+
+    schema_version: Literal[1] = 1
+    map_revision: str
+    objective: str
+    map: tuple[StrategyStage, ...]
+    source_receipt: StrategySourceReceipt | None
+    input_seed_sha256: HexDigest | None
+    experiment: StrategyComparison | None
+    generation: HexDigest
+
+    @model_validator(mode="after")
+    def _validate_generation(self) -> Self:
+        StrategyMap(revision=self.map_revision, objective=self.objective, stages=self.map)
+        if (self.experiment is None) != (self.source_receipt is None) or (
+            self.experiment is None
+        ) != (self.input_seed_sha256 is None):
+            raise ValueError(
+                "strategy comparison and its fixed source receipt must be present together"
+            )
+        if self.experiment is not None and self.source_receipt is not None:
+            source = self.experiment.source
+            if (
+                source.market != self.source_receipt.market
+                or source.collection_sha256 != self.source_receipt.reviewed_collection_sha256
+                or source.report_count != self.source_receipt.selected_report_count
+            ):
+                raise ValueError("strategy comparison differs from its fixed source receipt")
+        content = self.model_dump(
+            mode="json", exclude={"generation", "published_at", "source_input"}
+        )
+        if self.generation != _generation(content):
+            raise ValueError("strategy artifact generation differs from its content")
+        return self
+
+
+class StrategyArtifact(_StrategyContent):
+    """Create-only private comparison input and result, independent of publication."""
+
+    source_input: StrategyInput | None
+
+    @model_validator(mode="after")
+    def _validate_private_input(self) -> Self:
+        if self.source_input is None:
+            if self.experiment is not None:
+                raise ValueError("strategy result requires its fixed reduced input")
+            return self
+        fixed = self.source_input
+        experiment = self.experiment
+        if (
+            experiment is None
+            or fixed.receipt != self.source_receipt
+            or fixed.seed_sha256 != self.input_seed_sha256
+        ):
+            raise ValueError("strategy artifact differs from its fixed reduced input")
+        # Reuse the same pure operator, so an authored result cannot silently
+        # substitute different rows, counts or rules for the fixed input.
+        proposal = StrategyProposal(
+            baseline=experiment.baseline,
+            proposal=experiment.proposal,
+            cost=experiment.cost,
+            change_reason=experiment.change_reason,
+        )
+        if compare_strategy(fixed.subjects, proposal, fixed.scope) != experiment:
+            raise ValueError("strategy result differs from its fixed-input comparison")
+        return self
+
+
+class StrategyView(_StrategyContent):
+    """The current authenticated view, without the private reduced input."""
+
+    published_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _validate_publication_time(self) -> Self:
+        source = self.source_receipt
+        if source is not None and self.published_at < max(
+            source.published_at, source.serving_last_modified_at
+        ):
+            raise ValueError("strategy publication precedes its fixed source")
+        return self
+
+
+def build_strategy_artifact(
+    strategy_map: StrategyMap,
+    experiment: StrategyComparison | None,
+    source_input: StrategyInput | None,
+) -> StrategyArtifact:
+    """Bind strategy intent, fixed inputs and comparison to one version."""
+    content = {
+        "schema_version": 1,
+        "map_revision": strategy_map.revision,
+        "objective": strategy_map.objective,
+        "map": [stage.model_dump(mode="json") for stage in strategy_map.stages],
+        "source_receipt": source_input.receipt.model_dump(mode="json") if source_input else None,
+        "input_seed_sha256": source_input.seed_sha256 if source_input else None,
+        "experiment": experiment.model_dump(mode="json") if experiment else None,
+    }
+    return StrategyArtifact.model_validate(
+        {**content, "generation": _generation(content), "source_input": source_input}
+    )
+
+
+def publish_strategy_view(artifact: StrategyArtifact, *, now: datetime) -> StrategyView:
+    if now.utcoffset() is None:
+        raise ValueError("strategy publication time must be timezone-aware")
+    return StrategyView.model_validate(
+        {
+            **artifact.model_dump(mode="python", exclude={"source_input"}),
+            "published_at": now.astimezone(UTC),
+        }
+    )
+
+
+def artifact_bytes(artifact: StrategyArtifact | StrategyView) -> bytes:
+    return encode_json(artifact.model_dump(mode="json")).encode()
+
+
+def decode_artifact(payload: bytes) -> StrategyArtifact:
+    return StrategyArtifact.model_validate(
+        json.loads(payload, object_pairs_hook=unique_json_object)
+    )
+
+
+def decode_strategy_view(payload: bytes) -> StrategyView:
+    return StrategyView.model_validate(json.loads(payload, object_pairs_hook=unique_json_object))
