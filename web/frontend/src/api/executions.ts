@@ -34,8 +34,7 @@ function execution(value: unknown): value is ExecutionView {
   return value.side === 'sell' && (hasLots ? integer(value.gross_pnl_yen) : value.gross_pnl_yen === null)
 }
 
-// An older dashboard can omit history; do not treat that as a confirmed empty list.
-export function parseExecutions(value: unknown): ExecutionView[] | null | undefined {
-  if (value === undefined) return undefined
+// The published dashboard requires execution history. A missing field is malformed.
+export function parseExecutions(value: unknown): ExecutionView[] | null {
   return Array.isArray(value) && value.every(execution) ? value : null
 }

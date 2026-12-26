@@ -435,14 +435,15 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toContain('資産・保有・未約定注文を読み込めません')
   })
 
-  it('opens an older dashboard without history and does not present an invented empty list', async () => {
+  it('reports a missing required history without losing the valid portfolio', async () => {
     const previous: Partial<DashboardView> = { ...validDashboard }
     delete previous.executions
     const html = await loadWire(previous)
     expect(html).toContain('￥123,456')
     expect(html).toContain('合成保有')
     expect(html).toContain('8929')
-    expect(html).not.toMatch(/約定履歴|約定の記録はありません|運用成績|表示データが不正/)
+    expect(html).toContain('約定履歴を読み込めません。')
+    expect(html).not.toMatch(/公開されていません|約定の記録はありません|運用成績|表示データが不正/)
   })
 
   it('shows a compact linked empty count on the assets page, not the history body', async () => {
@@ -470,10 +471,10 @@ describe('dashboard wire and execution history', () => {
   })
 
   it.each([
-    [undefined, '約定履歴はまだ公開されていません。'],
+    [undefined, '約定履歴を読み込めません。'],
     [null, '約定履歴を読み込めません。'],
     [[], '約定の記録はありません。'],
-  ])('distinguishes missing, malformed and empty history on direct entry (%s)', async (executions, label) => {
+  ])('distinguishes malformed and empty published history on direct entry (%s)', async (executions, label) => {
     const html = await loadWire({ ...validDashboard, executions }, ExecutionHistoryPage)
     expect(html).toContain(label)
     const backLink = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
