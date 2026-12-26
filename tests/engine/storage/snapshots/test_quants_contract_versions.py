@@ -1,4 +1,4 @@
-"""旧固定quantsは元契約で検証し、現行storeへ明示的に投影する。"""
+"""現行quantsは受領した有無と履歴を保持し、旧wireの値を補わない。"""
 
 import hashlib
 import sqlite3
@@ -6,12 +6,11 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
-import pyarrow.parquet as pq
 import pytest
 from tests.helpers.lake_policy import narrow_release_policy
 
 from baibai_engine.machine_analysis.observations.external_assessments.contract import (
-    QUANTS_SCORE_SCHEMA50_COLUMNS,
+    QUANTS_SCORE_COLUMNS,
     QUANTS_SCORE_TABLE,
     _ddl,
 )
@@ -25,9 +24,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.rows impor
 from baibai_engine.machine_analysis.observations.external_assessments.snapshot_contracts import (
     EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS as CURRENT,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.snapshot_contracts import (
-    EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS_V1 as LEGACY,
-)
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
@@ -40,11 +36,11 @@ from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirror
 from baibai_engine.storage.snapshots.reader import (
     LakeReadError,
     accepted_dataset,
-    materialize_partitions,
     resolve_current_release,
-    verify_object,
+    resolve_release,
 )
 from baibai_engine.storage.snapshots.release import LakeReleasePointer, create_release
+from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.publication.external_assessment_verification import (
     history_digests,
@@ -55,11 +51,12 @@ from baibai_jobs.publication.policy import release_policy_for_profile
 NOW = datetime(2026, 10, 10, tzinfo=UTC)
 
 
-@pytest.fixture
-def historical_lake(tmp_path, monkeypatch):
+@pytest.fixture(params=[1, 2], ids=["obsolete", "current"])
+def published(request, tmp_path, monkeypatch):
+    version = request.param
     narrow_release_policy(monkeypatch, datasets=(CURRENT.name,))
-    source = tmp_path / "old.sqlite"
-    observation = QuantsScoreObservation(
+    source = tmp_path / "source.sqlite"
+    available = QuantsScoreObservation(
         ticker="660A",
         fetched_at_utc=NOW,
         source_url="https://example.invalid/synthetic",
@@ -67,58 +64,95 @@ def historical_lake(tmp_path, monkeypatch):
         score_as_of_date=date(2026, 10, 9),
         growth_score=7,
     )
-    value = observation.model_dump(mode="json")
-    value["fetched_at_utc"] = NOW.isoformat(timespec="microseconds")
-    names = tuple(item[0] for item in QUANTS_SCORE_SCHEMA50_COLUMNS)
-    with closing(sqlite3.connect(source)) as connection, connection:
-        connection.executescript(_ddl(QUANTS_SCORE_TABLE, QUANTS_SCORE_SCHEMA50_COLUMNS))
-        connection.execute("PRAGMA user_version=50")
-        connection.execute(
-            f"INSERT INTO {QUANTS_SCORE_TABLE} VALUES ({','.join('?' for _ in names)})",
-            tuple(value[name] for name in names),
-        )
-        older = {
-            **value,
-            "fetched_at_utc": (NOW - timedelta(days=30)).isoformat(timespec="microseconds"),
-            "snapshot_date": "2026-09-10",
-            "score_as_of_date": "2026-09-09",
+    older = available.model_copy(
+        update={
+            "fetched_at_utc": NOW - timedelta(days=30),
+            "snapshot_date": date(2026, 9, 10),
+            "score_as_of_date": date(2026, 9, 9),
             "growth_score": 6,
         }
-        connection.execute(
-            f"INSERT INTO {QUANTS_SCORE_TABLE} VALUES ({','.join('?' for _ in names)})",
-            tuple(older[name] for name in names),
-        )
-    mirror = tmp_path / "mirror"
-    snapshot = writer.SealedSQLiteSnapshot(
-        path=source,
-        sealed_at=NOW,
-        ref=SQLiteSnapshotSourceRef(
-            kind="sqlite_snapshot",
-            source_id=f"market-v50-{'a' * 24}",
-            sha256="a" * 64,
-            schema_version=50,
-            captured_at=NOW,
-        ),
     )
-    # Build authentic v1 objects with the old writer's schema expectation, locally only.
-    with monkeypatch.context() as old:
-        old.setattr(writer, "SQLITE_SCHEMA_VERSION", 50)
-        report = writer.export_dataset_snapshot(
-            dataset=LEGACY,
-            source_snapshot=snapshot,
-            mirror_root=mirror,
-            producer_git_commit="a" * 40,
-            created_at=NOW,
-            build_id="legacy-quants",
+    missing = QuantsScoreObservation(
+        ticker="660A",
+        fetched_at_utc=NOW + timedelta(days=1),
+        source_url="https://example.invalid/synthetic",
+        parser_version="kabumap-quants-4",
+        availability="not_computed",
+        score_as_of_date=None,
+    )
+    mirror = tmp_path / "mirror"
+    if version == 1:
+        # Old physical bytes in a test only: no default or runtime old read contract.
+        descriptor = replace(
+            CURRENT,
+            contract_version=1,
+            columns=tuple(
+                replace(column, nullable=False) if column.name == "score_as_of_date" else column
+                for column in CURRENT.columns
+                if column.name != "availability"
+            ),
         )
+        columns = tuple(
+            (name, kind, False if name == "score_as_of_date" else nullable, pk)
+            for name, kind, nullable, pk in QUANTS_SCORE_COLUMNS
+            if name != "availability"
+        )
+        names = tuple(column[0] for column in columns)
+        with closing(sqlite3.connect(source)) as connection, connection:
+            connection.executescript(_ddl(QUANTS_SCORE_TABLE, columns))
+            connection.execute("PRAGMA user_version=50")
+            for item in (older, available):
+                value = item.model_dump(mode="json")
+                value["fetched_at_utc"] = item.fetched_at_utc.isoformat(timespec="microseconds")
+                connection.execute(
+                    f"INSERT INTO {QUANTS_SCORE_TABLE} VALUES ({','.join('?' for _ in names)})",
+                    tuple(value[name] for name in names),
+                )
+        snapshot = writer.SealedSQLiteSnapshot(
+            path=source,
+            sealed_at=NOW,
+            ref=SQLiteSnapshotSourceRef(
+                kind="sqlite_snapshot",
+                source_id=f"market-v50-{'a' * 24}",
+                sha256="a" * 64,
+                schema_version=50,
+                captured_at=NOW,
+            ),
+        )
+        with monkeypatch.context() as old:
+            old.setattr(writer, "SQLITE_SCHEMA_VERSION", 50)
+            report = writer.export_dataset_snapshot(
+                dataset=descriptor,
+                source_snapshot=snapshot,
+                mirror_root=mirror,
+                producer_git_commit="a" * 40,
+                created_at=NOW,
+            )
+    else:
+        descriptor = CURRENT
+        with closing(open_connection(source)) as connection, connection:
+            for item in (older, available, missing):
+                table, names, values = observation_row(item)
+                connection.execute(
+                    f"INSERT INTO {table}({','.join(names)}) VALUES ({','.join('?' for _ in names)})",
+                    values,
+                )
+        with writer.sealed_sqlite_snapshot(sqlite_path=source, mirror_root=mirror) as snapshot:
+            report = writer.export_dataset_snapshot(
+                dataset=descriptor,
+                source_snapshot=snapshot,
+                mirror_root=mirror,
+                producer_git_commit="a" * 40,
+                created_at=NOW,
+            )
     policy = release_policy_for_profile("production")
     manifest_path, release = create_release(
-        catalog={LEGACY.name: LEGACY},
+        catalog={descriptor.name: descriptor},
         policy=policy,
         dataset_manifest_paths=[report.manifest_path],
         mirror_root=mirror,
         created_at=NOW,
-        release_id="legacy-release",
+        release_id=f"quants-v{version}",
     )
     pointer = LakeReleasePointer(
         release_id=release.release_id,
@@ -129,109 +163,60 @@ def historical_lake(tmp_path, monkeypatch):
     pointer_path.parent.mkdir(parents=True, exist_ok=True)
     pointer_path.write_bytes(canonical_lake_model_bytes(pointer))
     cache = LakeObjectCache(root=tmp_path / "cache", source=LocalMirrorSource(mirror))
-    fixed = resolve_current_release(cache.source, catalog={CURRENT.name: CURRENT}, policy=policy)
-    return cache, fixed, report, observation, mirror, policy
+    return version, source, cache, pointer, report, available, missing, mirror, policy
 
 
-def test_v1_fixed_read_is_exact_and_new_publication_rejects_v1(historical_lake):
-    cache, release, report, _, mirror, policy = historical_lake
-    selected = accepted_dataset(release, CURRENT)
-    assert selected == LEGACY
-    paths = materialize_partitions(cache, dataset=selected, partitions=report.manifest.partitions)
-    assert pq.read_schema(paths[0]).equals(
-        LEGACY.arrow_schema_for("sqlite_snapshot"), check_metadata=True
-    )
-    with pytest.raises(LakeReadError, match="schema does not match"):
-        verify_object(paths[0], CURRENT, report.manifest.partitions[0].objects[0])
-    with pytest.raises(ValueError, match="accepts only v2"):
-        create_release(
-            catalog={CURRENT.name: CURRENT},
-            policy=policy,
-            dataset_manifest_paths=[report.manifest_path],
-            mirror_root=mirror,
-            created_at=NOW,
-            release_id="must-not-publish-v1",
+def test_quants_current_admission_and_received_history(tmp_path, published):
+    version, source, cache, pointer, report, available, missing, mirror, policy = published
+    catalog = {CURRENT.name: CURRENT}
+    old_keys = {obj.key: obj.sha256 for part in report.manifest.partitions for obj in part.objects}
+    if version == 1:
+        with pytest.raises(LakeReadError, match="accepts only v2"):
+            resolve_current_release(cache.source, catalog=catalog, policy=policy)
+        fixed = resolve_release(
+            cache.source, pointer.release_id, manifest_sha256=pointer.manifest_sha256
         )
-    with pytest.raises(ValueError, match="no declared read contract"):
-        CURRENT.read_contract(3)
-    with pytest.raises(ValueError, match="row source differs"):
-        CURRENT.project_read_row(replace(LEGACY, columns=CURRENT.columns), ())
-
-
-def test_v1_hydrates_current_shape_and_reexports_all_rows_as_v2(historical_lake, tmp_path):
-    cache, release, old_report, expected, mirror, _ = historical_lake
-    destination = tmp_path / "current.sqlite"
-    with closing(open_connection(destination)):
-        pass
-    with lake_session() as session:
-        hydrate_market_store(
-            session,
-            catalog={CURRENT.name: CURRENT},
-            release=release,
-            cache=cache,
-            store=destination,
-            dataset_names=(CURRENT.name,),
-        )
-    with lake_session() as session:
-        verify_release_history(
-            session,
-            release=release,
-            cache=cache,
-            expected_history=history_digests(destination),
-            observations=(expected,),
-        )
-    history = read_observations(destination, "660A", NOW)
-    assert history.quants_scores[0].latest == expected
-    assert history.quants_scores[0].latest.availability == "available"
-    missing = QuantsScoreObservation(
-        ticker="660A",
-        fetched_at_utc=NOW + timedelta(days=1),
-        source_url="https://example.invalid/synthetic",
-        parser_version="kabumap-quants-4",
-        availability="not_computed",
-        score_as_of_date=None,
-    )
-    table, names, values = observation_row(missing)
-    with closing(open_connection(destination)) as connection, connection:
-        connection.execute(
-            f"INSERT INTO {table}({','.join(names)}) VALUES ({','.join('?' for _ in names)})",
-            values,
-        )
-    with writer.sealed_sqlite_snapshot(sqlite_path=destination, mirror_root=mirror) as snapshot:
-        exported = writer.export_dataset_snapshot(
-            dataset=CURRENT,
-            source_snapshot=snapshot,
-            mirror_root=mirror,
-            producer_git_commit="b" * 40,
-            created_at=NOW,
-            build_id="current-quants",
-            previous=old_report.manifest,
-        )
-    assert exported.manifest.contract_version == 2
-    assert exported.manifest.totals.rows == 3
-    assert old_report.manifest.totals.rows == 2
-    assert {tuple(sorted(part.values.items())) for part in exported.manifest.partitions} == {
-        tuple(sorted(part.values.items())) for part in old_report.manifest.partitions
-    }
-    old_keys = {obj.key for part in old_report.manifest.partitions for obj in part.objects}
-    assert not old_keys.intersection(
-        obj.key for part in exported.manifest.partitions for obj in part.objects
-    )
-    materialize_partitions(cache, dataset=CURRENT, partitions=exported.manifest.partitions)
-    from baibai_engine.storage.snapshots.hydrate import load_dataset_rows
-
-    restored = tmp_path / "restored.sqlite"
-    with closing(open_connection(restored)) as connection, connection, lake_session() as session:
-        assert (
-            load_dataset_rows(
-                connection,
-                session=session,
-                cache=cache,
-                dataset=CURRENT,
-                partitions=exported.manifest.partitions,
+        with pytest.raises(LakeReadError, match="accepts only v2"):
+            accepted_dataset(fixed, CURRENT)
+        with lake_session() as session, pytest.raises(LakeReadError, match="accepts only v2"):
+            verify_release_history(
+                session, release=fixed, cache=cache, expected_history={}, observations=()
             )
-            == 3
-        )
-    pair = read_observations(restored, "660A", NOW + timedelta(days=1)).quants_scores[0]
-    assert pair.latest == missing
-    assert pair.previous == expected
+        with pytest.raises(ValueError, match="accepts only v2"):
+            create_release(
+                catalog=catalog,
+                policy=policy,
+                dataset_manifest_paths=[report.manifest_path],
+                mirror_root=mirror,
+                created_at=NOW,
+                release_id="must-not-publish-v1",
+            )
+    else:
+        release = resolve_current_release(cache.source, catalog=catalog, policy=policy)
+        assert accepted_dataset(release, CURRENT) == CURRENT
+        assert report.manifest.totals.rows == 3
+        destination = tmp_path / "hydrated.sqlite"
+        with closing(open_connection(destination)):
+            pass
+        with lake_session() as session:
+            hydrate_market_store(
+                session,
+                catalog=catalog,
+                release=release,
+                cache=cache,
+                store=destination,
+                dataset_names=(CURRENT.name,),
+            )
+            verify_release_history(
+                session,
+                release=release,
+                cache=cache,
+                expected_history=history_digests(source),
+                observations=(available, missing),
+            )
+        assert history_digests(destination) == history_digests(source)
+        pair = read_observations(destination, "660A", NOW + timedelta(days=1)).quants_scores[0]
+        assert pair.latest == missing
+        assert pair.previous == available
+    assert {key: sha256_file(mirror / key) for key in old_keys} == old_keys
+    assert sha256_file(mirror / pointer.manifest_key) == pointer.manifest_sha256

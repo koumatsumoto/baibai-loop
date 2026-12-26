@@ -10,7 +10,7 @@ import re
 import sys
 from contextlib import closing
 from dataclasses import asdict
-from datetime import date
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +31,16 @@ _SAMPLE_FIELDS = {
 }
 
 
-def decode_acceptance(raw: str) -> dict[str, Any]:
+def validate_acceptance_asof(asof: date, *, now: datetime | None = None) -> None:
+    """A manual production comparison may not advance beyond today's JST date."""
+    clock = now if now is not None else datetime.now(UTC)
+    if clock.utcoffset() is None:
+        raise ValueError("EDINET acceptance clock must be timezone-aware")
+    if asof > clock.astimezone(timezone(timedelta(hours=9))).date():
+        raise ValueError("EDINET acceptance date is in the future (JST)")
+
+
+def decode_acceptance(raw: str, *, now: datetime | None = None) -> dict[str, Any]:
     """Keep pre-credential validation independent of the installed engine environment."""
     if len(raw.encode()) > 16_384:
         raise ValueError("EDINET acceptance input is too large")
@@ -41,6 +50,7 @@ def decode_acceptance(raw: str) -> dict[str, Any]:
     asof = value["as_of"]
     if not isinstance(asof, str) or date.fromisoformat(asof).isoformat() != asof:
         raise ValueError("EDINET acceptance date must use YYYY-MM-DD")
+    validate_acceptance_asof(date.fromisoformat(asof), now=now)
     revision = value["extractor_revision"]
     if (
         not isinstance(revision, str)

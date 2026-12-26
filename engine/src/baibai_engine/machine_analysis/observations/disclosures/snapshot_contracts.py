@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pyarrow as pa  # type: ignore[import-untyped]
 
 from baibai_engine.storage.snapshots.contracts import LakeColumn, LakeDataset
@@ -76,9 +74,10 @@ EDINET_DOCUMENT_LISTS = LakeDataset(
     ),
 )
 
-JPX_REGULATION_FLAGS_V1 = LakeDataset(
+JPX_REGULATION_FLAGS = LakeDataset(
     name="jpx.regulation_flags",
     layer="l2_processed",
+    contract_version=2,
     sqlite_table="jpx_regulation_flags",
     date_column="asof_date",
     partition_grain="year",
@@ -89,27 +88,13 @@ JPX_REGULATION_FLAGS_V1 = LakeDataset(
         LakeColumn("ticker", "TEXT", _TEXT, False, 3),
         LakeColumn("flag", "TEXT", _TEXT, False, 4),
         LakeColumn("fetched_at_utc", "TEXT", _TEXT, True),
+        LakeColumn("designated_on", "TEXT", _TEXT, True),
+        LakeColumn("reason_kind", "TEXT", _TEXT, True),
+        LakeColumn("list_bundle_id", "TEXT", _TEXT, True),
+        LakeColumn("list_resource_name", "TEXT", _TEXT, True),
+        LakeColumn("reason_bundle_id", "TEXT", _TEXT, True),
+        LakeColumn("reason_resource_name", "TEXT", _TEXT, True),
     ),
-)
-
-# Existing rows do not establish designation reasons or links to their source receipts.
-_JPX_DESIGNATION_EVIDENCE_COLUMNS = (
-    "designated_on",
-    "reason_kind",
-    "list_bundle_id",
-    "list_resource_name",
-    "reason_bundle_id",
-    "reason_resource_name",
-)
-JPX_REGULATION_FLAGS = replace(
-    JPX_REGULATION_FLAGS_V1,
-    contract_version=2,
-    columns=(
-        *JPX_REGULATION_FLAGS_V1.columns,
-        *(LakeColumn(name, "TEXT", _TEXT, True) for name in _JPX_DESIGNATION_EVIDENCE_COLUMNS),
-    ),
-    legacy_read_contracts=(JPX_REGULATION_FLAGS_V1,),
-    legacy_read_defaults=tuple((name, None) for name in _JPX_DESIGNATION_EVIDENCE_COLUMNS),
 )
 
 JPX_REGULATION_SOURCES = LakeDataset(

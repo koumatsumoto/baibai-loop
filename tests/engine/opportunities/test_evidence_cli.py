@@ -284,7 +284,15 @@ def test_interim_cash_uses_only_the_same_filing_even_without_a_yield(
     assert cash["capex_ppe_reported"] == ppe
     assert "取得科目だけを差し引いた額" in cash["interpretation"]
     assert "別掲の取得支出は加味していない" in cash["interpretation"]
-    assert "filing_fiscal_period" not in cash
+    # 書類自身に保存済みの年度は中間期の実測CF期間ではない。
+    assert (
+        cash["filing_fiscal_period"]
+        == financial.payload["financial"]["edinet_reported_flows"]["filing_fiscal_period"]
+    )
+    assert "measurement_period" not in cash
+    assert "source_submit_datetime" not in cash
+    assert "中間期の報告額（直近12か月ではない）" in cash["interpretation"]
+    assert cash["operating_cash_flow"] == ocf
     assert result["cash_flow_warning"]["affected_amounts"] == ["operating_cash_flow_after_ppe"]
 
 

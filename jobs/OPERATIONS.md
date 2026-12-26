@@ -97,8 +97,6 @@ Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採
 
 EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。JSONの検証済み `as_of` を日本株のモデル基準日として一度だけ指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
-建設業未成工事受入金CFとガス業の合算負債のv34明示受入に限り、daily leaseの下で現行v5 Lake・SQLite v56の固定Market/Runs一組を確認する。隔離済みMarketコピーにnullable列を追加しv57の形を検証、固定Lakeを展開後、厳密な受入成功時だけ通常のMachine一組CASでv6へ切替える。旧原本・旧転送物・既存coverageは変えない。現行v6/v57と新世代の独立読戻し後はv5読取とこの切替用経路を撤去する。
-
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。手動の `scope=daily` で全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
 [watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。[Actions履歴](src/baibai_jobs/observability/watchdog.py)から判定・通知するだけで、再実行や取消は行わない。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。経済の監視対象は全件取得（`economic all all`）だけ。[必要な系列だけを取り直して](#economic-acquisition)成功しても `MISSING` は解消しない。通知を消すために全件を再取得しない。
@@ -212,7 +210,7 @@ uv run baibai-jobs snapshots resolve --mirror stores --bucket baibai-stores --fo
 ### 完全local mirrorからのhydrate
 
 固定したreleaseの値を調べるには、[`snapshots hydrate`](src/baibai_jobs/publication/snapshot_write_cli.py)へそのIDと同じmanifestのSHA-256を**両方**渡す。
-固定指定なしの全体hydrate（日次を含む）と転送用dehydrateは、照合済みのrelease manifestでEDINET metricsの現行契約を要求する。固定releaseの調査、EDINET metricsを展開しないportfolio用hydrate、個別の移行手順は別経路。
+現在の正本の取得はportfolio用も含め、収録された全データセットを同じ現行契約で受け入れる。固定releaseを直接指定して展開する場合も、展開対象の契約に旧wireを補完しない。旧原本と公開済みobjectの識別子・内容は保持し、版の切替が必要なときだけ個別の明示移行を行う。
 
 ```bash
 uv run baibai-jobs snapshots hydrate \

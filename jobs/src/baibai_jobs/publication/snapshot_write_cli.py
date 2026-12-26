@@ -48,10 +48,6 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_jobs.publication._snapshot_target import add_release_target, resolve_release_target
 from baibai_jobs.publication.datasets import JP_RESEARCH_BALANCES, LAKE_DATASETS, NON_DAILY_DATASETS
-from baibai_jobs.publication.policy import (
-    edinet_metrics_contract_is_current,
-    jpx_regulation_contract_is_current,
-)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -133,18 +129,6 @@ def _resolve_write_target(
     release, follows_current = resolve_release_target(args, source)
     if not follows_current:
         return release, None
-    # Production policy already requires EDINET metrics. Historical decoding does
-    # not authorize using that wire in a current full Market fill or transfer.
-    if (
-        args.command != "hydrate-portfolio"
-        and edinet_metrics_contract_is_current(release.manifest) is False
-    ):
-        raise LakeReadError("current Market requires the current EDINET metrics contract")
-    if (
-        args.command != "hydrate-portfolio"
-        and jpx_regulation_contract_is_current(release.manifest) is False
-    ):
-        raise LakeReadError("current Market requires the current JPX regulation contract")
     return release, lambda: recheck_current_release(source, release)
 
 
