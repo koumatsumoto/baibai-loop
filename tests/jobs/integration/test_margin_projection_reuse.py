@@ -229,7 +229,7 @@ def test_fixed_replay_respects_digest_and_existing_file(tmp_path, source):
     assert store.get_keys == store.head_keys == store.put_keys == []
 
 
-def test_projection_drops_only_verified_source_pages(tmp_path, source):
+def test_projection_rejects_legacy_source_pages_even_if_native_receipt_matches(tmp_path, source):
     name, _, integration, helpers, owner_type = source
     market = tmp_path / "market.sqlite"
     store = MemoryR2Store()
@@ -249,12 +249,20 @@ def test_projection_drops_only_verified_source_pages(tmp_path, source):
             mirror_root=tmp_path / "mirror",
         )
 
-    with pytest.raises(ValueError, match="absent from or differs"):
+    def raw_rows():
+        with closing(sqlite3.connect(market)) as conn:
+            return conn.execute("SELECT * FROM jquants_source_pages ORDER BY 1,2").fetchall()
+
+    before_raw = raw_rows()
+    assert before_raw[0][0] == identity
+    before_projection = snapshot(market, name)
+    with pytest.raises(ValueError, match=f"{name} legacy raw pages"):
         project()
-    with closing(sqlite3.connect(market)) as conn:
-        assert conn.execute("SELECT request_id FROM jquants_source_pages").fetchall() == [
-            (identity,)
-        ]
-        owner.commit([replace(attempt, request_id=identity, attempted_at=None)])
+    assert raw_rows() == before_raw
+    assert snapshot(market, name) == before_projection
+
+    owner.commit([replace(attempt, request_id=identity, attempted_at=None)])
+    with pytest.raises(ValueError, match=f"{name} legacy raw pages"):
         project()
-        assert conn.execute("SELECT count(*) FROM jquants_source_pages").fetchone() == (0,)
+    assert raw_rows() == before_raw
+    assert snapshot(market, name) == before_projection
