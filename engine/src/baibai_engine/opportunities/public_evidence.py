@@ -1,0 +1,123 @@
+"""Public disclosure/statistics routes for reviewed stock assessments.
+
+Authored evidence may cite other public HTTPS sources. Only this projection's
+explicit routes become links; the original citation and signed record stay intact.
+The browser independently applies the same exported route policy before linking.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TypedDict
+from urllib.parse import unquote, urlsplit
+
+
+class PublicSourceRoute(TypedDict, total=False):
+    prefixes: tuple[str, ...]
+    patterns: tuple[str, ...]
+    canonical: bool
+
+
+# Patterns describe an entire path, using syntax shared by Python and JavaScript.
+PUBLIC_SOURCE_ROUTES: dict[str, PublicSourceRoute] = {
+    "www.sec.gov": {"prefixes": ("/Archives/edgar/data/",)},
+    "www.jpx.co.jp": {
+        "prefixes": (
+            "/markets/",
+            "/listing/",
+            "/equities/",
+            "/corporate/",
+            "/sicc/",
+            "/news/",
+            "/english/",
+        ),
+        "patterns": (
+            r"/automation/markets/statistics-equities/daily/files/([0-9]{6})/stq_\1[0-9]{2}\.pdf",
+        ),
+    },
+    "www2.jpx.co.jp": {"prefixes": ("/disc/", "/tseHpFront/")},
+    "www.fsa.go.jp": {"prefixes": ("/policy/", "/news/", "/common/", "/en/")},
+    "disclosure2.edinet-fsa.go.jp": {"prefixes": ("/guide/", "/weee", "/WEEE", "/WZEK")},
+    "disclosure2dl.edinet-fsa.go.jp": {
+        "patterns": (r"/searchdocument/pdf/S[0-9A-Z]{7}\.pdf",),
+    },
+    "www.federalreserve.gov": {
+        "prefixes": (
+            "/releases/",
+            "/monetarypolicy/",
+            "/newsevents/",
+            "/publications/",
+            "/econres/",
+            "/feeds/",
+        ),
+    },
+    "fred.stlouisfed.org": {"prefixes": ("/series/",)},
+    "www.boj.or.jp": {
+        "prefixes": ("/statistics/", "/research/", "/mopo/", "/announcements/", "/rss/", "/en/"),
+    },
+    "www.mof.go.jp": {
+        "prefixes": (
+            "/jgbs/",
+            "/statistics/",
+            "/policy/",
+            "/tax_policy/",
+            "/public_relations/",
+            "/english/",
+        ),
+    },
+    "www.ecb.europa.eu": {"prefixes": ("/stats/", "/press/", "/pub/", "/mopo/", "/rss/")},
+    "www.pmi.spglobal.com": {
+        "patterns": (r"/Public/Home/PressRelease/[0-9a-f]{32}",),
+        "canonical": True,
+    },
+    "www.mhlw.go.jp": {
+        "patterns": (
+            r"/stf/newpage_[0-9]+\.html",
+            r"/content/[0-9]{8}/[0-9]{9}\.pdf",
+            r"/stf/seisakunitsuite/bunya/[a-zA-Z0-9_/-]+\.html",
+        ),
+        "canonical": True,
+    },
+    "www2.census.gov": {
+        "patterns": (r"/retail/releases/historical/marts/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf",),
+        "canonical": True,
+    },
+    "www.federalregister.gov": {
+        "patterns": (
+            (
+                r"/documents/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/"
+                r"[0-9]{4}-[0-9]{5}/[a-z0-9]+(?:-[a-z0-9]+)*"
+            ),
+        ),
+        "canonical": True,
+    },
+}
+
+
+def projected_public_permalink(value: str | None) -> str | None:
+    """Project an already validated authored HTTPS citation, without rewriting it."""
+    if value is None:
+        return None
+    url = urlsplit(value)
+    route = PUBLIC_SOURCE_ROUTES.get(url.hostname or "")
+    if (
+        route is None
+        or "?" in value
+        or "#" in value
+        or url.netloc.lower() not in (url.hostname, f"{url.hostname}:443")
+        or re.search(r"%(?![0-9a-fA-F]{2})", url.path)
+    ):
+        return None
+    try:
+        decoded_path = unquote(url.path, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if ".." in decoded_path.split("/") or "\\" in decoded_path:
+        return None
+    if route.get("canonical") and value != f"https://{url.hostname}{url.path}":
+        return None
+    if url.path.startswith(route.get("prefixes", ())) or any(
+        re.fullmatch(pattern, url.path) for pattern in route.get("patterns", ())
+    ):
+        return value
+    return None

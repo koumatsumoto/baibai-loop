@@ -5,7 +5,7 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Annotated, Any, Literal, Self
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from baibai_engine.opportunities.public_evidence import projected_public_permalink
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
 from baibai_engine.primitives.stocks import PrimaryUSVenue, normalize_ticker
@@ -61,43 +62,6 @@ class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-# These are public disclosure/statistics routes, not a trust rule for arbitrary storage URLs.
-_PUBLIC_SOURCE_PATHS: dict[str, tuple[str, ...]] = {
-    "www.sec.gov": ("/Archives/edgar/data/",),
-    "www.jpx.co.jp": (
-        "/markets/",
-        "/listing/",
-        "/equities/",
-        "/corporate/",
-        "/sicc/",
-        "/news/",
-        "/english/",
-    ),
-    "www2.jpx.co.jp": ("/disc/", "/tseHpFront/"),
-    "www.fsa.go.jp": ("/policy/", "/news/", "/common/", "/en/"),
-    "disclosure2.edinet-fsa.go.jp": ("/guide/", "/weee", "/WEEE", "/WZEK"),
-    "www.federalreserve.gov": (
-        "/releases/",
-        "/monetarypolicy/",
-        "/newsevents/",
-        "/publications/",
-        "/econres/",
-        "/feeds/",
-    ),
-    "fred.stlouisfed.org": ("/series/",),
-    "www.boj.or.jp": ("/statistics/", "/research/", "/mopo/", "/announcements/", "/rss/", "/en/"),
-    "www.mof.go.jp": (
-        "/jgbs/",
-        "/statistics/",
-        "/policy/",
-        "/tax_policy/",
-        "/public_relations/",
-        "/english/",
-    ),
-    "www.ecb.europa.eu": ("/stats/", "/press/", "/pub/", "/mopo/", "/rss/"),
-}
-
-
 class Evidence(_Record):
     label: Text
     public_url: str | None = None
@@ -128,56 +92,7 @@ class Evidence(_Record):
         return value
 
     def public_view(self) -> dict[str, str | None]:
-        link = self.public_url
-        if link:
-            url = urlsplit(link)
-            if url.hostname == "disclosure2dl.edinet-fsa.go.jp":
-                public_path = bool(re.fullmatch(r"/searchdocument/pdf/S[0-9A-Z]{7}\.pdf", url.path))
-            elif url.hostname == "www.jpx.co.jp" and url.path.startswith("/automation/"):
-                public_path = bool(
-                    re.fullmatch(
-                        r"/automation/markets/statistics-equities/daily/files/([0-9]{6})/"
-                        r"stq_\1[0-9]{2}\.pdf",
-                        url.path,
-                    )
-                )
-            elif url.hostname == "www.pmi.spglobal.com":
-                # Same canonical public release as the PMI source; not its site or PDF contents.
-                public_path = bool(
-                    re.fullmatch(
-                        r"https://www\.pmi\.spglobal\.com/Public/Home/PressRelease/[0-9a-f]{32}",
-                        link,
-                    )
-                )
-            elif url.hostname == "www.mhlw.go.jp":
-                # Published press releases, official attachments and policy pages.
-                public_path = bool(
-                    re.fullmatch(
-                        r"/(?:stf/newpage_[0-9]+\.html|content/[0-9]{8}/[0-9]{9}\.pdf|"
-                        r"stf/seisakunitsuite/bunya/[a-zA-Z0-9_/-]+\.html)",
-                        url.path,
-                    )
-                )
-            elif url.hostname == "www2.census.gov":
-                public_path = link == f"https://www2.census.gov{url.path}" and bool(
-                    re.fullmatch(
-                        r"/retail/releases/historical/marts/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf",
-                        url.path,
-                    )
-                )
-            elif url.hostname == "www.federalregister.gov":
-                public_path = link == f"https://www.federalregister.gov{url.path}" and bool(
-                    re.fullmatch(
-                        r"/documents/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/"
-                        r"[0-9]{4}-[0-9]{5}/[a-z0-9]+(?:-[a-z0-9]+)*",
-                        url.path,
-                    )
-                )
-            else:
-                public_path = url.path.startswith(_PUBLIC_SOURCE_PATHS.get(url.hostname or "", ()))
-            if not public_path or ".." in unquote(url.path).split("/"):
-                link = None
-        return {"label": self.label, "public_url": link}
+        return {"label": self.label, "public_url": projected_public_permalink(self.public_url)}
 
 
 class Scenario(_Record):

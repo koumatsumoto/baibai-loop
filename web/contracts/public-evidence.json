@@ -1,0 +1,118 @@
+{
+  "www.sec.gov": {
+    "prefixes": [
+      "/Archives/edgar/data/"
+    ]
+  },
+  "www.jpx.co.jp": {
+    "prefixes": [
+      "/markets/",
+      "/listing/",
+      "/equities/",
+      "/corporate/",
+      "/sicc/",
+      "/news/",
+      "/english/"
+    ],
+    "patterns": [
+      "/automation/markets/statistics-equities/daily/files/([0-9]{6})/stq_\\1[0-9]{2}\\.pdf"
+    ]
+  },
+  "www2.jpx.co.jp": {
+    "prefixes": [
+      "/disc/",
+      "/tseHpFront/"
+    ]
+  },
+  "www.fsa.go.jp": {
+    "prefixes": [
+      "/policy/",
+      "/news/",
+      "/common/",
+      "/en/"
+    ]
+  },
+  "disclosure2.edinet-fsa.go.jp": {
+    "prefixes": [
+      "/guide/",
+      "/weee",
+      "/WEEE",
+      "/WZEK"
+    ]
+  },
+  "disclosure2dl.edinet-fsa.go.jp": {
+    "patterns": [
+      "/searchdocument/pdf/S[0-9A-Z]{7}\\.pdf"
+    ]
+  },
+  "www.federalreserve.gov": {
+    "prefixes": [
+      "/releases/",
+      "/monetarypolicy/",
+      "/newsevents/",
+      "/publications/",
+      "/econres/",
+      "/feeds/"
+    ]
+  },
+  "fred.stlouisfed.org": {
+    "prefixes": [
+      "/series/"
+    ]
+  },
+  "www.boj.or.jp": {
+    "prefixes": [
+      "/statistics/",
+      "/research/",
+      "/mopo/",
+      "/announcements/",
+      "/rss/",
+      "/en/"
+    ]
+  },
+  "www.mof.go.jp": {
+    "prefixes": [
+      "/jgbs/",
+      "/statistics/",
+      "/policy/",
+      "/tax_policy/",
+      "/public_relations/",
+      "/english/"
+    ]
+  },
+  "www.ecb.europa.eu": {
+    "prefixes": [
+      "/stats/",
+      "/press/",
+      "/pub/",
+      "/mopo/",
+      "/rss/"
+    ]
+  },
+  "www.pmi.spglobal.com": {
+    "patterns": [
+      "/Public/Home/PressRelease/[0-9a-f]{32}"
+    ],
+    "canonical": true
+  },
+  "www.mhlw.go.jp": {
+    "patterns": [
+      "/stf/newpage_[0-9]+\\.html",
+      "/content/[0-9]{8}/[0-9]{9}\\.pdf",
+      "/stf/seisakunitsuite/bunya/[a-zA-Z0-9_/-]+\\.html"
+    ],
+    "canonical": true
+  },
+  "www2.census.gov": {
+    "patterns": [
+      "/retail/releases/historical/marts/adv[0-9]{2}(?:0[1-9]|1[0-2])\\.pdf"
+    ],
+    "canonical": true
+  },
+  "www.federalregister.gov": {
+    "patterns": [
+      "/documents/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/[0-9]{4}-[0-9]{5}/[a-z0-9]+(?:-[a-z0-9]+)*"
+    ],
+    "canonical": true
+  }
+}

@@ -23,12 +23,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("state", ["current", "stale", "missing"])
-def test_readmodel_check_is_read_only_and_export_only_repairs_drift(tmp_path, monkeypatch, state):
+@pytest.mark.parametrize("artifact", ["read-model.schema.json", "types.ts", "public-evidence.json"])
+def test_readmodel_check_is_read_only_and_export_only_repairs_drift(
+    tmp_path, monkeypatch, state, artifact
+):
     files = generated_files(tmp_path)
     for path, text in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    target = next(iter(files))
+    target = next(path for path in files if path.name == artifact)
     if state == "stale":
         target.write_text("stale", encoding="utf-8")
     elif state == "missing":

@@ -1142,6 +1142,15 @@ describe('published opportunities', () => {
     expect(() => parseOpportunityView({ ...frame, items: [item, item] }, 'us')).toThrow()
   })
 
+  it('keeps JPX public routes and date-matched daily PDF links, not arbitrary host paths', () => {
+    const links = [
+      'https://www.jpx.co.jp/markets/equities/suspended/view.html',
+      'https://www2.jpx.co.jp/disc/issuer.pdf',
+      'https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/202610/stq_20261022.pdf',
+    ]
+    for (const link of links) expect(publicOpportunityEvidence(link)).toBe(link)
+  })
+
   it.each([
     'http://www.sec.gov/Archives/edgar/data/1234/report.htm',
     'https://www.sec.gov.evil.test/Archives/edgar/data/1234/report.htm',
@@ -1149,6 +1158,18 @@ describe('published opportunities', () => {
     'https://localhost/private',
     'https://www.sec.gov/Archives/edgar/data/1234/report.htm?token=fake',
     'https://www.sec.gov/private/report',
+    'https://www.jpx.co.jp/private/report.html',
+    'https://www2.jpx.co.jp/private/issuer.pdf',
+    'https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/202609/stq_20261022.pdf',
+    'https://www.jpx.co.jp/automation/markets/statistics-equities/daily/files/202610/report.pdf',
+    'https://www.boj.or.jp/statistics/price.pdf?',
+    'https://www.boj.or.jp/statistics/price.pdf#',
+    'https://www.boj.or.jp/statistics/a%2f%2e%2e/private.pdf',
+    'https://www.boj.or.jp/statistics/%5c..%5cprivate.pdf',
+    'https://www.boj.or.jp/statistics/invalid%zz.pdf',
+    'https://www.boj.or.jp/statistics/invalid%FF.pdf',
+    'https://%77ww.boj.or.jp/statistics/price.pdf',
+    'https://www.mof.go.jp/tax_policy_private/report.html',
     'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf?page=2',
     'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf#page=2',
     'https://disclosure2dl.edinet-fsa.go.jp/other/pdf/S100Z7NE.pdf',
