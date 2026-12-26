@@ -104,6 +104,25 @@ function discoveryComparison(value: unknown): boolean {
     && nullable(value.research_case, methodCase) && digest(value.input_sha256)
 }
 
+const OBSERVED_LANES = ['growth_research', 'alternative_financial_research', 'input_review', 'no_current_hypothesis'] as const
+
+function priceObservation(value: unknown): boolean {
+  if (!record(value) || !record(value.source) || !record(value.coverage)) return false
+  const { source, coverage } = value
+  return source.market === 'JP' && source.method === 'opportunity-discovery-v3'
+    && isCalendarDay(source.as_of) && isZonedTimestamp(source.selection_published_at) && isZonedTimestamp(source.first_verified_readback_at) && isZonedTimestamp(source.outcome_received_through)
+    && isCalendarDay(source.first_session) && isCalendarDay(source.last_session)
+    && counts(source, ['session_count', 'population_count'])
+    && value.basis === 'raw_first_open_to_raw_last_close_no_share_or_rights_change' && value.dividends_excluded === true
+    && counts(coverage, ['population', 'observed', 'unresolved', 'old_only_current', 'current_only_excluded'])
+    && counts(coverage.unresolved_reasons, ['reported_no_trade', 'missing_primary_row', 'invalid_or_nontraded_ohlcv', 'action_or_unproved_share_unit', 'conflicting_or_invalid_primary_identity'])
+    && digest(value.input_sha256) && Array.isArray(value.groups) && value.groups.length === OBSERVED_LANES.length
+    && value.groups.every((group, index) => record(group) && group.lane === OBSERVED_LANES[index]
+      && counts(group, ['population', 'observed', 'unresolved'])
+      && (group.observed === 0 ? [group.p25, group.median, group.p75].every(rate => rate === null)
+        : [group.p25, group.median, group.p75].every(decimal)))
+}
+
 function trialReview(value: unknown): boolean {
   return record(value) && digest(value.comparison_sha256)
     && ['conclusion', 'reason', 'next_action'].every(key => text(value[key]))
@@ -113,9 +132,11 @@ export function parseStrategyView(value: unknown): StrategyView {
   if (!record(value) || value.schema_version !== 2 || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
+    || !nullable(value.price_observation, priceObservation)
     || !record(value.reviews)
     || (value.experiment === null ? value.reviews.policy !== null : !trialReview(value.reviews.policy))
     || (value.discovery_comparison === null ? value.reviews.discovery !== null : !trialReview(value.reviews.discovery))
+    || (value.price_observation === null ? value.reviews.price_observation !== null : !trialReview(value.reviews.price_observation))
     || (value.experiment === null ? value.source_receipt !== null || value.input_seed_sha256 !== null
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The

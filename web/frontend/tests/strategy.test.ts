@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
 import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src/api/strategy'
-import type { DiscoveryMethodComparison, StrategyView, TrialReview } from '../src/api/types'
+import type { DiscoveryMethodComparison, HistoricalPriceObservation, StrategyView, TrialReview } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
 import { strategyScatterData } from '../src/lib/strategy-presentation'
@@ -72,6 +72,34 @@ const discovery = {
   },
   input_sha256: 'a1'.repeat(32),
 } satisfies DiscoveryMethodComparison
+
+const priceObservation = {
+  source: {
+    market: 'JP', method: 'opportunity-discovery-v3', as_of: '2031-01-02',
+    selection_published_at: '2031-01-02T01:00:00Z', first_verified_readback_at: '2031-01-02T02:00:00Z',
+    first_session: '2031-01-06', last_session: '2031-01-10', session_count: 5,
+    population_count: 12, outcome_received_through: '2031-01-10T07:00:00Z',
+  },
+  basis: 'raw_first_open_to_raw_last_close_no_share_or_rights_change',
+  dividends_excluded: true,
+  groups: [
+    { lane: 'growth_research', population: 4, observed: 3, unresolved: 1, p25: '-0.01', median: '0.035', p75: '0.12' },
+    { lane: 'alternative_financial_research', population: 4, observed: 3, unresolved: 1, p25: '-0.05', median: '0', p75: '0.05' },
+    { lane: 'input_review', population: 2, observed: 2, unresolved: 0, p25: '-0.08', median: '-0.02', p75: '0.015' },
+    { lane: 'no_current_hypothesis', population: 2, observed: 0, unresolved: 2, p25: null, median: null, p75: null },
+  ],
+  coverage: {
+    population: 12, observed: 8, unresolved: 4, old_only_current: 1, current_only_excluded: 2,
+    unresolved_reasons: { reported_no_trade: 2, missing_primary_row: 1, invalid_or_nontraded_ohlcv: 1,
+      action_or_unproved_share_unit: 1, conflicting_or_invalid_primary_identity: 0 },
+  },
+  input_sha256: 'a7'.repeat(32),
+} satisfies HistoricalPriceObservation
+
+const observationReview = {
+  comparison_sha256: '03'.repeat(32), conclusion: '調査の入口は残す。',
+  reason: '短い価格観測だけで買付の条件は決めない。', next_action: '別の期間でも価格と財務を確かめる。',
+} satisfies TrialReview
 
 function render(node: ReturnType<typeof createElement>) {
   return renderToStaticMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null, node)))
@@ -232,10 +260,10 @@ describe('strategy publication display', () => {
       { ...synthetic, discovery_comparison: undefined },
       { ...synthetic, reviews: undefined },
       { ...synthetic, reviews: { policy: null, discovery: null, price_observation: null } },
-      { ...synthetic, reviews: { policy: { ...policyReview, next_action: ' ' }, discovery: null } },
-      { ...synthetic, reviews: { policy: { ...policyReview, comparison_sha256: 'bad' }, discovery: null } },
+      { ...synthetic, reviews: { policy: { ...policyReview, next_action: ' ' }, discovery: null, price_observation: null } },
+      { ...synthetic, reviews: { policy: { ...policyReview, comparison_sha256: 'bad' }, discovery: null, price_observation: null } },
       { ...synthetic, reviews: { policy: policyReview, discovery: discoveryReview, price_observation: null } },
-      { ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: null } },
+      { ...synthetic, discovery_comparison: discovery, reviews: { policy: policyReview, discovery: null, price_observation: null } },
       { ...synthetic, discovery_comparison: { ...discovery, counts: { ...discovery.counts, prior_finance_paths_absent: null } } },
       { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, reported: { ...discovery.research_case.reported, source_doc_id: '../wrong' } } } },
       { ...synthetic, discovery_comparison: { ...discovery, research_case: { ...discovery.research_case, interpretation: { ...discovery.research_case.interpretation, cash_after_adjustments_yen: undefined } } } },
@@ -244,6 +272,73 @@ describe('strategy publication display', () => {
       { ...synthetic, experiment: { ...synthetic.experiment, rows: [{ ...first, recession_return: undefined }] } },
       { ...synthetic, experiment: { ...synthetic.experiment, proposal: { ...synthetic.experiment.proposal, usual_minimum_return: 'NaN' } } },
       { ...synthetic, experiment: { ...synthetic.experiment, counts: { ...synthetic.experiment.counts, unknown: null } } },
+    ]) expect(() => parseStrategyView(change)).toThrow('Invalid strategy view')
+  })
+
+  it('shows a distinct historical price observation with a common range and excludes unobserved prices', () => {
+    const view = parseStrategyView({
+      ...synthetic, published_at: '2031-01-15T00:00:00Z', price_observation: priceObservation,
+      discovery_comparison: discovery, reviews: { policy: policyReview, discovery: discoveryReview, price_observation: observationReview },
+    })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyLab, { view }))
+      const card = html.slice(html.indexOf('発掘経路のその後の値動き'), html.indexOf('買付条件の比較'))
+      const hints = info.mock.calls.filter(([props]) => props.label === '発掘経路のその後の値動き')
+        .map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(html.indexOf('発掘方法の比較')).toBeLessThan(html.indexOf('発掘経路のその後の値動き'))
+      expect(card).toMatch(/今回の判断<\/p>[\s\S]*調査の入口は残す。[\s\S]*短い価格観測だけで買付の条件は決めない。[\s\S]*価格を観測/)
+      expect(card).toContain('2031-01-06 寄')
+      expect(card).toContain('2031-01-10 終値')
+      expect(card).toContain('5取引日')
+      expect(card).toContain('/12件')
+      expect(card).toContain('価格未観測 4件')
+      expect(card).toContain('66.<span class="numeric-fraction">7</span>%')
+      expect(card).toContain('中央50%の範囲')
+      expect(card).toContain('3.<span class="numeric-fraction">5</span>%')
+      expect(card).toContain('-1.<span class="numeric-fraction">0</span>%')
+      expect(card).toContain('12.<span class="numeric-fraction">0</span>%')
+      expect(card).toContain('成長を調査')
+      expect(card).toContain('財務の別の根拠から調査')
+      expect(card).toContain('資料を確認')
+      expect(card).toContain('有力な仮説なし')
+      expect(card).toContain('観測 0/2件（分布未観測）')
+      expect(card.match(/data-price-observation-range=/g)).toHaveLength(3)
+      expect(card).not.toContain('data-price-observation-range="no_current_hypothesis"')
+      expect(card.match(/left-1\/2 w-px bg-border-strong/g)).toHaveLength(3)
+      expect(card).toContain('価格未観測の銘柄は0%として扱いません。')
+      expect(card).toContain('別の期間でも価格と財務を確かめる。')
+      expect(hints).toContain('期間中に取引なしの日あり 2件')
+      expect(hints).toContain('原表で行を確認できない日あり 1件')
+      expect(hints).toContain('理由（重複あり）')
+      expect(hints).toContain('比較時点だけの 2件は加えていません。')
+      expect(hints).toContain('約定・運用損益・長期の投資成績・分類の因果効果ではありません。')
+      expect(card).not.toContain(priceObservation.input_sha256)
+      expect(card).not.toContain(observationReview.comparison_sha256)
+      expect(card).not.toMatch(/勝率|売買注文|採用する|href="\/opportunities/)
+      const only = parseStrategyView({ ...view, experiment: null, discovery_comparison: null, source_receipt: null, input_seed_sha256: null,
+        reviews: { policy: null, discovery: null, price_observation: observationReview } })
+      expect(render(createElement(StrategyMap, { view: only }))).toContain('>過去の値動き</span>')
+      const onlyHtml = render(createElement(StrategyLab, { view: only }))
+      expect(onlyHtml).toContain('発掘経路のその後の値動き')
+      expect(onlyHtml).not.toMatch(/まだ公開されていません|買付条件の比較|発掘方法の比較/)
+    } finally { info.mockRestore() }
+  })
+
+  it('requires a paired observation review and explicitly nullable complete distribution fields', () => {
+    const view = { ...synthetic, price_observation: priceObservation, reviews: { policy: policyReview, discovery: null, price_observation: observationReview } }
+    for (const change of [
+      { ...view, price_observation: undefined },
+      { ...view, price_observation: null },
+      { ...view, reviews: { ...view.reviews, price_observation: undefined } },
+      { ...view, reviews: { ...view.reviews, price_observation: null } },
+      { ...view, price_observation: { ...priceObservation, basis: 'adjusted_close' } },
+      { ...view, price_observation: { ...priceObservation, dividends_excluded: false } },
+      { ...view, price_observation: { ...priceObservation, source: { ...priceObservation.source, outcome_received_through: null } } },
+      { ...view, price_observation: { ...priceObservation, groups: [...priceObservation.groups].reverse() } },
+      { ...view, price_observation: { ...priceObservation, groups: [{ ...priceObservation.groups[0], p25: null }, ...priceObservation.groups.slice(1)] } },
+      { ...view, price_observation: { ...priceObservation, groups: [...priceObservation.groups.slice(0,3), { ...priceObservation.groups[3], median: '0' }] } },
+      { ...view, price_observation: { ...priceObservation, coverage: { ...priceObservation.coverage, unresolved: undefined } } },
     ]) expect(() => parseStrategyView(change)).toThrow('Invalid strategy view')
   })
 

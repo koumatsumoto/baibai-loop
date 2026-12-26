@@ -914,6 +914,8 @@ uv run --offline --no-sync baibai-jobs publish-strategy \
 
 初回だけ現行配信物がないことを確認して `EXPECTED_STRATEGY_WIRE_SHA=absent` とする。以後は直前に受入・読戻し済みの配信本文全体のSHA（私有receiptの `serving_sha256`）を指定する。配信物の書式が変わっても旧形式を解釈せず、指定した現行本文とETagが一致する場合だけ新しい厳密な配信物で置き換える。同じ新内容の正準配信物は初回の公開時刻を維持する。私有正本は縮約した固定入力と結果、認証済み配信 `/api/strategy` は結果と出典識別のみ。書込後は私有receiptとHTTP 200の本文を照合し、失敗時も日次Machine・App・個別評価を再公開しない。
 
+過去価格観測を再計算する場合は、受入済み配信の `generation` から私有 `baibai-stores/strategy/artifacts/<generation>.json` を既存の [read_private](../engine/src/baibai_engine/storage/objects/json.py) で読み、私有receiptの `archive_sha256` と本文を照合する。[decode_artifact](../engine/src/baibai_engine/strategy_lab/artifact.py) は固定縮約入力と [価格観測](../engine/src/baibai_engine/strategy_lab/historical_price.py) の再計算を照合する。原証拠からも独立検証する観測では、旧・現行Generation header・Selection本文と旧公開の読戻しreceiptを私有作業先に保持し、現行headerの `inputs.price` / `inputs.calendar` と歴史観測lineageのSHAを照合して、同じ固定native入力の原本だけを読む。旧選抜の全銘柄・当時のlaneを保つ。固定暦のdescriptorが確認できても暦原本がなければ、その原本の独立検証まではできない。元資料を保有していない場合は確認できた範囲の縮約入力の再計算に留め、現在のhead・再選抜・再取得を過去の原証拠に代用しない。通常日次に古いRunsや原本の複写を増やさない。
+
 <a id="web-serving"></a>
 ## 資産状況の表示更新
 
