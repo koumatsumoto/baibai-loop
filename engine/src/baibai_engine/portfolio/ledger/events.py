@@ -950,8 +950,9 @@ def summarize_portfolio(
     prices: Mapping[str, MarketPrice],
     *,
     policy: PolicyConfig = PORTFOLIO_POLICY,
+    unresolved_sale_ids: frozenset[str] = frozenset(),
 ) -> PortfolioSnapshot:
-    """Summarize the replay instant, not the document's last recorded instant."""
+    """Summarize replay using observed sale-basis evidence, not the last recorded instant."""
     holdings = _holding_snapshots(state.lots, state.metadata, prices)
     deployed_cost = sum(item.deployed_cost_yen for item in holdings)
     market_value = (
@@ -994,7 +995,7 @@ def summarize_portfolio(
         confirmed_cost_yen=state.confirmed_cost_yen,
         confirmed_tax_yen=state.confirmed_tax_yen,
         confirmed_cost_tax_yen=state.confirmed_cost_yen + state.confirmed_tax_yen,
-        realized_gross_pnl_yen=state.realized_gross_pnl_yen,
+        realized_gross_pnl_yen=None if unresolved_sale_ids else state.realized_gross_pnl_yen,
         book_capital_yen=book_capital,
         total_capital_yen=total_capital,
         estimated_exit_tax_rate_bps=document.estimated_exit_tax_rate_bps,

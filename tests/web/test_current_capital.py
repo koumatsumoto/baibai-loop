@@ -9,10 +9,12 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+import yaml
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
 from tests.helpers.screening_sqlite import add_source_coverage, seed_daily_bars
 
+from baibai_engine.cli import portfolio as portfolio_cli
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     JapanListingAttributes,
     ListingMasterRow,
@@ -587,7 +589,7 @@ def test_dashboard_and_current_ledger_bind_the_same_event_identity(
     [("1", 0.5, True), ("1", 0, True), ("1", None, True), (None, 0.5, True), ("3", 0.5, False)],
 )
 def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_split(
-    holding_case, tmp_path, mocker, kind, factor, unmatched
+    holding_case, tmp_path, mocker, capsys, kind, factor, unmatched
 ):
     _, market, ledger = holding_case
     db = tmp_path / "partial-sale.sqlite"
@@ -630,6 +632,11 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
 
     view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
     late, early = [entry for entry in view.executions if entry.side == "sell"]
+    mocker.patch.object(portfolio_cli, "MARKET_DB_PATH", market)
+    assert portfolio_cli.main(["ledger", "--db", str(db)], now=NOW) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert yaml.safe_load(captured.out)["realized_gross_pnl_yen"] == view.realized_gross_pnl_yen
     assert (late.occurred_on, late.quantity, late.price_yen) == (date(2026, 7, 24), 100, "600")
     if unmatched:
         assert view.realized_gross_pnl_yen is None

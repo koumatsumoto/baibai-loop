@@ -14,7 +14,7 @@ from tests.helpers.screening_sqlite import seed_daily_bars
 from baibai_engine.cli import portfolio as portfolio_cli
 from baibai_engine.portfolio.holdings.valuation import current_portfolio
 from baibai_engine.portfolio.ledger.drafts import apply_draft, build_sell_execution_draft
-from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
+from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument, replay_events_through
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 
 NOW = datetime.fromisoformat("2026-10-07T18:00:00+09:00")
@@ -97,6 +97,15 @@ def test_closed_position_checks_received_actions_not_missing_prices_or_calendar(
         assert portfolio.holdings == ()
         assert portfolio.realized_gross_pnl_yen == -45000
     assert (app.read_bytes(), market.read_bytes(), ledger.model_dump_json()) == before
+
+
+def test_closed_position_with_price_only_replay_still_checks_sales(closed_case):
+    _, market, ledger = closed_case
+    seed_daily_bars(market, [("1234", "2026-10-02", None, 0.5)])
+    state = replay_events_through(ledger.events, NOW)
+    assert state.executions == ()
+    with pytest.raises(ValueError, match=r"1234.*株数変更"):
+        current_portfolio(ledger, sqlite_path=market, now=NOW, state=state)
 
 
 def test_normal_full_sale_needs_no_market_store(closed_case):
