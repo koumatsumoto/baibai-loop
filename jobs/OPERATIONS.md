@@ -480,6 +480,8 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 
 [経済取得](../.github/workflows/cloud-economic-sources-current.yml)は休場日もグループ別に実行する。全体が失敗でも一部の受領が保存されることがある。[共通日次](#経済単独公開と失敗再開)の経済原本の確認で `completed_with_source_gaps` が出たら、統合は済んでいる。`source_gaps` で取得失敗と履歴の不足を分ける。
 
+16:43は実行予定であって取得完了時刻ではない。予定を過ぎても経済取得の実行履歴に当日分がなければ「未作成」とし、公開元の欠測や取得失敗とみなさない。特定のFRED系列だけを手動起動しても、後から通常枠が始まれば同じ系列を再照会する。グループの排他は同時実行を防ぐもので、二回目のGETを省くものではない。受入の証拠を作るだけの二重起動はせず、実行後に対象系列の受領、その後に経済正本への採用を確かめる。
+
 **必要な取得元だけを再実行する。** [取得結果](src/baibai_jobs/integration/economic_handoff.py)の `group` を `ECONOMIC_GROUP`、`sources[].source_id` を `SOURCE_ID` に指定する。`provider` や通知の `economic-` 付き名称を転記しない（例：`boj-bank-lending-yoy` のグループは `boj_timeseries` ではなく `boj`）。`blocked_by_source_id` がある行は先行する失敗で未試行。拒否・制限中は再送しない。
 
 ```bash
