@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, date, datetime
 
 import pytest
@@ -32,7 +32,9 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     write_lake_store_origin,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION, open_connection
+from baibai_jobs.publication import machine_pull, snapshot_write_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
+from baibai_jobs.publication.lease import _save_handle, acquire
 from baibai_jobs.publication.machine_pull import pull_current_machine
 from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_cli import main as snapshot_cli
@@ -270,6 +272,169 @@ def test_current_machine_pull_never_upgrades_an_archived_wire(
     ):
         pytest.fail("an obsolete Machine pair was exposed as current")
     assert list(work.iterdir()) == []
+    assert store.values == before
+
+
+def _v34_conditions(asof=DAY):
+    return json.dumps(
+        {
+            "as_of": asof,
+            "extractor_revision": "edinet-metrics-v34-mixed-debt-and-construction-advances",
+            "list_sha256": "a" * 64,
+            "archive_sha256": "b" * 64,
+            "samples": [
+                {
+                    "ticker": "1301",
+                    "source_doc_id": "S100CASE",
+                    "source_document_revision": "c" * 64,
+                    "archive_sha256": "d" * 64,
+                    "metric_sha256": "e" * 64,
+                }
+            ],
+        }
+    )
+
+
+def _v34_transition_machine(tmp_path, monkeypatch, *, bad_schema=False, wrong_runs=False):
+    mirror, pointer, _ = _publish_fixture(tmp_path, monkeypatch, archived=True)
+    market = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(market)) as db, db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 56
+        write_lake_store_origin(db, LakeStoreOrigin(pointer.release_id, pointer.manifest_sha256))
+        # The actual Machine transfer keeps origin and source coverage, not Lake rows.
+        db.execute("DELETE FROM edinet_metrics")
+        db.execute("DELETE FROM jquants_daily_bars")
+        db.execute("DELETE FROM jquants_market_calendar")
+        if bad_schema:
+            db.execute("ALTER TABLE edinet_metrics ADD COLUMN foreign_operand TEXT")
+        coverage = db.execute("SELECT * FROM source_coverage").fetchall()
+    runs = tmp_path / "source-runs.sqlite"
+    publish_machine_generation(
+        runs,
+        release_id="incorrect-release" if wrong_runs else pointer.release_id,
+        release_sha256=pointer.manifest_sha256,
+        as_of=date.fromisoformat(DAY),
+    )
+    store = MemoryR2Store()
+    members = {}
+    for role, path in (("market", market), ("runs", runs)):
+        key = machine_member_key("a" * 32, role)
+        body = path.read_bytes()
+        store.store_object(key, body, content_type="application/vnd.sqlite3")
+        members[role] = MachineMember(key=key, etag=store.values[key].etag, size=len(body))
+    pointer = pointer.model_copy(
+        update={"pointer_version": 2, "machine": MachineMembers(**members)}
+    )
+    store.store_object(current_release_pointer_key(), canonical_lake_model_bytes(pointer))
+    handle_path = tmp_path / "lease.json"
+    handle, _ = acquire(store, "daily")
+    _save_handle(handle_path, handle)
+    monkeypatch.setattr(machine_pull, "Boto3R2Store", lambda **_: store)
+    monkeypatch.setattr(
+        machine_pull, "open_lake_source", lambda **_: nullcontext(LocalMirrorSource(mirror))
+    )
+    monkeypatch.setattr(
+        snapshot_write_cli, "prefetching_hydration_cache", lambda cache, **_: nullcontext(cache)
+    )
+    working = tmp_path / "working/market.sqlite"
+    working_runs = tmp_path / "working/runs.sqlite"
+    common = ["--market", str(working), "--mirror", str(mirror), "--bucket", "fake-stores"]
+    daily = ["--lease-handle", str(handle_path)]
+    return store, pointer, market, runs, coverage, working, working_runs, common, daily
+
+
+def test_explicit_v34_daily_preflight_and_hydrate_preserve_prior_pair_and_coverage(
+    tmp_path, monkeypatch, capsys
+):
+    store, pointer, source, original_runs, coverage, working, runs, common, daily = (
+        _v34_transition_machine(tmp_path, monkeypatch)
+    )
+    before = dict(store.values)
+    market_before, runs_before = source.read_bytes(), original_runs.read_bytes()
+    pull = ["pull", "--mode", "daily", "--runs", str(runs), *common, *daily]
+    monkeypatch.delenv("EDINET_METRICS_ACCEPTANCE", raising=False)
+    assert machine_pull.main(pull) == 1
+    assert not working.exists()
+    assert not runs.exists()
+    monkeypatch.setenv("EDINET_METRICS_ACCEPTANCE", _v34_conditions())
+    # Full and portfolio pulls are not a schema transition, even with the env present.
+    assert machine_pull.main(["pull", "--mode", "full", "--runs", str(runs), *common]) == 1
+    assert machine_pull.main(["pull", "--mode", "portfolio", *common]) == 1
+    assert not working.exists()
+    assert not runs.exists()
+    capsys.readouterr()
+    assert machine_pull.main(pull) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["edinet_schema_transition"] == "v56/v5-to-v57/v6-working-copy"
+    assert result["model_as_of"] == DAY
+    assert result["release_manifest_sha256"] == pointer.manifest_sha256
+    assert runs.read_bytes() == runs_before
+    with closing(open_connection(working)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 57
+        assert (
+            db.execute(
+                "SELECT ocf_construction_advances_cash_effect FROM edinet_metrics"
+            ).fetchall()
+            == []
+        )
+        assert db.execute("SELECT * FROM source_coverage").fetchall() == coverage
+    assert read_lake_store_origin(working) == LakeStoreOrigin(
+        pointer.release_id, pointer.manifest_sha256
+    )
+    copied = working.read_bytes()
+    monkeypatch.delenv("EDINET_METRICS_ACCEPTANCE")
+    assert machine_pull.main(["hydrate-daily", *common, *daily]) == 1
+    assert working.read_bytes() == copied
+    monkeypatch.setenv("EDINET_METRICS_ACCEPTANCE", _v34_conditions())
+    # The transition is tied to the same current pair, not any old origin with a new schema.
+    current_key = current_release_pointer_key()
+    saved_pointer = store.values.pop(current_key)
+    assert machine_pull.main(["hydrate-daily", *common, *daily]) == 1
+    assert working.read_bytes() == copied
+    store.values[current_key] = saved_pointer
+    capsys.readouterr()
+    assert machine_pull.main(["hydrate-daily", *common, *daily]) == 0
+    assert json.loads(capsys.readouterr().out)["release_manifest_sha256"] == pointer.manifest_sha256
+    with closing(open_connection(working)) as db:
+        assert db.execute(
+            "SELECT ticker,fcf_ttm,ocf_construction_advances_cash_effect FROM edinet_metrics"
+        ).fetchall() == [("1301", 7, None)]
+        assert db.execute("SELECT * FROM source_coverage").fetchall() == coverage
+    assert store.values == before
+    assert source.read_bytes() == market_before
+    assert original_runs.read_bytes() == runs_before
+
+
+@pytest.mark.parametrize("case", ["bad_schema", "wrong_runs", "old_date", "invalid_acceptance"])
+def test_failed_explicit_v34_preflight_does_not_replace_working_or_remote_pair(
+    tmp_path, monkeypatch, capsys, case
+):
+    store, _, _, _, _, working, runs, common, daily = _v34_transition_machine(
+        tmp_path,
+        monkeypatch,
+        bad_schema=case == "bad_schema",
+        wrong_runs=case == "wrong_runs",
+    )
+    before = dict(store.values)
+    working.parent.mkdir()
+    working.write_bytes(b"previous Market")
+    runs.write_bytes(b"previous Runs")
+    raw = _v34_conditions("2026-01-04" if case == "old_date" else DAY)
+    if case == "invalid_acceptance":
+        raw = raw.replace(
+            "v34-mixed-debt-and-construction-advances", "v33-current-bond-nil-lower-bound"
+        )
+    monkeypatch.setenv("EDINET_METRICS_ACCEPTANCE", raw)
+    assert machine_pull.main(["pull", "--mode", "daily", "--runs", str(runs), *common, *daily]) == 1
+    error_type = {
+        "bad_schema": "SQLiteSchemaError",
+        "wrong_runs": "LakePublishError",
+        "old_date": "ValueError",
+        "invalid_acceptance": "ValueError",
+    }[case]
+    assert f"machine pull stopped: {error_type}" in capsys.readouterr().err
+    assert working.read_bytes() == b"previous Market"
+    assert runs.read_bytes() == b"previous Runs"
     assert store.values == before
 
 
