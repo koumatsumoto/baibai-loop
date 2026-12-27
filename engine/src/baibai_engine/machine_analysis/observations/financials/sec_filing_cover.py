@@ -92,9 +92,11 @@ _AMOUNT = (
 )
 _PAR_FIRST_COMMON = re.compile(rf"{_AMOUNT} par value common stock\.?")
 _FRACTIONAL_CENTS = rf"(?:[0-9]+-)?{_FRACTION}\s+cents?"
+# BCPC 2026 Q3 uses a decimal dollar par value followed by a hyphen and fraction.
+_FRACTIONAL_DOLLAR_PAR = rf"\$0?\.[0-9]{{2}}-{_FRACTION}"
 _PAR_CLAUSE = (
     rf"(?:(?:no|with no|without) par value(?: per share)?|"
-    rf"(?:par|nominal) value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})"
+    rf"(?:par|nominal) value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS}|{_FRACTIONAL_DOLLAR_PAR})"
     r"(?: per share| \(per share\)| each)?|"
     rf"(?:of\s+)?{_AMOUNT}(?:\s+(?:par|nominal) value)(?: per share| each)?|"
     rf"of\s+{_AMOUNT}(?: per share| each))"
@@ -337,15 +339,22 @@ class SecFilingCoverReader:
             symbols = fields.get("TradingSymbol", set())
             exchanges = fields.get("SecurityExchangeName", set())
             titles = fields.get("Security12bTitle", set())
-            if symbols.isdisjoint(candidates) or not any(
-                _venue(label) == primary_mic for label in exchanges
-            ):
+            if not any(_venue(label) == primary_mic for label in exchanges):
+                continue
+            bound_symbols = symbols.intersection(candidates)
+            # BAX 2026 Q3 includes the venue in the tagged symbol itself. Only
+            # the exact NYSE suffix corroborated by this context's venue is an alias.
+            if primary_mic == "XNYS":
+                bound_symbols.update(
+                    candidate for candidate in candidates if f"{candidate} (NYSE)" in symbols
+                )
+            if not bound_symbols:
                 continue
             if any(len(values) > 1 for values in (symbols, exchanges, titles)):
                 return "ambiguous_context"
             if titles:
                 matches.append(
-                    (context, next(iter(symbols)), next(iter(exchanges)), next(iter(titles)))
+                    (context, next(iter(bound_symbols)), next(iter(exchanges)), next(iter(titles)))
                 )
         if len(matches) != 1:
             return "ambiguous_context" if matches else "no_matching_context"
