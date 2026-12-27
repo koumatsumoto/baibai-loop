@@ -615,3 +615,358 @@ def test_recovery_uses_existing_calculation_entry_point_without_changing_input(t
     assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(path)]) == 0
     assert json.loads(capsys.readouterr().out) == _calculate(raw)
     assert path.read_text(encoding="utf-8") == encoded
+
+
+def _finite_growth_inputs():
+    inputs = _fixture()
+    inputs.update(
+        quote_price_per_original_share="40",
+        terminal_original_share_equivalent_count="1",
+        buy_fee_bps="0",
+        sell_fee_bps="0",
+        target_period_d0_return_fraction="0",
+        finite_growth={
+            "starting_annual_owner_cash": "10",
+            "starting_cash_assumption": "same sustained ordinary cash scope at the horizon",
+            "high_growth_fraction": "1",
+            "high_growth_years": 3,
+            "high_growth_basis": "hypothetical finite higher growth after required reinvestment",
+        },
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash="10",
+        terminal_net_capital="0",
+        terminal_required_return_fraction="1",
+        perpetual_growth_fraction="0",
+    )
+    return inputs
+
+
+def _independent_growth_value(cash, high, duration, rate, mature, capital=Decimal(0)):
+    # Direct cash payments and a mature continuation, independently of the
+    # production geometric factor and its inverse.
+    return (
+        capital
+        + sum(cash * (1 + high) ** year / (1 + rate) ** year for year in range(1, duration + 1))
+        + cash * (1 + high) ** duration * (1 + mature) / (rate - mature) / (1 + rate) ** duration
+    )
+
+
+def test_finite_growth_q_equal_one_and_mature_only_boundary():
+    inputs = _finite_growth_inputs()
+    result = _calculate(inputs)
+    finite = result["finite_growth"]
+    assert _d(finite, "terminal_value_per_original_share") == 40
+    assert _d(finite, "d0_return_fraction_after_fees") == 0
+    hurdle = finite["target_d0_hurdle"]
+    assert _d(hurdle, "starting_annual_owner_cash_required") == 10
+    assert abs(_d(hurdle, "high_growth_required_fraction") - 1) < Decimal("1e-45")
+    assert hurdle["growth_hurdle_state"] == "finite_higher_growth_required"
+    assert "current_price_parity_d0" not in finite
+    unchanged = deepcopy(inputs)
+    del unchanged["finite_growth"]
+    assert {k: v for k, v in result.items() if k != "finite_growth"} == _calculate(unchanged)
+    # C0 and the original base's next annual C1 are separate. Equal growth
+    # reproduces base maturity only if the author explicitly converts C1.
+    inputs["terms"].update(
+        terminal_required_return_fraction=".10",
+        perpetual_growth_fraction=".02",
+        next_annual_owner_cash="10.2",
+    )
+    inputs["finite_growth"]["high_growth_fraction"] = ".02"
+    inputs["quote_price_per_original_share"] = "127.5"
+    result = _calculate(inputs)
+    finite = result["finite_growth"]
+    assert (
+        _d(finite, "terminal_value_per_original_share")
+        == _d(result["base"], "terminal_value_per_original_share")
+        == Decimal("127.5")
+    )
+    assert finite["target_d0_hurdle"]["growth_hurdle_state"] == "mature_growth_meets_hurdle"
+    assert _d(finite["target_d0_hurdle"], "high_growth_required_fraction") == Decimal(".02")
+    inputs["quote_price_per_original_share"] = "127.500000000000000001"
+    hurdle = _calculate(inputs)["finite_growth"]["target_d0_hurdle"]
+    assert hurdle["growth_hurdle_state"] == "finite_higher_growth_required"
+    assert _d(hurdle, "high_growth_required_fraction") > Decimal(".02")
+
+
+@pytest.mark.parametrize("high", [".999999999999999999", "1", "1.000000000000000001"])
+def test_finite_growth_near_equal_rate_has_stable_arithmetic(high):
+    inputs = _finite_growth_inputs()
+    inputs["finite_growth"].update(high_growth_fraction=high, high_growth_years=9)
+    result = _calculate(inputs)["finite_growth"]
+    with localcontext() as ctx:
+        ctx.prec = 50
+        expected = _independent_growth_value(Decimal(10), Decimal(high), 9, Decimal(1), Decimal(0))
+        assert abs(_d(result, "terminal_value_per_original_share") - expected) < Decimal("1e-45")
+
+
+def test_finite_growth_keeps_current_parity_target_and_distribution_separate():
+    inputs = _finite_growth_inputs()
+    inputs["equity_discount"] = {"annual_fraction": ".5", "basis": "independent present discount"}
+    before = _calculate(inputs)["finite_growth"]
+    inputs.update(
+        buy_fee_bps="100",
+        sell_fee_bps="200",
+        target_period_d0_return_fraction=".1",
+        conditional_distribution={
+            "amount_per_original_share": "1",
+            "eligibility_basis": "separate eligible receipt",
+        },
+    )
+    after = _calculate(inputs)["finite_growth"]
+    assert after["current_price_parity_d0"] == before["current_price_parity_d0"]
+    assert after["target_d0_hurdle"] != before["target_d0_hurdle"]
+    with localcontext() as ctx:
+        ctx.prec = 50
+        assert (
+            _d(after, "d0_return_fraction_after_fees")
+            == Decimal(40) * Decimal(".98") / Decimal("40.4") - 1
+        )
+        assert (
+            _d(after, "conditional_distribution_return_fraction_after_fees")
+            == (Decimal(40) * Decimal(".98") + 1) / Decimal("40.4") - 1
+        )
+        for hurdle in (after["target_d0_hurdle"], after["current_price_parity_d0"]):
+            h = _d(hurdle, "high_growth_required_fraction")
+            want = _d(hurdle, "required_terminal_value_per_original_share")
+            from_h = _independent_growth_value(Decimal(10), h, 3, Decimal(1), Decimal(0))
+            from_cash = _independent_growth_value(
+                _d(hurdle, "starting_annual_owner_cash_required"),
+                Decimal(1),
+                3,
+                Decimal(1),
+                Decimal(0),
+            )
+            assert abs(from_h - want) < Decimal("1e-44")
+            assert abs(from_cash - want) < Decimal("1e-44")
+
+
+@pytest.mark.parametrize("capital", ["40", "41"])
+def test_finite_growth_capital_can_cover_hurdle_without_inventing_growth(capital):
+    inputs = _finite_growth_inputs()
+    inputs["terms"]["terminal_net_capital"] = capital
+    hurdle = _calculate(inputs)["finite_growth"]["target_d0_hurdle"]
+    assert _d(hurdle, "starting_annual_owner_cash_required") == (40 - Decimal(capital)) / 4
+    assert hurdle["high_growth_required_fraction"] is None
+    assert hurdle["growth_hurdle_state"] == "assumed_net_capital_covers_hurdle"
+
+
+def test_finite_growth_negative_residual_and_zero_are_not_the_same():
+    inputs = _finite_growth_inputs()
+    # The independent base case remains valid even when finite growth has
+    # insufficient cash to cover the same one-time reserve.
+    inputs["terms"].update(next_annual_owner_cash="100", terminal_net_capital="-40")
+    zero = _calculate(inputs)["finite_growth"]
+    assert _d(zero, "terminal_value_per_original_share") == 0
+    assert _d(zero, "d0_return_fraction_after_fees") == -1
+    inputs["terms"]["terminal_net_capital"] = "-41"
+    negative = _calculate(inputs)["finite_growth"]
+    assert negative["unavailable_reason"] == "negative_residual_equity"
+    assert "terminal_value_per_original_share" not in negative
+    assert _d(negative["target_d0_hurdle"], "starting_annual_owner_cash_required") > 10
+
+
+def test_finite_growth_has_no_artificial_rate_or_duration_grid():
+    inputs = _finite_growth_inputs()
+    inputs["finite_growth"]["high_growth_years"] = 3000
+    inputs["quote_price_per_original_share"] = "30010"
+    finite = _calculate(inputs)["finite_growth"]
+    assert _d(finite, "terminal_value_per_original_share") == 30010
+    assert abs(_d(finite["target_d0_hurdle"], "high_growth_required_fraction") - 1) < Decimal(
+        "1e-45"
+    )
+    inputs["finite_growth"]["high_growth_years"] = 1
+    inputs["quote_price_per_original_share"] = "1010"
+    hurdle = _calculate(inputs)["finite_growth"]["target_d0_hurdle"]
+    assert abs(_d(hurdle, "high_growth_required_fraction") - 100) < Decimal("1e-44")
+
+
+@pytest.mark.parametrize(
+    ("ticker", "price", "shares", "cash", "terminal", "d0_pct", "required_cash_m"),
+    [
+        ("SNPS", "425.73", "190288762", "2217324000", "399.21", "-6.79", "2616.75"),
+        ("SNPS", "425.73", "190288762", "2700000000", "486.11", "13.50", "2616.75"),
+        ("KEYS", "307.63", "170360410", "1700000000", "341.87", "10.47", "1692.83"),
+        ("AVGO", "398.38", "4783976303", "45281000000", "324.27", "-19.09", "61560.42"),
+    ],
+)
+def test_finite_growth_actual_fixed_quote_conditions_not_forecasts(
+    ticker, price, shares, cash, terminal, d0_pct, required_cash_m
+):
+    # Fixed 2026-12-24 raw SIP close; dated N from exact SEC 10-K cover/DEI.
+    # SNPS 0000883241-26-000027: adjusted cash 2.217324bn is a conditional
+    # normalization, 2.7bn strong scenario. KEYS accession 0001601046-26-000049:
+    # 1.7bn strong scenario needs growth and the increased capex without
+    # double counting. AVGO reported after-PPE 45.281bn is only a stress proxy
+    # even under the favorable assumption, not actual owner cash.
+    inputs = _finite_growth_inputs()
+    inputs.update(
+        market="US",
+        currency="USD",
+        ticker=ticker,
+        quote_date="2026-12-24",
+        as_of="2026-12-27",
+        quote_price_per_original_share=price,
+        terminal_original_share_equivalent_count=shares,
+        buy_fee_bps="30",
+        sell_fee_bps="30",
+        target_period_d0_return_fraction=".10",
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash=str(Decimal(cash) * Decimal("1.03")),
+        terminal_required_return_fraction=".08",
+        perpetual_growth_fraction=".03",
+    )
+    inputs["finite_growth"].update(
+        starting_annual_owner_cash=cash,
+        high_growth_fraction=".15",
+        high_growth_years=5,
+    )
+    finite = _calculate(inputs)["finite_growth"]
+    assert _d(finite, "terminal_value_per_original_share").quantize(Decimal(".01")) == Decimal(
+        terminal
+    )
+    assert (_d(finite, "d0_return_fraction_after_fees") * 100).quantize(Decimal(".01")) == Decimal(
+        d0_pct
+    )
+    hurdle = finite["target_d0_hurdle"]
+    assert (_d(hurdle, "starting_annual_owner_cash_required") / 10**6).quantize(
+        Decimal(".01")
+    ) == Decimal(required_cash_m)
+    with localcontext() as ctx:
+        ctx.prec = 50
+        value = _independent_growth_value(
+            Decimal(cash),
+            _d(hurdle, "high_growth_required_fraction"),
+            5,
+            Decimal(".08"),
+            Decimal(".03"),
+        ) / Decimal(shares)
+        assert abs(value - _d(hurdle, "required_terminal_value_per_original_share")) < Decimal(
+            "1e-42"
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("starting_annual_owner_cash", "0"),
+        ("starting_annual_owner_cash", "NaN"),
+        ("starting_cash_assumption", " "),
+        ("high_growth_basis", " "),
+        ("high_growth_fraction", "-.01"),
+        ("high_growth_years", 0),
+        ("high_growth_years", "3"),
+        ("cash_basis", "unrelated cash scope"),
+    ],
+)
+def test_finite_growth_validates_explicit_cash_basis_and_growth_duration(field, value):
+    inputs = _finite_growth_inputs()
+    inputs["finite_growth"][field] = value
+    with pytest.raises(ValidationError):
+        _calculate(inputs)
+
+
+def test_finite_growth_and_recovery_are_independent_optional_paths(tmp_path, capsys):
+    raw = _recovery_inputs()
+    base = _calculate(raw)
+    assert "finite_growth" not in OwnerCashSensitivityInput.model_validate(raw).model_dump(
+        mode="json"
+    )
+    assert "finite_growth" not in base
+    raw["finite_growth"] = _finite_growth_inputs()["finite_growth"]
+    with pytest.raises(ValidationError, match="separate cash paths"):
+        _calculate(raw)
+    del raw["cash_recovery"]
+    path = tmp_path / "finite-growth.json"
+    encoded = json.dumps(raw)
+    path.write_text(encoded, encoding="utf-8")
+    assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out) == _calculate(raw)
+    assert path.read_text(encoding="utf-8") == encoded
+
+
+@pytest.mark.parametrize(
+    (
+        "ticker",
+        "price",
+        "shares",
+        "capital",
+        "mature",
+        "as_of",
+        "old_terminal",
+        "high",
+        "new_terminal",
+    ),
+    [
+        ("4495", "1842", "4933729", "650000000", ".02", "2026-12-27", "2158.61", ".064", "2218.32"),
+        ("4380", "632", "9780728", "1600000000", ".015", "2026-12-26", "717.17", ".05", "736.88"),
+    ],
+)
+def test_reviewed_jp_first_post_horizon_cash_conversion_is_explicit_before_finite_growth(
+    ticker, price, shares, capital, mature, as_of, old_terminal, high, new_terminal
+):
+    # Existing public reports: 4495 46f37f01... and 4380 2026-12-26; use
+    # their actual first post-horizon annual C1, not a new historical C0 fact.
+    with localcontext() as ctx:
+        ctx.prec = 50
+        c1 = (
+            Decimal("850000000")
+            if ticker == "4495"
+            else Decimal("480000000") * (Decimal("1.015") ** (Decimal(370) / 365))
+        )
+        c1 = c1.quantize(Decimal("1e-18"))
+        c0 = (c1 / (1 + Decimal(mature))).quantize(Decimal("1e-18"))
+    inputs = _finite_growth_inputs()
+    inputs.update(
+        ticker=ticker,
+        quote_date="2026-12-25",
+        as_of=as_of,
+        quote_price_per_original_share=price,
+        terminal_original_share_equivalent_count=shares,
+        buy_fee_bps="30",
+        sell_fee_bps="30",
+        target_period_d0_return_fraction=".10",
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash=str(c1),
+        terminal_net_capital=capital,
+        terminal_required_return_fraction=".105",
+        perpetual_growth_fraction=mature,
+    )
+    inputs["finite_growth"].update(
+        starting_annual_owner_cash=str(c0),
+        high_growth_fraction=mature,
+        high_growth_years=5,
+        starting_cash_assumption="explicit mature-path conversion C1/(1+g), not a new observed cash fact",
+    )
+    result = _calculate(inputs)
+    assert _d(result["base"], "terminal_value_per_original_share").quantize(
+        Decimal(".01")
+    ) == Decimal(old_terminal)
+    assert _d(result["finite_growth"], "terminal_value_per_original_share").quantize(
+        Decimal(".01")
+    ) == Decimal(old_terminal)
+    unchanged = deepcopy(inputs)
+    del unchanged["finite_growth"]
+    assert {k: v for k, v in result.items() if k != "finite_growth"} == _calculate(unchanged)
+    # The growth cases are authored sensitivities: operating income targets or
+    # normalized past cash do not prove future ordinary-shareholder cash growth.
+    inputs["terms"]["perpetual_growth_fraction"] = "0"
+    inputs["finite_growth"]["high_growth_fraction"] = high
+    finite = _calculate(inputs)["finite_growth"]
+    assert _d(finite, "terminal_value_per_original_share").quantize(Decimal(".01")) == Decimal(
+        new_terminal
+    )
+
+
+def test_finite_growth_compares_a_finite_flat_period_with_mature_decline():
+    inputs = _finite_growth_inputs()
+    inputs["terms"]["perpetual_growth_fraction"] = "-.2"
+    inputs["finite_growth"].update(high_growth_fraction="0", high_growth_years=1)
+    finite = _calculate(inputs)["finite_growth"]
+    with localcontext() as ctx:
+        ctx.prec = 50
+        expected = _independent_growth_value(Decimal(10), Decimal(0), 1, Decimal(1), Decimal("-.2"))
+        assert abs(_d(finite, "terminal_value_per_original_share") - expected) < Decimal("1e-45")

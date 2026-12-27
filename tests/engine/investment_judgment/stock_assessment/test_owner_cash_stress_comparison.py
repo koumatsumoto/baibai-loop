@@ -353,6 +353,19 @@ def test_stress_does_not_silently_accept_another_return_or_distribution():
     ):
         _compare(_input(item, _subject("1002")))
 
+    item = _subject("1001")
+    item["assumptions"]["finite_growth"] = {
+        "starting_annual_owner_cash": "1000",
+        "starting_cash_assumption": "explicit run-rate at horizon",
+        "high_growth_fraction": ".05",
+        "high_growth_years": 3,
+        "high_growth_basis": "hypothetical higher growth for a finite duration",
+    }
+    with pytest.raises(
+        ValidationError, match="D0 break-even assumptions and only common alternatives"
+    ):
+        _compare(_input(item, _subject("1002")))
+
 
 def test_zero_operations_and_no_equity_discount_preserve_base_without_inventing_parity():
     raw = _input(

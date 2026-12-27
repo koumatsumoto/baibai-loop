@@ -84,6 +84,16 @@ class CashRecoverySensitivity(_Record):
     ] = ()
 
 
+class FiniteGrowthSensitivity(_Record):
+    """Annual cash at the horizon, before a finite higher-growth path."""
+
+    starting_annual_owner_cash: _Positive
+    starting_cash_assumption: NonEmptyStr
+    high_growth_fraction: _Amount
+    high_growth_years: Annotated[int, Field(strict=True, gt=0)]
+    high_growth_basis: NonEmptyStr
+
+
 class OwnerCashSensitivityInput(_Record):
     market: Literal["JP", "US"]
     ticker: NonEmptyStr
@@ -109,6 +119,9 @@ class OwnerCashSensitivityInput(_Record):
     cash_recovery: CashRecoverySensitivity | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    finite_growth: FiniteGrowthSensitivity | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _context(self) -> Self:
@@ -129,6 +142,11 @@ class OwnerCashSensitivityInput(_Record):
                 raise ValueError("depressed cash must be lower than recovered base cash")
             if len(set(recovery.depressed_years)) != len(recovery.depressed_years):
                 raise ValueError("depressed years must be unique")
+        if growth := self.finite_growth:
+            if self.cash_recovery is not None:
+                raise ValueError("finite growth and cash recovery are separate cash paths")
+            if growth.high_growth_fraction < self.terms.perpetual_growth_fraction:
+                raise ValueError("finite growth must not be below mature growth")
         return self
 
 
@@ -361,6 +379,107 @@ def _cash_recovery(
     return result
 
 
+def _finite_growth_factor(q: Decimal, years: int, mature_factor: Decimal) -> Decimal:
+    # Sum q^1 ... q^years and the discounted mature continuation. Doubling
+    # the geometric blocks avoids cancellation near q=1 and a loop over years.
+    power, total = Decimal(1), Decimal(0)
+    block_power, block_sum = q, q
+    while years:
+        if years & 1:
+            total += power * block_sum
+            power *= block_power
+        years >>= 1
+        if years:
+            block_sum *= 1 + block_power
+            block_power *= block_power
+    return total + power * mature_factor
+
+
+def _required_finite_growth(
+    multiple: Decimal, rate: Decimal, mature: Decimal, years: int, mature_factor: Decimal
+) -> Decimal:
+    # The caller has established that the value with mature growth is too low.
+    # The mature continuation alone brackets the root from above, so no
+    # arbitrary growth-rate ceiling or searching over candidate durations.
+    lower = (1 + mature) / (1 + rate)
+    upper = max(Decimal(1), (2 * multiple / mature_factor) ** (Decimal(1) / years))
+    while True:
+        middle = (lower + upper) / 2
+        if middle in (lower, upper):
+            break
+        value = _finite_growth_factor(middle, years, mature_factor)
+        if value == multiple:
+            upper = middle
+            break
+        if value < multiple:
+            lower = middle
+        else:
+            upper = middle
+    return max(mature, upper * (1 + rate) - 1)
+
+
+def _finite_growth(
+    inputs: OwnerCashSensitivityInput,
+    growth: FiniteGrowthSensitivity,
+    entry_factor: Decimal,
+    sale_factor: Decimal,
+    years: Decimal,
+) -> dict[str, object]:
+    terms = inputs.terms
+    rate, mature = terms.terminal_required_return_fraction, terms.perpetual_growth_fraction
+    capital, shares = terms.terminal_net_capital, inputs.terminal_original_share_equivalent_count
+    cash, duration = growth.starting_annual_owner_cash, growth.high_growth_years
+    mature_factor = (1 + mature) / (rate - mature)
+    factor = (
+        mature_factor
+        if growth.high_growth_fraction == mature
+        else _finite_growth_factor(
+            (1 + growth.high_growth_fraction) / (1 + rate), duration, mature_factor
+        )
+    )
+    equity = cash * factor + capital
+    discount = inputs.equity_discount
+    discount_factor = (1 + discount.annual_fraction) ** years if discount is not None else None
+
+    def hurdle(terminal: Decimal) -> dict[str, object]:
+        business = terminal * shares - capital
+        minimum = None
+        if business <= 0:
+            state = "assumed_net_capital_covers_hurdle"
+        elif business <= cash * mature_factor:
+            state, minimum = "mature_growth_meets_hurdle", mature
+        else:
+            state = "finite_higher_growth_required"
+            minimum = _required_finite_growth(
+                business / cash, rate, mature, duration, mature_factor
+            )
+        return {
+            "required_terminal_value_per_original_share": _decimal(terminal),
+            "required_business_value": _decimal(business),
+            "starting_annual_owner_cash_required": _decimal(business / factor),
+            "high_growth_required_fraction": _decimal(minimum) if minimum is not None else None,
+            "growth_hurdle_state": state,
+        }
+
+    result = {
+        "basis": "hypothetical_post_horizon_finite_growth_then_mature_not_a_forecast",
+        **growth.model_dump(mode="json"),
+        "target_d0_hurdle": hurdle(_required_terminal(inputs, entry_factor, sale_factor)),
+    }
+    if equity < 0:
+        result["unavailable_reason"] = "negative_residual_equity"
+    else:
+        period, current, conditional = _valuation_fields(
+            inputs, equity / shares, entry_factor, sale_factor, discount_factor
+        )
+        result.update({**period, **current, **conditional})
+    if discount_factor is not None:
+        result["current_price_parity_d0"] = hurdle(
+            inputs.quote_price_per_original_share * discount_factor
+        )
+    return result
+
+
 def calculate_owner_cash_sensitivity(inputs: OwnerCashSensitivityInput) -> dict[str, object]:
     """Compare explicit assumptions, never select a case or infer values from a report."""
     with localcontext() as ctx:
@@ -369,7 +488,9 @@ def calculate_owner_cash_sensitivity(inputs: OwnerCashSensitivityInput) -> dict[
         entry_factor, sale_factor = proportional_fee_factors(
             inputs.buy_fee_bps, inputs.sell_fee_bps
         )
-        context = inputs.model_dump(mode="json", exclude={"terms", "alternatives", "cash_recovery"})
+        context = inputs.model_dump(
+            mode="json", exclude={"terms", "alternatives", "cash_recovery", "finite_growth"}
+        )
         result = {
             **context,
             "basis": "hypothetical_owner_cash_after_fees_before_investor_tax",
@@ -388,5 +509,9 @@ def calculate_owner_cash_sensitivity(inputs: OwnerCashSensitivityInput) -> dict[
         if recovery := inputs.cash_recovery:
             result["cash_recovery"] = _cash_recovery(
                 inputs, recovery, entry_factor, sale_factor, years
+            )
+        if growth := inputs.finite_growth:
+            result["finite_growth"] = _finite_growth(
+                inputs, growth, entry_factor, sale_factor, years
             )
         return result
