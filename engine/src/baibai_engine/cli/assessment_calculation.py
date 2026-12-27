@@ -15,6 +15,10 @@ from baibai_engine.investment_judgment.stock_assessment.calculation import (
     CalculationInput,
     calculate,
 )
+from baibai_engine.investment_judgment.stock_assessment.capital_replacement import (
+    CapitalReplacementInput,
+    calculate_capital_replacement,
+)
 from baibai_engine.investment_judgment.stock_assessment.cash_share_cb import (
     CashShareCBInput,
     calculate_cash_share_cb,
@@ -28,7 +32,7 @@ from baibai_engine.investment_judgment.stock_assessment.owner_cash_sensitivity i
     calculate_owner_cash_sensitivity,
 )
 from baibai_engine.investment_judgment.stock_assessment.scenario import proportional_fee_factors
-from baibai_engine.opportunities.model import OpportunityAssessment
+from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
 from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.primitives.numbers import finite_decimal
 
@@ -55,6 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--owner-cash-sensitivity",
         type=Path,
         help="Read-only explicit owner cash valuation and reverse requirement (JPY/USD, YAML/JSON)",
+    )
+    parser.add_argument(
+        "--capital-replacement",
+        type=Path,
+        help="Read-only comparison of holding, cash, and a specified replacement (YAML/JSON)",
     )
     parser.add_argument(
         "--opportunity-fees",
@@ -167,6 +176,14 @@ def _opportunity_fees(
     return result
 
 
+def _read_reviewed(path: Path) -> ReviewedOpportunity:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+        return ReviewedOpportunity.model_validate(raw)
+    except (OSError, ValueError):
+        raise ValueError("could not read an exact reviewed assessment JSON") from None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     paths = (
@@ -174,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         args.cash_share_cb,
         args.earnings_sensitivity,
         args.owner_cash_sensitivity,
+        args.capital_replacement,
     )
     fees = args.opportunity_fees
     hypothetical = args.hypothetical_d0_entry_price
@@ -187,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     if sum(path is not None for path in (*paths, fees)) != 1:
         print(
             "error: supply exactly one of inputs, --cash-share-cb, --earnings-sensitivity "
-            "or --owner-cash-sensitivity or --opportunity-fees",
+            "or --owner-cash-sensitivity or --capital-replacement or --opportunity-fees",
             file=sys.stderr,
         )
         return 2
@@ -208,6 +226,11 @@ def main(argv: list[str] | None = None) -> int:
                 result = calculate_earnings_sensitivity(
                     EarningsSensitivityInput.model_validate(raw)
                 )
+            elif args.capital_replacement is not None:
+                terms = CapitalReplacementInput.model_validate(raw)
+                holding = _read_reviewed(path.parent / terms.holding_reviewed)
+                replacement = _read_reviewed(path.parent / terms.replacement_reviewed)
+                result = calculate_capital_replacement(terms, holding, replacement)
             elif args.owner_cash_sensitivity is not None:
                 result = calculate_owner_cash_sensitivity(
                     OwnerCashSensitivityInput.model_validate(raw)
