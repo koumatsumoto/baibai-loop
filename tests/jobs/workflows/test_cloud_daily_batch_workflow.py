@@ -466,13 +466,15 @@ def test_economic_plan_starts_only_for_the_current_main_entry(event, ref, reposi
 
 
 def test_only_standalone_us_recovery_accepts_a_private_research_reference(us_workflow, workflow):
-    assert set(us_workflow["on"]["workflow_dispatch"]["inputs"]) == {"research_request"}
+    assert set(us_workflow["on"]["workflow_dispatch"]["inputs"]) == {"scope", "research_request"}
     assert (
         us_workflow["on"]["workflow_dispatch"]["inputs"]["research_request"]["required"] == "false"
     )
     job = us_workflow["jobs"]["acquire"]
     step = next(step for step in job["steps"] if step.get("id") == "us-market-inputs")
     assert step["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
+    saved = next(step for step in job["steps"] if "--scope prepare-saved" in step.get("run", ""))
+    assert saved["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
     assert "SEC_RESEARCH_REQUEST" not in str(workflow)
     assert "research_request" not in workflow["on"]["workflow_dispatch"]["inputs"]
     assert set(us_workflow["jobs"]) == {"acquire"}
@@ -490,7 +492,7 @@ def test_only_standalone_us_recovery_accepts_a_private_research_reference(us_wor
 
 
 @pytest.mark.parametrize("entry", ["daily", "standalone"])
-def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_workflow, entry):
+def test_only_us_input_steps_receive_their_required_secrets(workflow, us_workflow, entry):
     containing, job = (
         (workflow, workflow["jobs"]["us-market"])
         if entry == "daily"
@@ -502,21 +504,23 @@ def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_wor
     assert "APCA_" not in str(workflow["jobs"]["daily"])
     assert "SEC_CONTACT_EMAIL" not in str(containing)
     assert "secrets." not in str([containing.get("env", {}), job.get("env", {})])
-    expected = {
-        "APCA_API_KEY_ID",
-        "APCA_API_SECRET_KEY",
-        "R2_ACCESS_KEY_ID",
-        "R2_SECRET_ACCESS_KEY",
-    }
+    r2_secrets = {"R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"}
+    acquisition_secrets = r2_secrets | {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
+    saved_steps = [step for step in job["steps"] if "--scope prepare-saved" in step.get("run", "")]
+    assert len(saved_steps) == int(entry == "standalone")
     for step in job["steps"]:
         if step.get("id") == "us-market-inputs":
-            env = step["env"]
-            assert {key: value for key, value in env.items() if "secrets." in value} == {
-                key: "${{ secrets." + key + " }}" for key in expected
-            }
-            assert env["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
+            expected = acquisition_secrets
+        elif step in saved_steps:
+            expected = r2_secrets
         else:
             assert "secrets." not in str(step)
+            continue
+        env = step["env"]
+        assert {key: value for key, value in env.items() if "secrets." in value} == {
+            key: "${{ secrets." + key + " }}" for key in expected
+        }
+        assert env["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
