@@ -267,9 +267,10 @@ class SelectedReceiptReader:
 
     def header(self, receipt_id: str) -> ReceiptHeader | None:
         _uuid_text(receipt_id, "receipt_id")
+        # SQL identifiers are fixed by HEADER; the requested UUID is bound.
         row = self.connection.execute(
-            f"SELECT {_NAMES} FROM {_TABLE} WHERE receipt_id=?",
-            (receipt_id,),  # nosec B608
+            f"SELECT {_NAMES} FROM {_TABLE} WHERE receipt_id=?",  # nosec B608
+            (receipt_id,),
         ).fetchone()
         return None if row is None else ReceiptHeader(*row)
 

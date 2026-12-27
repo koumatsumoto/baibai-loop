@@ -166,11 +166,12 @@ def _require_empty_lake_projections(connection: sqlite3.Connection) -> None:
     for dataset in RECEIPT_STORAGE_LEGACY_DATASETS.values():
         # A few historical objects have no SQLite table; a compact predecessor
         # nevertheless contains no rows in any installed Lake-owned projection.
+        # Only the fixed legacy catalog supplies SQL table identifiers.
         table = dataset.sqlite_table
         if (
             table in tables
-            and connection.execute(  # nosec B608
-                f'SELECT 1 FROM "{table}" LIMIT 1'
+            and connection.execute(
+                f'SELECT 1 FROM "{table}" LIMIT 1'  # nosec B608
             ).fetchone()
         ):
             raise LakePublishError(f"legacy compact Market has nonempty Lake projection: {table}")

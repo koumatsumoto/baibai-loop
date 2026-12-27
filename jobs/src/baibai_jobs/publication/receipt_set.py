@@ -448,9 +448,10 @@ def _retained(reader: FixedReceiptReader, name: str) -> writer.LakeBuildReport:
     )
 
 
+# RAW defines the fixed table and columns; all receipt values are parameters.
 _RAW_NAMES = ", ".join(column.name for column in RAW.columns)
-_RAW_INSERT = (  # nosec B608
-    f"INSERT INTO {RAW.sqlite_table} ({_RAW_NAMES}) VALUES ({','.join('?' for _ in RAW.columns)})"
+_RAW_INSERT = (
+    f"INSERT INTO {RAW.sqlite_table} ({_RAW_NAMES}) VALUES ({','.join('?' for _ in RAW.columns)})"  # nosec B608
 )
 
 
