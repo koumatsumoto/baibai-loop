@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -21,6 +22,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
     filing_submitted_at,
     parse_sec_code,
 )
+from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.observations.disclosures.edinet_document_store import (
     ObservedFilingHistory,
 )
@@ -48,6 +50,7 @@ from baibai_engine.machine_analysis.observations.financials.financial_periods im
     prior_year_dates_match,
 )
 from baibai_engine.primitives.time import JST
+from baibai_engine.storage.objects.r2 import LakePublishError, R2OperationStopped
 
 
 class Filing(BaseModel):
@@ -70,6 +73,197 @@ def _archive_available(receipt: ArchiveMetadata, cutoff: datetime) -> bool:
     return receipt.stored_on <= cutoff.astimezone(UTC).date() and (
         receipt.received_at_utc is None or receipt.received_at_utc <= cutoff
     )
+
+
+type SourceFieldRequest = tuple[str, str]
+
+
+def source_field_requests(values: Sequence[Sequence[str]]) -> tuple[SourceFieldRequest, ...]:
+    """Only exact standard source keys, never archive enumeration or patterns."""
+    requests = []
+    for value in values:
+        concept, context = value
+        if not re.fullmatch(
+            r"(?:jpcrp_cor|jppfs_cor|jpigp_cor|jpdei_cor):[A-Za-z_][A-Za-z0-9_.-]*", concept
+        ) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", context):
+            raise ValueError("EDINET source fields require an exact standard QName and context")
+        key = (concept, context)
+        if key in requests:
+            raise ValueError("duplicate EDINET source field request")
+        requests.append(key)
+    return tuple(requests)
+
+
+class SelectedEdinetResearchReader:
+    """One current type-5 read shared by raw-field and cash research this invocation.
+
+    The previous annual cash operand, if needed, is still read through the
+    same fixed archive. A failed current read must not be attempted twice.
+    """
+
+    def __init__(self, archives: FixedEdinetArchives, selected_doc_id: str | None = None) -> None:
+        self.archives = archives
+        self.selected_doc_id = selected_doc_id
+        self._rows: list[dict[str, str]] | None = None
+        self._failure: BaseException | None = None
+
+    def read(self, doc_id: str) -> list[dict[str, str]]:
+        if doc_id != self.selected_doc_id:
+            return read_csv_zip_rows(self.archives.read_csv_zip(doc_id))
+        if self._failure is not None:
+            raise self._failure
+        if self._rows is None:
+            try:
+                self._rows = read_csv_zip_rows(self.archives.read_csv_zip(doc_id))
+            except (
+                EDINETProviderError,
+                LakePublishError,
+                OSError,
+                R2OperationStopped,
+                ValueError,
+            ) as exc:
+                self._failure = exc
+                raise
+        return self._rows
+
+
+def _dei_value(rows: Sequence[Mapping[str, str]], name: str) -> str | None:
+    found = [
+        r
+        for r in rows
+        if r["要素ID"] == "jpdei_cor:" + name + "DEI" and r["コンテキストID"] == "FilingDateInstant"
+    ]
+    if any(r["ユニットID"] != "－" or not r["値"] for r in found):
+        return None
+    values = {r["値"] for r in found}
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def read_selected_edinet_fields(
+    ticker: str,
+    reader: SelectedEdinetResearchReader,
+    *,
+    doc_id: str,
+    document_type: str,
+    submitted_at: datetime,
+    expected_period: tuple[date, date],
+    basis: str,
+    cutoff: datetime,
+    requests: tuple[SourceFieldRequest, ...],
+    pinned_source: Filing | None = None,
+) -> dict[str, object] | None:
+    """Exact raw cells in the selected statement, never values for a model."""
+    receipt = reader.archives.metadata(doc_id, 5)
+    if (
+        doc_id != reader.selected_doc_id
+        or document_type not in {"120", "160"}
+        or basis not in {"consolidated", "non_consolidated"}
+        or submitted_at > cutoff
+        or receipt is None
+        or not _archive_available(receipt, cutoff)
+        or receipt.stored_on < submitted_at.astimezone(UTC).date()
+        or (receipt.received_at_utc is not None and receipt.received_at_utc < submitted_at)
+        or (
+            pinned_source is not None
+            and (pinned_source.doc_id, pinned_source.sha256, pinned_source.submitted_at)
+            != (doc_id, receipt.sha256, submitted_at)
+        )
+    ):
+        return None
+    rows = reader.read(doc_id)
+
+    def dei(name: str) -> str | None:
+        return _dei_value(rows, name)
+
+    standard, issuer = dei("AccountingStandards"), dei("EDINETCode")
+    if (
+        standard not in {"Japan GAAP", "IFRS"}
+        or not issuer
+        or dei("SecurityCode") != ticker + "0"
+        or dei("WhetherConsolidatedFinancialStatementsArePrepared")
+        != ("true" if basis == "consolidated" else "false")
+        or dei("CurrentFiscalYearStartDate") != expected_period[0].isoformat()
+        or dei("CurrentFiscalYearEndDate") != expected_period[1].isoformat()
+        or not expected_period[0] < expected_period[1]
+        or expected_period[0] >= submitted_at.astimezone(JST).date()
+    ):
+        return None
+    period_kind = dei("TypeOfCurrentPeriod")
+    current_end_text = dei("CurrentPeriodEndDate")
+    amended = dei("AmendmentFlag")
+    for name, value in (
+        ("TypeOfCurrentPeriod", period_kind),
+        ("CurrentPeriodEndDate", current_end_text),
+        ("AmendmentFlag", amended),
+    ):
+        # A present but contradictory/empty DEI is not a missing date.
+        if value is None and any(
+            r["要素ID"] == "jpdei_cor:" + name + "DEI"
+            and r["コンテキストID"] == "FilingDateInstant"
+            for r in rows
+        ):
+            return None
+    if amended not in (None, "false"):
+        return None
+    if period_kind is not None and period_kind != ("FY" if document_type == "120" else "HY"):
+        return None
+    if current_end_text is not None:
+        try:
+            current_end = date.fromisoformat(current_end_text)
+        except ValueError:
+            return None
+        if (
+            not expected_period[0]
+            < current_end
+            <= min(expected_period[1], submitted_at.astimezone(JST).date())
+            or (document_type == "120" and current_end != expected_period[1])
+            or (document_type == "160" and current_end == expected_period[1])
+        ):
+            return None
+    elif document_type == "120" and expected_period[1] > submitted_at.astimezone(JST).date():
+        return None
+    else:
+        current_end = None
+    columns = {
+        "値": "raw_value",
+        "ユニットID": "unit_id",
+        "項目名": "item_label",
+        "相対年度": "reported_relative_year",
+        "連結・個別": "reported_consolidation",
+        "期間・時点": "reported_period_or_instant",
+        "単位": "reported_unit_label",
+    }
+    return {
+        "ticker": ticker,
+        "issuer": issuer,
+        "accounting_standard": standard,
+        "consolidation_basis": basis,
+        "document_type": document_type,
+        "filing_fiscal_period": {
+            "start": expected_period[0].isoformat(),
+            "end": expected_period[1].isoformat(),
+        },
+        "reported_current_period_end": current_end.isoformat() if current_end is not None else None,
+        "source": {
+            **receipt.model_dump(mode="json"),
+            "submitted_at": Filing(
+                doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at
+            ).model_dump(mode="json")["submitted_at"],
+        },
+        "fields": [
+            {
+                "source_concept": concept,
+                "source_context": context,
+                "rows": [
+                    {label: row[key] for key, label in columns.items() if key in row}
+                    for row in rows
+                    if row["要素ID"] == concept and row["コンテキストID"] == context
+                ],
+            }
+            for concept, context in requests
+        ],
+        "read_semantics": "exact_reported_cells_not_interpreted_facts",
+    }
 
 
 def select_cash_bridge_sources(
@@ -427,7 +621,7 @@ def _period_payload(period: Period) -> dict[str, object]:
 
 
 def _periods(
-    content: bytes, ticker: str, source: Filing, *, annual: bool, basis: str
+    rows: Sequence[Mapping[str, str]], ticker: str, source: Filing, *, annual: bool, basis: str
 ) -> (
     tuple[
         str,
@@ -439,19 +633,8 @@ def _periods(
     ]
     | None
 ):
-    rows = read_csv_zip_rows(content)
-
     def dei(name: str) -> str | None:
-        found = [
-            r
-            for r in rows
-            if r["要素ID"] == "jpdei_cor:" + name + "DEI"
-            and r["コンテキストID"] == "FilingDateInstant"
-        ]
-        if any(r["ユニットID"] != "－" or not r["値"] for r in found):
-            return None
-        values = {r["値"] for r in found}
-        return next(iter(values)) if len(values) == 1 else None
+        return _dei_value(rows, name)
 
     standard = dei("AccountingStandards")
     if (
@@ -601,6 +784,7 @@ def read_annual_cash_research(
     expected_period: tuple[date, date],
     basis: str,
     cutoff: datetime,
+    reader: SelectedEdinetResearchReader | None = None,
 ) -> dict[str, object] | None:
     """Read one already selected annual filing, separate from a cash-flow bridge."""
     if (
@@ -613,7 +797,10 @@ def read_annual_cash_research(
     if receipt is None or not _archive_available(receipt, cutoff):
         return None
     source = Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at)
-    parsed = _periods(archives.read_csv_zip(doc_id), ticker, source, annual=True, basis=basis)
+    reader = reader or SelectedEdinetResearchReader(archives)
+    if reader.archives is not archives:
+        raise ValueError("research reader must use the same fixed EDINET archive")
+    parsed = _periods(reader.read(doc_id), ticker, source, annual=True, basis=basis)
     if parsed is None or parsed[2] is None:
         return None
     period = parsed[2][0]
@@ -667,6 +854,7 @@ def read_edinet_pair_research(
     *,
     basis: str,
     cutoff: datetime,
+    reader: SelectedEdinetResearchReader | None = None,
 ) -> Iterator[
     tuple[
         Literal["ordinary_share_bounds", "post_period_events_note", "cash_flow"], dict[str, object]
@@ -692,11 +880,14 @@ def read_edinet_pair_research(
             return None
         return receipt
 
+    reader = reader or SelectedEdinetResearchReader(archives)
+    if reader.archives is not archives:
+        raise ValueError("research reader must use the same fixed EDINET archive")
     interim_receipt = verified(sources.interim)
     if interim_receipt is None:
         return
     h = _periods(
-        archives.read_csv_zip(sources.interim.doc_id),
+        reader.read(sources.interim.doc_id),
         ticker,
         sources.interim,
         annual=False,
@@ -746,7 +937,7 @@ def read_edinet_pair_research(
     ):
         return
     a = _periods(
-        archives.read_csv_zip(sources.annual.doc_id),
+        reader.read(sources.annual.doc_id),
         ticker,
         sources.annual,
         annual=True,

@@ -19,6 +19,9 @@ if TYPE_CHECKING:
         GeneratedModel,
         GenerationMetadata,
     )
+    from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+        SourceFieldRequest,
+    )
 
 from pydantic import ValidationError
 
@@ -55,6 +58,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--edinet-cash-flow",
         action="store_true",
         help="also resolve retained Japanese single-company cash-flow sources; optional R2 read",
+    )
+    evidence.add_argument(
+        "--edinet-source-field",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("QNAME", "CONTEXT"),
+        help="read exact reported cells in the selected retained JP annual/interim EDINET source; "
+        "repeat for specific fields",
     )
     jp_close = commands.add_parser(
         "retained-jp-close",
@@ -292,12 +304,20 @@ def _retained_edinet_own_shares(args: argparse.Namespace) -> dict[str, object]:
     )
 
 
-def _selected_annual_cash_source(financial: object) -> tuple[str, str, str, str, str] | None:
-    """The selected EDINET annual observation, not the latest J-Quants statement."""
-    if not isinstance(financial, dict) or financial.get("edinet_document_type") != "120":
+def _selected_edinet_source(
+    financial: object, document_type: str
+) -> tuple[str, str, str, str, str] | None:
+    """The selected EDINET observation, not the latest J-Quants statement."""
+    if (
+        not isinstance(financial, dict)
+        or document_type not in {"120", "160"}
+        or financial.get("edinet_document_type") != document_type
+    ):
         return None
     flows = financial.get("edinet_reported_flows")
-    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
+    if not isinstance(flows, dict) or flows.get("period_kind") != (
+        "annual" if document_type == "120" else "interim"
+    ):
         return None
     doc = flows.get("source_doc_id")
     submitted = financial.get("edinet_source_submit_datetime")
@@ -317,16 +337,26 @@ def _selected_annual_cash_source(financial: object) -> tuple[str, str, str, str,
     return doc, submitted, basis, start, end
 
 
-def _cash_flow_evidence(
-    scope: GenerationMetadata, model: GeneratedModel | None
+def _selected_annual_cash_source(financial: object) -> tuple[str, str, str, str, str] | None:
+    return _selected_edinet_source(financial, "120")
+
+
+def _edinet_research_evidence(
+    scope: GenerationMetadata,
+    model: GeneratedModel | None,
+    *,
+    include_cash: bool,
+    requests: tuple[SourceFieldRequest, ...],
 ) -> dict[str, object]:
     from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
     from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
     from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         CashBridgeSources,
+        SelectedEdinetResearchReader,
         read_annual_cash_research,
         read_edinet_pair_research,
+        read_selected_edinet_fields,
     )
     from baibai_engine.storage.objects.r2 import (
         Boto3R2Store,
@@ -338,25 +368,89 @@ def _cash_flow_evidence(
     pair = financial.get("cash_bridge_sources") if isinstance(financial, dict) else None
     basis = financial.get("consolidation_basis") if isinstance(financial, dict) else None
     saved = scope.inputs.get("edinet")
-    annual = _selected_annual_cash_source(financial) if pair is None else None
+    annual = _selected_annual_cash_source(financial) if include_cash and pair is None else None
+    document_type = financial.get("edinet_document_type") if isinstance(financial, dict) else None
+    selected = (
+        _selected_edinet_source(financial, document_type)
+        if requests and isinstance(document_type, str)
+        else None
+    )
+    source_fields = None
+    field_reason = (
+        "unproven_selected_source_scope" if selected is not None else "no_selected_retained_source"
+    )
     result = None
     bounds = None
     post_period_events_note = None
     annual_result = None
     reason = "no_eligible_retained_source_pair"
     pair_eligible = (
-        pair is not None
+        include_cash
+        and pair is not None
         and isinstance(basis, str)
         and basis in {"consolidated", "non_consolidated"}
     )
-    if saved is not None and model is not None and (annual is not None or pair_eligible):
+    cash_eligible = annual is not None or pair_eligible
+    if saved is not None and model is not None and (cash_eligible or selected is not None):
         try:
-            reason = "incomparable_or_unproven_periods"
+            if cash_eligible:
+                reason = "incomparable_or_unproven_periods"
             with closing(
                 Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
             ) as store:
                 fixed = read_edinet_input(store, saved)
                 if fixed.selected_at <= scope.evaluation_time:
+                    reader = SelectedEdinetResearchReader(
+                        fixed.archives, selected[0] if selected else None
+                    )
+                    if selected is not None and isinstance(document_type, str):
+                        try:
+                            doc, submitted, selected_basis, start, end = selected
+                            pinned = (
+                                CashBridgeSources.model_validate(pair).interim
+                                if pair is not None
+                                else None
+                            )
+                            if (
+                                isinstance(financial, dict)
+                                and all(
+                                    financial.get(key) in (None, value)
+                                    for key, value in (
+                                        ("edinet_source_period_start", start),
+                                        ("edinet_source_period_end", end),
+                                    )
+                                )
+                                and (pinned is None or document_type == "160")
+                            ):
+                                source_fields = read_selected_edinet_fields(
+                                    model.subject,
+                                    reader,
+                                    doc_id=doc,
+                                    document_type=document_type,
+                                    submitted_at=filing_submitted_at(submitted),
+                                    expected_period=(
+                                        date.fromisoformat(start),
+                                        date.fromisoformat(end),
+                                    ),
+                                    basis=selected_basis,
+                                    cutoff=scope.evaluation_time,
+                                    requests=requests,
+                                    pinned_source=pinned,
+                                )
+                            if source_fields is not None:
+                                source_fields["source_selection_at"] = fixed.selected_at.isoformat()
+                        except (
+                            EDINETProviderError,
+                            LakePublishError,
+                            OSError,
+                            R2OperationStopped,
+                            ValueError,
+                        ) as exc:
+                            field_reason = "retained_source_read_failed"
+                            print(
+                                f"optional EDINET source fields unavailable: {type(exc).__name__}",
+                                file=sys.stderr,
+                            )
                     if annual is not None:
                         doc, submitted, annual_basis, start, end = annual
                         annual_result = read_annual_cash_research(
@@ -367,16 +461,18 @@ def _cash_flow_evidence(
                             expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
                             basis=annual_basis,
                             cutoff=scope.evaluation_time,
+                            reader=reader,
                         )
                         if annual_result is not None:
                             annual_result["source_selection_at"] = fixed.selected_at.isoformat()
-                    elif isinstance(basis, str):
+                    elif pair_eligible and isinstance(basis, str):
                         for kind, value in read_edinet_pair_research(
                             model.subject,
                             CashBridgeSources.model_validate(pair),
                             fixed.archives,
                             basis=basis,
                             cutoff=scope.evaluation_time,
+                            reader=reader,
                         ):
                             if kind == "cash_flow":
                                 result = value
@@ -392,28 +488,43 @@ def _cash_flow_evidence(
             ValueError,
         ) as exc:
             # Stop the optional R2 read, retaining the issuer and its locally read context.
-            reason = "retained_source_read_failed"
+            if cash_eligible:
+                reason = "retained_source_read_failed"
+            if selected is not None and source_fields is None:
+                field_reason = "retained_source_read_failed"
             print(
-                f"optional EDINET cash-flow evidence unavailable: {type(exc).__name__}",
+                f"optional EDINET {'cash-flow evidence' if include_cash else 'source fields'} "
+                f"unavailable: {type(exc).__name__}",
                 file=sys.stderr,
             )
-    return {
-        "supplemental_edinet_cash_flow": result,
-        **({"reported_ordinary_share_bounds": bounds} if bounds is not None else {}),
-        **(
-            {"reported_post_period_events_note": post_period_events_note}
-            if post_period_events_note is not None
-            else {}
-        ),
-        **(
-            {"reported_edinet_annual_cash_flow": annual_result} if annual_result is not None else {}
-        ),
-        **(
-            {"edinet_cash_flow_unavailable": reason}
-            if result is None and annual_result is None
-            else {}
-        ),
-    }
+    out: dict[str, object] = (
+        {
+            "supplemental_edinet_cash_flow": result,
+            **({"reported_ordinary_share_bounds": bounds} if bounds is not None else {}),
+            **(
+                {"reported_post_period_events_note": post_period_events_note}
+                if post_period_events_note is not None
+                else {}
+            ),
+            **(
+                {"reported_edinet_annual_cash_flow": annual_result}
+                if annual_result is not None
+                else {}
+            ),
+            **(
+                {"edinet_cash_flow_unavailable": reason}
+                if result is None and annual_result is None
+                else {}
+            ),
+        }
+        if include_cash
+        else {}
+    )
+    if requests:
+        out["reported_edinet_source_fields"] = source_fields
+        if source_fields is None:
+            out["edinet_source_fields_unavailable"] = field_reason
+    return out
 
 
 def _evidence(args: argparse.Namespace) -> dict[str, object]:
@@ -426,16 +537,22 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         stream_generation_subjects,
     )
 
+    requests: tuple[SourceFieldRequest, ...] = ()
+    if args.edinet_source_field:
+        from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+            source_field_requests,
+        )
+
+        requests = source_field_requests(args.edinet_source_field)
+    edinet_options = args.edinet_cash_flow or bool(requests)
     subjects = tuple(args.subject)
     multiple = len(subjects) > 1
     if len(set(subjects)) != len(subjects):
         raise ValueError("duplicate evidence subjects")
-    if multiple and (args.model is None or args.edinet_cash_flow):
-        raise ValueError("multiple subjects require --model without --edinet-cash-flow")
-    if args.edinet_cash_flow and (
-        args.market != "JP" or args.model not in (None, "company_financials")
-    ):
-        raise ValueError("--edinet-cash-flow applies only to Japanese company financials")
+    if multiple and (args.model is None or edinet_options):
+        raise ValueError("multiple subjects require --model without optional EDINET source reads")
+    if edinet_options and (args.market != "JP" or args.model not in (None, "company_financials")):
+        raise ValueError("optional EDINET source reads apply only to Japanese company financials")
     if args.model is None:
         # L2 owns sector/market membership. A shared observation is a research
         # input, not evidence that the issuer is exposed or a valuation adjustment.
@@ -455,7 +572,13 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             **market_context_evidence_roles(
                 scope, subject=subject, models=scope.models, shared_read=True
             ),
-            **(_cash_flow_evidence(scope, financial) if args.edinet_cash_flow else {}),
+            **(
+                _edinet_research_evidence(
+                    scope, financial, include_cash=args.edinet_cash_flow, requests=requests
+                )
+                if edinet_options
+                else {}
+            ),
             **scope.model_dump(
                 mode="json",
                 include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
@@ -496,7 +619,13 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 **evidence_notes(
                     metadata, model, issuer_market_context=by_model.get("market_context")
                 ),
-                **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
+                **(
+                    _edinet_research_evidence(
+                        metadata, model, include_cash=args.edinet_cash_flow, requests=requests
+                    )
+                    if edinet_options
+                    else {}
+                ),
             }
         if multiple:
             if not evidence and not any(
