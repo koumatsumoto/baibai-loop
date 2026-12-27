@@ -385,24 +385,16 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧
 
-Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。同じ `model-integration` の日次writerと明示一回移行だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。Lakeだけを現行へ切り替えるwriterは持たず、保存済みの旧Lake-only releaseは固定参照として読める。
+Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。同じ `model-integration` の日次writerだけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。公開後の個別調査では同じ固定pairの両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。Lakeだけを現行へ切り替えるwriterは持たず、保存済みの旧Lake-only releaseは固定参照として読める。
 
 新しいRunsの日本株には、そのreleaseのGenerationと現行政策のSelectionだけを入れる。日次の直前版は、固定releaseのGenerationと実際に保存された一つのSelection識別子を入力系譜として読む。政策変更前の候補本文を現行の探索には使わず、現行政策のSelectionを生成・公開する。遅着入力でも識別子が現行政策と異なれば既存世代を維持しない。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
+保存済みの `storage_predecessor` は保存方式移行前の固定release・Runs・旧Selectionの発行記録である。評価日・評価時刻や判断を更新したことを示さず、新しい通常生成には引き継がない。
 
 [運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。
 
 遅れて起動した共通統合は、元のrun対象日と原本の取得日時・対象日を保ったまま、照合済みRunsの日本株Generation基準日より統合・公開を逆戻りさせない。明示EDINET受入条件が現行より古ければ比較条件を変えず停止する。遅延runで同じ版の原本・モデル入力・対象期と既存の市場観測を確認でき、未sealの引渡しもなければ、既存Machineを維持して再生成・再公開を省く（`retained_current=true`）。同日訂正・追加原本・判断に効く時点の変化・未確認入力では通常の生成に進む。既存の公開を新規公開件数として数えず、取得失敗の報告・旧組の後処理・保有表示更新・lease返却は省略しない。生成元の全Git commitはLakeに残し、再利用の判断ではMarket/Runsの生成責務に属するコード・依存関係・実行環境のrecipeを照合する。独立したWeb・文書・試験・銘柄評価公開だけの変更は再生成の理由にしない。recipeを持たない既存世代は、通常の生成で一度更新する。
 
-株式サイトの原本は、固定Lakeの原本objectを削除・再圧縮せず、その受領メタデータの全行を固定Marketへ展開して照合する。移行時は旧原本の全objectと受領を一度全件照合し、以後は全旧objectの同じ固定descriptorを保ち、同日・過去月も新規受領だけを追記する。新規objectの公開時の必須読戻し、旧objectの公開先の内容識別・容量確認は維持する。source sealでは新しい正規Machineと原本manifest・受領メタデータ全行の内容識別を照合し、採用した受領の実原本を検証する。未選択の旧本文を毎日読み直して検証する契約ではない。処理済み観測の変更月照合、source markerの確定条件、leaseと回復の境界は従来どおり。
-
-**一度だけの受領原本owner移行（旧schema58から現行59）**：旧currentのrelease IDとmanifest SHA-256を固定し、通常writer・表示更新が待機/実行中でない専用の時間枠に、現行mainから同じ共通workflowの `receipt-storage-cutover` を手動指定する。他のsource取得・モデル再評価・ACK・保有表示更新はしない。初回は固定旧全objectの実バイトを照合する容量が必要で、同じimmutable原本keyを引き継ぐ。新しいGeneration/Selectionの発行時刻は移行時点、評価日・評価時刻・既存モデル/候補は旧値のまま、`storage_predecessor` に旧固定release/Runs/Selectionの識別を残す。実currentを新schemaで読み戻せるまで通常日次を起動しない。切替の応答が失われたときは同じpointerの実状態を確認し、再起動・旧pointerへの書戻しを自動では行わない。受入後はこの一回限りの入口を退役させる。
-
-```bash
-GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main \
-  -f scope=receipt-storage-cutover \
-  -f "receipt_storage_release_id=${OLD_RELEASE_ID:?}" \
-  -f "receipt_storage_manifest_sha256=${OLD_MANIFEST_SHA256:?}"
-```
+株式サイトの原本は、固定Lakeの原本objectを削除・再圧縮せず、その受領メタデータの全行を固定Marketへ展開して照合する。固定の受領メタデータ全行を照合し、全旧objectの同じ固定descriptorを保ち、同日・過去月も新規受領だけを追記する。新規objectの公開時の必須読戻し、旧objectの公開先の内容識別・容量確認は維持する。source sealでは新しい正規Machineと原本manifest・受領メタデータ全行の内容識別を照合し、採用した受領の実原本を検証する。未選択の旧本文を毎日読み直して検証する契約ではない。処理済み観測の変更月照合、source markerの確定条件、leaseと回復の境界は従来どおり。
 
 経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
 

@@ -1,4 +1,4 @@
-"""Finite historical v58 fixtures for proving the one-time storage transition.
+"""Finite historical v58 fixtures for historical immutable physical reader coverage.
 
 No current application reader or writer can select this schema. The fixture
 only reconstructs old stored rows and immutable physical objects; it is not
@@ -10,34 +10,45 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 
+from baibai_engine.data_collection.receipts.public_pages.contract import (
+    EQUITY_WEB_RECEIPT_HEADERS_DDL,
+    EQUITY_WEB_SOURCE_RESPONSES_DDL,
+)
 from baibai_engine.data_collection.receipts.public_pages.receipts import (
     insert_response,
     validate_response,
 )
-from baibai_engine.storage.snapshots import transfer, writer
+from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.sqlite.source_cache import schema
-from baibai_jobs.publication import machine_pull, policy, snapshot_release, snapshot_write_cli
-from baibai_jobs.publication.datasets import RECEIPT_STORAGE_LEGACY_DATASETS
+from baibai_jobs.publication import policy, snapshot_release
+from baibai_jobs.publication.datasets import LAKE_DATASETS
+
+LEGACY_CATALOG = {
+    name: dataset for name, dataset in LAKE_DATASETS.items() if name != "equity_web.receipt_headers"
+}
 
 
 def legacy_market_schema(monkeypatch, *, datasets=None) -> None:
-    for module in (schema, writer, transfer, machine_pull):
-        monkeypatch.setattr(
-            module, "SQLITE_SCHEMA_VERSION", schema.RECEIPT_STORAGE_LEGACY_SCHEMA_VERSION
-        )
-    monkeypatch.setattr(schema, "_SCHEMA_SQL", schema._RECEIPT_STORAGE_LEGACY_SQL)
-    monkeypatch.setattr(schema, "_REQUIRED_INDEX_NAMES", schema._RECEIPT_STORAGE_LEGACY_INDEX_NAMES)
-    for module in (snapshot_write_cli, snapshot_release, machine_pull):
-        monkeypatch.setattr(module, "LAKE_DATASETS", RECEIPT_STORAGE_LEGACY_DATASETS)
-    old_policy = policy.RECEIPT_STORAGE_LEGACY_POLICY
-    if datasets is not None:
-        old_policy = old_policy.model_copy(
-            update={
-                "datasets": tuple(item for item in old_policy.datasets if item.dataset in datasets)
-            }
-        )
+    # Only for finite historical Parquet fixture construction; no current
+    # reader is altered to accept this obsolete full-body Market.
+    legacy_sql = schema._SCHEMA_SQL.replace(
+        EQUITY_WEB_RECEIPT_HEADERS_DDL, EQUITY_WEB_SOURCE_RESPONSES_DDL
+    )
+    monkeypatch.setattr(schema, "SQLITE_SCHEMA_VERSION", 58)
+    monkeypatch.setattr(writer, "SQLITE_SCHEMA_VERSION", 58)
+    monkeypatch.setattr(schema, "_SCHEMA_SQL", legacy_sql)
+    monkeypatch.setattr(snapshot_release, "LAKE_DATASETS", LEGACY_CATALOG)
+    old_policy = policy.PRODUCTION_RELEASE_POLICY.model_copy(
+        update={
+            "native_receipt_owner": False,
+            "datasets": tuple(
+                item
+                for item in policy.PRODUCTION_RELEASE_POLICY.datasets
+                if item.dataset in LEGACY_CATALOG and (datasets is None or item.dataset in datasets)
+            ),
+        }
+    )
     monkeypatch.setattr(policy, "PRODUCTION_RELEASE_POLICY", old_policy)
-    schema.transfer_schema_shape.cache_clear()
 
 
 def seed_legacy_responses(path, responses) -> int:

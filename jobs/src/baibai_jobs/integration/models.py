@@ -722,13 +722,7 @@ def integrate_models(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs model-integration", description=__doc__)
-    parser.add_argument("--asof", type=date.fromisoformat)
-    parser.add_argument(
-        "--receipt-storage-cutover-from",
-        nargs=2,
-        metavar=("RELEASE_ID", "MANIFEST_SHA256"),
-        help="one-time pinned legacy Market storage cutover; no source or model evaluation",
-    )
+    parser.add_argument("--asof", type=date.fromisoformat, required=True)
     parser.add_argument("--market", type=Path, default=MARKET_DB_PATH)
     parser.add_argument("--economic", type=Path, default=DEFAULT_ECONOMIC_DB_PATH)
     parser.add_argument("--runs", type=Path, default=RUNS_DB_PATH)
@@ -755,103 +749,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_receipt_storage_cutover(args: argparse.Namespace) -> int:
-    from baibai_engine.storage.snapshots.identity import verified_git_commit
-    from baibai_engine.storage.sqlite.source_cache.lake_origin import LakeStoreOrigin
-    from baibai_jobs.publication.machine_pull import pull_current_machine
-    from baibai_jobs.publication.receipt_storage_cutover import cutover_receipt_storage
-
-    committed = None
-    try:
-        expected = LakeStoreOrigin(*args.receipt_storage_cutover_from)
-        producer = verified_git_commit()
-        handle = _load_handle(args.lease_handle)
-        bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
-        with (
-            closing(
-                Boto3R2Store(
-                    bucket=bucket,
-                    env={**os.environ, "R2_STOP_ON_REJECTION": "1"},
-                    verify_put_with_head=False,
-                )
-            ) as store,
-            open_lake_source(mirror=args.mirror, bucket=bucket) as source,
-        ):
-            committed, retired = cutover_receipt_storage(
-                store=store,
-                source=source,
-                expected=expected,
-                directory=args.mirror,
-                lease=handle,
-                producer_git_commit=producer,
-            )
-            # A confirmed switch must be readable by the ordinary native strict
-            # pair reader. Failure here is not permission to roll back or retry.
-            verify_held(store, handle)
-            with pull_current_machine(store, source, directory=args.mirror) as observed:
-                if (
-                    observed.current != committed.current
-                    or observed.current.payload != committed.current.payload
-                ):
-                    raise LakePublishError(
-                        "receipt storage cutover current changed before readback"
-                    )
-                assert observed.model_base is not None
-                previous = observed.model_base.generation.storage_predecessor
-                if previous is None or (
-                    previous.market_release_id,
-                    previous.market_manifest_sha256,
-                ) != (expected.release_id, expected.release_manifest_sha256):
-                    raise LakePublishError("receipt storage cutover lacks its carried predecessor")
-                receipt = {
-                    "operation": "receipt_storage_cutover",
-                    "status": "verified",
-                    "release_id": observed.release.release_id,
-                    "release_manifest_sha256": observed.release.manifest_sha256,
-                    "generation_id": observed.model_base.generation.generation_id,
-                    "selection_id": observed.model_base.selection_id,
-                    "storage_predecessor": previous.model_dump(mode="json"),
-                    "retired_previous_members": retired,
-                }
-            verify_held(store, handle)
-    except (Exception, R2OperationStopped) as error:
-        write_json_atomic(
-            args.notice_output,
-            {
-                "operation": "receipt_storage_cutover",
-                "status": "failed",
-                "switch_confirmed": True if committed is not None else None,
-                "error_type": type(error).__name__,
-            },
-        )
-        print("receipt storage cutover failed: " + type(error).__name__, file=sys.stderr)
-        return 1
-    write_json_atomic(args.notice_output, receipt)
-    print("receipt storage cutover: verified")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.receipt_storage_cutover_from is not None:
-        if (
-            any(
-                value is not None
-                for value in (
-                    args.asof,
-                    args.integration_report,
-                    args.growth_start,
-                    args.late_requested_asof,
-                    args.current_listing_master,
-                )
-            )
-            or args.daily_origin
-        ):
-            parser.error("receipt storage cutover is not a model integration or source adoption")
-        return _run_receipt_storage_cutover(args)
-    if args.asof is None:
-        parser.error("--asof is required for ordinary model integration")
     try:
         current_master = pin_current_jp_generation_master(args.current_listing_master)
         publication_run = current_daily_run() if args.daily_origin else None

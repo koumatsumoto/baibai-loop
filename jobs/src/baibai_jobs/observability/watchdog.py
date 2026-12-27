@@ -66,6 +66,7 @@ _MACHINE_PUBLICATION_STEPS = (
     "Release publication lease",
 )
 US_ONLY_RUN_TITLE = "us-market-only"
+# Retained run history still includes the retired one-time storage operation.
 RECEIPT_STORAGE_CUTOVER_TITLE = "receipt-storage-cutover"
 
 

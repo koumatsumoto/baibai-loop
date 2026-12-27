@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from tests.helpers.external_assessment_responses import seed_response
-from tests.helpers.legacy_receipt_fixture import legacy_market_schema
+from tests.helpers.legacy_receipt_fixture import LEGACY_CATALOG, legacy_market_schema
 
 from baibai_engine.data_collection.receipts.public_pages.contract import (
     EQUITY_WEB_SOURCE_RESPONSES_DDL,
@@ -30,7 +30,6 @@ from baibai_engine.storage.snapshots.writer import (
     sealed_sqlite_snapshot,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.publication.datasets import RECEIPT_STORAGE_LEGACY_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
 
 DAY = datetime(2026, 9, 30, 23, 59, tzinfo=UTC)
@@ -165,7 +164,7 @@ def test_complete_and_incomplete_attempts_roundtrip_through_fixed_lake_release(
     mirror = tmp_path / "mirror"
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
         manifest = export_dataset_snapshot(
-            dataset=RECEIPT_STORAGE_LEGACY_DATASETS[DATASET],
+            dataset=LEGACY_CATALOG[DATASET],
             mirror_root=mirror,
             producer_git_commit="a" * 40,
             source_snapshot=snapshot,
@@ -179,7 +178,7 @@ def test_complete_and_incomplete_attempts_roundtrip_through_fixed_lake_release(
         dataset_manifest_paths=[manifest],
         mirror_root=mirror,
         release_id="equity-web-fixed-test",
-        catalog=RECEIPT_STORAGE_LEGACY_DATASETS,
+        catalog=LEGACY_CATALOG,
         policy=release_policy_for_profile("production"),
     )
     digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
@@ -196,7 +195,7 @@ def test_complete_and_incomplete_attempts_roundtrip_through_fixed_lake_release(
             cache=cache,
             store=restored,
             dataset_names=(DATASET,),
-            catalog=RECEIPT_STORAGE_LEGACY_DATASETS,
+            catalog=LEGACY_CATALOG,
         )
     with closing(sqlite3.connect(restored)) as conn:
         assert read_responses(conn, [iframe, incomplete, page]) == original

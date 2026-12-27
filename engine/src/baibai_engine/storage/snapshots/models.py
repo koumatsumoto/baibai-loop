@@ -528,6 +528,8 @@ class ReleasePolicy(BaseModel):
     datasets: tuple[ReleaseDatasetPolicy, ...] = Field(min_length=1)
     max_manifest_bytes: int = Field(gt=0)
     max_objects: int = Field(gt=0)
+    # Current production always requires native membership; generic historical
+    # immutable graph fixtures may describe the old physical source.
     native_receipt_owner: bool = False
 
     @model_validator(mode="after")

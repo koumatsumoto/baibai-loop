@@ -779,25 +779,8 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     )
     run_name = workflow["run-name"]
 
-    assert (
-        run_name
-        == "${{ inputs.scope == 'receipt-storage-cutover' && 'receipt-storage-cutover' || 'daily' }}"
-    )
-    cutover = workflow["jobs"]["receipt-storage-cutover"]
-    assert "github.event_name == 'workflow_dispatch'" in cutover["if"]
-    assert "inputs.scope == 'receipt-storage-cutover'" in cutover["if"]
-    assert workflow["jobs"]["daily"]["concurrency"] == cutover["concurrency"]
-    assert workflow["jobs"]["daily"]["timeout-minutes"] == cutover["timeout-minutes"]
-    steps = [step.get("name", "") for step in cutover["steps"]]
-    assert steps[-3:] == [
-        "Acquire publication lease",
-        "Carry the exact old pair into native receipt storage",
-        "Release publication lease",
-    ]
-    assert not any(
-        "Notify" in name or "Publish retained portfolio" in name or "economic" in name
-        for name in steps
-    )
+    assert run_name == "daily"
+    assert "receipt-storage-cutover" not in workflow["jobs"]
 
 
 def test_market_scopes_match_the_workflow_run_name() -> None:

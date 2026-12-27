@@ -43,6 +43,7 @@ def seed_native_receipts(path, responses, *, created_at=NOW):
                 "external_assessment.analyst_forecast_observations",
                 "external_assessment.quants_score_observations",
                 "jquants.daily_bars",
+                "jquants.short_sale_reports",
                 "jquants.market_calendar",
             )
             if conn.execute(f"SELECT 1 FROM {LAKE_DATASETS[name].sqlite_table} LIMIT 1").fetchone()

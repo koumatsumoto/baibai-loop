@@ -372,7 +372,27 @@ def test_full_hydration_rejects_legacy_graph_and_native_requires_fixed_origin(
 ):
     graph = native["graph"]
     monkeypatch.setattr(snapshot_write_cli, "LAKE_DATASETS", graph["catalog"])
-    old = graph["old"]
+    # Build an explicitly historical fixed raw-only graph; the current
+    # production admission and hydrate must never accept it as a live Market.
+    from tests.jobs.publication.test_receipt_object_set_lineage import legacy_raw_fixture
+
+    from baibai_engine.storage.snapshots.reader import resolve_release
+    from baibai_engine.storage.snapshots.release import create_release
+
+    _, raw_path = legacy_raw_fixture(graph)
+    path, release = create_release(
+        dataset_manifest_paths=[
+            raw_path,
+            *(report.manifest_path for report in graph["reports"].values()),
+        ],
+        mirror_root=graph["mirror"],
+        release_id="historical-raw-only",
+        catalog=graph["catalog"],
+        policy=graph["policy"].model_copy(update={"native_receipt_owner": False}),
+    )
+    old = resolve_release(
+        LocalMirrorSource(graph["mirror"]), release.release_id, manifest_sha256=sha256_file(path)
+    )
     store = native["store"]
     old_db = graph["database"]
     old_sha = sha256_file(old_db)
@@ -392,7 +412,7 @@ def test_full_hydration_rejects_legacy_graph_and_native_requires_fixed_origin(
     # A native full fill repairs only that exact fixed Market. A genuine v59
     # store carrying a different origin may not be relabelled by this path.
     wrong_origin = tmp_path / "native-wrong-origin.sqlite"
-    _header_db(wrong_origin, old).close()
+    _header_db(wrong_origin, graph["old"]).close()
     before = sha256_file(wrong_origin)
     with lake_session() as session, pytest.raises(LakeHydrateError, match="partial hydration"):
         snapshot_write_cli.hydrate_release(
