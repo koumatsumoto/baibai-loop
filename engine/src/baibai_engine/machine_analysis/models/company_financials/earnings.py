@@ -102,9 +102,10 @@ def read_earnings_price(payload: dict[str, JsonValue]) -> EarningsPrice:
 def _accounting_disclosures(
     rows: Sequence[JQuantsFinancialSummary],
 ) -> tuple[dict[str, JsonValue], ...]:
-    # These are provider-native string flags, not a clearance that periods are
-    # comparable. In particular RetroRst="false" does not negate a retrospective
-    # accounting-policy change declared by ChgNoASRev="true". Keep blank/missing.
+    # Native flags are evidence for the particular disclosure, not proof of
+    # period comparability (including changes in the consolidation scope).
+    # RetroRst="false" does not negate a policy change in ChgNoASRev="true".
+    # Keep the two scope fields distinct; blank/missing are not false.
     disclosures: dict[str, dict[str, JsonValue]] = {}
     for row in rows:
         if row.document_payload is None:
@@ -120,7 +121,14 @@ def _accounting_disclosures(
             "document_payload_sha256": digest,
             "flags": {
                 key: payload.get(key)
-                for key in ("ChgByASRev", "ChgNoASRev", "ChgAcEst", "RetroRst")
+                for key in (
+                    "ChgByASRev",
+                    "ChgNoASRev",
+                    "ChgAcEst",
+                    "RetroRst",
+                    "SigChgInC",
+                    "MatChgSub",
+                )
             },
         }
     return tuple(disclosures[key] for key in sorted(disclosures))

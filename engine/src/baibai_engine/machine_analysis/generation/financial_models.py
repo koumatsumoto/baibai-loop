@@ -180,7 +180,7 @@ def generate_financial_and_price_models(
                 if pdf_supplement is not None
                 else f"{VALUATION_CALCULATION_REVISION}-observations-v8-reported-flow-periods"
             )
-            + "-accounting-flags-v2"
+            + "-accounting-flags-v3"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
             + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
