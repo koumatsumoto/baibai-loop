@@ -28,6 +28,8 @@ load_project_env
 
 作業中のリポジトリの `.env` だけを読み込む。失敗したときは途中まで反映された設定で続けず、ファイルを直して新しいシェルでやり直す。
 
+手動CLIでは、対象作業コピーの準備済み環境を新しいシェルで読み直す（[開発環境](../docs/development.md#開発環境を用意する)の `env.sh`）。認証・R2読取の前に、取得を行わない一覧コマンドのヘルプ `uv run --offline --no-sync baibai-jobs acquire-economic list --help` で起動を確かめ、版や依存の不一致ならここで止める。既存環境だけで操作する対象実行には `UV_OFFLINE=1 UV_NO_SYNC=1` を指定し、その場で同期・導入や版制約の解除をしない。
+
 Actionsの起動と認証が必要な実行結果の読取では、読み込んだ `GH_ACTIONS_TOKEN` を対象の `gh` コマンドにだけ `GH_TOKEN` として渡す。`publish.sh` から起動するときも同じ。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
 
 公開範囲のGitHubのrun・attempt・ジョブ結果は認証端末を待たずに読めるため、端末不通時もrunの完了と私有正本・認証済みAPIの読戻し未確認を分ける。本番writerの起動前は現行mainと稼働中／待機中の実行を確認し、実行元・対象SHAの定義・event/ref・実際の操作で判別する。[CI](../.github/workflows/ci.yml)と[WebのPR検証](#web-serving)は本番writerではない（main pushのWebはscopeで配備不要と確定するまでは配備し得る）。固定版の読取り・受入と鍵不要の開発・査読はPRのCIを待たず進め、同じ版の証拠を再利用する。読戻し未確認を本番の再起動で補わない。
@@ -275,9 +277,11 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
   --subject "$SUBJECT" --runs-path "$PINNED_RUNS"
 ```
 
-`--model` は指定した個社モデルだけを返す。同じ市場・世代の複数銘柄を比較する場合は `--model company_financials --subject 1301 --subject 1332` のように銘柄を繰り返し指定し、`observations` で銘柄ごとの観測と注意点を読む。観測なしは `observation: null` で、財務・価格のゼロや選抜からの除外を意味しない。重複した銘柄指定はエラーとし、観測が一件もなく当該モデルの予定も確認できない場合もモデル名の誤記と未収録を区別できないためエラーとする。共有文脈の取得・EDINET補助原本の取得は従来どおり単銘柄で行う。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
+`--model` は指定した個社モデルだけを返す。同じ市場・世代の複数銘柄を比較する場合は `--model company_financials --subject 1301 --subject 1332` のように銘柄を繰り返し指定し、`observations` で銘柄ごとの観測と注意点を読む。観測なしは `observation: null` で、財務・価格のゼロや選抜からの除外を意味しない。重複した銘柄指定はエラーとし、観測が一件もなく当該モデルの予定も確認できない場合もモデル名の誤記と未収録を区別できないためエラーとする。EDINET補助原本の取得は従来どおり単銘柄で行う。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
-**正式評価に進むときは、**探索用の `--model` の抜粋だけに頼らず、対象銘柄ごとに上の `--model` なしの読取で `subject_plan` と `models` を照合し、[七観点](../docs/reference/stock-assessment.md#opportunity-report)の個社・共有観測を確認する。別の作業環境へ渡す場合は、同じ固定release・RunsのSHA-256・世代・評価時点と、対象銘柄の七観点に必要な公開情報由来の移送可能な観測・出典を、まとめて一度に渡す（App・台帳・認証情報は含めない）。抜粋にないこと（未移送）、固定世代で対象外又は未生成であること、原典が欠測であることを区別する。抜粋にないだけで未評価とせず、必要なら同じ固定世代の既存観測を補い、後日の値で過去の不足を埋めない。
+`--model` なしで同じ市場・世代の `--subject 1301 --subject 1332` を指定すると、全観点の個社・共有観測を一度で読む。共通の `subject_plan` と `models` は重複せず、`subjects` に指定順の銘柄・注意点・その銘柄の `observation_subjects`（L2が決めた個社と関連共有文脈のID）を返す。各銘柄の観測・planはそのIDで絞る。指定銘柄の観測が一件でもなければ全体をエラーとし、部分回答で未生成を補わない。`--edinet-cash-flow` と `--edinet-source-field` は単銘柄のまま。
+
+**正式評価に進むときは、**探索用の `--model` の抜粋だけに頼らず、上の `--model` なしの読取で対象銘柄ごとの範囲の `subject_plan` と `models` を照合し、[七観点](../docs/reference/stock-assessment.md#opportunity-report)の個社・共有観測を確認する。別の作業環境へ渡す場合は、同じ固定release・RunsのSHA-256・世代・評価時点と、対象銘柄の七観点に必要な公開情報由来の移送可能な観測・出典を、まとめて一度に渡す（App・台帳・認証情報は含めない）。抜粋にないこと（未移送）、固定世代で対象外又は未生成であること、原典が欠測であることを区別する。抜粋にないだけで未評価とせず、必要なら同じ固定世代の既存観測を補い、後日の値で過去の不足を埋めない。
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
