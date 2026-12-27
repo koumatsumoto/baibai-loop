@@ -13,7 +13,11 @@ from typing import Any
 
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
     decode_ordinary_share_basis,
+    encode_ordinary_share_basis,
     normalize_metric_record,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedPostPeriodIssue,
 )
 from baibai_engine.machine_analysis.observations.normalization import (
     normalize_ticker_or_none,
@@ -137,11 +141,13 @@ def _edinet_metric_rows(
         ordinary_basis = decode_ordinary_share_basis(record.get("reported_ordinary_share_basis"))
         # Validate both canonical facts and their containing statement before the
         # transactional replacement can write any rows.
-        cash_evidence = (
-            normalize_metric_record(record).reported_cash_flow_evidence
+        normalized = (
+            normalize_metric_record(record)
             if record.get("reported_cash_flow_evidence") is not None
+            or isinstance(ordinary_basis, EdinetCompletedPostPeriodIssue)
             else None
         )
+        cash_evidence = normalized.reported_cash_flow_evidence if normalized is not None else None
         rows.append(
             (
                 asof_date,
@@ -184,7 +190,9 @@ def _edinet_metric_rows(
                 to_float(record.get("capex_intangible_reported")),
                 to_float(record.get("financing_lease_repayments_cash_effect")),
                 to_float(record.get("financing_noncontrolling_dividends_cash_effect")),
-                json.dumps(asdict(ordinary_basis), ensure_ascii=False) if ordinary_basis else None,
+                json.dumps(encode_ordinary_share_basis(ordinary_basis), ensure_ascii=False)
+                if ordinary_basis
+                else None,
                 to_float(record.get("ocf_unearned_revenue_cash_effect")),
                 to_float(record.get("ocf_construction_advances_cash_effect")),
                 json.dumps([asdict(fact) for fact in cash_evidence], ensure_ascii=False)

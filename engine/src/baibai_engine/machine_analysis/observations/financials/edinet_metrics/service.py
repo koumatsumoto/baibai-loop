@@ -11,12 +11,16 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
+from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.data_collection.providers.edinet.selection import (
     select_document_candidates,
 )
 from baibai_engine.machine_analysis.observations.disclosures.edinet_document_store import (
     read_observed_documents,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
+    encode_ordinary_share_basis,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
@@ -308,6 +312,11 @@ def extract_edinet_metrics_from_plan(
         parsed_count += 1
         try:
             content = reader.read_csv_zip(candidate.doc_id)
+            receipt = (
+                reader.metadata(candidate.doc_id, 5)
+                if isinstance(reader, FixedEdinetArchives)
+                else None
+            )
             record = parse_csv_zip_metric_record(
                 ticker=candidate.ticker,
                 doc_id=candidate.doc_id,
@@ -316,6 +325,7 @@ def extract_edinet_metrics_from_plan(
                 submit_datetime=candidate.submit_datetime,
                 period_start=candidate.period_start,
                 period_end=candidate.period_end,
+                archive_received_at_utc=receipt.received_at_utc if receipt is not None else None,
             )
         except (EDINETProviderError, SQLiteSchemaError, sqlite3.Error, OSError, ValueError) as exc:
             hard_failure_count += 1
@@ -451,7 +461,9 @@ def _metric_record_payload(
         "source_period_end": _date_iso(record.source_period_end),
         "capex_source": record.capex_source,
         "failure_reasons": list(record.failure_reasons),
-        "reported_ordinary_share_basis": asdict(record.reported_ordinary_share_basis)
+        "reported_ordinary_share_basis": encode_ordinary_share_basis(
+            record.reported_ordinary_share_basis
+        )
         if record.reported_ordinary_share_basis is not None
         else None,
         "reported_cash_flow_evidence": [asdict(fact) for fact in record.reported_cash_flow_evidence]

@@ -1,0 +1,36 @@
+要素ID	項目名	コンテキストID	相対年度	連結・個別	期間・時点	ユニットID	単位	値
+jpcrp_cor:NumberOfIssuedSharesAsOfFiscalYearEndIssuedSharesTotalNumberOfSharesEtc	事業年度末現在発行数（株）、発行済株式、株式の総数等	FilingDateInstant_OrdinaryShareMember	提出日時点	その他	時点	shares		4164500
+jpcrp_cor:NumberOfIssuedSharesAsOfFilingDateIssuedSharesTotalNumberOfSharesEtc	提出日現在発行数（株）、発行済株式、株式の総数等	FilingDateInstant_OrdinaryShareMember	提出日時点	その他	時点	shares		5185500
+jpcrp_cor:NumberOfIssuedSharesAsOfFiscalYearEndIssuedSharesTotalNumberOfSharesEtc	事業年度末現在発行数（株）、発行済株式、株式の総数等	FilingDateInstant	提出日時点	その他	時点	shares		4164500
+jpcrp_cor:NumberOfIssuedSharesAsOfFilingDateIssuedSharesTotalNumberOfSharesEtc	提出日現在発行数（株）、発行済株式、株式の総数等	FilingDateInstant	提出日時点	その他	時点	shares		5185500
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant_SharesWithNoVotingRightsMember	当中間期末	その他	時点	shares		－
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant_SharesWithRestrictedVotingRightsTreasurySharesEtcMember	当中間期末	その他	時点	shares		－
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant_SharesWithRestrictedVotingRightsOtherMember	当中間期末	その他	時点	shares		－
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant_OrdinarySharesSharesWithFullVotingRightsTreasurySharesEtcMember	当中間期末	その他	時点	shares		200
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant_OrdinarySharesSharesWithFullVotingRightsOtherMember	当中間期末	その他	時点	shares		4163100
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant_OrdinarySharesSharesLessThanOneUnitMember	当中間期末	その他	時点	shares		1200
+jpcrp_cor:NumberOfSharesIssuedSharesVotingRights	株式数（株）、発行済株式、議決権の状況	InterimInstant	当中間期末	その他	時点	shares		4164500
+jpcrp_cor:NumberOfSharesHeldInOwnNameTreasurySharesEtc	自己名義所有株式数（株）、自己株式等	InterimInstant_Row1Member	当中間期末	その他	時点	shares		200
+jpcrp_cor:NumberOfSharesHeldInOthersNamesTreasurySharesEtc	他人名義所有株式数（株）、自己株式等	InterimInstant_Row1Member	当中間期末	その他	時点	shares		－
+jpcrp_cor:TotalNumberOfSharesHeldTreasurySharesEtc	所有株式数の合計（株）、自己株式等	InterimInstant_Row1Member	当中間期末	その他	時点	shares		200
+jpcrp_cor:NumberOfSharesHeldInOwnNameTreasurySharesEtc	自己名義所有株式数（株）、自己株式等	InterimInstant	当中間期末	その他	時点	shares		200
+jpcrp_cor:NumberOfSharesHeldInOthersNamesTreasurySharesEtc	他人名義所有株式数（株）、自己株式等	InterimInstant	当中間期末	その他	時点	shares		－
+jpcrp_cor:TotalNumberOfSharesHeldTreasurySharesEtc	所有株式数の合計（株）、自己株式等	InterimInstant	当中間期末	その他	時点	shares		200
+jpdei_cor:EDINETCodeDEI	EDINETコード、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	E38474
+jpdei_cor:SecurityCodeDEI	証券コード、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	52520
+jpdei_cor:DocumentTypeDEI	様式、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	第四号の三様式
+jpdei_cor:AccountingStandardsDEI	会計基準、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	Japan GAAP
+jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI	連結決算の有無、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	true
+jpdei_cor:CurrentFiscalYearStartDateDEI	当事業年度開始日、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	2026-04-01
+jpdei_cor:CurrentPeriodEndDateDEI	当会計期間終了日、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	2026-09-30
+jpdei_cor:TypeOfCurrentPeriodDEI	当会計期間の種類、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	HY
+jpdei_cor:CurrentFiscalYearEndDateDEI	当事業年度終了日、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	2027-03-31
+jpdei_cor:AmendmentFlagDEI	訂正の有無、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	false
+jpdei_cor:ReportAmendmentFlagDEI	記載事項訂正のフラグ、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	false
+jpdei_cor:XBRLAmendmentFlagDEI	XBRL訂正のフラグ、DEI	FilingDateInstant	提出日時点	その他	時点	－	－	false
+jpcrp_cor:IssuedSharesTotalNumberOfSharesEtcTextBlock	発行済株式、株式の総数等 [テキストブロック]	FilingDateInstant	提出日時点	その他	時点	－	－	"②【発行済株式】種類中間会計期間末現在発行数（株）（2026年９月30日）（注）１提出日現在発行数（株）（2026年11月16日）（注）２上場金融商品取引所名又は登録認可金融商品取引業協会名内容普通株式4,164,5005,185,500東京証券取引所グロース市場完全議決権株式であり、権利内容に何ら限定のない当社における標準となる株式であり、単元株式数は100株であります。計4,164,5005,185,500－－（注）１. 2026年8月20日付で、譲渡制限付株式報酬として、金銭報酬債権合計10,586千円を出資の目的とする現物出資　 　  により普通株式13,400株を発行しております。　 ２. 2026年９月25日開催の臨時取締役会決議に基づき、2026年11月2日を払込期日とする第三者割当による新株式　 　  の発行により、発行済株式総数が1,021,000株増加しております。 "
+jpcrp_cor:ClassIssuedSharesTotalNumberOfSharesEtc	種類、発行済株式、株式の総数等	FilingDateInstant_OrdinaryShareMember	提出日時点	その他	時点	－	－	普通株式
+jpcrp_cor:DescriptionIssuedSharesTotalNumberOfSharesEtc	内容、発行済株式、株式の総数等	FilingDateInstant_OrdinaryShareMember	提出日時点	その他	時点	－	－	完全議決権株式であり、権利内容に何ら限定のない当社における標準となる株式であり、単元株式数は100株であります。
+jpcrp_cor:ChangesInNumberOfIssuedSharesStatedCapitalEtcTextBlock	発行済株式総数、資本金等の推移 [テキストブロック]	FilingDateInstant	提出日時点	その他	時点	－	－	"（４）【発行済株式総数、資本金等の推移】年月日発行済株式総数増減数（株）発行済株式総数残高（株）資本金増減額（千円）資本金残高（千円）資本準備金増減額（千円）資本準備金残高（千円）2026年８月20日（注）１13,4004,164,5005,293227,4515,293156,451（注）１.  譲渡制限付株式報酬としての新株式発行によるものであります。　　　　　 発行価額    790円　　　　　 資本組入額  395円　　　　　 割当先　　　取締役(監査等委員である取締役を除く。) ４名　　　　　 　　　　　　執行役員(取締役を兼務しない。) ９名　　　２.  2026年9月25日開催の臨時取締役会決議に基づき、2026年11月2日を払込期日とする第三者割当による新株式　　　　　 の発行により、発行済株式総数が1,021,000株、資本金及び資本準備金がそれぞれ468,128千円増加しており　　　　　 ます。 "
+jpcrp_cor:IssuedSharesVotingRightsTextBlock	発行済株式、議決権の状況 [テキストブロック]	FilingDateInstant	提出日時点	その他	時点	－	－	"①【発行済株式】    2026年９月30日現在区分株式数（株）議決権の数（個）内容無議決権株式 －－－議決権制限株式（自己株式等） －－－議決権制限株式（その他） －－－完全議決権株式（自己株式等）普通株式200－－完全議決権株式（その他）普通株式4,163,10041,631権利内容に何ら限定のない当社における標準となる株式であり、単元株式数は100株であります。単元未満株式普通株式1,200－－発行済株式総数 4,164,500－－総株主の議決権 －41,631－（注）１．「完全議決権株式（自己株式等）」欄の普通株式には、当社所有の自己株式が200株含まれております。　　　２．「単元未満株式」欄の普通株式には、当社所有の自己株式が４株含まれております。 "
+jpcrp_cor:NotesSignificantEventsAfterReportingPeriodSemiAnnualConsolidatedFinancialStatementsTextBlock	重要な後発事象、中間連結財務諸表 [テキストブロック]	InterimDuration	当中間期	その他	期間	－	－	"（重要な後発事象）（株式会社ビジネスブレイン太田昭和との資本提携契約の締結、第三者割当による新株式発行及び株式の売出し並びに主要株主及びその他の関係会社の異動） 当社は、2026年９月25日開催の取締役会において、株式会社ビジネスブレイン太田昭和（以下「BBS社」といいます。）との間で資本提携契約（以下「本資本提携契約」といい、当該契約に基づく資本提携を「本資本提携」といいます。）を締結すること、及びBBS社を割当先とする第三者割当による新株式の発行（以下「本第三者割当」といいます。）を行うことを決議し、同日付で本資本提携契約を締結いたしました。その後、2026年11月２日付で本第三者割当に係る払込みが完了し、資本金及び資本準備金がそれぞれ468,128,500円、発行済株式総数が1,021,000株増加しております。また、本第三者割当と併せて、当社の既存株主であるウィステリアトラスト株式会社による当社普通株式の売出し（以下「本売出し」といいます。）が行われ、同日付でBBS社による当該株式の取得が完了しております。本第三者割当及び本売出しの結果、BBS社は当社の主要株主及びその他の関係会社に該当することとなり、当社はBBS社の持分法適用関連会社となりました。 １．本資本提携の目的及び理由当社は、2026年５月15日付でBBS社との間で業務提携契約を締結し、BBS社が有する経営会計コンサルティング、システム構築・運用及びBPOに関する知見と、当社が有するソフトウェアテスト、品質保証、AI品質保証及びAIガバナンスに関する技術・ノウハウを組み合わせることで、両社の強みを活かした新たなサービスの創出及び事業機会の拡大を目指しております。今後、業務提携に基づく取組みを継続的に推進し、両社の経営資源をより積極的に相互活用するためには、業務面での協力関係に加え、資本面においてもより安定的な関係を構築することが有効であると判断し、本資本提携を行うことといたしました。本資本提携により、BBS社が当社株式を中長期的に保有し、当社がBBS社の持分法適用関連会社となることで、両社の連携を一層強化し、企業価値の向上を図ることを目的としております。 ２．新たに主要株主及びその他の関係会社となった株主の概要(1)名称株式会社ビジネスブレイン太田昭和（コード：9658 東証プライム市場）(2)所在地東京都港区西新橋一丁目１番１号(3)代表者の役職・氏名代表取締役社長　小宮　一浩(4)事業内容経営会計コンサルティングやシステム構築・運用、ビジネス・プロセス・アウトソーシングを提供(5)資本金2,233,490千円 ３．本資本提携、本第三者割当及び本売出しの内容（1）本資本提携契約の主な内容当社及びBBS社は、本資本提携契約において、BBS社の当社に対する議決権所有割合が20％を下回らないことを条件とする当社の監査等委員でない非常勤取締役候補者1名の指名権、当社の一定の重要事項に関するBBS社の事前承諾及び事前協議、並びに当社による株式等の発行又は処分に際してのBBS社の優先引受権等について合意しております。 （2）本第三者割当の概要発行新株式数普通株式　1,021,000株発行価額１株につき　917　円調達資金の額936,257,000円割当方法及び割当先第三者割当の方法によりBBS社に全株式を割り当てます。 （3）本売出しの概要売出株式の種類及び数当社普通株式 35,000株売出価格１株につき　917　円売出価格の総額32,095,000　円売出株式の所有者及び売出株式数ウィステリアトラスト株式会社　 35,000株本第三者割当及び本売出しの結果、BBS社の所有株式数は1,056,000株、議決権所有割合は20.36％となりました。 ４．本第三者割当及び本売出しの実行日　2026年11月２日 ５．今後の見通し本資本提携等が当社の2027年３月期連結業績に与える影響については、現在精査中です。今後、公表すべき事項が生じた場合には、速やかにお知らせいたします。  "

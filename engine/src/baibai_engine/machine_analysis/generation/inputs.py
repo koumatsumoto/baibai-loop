@@ -20,7 +20,10 @@ from baibai_engine.machine_analysis.generation.assembly import CompanyModelInput
 from baibai_engine.machine_analysis.generation.comparison_evidence import SavedComparisonEvidence
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGenerationStream
 from baibai_engine.machine_analysis.generation.economic_inputs import EconomicModelInput
-from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelInput
+from baibai_engine.machine_analysis.generation.edinet_inputs import (
+    EdinetModelInput,
+    bind_completed_edinet_issue,
+)
 from baibai_engine.machine_analysis.generation.nonpublic_events import read_nonpublic_events
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     PreparedMarketContext,
@@ -61,6 +64,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observation_population,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    combine_completed_issue_witnesses,
     read_capital_action_observations,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
@@ -576,7 +580,14 @@ def read_and_generate_models(
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
                 forecast_pdfs=forecast_pdfs.get(ticker, ()),
-                capital_actions=capital_action_observations.completed.get(ticker, ()),
+                capital_actions=combine_completed_issue_witnesses(
+                    capital_action_observations.completed.get(ticker, ()),
+                    bind_completed_edinet_issue(
+                        edinet.get(ticker),
+                        edinet_input.archives if edinet_input is not None else None,
+                        cutoff,
+                    ),
+                ),
                 price_path=prices.price_path,
                 market_context=prices.context,
             )

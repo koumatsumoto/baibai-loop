@@ -19,6 +19,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
     decode_ordinary_share_basis,
+    encode_ordinary_share_basis,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
@@ -91,6 +92,7 @@ def test_native_annual_ordinary_share_proof(case):
         assert basis.issued_shares == basis.reported_filing_date_shares == count
         assert basis.treasury_shares == 0
         assert basis.method == "annual_note_no_treasury"
+        assert encode_ordinary_share_basis(basis) == asdict(basis)
 
 
 @pytest.mark.parametrize(
@@ -355,7 +357,7 @@ def test_partial_persisted_evidence_is_not_an_implicit_zero(field):
     assert basis is not None
     payload = asdict(basis)
     payload.pop(field)
-    with pytest.raises(ValueError, match="Field required"):
+    with pytest.raises(ValueError, match=r"Field required|Unable to extract tag"):
         decode_ordinary_share_basis(payload)
 
 

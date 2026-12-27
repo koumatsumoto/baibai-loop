@@ -165,3 +165,7 @@ Saved type=5 original archives only (no new retrieval). `cash_evidence/` contain
 | 9537 | S100YIW6 / `2961417df383c49199697d8223336d2410bd22c86e2697dba197df728d67381d` | S100ZEJJ / `f65220d7eb6a4b0a6fba65be9866472e85d896b7e902b2314842ff59341ca920` | Tax paid −898.469m, shared receipts +195.549m; current interest nil, not zero |
 
 Amounts are signed JPY millions (m). Exact qualified concept, reported pay/receive sign, period and role are retained. JGAAP shared interest/payment concepts do not assert one statement section or an additive cash adjustment.
+
+### Completed post-period ordinary issue
+
+S100ZI5K / 5252 (HY consolidated, submitted 2026-11-16 15:53 JST) retains 35 relevant exact source rows of the fixed type=5 native archive (354 decoded rows, original ZIP SHA256 `81e150a99a484f4e21cc59d10922092e1a29c04fab9a1e9264e0166bf0c75b67`, 21,698 bytes, received 2026-11-16T18:57:22.833294Z). The source itself reports 2026-09-30 ordinary 4,164,500, own shares 200+4 odd lots; 2026-11-16 reported ordinary 5,185,500; and completed third-party payment 2026-11-02 for 1,021,000 ordinary shares at 917 JPY, gross 936,257,000 JPY. The separate 35,000 shares sold by an existing shareholder are not newly issued shares. Fixture ZIPs are synthetic wrappers of the selected rows and have their own hashes; financial marker rows used in integration tests are synthetic. Neither the original ZIP digest nor the fixture states that 204 treasury shares were observed at the later date.

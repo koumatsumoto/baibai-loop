@@ -31,6 +31,7 @@ from baibai_engine.machine_analysis.models.technical_analysis.generation import 
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CAPITAL_ACTION_REVISION,
     CompletedCapitalAction,
+    EdinetCompletedOrdinaryIssueAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     CashBridgeSources,
@@ -183,6 +184,14 @@ def generate_financial_and_price_models(
             + "-accounting-flags-v3"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
+            + (
+                "-edinet-completed-post-period-ordinary-issue-v1"
+                if any(
+                    isinstance(action, EdinetCompletedOrdinaryIssueAction)
+                    for action in capital_actions
+                )
+                else ""
+            )
             + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
             + ("-edinet-comparisons-v2" if reported else "")
             + ("-edinet-cash-bridge-sources-v2" if cash_bridge_sources else "")
