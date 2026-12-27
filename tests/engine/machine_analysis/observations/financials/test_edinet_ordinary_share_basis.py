@@ -22,12 +22,16 @@ from baibai_engine.machine_analysis.observations.financials.edinet_decode import
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
+    read_csv_zip_rows,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
     EDINET_METRIC_REVISION,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
     _metric_record_payload,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
+    ordinary_share_voting_bounds,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
     read_edinet_metric_baseline,
@@ -87,6 +91,91 @@ def test_native_annual_ordinary_share_proof(case):
         assert basis.issued_shares == basis.reported_filing_date_shares == count
         assert basis.treasury_shares == 0
         assert basis.method == "annual_note_no_treasury"
+
+
+@pytest.mark.parametrize(
+    ("doc", "period", "filed", "lower", "upper", "filed_shares", "odd", "votes"),
+    [
+        ("S100ZHOQ", "2026-09-30", "2026-11-13", 5_329_200, 5_332_100, 5_332_100, 2900, 53292),
+        ("S100YWD3", "2026-06-30", "2026-08-13", 3_271_800, 3_274_620, 3_414_620, 2820, 32718),
+    ],
+)
+def test_native_interim_voting_ordinary_share_bounds(
+    doc, period, filed, lower, upper, filed_shares, odd, votes
+):
+    raw = (FIXTURES / f"{doc}.tsv").read_text(encoding="utf-8-sig")
+    rows = read_csv_zip_rows(csv_archive(raw, encoding="utf-16-le"))
+    result = ordinary_share_voting_bounds(
+        rows, period_end=date.fromisoformat(period), filed_on=date.fromisoformat(filed)
+    )
+    assert result is not None
+    assert (
+        result.ordinary_shares_ex_treasury_lower_bound,
+        result.ordinary_shares_ex_treasury_upper_bound,
+    ) == (lower, upper)
+    assert result.reported_filing_date_ordinary_shares == filed_shares
+    assert (
+        result.reported_odd_lot_ordinary_shares,
+        result.reported_other_voting_rights,
+        result.unit_shares,
+    ) == (odd, votes, 100)
+    assert (result.measurement_date, result.filing_date) == (
+        date.fromisoformat(period),
+        date.fromisoformat(filed),
+    )
+    # Explicit upper/lower bounds are not an observed treasury balance.
+    assert "treasury_shares" not in result.model_dump()
+    case = next(c for c in _CASES if c[0] == doc)
+    assert _parse(case).reported_ordinary_share_basis is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("2026年９月30日現在", "2026年９月29日現在"),
+        ("5,329,200", "5,329,100"),
+        ("単元株式数は100株", "単元株式数は10株"),
+        ("普通株式53,292", "優先株式53,292"),
+        ("発行済株式総数5,332,100", "発行済株式総数5,332,200"),
+        ("Japan GAAP", "IFRS"),
+        ('"false"', '"true"'),
+    ],
+)
+def test_voting_bounds_reject_an_unmatched_period_amount_class_or_basis(old, new):
+    raw = (FIXTURES / "S100ZHOQ.tsv").read_text(encoding="utf-8-sig")
+    assert old in raw
+    assert (
+        ordinary_share_voting_bounds(
+            read_csv_zip_rows(csv_archive(raw.replace(old, new), encoding="utf-16-le")),
+            period_end=PERIOD,
+            filed_on=date(2026, 11, 13),
+        )
+        is None
+    )
+
+
+def test_voting_bounds_reject_conflicting_native_text_or_another_share_class():
+    raw = (FIXTURES / "S100ZHOQ.tsv").read_text(encoding="utf-8-sig")
+    rows = read_csv_zip_rows(csv_archive(raw, encoding="utf-16-le"))
+    other_class = next(
+        r
+        for r in rows
+        if "NumberOfIssuedSharesAsOfFiscalYearEnd" in r["要素ID"]
+        and r["コンテキストID"] == "FilingDateInstant_OrdinaryShareMember"
+    )
+    conflicting = next(
+        r for r in rows if r["要素ID"] == "jpcrp_cor:IssuedSharesVotingRightsTextBlock"
+    )
+    for additional in (
+        {**other_class, "コンテキストID": "FilingDateInstant_ClassAMember", "値": "1"},
+        {**conflicting, "値": conflicting["値"].replace("5,329,200", "5,329,000")},
+    ):
+        assert (
+            ordinary_share_voting_bounds(
+                [*rows, additional], period_end=PERIOD, filed_on=date(2026, 11, 13)
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize(

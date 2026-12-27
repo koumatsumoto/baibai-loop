@@ -290,7 +290,7 @@ def _cash_flow_evidence(
     from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         CashBridgeSources,
-        read_cash_bridge,
+        read_edinet_pair_research,
     )
     from baibai_engine.storage.objects.r2 import (
         Boto3R2Store,
@@ -303,6 +303,7 @@ def _cash_flow_evidence(
     basis = financial.get("consolidation_basis") if isinstance(financial, dict) else None
     saved = scope.inputs.get("edinet")
     result = None
+    bounds = None
     reason = "no_eligible_retained_source_pair"
     if (
         pair is not None
@@ -318,13 +319,17 @@ def _cash_flow_evidence(
             ) as store:
                 fixed = read_edinet_input(store, saved)
                 if fixed.selected_at <= scope.evaluation_time:
-                    result = read_cash_bridge(
+                    for kind, value in read_edinet_pair_research(
                         model.subject,
                         CashBridgeSources.model_validate(pair),
                         fixed.archives,
                         basis=basis,
                         cutoff=scope.evaluation_time,
-                    )
+                    ):
+                        if kind == "cash_flow":
+                            result = value
+                        else:
+                            bounds = value
         except (
             EDINETProviderError,
             LakePublishError,
@@ -340,6 +345,7 @@ def _cash_flow_evidence(
             )
     return {
         "supplemental_edinet_cash_flow": result,
+        **({"reported_ordinary_share_bounds": bounds} if bounds is not None else {}),
         **({"edinet_cash_flow_unavailable": reason} if result is None else {}),
     }
 

@@ -1,9 +1,9 @@
-"""保存済みの同一会計範囲の中間・直前通期から、1社の算術TTMを調べる。"""
+"""固定EDINETの個社調査。中間・直前通期の算術TTMと独立した株数の原典事実。"""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
@@ -33,11 +33,16 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
     exact_jpy_amounts,
     read_csv_zip_rows,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
+    ReportedOrdinaryShareBounds,
+    ordinary_share_voting_bounds,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
     prior_year_dates_match,
 )
+from baibai_engine.primitives.time import JST
 
 
 class Filing(BaseModel):
@@ -164,6 +169,27 @@ _IFRS_WORKING_CAPITAL_CONCEPTS = (
 )
 
 
+# Explicit capital allocation lines from retained type=5 statements. Unlike
+# equipment acquisition, these are distinct investing/financing uses of cash.
+# Keep reported amounts per period only; do not infer recurring or total uses.
+_CAPITAL_ALLOCATION_CONCEPTS = {
+    "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS": (
+        "IFRS",
+        "business_acquisition",
+        "investing",
+    ),
+    (
+        "jpigp_cor:PaymentsForAcquisitionOfInterestsInSubsidiaries"
+        "FromNonControllingInterestsFinCFIFRS"
+    ): (
+        "IFRS",
+        "subsidiary_interests_acquired_from_noncontrolling",
+        "financing",
+    ),
+    "jppfs_cor:RedemptionOfBondsFinCF": ("Japan GAAP", "bond_redemption", "financing"),
+}
+
+
 # JGAAP has distinct balance-sheet deposits and cash-flow equivalents. IFRS
 # reports the cash-equivalent concept itself; do not alias it to deposits.
 _BALANCE_CASH_CONCEPTS: dict[
@@ -263,6 +289,7 @@ class Period(BaseModel):
     amounts: dict[str, int | None]
     reported_cash_amounts: dict[str, int]
     reported_working_capital_amounts: dict[str, int]
+    reported_capital_allocation_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -270,10 +297,20 @@ def _cash_detail(concept: str, amount: int) -> dict[str, object]:
     return {"source_concept": concept, "amount_jpy": amount, "kind": kind, "role": role}
 
 
+def _capital_allocation_detail(concept: str, amount: int) -> dict[str, object]:
+    _, kind, role = _CAPITAL_ALLOCATION_CONCEPTS[concept]
+    return {"source_concept": concept, "amount_jpy": amount, "kind": kind, "role": role}
+
+
 def _period_payload(period: Period) -> dict[str, object]:
     return {
         **period.model_dump(
-            mode="json", exclude={"reported_cash_amounts", "reported_working_capital_amounts"}
+            mode="json",
+            exclude={
+                "reported_cash_amounts",
+                "reported_working_capital_amounts",
+                "reported_capital_allocation_amounts",
+            },
         ),
         "reported_cash_facts": [
             {**_cash_detail(concept, amount), "source_context": period.context}
@@ -294,12 +331,36 @@ def _period_payload(period: Period) -> dict[str, object]:
             if period.reported_working_capital_amounts
             else {}
         ),
+        **(
+            {
+                "reported_capital_allocation_facts": [
+                    {
+                        **_capital_allocation_detail(concept, amount),
+                        "source_context": period.context,
+                    }
+                    for concept, amount in sorted(
+                        period.reported_capital_allocation_amounts.items()
+                    )
+                ]
+            }
+            if period.reported_capital_allocation_amounts
+            else {}
+        ),
     }
 
 
 def _periods(
     content: bytes, ticker: str, source: Filing, *, annual: bool, basis: str
-) -> tuple[str, str, tuple[Period, ...], _CashBalanceEvidence | None] | None:
+) -> (
+    tuple[
+        str,
+        str,
+        tuple[Period, ...] | None,
+        _CashBalanceEvidence | None,
+        ReportedOrdinaryShareBounds | None,
+    ]
+    | None
+):
     rows = read_csv_zip_rows(content)
 
     def dei(name: str) -> str | None:
@@ -327,6 +388,11 @@ def _periods(
     if not issuer:
         return None
     concepts = _core_concepts(standard)
+    capital_allocation = tuple(
+        concept
+        for concept, (declared, _, _) in _CAPITAL_ALLOCATION_CONCEPTS.items()
+        if declared == standard
+    )
 
     def period(name: str, start: str, end: str) -> Period | None:
         context = name + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
@@ -357,7 +423,21 @@ def _periods(
             )
             if standard == "IFRS" and amounts["operating_cash_flow"] is not None
             else {},
+            reported_capital_allocation_amounts=exact_jpy_amounts(
+                rows, capital_allocation, context, _integer_amount
+            ),
         )
+
+    bounds = None
+    if not annual:
+        try:
+            period_end = date.fromisoformat(dei("CurrentPeriodEndDate") or "")
+        except ValueError:
+            pass
+        else:
+            bounds = ordinary_share_voting_bounds(
+                rows, period_end=period_end, filed_on=source.submitted_at.astimezone(JST).date()
+            )
 
     if annual:
         values = [
@@ -371,7 +451,7 @@ def _periods(
             ),
         ]
     if not all(values):
-        return None
+        return (issuer, standard, None, None, bounds) if bounds is not None else None
     periods = tuple(p for p in values if p is not None)
     return (
         issuer,
@@ -380,6 +460,7 @@ def _periods(
         _cash_balance_evidence(
             rows, standard=standard, basis=basis, annual=annual, measurement_date=periods[0].end
         ),
+        bounds,
     )
 
 
@@ -391,14 +472,33 @@ def read_cash_bridge(
     basis: str,
     cutoff: datetime,
 ) -> dict[str, object] | None:
-    """2 receiptを先に照合。欠測は成分別に残し、既存の実績や候補を代替しない。"""
-    if (
-        basis not in {"consolidated", "non_consolidated"}
-        or sources.annual.doc_id == sources.interim.doc_id
-        or sources.annual.submitted_at >= sources.interim.submitted_at
+    """欠測は成分別に残し、既存の実績や候補を代替しない。"""
+    for kind, result in read_edinet_pair_research(
+        ticker, sources, archives, basis=basis, cutoff=cutoff
     ):
-        return None
-    for src in (sources.annual, sources.interim):
+        if kind == "cash_flow":
+            return result
+    return None
+
+
+def read_edinet_pair_research(
+    ticker: str,
+    sources: CashBridgeSources,
+    archives: FixedEdinetArchives,
+    *,
+    basis: str,
+    cutoff: datetime,
+) -> Iterator[tuple[Literal["ordinary_share_bounds", "cash_flow"], dict[str, object]]]:
+    """Read each retained original once; a current stock fact is not a TTM operand.
+
+    A proven interim observation is returned independently of a subsequently
+    unavailable or incomparable annual source. A current-source failure cannot
+    produce either observation.
+    """
+    if basis not in {"consolidated", "non_consolidated"}:
+        return
+
+    def verified(src: Filing) -> ArchiveMetadata | None:
         receipt = archives.metadata(src.doc_id, 5)
         if (
             receipt is None
@@ -407,13 +507,11 @@ def read_cash_bridge(
             or not _archive_available(receipt, cutoff)
         ):
             return None
-    a = _periods(
-        archives.read_csv_zip(sources.annual.doc_id),
-        ticker,
-        sources.annual,
-        annual=True,
-        basis=basis,
-    )
+        return receipt
+
+    interim_receipt = verified(sources.interim)
+    if interim_receipt is None:
+        return
     h = _periods(
         archives.read_csv_zip(sources.interim.doc_id),
         ticker,
@@ -421,8 +519,37 @@ def read_cash_bridge(
         annual=False,
         basis=basis,
     )
-    if not a or not h or a[:2] != h[:2]:
-        return None
+    if h is None:
+        return
+    if h[4] is not None:
+        yield (
+            "ordinary_share_bounds",
+            {
+                **h[4].model_dump(mode="json"),
+                "source_doc_id": sources.interim.doc_id,
+                "source_archive_sha256": sources.interim.sha256,
+                "source_submitted_at": sources.interim.model_dump(mode="json")["submitted_at"],
+                "source_received_at_utc": interim_receipt.model_dump(mode="json")[
+                    "received_at_utc"
+                ],
+            },
+        )
+    if (
+        sources.annual.doc_id == sources.interim.doc_id
+        or sources.annual.submitted_at >= sources.interim.submitted_at
+        or h[2] is None
+        or verified(sources.annual) is None
+    ):
+        return
+    a = _periods(
+        archives.read_csv_zip(sources.annual.doc_id),
+        ticker,
+        sources.annual,
+        annual=True,
+        basis=basis,
+    )
+    if not a or a[2] is None or a[:2] != h[:2]:
+        return
     fy, cur, prior = a[2][0], h[2][0], h[2][1]
     start = prior.end + timedelta(days=1)
     if (
@@ -440,7 +567,7 @@ def read_cash_bridge(
             end_tolerance_days=7,
         )
     ):
-        return None
+        return
     totals = {}
     for key in _TAGS:
         x, y, z = fy.amounts[key], cur.amounts[key], prior.amounts[key]
@@ -461,32 +588,35 @@ def read_cash_bridge(
         for name, observation in (("annual", a[3]), ("interim", h[3]))
         if observation is not None
     }
-    return {
-        "ticker": ticker,
-        "issuer": a[0],
-        "accounting_standard": a[1],
-        "consolidation_basis": basis,
-        "currency": "JPY",
-        "ttm_start": start.isoformat(),
-        "ttm_end": cur.end.isoformat(),
-        "sources": sources.model_dump(mode="json"),
-        "periods": {
-            name: _period_payload(p)
-            for name, p in (("annual", fy), ("interim", cur), ("comparative_interim", prior))
+    yield (
+        "cash_flow",
+        {
+            "ticker": ticker,
+            "issuer": a[0],
+            "accounting_standard": a[1],
+            "consolidation_basis": basis,
+            "currency": "JPY",
+            "ttm_start": start.isoformat(),
+            "ttm_end": cur.end.isoformat(),
+            "sources": sources.model_dump(mode="json"),
+            "periods": {
+                name: _period_payload(p)
+                for name, p in (("annual", fy), ("interim", cur), ("comparative_interim", prior))
+            },
+            **({"reported_cash_balance_evidence": balance_evidence} if balance_evidence else {}),
+            **totals,
+            "concepts": _core_concepts(a[1]),
+            "arithmetic_fcf": cfo - ppe - intangible
+            if cfo is not None and ppe is not None and intangible is not None
+            else None,
+            "reported_cash_ttm_evidence": [
+                _cash_detail(
+                    concept,
+                    fy.reported_cash_amounts[concept]
+                    + cur.reported_cash_amounts[concept]
+                    - prior.reported_cash_amounts[concept],
+                )
+                for concept in sorted(common)
+            ],
         },
-        **({"reported_cash_balance_evidence": balance_evidence} if balance_evidence else {}),
-        **totals,
-        "concepts": _core_concepts(a[1]),
-        "arithmetic_fcf": cfo - ppe - intangible
-        if cfo is not None and ppe is not None and intangible is not None
-        else None,
-        "reported_cash_ttm_evidence": [
-            _cash_detail(
-                concept,
-                fy.reported_cash_amounts[concept]
-                + cur.reported_cash_amounts[concept]
-                - prior.reported_cash_amounts[concept],
-            )
-            for concept in sorted(common)
-        ],
-    }
+    )
