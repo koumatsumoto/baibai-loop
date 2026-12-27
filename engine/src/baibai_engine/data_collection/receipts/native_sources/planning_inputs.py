@@ -44,6 +44,7 @@ _DAY_INPUTS = {
         "estat-cpi-core",
         "estat-cpi-core-yoy",
         "estat-cpi-services",
+        "estat-dashboard-housing-starts",
         "estat-dashboard-nominal-wage-index",
         "estat-dashboard-real-wage-index",
         "estat-dashboard-unemployment-sa",
