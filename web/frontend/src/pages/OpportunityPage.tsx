@@ -106,7 +106,7 @@ function candidateList(items: OpportunityItem[]) {
     return {
       id: item.assessment_id,
       sectorIcon: <SectorIcon ticker={item.ticker} sector={item.sector} />,
-      chartButton: <TradingViewButton ticker={item.ticker} link={chart} className="absolute right-1 bottom-2 size-11 text-muted-foreground" />,
+      chartButton: <TradingViewButton ticker={item.ticker} link={chart} className="absolute right-1 bottom-2" />,
       search: new URLSearchParams({ assessment: item.assessment_id }).toString(),
       content: (
         <>

@@ -256,7 +256,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                 </TableCell>
                 <TableCell className="text-right">
                   <span className="flex items-baseline justify-end gap-2">
-                    <span className="type-meta text-muted-foreground">終値</span>
+                    <span className="sr-only">終値</span>
                     {holding.market_price_yen === null
                       ? <span className="type-meta text-muted-foreground">未評価</span>
                       : <NumericText className="type-body font-medium" text={formatUnitPriceYen(Number(holding.market_price_yen))} />}
@@ -269,7 +269,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                 <TableCell className="text-right type-numeric">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
                 {/* Move 8px of padding on each side into the existing hit area. */}
                 <TableCell className={cn('text-right', chart ? 'py-0 pl-0 pr-3 sm:pr-4' : 'pr-5 sm:pr-6')}>
-                  <TradingViewButton ticker={holding.ticker} link={chart} className="size-11" />
+                  <TradingViewButton ticker={holding.ticker} link={chart} />
                 </TableCell>
               </TableRow>
             )

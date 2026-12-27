@@ -3,7 +3,7 @@ import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, form
 import { RESEARCH_LANE_LABELS } from '../lib/strategy-presentation'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
-import { TrialDecision, TrialNextAction } from './StrategyTrialReview'
+import { TrialReviewSummary } from './StrategyTrialReview'
 
 const count = (value: number) => formatGroupedDecimal(String(value))
 
@@ -63,14 +63,13 @@ export function StrategyPriceObservationCard({ observation, review }: { observat
     {(coverage.old_only_current > 0 || coverage.current_only_excluded > 0) && <p>検証に使った比較時点の銘柄群にない当時の {count(coverage.old_only_current)}件も母集団に残し、比較時点だけの {count(coverage.current_only_excluded)}件は加えていません。</p>}
   </div>} padded>
     <div className="grid min-w-0 gap-4">
-      <TrialDecision review={review} />
+      <TrialReviewSummary review={review} />
       <div className="grid gap-1 rounded-lg bg-surface-subtle p-3 sm:p-4">
         <p className="type-meta text-muted-foreground">日本株 · <time dateTime={source.first_session}>{source.first_session} 寄</time>〜<time dateTime={source.last_session}>{source.last_session} 終値</time> · {source.session_count}取引日</p>
         <p className="type-body">価格を観測 <NumericText className="font-semibold type-numeric" text={count(coverage.observed)} />/{count(coverage.population)}件{coverage.population > 0 && <span className="type-meta text-muted-foreground">（<NumericText text={formatPct(100 * coverage.observed / coverage.population)} />）</span>}{coverage.unresolved > 0 && <span className="block type-meta text-muted-foreground">価格未観測 {count(coverage.unresolved)}件</span>}</p>
       </div>
       <DistributionChart groups={groups} />
       <p className="type-meta text-muted-foreground">株価の変化率（配当・売買費用を含まない）。価格未観測の銘柄は0%として扱いません。</p>
-      <TrialNextAction review={review} />
     </div>
   </SectionCard>
 }

@@ -516,6 +516,15 @@ describe('Dashboard valuation display', () => {
     }
     const priceLines = (row: string) => [...row.matchAll(/>(終値|平均取得)<\/span><span[^>]*>([^<]+)<\/span>/g)]
       .map(([, label, amount]) => [label, amount])
+    for (const row of rows) {
+      expect(row).toContain('<span class="sr-only">終値</span>')
+      expect(row).not.toMatch(/class="type-meta text-muted-foreground">終値<\/span>/)
+      const chart = row.match(/<a\b[^>]*aria-label="[^"]*TradingView[^"]*"[^>]*>/)?.[0]
+      expect(chart).toBeDefined()
+      expect(chart).toContain('size-11')
+      expect(chart).toContain('text-muted-foreground')
+      expect(chart).toContain('focus-visible:outline-ring')
+    }
     expect(priceLines(rows[0])).toEqual([['終値', '￥1,100'], ['平均取得', '￥1,000']])
     expect(priceLines(rows[1])).toEqual([['終値', '未評価'], ['平均取得', '￥1,000']])
     expect(body).not.toMatch(/株価基準|<time|2026-09-24/)

@@ -13,7 +13,7 @@ import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
 import { StrategyPriceObservationCard } from '../components/StrategyPriceObservationCard'
-import { TrialDecision, TrialNextAction } from '../components/StrategyTrialReview'
+import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
@@ -170,7 +170,7 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
     <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
-      <TrialDecision review={review} comparisonFact={excluded.length > 0
+      <TrialReviewSummary review={review} comparisonFact={excluded.length > 0
         ? `試案で外れる${excluded.length}件のうち、元の評価で「${OPPORTUNITY_CONCLUSIONS.supported}」だったのは${excludedSupported}件です。`
         : undefined} />
       <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
@@ -198,7 +198,6 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
         </div>}
       </div>
       <p className="type-meta text-muted-foreground">{source.market === 'JP' ? '日本株' : '米国株'} {source.report_count}件{view.source_receipt && `（固定時の公開一覧${view.source_receipt.public_report_count}件中）`} · 評価日 <time dateTime={source.as_of}>{source.as_of}</time> · 期末 <time dateTime={source.horizon_end}>{source.horizon_end}</time>。同一レポートの机上比較で、将来の運用実績は未検証です。</p>
-      <TrialNextAction review={review} />
     </div>
   </SectionCard>
 }
