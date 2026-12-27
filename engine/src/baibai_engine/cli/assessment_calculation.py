@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--opportunity-fees",
         nargs=3,
         metavar=("ASSESSMENT_JSON", "ENTRY_BPS", "TERMINAL_SALE_BPS"),
-        help="Hypothetical proportional fees for each authored scenario (JPY/USD, before tax)",
+        help="Hypothetical fees on an authored or exact reviewed assessment (JPY/USD, before tax)",
     )
     parser.add_argument(
         "--hypothetical-d0-entry-price",
@@ -106,8 +106,14 @@ def _opportunity_fees(
     except (OSError, UnicodeError):
         raise ValueError("could not read assessment JSON") from None
     raw = json.loads(text, object_pairs_hook=unique_json_object)
+    reviewed_id = None
     try:
-        assessment = OpportunityAssessment.model_validate(raw)
+        if isinstance(raw, dict) and ("review" in raw or "assessment" in raw):
+            reviewed = ReviewedOpportunity.model_validate(raw)
+            assessment = reviewed.assessment
+            reviewed_id = reviewed.assessment_id
+        else:
+            assessment = OpportunityAssessment.model_validate(raw)
     except ValidationError as error:
         # Cross-field rules use fixed model messages; field errors may contain raw input.
         reason = next(
@@ -179,6 +185,8 @@ def _opportunity_fees(
     if hypothetical is not None:
         result["hypothetical_d0_entry_price"] = str(hypothetical)
         result["hypothetical_distributions_per_share"] = "0"
+    if reviewed_id is not None:
+        result["assessment_id"] = reviewed_id
     if target is not None:
         result["target_d0_return_fraction"] = str(target)
         result["target_d0_distributions_per_share"] = "0"
