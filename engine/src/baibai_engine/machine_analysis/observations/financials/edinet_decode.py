@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from pydantic import TypeAdapter
 
@@ -19,7 +19,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetMetricRecord,
-    EdinetOrdinaryShareBasis,
+    EdinetOrdinaryShareEvidence,
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 
@@ -83,7 +83,9 @@ def normalize_metric_record(record: Mapping[str, Any]) -> EdinetMetricRecord:
     )
 
 
-_ORDINARY_SHARE_BASIS = TypeAdapter(EdinetOrdinaryShareBasis)
+_ORDINARY_SHARE_BASIS: TypeAdapter[EdinetOrdinaryShareEvidence] = TypeAdapter(
+    EdinetOrdinaryShareEvidence
+)
 _CASH_FLOW_EVIDENCE = TypeAdapter(tuple[EdinetReportedCashFact, ...])
 
 
@@ -95,12 +97,16 @@ def decode_reported_cash_flow_evidence(value: Any) -> tuple[EdinetReportedCashFa
     )
 
 
-def decode_ordinary_share_basis(value: Any) -> EdinetOrdinaryShareBasis | None:
+def decode_ordinary_share_basis(value: Any) -> EdinetOrdinaryShareEvidence | None:
     if value is None:
         return None
     return _ORDINARY_SHARE_BASIS.validate_json(
         value if isinstance(value, str) else json.dumps(value)
     )
+
+
+def encode_ordinary_share_basis(value: EdinetOrdinaryShareEvidence) -> dict[str, Any]:
+    return cast(dict[str, Any], _ORDINARY_SHARE_BASIS.dump_python(value, mode="json"))
 
 
 def _parse_optional_ttm_quality(value: Any) -> TTMQuality | None:

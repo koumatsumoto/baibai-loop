@@ -6,14 +6,18 @@ import hashlib
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EdinetCompletedPostPeriodIssue,
     EdinetOrdinaryShareBasis,
 )
+from baibai_engine.primitives.dates import add_months_clamped
 
 _ANNUAL_NOTE = "jpcrp_cor:NotesRegardingIssuedSharesAndTreasurySharesTextBlock"
 _YEAR_END = "jpcrp_cor:NumberOfIssuedSharesAsOfFiscalYearEndIssuedSharesTotalNumberOfSharesEtc"
@@ -262,4 +266,243 @@ def ordinary_share_voting_bounds(
         reported_odd_lot_ordinary_shares=odd_lot,
         reported_other_voting_rights=votes,
         unit_shares=unit,
+    )
+
+
+_ISSUED_TABLE = "jpcrp_cor:IssuedSharesTotalNumberOfSharesEtcTextBlock"
+_ISSUED_CLASS = "jpcrp_cor:ClassIssuedSharesTotalNumberOfSharesEtc"
+_VOTES_SHARES = "jpcrp_cor:NumberOfSharesIssuedSharesVotingRights"
+_DATE = r"(20[0-9]{2})年([0-9]{1,2})月([0-9]{1,2})日"
+_FULL_TREASURY = "InterimInstant_OrdinarySharesSharesWithFullVotingRightsTreasurySharesEtcMember"
+_FULL_OTHER = "InterimInstant_OrdinarySharesSharesWithFullVotingRightsOtherMember"
+_ODD_LOT = "InterimInstant_OrdinarySharesSharesLessThanOneUnitMember"
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+
+
+def _date_parts(parts: Sequence[str]) -> date:
+    return date(*(int(part) for part in parts))
+
+
+def _period_end_treasury(
+    rows: Sequence[Mapping[str, str]], period_end: date, period_issued: int
+) -> int | None:
+    """An own-share note accounts for odd lots; a voting-rights total alone does not."""
+    note = _source_value(rows, _VOTING, _FILING, "－")
+    if note is None:
+        return None
+    text = _compact(note)
+    dated = re.match(r"1【発行済株式】" + _DATE + "現在", text)
+    if dated is None:
+        return None
+    try:
+        if _date_parts(dated.groups()) != period_end:
+            return None
+    except ValueError:
+        return None
+    fields = (
+        _FULL_TREASURY,
+        _FULL_OTHER,
+        _ODD_LOT,
+        "InterimInstant",
+    )
+    values = [_source_value(rows, _VOTES_SHARES, context, "shares") for context in fields]
+    if any(value is None or re.fullmatch(r"[0-9]{1,16}", value) is None for value in values):
+        return None
+    # Re-read the narrowed values; no dash is transformed into zero.
+    numbers = [int(value) for value in values if value is not None]
+    full, other, odd, total = numbers
+    if full + other + odd != total or total != period_issued:
+        return None
+    exact_full = re.findall(
+        r"「完全議決権株式\(自己株式等\)」欄の普通株式には、当社所有の自己株式が("
+        + _NUMBER
+        + r")株含まれております。",
+        text,
+    )
+    exact_odd = re.findall(
+        r"「単元未満株式」欄の普通株式には、当社所有の自己株式が("
+        + _NUMBER
+        + r")株含まれております。",
+        text,
+    )
+    if len(exact_full) != 1 or len(exact_odd) != 1:
+        return None
+    full_note, odd_note = (int(value[0].replace(",", "")) for value in (exact_full, exact_odd))
+    if full_note != full or not 0 <= odd_note <= odd:
+        return None
+    return full + odd_note
+
+
+def completed_post_period_issue_basis(
+    rows: Sequence[Mapping[str, str]],
+    *,
+    ticker: str,
+    content: bytes,
+    doc_type: str,
+    period_start: date | None,
+    period_end: date | None,
+    submit_datetime: str | None,
+    archive_received_at_utc: datetime | None,
+) -> EdinetCompletedPostPeriodIssue | None:
+    """The retained, realized consolidated JP interim layout, not generic event NLP.
+
+    Both typed ordinary totals must agree with their all-class totals, and the
+    independently dated completion and amount table must agree with their delta.
+    Filing-date outstanding shares and period-end treasury are never one exact pair.
+    """
+    if (
+        doc_type != "160"
+        or period_start is None
+        or period_end is None
+        or submit_datetime is None
+        or archive_received_at_utc is None
+        or archive_received_at_utc.utcoffset() != timedelta(0)
+    ):
+        return None
+    try:
+        submitted = filing_submitted_at(submit_datetime)
+        filed = submitted.date()
+        raw_end = _source_value(rows, "jpdei_cor:CurrentPeriodEndDateDEI", _FILING, "－")
+        interim_end = date.fromisoformat(raw_end) if raw_end is not None else None
+        if (
+            interim_end is None
+            or interim_end != add_months_clamped(period_start, 6) - timedelta(days=1)
+            or not interim_end < filed <= period_end
+            or archive_received_at_utc < submitted
+        ):
+            return None
+    except (ValueError, OverflowError):
+        return None
+    if (
+        any(
+            _source_value(rows, f"jpdei_cor:{tag}", _FILING, "－") != expected
+            for tag, expected in (
+                ("SecurityCodeDEI", ticker + "0"),
+                ("AccountingStandardsDEI", "Japan GAAP"),
+                ("WhetherConsolidatedFinancialStatementsArePreparedDEI", "true"),
+                ("TypeOfCurrentPeriodDEI", "HY"),
+                ("CurrentFiscalYearStartDateDEI", period_start.isoformat()),
+                ("CurrentFiscalYearEndDateDEI", period_end.isoformat()),
+                ("AmendmentFlagDEI", "false"),
+            )
+        )
+        or _source_value(rows, _ISSUED_CLASS, _ORDINARY, "－") != "普通株式"
+    ):
+        return None
+    issued = _positive_shares(rows, _YEAR_END, _ORDINARY)
+    filed_issued = _positive_shares(rows, _FILING_DATE, _ORDINARY)
+    if (
+        issued is None
+        or filed_issued is None
+        or filed_issued <= issued
+        or _positive_shares(rows, _YEAR_END, _FILING) != issued
+        or _positive_shares(rows, _FILING_DATE, _FILING) != filed_issued
+        or any(
+            row.get("要素ID") in {_YEAR_END, _FILING_DATE}
+            and (row.get("コンテキストID") or "").startswith(f"{_FILING}_")
+            and row.get("コンテキストID") != _ORDINARY
+            and (row.get("値") or "").strip() not in {"", "0", "－"}
+            for row in rows
+        )
+    ):
+        return None
+    table = _source_value(rows, _ISSUED_TABLE, _FILING, "－")
+    subsequent = _source_value(rows, EDINET_POST_PERIOD_ISSUE_ELEMENT, "InterimDuration", "－")
+    if table is None or subsequent is None:
+        return None
+    table, subsequent = _compact(table), _compact(subsequent)
+    decision = re.match(
+        r"\(重要な後発事象\)\([^)]*\)当社は、(.*?)"
+        r"第三者割当による新株式の発行\(以下「本第三者割当」といいます。\)を行うことを決議し",
+        subsequent,
+    )
+    table_dates = re.findall(
+        r"中間会計期間末現在発行数\(株\)\(" + _DATE + r"\)(?:\(注\)[0-9]+)?"
+        r"提出日現在発行数\(株\)\(" + _DATE + r"\)",
+        table,
+    )
+    completed = list(
+        re.finditer(
+            r"その後、"
+            + _DATE
+            + r"付で本第三者割当に係る払込みが完了し、資本金及び資本準備金がそれぞれ("
+            + _NUMBER
+            + r")円、発行済株式総数が("
+            + _NUMBER
+            + r")株増加しております。",
+            subsequent,
+        )
+    )
+    terms = re.findall(
+        r"\([0-9]+\)本第三者割当の概要発行新株式数普通株式("
+        + _NUMBER
+        + r")株発行価額1株につき("
+        + _NUMBER
+        + r")円調達資金の額("
+        + _NUMBER
+        + r")円割当方法及び割当先第三者割当の方法",
+        subsequent,
+    )
+    execution_dates = re.findall(r"[0-9]+\.本第三者割当及び本売出しの実行日" + _DATE, subsequent)
+    table_issue = re.findall(
+        _DATE + r"を払込期日とする第三者割当による新株式の発行により、"
+        r"発行済株式総数が(" + _NUMBER + r")株増加しております。",
+        table,
+    )
+    if not (
+        len(table_dates)
+        == len(completed)
+        == len(terms)
+        == len(execution_dates)
+        == len(table_issue)
+        == 1
+        and decision is not None
+        and "子会社" not in decision[1]
+        and decision.end() < completed[0].start()
+    ):
+        return None
+    try:
+        if (
+            _date_parts(table_dates[0][:3]) != interim_end
+            or _date_parts(table_dates[0][3:]) != filed
+        ):
+            return None
+        paid = _date_parts(completed[0].groups()[:3])
+        if (
+            not interim_end < paid <= filed
+            or _date_parts(execution_dates[0]) != paid
+            or _date_parts(table_issue[0][:3]) != paid
+        ):
+            return None
+        capital, quantity = (int(value.replace(",", "")) for value in completed[0].groups()[3:])
+        term_quantity, price, gross = (int(value.replace(",", "")) for value in terms[0])
+        if (
+            quantity != filed_issued - issued
+            or quantity != term_quantity
+            or quantity != int(table_issue[0][3].replace(",", ""))
+            or not 0 < price <= 2**53
+            or not 0 < gross <= 2**53
+            or gross != quantity * price
+            or gross != capital * 2
+        ):
+            return None
+    except ValueError:
+        return None
+    return EdinetCompletedPostPeriodIssue(
+        period_start=period_start,
+        period_end=interim_end,
+        fiscal_year_end=period_end,
+        filed_on=filed,
+        paid_on=paid,
+        period_end_ordinary_shares=issued,
+        filing_date_ordinary_shares=filed_issued,
+        issued_shares_delta=quantity,
+        period_end_treasury_shares=_period_end_treasury(rows, interim_end, issued),
+        issue_price_yen=price,
+        gross_proceeds_yen=gross,
+        archive_sha256=hashlib.sha256(content).hexdigest(),
+        archive_received_at_utc=archive_received_at_utc,
     )

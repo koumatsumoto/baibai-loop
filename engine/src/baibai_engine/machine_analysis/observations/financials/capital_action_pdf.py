@@ -22,6 +22,9 @@ from baibai_engine.machine_analysis.observations.disclosures.listed_successor im
     ListedSuccessorPlanEvidence,
     extract_listed_successor_plan,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedPostPeriodIssue,
+)
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     disclosure_identity,
 )
@@ -77,7 +80,53 @@ class CompletedOrdinaryIssueDelta:
         return self.paid_on > as_of or self.published_on > as_of
 
 
-type CompletedCapitalAction = CapitalAction | CompletedOrdinaryIssueDelta
+@dataclass(frozen=True, slots=True)
+class EdinetCompletedOrdinaryIssueAction:
+    """A retained EDINET issue witness, with date-specific issued/treasury evidence."""
+
+    ticker: str
+    source_doc_id: str
+    source_submit_datetime: str
+    issue: EdinetCompletedPostPeriodIssue
+    corroborating_jpx_issues: tuple[CompletedOrdinaryIssueDelta, ...] = ()
+
+    @property
+    def effective_date(self) -> date:
+        return self.issue.paid_on
+
+    def after_as_of(self, as_of: date) -> bool:
+        return self.issue.filed_on > as_of or self.effective_date > as_of
+
+
+type JpxCompletedCapitalAction = CapitalAction | CompletedOrdinaryIssueDelta
+type CompletedCapitalAction = JpxCompletedCapitalAction | EdinetCompletedOrdinaryIssueAction
+
+
+def combine_completed_issue_witnesses(
+    actions: Sequence[CompletedCapitalAction], issue: EdinetCompletedOrdinaryIssueAction | None
+) -> tuple[CompletedCapitalAction, ...]:
+    """One completed issue, separate source proofs, never apply the delta twice."""
+    if issue is None:
+        return tuple(actions)
+    matching = tuple(
+        action
+        for action in actions
+        if isinstance(action, CompletedOrdinaryIssueDelta)
+        and action.ticker == issue.ticker
+        and action.paid_on == issue.effective_date
+        and action.source_period_end == issue.issue.period_end
+        and action.issued_shares_delta == issue.issue.issued_shares_delta
+    )
+    return (
+        *(action for action in actions if action not in matching),
+        EdinetCompletedOrdinaryIssueAction(
+            ticker=issue.ticker,
+            source_doc_id=issue.source_doc_id,
+            source_submit_datetime=issue.source_submit_datetime,
+            issue=issue.issue,
+            corroborating_jpx_issues=matching,
+        ),
+    )
 
 
 def _subsequent_conversion(texts: Sequence[str], *, issuer: str | None) -> tuple[int, date] | None:
@@ -369,7 +418,7 @@ def _extract_completed_ordinary_issue(
 
 def extract_capital_action_observation(
     content: bytes, *, source_url: str, received_at: datetime, as_of: date, known_at: datetime
-) -> CompletedCapitalAction | ListedSuccessorPlanEvidence | None:
+) -> JpxCompletedCapitalAction | ListedSuccessorPlanEvidence | None:
     """Classify one retained original without mapping a plan to an actual share change."""
     if known_at.utcoffset() is None or received_at.utcoffset() is None:
         raise ValueError("capital action clocks require timezones")

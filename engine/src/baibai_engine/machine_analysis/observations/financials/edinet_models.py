@@ -1,6 +1,6 @@
 """EDINET開示観測の純粋な型。HTTP取得・保存処理は読み込まない。"""
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal, Self
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -13,6 +13,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 from baibai_engine.machine_analysis.observations.scalars import JpTicker, ObservedFloat
+from baibai_engine.primitives.time import JST
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
 REPORTED_DEBT_LOWER_BOUND = "reported_debt_components_lower_bound"
@@ -34,6 +35,55 @@ class EdinetOrdinaryShareBasis:
         if self.issued_shares != self.reported_filing_date_shares:
             raise ValueError("period-end and filing-date reported shares differ")
         return self
+
+
+EDINET_POST_PERIOD_ISSUE_ELEMENT = (
+    "jpcrp_cor:NotesSignificantEventsAfterReportingPeriod"
+    "SemiAnnualConsolidatedFinancialStatementsTextBlock"
+)
+
+
+@dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
+class EdinetCompletedPostPeriodIssue:
+    """Dated ordinary issued counts and a realized issue, not an exact present net count."""
+
+    period_start: date
+    period_end: date
+    fiscal_year_end: date
+    filed_on: date
+    paid_on: date
+    period_end_ordinary_shares: Annotated[int, Field(gt=0, le=2**53)]
+    filing_date_ordinary_shares: Annotated[int, Field(gt=0, le=2**53)]
+    issued_shares_delta: Annotated[int, Field(gt=0, le=2**53)]
+    period_end_treasury_shares: Annotated[int, Field(ge=0, le=2**53)] | None
+    issue_price_yen: Annotated[int, Field(gt=0, le=2**53)]
+    gross_proceeds_yen: Annotated[int, Field(gt=0, le=2**53)]
+    archive_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    archive_received_at_utc: datetime
+    source_context: Literal["InterimDuration"] = "InterimDuration"
+    method: Literal["completed_post_period_ordinary_issue"] = "completed_post_period_ordinary_issue"
+
+    @model_validator(mode="after")
+    def _consistent_reported_issue(self) -> Self:
+        if (
+            not self.period_start <= self.period_end < self.paid_on <= self.filed_on
+            or self.period_end >= self.fiscal_year_end
+            or self.filing_date_ordinary_shares - self.period_end_ordinary_shares
+            != self.issued_shares_delta
+            or self.issued_shares_delta * self.issue_price_yen != self.gross_proceeds_yen
+            or (
+                self.period_end_treasury_shares is not None
+                and self.period_end_treasury_shares >= self.period_end_ordinary_shares
+            )
+            or self.archive_received_at_utc.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("inconsistent reported post-period ordinary issue")
+        return self
+
+
+type EdinetOrdinaryShareEvidence = Annotated[
+    EdinetOrdinaryShareBasis | EdinetCompletedPostPeriodIssue, Field(discriminator="method")
+]
 
 
 @dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
@@ -79,7 +129,7 @@ class EdinetMetricRecord:
     source_period_end: date | None = None
     capex_source: str | None = None
     failure_reasons: tuple[str, ...] = ()
-    reported_ordinary_share_basis: EdinetOrdinaryShareBasis | None = None
+    reported_ordinary_share_basis: EdinetOrdinaryShareEvidence | None = None
     reported_cash_flow_evidence: tuple[EdinetReportedCashFact, ...] | None = None
 
     @field_validator("reported_cash_flow_evidence")
@@ -99,6 +149,25 @@ class EdinetMetricRecord:
             != reported_cash_context(self.document_type, self.consolidation_basis)
         ):
             raise ValueError("EDINET cash evidence is outside the selected statement")
+        issue = self.reported_ordinary_share_basis
+        if isinstance(issue, EdinetCompletedPostPeriodIssue):
+            if (
+                self.document_type != "160"
+                or self.consolidation_basis != "consolidated"
+                or not self.source_doc_id
+                or not self.source_submit_datetime
+                or self.source_period_start != issue.period_start
+                or self.source_period_end != issue.fiscal_year_end
+            ):
+                raise ValueError("EDINET issue evidence is outside the selected statement")
+            submitted = datetime.fromisoformat(self.source_submit_datetime)
+            if submitted.tzinfo is None:
+                submitted = submitted.replace(tzinfo=JST)
+            if (
+                submitted.astimezone(JST).date() != issue.filed_on
+                or submitted.astimezone(UTC) > issue.archive_received_at_utc
+            ):
+                raise ValueError("EDINET issue evidence has inconsistent source clocks")
         return self
 
     @property

@@ -15,6 +15,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator
 from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
 from baibai_engine.data_collection.providers.edinet.list_native import FixedEdinetLists
 from baibai_engine.machine_analysis.generation.contracts import Digest, InputSnapshot
+from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    EdinetCompletedOrdinaryIssueAction,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedPostPeriodIssue,
+    EdinetMetricRecord,
+)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectMetadataReader, ObjectStore
 
@@ -51,6 +58,39 @@ class EdinetModelInput:
     lists: FixedEdinetLists
     archives: FixedEdinetArchives
     selected_at: datetime
+
+
+def bind_completed_edinet_issue(
+    record: EdinetMetricRecord | None, archives: FixedEdinetArchives | None, cutoff: datetime
+) -> EdinetCompletedOrdinaryIssueAction | None:
+    """Use the same fixed source receipt, not the extraction or publication clock."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("EDINET completed issue cutoff requires a timezone")
+    if record is None or archives is None:
+        return None
+    issue = record.reported_ordinary_share_basis
+    if not isinstance(issue, EdinetCompletedPostPeriodIssue):
+        return None
+    if (
+        not record.source_doc_id
+        or not record.source_submit_datetime
+        or issue.archive_received_at_utc > cutoff
+    ):
+        return None
+    receipt = archives.metadata(record.source_doc_id, 5)
+    if receipt is None:
+        return None
+    if (
+        receipt.sha256 != issue.archive_sha256
+        or receipt.received_at_utc != issue.archive_received_at_utc
+    ):
+        raise ValueError("EDINET completed issue differs from its fixed type=5 source")
+    return EdinetCompletedOrdinaryIssueAction(
+        ticker=record.ticker,
+        source_doc_id=record.source_doc_id,
+        source_submit_datetime=record.source_submit_datetime,
+        issue=issue,
+    )
 
 
 def _key(kind: str, digest: str) -> str:

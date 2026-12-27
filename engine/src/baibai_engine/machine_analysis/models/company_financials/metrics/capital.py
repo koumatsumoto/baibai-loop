@@ -21,9 +21,13 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CapitalAction,
     CompletedCapitalAction,
-    CompletedOrdinaryIssueDelta,
+    EdinetCompletedOrdinaryIssueAction,
 )
-from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EdinetMetricRecord,
+    EdinetOrdinaryShareBasis,
+)
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     accounting_period_identity,
     accounting_standard,
@@ -518,7 +522,7 @@ class _CapitalActionUnits:
 
     def supersedes(self, period_end: date | None, issued_on_model_basis: float | None) -> bool:
         effective = self.source.effective_date
-        if isinstance(self.source, CompletedOrdinaryIssueDelta) or period_end != effective:
+        if not isinstance(self.source, CapitalAction) or period_end != effective:
             return period_end is None or effective > period_end
         if issued_on_model_basis is None or self.factor_to_effective_units is None:
             return True
@@ -539,7 +543,7 @@ def _capital_action_units(
         _CapitalActionUnits(
             action,
             None
-            if isinstance(action, CompletedOrdinaryIssueDelta)
+            if not isinstance(action, CapitalAction)
             else cumulative_share_unit_factor_after(
                 adjustment_events, action.effective_date, as_of
             ),
@@ -592,10 +596,84 @@ def _resolve_capital_basis(
             for a in later_actions
             if isinstance(a, CapitalAction) and a.effective_date == latest_day
         }
+        issues = [a for a in later_actions if isinstance(a, EdinetCompletedOrdinaryIssueAction)]
+        source: dict[str, JsonValue] | None = None
+        if len(issues) == 1:
+            action = issues[0]
+            issue = action.issue
+            source = {
+                "method": issue.method,
+                "source_doc_id": action.source_doc_id,
+                "source_submit_datetime": action.source_submit_datetime,
+                "source_archive_sha256": issue.archive_sha256,
+                "source_archive_received_at_utc": issue.archive_received_at_utc.isoformat(),
+                "source_element": EDINET_POST_PERIOD_ISSUE_ELEMENT,
+                "source_context": issue.source_context,
+                "period_start": issue.period_start.isoformat(),
+                "period_end": issue.period_end.isoformat(),
+                "filing_date": issue.filed_on.isoformat(),
+                "paid_on": issue.paid_on.isoformat(),
+                "reported_period_end_ordinary_shares": issue.period_end_ordinary_shares,
+                "reported_filing_date_ordinary_shares": issue.filing_date_ordinary_shares,
+                "issued_shares_delta": issue.issued_shares_delta,
+                "issue_price_yen": issue.issue_price_yen,
+                "gross_proceeds_yen": issue.gross_proceeds_yen,
+                "reported_period_end_treasury_shares": issue.period_end_treasury_shares,
+                "treasury_measurement_date": issue.period_end.isoformat()
+                if issue.period_end_treasury_shares is not None
+                else None,
+                "read_semantics": "reported_dated_gross_and_old_treasury_not_current_net_shares",
+            }
+            # These are direct filing-date facts, never a sum of action deltas.
+            # Do not treat their difference as a current pair in a different unit
+            # or across another independent observed capital change. The dated
+            # gross remains in the source, not the period-end shares field used
+            # by the year-on-year share change calculation.
+            no_other_action = len(later_actions) == 1
+            no_share_unit_change = as_of is not None and not any(
+                issue.period_end < event.traded_at <= as_of
+                and (share_unit_factor(event) != 1.0 or event.ex_right_type == "3")
+                for event in adjustment_events
+            )
+            if (
+                no_other_action
+                and no_share_unit_change
+                and issue.period_end_treasury_shares is not None
+                and issued_row is not None
+                and issued_row.period_end == issue.period_end
+                and issued_row.period_start == issue.period_start
+                and statement_basis(issued_row) == "consolidated"
+                and accounting_standard(issued_row) == "JP"
+                and issued == issue.period_end_ordinary_shares
+                and not any(
+                    row.period_end == issue.period_end
+                    and (
+                        "treasury_shares" in row.unresolved_actual_fields
+                        or "shares_outstanding" in row.unresolved_actual_fields
+                    )
+                    for row in actual_rows
+                )
+                and (
+                    treasury_row is None
+                    or (
+                        treasury_row.period_end == issue.period_end
+                        and treasury == issue.period_end_treasury_shares
+                    )
+                )
+            ):
+                source["shares_ex_treasury_estimate_if_unchanged"] = (
+                    issue.filing_date_ordinary_shares - issue.period_end_treasury_shares
+                )
         if len(totals) > 1:
-            return _CapitalBasisResolution(None, treasury, None, "conflicting_capital_actions")
+            return _CapitalBasisResolution(
+                None, treasury, None, "conflicting_capital_actions", source
+            )
         return _CapitalBasisResolution(
-            None, treasury, None, "indeterminate_treasury_after_capital_action"
+            None,
+            None if source is not None else treasury,
+            None,
+            "indeterminate_treasury_after_capital_action",
+            source,
         )
     if issued_row is not None:
         source = _edinet_missing_treasury_source(
@@ -702,7 +780,11 @@ def _edinet_missing_treasury_source(
     or a count of today's outstanding shares. Historical book/EPS inputs do
     not use this fallback.
     """
-    if edinet is None or edinet.reported_ordinary_share_basis is None or as_of is None:
+    if (
+        edinet is None
+        or not isinstance(edinet.reported_ordinary_share_basis, EdinetOrdinaryShareBasis)
+        or as_of is None
+    ):
         return None
     basis = edinet.reported_ordinary_share_basis
     period = edinet.source_period_end
