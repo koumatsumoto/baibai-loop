@@ -8,6 +8,7 @@ from pydantic import ConfigDict
 from pydantic.dataclasses import dataclass
 
 from baibai_engine.machine_analysis.observations.financials.forecast_units import (
+    ForecastDividendSplitBasis,
     ForecastEpsSplitBasis,
 )
 from baibai_engine.machine_analysis.observations.scalars import JpTicker, ObservedFloat
@@ -90,3 +91,5 @@ class JQuantsFinancialSummary:
     forecast_bounds: tuple[tuple[str, float, float], ...] = ()
     forecast_status: str = "not_applicable"
     dividend_forecast_status: str = "not_applicable"
+    dividend_forecast_split_basis: ForecastDividendSplitBasis | None = None
+    dividend_forecast_pdf_sha256: str | None = None

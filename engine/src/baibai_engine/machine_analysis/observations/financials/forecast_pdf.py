@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from baibai_engine.machine_analysis.observations.financials.forecast_units import (
+    ForecastDividendSplitBasis,
     ForecastEpsSplitBasis,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
@@ -36,6 +37,10 @@ type Basis = Literal["consolidated", "nonconsolidated"]
 type Standard = Literal["JP", "IFRS"]
 type Metric = Literal["sales", "operating_profit", "ordinary_profit", "profit", "eps"]
 _DATE = r"(\d{4})年(\d{1,2})月(\d{1,2})日"
+_CONTINUED_ORDINARY_SPLIT_PLAN = (
+    _DATE + r"(?:を効力発生日として、|付で)普通株式(\d+)株につき(\d+)株の割合で株式分割"
+    r"(?:を実施する予定です。|を行う予定です。|を行うことを決議いたしました。|を行います。)"
+)
 _NUMBER = r"[△−-]?\d[\d,]*(?:\.\d+)?"
 _CELL = rf"{_NUMBER}(?:\s*[~〜～]\s*{_NUMBER})?"
 _JP_FIELDS: tuple[Metric, ...] = ("sales", "operating_profit", "ordinary_profit", "profit", "eps")
@@ -69,6 +74,7 @@ class ForecastPdfEvidence(BaseModel):
     bounds: tuple[ForecastBound, ...] = ()
     rounding: Literal["truncate_below_unit", "round_to_unit", "unspecified"] = "unspecified"
     eps_split_basis: ForecastEpsSplitBasis | None = None
+    dividend_split_basis: ForecastDividendSplitBasis | None = None
     reference_on: date | None = None
     evidence_page: int | None = None
     extractor_revision: str = REVISION
@@ -253,10 +259,7 @@ def _two_page_split_point(
         not in first_compact
     ):
         return None
-    plan = (
-        _DATE + r"(?:を効力発生日として、|付で)普通株式(\d+)株につき(\d+)株の割合で株式分割"
-        r"(?:を実施する予定です。|を行う予定です。|を行うことを決議いたしました。|を行います。)"
-    )
+    plan = _CONTINUED_ORDINARY_SPLIT_PLAN
     yen_sen = r"([△−-]?\d[\d,]*)円(\d{2})銭"
 
     if basis == "nonconsolidated":
@@ -368,7 +371,70 @@ def _two_page_split_point(
     )
 
 
+def _annual_dividend_split(
+    first: str, *, published: date, end: date
+) -> ForecastDividendSplitBasis | None:
+    # 配当欄の明示年額だけ。期末予想の額や中間と期末の合算は年額としない。
+    section = first.partition("2.配当の状況")[2]
+    section = re.split(r"3\.\d{4}年\d{1,2}月期の(?:連結|個別)?業績予想\(", section, maxsplit=1)[0]
+    if "直近に公表されている配当予想からの修正の有無:有" not in section:
+        return None
+    plans = list(re.finditer(_CONTINUED_ORDINARY_SPLIT_PLAN, section))
+    year = rf"{end.year}年0?{end.month}月期\(予想\)"
+    terminal = r"\d[\d,]*円(?:\d{2}銭)?"
+    annual = r"(\d[\d,]*)円(?:(\d{2})銭)?となります。"
+    prefixes = (
+        (
+            rf"{year}の1株当たり期末配当金については、株式分割の影響を考慮した金額を記載し、"
+            r"年間配当金合計は「-」として記載しております。なお、株式分割の影響を考慮しない場合の"
+            rf"期末配当金の金額は{terminal}、年間配当金合計の金額は"
+        ),
+        (
+            rf"{year}の1株当たり期末配当金については、当該株式分割を考慮した金額を記載し、"
+            r"年間配当金合計は「-」と記載しております。なお、当該株式分割を考慮しない場合の"
+            rf"{year}の1株当たり年間配当金は"
+        ),
+        (
+            rf"{year}の1株当たり期末配当金については、当該株式分割の影響を考慮した金額を記載し、"
+            r"年間配当金合計は「-」と記載しています。(?:当該)?株式分割を考慮しない場合の"
+            rf"{year}の期末配当金は{terminal}、年間配当金は"
+        ),
+    )
+    notes = [note for prefix in prefixes for note in re.finditer(prefix + annual, section)]
+    if len(plans) != 1 or len(notes) != 1 or plans[0].end() > notes[0].start():
+        return None
+    plan, note = plans[0], notes[0]
+    try:
+        effective_on = _day(plan.groups()[:3])
+    except ValueError:
+        return None
+    before_units, after_units = int(plan[4]), int(plan[5])
+    if not (published < effective_on <= end and 0 < before_units < after_units):
+        return None
+    return ForecastDividendSplitBasis(
+        annual_before_split_yen=_numeric(f"{note[1]}.{note[2] or '00'}"),
+        effective_on=effective_on,
+        before_units=before_units,
+        after_units=after_units,
+    )
+
+
 def extract_forecast_pages(base: ForecastPdfEvidence, pages: Sequence[str]) -> ForecastPdfEvidence:
+    """Read the earnings table and the independent, explicit annual dividend note."""
+    evidence = _extract_earnings_forecast_pages(base, pages)
+    dividend = (
+        _annual_dividend_split(
+            _compact(pages[0]), published=evidence.published_on, end=evidence.period_end
+        )
+        if pages and evidence.published_on is not None and evidence.period_end is not None
+        else None
+    )
+    return evidence.model_copy(update={"dividend_split_basis": dividend})
+
+
+def _extract_earnings_forecast_pages(
+    base: ForecastPdfEvidence, pages: Sequence[str]
+) -> ForecastPdfEvidence:
     """明示された通期の表・撤回・予想対象変更のみを観測する。未知の文面は推測しない。"""
     try:
         if not pages:
