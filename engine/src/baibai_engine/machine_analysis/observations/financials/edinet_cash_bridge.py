@@ -76,6 +76,9 @@ def _archive_available(receipt: ArchiveMetadata, cutoff: datetime) -> bool:
 
 
 type SourceFieldRequest = tuple[str, str]
+type SourceLabelRequest = tuple[str, str]
+
+_EXACT_CONTEXT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
 
 def source_field_requests(values: Sequence[Sequence[str]]) -> tuple[SourceFieldRequest, ...]:
@@ -85,11 +88,24 @@ def source_field_requests(values: Sequence[Sequence[str]]) -> tuple[SourceFieldR
         concept, context = value
         if not re.fullmatch(
             r"(?:jpcrp_cor|jppfs_cor|jpigp_cor|jpdei_cor):[A-Za-z_][A-Za-z0-9_.-]*", concept
-        ) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", context):
+        ) or not _EXACT_CONTEXT.fullmatch(context):
             raise ValueError("EDINET source fields require an exact standard QName and context")
         key = (concept, context)
         if key in requests:
             raise ValueError("duplicate EDINET source field request")
+        requests.append(key)
+    return tuple(requests)
+
+
+def source_label_requests(values: Sequence[Sequence[str]]) -> tuple[SourceLabelRequest, ...]:
+    """Search a literal reported label within an exact context of one selected original."""
+    requests = []
+    for label, context in values:
+        if not label.strip() or not _EXACT_CONTEXT.fullmatch(context):
+            raise ValueError("EDINET source labels require nonempty literal text and exact context")
+        key = (label, context)
+        if key in requests:
+            raise ValueError("duplicate EDINET source label request")
         requests.append(key)
     return tuple(requests)
 
@@ -151,8 +167,9 @@ def read_selected_edinet_fields(
     cutoff: datetime,
     requests: tuple[SourceFieldRequest, ...],
     pinned_source: Filing | None = None,
+    labels: tuple[SourceLabelRequest, ...] = (),
 ) -> dict[str, object] | None:
-    """Exact raw cells in the selected statement, never values for a model."""
+    """Exact keys and literal label matches in the selected statement, not model inputs."""
     receipt = reader.archives.metadata(doc_id, 5)
     if (
         doc_id != reader.selected_doc_id
@@ -233,6 +250,10 @@ def read_selected_edinet_fields(
         "期間・時点": "reported_period_or_instant",
         "単位": "reported_unit_label",
     }
+
+    def reported_cell(row: Mapping[str, str]) -> dict[str, str]:
+        return {name: row[column] for column, name in columns.items() if column in row}
+
     return {
         "ticker": ticker,
         "issuer": issuer,
@@ -255,13 +276,31 @@ def read_selected_edinet_fields(
                 "source_concept": concept,
                 "source_context": context,
                 "rows": [
-                    {label: row[key] for key, label in columns.items() if key in row}
+                    reported_cell(row)
                     for row in rows
                     if row["要素ID"] == concept and row["コンテキストID"] == context
                 ],
             }
             for concept, context in requests
         ],
+        **(
+            {
+                "label_matches": [
+                    {
+                        "source_label_contains": label,
+                        "source_context": context,
+                        "rows": [
+                            {"source_concept": row["要素ID"], **reported_cell(row)}
+                            for row in rows
+                            if row["コンテキストID"] == context and label in row.get("項目名", "")
+                        ],
+                    }
+                    for label, context in labels
+                ]
+            }
+            if labels
+            else {}
+        ),
         "read_semantics": "exact_reported_cells_not_interpreted_facts",
     }
 

@@ -621,6 +621,7 @@ def test_full_multi_evidence_restores_each_issuer_and_owned_context_once(
     for option in (
         ["--edinet-cash-flow"],
         ["--edinet-source-field", "jppfs_cor:PurchaseOfSoftwareInvCF", "InterimDuration"],
+        ["--edinet-source-label", "自己株式", "InterimDuration"],
     ):
         assert main([*args, "--subject", first, "--subject", second, *option]) == 1
         out = capsys.readouterr()

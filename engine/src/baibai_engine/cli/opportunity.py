@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     )
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         SourceFieldRequest,
+        SourceLabelRequest,
     )
 
 from pydantic import ValidationError
@@ -67,6 +68,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("QNAME", "CONTEXT"),
         help="read exact reported cells in the selected retained JP annual/interim EDINET source; "
         "repeat for specific fields",
+    )
+    evidence.add_argument(
+        "--edinet-source-label",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("LABEL", "CONTEXT"),
+        help="find actual reported labels containing this literal text in an exact context "
+        "of the selected retained JP EDINET source",
     )
     jp_close = commands.add_parser(
         "retained-jp-close",
@@ -347,6 +357,7 @@ def _edinet_research_evidence(
     *,
     include_cash: bool,
     requests: tuple[SourceFieldRequest, ...],
+    labels: tuple[SourceLabelRequest, ...],
 ) -> dict[str, object]:
     from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
     from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -372,7 +383,7 @@ def _edinet_research_evidence(
     document_type = financial.get("edinet_document_type") if isinstance(financial, dict) else None
     selected = (
         _selected_edinet_source(financial, document_type)
-        if requests and isinstance(document_type, str)
+        if (requests or labels) and isinstance(document_type, str)
         else None
     )
     source_fields = None
@@ -436,6 +447,7 @@ def _edinet_research_evidence(
                                     cutoff=scope.evaluation_time,
                                     requests=requests,
                                     pinned_source=pinned,
+                                    labels=labels,
                                 )
                             if source_fields is not None:
                                 source_fields["source_selection_at"] = fixed.selected_at.isoformat()
@@ -520,7 +532,7 @@ def _edinet_research_evidence(
         if include_cash
         else {}
     )
-    if requests:
+    if requests or labels:
         out["reported_edinet_source_fields"] = source_fields
         if source_fields is None:
             out["edinet_source_fields_unavailable"] = field_reason
@@ -539,13 +551,16 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
     )
 
     requests: tuple[SourceFieldRequest, ...] = ()
-    if args.edinet_source_field:
+    labels: tuple[SourceLabelRequest, ...] = ()
+    if args.edinet_source_field or args.edinet_source_label:
         from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
             source_field_requests,
+            source_label_requests,
         )
 
         requests = source_field_requests(args.edinet_source_field)
-    edinet_options = args.edinet_cash_flow or bool(requests)
+        labels = source_label_requests(args.edinet_source_label)
+    edinet_options = args.edinet_cash_flow or bool(requests or labels)
     subjects = tuple(args.subject)
     multiple = len(subjects) > 1
     if len(set(subjects)) != len(subjects):
@@ -607,7 +622,11 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             **issuer_notes(subject, scope.models),
             **(
                 _edinet_research_evidence(
-                    scope, financial, include_cash=args.edinet_cash_flow, requests=requests
+                    scope,
+                    financial,
+                    include_cash=args.edinet_cash_flow,
+                    requests=requests,
+                    labels=labels,
                 )
                 if edinet_options
                 else {}
@@ -654,7 +673,11 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 ),
                 **(
                     _edinet_research_evidence(
-                        metadata, model, include_cash=args.edinet_cash_flow, requests=requests
+                        metadata,
+                        model,
+                        include_cash=args.edinet_cash_flow,
+                        requests=requests,
+                        labels=labels,
                     )
                     if edinet_options
                     else {}
