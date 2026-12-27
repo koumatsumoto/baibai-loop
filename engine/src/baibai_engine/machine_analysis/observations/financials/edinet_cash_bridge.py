@@ -176,6 +176,9 @@ _COMBINED_EQUIPMENT_CONCEPTS = {
     "IFRS": "jpigp_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCFIFRS",
 }
 
+# A named software acquisition is not the total of all intangible acquisitions.
+_SOFTWARE_ACQUISITION_CONCEPT = "jppfs_cor:PurchaseOfSoftwareInvCF"
+
 
 # Explicit capital allocation lines from retained type=5 statements. Unlike
 # equipment acquisition, these are distinct investing/financing uses of cash.
@@ -299,6 +302,7 @@ class Period(BaseModel):
     reported_working_capital_amounts: dict[str, int]
     reported_capital_allocation_amounts: dict[str, int]
     reported_combined_equipment_amounts: dict[str, int]
+    reported_software_acquisition_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -311,6 +315,21 @@ def _capital_allocation_detail(concept: str, amount: int) -> dict[str, object]:
     return {"source_concept": concept, "amount_jpy": amount, "kind": kind, "role": role}
 
 
+def _equipment_details(
+    amounts: dict[str, int], context: str, semantics: str
+) -> list[dict[str, object]]:
+    return [
+        {
+            "source_concept": concept,
+            "source_context": context,
+            "amount_jpy": amount,
+            "role": "investing",
+            "read_semantics": semantics,
+        }
+        for concept, amount in amounts.items()
+    ]
+
+
 def _period_payload(period: Period) -> dict[str, object]:
     return {
         **period.model_dump(
@@ -320,6 +339,7 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "reported_working_capital_amounts",
                 "reported_capital_allocation_amounts",
                 "reported_combined_equipment_amounts",
+                "reported_software_acquisition_amounts",
             },
         ),
         "reported_cash_facts": [
@@ -343,18 +363,24 @@ def _period_payload(period: Period) -> dict[str, object]:
         ),
         **(
             {
-                "reported_combined_equipment_facts": [
-                    {
-                        "source_concept": concept,
-                        "source_context": period.context,
-                        "amount_jpy": amount,
-                        "role": "investing",
-                        "read_semantics": "reported_combined_line_not_additive_or_ttm",
-                    }
-                    for concept, amount in period.reported_combined_equipment_amounts.items()
-                ]
+                "reported_combined_equipment_facts": _equipment_details(
+                    period.reported_combined_equipment_amounts,
+                    period.context,
+                    "reported_combined_line_not_additive_or_ttm",
+                )
             }
             if period.reported_combined_equipment_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_software_acquisition_facts": _equipment_details(
+                    period.reported_software_acquisition_amounts,
+                    period.context,
+                    "reported_named_line_not_total_intangible_or_additive_or_ttm",
+                )
+            }
+            if period.reported_software_acquisition_amounts
             else {}
         ),
         **(
@@ -455,6 +481,11 @@ def _periods(
             reported_combined_equipment_amounts=exact_jpy_amounts(
                 rows, (_COMBINED_EQUIPMENT_CONCEPTS[standard],), context, _integer_amount
             ),
+            reported_software_acquisition_amounts=exact_jpy_amounts(
+                rows, (_SOFTWARE_ACQUISITION_CONCEPT,), context, _integer_amount
+            )
+            if standard == "Japan GAAP"
+            else {},
         )
 
     bounds = None

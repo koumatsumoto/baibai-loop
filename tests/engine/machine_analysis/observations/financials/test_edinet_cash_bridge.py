@@ -203,6 +203,7 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         extra_rows=[
             (cash_concept, "InterimInstant" + suffix, "JPY", "425"),
             (allocation[0], "InterimDuration" + suffix, "JPY", "-60"),
+            (_SOFTWARE, "InterimDuration" + suffix, "JPY", "-7"),
             (
                 _COMBINED_IFRS if standard == "IFRS" else _COMBINED_JGAAP,
                 "InterimDuration" + suffix,
@@ -330,6 +331,12 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         )
     ]
     assert "reported_capital_allocation_facts" not in cf["periods"]["annual"]
+    if standard == "Japan GAAP":
+        assert interim["reported_software_acquisition_facts"] == [
+            _software_fact("InterimDuration" + suffix, -7)
+        ]
+    else:
+        assert "reported_software_acquisition_facts" not in interim
     if standard == "IFRS":
         assert interim["reported_working_capital_facts"] == [
             {
@@ -1021,6 +1028,151 @@ def test_combined_equipment_preserves_zero_and_does_not_fill_invalid_facts(
     assert result["arithmetic_fcf"] == 115
 
 
+_SOFTWARE = "jppfs_cor:PurchaseOfSoftwareInvCF"
+
+
+def _software_fact(context, amount):
+    return {
+        "source_concept": _SOFTWARE,
+        "source_context": context,
+        "amount_jpy": amount,
+        "role": "investing",
+        "read_semantics": "reported_named_line_not_total_intangible_or_additive_or_ttm",
+    }
+
+
+def test_actual_8150_named_software_spending_keeps_periods_and_old_cash_bridge(
+    tmp_path, monkeypatch
+):
+    # Actual native source rows; identity, reduced ZIP and clocks below are
+    # fixture inputs, not the original archive. FY models the legacy metadata.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    originals, filings = [], []
+    for doc, submitted in (
+        ("S100YCKF", "2026-06-18T09:03:00+09:00"),
+        ("S100ZBKS", "2026-11-06T09:08:00+09:00"),
+    ):
+        raw = _quoted_statement_excerpt(
+            doc, identity={"EDINETCode": "E00000", "SecurityCode": "81500"}, periods={}
+        )
+        item = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        if doc == "S100YCKF":
+            item = NativeArchive(item.metadata.model_copy(update={"received_at_utc": None}), raw)
+        originals.append(item)
+        filings.append(
+            Filing(
+                doc_id=doc,
+                sha256=item.metadata.sha256,
+                submitted_at=datetime.fromisoformat(submitted),
+            )
+        )
+    archives = native.publish(originals)
+    sources = CashBridgeSources(annual=filings[0], interim=filings[1])
+
+    def read():
+        result = read_cash_bridge("8150", sources, archives, basis="consolidated", cutoff=AT)
+        assert result is not None
+        return result
+
+    result = read()
+    with monkeypatch.context() as old:
+        old.setattr(owner, "_SOFTWARE_ACQUISITION_CONCEPT", "issuer:Unobserved")
+        baseline = read()
+    for key, context, start, end, amount in (
+        ("annual", "CurrentYearDuration", "2025-04-01", "2026-03-31", -247_000_000),
+        ("interim", "InterimDuration", "2026-04-01", "2026-09-30", -63_000_000),
+        ("comparative_interim", "Prior1InterimDuration", "2025-04-01", "2025-09-30", -105_000_000),
+    ):
+        period = result["periods"][key]
+        assert (period["start"], period["end"]) == (start, end)
+        assert period.pop("reported_software_acquisition_facts") == [
+            _software_fact(context, amount)
+        ]
+        assert "reported_software_acquisition_amounts" not in period
+    assert result == baseline
+    assert result["operating_cash_flow"] == 8_564_000_000
+    assert result["intangible_acquisitions"] is None
+    assert result["arithmetic_fcf"] is None
+    assert (
+        read_cash_bridge(
+            "8150", sources, archives, basis="consolidated", cutoff=AT - timedelta(microseconds=1)
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [("Japan GAAP", "consolidated"), ("Japan GAAP", "non_consolidated"), ("IFRS", "consolidated")],
+)
+def test_software_observation_does_not_change_acquisition_totals_or_broaden_scope(
+    tmp_path, monkeypatch, standard, basis
+):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        extra_rows=[
+            (_SOFTWARE, "InterimDuration" + suffix, "JPY", "-15"),
+            (_SOFTWARE, "InterimDuration" + suffix, "JPY", "-15"),
+            (_SOFTWARE, "InterimDuration" + other_scope, "JPY", "-999"),
+            (_SOFTWARE, "InterimInstant" + suffix, "JPY", "-999"),
+            ("issuer:PurchaseOfSoftwareInvCF", "InterimDuration" + suffix, "JPY", "-999"),
+            (_COMBINED_JGAAP, "InterimDuration" + suffix, "JPY", "-17"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    current = result["periods"]["interim"]
+    if standard == "Japan GAAP":
+        assert current["reported_software_acquisition_facts"] == [
+            _software_fact("InterimDuration" + suffix, -15)
+        ]
+        assert current["reported_combined_equipment_facts"] == [
+            _combined_equipment_fact(_COMBINED_JGAAP, "InterimDuration" + suffix, -17)
+        ]
+    else:
+        assert "reported_software_acquisition_facts" not in current
+    assert "reported_software_acquisition_facts" not in result["periods"]["annual"]
+    assert "reported_software_acquisition_facts" not in result["periods"]["comparative_interim"]
+    assert "reported_software_acquisition_facts" not in result
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([("JPY", "-")], 0),
+        ([("JPY", "900")], 900),  # keep the reported sign, never infer a spending magnitude
+        ([("JPY", "－")], None),
+        ([("JPY", "-9"), ("JPY", "-10")], None),
+        ([("JPY", "-9"), ("JPY", "－")], None),
+        ([("JPY", "-9"), ("USD", "-9")], None),
+    ],
+)
+def test_software_reported_sign_zero_and_conflicts(tmp_path, monkeypatch, rows, expected):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[(_SOFTWARE, "InterimDuration", unit, value) for unit, value in rows],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    current = result["periods"]["interim"]
+    if expected is None:
+        assert "reported_software_acquisition_facts" not in current
+    else:
+        assert current["reported_software_acquisition_facts"] == [
+            _software_fact("InterimDuration", expected)
+        ]
+    assert result["arithmetic_fcf"] == 115
+
+
 def test_inpex_actual_reported_capital_allocation_is_not_capex_or_ttm(tmp_path, monkeypatch):
     # The scope and dates of the 1605 annual and interim source documents were
     # checked separately using their type=1 context and filing metadata. The
@@ -1173,6 +1325,16 @@ def test_jt_nil_remains_missing_and_jgaap_bond_redemption_keeps_sign():
             True,
             "reported_combined_equipment_facts",
             -151_000_000,
+        ),
+        (
+            "S100YCKF",
+            "8150",
+            "Japan GAAP",
+            "2025-04-01",
+            "2026-03-31",
+            False,
+            "reported_software_acquisition_facts",
+            -247_000_000,
         ),
     ],
 )
