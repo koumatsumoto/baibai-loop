@@ -82,23 +82,13 @@ def build_saved_tender_offer_exits_command(
             if not any(receipt.doc_date <= asof_date for receipt in list_evidence.receipts):
                 raise EDINETProviderError("saved EDINET list input is unavailable at the cutoff")
 
-            def read_blocks(doc_id: str) -> Mapping[str, str]:
-                try:
-                    blocks = read_tender_offer_blocks(fixed.archives.read_csv_zip(doc_id))
-                except TenderOfferError as error:
-                    # A failed source decode must not retract previously usable exits.
-                    raise EDINETProviderError(
-                        "saved EDINET tender-offer CSV is unreadable"
-                    ) from error
-                if not blocks:
-                    raise EDINETProviderError("saved EDINET tender-offer CSV is unavailable")
-                return blocks
-
             result = _store_and_report_exits(
                 sqlite_path=sqlite_path,
                 calculate=lambda: derive_tender_offer_exit_values(
                     sqlite_path,
-                    read_blocks=read_blocks,
+                    read_blocks=lambda doc_id: _required_tender_offer_blocks(
+                        fixed.archives.read_csv_zip(doc_id)
+                    ),
                     asof=asof_date,
                     edinet_sqlite_path=documents,
                 ),
@@ -118,6 +108,17 @@ def build_saved_tender_offer_exits_command(
         return 1
 
 
+def _required_tender_offer_blocks(content: bytes) -> Mapping[str, str]:
+    """Unreadable originals must not retract exits; decoded but inconclusive evidence can."""
+    try:
+        blocks = read_tender_offer_blocks(content)
+    except TenderOfferError as error:
+        raise EDINETProviderError("EDINET tender-offer CSV is unreadable") from error
+    if not blocks:
+        raise EDINETProviderError("EDINET tender-offer CSV is unavailable")
+    return blocks
+
+
 def refresh_tender_offer_exits_command(
     *,
     sqlite_path: Path,
@@ -129,7 +130,7 @@ def refresh_tender_offer_exits_command(
 
     def acquire_and_read(doc_id: str) -> Mapping[str, str]:
         # The returned bytes are already retained; a separate reader can predate acquisition.
-        return read_tender_offer_blocks(download_csv_zip(doc_id))
+        return _required_tender_offer_blocks(download_csv_zip(doc_id))
 
     return _store_and_report_exits(
         sqlite_path=sqlite_path,
