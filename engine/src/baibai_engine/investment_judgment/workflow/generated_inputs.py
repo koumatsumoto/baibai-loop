@@ -506,7 +506,7 @@ def evidence_notes(
 
 
 def _project_market_context(
-    source: dict[str, JsonValue], *, full_result_ref: str
+    source: dict[str, JsonValue], *, generation_id: str, subject: str
 ) -> dict[str, JsonValue]:
     """Share repeated reading semantics only in the L3 display; saved input stays exact."""
     payload = deepcopy(source)
@@ -536,7 +536,11 @@ def _project_market_context(
     reading["read_semantics_inheritance"] = (
         "Each series inherits reading.read_semantics; its read_semantics keys override."
     )
-    payload["full_result_ref"] = full_result_ref
+    payload["generation_model_ref"] = {
+        "generation_id": generation_id,
+        "subject": subject,
+        "model_id": "market_context",
+    }
     return payload
 
 
@@ -605,21 +609,18 @@ def project_generated_inputs(
     securities: dict[str, object] = {}
     shared_subjects: dict[str, object] = {}
     plan = saved.subject_plan
-    # 同じ銘柄群を走査し直さず、原本の添字をそのままJSON参照に使う。
-    by_subject: dict[str, list[tuple[int, GeneratedModel]]] = {}
-    for index, model in enumerate(saved.models):
-        by_subject.setdefault(model.subject, []).append((index, model))
+    # 保存済みの銘柄別モデルを一度集め、参照にはその固定モデルIDを使う。
+    by_subject: dict[str, list[GeneratedModel]] = {}
+    for model in saved.models:
+        by_subject.setdefault(model.subject, []).append(model)
     for ticker in saved.subjects:
         definition = plan.get(ticker)
         scope = "stock" if definition is None else definition.scope
         models: dict[str, JsonValue] = {}
         revisions: dict[str, str] = {}
-        financial_index = None
         available: set[str] = set()
-        for index, model in by_subject.get(ticker, ()):
+        for model in by_subject.get(ticker, ()):
             available.add(model.model_id)
-            if model.model_id == "company_financials":
-                financial_index = index
             payload: dict[str, JsonValue]
             if scope == "stock" and model.model_id == "company_growth":
                 # 銘柄調査は保存済みの成長モデルを読む。型を確かめても原文は再シリアライズしない。
@@ -627,7 +628,7 @@ def project_generated_inputs(
                 payload = deepcopy(model.payload)
             elif model.model_id == "market_context":
                 payload = _project_market_context(
-                    model.payload, full_result_ref=f"/inputs/generation/models/{index}/payload"
+                    model.payload, generation_id=saved.generation_id, subject=model.subject
                 )
             elif scope == "stock" and model.model_id == "external_assessment":
                 payload = deepcopy({k: v for k, v in model.payload.items() if k != "tradingview"})
@@ -650,13 +651,12 @@ def project_generated_inputs(
             values = financial.get("financial") if isinstance(financial, dict) else None
             if isinstance(financial, dict) and isinstance(values, dict):
                 detail = saved.market == "JP" and ticker in detail_targets
-                if (
-                    _label_financial_ratios(values, limit, detail=detail)
-                    and financial_index is not None
-                ):
-                    financial["full_result_ref"] = (
-                        f"/inputs/generation/models/{financial_index}/payload"
-                    )
+                if _label_financial_ratios(values, limit, detail=detail):
+                    financial["generation_model_ref"] = {
+                        "generation_id": saved.generation_id,
+                        "subject": ticker,
+                        "model_id": "company_financials",
+                    }
         row["generation_scope_status"] = (
             "outside_generation_scope" if definition is None else "planned"
         )

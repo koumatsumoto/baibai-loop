@@ -329,18 +329,6 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
         project_generated_inputs(models, detail_targets=detail_targets),
     )
     for model in models.models:
-        if model.model_id == "company_growth" and model.subject in detail_targets:
-            # 明示詳細は完全な原文で、省略した表示への参照はない。
-            continue
-        if model.model_id not in {"company_financials", "company_growth", "market_context"}:
-            continue
-        group = (
-            "securities"
-            if models.subject_plan[model.subject].scope == "stock"
-            else "shared_subjects"
-        )
-        payload = model_inputs[group][model.subject]["models"][model.model_id]
-        projected = payload.pop("full_result_ref", None) is not None
         if (
             model.model_id == "company_financials"
             and models.market == "JP"
@@ -352,12 +340,16 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             if isinstance(values, dict):
                 security.update(reported_cash_flow_notes(models, model, values))
         if model.model_id == "market_context" and model.subject in detail_targets:
-            projected |= _withhold_unclassified_sector_peer(payload)
-        if projected:
-            # A slice index need not match the full Generation's model order.
-            payload["generation_model_ref"] = {
-                "generation_id": models.generation_id,
-                "subject": model.subject,
-                "model_id": model.model_id,
-            }
+            group = (
+                "securities"
+                if models.subject_plan[model.subject].scope == "stock"
+                else "shared_subjects"
+            )
+            payload = model_inputs[group][model.subject]["models"][model.model_id]
+            if _withhold_unclassified_sector_peer(payload):
+                payload["generation_model_ref"] = {
+                    "generation_id": models.generation_id,
+                    "subject": model.subject,
+                    "model_id": model.model_id,
+                }
     return model_inputs
