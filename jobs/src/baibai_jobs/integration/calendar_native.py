@@ -236,6 +236,39 @@ def saved_interval(saved: InputSnapshot) -> tuple[date, date]:
     return first, last
 
 
+def read_verified_saved_calendar(
+    store: ObjectStore,
+    saved: InputSnapshot,
+    *,
+    days: Sequence[date],
+    through: datetime | None = None,
+    received_at_by_request: dict[str, datetime | None] | None = None,
+) -> dict[str, Any]:
+    """Verify only the requested civil days against the saved calendar originals."""
+    descriptor = _descriptor(saved)
+    summary = descriptor["summary"]
+    assert isinstance(summary, dict)
+    clock = datetime.fromisoformat(_verification_clock(descriptor))
+    if summary.get("projection_revision") != CALENDAR_PROJECTION_REVISION:
+        raise ValueError("saved calendar projection revision does not match this reader")
+    if clock.utcoffset() is None or (through is not None and clock > through):
+        raise ValueError("saved calendar is later than the selected evaluation clock")
+    selected = read_calendar_input(store, descriptor, days=days)
+    scopes = selected["scopes"]
+    if (
+        verify_calendar_selection(
+            store,
+            scopes=scopes,
+            receipts=selected["receipts"],
+            evaluated_at=clock,
+            received_at_by_request=received_at_by_request,
+        )
+        != scopes
+    ):
+        raise ValueError("saved calendar projection differs from its original day proof")
+    return selected
+
+
 def materialize_saved_input(
     store: ObjectStore,
     saved: InputSnapshot,
@@ -246,32 +279,15 @@ def materialize_saved_input(
 ) -> dict[str, Any]:
     """Read only the saved edition and its original packs, never a current head."""
     first, last = saved_interval(saved)
-    descriptor = _descriptor(saved)
-    summary = descriptor["summary"]
-    assert isinstance(summary, dict)
-    clock = _verification_clock(descriptor)
-    if summary.get("projection_revision") != CALENDAR_PROJECTION_REVISION:
-        raise ValueError("saved calendar projection revision does not match this reader")
     requested = interval(first, last) if days is None else days
     # Some consumers need native evidence after the last projected day (e.g. a
     # weekly balance resolved by Friday).
     verification_days = sorted(set(requested) | set(additional_evidence_days))
-    selected = read_calendar_input(store, descriptor, days=verification_days)
-    scopes = selected["scopes"]
-    if (
-        verify_calendar_selection(
-            store,
-            scopes=scopes,
-            receipts=selected["receipts"],
-            evaluated_at=datetime.fromisoformat(clock),
-        )
-        != scopes
-    ):
-        raise ValueError("saved calendar projection differs from its original day proof")
+    selected = read_verified_saved_calendar(store, saved, days=verification_days)
     return _materialize(
         market,
-        {day.isoformat(): scopes[day.isoformat()] for day in requested},
-        clock=clock,
+        {day.isoformat(): selected["scopes"][day.isoformat()] for day in requested},
+        clock=_verification_clock(_descriptor(saved)),
     )
 
 

@@ -297,6 +297,7 @@ def verify_calendar_selection(
     scopes: dict[str, Any],
     receipts: dict[str, Any],
     evaluated_at: datetime,
+    received_at_by_request: dict[str, datetime | None] | None = None,
 ) -> dict[str, Any]:
     """Prove each selected trading day or closure in one pack walk."""
     validate_calendar_scope_clock(scopes, evaluated_at)
@@ -318,6 +319,11 @@ def verify_calendar_selection(
         latest_clock = max(clocks)
         if latest_clock > evaluated_at:
             raise ValueError("calendar input contains receipts later than the evaluation clock")
+        if received_at_by_request is not None:
+            # The adopted page clock can precede a later equal confirmation.
+            received_at_by_request[attempt.request_id] = max(
+                (page.received_at for page in attempt.pages), default=None
+            )
         if (adopted := by_adopted.get(attempt.request_id)) is None:
             continue
         content = complete_request_with_content(attempt.pages)

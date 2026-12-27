@@ -20,6 +20,7 @@ from typing import Any
 
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
+from baibai_engine.data_collection.providers.jquants.contracts import JQuantsRequest
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     full_day_request_packs,
     require_visible_full_day_scopes,
@@ -31,8 +32,11 @@ from baibai_engine.data_collection.providers.jquants.price_native import (
     price_pack_read_order,
     read_price_requests,
 )
-from baibai_engine.machine_analysis.generation.calendar_inputs import VerifiedCalendarInput
-from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
+from baibai_engine.machine_analysis.generation.calendar_inputs import (
+    VerifiedCalendarInput,
+    calendar_day_session,
+)
+from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata, InputSnapshot
 from baibai_engine.machine_analysis.generation.price_inputs import (
     PRICE_PROJECTION_REVISION,
     SavedPriceProjectionRevisionMismatch,
@@ -42,7 +46,8 @@ from baibai_engine.machine_analysis.generation.price_inputs import (
     retain_price_input,
     with_calendar_closures,
 )
-from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+from baibai_engine.machine_analysis.generation.query import stream_generation_subjects
+from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows, code_quality
 from baibai_engine.machine_analysis.observations.prices.from_l1 import (
     PRICE_BAR_SCHEMA,
     PriceDay,
@@ -54,11 +59,15 @@ from baibai_engine.machine_analysis.observations.prices.from_l1 import (
 from baibai_engine.machine_analysis.observations.prices.jquants_normalization import (
     normalize_daily_bars,
 )
+from baibai_engine.machine_analysis.observations.prices.price_observation import classify_price_day
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
 from baibai_engine.storage.snapshots.models import CoverageStatus
 from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
+from baibai_jobs.integration.calendar_native import read_verified_saved_calendar, saved_interval
 from baibai_jobs.integration.native_projection_cache import require_native_source_layout
 
 _PRICE_PACK_PREFETCH = 3
@@ -473,6 +482,218 @@ def rebuild(
     return result
 
 
+# Only explicitly requested native fields, including absent-vs-null and source code.
+_SELECTED_PRICE_FIELDS = ("Code", "Date", "O", "H", "L", "C", "Vo", "Va", "AdjFactor", "ExRT")
+
+
+def _selected_rows(
+    records: Sequence[dict[str, Any]], projection: PriceDay | None, tickers: Sequence[str]
+) -> list[dict[str, Any]]:
+    by_ticker: dict[str, list[dict[str, Any]]] = {ticker: [] for ticker in tickers}
+    for raw in records:
+        ticker, status = code_quality(raw.get("Code"), require_text=True)
+        if status == "ok" and ticker is not None and ticker in by_ticker:
+            by_ticker[ticker].append(raw)
+    projected = {} if projection is None else {row[0]: row for row in projection.rows}
+    rows = []
+    for ticker, originals in by_ticker.items():
+        row = projected.get(ticker)
+        if projection is None:
+            state = "unavailable"
+        elif row is None:
+            state = "invalid" if originals else "missing"
+        elif len(originals) > 1 and normalize_daily_bars(originals).rejected_count:
+            # An invalid competing row for this very ticker is not a proven
+            # unique observation. Unrelated rejected rows do not erase a valid one.
+            state = "invalid"
+        else:
+            state = classify_price_day(row[2:8])
+        rows.append(
+            {
+                "ticker": ticker,
+                "state": state,
+                "reported_rows": [
+                    {field: raw[field] for field in _SELECTED_PRICE_FIELDS if field in raw}
+                    for raw in originals
+                ],
+            }
+        )
+    return rows
+
+
+def _unavailable_rows(tickers: Sequence[str]) -> list[dict[str, Any]]:
+    return [{"ticker": ticker, "state": "unavailable", "reported_rows": []} for ticker in tickers]
+
+
+def selected_price_window(
+    store: ObjectStore,
+    metadata: GenerationMetadata,
+    *,
+    tickers: Sequence[str],
+    start: date,
+    end: date,
+    known_at: datetime,
+) -> dict[str, Any]:
+    """Read literal prices from one fixed JP generation, not a new price projection."""
+    tickers = tuple(normalize_ticker(ticker) for ticker in tickers)
+    if not tickers or len(set(tickers)) != len(tickers):
+        raise ValueError("selected price window requires distinct tickers")
+    if (
+        metadata.market != "JP"
+        or known_at.utcoffset() is None
+        or metadata.evaluation_time > known_at
+        or end > metadata.as_of
+    ):
+        raise ValueError("selected price window is outside its fixed JP evaluation")
+    days = _days(start, end)
+    price, calendar = metadata.inputs.get("price"), metadata.inputs.get("calendar")
+    if price is None or calendar is None:
+        raise ValueError("selected price window requires saved price and calendar inputs")
+    fixed, (first, last) = rehydrate_price_input(price)
+    calendar_first, calendar_last = saved_interval(calendar)
+    descriptor = fixed.as_saved_record()["descriptor"]
+    price_as_of = descriptor.get("as_of")
+    if not isinstance(price_as_of, str) or not max(first, calendar_first) <= start <= end <= min(
+        last, calendar_last, date.fromisoformat(price_as_of)
+    ):
+        raise ValueError("selected price window is outside its saved input intervals")
+
+    # Both descriptors and the requested range are fixed before any original read.
+    calendar_clocks: dict[str, datetime | None] = {}
+    calendar_selection = read_verified_saved_calendar(
+        store,
+        calendar,
+        days=days,
+        through=metadata.evaluation_time,
+        received_at_by_request=calendar_clocks,
+    )
+    selection = read_price_input(store, descriptor, days=days)
+    scopes, receipts = selection["scopes"], selection["receipts"]
+    require_visible_full_day_scopes(scopes.values(), metadata.evaluation_time)
+    identities: dict[str, str] = {}
+    for day, scope in scopes.items():
+        for role in ("adopted", "failure", "held"):
+            if (identity := scope.get(role)) and identities.setdefault(identity, day) != day:
+                raise ValueError("price receipt belongs to multiple selected days")
+    projections: dict[str, dict[str, Any]] = {
+        day.isoformat(): {
+            "projection_status": "unavailable",
+            "complete": False,
+            "rows": _unavailable_rows(tickers),
+        }
+        for day in days
+    }
+    price_receipts: dict[str, Any] = {}
+
+    # The existing reader groups every requested identity by its immutable pack in
+    # one walk. Rebuild a single adopted request at a time, keeping only requested
+    # rows, not a year's worth of decoded all-market bodies. For ordinary small
+    # requests reuse the decoded records supplied by the native owner.
+    pending: tuple[str, JQuantsRequest, list[dict[str, Any]]] | None = None
+
+    def capture(identity: str, request: JQuantsRequest, records: list[dict[str, Any]]) -> None:
+        nonlocal pending
+        pending = identity, request, records
+
+    for item in read_price_requests(
+        store, scopes=scopes, receipts=receipts, days=days, consume=capture
+    ):
+        identity = item.request_id
+        raw_day = identities.get(identity)
+        if raw_day is None or item.first_query != {"date": raw_day}:
+            raise ValueError("price receipt differs from its selected day")
+        if item.last_received_at is None or item.last_received_at > metadata.evaluation_time:
+            raise ValueError("price receipt is later than its selected evaluation")
+        scope = scopes[raw_day]
+        request = item.request
+        held = identity == scope.get("held")
+        price_receipts[identity] = {
+            **receipts[identity],
+            "status": "held" if held else "complete" if request is not None else "incomplete",
+            "raw_verified": not held,
+            # An unsuccessful attempt can have no page receipt. Do not manufacture
+            # an observed HTTP clock from its attempt time.
+            "last_observed_at": item.last_received_at.isoformat(),
+            "received_at": request.received_at.isoformat() if request is not None else None,
+        }
+        decoded, pending = pending, None
+        if identity != scope.get("adopted") or request is None:
+            continue
+        day = date.fromisoformat(raw_day)
+        records = (
+            decoded[2]
+            if decoded is not None and decoded[0] == identity and decoded[1] is request
+            else request.records()
+        )
+        if request.received_at < cash_equity_close_at(day):
+            projections[raw_day]["projection_status"] = "provisional"
+            projections[raw_day]["rows"] = _selected_rows(records, None, tickers)
+            continue
+        prepared = PreparedDayRows("daily_bars", normalize_daily_bars)
+        prepared.consume(identity, request, records)
+        projection = rebuild_price_days((item,), days=(day,), prepared=prepared)[day]
+        if projection.request_id != identity:
+            raise ValueError("price projection differs from its selected receipt")
+        projections[raw_day] = {
+            "projection_status": projection.status,
+            "complete": not price_day_unresolved(projection, scope),
+            "rejected_count": projection.rejected_count,
+            "excluded_count": projection.excluded_count,
+            "rows": _selected_rows(records, projection, tickers),
+        }
+    if price_receipts.keys() != identities.keys():
+        raise ValueError("price receipt evidence omits selected identities")
+
+    rows = []
+    for day in days:
+        key = day.isoformat()
+        calendar_scope = calendar_selection["scopes"][key]
+        session = calendar_day_session(calendar_scope)
+        rows.append(
+            {
+                "date": key,
+                "calendar": {
+                    "state": "open"
+                    if session is True
+                    else "closed"
+                    if session is False
+                    else "unknown",
+                    "scope": calendar_scope,
+                },
+                "price": {**projections[key], "scope": scopes[key]},
+            }
+        )
+    return {
+        "market": "JP",
+        "generation_id": metadata.generation_id,
+        "as_of": metadata.as_of.isoformat(),
+        "evaluation_time": metadata.evaluation_time.isoformat(),
+        "known_at": known_at.isoformat(),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "tickers": tickers,
+        "price_basis": "unadjusted_jquants_daily",
+        "inputs": {
+            "price": price.model_dump(mode="json"),
+            "calendar": calendar.model_dump(mode="json"),
+        },
+        "price_receipts": price_receipts,
+        "calendar_receipts": {
+            identity: {
+                **receipt,
+                "raw_verified": identity in calendar_clocks,
+                "received_at": (
+                    stamp.isoformat()
+                    if (stamp := calendar_clocks.get(identity)) is not None
+                    else None
+                ),
+            }
+            for identity, receipt in calendar_selection["receipts"].items()
+        },
+        "days": rows,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs rebuild-price-native", description=__doc__)
     parser.add_argument(
@@ -483,7 +704,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--work-directory",
         type=Path,
-        required=True,
         help=(
             "Work path, not an archived head. If saved input is omitted, "
             "capture the current L1 head at startup."
@@ -491,28 +711,74 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--start", type=date.fromisoformat, required=True)
     parser.add_argument("--end", type=date.fromisoformat, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--generation-id", help="Read a selected historical window from this exact JP generation."
+    )
+    parser.add_argument("--runs-path", type=Path, help="Fixed local Runs for the selected read.")
+    parser.add_argument(
+        "--ticker", action="append", default=[], help="Selected primary issue code; repeat."
+    )
+    parser.add_argument(
+        "--known-at", type=datetime.fromisoformat, help="Explicit cutoff for the selected read."
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    selected = bool(args.generation_id or args.runs_path or args.ticker or args.known_at)
+    if selected:
+        if not (args.generation_id and args.runs_path and args.ticker and args.known_at) or (
+            args.saved_input is not None
+            or args.work_directory is not None
+            or args.output is not None
+        ):
+            parser.error(
+                "selected window requires --generation-id, --runs-path, --ticker and --known-at "
+                "only with --start/--end"
+            )
+    elif args.work_directory is None or args.output is None:
+        parser.error("whole rebuild requires --work-directory and --output")
     try:
+        metadata = None
+        if selected:
+            with stream_generation_subjects(
+                args.generation_id, subjects=(), model_ids=(), path=args.runs_path, market="JP"
+            ) as saved:
+                if saved is None:
+                    raise ValueError("selected JP generation is unavailable")
+                metadata = saved[0]
         with closing(
             Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
         ) as store:
-            if args.saved_input is not None:
-                result = rebuild_saved_input(
+            if metadata is not None:
+                result = selected_price_window(
                     store,
-                    args.saved_input.read_bytes(),
+                    metadata,
+                    tickers=args.ticker,
                     start=args.start,
                     end=args.end,
-                    output=args.output,
+                    known_at=args.known_at,
                 )
             else:
-                fixed = PriceL1(store, args.work_directory).fixed()
-                result = rebuild(store, fixed, start=args.start, end=args.end, output=args.output)
-            print(json.dumps(result))
+                assert args.work_directory is not None
+                assert args.output is not None
+                if args.saved_input is not None:
+                    result = rebuild_saved_input(
+                        store,
+                        args.saved_input.read_bytes(),
+                        start=args.start,
+                        end=args.end,
+                        output=args.output,
+                    )
+                else:
+                    fixed = PriceL1(store, args.work_directory).fixed()
+                    result = rebuild(
+                        store, fixed, start=args.start, end=args.end, output=args.output
+                    )
+            print(json.dumps(result, allow_nan=False) if selected else json.dumps(result))
     except SavedPriceProjectionRevisionMismatch as error:
         print(str(error), file=sys.stderr)
         return 1
