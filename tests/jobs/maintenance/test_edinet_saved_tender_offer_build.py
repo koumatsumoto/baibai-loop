@@ -564,3 +564,41 @@ def test_nonempty_jpx_projection_can_establish_zero_exits(
     assert read_tender_offer_exit_values(case.market) == ()
     assert not any(key.endswith(".zip") for key in case.store.get_keys)
     assert not case.store.put_keys
+
+
+@pytest.mark.parametrize("broken_doc", [RESULT, OFFER])
+@pytest.mark.parametrize("damage", ["bad_csv", "no_csv", "unresolved"])
+def test_refresh_distinguishes_unreadable_source_from_business_rejection(
+    tmp_path, monkeypatch, capsys, broken_doc, damage
+):
+    case = _case(tmp_path, monkeypatch)
+    materialize_lists(case.lists, case.market)
+    store_tender_offer_exit_values(case.market, case.expected[0])
+    before = case.market.read_bytes()
+    content = {
+        "bad_csv": zipped({"XBRL_TO_CSV/file.csv": b"\xff"}),
+        "no_csv": zipped({"notice.txt": b"not a CSV"}),
+        "unresolved": csv_zip({"test:UnknownTextBlock": "不明"}),
+    }[damage]
+    provider = Mock()
+    provider.download_csv_zip.side_effect = lambda doc: (
+        content if doc == broken_doc else case.archives.read_csv_zip(doc)
+    )
+    monkeypatch.setattr(cli, "EDINETRefresh", Mock(return_value=provider))
+    argv = _argv(case)[:-2]
+    argv[0] = "refresh-tender-offer-exits"
+    rc = jobs_main(["maintain-market", *argv])
+    captured = capsys.readouterr()
+    if damage == "unresolved":
+        assert rc == 0
+        assert "price_or_outcome_unreadable=1" in captured.out
+        assert read_tender_offer_exit_values(case.market) == ()
+    else:
+        assert rc == 1
+        assert "EDINETProviderError" in captured.err
+        assert read_tender_offer_exit_values(case.market) == case.expected[0]
+        assert case.market.read_bytes() == before
+    assert [call.args[0] for call in provider.download_csv_zip.call_args_list] == (
+        [RESULT] if broken_doc == RESULT else [RESULT, OFFER]
+    )
+    provider.close.assert_called_once_with()
