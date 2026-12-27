@@ -493,6 +493,57 @@ def _periods(
     )
 
 
+def read_annual_cash_research(
+    ticker: str,
+    archives: FixedEdinetArchives,
+    *,
+    doc_id: str,
+    submitted_at: datetime,
+    expected_period: tuple[date, date],
+    basis: str,
+    cutoff: datetime,
+) -> dict[str, object] | None:
+    """Read one already selected annual filing, separate from a cash-flow bridge."""
+    if (
+        basis not in {"consolidated", "non_consolidated"}
+        or submitted_at > cutoff
+        or not is_annual_period(*expected_period)
+    ):
+        return None
+    receipt = archives.metadata(doc_id, 5)
+    if receipt is None or not _archive_available(receipt, cutoff):
+        return None
+    source = Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at)
+    parsed = _periods(archives.read_csv_zip(doc_id), ticker, source, annual=True, basis=basis)
+    if parsed is None or parsed[2] is None:
+        return None
+    period = parsed[2][0]
+    if (period.start, period.end) != expected_period:
+        return None
+    # L2 already contains the reported CFO, acquisition components and cash
+    # tax/interest observations. Keep only the exact period and extra facts.
+    details = _period_payload(period)
+    del details["amounts"], details["reported_cash_facts"]
+    return {
+        "ticker": ticker,
+        "issuer": parsed[0],
+        "accounting_standard": parsed[1],
+        "consolidation_basis": basis,
+        "currency": "JPY",
+        "source": {
+            **receipt.model_dump(mode="json"),
+            "submitted_at": source.model_dump(mode="json")["submitted_at"],
+        },
+        "period": details,
+        **(
+            {"reported_cash_balance_evidence": parsed[3].model_dump(mode="json", exclude_none=True)}
+            if parsed[3] is not None
+            else {}
+        ),
+        "read_semantics": "reported_annual_period_not_ttm_or_distributable_cash",
+    }
+
+
 def read_cash_bridge(
     ticker: str,
     sources: CashBridgeSources,
