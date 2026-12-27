@@ -1,4 +1,4 @@
-import { OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, opportunityComparison, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatPriceProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -56,12 +56,6 @@ function AssessmentPeriod({ item }: { item: OpportunityItem }) {
   )
 }
 
-// Decimal strings may differ only in insignificant zeros. Do not round source prices when comparing them.
-function comparisonKey(amount: string) {
-  const [integer, fraction = ''] = amount.split('.')
-  return `${integer.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`
-}
-
 function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem; hasEvidenceLinks: boolean }) {
   const { report_context: context } = item
   return (
@@ -109,6 +103,7 @@ function ReportProse({ body }: { body: string }) {
 
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency, comparison_quote_price: comparisonPrice } = item
+  const { adjustedPrice, discountLabel } = opportunityComparison(item)
   const includesDistributions = item.scenarios.some(s => Number(s.distributions) > 0)
   const code = `${item.ticker} · ${shareClass}`
   const link = tradingViewStockLink(item)
@@ -143,8 +138,8 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <dt>基準価格（1株）</dt>
               <dd>
                 <NumericText text={formatLocalAmount(item.quote_price, currency)} />
-                {comparisonPrice != null && comparisonKey(comparisonPrice) !== comparisonKey(item.quote_price) && (
-                  <span className="block type-meta font-normal text-muted-foreground">配当控除後価格 <NumericText text={formatEstimatedAmount(comparisonPrice, currency)} /></span>
+                {adjustedPrice != null && (
+                  <span className="block type-meta font-normal text-muted-foreground">配当控除後価格 <NumericText text={formatEstimatedAmount(adjustedPrice, currency)} /></span>
                 )}
               </dd>
             </div>
@@ -153,12 +148,12 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             ) : (
               <>
                 <div>
-                  <dt>推定1株価値（{OPPORTUNITY_COMPARISON_BASIS}）</dt>
+                  <dt>推定1株価値（配当抜き）</dt>
                   <dd>{item.current_value_per_share == null
                     ? <span className="type-meta font-normal text-muted-foreground">未算出</span>
                     : <NumericText text={formatEstimatedAmount(item.current_value_per_share, currency)} />}</dd>
                 </div>
-                {item.value_discount != null && <div><dt>割安度（価値比）<span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span></dt><dd><NumericText text={formatComparisonFraction(item.value_discount)} /></dd></div>}
+                {item.value_discount != null && <div><dt>{discountLabel}（価値比）</dt><dd><NumericText text={formatComparisonFraction(item.value_discount)} /></dd></div>}
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd><NumericText text={formatComparisonFraction(item.value_upside)} /></dd></div>}
               </>
             )}

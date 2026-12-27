@@ -5,9 +5,21 @@ import { ApiError, UnpublishedViewError } from './client'
 
 export const OPPORTUNITY_INVESTOR_COST_BASIS = '投資家の税・売買費用控除前'
 export const OPPORTUNITY_RETURN_BASIS = `現地通貨、${OPPORTUNITY_INVESTOR_COST_BASIS}`
-export const OPPORTUNITY_COMPARISON_BASIS = '配当抜き'
 export const OPPORTUNITY_QUOTE_BASIS = '基準価格は評価に用いた当時の株価です。表示値はこの価格での試算で、現在の株価では異なる場合があります。'
-export const OPPORTUNITY_DISCOUNT_EXPLANATION = `割安度（${OPPORTUNITY_COMPARISON_BASIS}）＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。期末収益率や利益確率とは別です。`
+export const OPPORTUNITY_DISCOUNT_EXPLANATION = '割安度＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。期末収益率や利益確率とは別です。'
+
+// Decimal strings may differ only in insignificant zeros. Do not round source prices when comparing them.
+function comparisonKey(amount: string) {
+  const [integer, fraction = ''] = amount.split('.')
+  return `${integer.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`
+}
+
+// A conditional payout can reduce the comparison price even when the price-only return is negative.
+export function opportunityComparison(item: Pick<OpportunityItem, 'quote_price' | 'comparison_quote_price'>) {
+  const price = item.comparison_quote_price
+  const adjusted = price != null && comparisonKey(price) !== comparisonKey(item.quote_price)
+  return { adjustedPrice: adjusted ? price : null, discountLabel: adjusted ? '配当調整後の割安度' : '割安度' }
+}
 
 export const OPPORTUNITY_MARKETS = {
   jp: { market: 'JP', currency: 'JPY', label: '日本株', path: '/api/opportunities/jp' },
