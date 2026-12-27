@@ -6,7 +6,7 @@ import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, form
 import { RESEARCH_LANE_LABELS } from '../lib/strategy-presentation'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
-import { TrialDecision, TrialNextAction } from './StrategyTrialReview'
+import { TrialReviewSummary } from './StrategyTrialReview'
 import { CardDisclosureSummary } from './ui/card'
 
 const hundredMillions = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -94,7 +94,7 @@ export function StrategyDiscoveryCard({ comparison, review }: { comparison: Disc
     <p>固定時の公開時刻：従来 <time dateTime={source.before_published_at}>{formatJstDateTime(source.before_published_at)}</time>、変更後 <time dateTime={source.after_published_at}>{formatJstDateTime(source.after_published_at)}</time>。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-3">
-      <TrialDecision review={review} />
+      <TrialReviewSummary review={review} />
       <p className="type-meta text-muted-foreground">同じ日本株 <NumericText text={formatGroupedDecimal(String(source.population_count))} />銘柄 · <time dateTime={source.as_of}>{source.as_of}</time> · 調査の比較</p>
       <dl className="grid grid-cols-3 gap-2 rounded-lg bg-surface-subtle p-3 sm:gap-4 sm:p-4">
         <Count label="年次CF比較を追加" count={counts.reported_cash_added} />
@@ -102,7 +102,6 @@ export function StrategyDiscoveryCard({ comparison, review }: { comparison: Disc
         <Count label="主な調査経路の変更" count={counts.lane_changed} />
       </dl>
       {researchCase && <MethodCase item={researchCase} />}
-      <TrialNextAction review={review} />
     </div>
   </SectionCard>
 }
