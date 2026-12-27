@@ -139,6 +139,7 @@ type SecReportedConcept = (
     | Literal[
         "us-gaap:OperatingIncomeLoss",
         "us-gaap:NetCashProvidedByUsedInOperatingActivities",
+        "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
         "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
         "us-gaap:PaymentsToAcquireOtherProductiveAssets",
         "us-gaap:PaymentsToDevelopSoftware",
@@ -174,6 +175,7 @@ type _Metric = Literal[
     "revenue",
     "operating_income",
     "operating_cash_flow",
+    "operating_cash_flow_continuing_operations",
     "ppe_cash_paid",
     "other_productive_assets_cash_paid",
     "software_development_cash_paid",
@@ -443,6 +445,11 @@ def _read_comparative_columns(
         ("revenue", income, _REVENUE_CONCEPTS),
         ("operating_income", income, ("us-gaap:OperatingIncomeLoss",)),
         ("operating_cash_flow", cash, ("us-gaap:NetCashProvidedByUsedInOperatingActivities",)),
+        (
+            "operating_cash_flow_continuing_operations",
+            cash,
+            ("us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",),
+        ),
         ("ppe_cash_paid", cash, ("us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",)),
         (
             "other_productive_assets_cash_paid",
@@ -465,10 +472,15 @@ def _read_comparative_columns(
         if prior is None:
             continue  # A regular current year after a transition has no comparable flow.
         left, right = amount(current, concepts), amount(prior, concepts)
-        # Separately reported cash outflows are supplemental evidence, not required
-        # fields and not substitutes for the existing PP&E acquisition concept.
+        # Separately reported cash scopes and outflows are supplemental evidence,
+        # not required fields or substitutes for total operating cash flow or PP&E.
         if (
-            metric in ("other_productive_assets_cash_paid", "software_development_cash_paid")
+            metric
+            in (
+                "operating_cash_flow_continuing_operations",
+                "other_productive_assets_cash_paid",
+                "software_development_cash_paid",
+            )
             and left in _ABSENT_FACT
             and right in _ABSENT_FACT
         ):
