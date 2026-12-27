@@ -31,6 +31,10 @@ from baibai_engine.investment_judgment.stock_assessment.owner_cash_sensitivity i
     OwnerCashSensitivityInput,
     calculate_owner_cash_sensitivity,
 )
+from baibai_engine.investment_judgment.stock_assessment.owner_cash_stress_comparison import (
+    OwnerCashStressComparisonInput,
+    compare_owner_cash_stresses,
+)
 from baibai_engine.investment_judgment.stock_assessment.scenario import proportional_fee_factors
 from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
 from baibai_engine.primitives.json import unique_json_object
@@ -59,6 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--owner-cash-sensitivity",
         type=Path,
         help="Read-only explicit owner cash valuation and reverse requirement (JPY/USD, YAML/JSON)",
+    )
+    parser.add_argument(
+        "--owner-cash-stress-comparison",
+        type=Path,
+        help="Compare common owner-cash stresses on reference cases (JPY/USD, YAML/JSON)",
     )
     parser.add_argument(
         "--capital-replacement",
@@ -191,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         args.cash_share_cb,
         args.earnings_sensitivity,
         args.owner_cash_sensitivity,
+        args.owner_cash_stress_comparison,
         args.capital_replacement,
     )
     fees = args.opportunity_fees
@@ -205,7 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     if sum(path is not None for path in (*paths, fees)) != 1:
         print(
             "error: supply exactly one of inputs, --cash-share-cb, --earnings-sensitivity "
-            "or --owner-cash-sensitivity or --capital-replacement or --opportunity-fees",
+            "or --owner-cash-sensitivity or --owner-cash-stress-comparison "
+            "or --capital-replacement or --opportunity-fees",
             file=sys.stderr,
         )
         return 2
@@ -231,6 +242,25 @@ def main(argv: list[str] | None = None) -> int:
                 holding = _read_reviewed(path.parent / terms.holding_reviewed)
                 replacement = _read_reviewed(path.parent / terms.replacement_reviewed)
                 result = calculate_capital_replacement(terms, holding, replacement)
+            elif args.owner_cash_stress_comparison is not None:
+                try:
+                    result = compare_owner_cash_stresses(
+                        OwnerCashStressComparisonInput.model_validate(raw)
+                    )
+                except ValidationError as error:
+                    # The input can contain private reviewed reports. Preserve
+                    # fixed comparison-rule messages, not raw field values.
+                    reason = next(
+                        (
+                            item["msg"]
+                            for item in error.errors(
+                                include_input=False, include_context=False, include_url=False
+                            )
+                            if not item["loc"] and item["type"] == "value_error"
+                        ),
+                        "invalid owner-cash stress comparison input",
+                    )
+                    raise ValueError(reason) from None
             elif args.owner_cash_sensitivity is not None:
                 result = calculate_owner_cash_sensitivity(
                     OwnerCashSensitivityInput.model_validate(raw)
