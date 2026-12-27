@@ -1,10 +1,10 @@
 # 開発と検証
 
-## 手元で始める
+## 開発環境を用意する
 
-### 1. WSL / Linux で作業コピーを作る
+### 1. Linux で作業コピーを作る
 
-Linux の Bash で実行する。Windows は PowerShell の `wsl -l -v` で Ubuntu が WSL 2 と確認し、未導入なら `wsl --install -d Ubuntu`。作業コピーは Ubuntu の `~/baibai-loop` に置く（`/mnt/c` ではない）。Git、起動用 Python 3.11 以上、[uv](https://docs.astral.sh/uv/getting-started/installation/) を用意する。設定編集にはエディター（例: `nano`）を使う。
+AIによる継続開発・通常のfixture検証は、基本的に認証情報を持ち込まないクラウドLinuxの作業コピーで行う。手元でWindowsを使う場合は、PowerShell の `wsl -l -v` で Ubuntu が WSL 2 と確認し、未導入なら `wsl --install -d Ubuntu`。WSLの作業コピーは Ubuntu の `~/baibai-loop` に置く（`/mnt/c` ではない）。LinuxのBash、Git、起動用 Python 3.11 以上、[uv](https://docs.astral.sh/uv/getting-started/installation/) を用意する。
 
 ```bash
 cd ~
@@ -13,6 +13,8 @@ cd baibai-loop
 ```
 
 既存の作業コピーは使い続ける。浅い履歴を広げる場合だけ `git fetch --deepen=50 origin main`、全履歴が必要なら `git fetch --unshallow origin` を使う。
+
+作業領域が失われたら、進行Issue・PRの記録から対象コミットを特定し、その版と下記のlocked環境を再作成する。過去の検証は記録したコミット、次の改善は現行mainを使う。必要な非秘密の固定証拠だけを認可された経路で受け取り、SHA-256・出典・受領時刻を照合する。未保存の証拠を現在値の再取得で代用しない。稼働中の本番処理は[既存run・attemptの確認](../jobs/OPERATIONS.md#check-action-run)から引き継ぎ、重ねて起動しない。
 
 ### 2. 鍵なしで起動を確認する
 
@@ -27,13 +29,14 @@ bash tools/setup-dev.sh &&
 
 新しいシェルでは `env.sh` を再度読み込み、作業コピーを移動したらsetupをやり直す。Chromiumを使う検証ではsetupに `--with-browser` を付ける。
 
-### 3. 運用する端末に `.env` を用意する
+### 3. 認証が必要な運用を分ける
 
-通常のfixtureやCLIの確認に `.env` は不要。運用するときは[設定例](../.env.sample)を正本とし、実値はパスワードマネージャーの保護されたノートで管理する。別端末ではGitに含まれないことを確認してから、必要な設定を移す。
+通常のfixtureやCLIの確認に `.env` は不要。認可が必要なGitHub操作・取得・公開・データ受渡しは、許可済みの接続・認証端末または既存Actionsで行う。開発用の作業コピーに `.env`・秘密・App私有DBを持ち込まない。
+
+運用端末に設定が必要な場合のみ、[設定例](../.env.sample)を正本とし、実値はパスワードマネージャーの保護されたノートで管理する。リポジトリルートで次を実行する。
 
 ```bash
-cd ~/baibai-loop &&
-  git check-ignore -- .env &&
+git check-ignore -- .env &&
   (umask 077; touch .env && chmod 600 .env && nano .env)
 ```
 
