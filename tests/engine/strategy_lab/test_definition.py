@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v6"
+    assert current.revision == "baibai-strategy-map-v7"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -88,6 +88,29 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "株数",
             "必要に応じ、見積もった価値が期末株価に反映されない場合",
             "条件付きの配当と費用",
+        )
+    )
+    assert all(
+        phrase in valuation
+        for phrase in (
+            "他の前提を固定して",
+            "基準株価を支える",
+            "自由に使える余剰資金の必要額を逆算",
+            "複数の前提が同時に崩れる",
+            "最も強い反証を独立に確かめる",
+        )
+    )
+    exit_details = " ".join(stages["exit"].details)
+    assert all(
+        phrase in exit_details
+        for phrase in (
+            "保有を続ける",
+            "現金で待つ",
+            "別銘柄に替える",
+            "同じ元手と期限",
+            "口座ごとの税",
+            "売買費用",
+            "流動性",
         )
     )
     assert "一株当たりの簿価" in stages["discovery"].details[3]
