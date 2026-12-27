@@ -28,7 +28,7 @@ load_project_env
 
 作業中のリポジトリの `.env` だけを読み込む。失敗したときは途中まで反映された設定で続けず、ファイルを直して新しいシェルでやり直す。
 
-手動CLIでは、対象作業コピーの準備済み環境を新しいシェルで読み直す（[開発環境](../docs/development.md#開発環境を用意する)の `env.sh`）。認証・R2読取の前に `uv run --offline --no-sync baibai-jobs --help` で起動を確かめ、版や依存の不一致ならここで止める。既存環境だけで操作する対象実行には `UV_OFFLINE=1 UV_NO_SYNC=1` を指定し、その場で同期・導入や版制約の解除をしない。
+手動CLIでは、対象作業コピーの準備済み環境を新しいシェルで読み直す（[開発環境](../docs/development.md#開発環境を用意する)の `env.sh`）。認証・R2読取の前に、取得を行わない一覧コマンドのヘルプ `uv run --offline --no-sync baibai-jobs acquire-economic list --help` で起動を確かめ、版や依存の不一致ならここで止める。既存環境だけで操作する対象実行には `UV_OFFLINE=1 UV_NO_SYNC=1` を指定し、その場で同期・導入や版制約の解除をしない。
 
 Actionsの起動と認証が必要な実行結果の読取では、読み込んだ `GH_ACTIONS_TOKEN` を対象の `gh` コマンドにだけ `GH_TOKEN` として渡す。`publish.sh` から起動するときも同じ。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
 
