@@ -59,6 +59,7 @@ def body(
     prior_intangible_unit="JPY",
     cash_facts=None,
     extra_rows=(),
+    item_labels=None,
 ):
     ids = {
         "SecurityCode": "12340",
@@ -108,6 +109,11 @@ def body(
             (tag, ctx, unit, value) for tag, unit, value in (cash_facts or {}).get(name, ())
         )
     rows.extend(extra_rows)
+    if item_labels is not None:
+        return csv_archive(
+            "要素ID\t項目名\tコンテキストID\tユニットID\t値\n"
+            + "\n".join("\t".join((r[0], item_labels.get(r[0], ""), *r[1:])) for r in rows)
+        )
     return csv_archive(
         "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(r) for r in rows)
     )
@@ -1079,8 +1085,11 @@ def test_actual_8150_named_software_spending_keeps_periods_and_old_cash_bridge(
         ("S100YCKF", "2026-06-18T09:03:00+09:00"),
         ("S100ZBKS", "2026-11-06T09:08:00+09:00"),
     ):
-        raw = _quoted_statement_excerpt(
-            doc, identity={"EDINETCode": "E00000", "SecurityCode": "81500"}, periods={}
+        fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / (doc + ".tsv")
+        raw = csv_archive(
+            fixture.read_text(encoding="utf-8-sig").rstrip("\n")
+            + "\njpdei_cor:EDINETCodeDEI\t\tFilingDateInstant\t\t\t\t－\t\tE00000"
+            + "\njpdei_cor:SecurityCodeDEI\t\tFilingDateInstant\t\t\t\t－\t\t81500"
         )
         item = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
         if doc == "S100YCKF":
@@ -1102,6 +1111,42 @@ def test_actual_8150_named_software_spending_keeps_periods_and_old_cash_bridge(
         return result
 
     result = read()
+    # Unknown QName discovery reads the reported labels from the same selected
+    # H1 original. These are actual source rows, not an invented taxonomy mapping.
+    labels = owner.read_selected_edinet_fields(
+        "8150",
+        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+        doc_id=sources.interim.doc_id,
+        document_type="160",
+        submitted_at=sources.interim.submitted_at,
+        expected_period=(date(2026, 4, 1), date(2027, 3, 31)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=(),
+        pinned_source=sources.interim,
+        labels=owner.source_label_requests(
+            [
+                ["ソフトウエアの取得", "InterimDuration"],
+                ["ソフトウエアの取得", "Prior1InterimDuration"],
+                ["ソフトウエアの取得", "CurrentYearDuration"],
+            ]
+        ),
+    )
+    assert labels is not None
+    assert labels["source"]["sha256"] == sources.interim.sha256
+    assert labels["fields"] == []
+    assert [
+        [
+            (row["source_concept"], row["raw_value"], row["unit_id"], row["reported_consolidation"])
+            for row in match["rows"]
+        ]
+        for match in labels["label_matches"]
+    ] == [
+        [(_SOFTWARE, "-63000000", "JPY", "連結")],
+        [(_SOFTWARE, "-105000000", "JPY", "連結")],
+        [],
+    ]
+    assert read() == result
     with monkeypatch.context() as old:
         old.setattr(owner, "_SOFTWARE_ACQUISITION_CONCEPT", "issuer:Unobserved")
         baseline = read()
@@ -2407,15 +2452,20 @@ def test_actual_5252_post_period_note_keeps_original_text_without_cash_compariso
     )
     db = tmp_path / "runs.sqlite"
     publish_generation(g, path=db)
-    reads = []
-    get = store.get_bytes
+    reads, decodes = [], []
+    get, decode = store.get_bytes, owner.read_csv_zip_rows
 
     def tracked(key):
         if key.endswith(".zip"):
             reads.append(key)
         return get(key)
 
+    def tracked_decode(raw):
+        decodes.append(True)
+        return decode(raw)
+
     monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr(owner, "read_csv_zip_rows", tracked_decode)
     monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
     args = [
         "opportunity",
@@ -2485,12 +2535,75 @@ def test_actual_5252_post_period_note_keeps_original_text_without_cash_compariso
     assert fields["fields"][0]["rows"][0]["unit_id"] == "－"
     assert fields["fields"][0]["rows"][0]["reported_consolidation"] == "その他"
     assert fields["fields"][1]["rows"] == []
+    assert "label_matches" not in fields
     reads.clear()
     assert main([*args, *raw_args, "--edinet-cash-flow"]) == 0
     combined = json.loads(capsys.readouterr().out)
     assert combined.pop("reported_edinet_source_fields") == fields
     assert combined == after
     assert len(reads) == 1
+
+    # Discover an unknown QName by the source's actual item label only. A
+    # second matching context is deliberately absent. Raw share counts and
+    # dash/notes stay raw, including multiple QNames for one label fragment.
+    labels = [
+        ("重要な後発事象", "InterimDuration"),
+        ("重要な後発事象", "Prior1InterimDuration"),
+        ("自己株式等", "InterimInstant"),
+        ("重要な.*", "InterimDuration"),  # literal, not a pattern
+    ]
+    label_args = [arg for query in labels for arg in ("--edinet-source-label", *query)]
+    db_before = db.read_bytes()
+    reads.clear()
+    decodes.clear()
+    assert main([*args, *label_args]) == 0
+    result = json.loads(capsys.readouterr().out)
+    discovered = result.pop("reported_edinet_source_fields")
+    matches = discovered.pop("label_matches")
+    assert result == before
+    assert discovered == {**fields, "fields": []}
+    assert len(reads) == len(decodes) == 1
+    assert reads[0].endswith(item.metadata.sha256 + ".zip")
+    assert matches[0] == {
+        "source_label_contains": labels[0][0],
+        "source_context": "InterimDuration",
+        "rows": [
+            {"source_concept": EDINET_POST_PERIOD_ISSUE_ELEMENT, **fields["fields"][0]["rows"][0]}
+        ],
+    }
+    assert matches[1] == {
+        "source_label_contains": labels[1][0],
+        "source_context": "Prior1InterimDuration",
+        "rows": [],
+    }
+    assert [
+        (row["source_concept"], row["raw_value"], row["unit_id"]) for row in matches[2]["rows"]
+    ] == [
+        ("jpcrp_cor:NumberOfSharesHeldInOwnNameTreasurySharesEtc", "200", "shares"),
+        ("jpcrp_cor:NumberOfSharesHeldInOthersNamesTreasurySharesEtc", "－", "shares"),
+        ("jpcrp_cor:TotalNumberOfSharesHeldTreasurySharesEtc", "200", "shares"),
+    ]
+    assert matches[3]["rows"] == []
+    reads.clear()
+    decodes.clear()
+    assert main([*args[:-2], *label_args]) == 0  # full issuer evidence, no --model
+    full = json.loads(capsys.readouterr().out)
+    assert full.pop("reported_edinet_source_fields") == {
+        **discovered,
+        "label_matches": matches,
+    }
+    assert full["models"] == [before["observation"]]
+    assert len(reads) == len(decodes) == 1
+    reads.clear()
+    decodes.clear()
+    assert main([*args, *raw_args, *label_args, "--edinet-cash-flow"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    discovered = result.pop("reported_edinet_source_fields")
+    assert discovered.pop("label_matches") == matches
+    assert discovered == fields
+    assert result == after
+    assert len(reads) == len(decodes) == 1
+    assert db.read_bytes() == db_before
 
 
 @pytest.mark.parametrize(
@@ -2613,6 +2726,8 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
     from baibai_engine.data_collection.providers.edinet.archive_native import _body_key
 
     concept = _SOFTWARE
+    extension = "issuer:NamedSoftwareCash"
+    label = "ソフトウェア取得"
     # Deliberately ambiguous raw cells: not a production disclosure or an amount to use.
     raw_cells = [("JPY", "0"), ("JPY", ""), ("shares", "－"), ("JPY", "-4"), ("JPY", "-4")]
     store, lists, archives, select = saved(
@@ -2621,9 +2736,12 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         standard="Japan GAAP",
         basis="consolidated",
         deis={"CurrentFiscalYearEndDate": "2027-04-30", "TypeOfCurrentPeriod": "HY"},
+        item_labels={concept: label, extension: label + "・個別開示"},
         extra_rows=[
             *((concept, "InterimDuration", unit, value) for unit, value in raw_cells),
             (concept, "Prior1InterimDuration", "JPY", "-17"),
+            (extension, "InterimDuration", "JPY", "18"),
+            (extension, "InterimDuration_NonConsolidatedMember", "JPY", "99"),
         ],
     )
     pair = select()["1234"]
@@ -2723,7 +2841,8 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         concept,
         "CurrentYearDuration",
     ]
-    assert main([*args, "--edinet-cash-flow", *raw_args]) == 0
+    label_args = ["--edinet-source-label", label, "InterimDuration"]
+    assert main([*args, "--edinet-cash-flow", *raw_args, *label_args]) == 0
     combined = json.loads(capsys.readouterr().out)
     fields = combined.pop("reported_edinet_source_fields")
     if case in {"exact", "pair_missing"}:
@@ -2731,14 +2850,40 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
             {
                 "source_concept": concept,
                 "source_context": "InterimDuration",
-                "rows": [{"raw_value": value, "unit_id": unit} for unit, value in raw_cells],
+                "rows": [
+                    {"raw_value": value, "unit_id": unit, "item_label": label}
+                    for unit, value in raw_cells
+                ],
             },
             {
                 "source_concept": concept,
                 "source_context": "Prior1InterimDuration",
-                "rows": [{"raw_value": "-17", "unit_id": "JPY"}],
+                "rows": [{"raw_value": "-17", "unit_id": "JPY", "item_label": label}],
             },
             {"source_concept": concept, "source_context": "CurrentYearDuration", "rows": []},
+        ]
+        assert fields["label_matches"] == [
+            {
+                "source_label_contains": label,
+                "source_context": "InterimDuration",
+                "rows": [
+                    *(
+                        {
+                            "source_concept": concept,
+                            "raw_value": value,
+                            "unit_id": unit,
+                            "item_label": label,
+                        }
+                        for unit, value in raw_cells
+                    ),
+                    {
+                        "source_concept": extension,
+                        "raw_value": "18",
+                        "unit_id": "JPY",
+                        "item_label": label + "・個別開示",
+                    },
+                ],
+            }
         ]
         assert fields["reported_current_period_end"] == "2026-10-31"
         assert fields["filing_fiscal_period"]["end"] == "2027-04-30"
@@ -2769,6 +2914,20 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
 def test_selected_field_requests_are_literal_and_have_no_wildcard_or_duplicate(requests):
     with pytest.raises(ValueError, match="EDINET source field"):
         owner.source_field_requests(requests)
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [
+        [["", "InterimDuration"]],
+        [["  ", "InterimDuration"]],
+        [["自己株式", "*"]],
+        [["自己株式", "InterimDuration"], ["自己株式", "InterimDuration"]],
+    ],
+)
+def test_selected_label_requests_require_nonempty_literal_and_exact_context(requests):
+    with pytest.raises(ValueError, match="EDINET source label"):
+        owner.source_label_requests(requests)
 
 
 @pytest.mark.parametrize(
@@ -2854,8 +3013,15 @@ def test_selected_field_reader_rejects_unproven_source_without_fallback(
         ("JP", ["1234"], "company_growth"),
     ],
 )
+@pytest.mark.parametrize(
+    "option",
+    [
+        ("--edinet-source-field", _SOFTWARE, "InterimDuration"),
+        ("--edinet-source-label", "自己株式", "InterimDuration"),
+    ],
+)
 def test_selected_source_cli_rejects_wrong_market_subject_or_model_before_read(
-    tmp_path, monkeypatch, capsys, market, subjects, model
+    tmp_path, monkeypatch, capsys, market, subjects, model, option
 ):
     def forbidden_open(**_):
         pytest.fail("invalid optional source request must not open storage")
@@ -2872,11 +3038,39 @@ def test_selected_source_cli_rejects_wrong_market_subject_or_model_before_read(
         "unneeded",
         "--runs-path",
         str(tmp_path / "missing.sqlite"),
-        "--edinet-source-field",
-        _SOFTWARE,
-        "InterimDuration",
+        *option,
     ]
     for subject in subjects:
         args.extend(["--subject", subject])
     assert main(args) == 1
     assert "optional EDINET source reads" in capsys.readouterr().err
+
+
+def test_selected_source_cli_rejects_blank_label_before_read(tmp_path, monkeypatch, capsys):
+    def forbidden_open(**_):
+        pytest.fail("invalid optional source request must not open storage")
+
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", forbidden_open)
+    assert (
+        main(
+            [
+                "opportunity",
+                "evidence",
+                "--market",
+                "JP",
+                "--subject",
+                "1234",
+                "--generation-id",
+                "unneeded",
+                "--runs-path",
+                str(tmp_path / "missing.sqlite"),
+                "--edinet-source-label",
+                "  ",
+                "InterimDuration",
+            ]
+        )
+        == 1
+    )
+    result = capsys.readouterr()
+    assert not result.out
+    assert "EDINET source label" in result.err
