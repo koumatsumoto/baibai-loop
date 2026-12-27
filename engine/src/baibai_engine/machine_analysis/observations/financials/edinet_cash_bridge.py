@@ -32,6 +32,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
     csv_amount_text,
     exact_jpy_amounts,
     read_csv_zip_rows,
+    reported_financing_cash_concepts,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
     ReportedOrdinaryShareBounds,
@@ -303,6 +304,7 @@ class Period(BaseModel):
     reported_capital_allocation_amounts: dict[str, int]
     reported_combined_equipment_amounts: dict[str, int]
     reported_software_acquisition_amounts: dict[str, int]
+    reported_financing_cash_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -315,15 +317,19 @@ def _capital_allocation_detail(concept: str, amount: int) -> dict[str, object]:
     return {"source_concept": concept, "amount_jpy": amount, "kind": kind, "role": role}
 
 
-def _equipment_details(
-    amounts: dict[str, int], context: str, semantics: str
+def _reported_line_details(
+    amounts: dict[str, int],
+    context: str,
+    semantics: str,
+    *,
+    role: Literal["investing", "financing"],
 ) -> list[dict[str, object]]:
     return [
         {
             "source_concept": concept,
             "source_context": context,
             "amount_jpy": amount,
-            "role": "investing",
+            "role": role,
             "read_semantics": semantics,
         }
         for concept, amount in amounts.items()
@@ -340,6 +346,7 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "reported_capital_allocation_amounts",
                 "reported_combined_equipment_amounts",
                 "reported_software_acquisition_amounts",
+                "reported_financing_cash_amounts",
             },
         ),
         "reported_cash_facts": [
@@ -363,10 +370,11 @@ def _period_payload(period: Period) -> dict[str, object]:
         ),
         **(
             {
-                "reported_combined_equipment_facts": _equipment_details(
+                "reported_combined_equipment_facts": _reported_line_details(
                     period.reported_combined_equipment_amounts,
                     period.context,
                     "reported_combined_line_not_additive_or_ttm",
+                    role="investing",
                 )
             }
             if period.reported_combined_equipment_amounts
@@ -374,13 +382,26 @@ def _period_payload(period: Period) -> dict[str, object]:
         ),
         **(
             {
-                "reported_software_acquisition_facts": _equipment_details(
+                "reported_software_acquisition_facts": _reported_line_details(
                     period.reported_software_acquisition_amounts,
                     period.context,
                     "reported_named_line_not_total_intangible_or_additive_or_ttm",
+                    role="investing",
                 )
             }
             if period.reported_software_acquisition_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_financing_cash_facts": _reported_line_details(
+                    period.reported_financing_cash_amounts,
+                    period.context,
+                    "reported_financing_line_not_additive_or_ttm",
+                    role="financing",
+                )
+            }
+            if period.reported_financing_cash_amounts
             else {}
         ),
         **(
@@ -445,6 +466,7 @@ def _periods(
         for concept, (declared, _, _) in _CAPITAL_ALLOCATION_CONCEPTS.items()
         if declared == standard
     )
+    financing_cash = reported_financing_cash_concepts(standard, annual=annual, basis=basis)
 
     def period(name: str, start: str, end: str) -> Period | None:
         context = name + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
@@ -486,6 +508,9 @@ def _periods(
             )
             if standard == "Japan GAAP"
             else {},
+            reported_financing_cash_amounts=exact_jpy_amounts(
+                rows, financing_cash, context, _integer_amount
+            ),
         )
 
     bounds = None

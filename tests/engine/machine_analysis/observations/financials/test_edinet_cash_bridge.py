@@ -869,6 +869,13 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
         assert cash["arithmetic_fcf"] is None
         assert "reported_ordinary_share_bounds" not in cash
         assert "reported_ordinary_share_bounds" not in cash["periods"]["interim"]
+        assert cash["periods"]["interim"]["reported_financing_cash_facts"] == [
+            _financing_fact(_LEASE, "InterimDuration_NonConsolidatedMember", -1_478_000)
+        ]
+        assert cash["periods"]["comparative_interim"]["reported_financing_cash_facts"] == [
+            _financing_fact(_LEASE, "Prior1InterimDuration_NonConsolidatedMember", -1_320_000)
+        ]
+        assert "reported_financing_cash_facts" not in cash["periods"]["annual"]
         assert cash == read_cash_bridge(
             "5870", sources, archives, basis="non_consolidated", cutoff=AT
         )
@@ -1173,6 +1180,219 @@ def test_software_reported_sign_zero_and_conflicts(tmp_path, monkeypatch, rows, 
     assert result["arithmetic_fcf"] == 115
 
 
+_LEASE = "jppfs_cor:RepaymentsOfLeaseObligationsFinCF"
+_FINANCE_LEASE = "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF"
+_NCI_DIVIDEND = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
+_IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
+_IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
+
+
+def _financing_fact(concept, context, amount):
+    return {
+        "source_concept": concept,
+        "source_context": context,
+        "amount_jpy": amount,
+        "role": "financing",
+        "read_semantics": "reported_financing_line_not_additive_or_ttm",
+    }
+
+
+@pytest.mark.parametrize(
+    ("doc", "ticker", "standard", "basis", "annual", "expected"),
+    [
+        (
+            "S100ZLS0",
+            "436A",
+            "IFRS",
+            "non_consolidated",
+            False,
+            [
+                (_IFRS_LEASE, "InterimDuration_NonConsolidatedMember", -43_822_000),
+                (_IFRS_LEASE, "Prior1InterimDuration_NonConsolidatedMember", -31_672_000),
+            ],
+        ),
+        (
+            "S100ZPXW",
+            "6466",
+            "Japan GAAP",
+            "consolidated",
+            True,
+            [(_LEASE, "CurrentYearDuration", -46_656_000)],
+        ),
+    ],
+)
+def test_actual_financing_lines_keep_exact_period_contexts(
+    doc, ticker, standard, basis, annual, expected
+):
+    # Source-derived qualified rows and amounts, fixture identity and DEI dates.
+    # Neither the reduced synthetic ZIP nor its clock is the actual receipt.
+    dates = (
+        {"CurrentFiscalYearStartDate": "2025-04-01", "CurrentFiscalYearEndDate": "2026-03-31"}
+        if annual
+        else {
+            "CurrentFiscalYearStartDate": "2026-04-01",
+            "CurrentPeriodEndDate": "2026-09-30",
+            "PreviousFiscalYearStartDate": "2025-04-01",
+            "ComparativePeriodEndDate": "2025-09-30",
+        }
+    )
+    original = _quoted_statement_excerpt(
+        doc,
+        identity={
+            "EDINETCode": "E00000",
+            "SecurityCode": ticker + "0",
+            "AccountingStandards": standard,
+            "WhetherConsolidatedFinancialStatementsArePrepared": "true"
+            if basis == "consolidated"
+            else "false",
+        },
+        periods=dates,
+    )
+    parsed = owner._periods(
+        original,
+        ticker,
+        Filing(doc_id=doc, sha256="a" * 64, submitted_at=AT),
+        annual=annual,
+        basis=basis,
+    )
+    assert parsed is not None
+    assert [owner._period_payload(p)["reported_financing_cash_facts"] for p in parsed[2]] == [
+        [_financing_fact(concept, context, amount)] for concept, context, amount in expected
+    ]
+
+
+def test_kamei_source_derived_financing_lines_keep_prior_and_current():
+    # S100ZGM8 source-derived amounts already verified in the daily financing
+    # tests, now exercised through the research owner with fixture dates/basis.
+    raw = body(
+        False,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[
+            (_FINANCE_LEASE, "Prior1InterimDuration", "JPY", "-2029000000"),
+            (_FINANCE_LEASE, "InterimDuration", "JPY", "-2470000000"),
+            (_NCI_DIVIDEND, "InterimDuration", "JPY", "-99000000"),
+        ],
+    )
+    parsed = owner._periods(
+        raw,
+        "1234",
+        Filing(doc_id="S100ZGM8", sha256="a" * 64, submitted_at=AT),
+        annual=False,
+        basis="consolidated",
+    )
+    assert parsed is not None
+    current, prior = (owner._period_payload(p) for p in parsed[2])
+    assert current["reported_financing_cash_facts"] == [
+        _financing_fact(_FINANCE_LEASE, "InterimDuration", -2_470_000_000),
+        _financing_fact(_NCI_DIVIDEND, "InterimDuration", -99_000_000),
+    ]
+    assert prior["reported_financing_cash_facts"] == [
+        _financing_fact(_FINANCE_LEASE, "Prior1InterimDuration", -2_029_000_000)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [
+        ("Japan GAAP", "consolidated"),
+        ("Japan GAAP", "non_consolidated"),
+        ("IFRS", "consolidated"),
+        ("IFRS", "non_consolidated"),
+    ],
+)
+def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases(
+    tmp_path, monkeypatch, standard, basis
+):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    lease, nci = (
+        (_LEASE, _NCI_DIVIDEND) if standard == "Japan GAAP" else (_IFRS_LEASE, _IFRS_NCI_DIVIDEND)
+    )
+    current = "InterimDuration" + suffix
+    prior = "Prior1InterimDuration" + suffix
+    year = "CurrentYearDuration" + suffix
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={"extra_rows": [(lease, year, "JPY", "-42")]},
+        extra_rows=[
+            (lease, current, "JPY", "-31"),
+            (lease, current, "JPY", "-31"),
+            (_FINANCE_LEASE, current, "JPY", "-26"),
+            (lease, prior, "JPY", "-19"),
+            (nci, current, "JPY", "-4"),
+            (lease, "InterimDuration" + other_scope, "JPY", "-99"),
+            (lease, "InterimInstant" + suffix, "JPY", "-99"),
+            ("issuer:RepaymentsOfLeaseObligationsFinCF", current, "JPY", "-99"),
+            (_IFRS_LEASE if standard == "Japan GAAP" else _LEASE, current, "JPY", "-99"),
+        ],
+    )
+    sources = select()["1234"]
+
+    def read():
+        got = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+        assert got is not None
+        return got
+
+    result = read()
+    with monkeypatch.context() as old:
+        old.setattr(owner, "reported_financing_cash_concepts", lambda *args, **kwargs: ())
+        baseline = read()
+    periods = result["periods"]
+    expected = [_financing_fact(lease, current, -31)]
+    if standard == "Japan GAAP":
+        expected.append(_financing_fact(_FINANCE_LEASE, current, -26))
+    if basis == "consolidated":
+        expected.append(_financing_fact(nci, current, -4))
+    assert periods["interim"].pop("reported_financing_cash_facts") == expected
+    assert periods["comparative_interim"].pop("reported_financing_cash_facts") == [
+        _financing_fact(lease, prior, -19)
+    ]
+    if standard == "IFRS" and basis == "non_consolidated":
+        assert "reported_financing_cash_facts" not in periods["annual"]
+    else:
+        assert periods["annual"].pop("reported_financing_cash_facts") == [
+            _financing_fact(lease, year, -42)
+        ]
+    assert result == baseline
+    assert result["arithmetic_fcf"] == 115
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([("JPY", "-")], 0),
+        ([("JPY", "－")], None),
+        ([("JPY", "-9"), ("JPY", "-10")], None),
+        ([("JPY", "-9"), ("USD", "-9")], None),
+        ([("JPY", "10")], 10),
+    ],
+)
+def test_financing_reported_sign_zero_and_exact_fact_conflict(
+    tmp_path, monkeypatch, rows, expected
+):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[
+            *[(_LEASE, "InterimDuration", unit, value) for unit, value in rows],
+            (_NCI_DIVIDEND, "InterimDuration", "JPY", "-99"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    facts = result["periods"]["interim"]["reported_financing_cash_facts"]
+    assert facts == (
+        [] if expected is None else [_financing_fact(_LEASE, "InterimDuration", expected)]
+    ) + [_financing_fact(_NCI_DIVIDEND, "InterimDuration", -99)]
+    assert result["arithmetic_fcf"] == 115
+
+
 def test_inpex_actual_reported_capital_allocation_is_not_capex_or_ttm(tmp_path, monkeypatch):
     # The scope and dates of the 1605 annual and interim source documents were
     # checked separately using their type=1 context and filing metadata. The
@@ -1445,6 +1665,9 @@ def test_annual_only_research_reads_selected_retained_type5_original(
     assert "arithmetic_fcf" not in annual
     assert "ttm_start" not in annual
     if ticker == "3439":
+        assert annual["period"]["reported_financing_cash_facts"] == [
+            _financing_fact(_FINANCE_LEASE, "CurrentYearDuration", -35_976_000)
+        ]
         assert annual["reported_cash_balance_evidence"]["measurement_date"] == end
         assert {
             fact["kind"]: fact["amount_jpy"]

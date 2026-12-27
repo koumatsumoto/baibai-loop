@@ -402,6 +402,28 @@ _IFRS_INTERIM_CASH_TAGS = {
 }
 
 
+def reported_financing_cash_concepts(
+    accounting_standard: str, *, annual: bool, basis: str
+) -> tuple[str, ...]:
+    """Qualified reported lines for research; do not combine lease alternatives."""
+    if basis not in {"consolidated", "non_consolidated"}:
+        return ()
+    if accounting_standard == "Japan GAAP":
+        return tuple(
+            tag
+            for name, tags in _FINANCING_CASH_TAGS.items()
+            if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
+            for tag in tags
+        )
+    if accounting_standard == "IFRS" and (not annual or basis == "consolidated"):
+        return tuple(
+            tag
+            for name, tag in _IFRS_FINANCING_CASH_TAGS.items()
+            if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
+        )
+    return ()
+
+
 def _financing_cash_flow_details(
     rows: Sequence[Mapping[str, str]], doc_type_code: str, basis: str | None
 ) -> dict[str, float | None]:
