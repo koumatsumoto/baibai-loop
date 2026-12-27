@@ -157,7 +157,9 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
   expect(html).toContain('業種集中度 · 不動産業')
   expect(html).toContain('共通要因の集中度 · 不動産')
   expect(renderedText(html).match(/保有時価＋買付予約額は総資産の10\.0%（目安 10\.0%）。丸め前は目安を超過。/g)).toHaveLength(3)
-  expect(renderedText(html)).toContain('総資産の90.0%（目安 90.0%）。丸め前は目安未満。')
+  expect(renderedText(html)).toContain('現金比率')
+  expect(renderedText(html)).toContain('総資産の90.0%（目安 90.0%）。丸め前は目安未満。買付余力は証券会社で確認してください。')
+  expect(html).not.toContain('台帳の未予約現金')
 })
 
 it.each(['normal', 'unresolved', 'other-holding'])(

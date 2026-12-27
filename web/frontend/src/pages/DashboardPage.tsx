@@ -168,8 +168,8 @@ function warningCopy(warning: WarningView) {
   }
   if (warning.code === 'portfolio.dry-powder') {
     return {
-      title: '台帳の未予約現金',
-      description: <>総資産の<NumericText text={actual} />（目安 <NumericText text={threshold} />）。{actual === threshold ? '丸め前は目安未満。' : ''}発注可能額は証券会社で確認してください。</>,
+      title: '現金比率',
+      description: <>総資産の<NumericText text={actual} />（目安 <NumericText text={threshold} />）。{actual === threshold ? '丸め前は目安未満。' : ''}買付余力は証券会社で確認してください。</>,
     }
   }
   return {
