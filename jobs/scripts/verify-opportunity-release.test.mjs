@@ -17,6 +17,12 @@ const fixtureView = i => ({ generation: gens[i], published_at: '2026-12-09T22:00
       items: [{ rationale: '見直しの根拠', quote_price: '80.125', assessment_id: ids[i], quote_date: '2026-12-09',
         evidence: [{ public_url: null, label: '一次資料' }] }], market: ['JP', 'US'][i] })
 const hashBody = bytes => createHash('sha256').update(bytes).digest('hex')
+function assertReceipt(receipt, expected) {
+  const { verified_at, ...fixed } = receipt
+  assert.match(verified_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+  assert.ok(Date.parse(verified_at) <= Date.now())
+  assert.deepEqual(fixed, expected)
+}
 function serve(change = () => {}, status = 200, anonymous = 401) {
   return async (url, options) => {
     assert.equal(options.redirect, 'error')
@@ -67,8 +73,9 @@ test('an independently published market is verified without requesting the other
       assert.equal(url, 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/' + market.toLowerCase())
       return serve()(url, options)
     }
-    assert.deepEqual(await verifyRelease([market, gens[i], ids[i]], fixturePassword, onlyMarket),
-      { market, count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))) })
+    assertReceipt(await verifyRelease([market, gens[i], ids[i]], fixturePassword, onlyMarket),
+      { market, count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))),
+        collection_published_at: fixtureView(i).published_at })
     assert.equal(calls.length, 2) // anonymous probe and authenticated readback
   }
   await assert.rejects(verifyRelease(['US', gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
@@ -83,15 +90,28 @@ test('the same authenticated response hashes the exact bytes, including publicat
   for (const view of [base, sameGenerationLaterStamp]) {
     const bytes = JSON.stringify(view)
     const calls = []
+    let bodyReadAt
     const receipt = await verifyRelease([market, hash, id], fixturePassword, (_url, { headers }) => {
       const authenticated = !!headers.Authorization
       calls.push(authenticated)
-      return authenticated ? new Response(bytes) : new Response(null, { status: 401 })
+      return authenticated ? {
+        status: 200,
+        async arrayBuffer() {
+          const body = await new Response(bytes).arrayBuffer()
+          bodyReadAt = Date.now()
+          return body
+        },
+      } : new Response(null, { status: 401 })
     })
     assert.deepEqual(calls, [false, true])
     assert.equal(receipt.generation, hash)
     assert.equal(receipt.body_sha256, hashBody(bytes))
     assert.equal(receipt.body_sha256 === hashBody(expectedR2Bytes), view === base)
+    assert.equal(receipt.collection_published_at, view.published_at)
+    assert.ok(Date.parse(receipt.verified_at) >= bodyReadAt)
+    assert.ok(Date.parse(receipt.verified_at) <= Date.now())
+    assert.notEqual(receipt.verified_at, view.published_at)
+    assert.ok(!('expected_ids_sha256' in receipt))
   }
 })
 test('an authenticated 200 HTML or truncated JSON cannot produce a body receipt', async () => {
@@ -107,7 +127,9 @@ test('the publication stamp must have a real calendar day and a zoned time', asy
   const readStamp = published_at => verifyRelease(args, fixturePassword, (_url, { headers }) =>
     headers.Authorization ? Response.json({ ...fixtureView(0), published_at }) : new Response(null, { status: 401 }))
   for (const stamp of ['2026-12-17T19:07:54.913803+00:00', '2024-02-29T23:30:00+09:00']) {
-    assert.equal((await readStamp(stamp)).generation, gens[0])
+    const receipt = await readStamp(stamp)
+    assert.equal(receipt.generation, gens[0])
+    assert.equal(receipt.collection_published_at, stamp)
   }
   for (const stamp of ['2026-02-30T15:30:00+00:00', '2026-12-17 21:07Z', '2026-12-17T21:07:00',
     '+010000-01T23:00Z']) {
@@ -127,8 +149,9 @@ test('only explicit --empty can confirm a published zero-item edition', async ()
   })
   const url = 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/us'
   assert.deepEqual(calls, [[url, false], [url, true]])
-  assert.deepEqual(receipt, {
+  assertReceipt(receipt, {
     market: 'US', status: 'empty', count: 0, generation, body_sha256: hashBody(JSON.stringify(empty)),
+    collection_published_at: empty.published_at,
   })
   await assert.rejects(verifyRelease(['US', generation, ids[1]], fixturePassword,
     serve(view => Object.assign(view, empty))), /nonempty reviewed/)
@@ -185,16 +208,18 @@ test('optional independent expected set accepts order changes but rejects extra,
       fixturePassword, request)
   }
   const accepted = serveMembership([kept, updated])
-  for (const prefix of ['', '\uFEFF']) {
-    await writeFile(file, prefix + JSON.stringify([updated, kept]))
+  for (const [prefix, fixtureIds] of [['', [updated, kept]], ['\uFEFF', [kept, updated]]]) {
+    await writeFile(file, prefix + JSON.stringify(fixtureIds))
     const requests = []
     const request = (url, options) => {
       requests.push(Boolean(options.headers.Authorization))
       return accepted.request(url, options)
     }
     const args = ['JP', accepted.generation, updated, '--expected-ids-file', file]
-    assert.deepEqual(await verifyRelease(args, fixturePassword, request), {
+    assertReceipt(await verifyRelease(args, fixturePassword, request), {
       market: 'JP', count: 2, generation: accepted.generation, assessment_id: updated, body_sha256: hashBody(accepted.bytes),
+      collection_published_at: JSON.parse(accepted.bytes).published_at,
+      expected_ids_sha256: hashBody(JSON.stringify([kept, updated].sort())),
     })
     assert.deepEqual(requests, [false, true])
   }
@@ -233,6 +258,8 @@ test('an exact empty release requires an independently supplied empty list and t
   await assert.rejects(verifyRelease(args, fixturePassword, () => assert.fail('unexpected Worker request')),
     /must be empty for --empty/)
   await writeFile(file, '[]')
-  assert.deepEqual(await verifyRelease(args, fixturePassword, request),
-    { market: 'JP', status: 'empty', count: 0, generation, body_sha256: hashBody(bytes) })
+  assertReceipt(await verifyRelease(args, fixturePassword, request), {
+    market: 'JP', status: 'empty', count: 0, generation, body_sha256: hashBody(bytes),
+    collection_published_at: JSON.parse(bytes).published_at, expected_ids_sha256: hashBody('[]'),
+  })
 })

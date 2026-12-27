@@ -83,14 +83,25 @@ export async function verifyRelease(args, password, request = fetch) {
     || generation !== expectedGeneration || createHash('sha256').update(canonical(content)).digest('hex') !== expectedGeneration) {
     throw new Error(market + ': published content does not match the expected generation')
   }
-  if (expectEmpty) return { market, status: 'empty', count: 0, generation, body_sha256: bodyHash }
+  // The collection's write clock is neither the time of this observation nor
+  // the first publication time of each assessment. Only a successful check
+  // yields an observation receipt; unchanged editions keep their original clock.
+  const receipt = fields => ({
+    ...fields,
+    collection_published_at: stamp,
+    ...(expectedIds ? {
+      expected_ids_sha256: createHash('sha256').update(canonical([...expectedIds].sort())).digest('hex'),
+    } : {}),
+    verified_at: new Date().toISOString(),
+  })
+  if (expectEmpty) return receipt({ market, status: 'empty', count: 0, generation, body_sha256: bodyHash })
   const ids = view.items.map(item => item?.assessment_id)
   if (!ids.every(isDigest) || new Set(ids).size !== ids.length
     || !ids.includes(expectedAssessment)) throw new Error(market + ': expected reviewed assessment not verified')
   if (expectedIds && (ids.length !== expectedIds.size || ids.some(id => !expectedIds.has(id)))) {
     throw new Error(market + ': published assessment IDs do not match the expected set')
   }
-  return { market, count: ids.length, generation, assessment_id: expectedAssessment, body_sha256: bodyHash }
+  return receipt({ market, count: ids.length, generation, assessment_id: expectedAssessment, body_sha256: bodyHash })
 }
 
 if (import.meta.main) {
