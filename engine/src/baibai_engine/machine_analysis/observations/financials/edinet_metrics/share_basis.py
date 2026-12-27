@@ -7,7 +7,9 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from typing import Final
+from typing import Final, Literal
+
+from pydantic import BaseModel, ConfigDict
 
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetOrdinaryShareBasis,
@@ -106,4 +108,158 @@ def ordinary_share_basis(
         treasury_shares=0,
         source_context=_NOTE_CONTEXT,
         method="annual_note_no_treasury",
+    )
+
+
+_VOTING: Final = "jpcrp_cor:IssuedSharesVotingRightsTextBlock"
+_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3}){1,5}|[0-9]{1,16})"
+_DASH = r"[-‐‑‒–—―−]"
+_PLACEHOLDERS = rf"(?:\s*{_DASH}){{3}}\s*"
+_TWO_PLACEHOLDERS = rf"(?:\s*{_DASH}){{2}}"
+_UNIT_NOTE = (
+    "完全議決権株式であり、権利内容に何ら限定のない当社における標準となる株式であります。"
+    r"なお、単元株式数は(?P<unit>[1-9][0-9]{0,15})株であります。"
+)
+
+
+class ReportedOrdinaryShareBounds(BaseModel):
+    """Bounds on the reported date, not a treasury balance or current share count."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    measurement_date: date
+    filing_date: date
+    ordinary_shares_ex_treasury_lower_bound: int
+    ordinary_shares_ex_treasury_upper_bound: int
+    reported_filing_date_ordinary_shares: int
+    reported_odd_lot_ordinary_shares: int
+    reported_other_voting_rights: int
+    unit_shares: int
+    share_class: Literal["ordinary"] = "ordinary"
+    source_concept: Literal["jpcrp_cor:IssuedSharesVotingRightsTextBlock"] = _VOTING
+    source_context: Literal["FilingDateInstant"] = "FilingDateInstant"
+    read_semantics: Literal["reported_period_bounds_not_current_or_exact_share_count"] = (
+        "reported_period_bounds_not_current_or_exact_share_count"
+    )
+
+
+def _voting_shares(raw: str, period_end: date, issued: int) -> tuple[int, int, int, int] | None:
+    # The two retained type=5 layouts put the vote count before or after the
+    # share count. Do not split adjacent numbers or derive shares from votes.
+    text = unicodedata.normalize("NFKC", raw)
+    header = (
+        rf"1\s*【発行済株式】\s*{period_end.year}年0?{period_end.month}月0?{period_end.day}日現在"
+        r"\s*区分株式数\(株\)議決権の数\(個\)内容無議決権株式"
+        + _PLACEHOLDERS
+        + r"議決権制限株式\(自己株式等\)"
+        + _PLACEHOLDERS
+        + r"議決権制限株式\(その他\)"
+        + _PLACEHOLDERS
+        + r"完全議決権株式\(自己株式等\)"
+        + _PLACEHOLDERS
+        + r"完全議決権株式\(その他\)普通株式"
+    )
+    match = re.match(header, text)
+    if match is None:
+        return None
+    rows = re.fullmatch(
+        r"(?P<full>.*?)単元未満株式普通株式(?P<odd>.*?)発行済株式総数\s*"
+        rf"(?P<total>{_NUMBER}){_TWO_PLACEHOLDERS}\s*総株主の議決権"
+        rf"\s*{_DASH}\s*(?P<votes>{_NUMBER})\s*{_DASH}\s*",
+        text[match.end() :],
+        flags=re.DOTALL,
+    )
+    if rows is None:
+        return None
+    layouts = (
+        (
+            rf"(?P<shares>{_NUMBER})\s+(?P<votes>{_NUMBER})\s*{_UNIT_NOTE}",
+            rf"(?P<odd>{_NUMBER}){_TWO_PLACEHOLDERS}",
+        ),
+        (
+            rf"(?P<votes>{_NUMBER})\s*{_UNIT_NOTE}\s*(?P<shares>{_NUMBER})",
+            rf"{_TWO_PLACEHOLDERS}\s*(?P<odd>{_NUMBER})",
+        ),
+    )
+    found = [
+        (full, odd)
+        for full_pattern, odd_pattern in layouts
+        if (full := re.fullmatch(full_pattern, rows["full"].strip())) is not None
+        and (odd := re.fullmatch(odd_pattern, rows["odd"].strip())) is not None
+    ]
+    if len(found) != 1:
+        return None
+    full, odd = found[0]
+    shares, votes, unit, odd_lot, total, total_votes = (
+        int(value.replace(",", ""))
+        for value in (
+            full["shares"],
+            full["votes"],
+            full["unit"],
+            odd["odd"],
+            rows["total"],
+            rows["votes"],
+        )
+    )
+    if (
+        not 0 < shares <= issued
+        or shares + odd_lot != issued
+        or total != issued
+        or votes != total_votes
+        or shares != votes * unit
+    ):
+        return None
+    return shares, odd_lot, votes, unit
+
+
+def ordinary_share_voting_bounds(
+    rows: Sequence[Mapping[str, str]], *, period_end: date, filed_on: date
+) -> ReportedOrdinaryShareBounds | None:
+    """Read the proven standalone JP interim layouts solely for research.
+
+    Independent of the annual no-treasury proof: an ordinary share owned by a
+    different holder with full voting rights belongs in the lower bound. The
+    separately reported ordinary issued total is the upper bound. Neither a
+    dash nor the odd-lot total identifies how many shares the issuer holds.
+    """
+    if filed_on < period_end or any(
+        _source_value(rows, f"jpdei_cor:{tag}", _FILING, "－") != expected
+        for tag, expected in (
+            ("AccountingStandardsDEI", "Japan GAAP"),
+            ("WhetherConsolidatedFinancialStatementsArePreparedDEI", "false"),
+            ("CurrentPeriodEndDateDEI", period_end.isoformat()),
+        )
+    ):
+        return None
+    issued = _positive_shares(rows, _YEAR_END, _ORDINARY)
+    filed = _positive_shares(rows, _FILING_DATE, _ORDINARY)
+    if (
+        issued is None
+        or filed is None
+        or _positive_shares(rows, _YEAR_END, _FILING) != issued
+        or _positive_shares(rows, _SUMMARY, "InterimInstant_NonConsolidatedMember") != issued
+        or _positive_shares(rows, _FILING_DATE, _FILING) != filed
+    ):
+        return None
+    if any(
+        row.get("要素ID") in {_YEAR_END, _FILING_DATE}
+        and (row.get("コンテキストID") or "").startswith(f"{_FILING}_")
+        and row.get("コンテキストID") != _ORDINARY
+        and (row.get("値") or "").strip() not in {"", "0", "－"}
+        for row in rows
+    ):
+        return None
+    note = _source_value(rows, _VOTING, _FILING, "－")
+    counts = _voting_shares(note, period_end, issued) if note is not None else None
+    if counts is None:
+        return None
+    shares, odd_lot, votes, unit = counts
+    return ReportedOrdinaryShareBounds(
+        measurement_date=period_end,
+        filing_date=filed_on,
+        ordinary_shares_ex_treasury_lower_bound=shares,
+        ordinary_shares_ex_treasury_upper_bound=issued,
+        reported_filing_date_ordinary_shares=filed,
+        reported_odd_lot_ordinary_shares=odd_lot,
+        reported_other_voting_rights=votes,
+        unit_shares=unit,
     )

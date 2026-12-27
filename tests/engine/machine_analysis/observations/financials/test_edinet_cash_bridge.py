@@ -9,7 +9,7 @@ import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
 from tests.helpers.edinet_metrics import _edinet_document
 from tests.helpers.edinet_native import native_edinet_store
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.cli.app import main
 from baibai_engine.data_collection.providers.edinet.archive_native import NativeArchive
@@ -17,6 +17,7 @@ from baibai_engine.data_collection.providers.edinet.document_events import (
     canonicalize_document_events,
 )
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.edinet_inputs import retain_edinet_input
 from baibai_engine.machine_analysis.generation.financial_models import (
     generate_financial_and_price_models,
@@ -687,7 +688,7 @@ def _quoted_statement_excerpt(doc, *, identity, periods):
     # These reduced fixture ZIPs are not the native original ZIPs; the DEI
     # needed by the bridge is supplied as a fixture from the checked periods.
     path = Path(__file__).parents[4] / "fixtures" / "edinet" / (doc + ".tsv")
-    with path.open(encoding="utf-8") as handle:
+    with path.open(encoding="utf-8-sig") as handle:
         rows = [
             tuple(row[k] for k in ("要素ID", "コンテキストID", "ユニットID", "値"))
             for row in DictReader(handle, delimiter="\t")
@@ -700,6 +701,159 @@ def _quoted_statement_excerpt(doc, *, identity, periods):
         "要素ID\tコンテキストID\tユニットID\t値\n"
         + "\n".join("\t".join(r) for r in (*rows, *extra))
     )
+
+
+@pytest.mark.parametrize(
+    ("case", "has_bounds", "has_cash", "reads_expected"),
+    [
+        ("complete", True, True, 2),
+        ("annual_absent", True, False, 1),
+        ("annual_hash_mismatch", True, False, 1),
+        ("annual_period_mismatch", True, False, 2),
+        ("annual_body_missing", True, False, 2),
+        ("interim_comparative_absent", True, False, 1),
+        ("interim_hash_mismatch", False, False, 0),
+        ("interim_future", False, False, 0),
+        ("interim_body_missing", False, False, 1),
+        ("interim_period_conflict", False, False, 1),
+    ],
+)
+def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
+    tmp_path, monkeypatch, capsys, case, has_bounds, has_cash, reads_expected
+):
+    # S100ZHOQ contains exact type=5 voting-rights and share-count excerpts.
+    # The annual archive is a synthetic comparison fixture, not S100YGEJ.
+    store, lists, native = native_edinet_store(tmp_path, monkeypatch)
+    identity = {"EDINETCode": "E39158", "SecurityCode": "58700"}
+    annual = body(
+        True,
+        standard="Japan GAAP",
+        deis={
+            **identity,
+            "CurrentFiscalYearStartDate": "2025-04-01",
+            "CurrentFiscalYearEndDate": (
+                "2026-02-28" if case == "annual_period_mismatch" else "2026-03-31"
+            ),
+        },
+    )
+    periods = {
+        "CurrentFiscalYearStartDate": "2026-04-01",
+        "PreviousFiscalYearStartDate": "2025-04-01",
+    }
+    if case != "interim_comparative_absent":
+        periods["ComparativePeriodEndDate"] = "2025-09-30"
+    if case == "interim_period_conflict":
+        periods["CurrentPeriodEndDate"] = "2026-09-29"
+    interim = _quoted_statement_excerpt("S100ZHOQ", identity=identity, periods=periods)
+    originals = [
+        NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        for doc, raw in ((FY, annual), ("S100ZHOQ", interim))
+    ]
+    archives = native.publish(originals[1:] if case == "annual_absent" else originals)
+    snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
+    sources = CashBridgeSources(
+        annual=Filing(
+            doc_id=FY,
+            sha256="f" * 64 if case == "annual_hash_mismatch" else originals[0].metadata.sha256,
+            submitted_at=datetime.fromisoformat("2026-06-24T03:27:00Z"),
+        ),
+        interim=Filing(
+            doc_id="S100ZHOQ",
+            sha256="f" * 64 if case == "interim_hash_mismatch" else originals[1].metadata.sha256,
+            submitted_at=(
+                AT + timedelta(seconds=1)
+                if case == "interim_future"
+                else datetime.fromisoformat("2026-11-13T06:35:00Z")
+            ),
+        ),
+    )
+    financial = GeneratedModel(
+        model_id="company_financials",
+        subject="5870",
+        calculation_revision="retained-fixture",
+        payload={
+            "financial": {
+                "cash_bridge_sources": sources.model_dump(mode="json"),
+                "consolidation_basis": "non_consolidated",
+            }
+        },
+    )
+    g = generation()
+    g = g.model_copy(
+        update={
+            "as_of": AT.date(),
+            "evaluation_time": AT,
+            "inputs": {**g.inputs, "edinet": snapshot},
+            "subject_plan": fixture_plan((financial,)),
+            "models": (financial,),
+        }
+    )
+    db = tmp_path / "runs.sqlite"
+    publish_generation(g, path=db)
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
+    if case in {"annual_body_missing", "interim_body_missing"}:
+        missing = sources.annual if case == "annual_body_missing" else sources.interim
+        from baibai_engine.data_collection.providers.edinet.archive_native import _body_key
+
+        store.delete_object(_body_key(missing.sha256))
+
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--subject",
+        "5870",
+        "--runs-path",
+        str(db),
+        "--generation-id",
+        g.generation_id,
+        "--model",
+        "company_financials",
+    ]
+    assert main(args) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert not reads
+    assert "reported_ordinary_share_bounds" not in before
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    after = json.loads(capsys.readouterr().out)
+    assert after["observation"] == before["observation"]
+    assert len(reads) == len(set(reads)) == reads_expected
+    assert ("reported_ordinary_share_bounds" in after) is has_bounds
+    if has_bounds:
+        bounds = after["reported_ordinary_share_bounds"]
+        assert bounds["source_doc_id"] == "S100ZHOQ"
+        assert bounds["source_archive_sha256"] == sources.interim.sha256
+        assert bounds["measurement_date"] == "2026-09-30"
+        assert bounds["filing_date"] == "2026-11-13"
+        assert bounds["source_received_at_utc"] == "2026-12-10T00:00:00Z"
+        assert bounds["source_submitted_at"] == "2026-11-13T06:35:00Z"
+        assert (
+            bounds["ordinary_shares_ex_treasury_lower_bound"],
+            bounds["ordinary_shares_ex_treasury_upper_bound"],
+        ) == (5_329_200, 5_332_100)
+        assert bounds["reported_odd_lot_ordinary_shares"] == 2900
+        assert "treasury_shares" not in bounds
+    cash = after["supplemental_edinet_cash_flow"]
+    assert (cash is not None) is has_cash
+    if has_cash:
+        assert cash["arithmetic_fcf"] is None
+        assert "reported_ordinary_share_bounds" not in cash
+        assert "reported_ordinary_share_bounds" not in cash["periods"]["interim"]
+        assert cash == read_cash_bridge(
+            "5870", sources, archives, basis="non_consolidated", cutoff=AT
+        )
+    elif case.endswith("body_missing"):
+        assert after["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
 
 
 def test_inpex_actual_reported_capital_allocation_is_not_capex_or_ttm(tmp_path, monkeypatch):
