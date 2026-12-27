@@ -169,6 +169,14 @@ _IFRS_WORKING_CAPITAL_CONCEPTS = (
 )
 
 
+# Both standards report this combined acquisition line. Preserve its reported
+# sign and scope separately: it is not another addend to the two components.
+_COMBINED_EQUIPMENT_CONCEPTS = {
+    "Japan GAAP": "jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF",
+    "IFRS": "jpigp_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCFIFRS",
+}
+
+
 # Explicit capital allocation lines from retained type=5 statements. Unlike
 # equipment acquisition, these are distinct investing/financing uses of cash.
 # Keep reported amounts per period only; do not infer recurring or total uses.
@@ -290,6 +298,7 @@ class Period(BaseModel):
     reported_cash_amounts: dict[str, int]
     reported_working_capital_amounts: dict[str, int]
     reported_capital_allocation_amounts: dict[str, int]
+    reported_combined_equipment_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -310,6 +319,7 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "reported_cash_amounts",
                 "reported_working_capital_amounts",
                 "reported_capital_allocation_amounts",
+                "reported_combined_equipment_amounts",
             },
         ),
         "reported_cash_facts": [
@@ -329,6 +339,22 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "working_capital_read_semantics": "reported_lines_not_additive_or_normalized",
             }
             if period.reported_working_capital_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_combined_equipment_facts": [
+                    {
+                        "source_concept": concept,
+                        "source_context": period.context,
+                        "amount_jpy": amount,
+                        "role": "investing",
+                        "read_semantics": "reported_combined_line_not_additive_or_ttm",
+                    }
+                    for concept, amount in period.reported_combined_equipment_amounts.items()
+                ]
+            }
+            if period.reported_combined_equipment_amounts
             else {}
         ),
         **(
@@ -425,6 +451,9 @@ def _periods(
             else {},
             reported_capital_allocation_amounts=exact_jpy_amounts(
                 rows, capital_allocation, context, _integer_amount
+            ),
+            reported_combined_equipment_amounts=exact_jpy_amounts(
+                rows, (_COMBINED_EQUIPMENT_CONCEPTS[standard],), context, _integer_amount
             ),
         )
 
