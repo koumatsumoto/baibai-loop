@@ -26,10 +26,17 @@ from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.keys import release_manifest_key
 from baibai_engine.storage.snapshots.objects import (
     LakeObjectCache,
+    LakeObjectError,
     LakeObjectSource,
+    LocalMirrorSource,
     open_lake_source,
 )
-from baibai_engine.storage.snapshots.reader import FixedRelease, resolve_policy_release
+from baibai_engine.storage.snapshots.reader import (
+    FixedRelease,
+    LakeReadError,
+    materialize_release_metadata,
+    resolve_policy_release,
+)
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import validate_snapshot
@@ -208,6 +215,15 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
             if handle is not None:
                 verify_held(store, handle)
             _install_working_files(pulled, market=args.market, runs=args.runs)
+            if args.mode == "daily":
+                # Hand the already admitted graph to the subsequent hydrate in the existing
+                # mirror. A noncanonical manifest or a local write failure is not grounds for
+                # another remote read or a failed preflight; hydration remains independently valid.
+                with suppress(OSError, LakeObjectError):
+                    materialize_release_metadata(
+                        LakeObjectCache(root=args.mirror, source=LocalMirrorSource(args.mirror)),
+                        pulled.release,
+                    )
             result: dict[str, object] = {
                 "mode": args.mode,
                 "release_id": pulled.release.release_id,
@@ -241,7 +257,13 @@ def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
         lake_session() as session,
     ):
         verify_held(store, handle)
-        release = resolve_machine_lake(source, pointer)
+        # Only the exact immutable graph named by the embedded origin is reusable.
+        # Revalidate its full manifest closure/policy; a cold or damaged mirror
+        # uses the original remote resolution, never a different current release.
+        try:
+            release = resolve_machine_lake(LocalMirrorSource(args.mirror), pointer)
+        except (LakeObjectError, LakeReadError):
+            release = resolve_machine_lake(source, pointer)
 
         def still_working_origin() -> tuple[str, str]:
             verify_held(store, handle)
