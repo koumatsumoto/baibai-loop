@@ -226,6 +226,12 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
                 "83",
             ),
             (_JP_CONTRACTS, "InterimDuration" + suffix, "JPY", "73"),
+            # S100ZFN2 (6424) native type-5 signed amounts and literal dash.
+            # Reduced fixture dates/issuer; not the actual source ZIP.
+            (_TREASURY_PURCHASE, "InterimDuration" + suffix, "JPY", "-433765000"),
+            (_TREASURY_DISPOSAL, "InterimDuration" + suffix, "JPY", "228330000"),
+            (_TREASURY_PURCHASE, "Prior1InterimDuration" + suffix, "JPY", "－"),
+            (_TREASURY_DISPOSAL, "Prior1InterimDuration" + suffix, "JPY", "－"),
         ],
     )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
@@ -328,6 +334,14 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         }
     ]
     interim = cf["periods"]["interim"]
+    if standard == "Japan GAAP":
+        assert interim["reported_financing_cash_facts"] == [
+            _financing_fact(_TREASURY_PURCHASE, "InterimDuration", -433_765_000),
+            _financing_fact(_TREASURY_DISPOSAL, "InterimDuration", 228_330_000),
+        ]
+    else:
+        assert "reported_financing_cash_facts" not in interim
+    assert "reported_financing_cash_facts" not in cf["periods"]["comparative_interim"]
     assert interim["reported_capital_allocation_facts"] == [
         _allocation_fact(
             allocation[0], "InterimDuration" + suffix, -60, allocation[1], allocation[2]
@@ -1248,6 +1262,8 @@ def test_software_reported_sign_zero_and_conflicts(tmp_path, monkeypatch, rows, 
 _LEASE = "jppfs_cor:RepaymentsOfLeaseObligationsFinCF"
 _FINANCE_LEASE = "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF"
 _NCI_DIVIDEND = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
+_TREASURY_PURCHASE = "jppfs_cor:PurchaseOfTreasuryStockFinCF"
+_TREASURY_DISPOSAL = "jppfs_cor:ProceedsFromDisposalOfTreasuryStockFinCF"
 _IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 _IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
 
@@ -1389,7 +1405,12 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
         monkeypatch,
         standard=standard,
         basis=basis,
-        annual_case={"extra_rows": [(lease, year, "JPY", "-42")]},
+        annual_case={
+            "extra_rows": [
+                (lease, year, "JPY", "-42"),
+                (_TREASURY_PURCHASE, year, "JPY", "-100"),
+            ]
+        },
         extra_rows=[
             (lease, current, "JPY", "-31"),
             (lease, current, "JPY", "-31"),
@@ -1400,6 +1421,13 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             (lease, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:RepaymentsOfLeaseObligationsFinCF", current, "JPY", "-99"),
             (_IFRS_LEASE if standard == "Japan GAAP" else _LEASE, current, "JPY", "-99"),
+            (_TREASURY_PURCHASE, current, "JPY", "-12"),
+            (_TREASURY_DISPOSAL, current, "JPY", "9"),
+            (_TREASURY_DISPOSAL, prior, "JPY", "0"),
+            (_TREASURY_PURCHASE, prior, "JPY", "－"),
+            (_TREASURY_PURCHASE, "InterimDuration" + other_scope, "JPY", "-99"),
+            (_TREASURY_PURCHASE, "InterimInstant" + suffix, "JPY", "-99"),
+            ("issuer:PurchaseOfTreasuryStockFinCF", current, "JPY", "-99"),
         ],
     )
     sources = select()["1234"]
@@ -1419,16 +1447,24 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
         expected.append(_financing_fact(_FINANCE_LEASE, current, -26))
     if basis == "consolidated":
         expected.append(_financing_fact(nci, current, -4))
+    expected_prior = [_financing_fact(lease, prior, -19)]
+    if standard == "Japan GAAP":
+        expected.extend(
+            [
+                _financing_fact(_TREASURY_PURCHASE, current, -12),
+                _financing_fact(_TREASURY_DISPOSAL, current, 9),
+            ]
+        )
+        expected_prior.append(_financing_fact(_TREASURY_DISPOSAL, prior, 0))
     assert periods["interim"].pop("reported_financing_cash_facts") == expected
-    assert periods["comparative_interim"].pop("reported_financing_cash_facts") == [
-        _financing_fact(lease, prior, -19)
-    ]
+    assert periods["comparative_interim"].pop("reported_financing_cash_facts") == expected_prior
     if standard == "IFRS" and basis == "non_consolidated":
         assert "reported_financing_cash_facts" not in periods["annual"]
     else:
-        assert periods["annual"].pop("reported_financing_cash_facts") == [
-            _financing_fact(lease, year, -42)
-        ]
+        expected_annual = [_financing_fact(lease, year, -42)]
+        if standard == "Japan GAAP":
+            expected_annual.append(_financing_fact(_TREASURY_PURCHASE, year, -100))
+        assert periods["annual"].pop("reported_financing_cash_facts") == expected_annual
     assert result == baseline
     assert result["arithmetic_fcf"] == 115
 
