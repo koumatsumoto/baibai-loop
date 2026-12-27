@@ -7,6 +7,7 @@ import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
 import { PortfolioReadScope } from '../src/api/use-dashboard'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
+import * as infoHint from '../src/components/InfoHint'
 import { DashboardPage } from '../src/pages/DashboardPage'
 import { ExecutionHistoryPage } from '../src/pages/ExecutionHistoryPage'
 
@@ -548,7 +549,7 @@ describe('dashboard wire and execution history', () => {
     const backLink = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
       .find(([, , contents]) => contents.endsWith('資産状況に戻る'))
     expect(backLink?.[1]).toContain('href="/portfolio"')
-    expect(html).not.toMatch(/合成保有|注文状況|最新/)
+    expect(html).not.toMatch(/合成保有|注文状況|最新|売却損益の説明/)
   })
 
   it.each([null, {}, [null], [{ ...buy, occurred_on: '2026-02-30' }],
@@ -564,26 +565,27 @@ describe('dashboard wire and execution history', () => {
   })
 
   it('shows the same empty history when there is no recording source', async () => {
-    const html = await loadWire({ ...validDashboard, ledger_exists: false, executions: [buy] }, ExecutionHistoryPage)
+    const html = await loadWire({ ...validDashboard, ledger_exists: false, executions: [sale] }, ExecutionHistoryPage)
     expect(html).toContain('約定の記録はありません。')
-    expect(html).not.toMatch(/台帳|FIFO|合成銘柄|買付明細|読み込めません/)
+    expect(html).not.toMatch(/台帳|FIFO|合成銘柄|買付明細|読み込めません|売却損益の説明/)
   })
 
   it('distinguishes unpublished delivery from an empty or failed history on direct entry', async () => {
     vi.mocked(fetchJson).mockRejectedValueOnce(new UnpublishedViewError(404, 'internal status text'))
     const html = await renderAfterReads(ExecutionHistoryPage)
     expect(html).toMatch(/role="status"[^>]*>約定履歴はまだ公開されていません。<\/p>/)
+    expect(html).not.toContain('売却損益の説明')
     expect(html).not.toMatch(/読み込めません|約定の記録はありません|internal status text|HTTP 404/)
   })
 
   it.each(['record', 'request'])('keeps %s read failure distinct from empty history without exposing internal details', async source => {
     if (source === 'request') vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'private upstream'))
     const html = source === 'record'
-      ? await loadWire({ ...validDashboard, ledger_error: '台帳 FIFO private-reference', executions: [buy] }, ExecutionHistoryPage)
+      ? await loadWire({ ...validDashboard, ledger_error: '台帳 FIFO private-reference', executions: [sale] }, ExecutionHistoryPage)
       : await renderAfterReads(ExecutionHistoryPage)
     expect(html).toContain('約定履歴を読み込めません。')
     expect(html).toContain('時間をおいて再読み込みしてください。')
-    expect(html).not.toMatch(/台帳|FIFO|private-reference|private upstream|HTTP 503|合成銘柄|約定の記録はありません/)
+    expect(html).not.toMatch(/台帳|FIFO|private-reference|private upstream|HTTP 503|合成銘柄|約定の記録はありません|売却損益の説明/)
   })
 
   function executionRows(html: string) {
@@ -602,7 +604,8 @@ describe('dashboard wire and execution history', () => {
     const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
     expect(list).not.toMatch(/<button\b|<a\b/)
     expect(html.match(/data-slot="card"/g)).toHaveLength(1)
-    expect(html.match(/売却損益は税・手数料前。税務上の損益とは別/g)).toHaveLength(1)
+    expect(html).not.toContain('売却損益は税・手数料前。税務上の損益とは別')
+    expect(html.match(/aria-label="売却損益の説明"/g)).toHaveLength(1)
     const rows = executionRows(list)
     expect(rows).toHaveLength(3)
     const rawRows = [...list.matchAll(/<dl\b[^>]*>([\s\S]*?)<\/dl>/g)].map(([, row]) => row)
@@ -643,6 +646,25 @@ describe('dashboard wire and execution history', () => {
     expect(list).toMatch(/<div[^>]*md:col-span-2[^>]*><dt[^>]*>約定日<\/dt>/)
   })
 
+  it('reserves the history title row while loading without the sale information button', () => {
+    const html = render(ExecutionHistoryPage)
+    expect(html).toMatch(/<header[^>]*class="[^"]*min-h-11[^"]*"[^>]*>[\s\S]*?約定履歴<\/h1>/)
+    expect(html).not.toContain('売却損益の説明')
+  })
+
+  it('puts the sale basis behind the shared information button in the page header', async () => {
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = await loadWire({ ...validDashboard, executions: [sale, buy] }, ExecutionHistoryPage)
+      const header = html.match(/<header[^>]*class="[^"]*min-h-11[^"]*"[^>]*>[\s\S]*?約定履歴<\/h1>[\s\S]*?<\/header>/)?.[0] ?? ''
+      expect(header).toContain('aria-label="売却損益の説明"')
+      expect(header).toContain('size-11')
+      expect(html).not.toContain('売却損益は税・手数料前。税務上の損益とは別')
+      expect(info.mock.calls.some(([props]) => props.label === '売却損益'
+        && props.children === '売却損益は税・手数料前。税務上の損益とは別')).toBe(true)
+    } finally { info.mockRestore() }
+  })
+
   it('shows original lot price and sale-time share quantity without using the price to invent the split-adjusted cost', async () => {
     const html = await loadWire({ ...validDashboard, executions: [{
       ...sale, purchase_lots: [
@@ -661,7 +683,7 @@ describe('dashboard wire and execution history', () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
     expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.125円')
     expect(html).not.toContain('<details')
-    expect(html).not.toMatch(/売却損益は税・手数料前|税務上の損益/)
+    expect(html).not.toMatch(/売却損益は税・手数料前|税務上の損益|売却損益の説明/)
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
   })
 
