@@ -207,7 +207,7 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
   const href = reportHref(item, market)
   return <li className="grid gap-2 py-3 lg:grid-cols-[minmax(12rem,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)] lg:items-start">
     <Link to={href} className="route-choice flex min-h-11 min-w-0 items-center justify-between gap-1 p-1.5 focus-visible:outline-2 focus-visible:outline-ring">
-      <div className="min-w-0"><span className="block type-heading wrap-anywhere text-foreground">{item.company_name ?? item.ticker}</span><span className="type-meta">{item.ticker} · 評価レポート</span></div>
+      <div className="min-w-0"><span className="block type-heading wrap-anywhere text-foreground">{item.company_name ?? item.ticker}</span><span className="type-meta wrap-anywhere">{item.ticker} · 元の評価：{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span></div>
       <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
     </Link>
     <div className="grid grid-cols-2 gap-x-2 gap-y-1 px-1.5 lg:col-span-2 lg:px-0">
