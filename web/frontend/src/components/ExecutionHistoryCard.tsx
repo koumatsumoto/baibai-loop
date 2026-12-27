@@ -22,9 +22,6 @@ function ExecutionMetric({ label, children, className }: { label: string; childr
 export function ExecutionHistoryCard({ executions }: { executions: ExecutionView[] }) {
   return (
     <Card className="gap-0 overflow-hidden py-0 shadow-sm">
-      {executions.some(item => item.side === 'sell') && (
-        <p className="border-b px-3 py-2 type-meta text-muted-foreground">売却損益は税・手数料前。税務上の損益とは別</p>
-      )}
       {executions.length === 0 ? <p className="py-6 text-center type-body text-muted-foreground">約定の記録はありません。</p> : (
         <ol className="divide-y">
           {executions.map((item, index) => {

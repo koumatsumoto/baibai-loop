@@ -138,7 +138,7 @@ describe('strategy publication display', () => {
       expect(html).toContain('下振れ確認の例（試案）')
       expect(html).toContain('利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。')
       expect(hints).toContain(synthetic.experiment.change_reason)
-      expect(html).toMatch(/今回の判断<\/p>[\s\S]*検証用の条件はまだ採用しない。[\s\S]*単一条件では比較の幅が狭くなる例。[\s\S]*比較可能な銘柄の条件適合数/)
+      expect(html).toMatch(/今回の判断<\/p>[\s\S]*検証用の条件はまだ採用しない。[\s\S]*単一条件では比較の幅が狭くなる例。[\s\S]*試案で外れる1件のうち、元の評価で「割安の根拠あり」だったのは1件です。[\s\S]*比較可能な銘柄の条件適合数/)
       expect(html).toMatch(/次に確かめること<\/h3>[\s\S]*異なる想定の根拠を次の資料で確かめる。[\s\S]*銘柄別の比較/)
       expect(html).not.toContain(policyReview.comparison_sha256)
       expect(html).toContain('比較可能な銘柄の適合数：2件から1件')
@@ -167,6 +167,26 @@ describe('strategy publication display', () => {
       expect(html).not.toContain(synthetic.experiment.input_sha256)
       expect(html).not.toContain(synthetic.experiment.source.collection_sha256)
     } finally { info.mockRestore() }
+  })
+
+  it('does not count undecided original reports as supported exclusions', () => {
+    const excluded: StrategyRow = { ...dropped, conclusion: 'undetermined' }
+    const experiment = {
+      ...synthetic.experiment, rows: [first, excluded, unknown],
+      reference: { supported: 1, undetermined: 2, not_supported: 0 },
+    }
+    const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment }) }))
+    expect(html).toContain('試案で外れる1件のうち、元の評価で「割安の根拠あり」だったのは0件です。')
+  })
+
+  it('omits the exclusion fact if the proposed condition excludes no reports', () => {
+    const retained: StrategyRow = { ...dropped, recession_terminal_value: '95', recession_return: '-0.055', proposal_status: 'meets', cohort: 'both' }
+    const experiment = {
+      ...synthetic.experiment, rows: [first, retained, unknown],
+      counts: { ...synthetic.experiment.counts, both: 2, baseline_only: 0 },
+    }
+    const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment }) }))
+    expect(html).not.toContain('試案で外れる')
   })
 
   it('shows the actual method comparison before the existing threshold trial without mixing their meanings', () => {
