@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
-  OPPORTUNITY_COMPARISON_BASIS, OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_MARKETS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
-  opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
+  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_MARKETS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
+  opportunityComparison, opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
 import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
@@ -120,7 +120,7 @@ function candidateList(items: OpportunityItem[]) {
                 <Icon aria-hidden="true" className={`size-4 ${color}`} />
                 <span aria-hidden="true">{item.conclusion === 'supported' ? '支持' : label}</span>
                 <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
-                {valueOnly != null ? '推定1株価値' : <>割安度{comparisonReady && <span className="sr-only">（{OPPORTUNITY_COMPARISON_BASIS}）</span>}</>}
+                {valueOnly != null ? '推定1株価値' : opportunityComparison(item).discountLabel}
               </span>
               {metric == null
                 ? <span className="block type-meta font-normal text-muted-foreground">{comparisonReady ? '未算出' : '比較未確認'}</span>

@@ -52,8 +52,8 @@ describe('dividend-excluded price comparison', () => {
     expect(list).not.toContain('2026-12-09')
     expect(list).not.toContain('配当控除後価格')
     expect(detail).toContain('推定1株価値（配当抜き）</dt><dd>1,100 JPY</dd>')
-    expect(detail).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>9.1%</dd>')
-    expect(list.replace(/<[^>]*>/g, '')).toContain('割安度（配当抜き）9.1%')
+    expect(detail).toContain('配当調整後の割安度（価値比）</dt><dd>9.1%</dd>')
+    expect(list.replace(/<[^>]*>/g, '')).toContain('配当調整後の割安度9.1%')
     expect(detail).toContain('推定価値との差（比較価格比）</dt><dd>10.0%</dd>')
     expect(detail).toContain('70 JPY（6.8%）')
     expect(detail).toContain('100 JPY（9.7%）')
@@ -67,11 +67,25 @@ describe('dividend-excluded price comparison', () => {
       value_upside: '-0.9515079834417504435245416913', scenarios: [],
     })
 
-    expect(detail).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>-1,962.2%</dd>')
+    expect(detail).toContain('割安度（価値比）</dt><dd>-1,962.2%</dd>')
     expect(detail).toContain('推定価値との差（比較価格比）</dt><dd>-95.2%</dd>')
     expect(detail).toContain('推定1株価値（配当抜き）</dt><dd>82 JPY</dd>')
-    expect(list.replace(/<[^>]*>/g, '')).toContain('割安度（配当抜き）-1,962.2%')
+    expect(list.replace(/<[^>]*>/g, '')).toContain('割安度-1,962.2%')
     expect(list).not.toContain('-95.2%')
+  })
+
+  it('names the dividend adjustment when it changes which side of value the quote is on', () => {
+    // Published 7551: observed price > estimated ex-distribution value > adjusted price.
+    const { list, detail } = render({
+      ...assessed, ticker: '7551', conclusion: 'undetermined', quote_price: '663',
+      comparison_quote_price: '651.58', current_value_per_share: '654.73',
+      value_discount: '0.00481114352481175446367204802', value_upside: '0.004834402529236624819669112005', scenarios: [],
+    })
+    expect(list).toContain('</span>配当調整後の割安度</span>')
+    expect(list.replace(/<[^>]*>/g, '')).toContain('配当調整後の割安度0.5%')
+    expect(detail).toContain('配当調整後の割安度（価値比）</dt><dd>0.5%</dd>')
+    expect(detail).toContain('割安の判断は保留')
+    expect(detail).toContain('推定1株価値（配当抜き）')
   })
 
   it('does not repeat the price when only zero padding differs', () => {
@@ -81,10 +95,10 @@ describe('dividend-excluded price comparison', () => {
     })
     for (const html of [detail, list]) {
       expect(html.match(/1,030\.00 JPY/g)).toHaveLength(1)
-      expect(html).not.toContain('配当控除後価格')
+      expect(html).not.toMatch(/配当控除後価格|配当調整後の割安度/)
       expect(html).not.toContain('比較未確認')
     }
-    expect(detail).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>6.4%</dd>')
+    expect(detail).toContain('割安度（価値比）</dt><dd>6.4%</dd>')
   })
 
   it.each([null, undefined])('does not present old figures with a new comparison label (%s)', comparison_quote_price => {
@@ -94,7 +108,7 @@ describe('dividend-excluded price comparison', () => {
       expect(html).toContain('1,030 JPY')
       expect(html).toContain('評価日 <time dateTime="2026-12-10">2026-12-10</time>')
       expect(html).not.toContain('2026-12-09')
-      expect(html).not.toMatch(/割安度（価値比）|推定1株価値|9\.1%|配当控除後価格/)
+      expect(html).not.toMatch(/割安度（価値比）|推定1株価値|9\.1%|配当控除後価格|配当調整後の割安度/)
     }
     expect(detail).toContain('70 JPY（6.8%）')
     expect(detail).toContain('100 JPY（9.7%）')
@@ -119,7 +133,7 @@ describe('dividend-excluded price comparison', () => {
       expect(detail).toContain(`配当控除後価格 ${compared}`)
       expect(detail).toContain(`推定1株価値（配当抜き）</dt><dd>${estimated}</dd>`)
       expect(list).toContain(`基準価格 ${observed}`)
-      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（配当抜き）${discount}`)
+      expect(list.replace(/<[^>]*>/g, '')).toContain(`配当調整後の割安度${discount}`)
       expect(decode(entry)).toMatchObject({ quote_price, comparison_quote_price, current_value_per_share, value_discount })
     })
 
@@ -132,7 +146,7 @@ describe('dividend-excluded price comparison', () => {
     expect(detail).toContain('基準価格（1株）</dt><dd>17.94 USD</dd>')
     expect(detail).not.toContain('配当控除後価格')
     expect(detail).toContain('推定1株価値（配当抜き）</dt><dd>約19.29 USD</dd>')
-    expect(list.replace(/<[^>]*>/g, '')).toContain('割安度（配当抜き）7.0%')
+    expect(list.replace(/<[^>]*>/g, '')).toContain('割安度7.0%')
     expect(decode(entry, 'us').current_value_per_share).toBe('19.2886677535')
   })
 

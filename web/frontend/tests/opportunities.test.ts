@@ -66,7 +66,7 @@ describe('published opportunities', () => {
     expect(html).toContain('割安の判断は保留')
     expect(html).toContain('100.00 USD')
     expect(html).toContain('推定1株価値（配当抜き）</dt><dd>125 USD</dd>')
-    expect(html).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>20.0%</dd>')
+    expect(html).toContain('割安度（価値比）</dt><dd>20.0%</dd>')
     expect(html).toContain('推定価値との差（比較価格比）</dt><dd>25.0%</dd>')
     expect(html).toContain('10 USD（10.0%）')
     expect(html).not.toMatch(/未算出|期待損益|期待収益率|利益となる確率/)
@@ -273,7 +273,7 @@ describe('published opportunities', () => {
       expect(unknown).toContain('type-meta font-normal text-muted-foreground">未算出</span>')
       expect(unknown).not.toMatch(/>—<|class="sr-only">未算出/)
       expect(unknown).not.toContain('推定1株価値')
-      expect(hint).not.toContain('割安度（配当抜き）')
+      expect(hint).not.toContain('割安度＝')
       expect(hint).not.toContain('収益率：')
     })
 
@@ -296,7 +296,7 @@ describe('published opportunities', () => {
       expect(rows[1]).toContain('>0.0%</span>')
       expect(html).not.toContain('現地通貨、投資家の税・売買費用控除前')
       expect(html).not.toContain('見込配当')
-      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。期末収益率や利益確率とは別です。')
+      expect(hint).toContain('割安度＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。期末収益率や利益確率とは別です。')
       expect(hint).toContain('価格収益率：配当抜き、現地通貨、投資家の税・売買費用控除前')
       expect(hint).not.toContain('目盛りは一覧で共通')
       for (const label of ['割安を支持', '不支持', '判断保留']) expect(hint).toContain(`>${label}</span>`)
@@ -313,8 +313,8 @@ describe('published opportunities', () => {
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
         createElement(OpportunityList, { items, selected: null })))
       const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
-      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度（配当抜き）${rate}`)
-      expect(detail).toContain(`割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>${rate}</dd>`)
+      expect(list.replace(/<[^>]*>/g, '')).toContain(`割安度${rate}`)
+      expect(detail).toContain(`割安度（価値比）</dt><dd>${rate}</dd>`)
       expect(detail).toContain(`推定価値との差（比較価格比）</dt><dd>${rate}</dd>`)
     })
 
@@ -767,7 +767,7 @@ describe('published opportunities', () => {
       item: parseOpportunityView({ ...frame, items: [value] }, 'us').items[0],
     }))
     const html = render(assessed)
-    expect(html).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>20.0%</dd>')
+    expect(html).toContain('割安度（価値比）</dt><dd>20.0%</dd>')
     expect(html).toContain('推定価値との差（比較価格比）</dt><dd>25.0%</dd>')
     expect(render({ ...assessed, current_value_per_share: '0', value_discount: null, value_upside: '-1' }))
       .toContain('推定価値との差（比較価格比）</dt><dd>-100.0%</dd>')
