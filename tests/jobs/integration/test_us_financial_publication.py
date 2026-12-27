@@ -25,7 +25,9 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecPublicFilingObservation,
     SecReportedDuration,
+    sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
@@ -57,7 +59,13 @@ from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
 def _financial_input(
-    *, future=False, income=(30, 10), published_at=None, previous=None, supplemental=False
+    *,
+    future=False,
+    income=(30, 10),
+    published_at=None,
+    previous=None,
+    supplemental=False,
+    reported_shares=False,
 ):
     if previous is None:
         sample = sec_fixture._master()
@@ -113,6 +121,32 @@ def _financial_input(
                     "USD": [{**point, "val": val} for point, val in zip(ytd, values, strict=True)]
                 }
             }
+    if reported_shares:
+        data["facts"]["dei"] = {
+            "EntityCommonStockSharesOutstanding": {
+                "units": {
+                    "shares": [
+                        {
+                            "accn": filing.filing.accession,
+                            "form": filing.filing.form,
+                            "end": (filing.report_end + timedelta(days=23)).isoformat(),
+                            "val": 123_456_789,
+                        }
+                    ]
+                }
+            }
+        }
+        filing = replace(
+            filing,
+            publicly_observed_by=SecPublicFilingObservation(
+                cik,
+                filing.filing.accession,
+                sec_fixture._CUTOFF,
+                "public:index",
+                sec_filing_index_url(cik, filing.filing.accession),
+                filing.report_end,
+            ),
+        )
     raw = dumps(data).encode()
     filing = replace(
         filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
@@ -266,6 +300,29 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert [row.instrument_id for row in saved.selection.result.rows if row.admits_research] == [
         candidate["instrument_id"]
     ]
+
+
+def test_dated_reported_common_shares_reach_runs_without_changing_selection(tmp_path):
+    old_path, new_path = tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    assert _publish(old_path, _financial_input()) == "published"
+    assert _publish(new_path, _financial_input(reported_shares=True)) == "published"
+    old, new = _read(old_path), _read(new_path)
+    (older,), (candidate,) = old["candidates"], new["candidates"]
+    assert candidate["financial_screening"] == older["financial_screening"]
+    assert candidate["instrument_id"] == older["instrument_id"]
+    for field in ("matched_count", "financial_candidate_count", "financial_input_unresolved_count"):
+        assert old[field] == new[field]
+    prior_payload = older["financial_model"]["payload"]
+    payload = candidate["financial_model"]["payload"]
+    assert "reported_common_shares" not in prior_payload["issuer_observations"]
+    shares = payload["issuer_observations"]["reported_common_shares"]
+    assert shares["shares"] == 123_456_789
+    assert shares["measurement_date"] == "2026-10-23"
+    assert shares["publicly_observed_by"]["report_end"] == "2026-09-30"
+    assert shares["filing"]["accession"] == payload["issuer_observations"]["periodic_accession"]
+    assert payload["operands"]["capitalization"] is None
+    assert prior_payload["operands"] == payload["operands"]
+    assert reported_issuer_cash_notes(prior_payload) == reported_issuer_cash_notes(payload)
 
 
 def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
