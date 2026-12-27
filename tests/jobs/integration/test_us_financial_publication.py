@@ -19,7 +19,7 @@ from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.opportunity import main as opportunity
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
-    reported_issuer_cash_after_ppe,
+    reported_issuer_cash_notes,
     require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
@@ -56,7 +56,9 @@ from baibai_jobs.integration.us_technical_input import (
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
-def _financial_input(*, future=False, income=(30, 10), published_at=None, previous=None):
+def _financial_input(
+    *, future=False, income=(30, 10), published_at=None, previous=None, supplemental=False
+):
     if previous is None:
         sample = sec_fixture._master()
     else:
@@ -101,6 +103,16 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None, previo
             if val is not None
         ]
         concepts[tag] = {"units": {"USD": amounts}}
+    if supplemental:
+        for tag, values in (
+            ("PaymentsToAcquireOtherProductiveAssets", (7, 5)),
+            ("PaymentsToDevelopSoftware", (2, 1)),
+        ):
+            concepts[tag] = {
+                "units": {
+                    "USD": [{**point, "val": val} for point, val in zip(ytd, values, strict=True)]
+                }
+            }
     raw = dumps(data).encode()
     filing = replace(
         filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
@@ -299,6 +311,80 @@ def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
         assert "内訳は発行体の開示に従う。" in cash["interpretation"]
 
 
+def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_change(
+    tmp_path, capsys
+):
+    baseline_path = tmp_path / "baseline.sqlite"
+    source = tmp_path / "runs.sqlite"
+    assert _publish(baseline_path, _financial_input()) == "published"
+    assert _publish(source, _financial_input(supplemental=True)) == "published"
+    case = _read(source)
+    (candidate,) = case["candidates"]
+    (baseline,) = _read(baseline_path)["candidates"]
+    assert candidate["financial_screening"] == baseline["financial_screening"]
+    payload = candidate["financial_model"]["payload"]
+    rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
+    assert rows["software_development_cash_paid"]["current"]["amount"] == "2"
+    assert rows["software_development_cash_paid"]["prior"]["amount"] == "1"
+    notes = reported_issuer_cash_notes(payload)
+    assert set(notes) == {"reported_cash_after_ppe", "reported_cash_after_other_productive_assets"}
+    assert (
+        notes["reported_cash_after_ppe"]
+        == reported_issuer_cash_notes(baseline["financial_model"]["payload"])[
+            "reported_cash_after_ppe"
+        ]
+    )
+    cash = notes["reported_cash_after_other_productive_assets"]
+    assert (cash["operating_cash_flow"], cash["capex_other_productive_assets_reported"]) == (-2, 7)
+    assert cash["operating_cash_flow_after_other_productive_assets"] == -9
+    assert cash["prior"]["operating_cash_flow_after_other_productive_assets"] == 9
+    for options in ([], ["--model", "company_financials"]):
+        assert (
+            opportunity(
+                [
+                    "evidence",
+                    "--runs-path",
+                    str(source),
+                    "--market",
+                    "US",
+                    "--generation-id",
+                    case["generation_id"],
+                    "--subject",
+                    candidate["instrument_id"],
+                    *options,
+                ]
+            )
+            == 0
+        )
+        packet = loads(capsys.readouterr().out)
+        assert packet["reported_cash_after_other_productive_assets"] == cash
+        assert packet["reported_cash_after_ppe"] == notes["reported_cash_after_ppe"]
+    other = rows["other_productive_assets_cash_paid"]
+    prior, current = other["prior"], other["current"]
+    other["prior"] = {**prior, "companyfacts_receipt_id": "unrelated"}
+    assert (
+        "prior"
+        not in reported_issuer_cash_notes(payload)["reported_cash_after_other_productive_assets"]
+    )
+    other["prior"] = prior
+    for invalid in (
+        "no_fact_for_scope",
+        rows["ppe_cash_paid"]["current"],
+        {**current, "companyfacts_body_sha256": "b" * 64},
+        {**current, "period_start": "2026-07-01"},
+        {**current, "amount": "-1"},
+    ):
+        other["current"] = invalid
+        assert reported_issuer_cash_notes(payload) == {
+            "reported_cash_after_ppe": notes["reported_cash_after_ppe"]
+        }
+    rows["ppe_cash_paid"]["current"] = "unmapped_concept_or_unit"
+    other["current"] = current
+    assert reported_issuer_cash_notes(payload) == {
+        "reported_cash_after_other_productive_assets": cash
+    }
+
+
 def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_path):
     source = tmp_path / "runs.sqlite"
     assert _publish(source, _financial_input()) == "published"
@@ -306,7 +392,7 @@ def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_p
     rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
     paid = rows["ppe_cash_paid"]
     current, prior = paid["current"], paid["prior"]
-    cash = reported_issuer_cash_after_ppe(payload)
+    cash = reported_issuer_cash_notes(payload).get("reported_cash_after_ppe")
     assert cash is not None
     unchanged = {key: value for key, value in cash.items() if key != "prior"}
     for invalid_prior in (
@@ -318,9 +404,14 @@ def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_p
         {**prior, "filing": {**prior["filing"], "accession": "other"}},
     ):
         paid["prior"] = invalid_prior
-        assert reported_issuer_cash_after_ppe(payload) == unchanged
+        assert reported_issuer_cash_notes(payload).get("reported_cash_after_ppe") == unchanged
     paid["prior"] = {**prior, "amount": "0"}
-    assert reported_issuer_cash_after_ppe(payload)["prior"]["operating_cash_flow_after_ppe"] == 14
+    assert (
+        reported_issuer_cash_notes(payload).get("reported_cash_after_ppe")["prior"][
+            "operating_cash_flow_after_ppe"
+        ]
+        == 14
+    )
     paid["prior"] = prior
     for invalid in (
         "no_fact_for_scope",
@@ -336,12 +427,22 @@ def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_p
         {**current, "filing": {**current["filing"], "accession": "other"}},
     ):
         paid["current"] = invalid
-        assert reported_issuer_cash_after_ppe(payload) is None
+        assert reported_issuer_cash_notes(payload).get("reported_cash_after_ppe") is None
     paid["current"] = {**current, "amount": "0"}
-    assert reported_issuer_cash_after_ppe(payload)["operating_cash_flow_after_ppe"] == -2
+    assert (
+        reported_issuer_cash_notes(payload).get("reported_cash_after_ppe")[
+            "operating_cash_flow_after_ppe"
+        ]
+        == -2
+    )
     rows["operating_cash_flow"]["current"]["amount"] = "9007199254740993"
     paid["current"] = {**current, "amount": "9007199254740992"}
-    assert reported_issuer_cash_after_ppe(payload)["operating_cash_flow_after_ppe"] == 1
+    assert (
+        reported_issuer_cash_notes(payload).get("reported_cash_after_ppe")[
+            "operating_cash_flow_after_ppe"
+        ]
+        == 1
+    )
 
 
 def test_roster_provenance_does_not_change_short_close_or_research_readback(tmp_path):
