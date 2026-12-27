@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.observations.financials.financial_periods im
 from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.time import JST
 
-REVISION = "pdf-restated-display-statements-v6-jp-interim-headline"
+REVISION = "pdf-restated-display-statements-v7-ifrs-presentation"
 type Metric = Literal["sales", "operating_profit", "parent_profit"]
 _ROWS: dict[Metric, tuple[str, ...]] = {
     "sales": ("売上高", "売上収益"),
@@ -165,7 +165,9 @@ def extract_pages(base: PdfStatement, pages: Sequence[str]) -> PdfStatement:
         )
         _require(f"コード番号{base.ticker}" in compact, "pdf_issuer_mismatch")
         _require("百万円未満切捨て" in compact, "pdf_precision_unknown")
-        title = first.split("上場会社名", 1)[0]
+        # Some covers space the glyphs in the company-name heading, but later
+        # filing/payment dates must still be excluded from the publication date.
+        title = re.split(r"上[ \t]*場[ \t]*会[ \t]*社[ \t]*名", first, maxsplit=1)[0]
         dates = re.findall(_DATE, title)
         _require(len(dates) == 1, "pdf_publication_date_unknown")
         published = _date(dates[0])
@@ -182,6 +184,9 @@ def extract_pages(base: PdfStatement, pages: Sequence[str]) -> PdfStatement:
                     "(要約四半期連結損益計算書)",
                     "(要約中間連結損益計算書)",
                 )
+            )
+            or any(
+                re.fullmatch(r"\(\d+\)連結損益計算書", _compact(line)) for line in page.splitlines()
             )
         ]
         _require(len(candidates) == 1, "pdf_statement_missing_or_ambiguous")
@@ -221,6 +226,7 @@ def extract_pages(base: PdfStatement, pages: Sequence[str]) -> PdfStatement:
                 r"前中間連結会計期間(?:及び前連結会計年度)?の(?:財務)?数値についても、?"
                 r"IFRS(?:会計基準)?(?:ベース)?に組(?:み)?替えて(?:比較分析|表示)"
             )
+            prior_label = "前中間連結会計期間"
         else:
             period = (
                 "連結会計年度"
@@ -240,10 +246,21 @@ def extract_pages(base: PdfStatement, pages: Sequence[str]) -> PdfStatement:
                 rf"前{period}の数値についても、"
                 r"IFRS(?:会計基準)?ベースに組み替えて比較分析"
             )
+            prior_label = (
+                "前連結会計年度" if period == "連結会計年度" else "前年同四半期連結累計期間"
+            )
+        # An explicit affirmative statement that the comparative financial
+        # figures are presented under IFRS establishes the same column basis.
+        # Do not borrow the note for any other measurement period.
+        presentation_pattern = (
+            rf"{prior_label}の財務数値についても、?"
+            r"IFRS会計基準に準拠して表示(?:しております|しています)。"
+        )
         basis = [
             (index, match[0])
             for index, page in enumerate(normalized, 1)
-            if (match := re.search(basis_pattern, _compact(page))) is not None
+            if (match := re.search(f"(?:{basis_pattern}|{presentation_pattern})", _compact(page)))
+            is not None
         ]
         _require(bool(basis), "pdf_comparative_basis_not_explicit")
         heading = first.split("基本的1株当たり", 1)[0]
