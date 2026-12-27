@@ -163,6 +163,15 @@ def _observe(
         ("Common Stock and warrants", None),
         ("Common Stock, par value 1-2/3 cents per share and warrants", None),
         ("Common Stock, par value 1-2/0 cents per share", None),
+        ("Common Stock, par value $0.06-2/3 per share", True),
+        ("Common Stock, par value $.06-2/0 per share", None),
+        ("Common Stock, par value $.06-0/3 per share", None),
+        ("Common Stock, par value $.06-2/3 per share and warrants", None),
+        ("Preferred Stock, par value $.06-2/3 per share", False),
+        (
+            "American Depositary Shares representing Common Stock, par value $.06-2/3 per share",
+            False,
+        ),
         ("Common Stock Plan Interests", None),
         ("Common Shares Purchase Warrants", None),
         ("Warrants to purchase Common Stock", False),
@@ -186,6 +195,29 @@ def test_explicit_cover_titles_distinguish_known_common_excluded_and_unknown(tit
         _URL,
         receipt.body_sha256,
         _RECEIVED,
+    )
+
+
+def test_bcpc_cover_accepts_explicit_fractional_dollar_par_value():
+    # SEC 0000009326-26-000035: the ordinary title, symbol and venue use context c-1.
+    title = "Common Stock, par value $.06-2/3 per share"
+    exchange = "The Nasdaq Stock Market LLC"
+    receipt = _capture(_row(title, "BCPC", exchange, "c-1"), contexts=_context("c-1"))
+    stock = _observe(receipt, symbol="BCPC", venue="XNAS")
+    assert isinstance(stock, SecCoverSecurity)
+    assert (stock.symbol, stock.context_ref, stock.common_stock) == ("BCPC", "c-1", True)
+    assert (stock.security_title, stock.exchange_label, stock.body_sha256) == (
+        title,
+        exchange,
+        receipt.body_sha256,
+    )
+    assert _observe(receipt, symbol="BCPC", venue="XNYS") == "no_matching_context"
+    assert _observe(
+        receipt, symbol="BCPC", venue="XNAS", cutoff=_RECEIVED - timedelta(microseconds=1)
+    ) == ("not_yet_received")
+    other_class = _capture(_row(f"Class A {title}", "BCPC.B", exchange))
+    assert _observe(other_class, symbol="BCPC.B", reported_symbol="BCPC-B", venue="XNAS") == (
+        "no_matching_context"
     )
 
 

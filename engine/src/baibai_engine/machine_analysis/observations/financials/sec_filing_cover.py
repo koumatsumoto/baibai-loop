@@ -92,9 +92,11 @@ _AMOUNT = (
 )
 _PAR_FIRST_COMMON = re.compile(rf"{_AMOUNT} par value common stock\.?")
 _FRACTIONAL_CENTS = rf"(?:[0-9]+-)?{_FRACTION}\s+cents?"
+# BCPC 2026 Q3 uses a decimal dollar par value followed by a hyphen and fraction.
+_FRACTIONAL_DOLLAR_PAR = rf"\$0?\.[0-9]{{2}}-{_FRACTION}"
 _PAR_CLAUSE = (
     rf"(?:(?:no|with no|without) par value(?: per share)?|"
-    rf"(?:par|nominal) value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})"
+    rf"(?:par|nominal) value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS}|{_FRACTIONAL_DOLLAR_PAR})"
     r"(?: per share| \(per share\)| each)?|"
     rf"(?:of\s+)?{_AMOUNT}(?:\s+(?:par|nominal) value)(?: per share| each)?|"
     rf"of\s+{_AMOUNT}(?: per share| each))"
