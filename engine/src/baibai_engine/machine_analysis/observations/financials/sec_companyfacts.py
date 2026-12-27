@@ -122,6 +122,8 @@ type SecReportedConcept = (
         "us-gaap:OperatingIncomeLoss",
         "us-gaap:NetCashProvidedByUsedInOperatingActivities",
         "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
+        "us-gaap:PaymentsToAcquireOtherProductiveAssets",
+        "us-gaap:PaymentsToDevelopSoftware",
     ]
 )
 
@@ -150,7 +152,14 @@ class SecReportedDuration:
         return (self.end - self.start).days + 1 in {364, 365, 366, 371}
 
 
-type _Metric = Literal["revenue", "operating_income", "operating_cash_flow", "ppe_cash_paid"]
+type _Metric = Literal[
+    "revenue",
+    "operating_income",
+    "operating_cash_flow",
+    "ppe_cash_paid",
+    "other_productive_assets_cash_paid",
+    "software_development_cash_paid",
+]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
 
@@ -338,6 +347,12 @@ def _read_comparative_columns(
         ("operating_income", income, ("us-gaap:OperatingIncomeLoss",)),
         ("operating_cash_flow", cash, ("us-gaap:NetCashProvidedByUsedInOperatingActivities",)),
         ("ppe_cash_paid", cash, ("us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",)),
+        (
+            "other_productive_assets_cash_paid",
+            cash,
+            ("us-gaap:PaymentsToAcquireOtherProductiveAssets",),
+        ),
+        ("software_development_cash_paid", cash, ("us-gaap:PaymentsToDevelopSoftware",)),
     )
 
     def amount(
@@ -353,6 +368,14 @@ def _read_comparative_columns(
         if prior is None:
             continue  # A regular current year after a transition has no comparable flow.
         left, right = amount(current, concepts), amount(prior, concepts)
+        # Separately reported cash outflows are supplemental evidence, not required
+        # fields and not substitutes for the existing PP&E acquisition concept.
+        if (
+            metric in ("other_productive_assets_cash_paid", "software_development_cash_paid")
+            and left in _ABSENT_FACT
+            and right in _ABSENT_FACT
+        ):
+            continue
         # Non-unique or tax-inclusive sales require both income statements to reconcile.
         if (
             metric == "revenue"

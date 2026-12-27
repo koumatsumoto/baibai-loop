@@ -397,8 +397,12 @@ def _sec(
                     )
             evidence.extend(("", "### 前年同期差（同一提出・報告ベース）", ""))
             for row in comparison:
-                if row.metric == "ppe_cash_paid":
-                    continue  # 取得支出は原額のみ。成長やFCFとは扱わない。
+                if row.metric in (
+                    "ppe_cash_paid",
+                    "other_productive_assets_cash_paid",
+                    "software_development_cash_paid",
+                ):
+                    continue  # 設備・ソフトウェアの取得支出は原額のみ。成長やFCFとは扱わない。
                 difference, rate, reasons = sec_reported_change(row)
                 values = [] if difference is None else [f"差額 USD {difference:+,}"]
                 if rate is not None:

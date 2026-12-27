@@ -483,11 +483,10 @@ def evidence_notes(
         return {}
     if scope.market == "US":
         from baibai_engine.investment_judgment.workflow.us_selection_context import (
-            reported_issuer_cash_after_ppe,
+            reported_issuer_cash_notes,
         )
 
-        cash = reported_issuer_cash_after_ppe(model.payload)
-        return {"reported_cash_after_ppe": cash} if cash is not None else {}
+        return reported_issuer_cash_notes(model.payload)
     warnings = valuation_warnings(model.payload)
     values = model.payload.get("financial")
     if not isinstance(values, dict):

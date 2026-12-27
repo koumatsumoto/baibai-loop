@@ -29,6 +29,8 @@ _OTHER_REVENUE = "RevenueFromContractWithCustomerExcludingAssessedTax"
 _INCOME = "OperatingIncomeLoss"
 _CFO = "NetCashProvidedByUsedInOperatingActivities"
 _PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
+_OTHER_ASSETS = "PaymentsToAcquireOtherProductiveAssets"
+_SOFTWARE = "PaymentsToDevelopSoftware"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -124,6 +126,54 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
             assert fact.fact_paths == (
                 f"/facts/us-gaap/{tag}/units/USD/{raw[tag].index(_fact(period, value))}",
             )
+
+
+@pytest.mark.parametrize(
+    ("metric", "tag"),
+    [
+        ("other_productive_assets_cash_paid", _OTHER_ASSETS),
+        ("software_development_cash_paid", _SOFTWARE),
+    ],
+)
+def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_ppe(metric, tag):
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    assert metric not in baseline
+    raw[tag] = [
+        _fact(_YTD, 12),
+        _fact(_PRIOR_YTD, 9),
+        _fact(_Q, 88),
+        _fact(_YTD, 99, accn=_OTHER),
+    ]
+    capture = _capture(raw)
+    rows = _by_metric(_observe(capture))
+    assert set(rows) == {*baseline, metric}
+    assert rows["ppe_cash_paid"].current.amount == baseline["ppe_cash_paid"].current.amount
+    for fact, index, period, amount in (
+        (rows[metric].current, 0, _YTD, 12),
+        (rows[metric].prior, 1, _PRIOR_YTD, 9),
+    ):
+        assert isinstance(fact, SecIssuerUsdObservation)
+        assert (fact.amount, fact.concept, fact.scope, fact.unit) == (
+            Decimal(amount),
+            f"us-gaap:{tag}",
+            "filing_entity",
+            "USD",
+        )
+        assert (fact.period_start, fact.period_end) == (period.start, period.end)
+        assert fact.filing == _FILING
+        assert fact.companyfacts_body_sha256 == capture.body_sha256
+        assert fact.fact_paths == (f"/facts/us-gaap/{tag}/units/USD/{index}",)
+    raw[tag] = {"EUR": [_fact(_YTD, 15)], "USD": [_fact(_PRIOR_YTD, 0)]}
+    row = _by_metric(_observe(_capture(raw)))[metric]
+    assert row.current == "no_fact_for_scope"
+    assert row.prior.amount == 0
+    raw[tag] = [_fact(_Q, 1), _fact(_YTD, 2, accn=_OTHER)]
+    assert metric not in _by_metric(_observe(_capture(raw)))
+    raw[tag] = [_fact(_YTD, 3), _fact(_YTD, 4), _fact(_PRIOR_YTD, 5)]
+    row = _by_metric(_observe(_capture(raw)))[metric]
+    assert row.current == "invalid_fact"
+    assert row.prior.amount == 5
 
 
 def test_cannot_fill_cash_with_other_filing_currency_or_quarter():

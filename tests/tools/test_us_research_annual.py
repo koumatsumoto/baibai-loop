@@ -110,6 +110,39 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
         assert excluded not in report
 
 
+@pytest.mark.parametrize(
+    ("tag", "metric"),
+    [
+        ("PaymentsToAcquireOtherProductiveAssets", "other_productive_assets_cash_paid"),
+        ("PaymentsToDevelopSoftware", "software_development_cash_paid"),
+    ],
+)
+def test_issuer_spend_is_original_amount_without_growth_projection(tag, metric):
+    bundle, files, _, args = _annual_receipts()
+    subject = bundle["subjects"][0]
+    record = subject["companyfacts"]
+    facts = json.loads(files[record["file"]])
+    gaap = facts["facts"]["us-gaap"]
+    ppe = "PaymentsToAcquirePropertyPlantAndEquipment"
+    current, prior = gaap[ppe]["units"]["USD"]
+    gaap[tag] = {"units": {"USD": [dict(current, val=77), dict(prior, val=66)]}}
+    if tag == "PaymentsToAcquireOtherProductiveAssets":
+        del gaap[ppe]  # A broad acquisition line does not establish a pure-PPE amount.
+    _replace_body(record, files, facts)
+    report = _compare_sec_report(bundle, files.__getitem__, args)
+    assert (
+        f"{metric} (annual, current) {subject['period_start']}〜{subject['period_end']}: USD 77"
+        in report
+    )
+    assert f"{metric} (annual, prior) {args[2]}〜{args[3]}: USD 66" in report
+    assert f"`us-gaap:{tag}`" in report
+    assert f"{metric} (annual):" not in report
+    if tag == "PaymentsToDevelopSoftware":
+        assert "ppe_cash_paid (annual, current)" in report
+        assert "ppe_cash_paid (annual):" not in report
+    assert "FCF" not in report
+
+
 @pytest.mark.parametrize("both_sources", [False, True])
 def test_fy_sources_show_which_original_pins_the_current_year(both_sources):
     bundle, files, index, args = _annual_receipts()
