@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
-    JQuantsRequest,
     RetainedRequest,
 )
 from baibai_engine.data_collection.providers.jquants.day_selection import select_full_days
-from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_engine.machine_analysis.observations.normalization import NormalizedRows
+from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
 from baibai_engine.machine_analysis.observations.prices.jquants_normalization import (
     normalize_daily_bars,
 )
@@ -64,34 +62,11 @@ class PriceDay:
         )
 
 
-@dataclass(slots=True)
-class PriceBatchRows:
-    """Hold only normalized values per successful receipt in one local application batch."""
-
-    _prepared: dict[str, tuple[JQuantsRequest, NormalizedRows]] = field(default_factory=dict)
-
-    def consume(
-        self, identity: str, request: JQuantsRequest, records: list[dict[str, Any]]
-    ) -> None:
-        if request.source != "daily_bars" or set(request.params) != {"date"}:
-            return
-        try:
-            rows = normalize_daily_bars(records)
-        except (JQuantsProviderError, ValueError, TypeError, OverflowError, RecursionError):
-            # Only a selected receipt can raise a projection error, after clocks and ties.
-            return
-        self._prepared[identity] = request, rows
-
-    def get(self, identity: str, request: JQuantsRequest) -> NormalizedRows | None:
-        pair = self._prepared.get(identity)
-        return pair[1] if pair is not None and pair[0] is request else None
-
-
 def rebuild_price_days(
     requests: Iterable[RetainedRequest],
     *,
     days: Iterable[date],
-    prepared: PriceBatchRows | None = None,
+    prepared: PreparedDayRows | None = None,
 ) -> dict[date, PriceDay]:
     wanted = set(days)
     if not wanted:

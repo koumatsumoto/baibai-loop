@@ -547,7 +547,6 @@ def test_verified_rows_do_not_turn_discarded_conflicts_into_errors_or_cross_requ
     )
     from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
     from baibai_engine.machine_analysis.observations.prices.from_l1 import (
-        PriceBatchRows,
         rebuild_price_days,
     )
 
@@ -561,7 +560,12 @@ def test_verified_rows_do_not_turn_discarded_conflicts_into_errors_or_cross_requ
 
     early, early_rows = checked([100, 101], AT)
     late, late_rows = checked([200], AT + timedelta(seconds=1))
-    state = PriceBatchRows()
+    from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+    from baibai_engine.machine_analysis.observations.prices.jquants_normalization import (
+        normalize_daily_bars,
+    )
+
+    state = PreparedDayRows("daily_bars", normalize_daily_bars)
     state.consume("first", early, early_rows)
     state.consume("second", late, late_rows)
     assert state.get("second", early) is None

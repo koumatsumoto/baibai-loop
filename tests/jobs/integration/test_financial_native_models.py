@@ -635,3 +635,121 @@ def test_native_page_clock_guard_keeps_failed_requests_incomplete(tmp_path, with
     assert summary["unavailable_days"] == 1
     assert summary["incomplete_days"] == 1
     assert summary["failed_days"] == 1
+
+
+def test_financial_hot_and_cold_reuse_only_bounded_verified_adopted_pages(tmp_path, monkeypatch):
+    """Use one decoded chain only when that receipt's normal selection is proven."""
+    import pyarrow.parquet as pq
+
+    from baibai_engine.data_collection.providers.jquants import contracts
+    from baibai_jobs.integration.financial_native import rebuild, rebuild_saved_input
+
+    store = MemoryR2Store()
+    owner = FinancialL1(store, tmp_path / "reused-native")
+    owner.initialize()
+    days = tuple(DAY + timedelta(days=i) for i in range(6))
+
+    def row(day, number, value):
+        return {
+            "Code": "13010",
+            "DiscDate": day.isoformat(),
+            "DiscNo": number,
+            "Sales": value,
+        }
+
+    def page(day, data, *, next_key=None, key=None, large=False, received=AT):
+        query = {"date": day.isoformat()}
+        if key:
+            query["pagination_key"] = key
+        body = {"data": data}
+        if next_key:
+            body["pagination_key"] = next_key
+        if large:
+            body["extra"] = "x" * (4 * 1024**2)
+        return JQuantsPage("financial_summaries", query, received, json.dumps(body).encode())
+
+    def receipt(identity, i, pages, *, at=AT, failure=None):
+        return FinancialAttempt(identity, days[i], at, tuple(pages), failure)
+
+    owner.commit(
+        [
+            receipt(
+                "paged",
+                0,
+                (
+                    page(days[0], [row(days[0], "one", 1)], next_key="next"),
+                    page(days[0], [row(days[0], "two", 2)], key="next"),
+                ),
+            ),
+            receipt("empty", 1, (page(days[1], []),)),
+            receipt("large", 2, (page(days[2], [row(days[2], "large", 3)], large=True),)),
+            receipt("before-failure", 3, (page(days[3], [row(days[3], "old", 4)]),)),
+            receipt("before-held", 4, (page(days[4], [row(days[4], "held", 5)]),)),
+        ]
+    )
+    later = AT + timedelta(minutes=1)
+    owner.commit(
+        [
+            receipt(
+                "incomplete",
+                3,
+                (page(days[3], [row(days[3], "later", 99)], next_key="missing", received=later),),
+                at=later,
+                failure="interrupted",
+            ),
+            receipt("same-clock", 4, (page(days[4], [row(days[4], "held", 99)]),)),
+        ]
+    )
+    fixed = owner.fixed()
+    scope = fixed.value()["scopes"]
+    assert scope[days[3].isoformat()]["failure"] == "incomplete"
+    assert scope[days[4].isoformat()]["held"] == "same-clock"
+    original = {key: value.body for key, value in store.values.items()}
+    calls = Counter()
+    envelope = contracts.page_envelope
+
+    def counted(value):
+        calls[value.query["date"]] += 1
+        return envelope(value)
+
+    monkeypatch.setattr(contracts, "page_envelope", counted)
+    result = model_input(store, fixed, as_of=days[-1], evaluated_at=later)
+    assert [calls[day.isoformat()] for day in days] == [2, 1, 2, 3, 2, 0]
+    assert sorted(document.sales for document in result.documents) == [1, 2, 3, 4, 5]
+    summary = result.identity.descriptor["summary"]
+    assert summary["normal_empty_days"] == 1
+    assert summary["failed_days"] == summary["held_days"] == summary["unavailable_days"] == 1
+    assert summary["incomplete_days"] == 2
+
+    outputs = []
+    for path, run in (
+        (
+            tmp_path / "raw-rebuild",
+            lambda output: rebuild(store, fixed, start=days[0], end=days[-1], output=output),
+        ),
+        (
+            tmp_path / "saved-rebuild",
+            lambda output: rebuild_saved_input(
+                store, result.identity, start=days[0], end=days[-1], output=output
+            ),
+        ),
+    ):
+        calls.clear()
+        report = run(path)
+        assert [calls[day.isoformat()] for day in days] == [2, 1, 2, 3, 2, 0]
+        outputs.append(
+            (
+                report,
+                pq.read_table(path / "financial_summaries.parquet").to_pylist(),
+                pq.read_table(path / "financial_receipt_status.parquet").to_pylist(),
+            )
+        )
+    assert outputs[0] == outputs[1]
+    assert {
+        (item["ticker"], item["disclosed_at"], item["disclosure_number"], item["document_payload"])
+        for item in outputs[0][1]
+    } == {
+        (doc.ticker, doc.disclosed_at.isoformat(), doc.disclosure_number, doc.document_payload)
+        for doc in result.documents
+    }
+    assert all(store.values[key].body == body for key, body in original.items())

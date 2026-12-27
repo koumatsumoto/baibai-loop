@@ -17,6 +17,7 @@ from baibai_engine.data_collection.providers.jquants.day_selection import select
 from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
     normalize_financial_summaries,
 )
+from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +34,10 @@ class FinancialDay:
 
 
 def rebuild_financial_days(
-    requests: Iterable[RetainedRequest], *, days: Iterable[date]
+    requests: Iterable[RetainedRequest],
+    *,
+    days: Iterable[date],
+    prepared: PreparedDayRows | None = None,
 ) -> dict[date, FinancialDay]:
     """Build a finite set of dates in one pass without reading previous L2.
 
@@ -51,7 +55,9 @@ def rebuild_financial_days(
             output[day] = FinancialDay(day, None, (), "unavailable", 0, 0, incomplete[day])
             continue
         identity, request = chosen
-        normalized = normalize_financial_summaries(request.records())
+        normalized = None if prepared is None else prepared.get(identity, request)
+        if normalized is None:
+            normalized = normalize_financial_summaries(request.records())
         if any(str(row[1]) != day.isoformat() for row in normalized.rows):
             raise ValueError("financial payload contains a disclosure date outside the request")
         output[day] = FinancialDay(

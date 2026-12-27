@@ -42,14 +42,17 @@ from baibai_engine.machine_analysis.generation.price_inputs import (
     retain_price_input,
     with_calendar_closures,
 )
+from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
 from baibai_engine.machine_analysis.observations.prices.from_l1 import (
     PRICE_BAR_SCHEMA,
-    PriceBatchRows,
     PriceDay,
     PriceReceiptRow,
     price_bars_to_arrow,
     price_receipts_to_arrow,
     rebuild_price_days,
+)
+from baibai_engine.machine_analysis.observations.prices.jquants_normalization import (
+    normalize_daily_bars,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.json import write_json_atomic
@@ -237,7 +240,7 @@ def model_input(
             )
         connection.execute("DELETE FROM source_coverage WHERE source='jquants_daily_bars'")
         for batch in batches:
-            prepared = PriceBatchRows()
+            prepared = PreparedDayRows("daily_bars", normalize_daily_bars)
             requests = tuple(
                 read_price_requests(
                     store,

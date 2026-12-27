@@ -13,6 +13,7 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayContract,
     FullDayL1,
     FullDayObjectStore,
+    VerifiedDayRows,
     read_full_day_requests,
 )
 from baibai_engine.storage.objects.r2 import ObjectStore
@@ -34,7 +35,12 @@ class FixedFinancialL1(FixedFullDayL1):
 
 
 def read_financial_requests(
-    store: ObjectStore, *, scopes: dict[str, Any], receipts: dict[str, Any], days: Sequence[date]
+    store: ObjectStore,
+    *,
+    scopes: dict[str, Any],
+    receipts: dict[str, Any],
+    days: Sequence[date],
+    consume: VerifiedDayRows | None = None,
 ) -> Iterator[RetainedRequest]:
     return read_full_day_requests(
         store,
@@ -43,6 +49,7 @@ def read_financial_requests(
         days=days,
         contract=_CONTRACT,
         attempt_type=FinancialAttempt,
+        consume=consume,
     )
 
 

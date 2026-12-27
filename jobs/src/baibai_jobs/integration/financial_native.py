@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -38,9 +38,14 @@ from baibai_engine.machine_analysis.observations.financials.financial_documents 
     read_canonical_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.financials.from_l1 import (
+    FinancialDay,
     materialize_financial_days,
     rebuild_financial_days,
 )
+from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
+    normalize_financial_summaries,
+)
+from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore, R2Error
 from baibai_engine.storage.snapshots.duck import lake_session
@@ -58,6 +63,33 @@ def report_financial_r2_failure(
         with suppress(OSError):
             print(f"native financial: phase={phase} state=r2_error", file=sys.stderr, flush=True)
         raise
+
+
+def _project_days(
+    store: ObjectStore,
+    *,
+    scopes: dict[str, Any],
+    receipts: dict[str, Any],
+    days: Sequence[date],
+    evaluated_at: datetime | None = None,
+) -> dict[date, FinancialDay]:
+    prepared = PreparedDayRows("financial_summaries", normalize_financial_summaries)
+
+    def requests() -> Iterator[RetainedRequest]:
+        for item in read_financial_requests(
+            store, scopes=scopes, receipts=receipts, days=days, consume=prepared.consume
+        ):
+            if (
+                evaluated_at is not None
+                and item.last_received_at is not None
+                and item.last_received_at > evaluated_at
+            ):
+                raise ValueError(
+                    "financial input contains receipts later than the evaluation clock"
+                )
+            yield item
+
+    return rebuild_financial_days(requests(), days=days, prepared=prepared)
 
 
 def model_input(
@@ -90,15 +122,13 @@ def model_input(
         "receipts": {identity: head["receipts"][identity] for identity in sorted(identities)},
     }
     with report_financial_r2_failure("source_packs"):
-        requests = tuple(fixed.requests(store, days=days))
-    if any(
-        item.last_received_at is not None and item.last_received_at > evaluated_at
-        for item in requests
-    ):
-        raise ValueError("financial input contains receipts later than the evaluation clock")
-    results = rebuild_financial_days(requests, days=days)
-    # Release raw pages before building model documents from the normalized rows.
-    del requests
+        results = _project_days(
+            store,
+            scopes=scopes,
+            receipts=selected["receipts"],
+            days=days,
+            evaluated_at=evaluated_at,
+        )
     unresolved = [
         day
         for day, item in results.items()
@@ -175,9 +205,12 @@ def rebuild(
     if start > end:
         raise ValueError("invalid financial rebuild interval")
     days = tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
-    result = _write_observations(fixed.requests(store, days=days), days=days, output=output)
+    head = fixed.value()
+    scopes = head["scopes"]
+    result = _write_observations(
+        store, scopes=scopes, receipts=head["receipts"], days=days, output=output
+    )
     (output / "head.json").write_bytes(fixed.payload)
-    scopes = fixed.value()["scopes"]
     write_json_atomic(
         output / "input.json",
         {
@@ -211,7 +244,9 @@ def _rebuild_saved_projection(
     selected = read_financial_input(store, descriptor, days=days)
     scopes, receipts = selected["scopes"], selected["receipts"]
     result = _write_observations(
-        read_financial_requests(store, scopes=scopes, receipts=receipts, days=days),
+        store,
+        scopes=scopes,
+        receipts=receipts,
         days=days,
         output=output,
     )
@@ -231,10 +266,15 @@ def _rebuild_saved_projection(
 
 
 def _write_observations(
-    requests: Iterable[RetainedRequest], *, days: Sequence[date], output: Path
+    store: ObjectStore,
+    *,
+    scopes: dict[str, Any],
+    receipts: dict[str, Any],
+    days: Sequence[date],
+    output: Path,
 ) -> dict[str, int]:
     output.mkdir(parents=True, exist_ok=False)
-    results = rebuild_financial_days(requests, days=days)
+    results = _project_days(store, scopes=scopes, receipts=receipts, days=days)
     # The source head does not assert full provider history. Coverage is only
     # for the explicitly requested days and includes retained failures.
     complete = all(
