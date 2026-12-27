@@ -12,9 +12,11 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecComparativeResult,
     SecFilingWitness,
     SecPublicFilingObservation,
+    SecReportedCommonShares,
     SecReportedDuration,
     observe_sec_annual_comparatives,
     observe_sec_comparatives,
+    observe_sec_reported_common_shares,
 )
 
 
@@ -88,6 +90,7 @@ class SecIssuerFinancialObservations:
     )
 
     year_end_release: SecYearEndRelease | None = None
+    reported_common_shares: SecReportedCommonShares | None = None
 
 
 def with_reported_year_end_quarter(
@@ -164,6 +167,7 @@ def observe_sec_issuer_financials(
         ) = "periodic_source_missing"
         period_end = None
         accession = None
+        shares = None
         if source is not None:
             try:
                 observation = source.observe(issuer_cik=issuer, cutoff=cutoff)
@@ -172,9 +176,22 @@ def observe_sec_issuer_financials(
             if isinstance(observation, tuple):
                 period_end = source.report_end
                 accession = source.filing.accession
+                shares = observe_sec_reported_common_shares(
+                    source.capture,
+                    source.filing,
+                    expected_cik=issuer,
+                    report_end=period_end,
+                    cutoff=cutoff,
+                    publicly_observed_by=source.publicly_observed_by,
+                )
         result.append(
             SecIssuerFinancialObservations(
-                issuer, tuple(sorted(symbols)), period_end, accession, observation
+                issuer,
+                tuple(sorted(symbols)),
+                period_end,
+                accession,
+                observation,
+                reported_common_shares=shares,
             )
         )
     return tuple(result)

@@ -1,4 +1,4 @@
-"""Read issuer-wide USD observations from one pinned filing and CompanyFacts receipt."""
+"""Read issuer financial observations from one pinned filing and CompanyFacts receipt."""
 
 from __future__ import annotations
 
@@ -87,6 +87,24 @@ class SecIssuerUsdObservation:
     unit: Literal["USD"] = "USD"
     scope: Literal["filing_entity"] = "filing_entity"
     publicly_observed_by: SecPublicFilingObservation | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SecReportedCommonShares:
+    """A filing's dated share count, not a current or class-specific capitalization."""
+
+    shares: int
+    measurement_date: date
+    filing: SecFilingWitness
+    companyfacts_receipt_id: str
+    companyfacts_received_at: datetime
+    companyfacts_body_sha256: str
+    fact_paths: tuple[str, ...]
+    publicly_observed_by: SecPublicFilingObservation
+    concept: Literal["dei:EntityCommonStockSharesOutstanding"] = (
+        "dei:EntityCommonStockSharesOutstanding"
+    )
+    unit: Literal["shares"] = "shares"
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +245,85 @@ def observe_sec_revenue(
     if isinstance(source, str):
         return source
     return _observe(source, period, _REVENUE_CONCEPTS)
+
+
+def observe_sec_reported_common_shares(
+    capture: SecCompanyFactsCapture,
+    filing: SecFilingWitness,
+    *,
+    expected_cik: str,
+    report_end: date,
+    cutoff: datetime,
+    publicly_observed_by: SecPublicFilingObservation | None = None,
+) -> SecReportedCommonShares | None:
+    """Read only an unambiguous cover share count in one accepted filing.
+
+    A DEI fact has its own measurement date (often after the report end).
+    Neither a security association nor the DEI count establishes class rights,
+    intervening share changes, or the number outstanding on a price date.
+    """
+    try:
+        source = _pin_companyfacts(
+            capture,
+            filing,
+            issuer=_cik(expected_cik),
+            cutoff=cutoff,
+            publicly_observed_by=publicly_observed_by,
+            current_period_end=report_end,
+        )
+        if (
+            isinstance(source, str)
+            or source.publicly_observed_by is None
+            or source.received_at < source.accepted_at
+            or (source.published_at is not None and source.received_at < source.published_at)
+        ):
+            return None
+        tag = "EntityCommonStockSharesOutstanding"
+        facts = _object(capture._document.get("facts"), "facts")
+        dei = _object(facts.get("dei", {}), "dei taxonomy")
+        if tag not in dei:
+            return None
+        units = _object(_object(dei[tag], f"{tag} concept").get("units"), f"{tag} units")
+        rows = units.get("shares")
+        if not isinstance(rows, list):
+            return None
+        latest_civil_date = (source.accepted_at + timedelta(hours=14)).date()
+        observed: tuple[date, int] | None = None
+        paths: list[str] = []
+        for index, raw in enumerate(rows):
+            row = _object(raw, f"{tag} row")
+            if _accession(row.get("accn")) != filing.accession:
+                continue
+            if row.get("form") != filing.form or "start" in row:
+                return None
+            measured = _reported_date(row.get("end"))
+            if not report_end <= measured <= latest_civil_date:
+                return None
+            raw_amount = row.get("val")
+            if type(raw_amount) not in (int, Decimal):
+                return None
+            amount = finite_decimal(raw_amount)
+            if amount <= 0 or amount != amount.to_integral_value():
+                return None
+            value = measured, int(amount)
+            if observed is not None and observed != value:
+                return None
+            observed = value
+            paths.append(f"/facts/dei/{tag}/units/shares/{index}")
+        if observed is None:
+            return None
+        return SecReportedCommonShares(
+            shares=observed[1],
+            measurement_date=observed[0],
+            filing=source.filing,
+            companyfacts_receipt_id=source.capture.receipt_id,
+            companyfacts_received_at=source.received_at,
+            companyfacts_body_sha256=source.capture.body_sha256,
+            fact_paths=tuple(paths),
+            publicly_observed_by=source.publicly_observed_by,
+        )
+    except (ValueError, ArithmeticError):
+        return None
 
 
 def observe_sec_comparatives(
