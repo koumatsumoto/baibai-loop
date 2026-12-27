@@ -306,6 +306,16 @@ uv run --offline --no-sync baibai-engine opportunity retained-jp-close --ticker 
 
 取得済みの同じ全銘柄原本で候補を比較するときは、`--retained-attempt` と同時に `--ticker 1301 --ticker 1332` のように繰り返し指定できる。原本の全ページとSHAを一度検証し、`observations` に指定順の `quote`（単銘柄と同じ受領時刻・本文SHA・価格）を返す。行なし・有効な価格出来高なしは `quote: null` と理由で区別し、前日値で補わない。重複した銘柄や行識別の不整合はエラーとする。新規provider照会は単銘柄だけ。
 
+過去の複数立会について原値・権利・株数単位を照合する場合は、対象期間を含む固定JP世代のRunsを一つ選んで、保存済み日足と暦の原本だけを読む。Market全体の展開・provider再取得・売買は行わない。
+
+```bash
+uv run --offline --no-sync baibai-jobs rebuild-price-native \
+  --generation-id "${GENERATION_ID:?}" --runs-path "${PINNED_RUNS:?}" \
+  --ticker 9414 --start "${START:?}" --end "${END:?}" --known-at "${KNOWN_AT:?}"
+```
+
+銘柄は反復指定可、期間は両端を含む暦日、`KNOWN_AT` はUTCオフセット付きの締切。指定世代の評価・採用原本の受領時計が締切後なら使用しない。現在headや別世代へ切り替えず、選択した暦・日足のoriginal packだけを各一度照合してJSONをstdoutに返す（このモードでは `--output`・`--work-directory`・`--saved-input` を指定しない）。暦のopen/closed/unknownと日足のprojection_status・complete・銘柄別stateを分ける。`reported_rows` は原報告の無調整 O/H/L/C/Vo/Va/AdjFactor/ExRT と Code/Date の該当キーだけで、全六価格活動欄の明示nullは引け後のno_trade、欠行・異常・引け前原本は別。completeでない日や株式行動・株式単位・銘柄同一性を証明できない期間を到達率等に混ぜない。実原本のprice_receipts/calendar_receiptsと採用・確認時計を読み、旧確認済み原本の時計を後着の同内容確認で置換しない。評価の初回公開、価格予測、約定・投資成績を示す結果ではない。
+
 <a id="shared-observations"></a>
 **共有観測を調べる。** 個社の `opportunity evidence` にある共有本文は読み直さない。別の本文や入力の識別情報・未生成モデルを確認するには、同じ市場・Runs・世代の `uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` に `--subject` で対象IDを渡す。IDが不明なときだけ `--subject` なしで一覧を読み、`subjects[].subject` から選ぶ。次の一覧ページに進むときだけ `next_after_subject` を `--after-subject` に渡す。
 
