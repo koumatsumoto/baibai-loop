@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+from math import isclose
 from typing import Literal
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
@@ -87,6 +88,38 @@ def _reported_source(
     }
 
 
+def _forecast_eps_on_price_basis(
+    forecast: JQuantsFinancialSummary | None,
+    adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
+    as_of: date,
+) -> tuple[float | None, str | None]:
+    if forecast is None or forecast.forecast_eps_split_basis is None:
+        return (forecast.forecast_eps if forecast else None), None
+    if forecast.forecast_eps is None:
+        return None, "unresolved_split_basis"
+    note = forecast.forecast_eps_split_basis
+    # Prices are rebased through as_of, even when the last traded close is earlier.
+    # The legal effective date is not an ex-rights trading session.
+    changes = [
+        (event.traded_at, factor)
+        for event in adjustment_events
+        if forecast.disclosed_at < event.traded_at <= as_of
+        and (factor := share_unit_factor(event)) != 1.0
+    ]
+    if not changes and as_of < note.effective_on:
+        return note.before_eps_yen, "issuer_before_split_unit"
+    # A matching quoted share unit is not proof that this named legal action occurred.
+    if len(changes) == 1:
+        day, factor = changes[0]
+        if (
+            day <= note.effective_on
+            and factor is not None
+            and isclose(factor, note.before_units / note.after_units)
+        ):
+            return note.after_eps_yen, "issuer_after_split_unit"
+    return None, "unresolved_split_basis"
+
+
 def build_financial_snapshot(
     latest_price: float | None,
     summaries: Sequence[JQuantsFinancialSummary] | FinancialDocumentsAt,
@@ -110,7 +143,9 @@ def build_financial_snapshot(
     capital_basis_barrier = normalization.capital_basis_barrier
     latest_disclosure = _latest_summary(summaries)
     forecast = latest_forecast_source(summaries)
-    forecast_eps = forecast.forecast_eps if forecast is not None else None
+    forecast_eps, eps_price_basis = _forecast_eps_on_price_basis(
+        forecast, adjustment_events, asof_date
+    )
     forecast_profit = forecast.forecast_profit if forecast is not None else None
     forecast_ordinary_profit = forecast.forecast_ordinary_profit if forecast is not None else None
     forecasts = (forecast_profit, forecast_ordinary_profit)
@@ -211,6 +246,11 @@ def build_financial_snapshot(
         # basis of a pre-event forecast. Keep its amounts and source, not EPS.
         forecast_eps = None
         per_forward = None
+    earnings_source = forecast_source_trace(forecast)
+    if eps_price_basis is not None and earnings_source is not None:
+        earnings_source["eps_price_basis"] = (
+            eps_price_basis if forecast_eps is not None else "unresolved_split_basis"
+        )
     shares_outstanding = capital_basis.issued
     # 自己株式が不明なとき、発行済株数で代用すると時価総額を過大評価する。
     shares_ex_treasury = capital_basis.shares_ex_treasury
@@ -340,7 +380,7 @@ def build_financial_snapshot(
         forecast_eps_yen=forecast_eps,
         forecast_profit_yen=forecast_profit,
         forecast_ordinary_profit_yen=forecast_ordinary_profit,
-        earnings_forecast_source=forecast_source_trace(forecast),
+        earnings_forecast_source=earnings_source,
         earnings_forecast_ranges=forecast_ranges,
         dividend_forecast_source=forecast_source_trace(dividend_forecast, dividend=True),
         per_trailing=per_trailing,

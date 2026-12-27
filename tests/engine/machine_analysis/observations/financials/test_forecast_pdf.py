@@ -333,7 +333,7 @@ def test_company_model_keeps_forecast_scope_and_unchanged_growth_technical():
     assert payload["forecast_pdf_evidence"] == [item.model_dump(mode="json")]
     assert payload["earnings_forecast_source"]["status"] == "range"
     assert payload["per_forward"] is None
-    assert "issuer-forecast-pdf-v1" in new["company_financials"].calculation_revision
+    assert "issuer-forecast-pdf-v2" in new["company_financials"].calculation_revision
     future = item.model_copy(update={"published_on": date(2026, 12, 25)})
     assert generate([future]) == old
     with pytest.raises(ValueError, match="different ticker"):
@@ -392,3 +392,59 @@ def test_later_reprints_of_older_period_do_not_end_scope_but_new_period_can():
     assert after.disclosure_number == "new_consolidation"
     assert after.forecast_eps == 210
     assert after.forecast_basis == "consolidated"
+
+
+# Ordinary-share issuer note; the dividend note elsewhere on the page is not an EPS.
+_EPS_PLAN = (
+    "当社は、2027年１月１日を効力発生日として、普通株式１株につき２株の割合で"
+    "株式分割を実施する予定です。"
+)
+_EPS_NOTE = (
+    "2027年６月期の連結業績予想における１株当たり当期純利益については、"
+    "株式分割の影響を考慮しております。なお、株式分割の影響を考慮しない場合の"
+    "１株当たり当期純利益は314円77銭となります。"
+)
+_POINT_TABLE = (
+    JP_TABLE.replace("3,000〜3,100", "3,100")
+    .replace("1,200〜1,300", "1,200")
+    .replace("1,000〜1,100", "1,100")
+    .replace("935〜1000", "933")
+    .replace("212.77〜227.56", "157.39")
+)
+
+
+def test_forecast_eps_keeps_the_two_issuer_disclosed_units_without_recalculation():
+    item = extract_forecast_pages(
+        evidence(), [_EPS_PLAN + "\n" + JP_HEADER + _POINT_TABLE + _EPS_PLAN + _EPS_NOTE]
+    )
+    assert item.kind == "point"
+    assert item.eps_split_basis is not None
+    assert item.eps_split_basis.model_dump(mode="json") == {
+        "before_eps_yen": 314.77,
+        "after_eps_yen": 157.39,
+        "effective_on": "2027-01-01",
+        "before_units": 1,
+        "after_units": 2,
+    }
+    assert item.bounds[-1].lower == 157.39
+
+
+@pytest.mark.parametrize(
+    ("plan", "note", "table"),
+    [
+        ("", _EPS_NOTE, _POINT_TABLE),
+        (_EPS_PLAN + _EPS_PLAN, _EPS_NOTE, _POINT_TABLE),
+        (_EPS_PLAN, _EPS_NOTE + _EPS_NOTE, _POINT_TABLE),
+        (_EPS_PLAN, _EPS_NOTE.replace("当期純利益", "期末配当金"), _POINT_TABLE),
+        (_EPS_PLAN, _EPS_NOTE.replace("連結業績", "個別業績"), _POINT_TABLE),
+        (_EPS_PLAN, _EPS_NOTE.replace("2027年", "2028年"), _POINT_TABLE),
+        (_EPS_PLAN, _EPS_NOTE.replace("314円77銭", "350円00銭"), _POINT_TABLE),
+        (_EPS_PLAN.replace("2027年１月１日", "2025年１月１日"), _EPS_NOTE, _POINT_TABLE),
+        (_EPS_PLAN.replace("2027年１月１日", "2027年２月31日"), _EPS_NOTE, _POINT_TABLE),
+        (_EPS_PLAN, _EPS_NOTE, JP_TABLE),
+    ],
+)
+def test_no_split_pair_from_other_units_ambiguous_plans_or_forecast_ranges(plan, note, table):
+    item = extract_forecast_pages(evidence(), [JP_HEADER + table + plan + note])
+    assert item.eps_split_basis is None
+    assert item.bounds  # unrelated valid observations survive an unsupported note

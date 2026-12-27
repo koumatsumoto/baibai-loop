@@ -489,6 +489,15 @@ def _point_from_pdf(
         if original is None:
             merged.append(shown)
             continue
+        if (
+            metric == "eps"
+            and item.eps_split_basis is not None
+            and shown == item.eps_split_basis.after_eps_yen
+            and original == item.eps_split_basis.before_eps_yen
+        ):
+            # Both values are explicit in this one forecast; keep the table unit here.
+            merged.append(shown)
+            continue
         # 表示の精度を保ち、矛盾しない精密原値だけを優先する。
         margin = (
             (0.005 if metric == "eps" else unit / 2)
@@ -796,6 +805,14 @@ def project_financial_documents(
                     forecast_scope_conflict_sources=scope_conflict_sources,
                     forecast_pdf_sha256=pdf_sha,
                     forecast_pdf_kind=pdf_kind,
+                    forecast_eps_split_basis=(
+                        pdf_items[0].eps_split_basis
+                        if len(pdf_items) == 1
+                        and pdf_kind == "point"
+                        and earnings_status == "confirmed"
+                        and eps is not None
+                        else None
+                    ),
                     forecast_pdf_conflict=pdf_conflict,
                     forecast_bounds=bounds,
                     forecast_status=earnings_status,
@@ -969,6 +986,7 @@ def latest_forecast_source(
                 sorted({row.disclosure_number for row in latest if row.disclosure_number})
             ),
             forecast_pdf_sha256=None,
+            forecast_eps_split_basis=None,
             forecast_eps=None,
             forecast_profit=None,
             forecast_ordinary_profit=None,
@@ -1037,8 +1055,18 @@ def latest_forecast_source(
         if conflicts:
             return replace(source, dividend_forecast_status="unresolved")
     else:
+        # Equal reported EPS does not resolve conflicting share units from simultaneous filings.
+        eps_bases = {
+            row.forecast_eps_split_basis
+            for row in latest
+            if row.forecast_eps is not None or row.forecast_eps_split_basis is not None
+        }
+        if len(eps_bases) > 1:
+            agreed["forecast_eps"] = None
+            conflicts.add("forecast_eps")
         source = replace(
             source,
+            forecast_eps_split_basis=next(iter(eps_bases)) if len(eps_bases) == 1 else None,
             forecast_eps=agreed["forecast_eps"],
             forecast_profit=agreed["forecast_profit"],
             forecast_ordinary_profit=agreed["forecast_ordinary_profit"],

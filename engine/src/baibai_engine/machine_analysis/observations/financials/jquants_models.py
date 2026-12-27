@@ -7,6 +7,9 @@ from datetime import date
 from pydantic import ConfigDict
 from pydantic.dataclasses import dataclass
 
+from baibai_engine.machine_analysis.observations.financials.forecast_units import (
+    ForecastEpsSplitBasis,
+)
 from baibai_engine.machine_analysis.observations.scalars import JpTicker, ObservedFloat
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
@@ -83,6 +86,7 @@ class JQuantsFinancialSummary:
     forecast_pdf_sha256: str | None = None
     forecast_pdf_kind: str | None = None
     forecast_pdf_conflict: bool = False
+    forecast_eps_split_basis: ForecastEpsSplitBasis | None = None
     forecast_bounds: tuple[tuple[str, float, float], ...] = ()
     forecast_status: str = "not_applicable"
     dividend_forecast_status: str = "not_applicable"
