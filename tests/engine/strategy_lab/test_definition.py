@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v5"
+    assert current.revision == "baibai-strategy-map-v6"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -39,6 +39,18 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
         )
     )
     assert len(stages["discovery"].details) == 7
+    assert all(
+        phrase in stages["discovery"].summary
+        for phrase in ("成長条件", "財務の別の根拠", "資料不足", "別枠", "候補外も必要に応じて")
+    )
+    assert all(
+        phrase in stages["discovery"].details[4]
+        for phrase in (
+            "値動きだけでは自動選抜しない",
+            "財務・成長の調査根拠",
+            "不適合・欠測だけで外さない",
+        )
+    )
     assert "売買代金" in stages["discovery"].details[4]
     assert "出来高" not in stages["discovery"].details[4]
     assert all(phrase in stages["discovery"].details[5] for phrase in ("年次", "現金", "設備支出"))
