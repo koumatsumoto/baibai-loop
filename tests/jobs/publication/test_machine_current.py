@@ -923,6 +923,12 @@ def test_daily_pull_reports_actual_previous_selection_but_full_pull_requires_cur
         "--lease-handle",
         str(tmp_path / "lease"),
     ]
+    research_argv = argv[:-2]
+    research_argv[2] = "research"
+    assert machine_pull.main(research_argv) == 1
+    assert "LakePublishError" in capsys.readouterr().err
+    assert not market.exists()
+    assert not runs.exists()
     handle.purpose = "other"
     assert machine_pull.main(argv) == 1
     assert "LeaseError" in capsys.readouterr().err
@@ -992,6 +998,83 @@ def test_daily_cli_pins_old_origin_during_the_later_hydrate(
     assert HEAD not in store.get_keys + store.head_keys
     assert checks
     assert all(item is handle for item in checks)
+
+
+def test_research_pull_reads_same_current_runs_without_lake_data_bodies(
+    incumbent, tmp_path, monkeypatch, capsys
+):
+    store, pointer, _ = incumbent
+    _patch_machine_pull_transport(monkeypatch, store)
+    monkeypatch.setattr(machine_pull, "open_lake_source", lambda **_: nullcontext(store))
+    assert pointer.machine is not None
+
+    def pull(mode, directory):
+        market, runs = directory / "market.sqlite", directory / "runs.sqlite"
+        store.get_keys.clear()
+        store.downloads.clear()
+        assert (
+            machine_pull.main(
+                [
+                    "pull",
+                    "--mode",
+                    mode,
+                    "--market",
+                    str(market),
+                    "--runs",
+                    str(runs),
+                    "--mirror",
+                    str(directory / "mirror"),
+                    "--bucket",
+                    "fake-stores",
+                ]
+            )
+            == 0
+        )
+        receipt = json.loads(capsys.readouterr().out)
+        assert store.downloads == [
+            (item.key, item.etag) for item in (pointer.machine.market, pointer.machine.runs)
+        ]
+        assert read_lake_store_origin(market) == LakeStoreOrigin(
+            pointer.release_id, pointer.manifest_sha256
+        )
+        return receipt, market, runs, tuple(store.get_keys)
+
+    full = tmp_path / "full"
+    full_receipt, full_market, full_runs, full_reads = pull("full", full)
+    original = full_market.read_bytes(), full_runs.read_bytes()
+    with monkeypatch.context() as unavailable:
+        # Research must not depend on DuckDB, nor on a previously hydrated mirror.
+        unavailable.setenv("BAIBAI_LAKE_QUERY_PROFILE", "unavailable")
+        receipt, market, runs, reads = pull("research", tmp_path / "research")
+
+    release = load_lake_model_json(store.values[pointer.manifest_key].body, ReleaseManifest)
+    metadata = {
+        dataset_manifest_key(dataset=name, build_id=entry.build_id)
+        for name, entry in release.datasets.items()
+    }
+    bodies = {
+        item.key
+        for key in metadata
+        for partition in load_lake_model_json(store.values[key].body, DatasetManifest).partitions
+        for item in partition.objects
+    }
+    assert bodies & set(full_reads)
+    assert not bodies & set(reads)
+    assert sorted(reads) == sorted(
+        {
+            HEAD,
+            pointer.manifest_key,
+            *metadata,
+            pointer.machine.market.key,
+            pointer.machine.runs.key,
+        }
+    )
+    assert full_receipt["hydrated_datasets"] > 0
+    assert receipt == {**full_receipt, "mode": "research", "hydrated_datasets": 0}
+    assert market.read_bytes() == store.values[pointer.machine.market.key].body
+    assert runs.read_bytes() == original[1]
+    assert (full_market.read_bytes(), full_runs.read_bytes()) == original
+    assert not (market.parent / "mirror").exists()
 
 
 def _remote_daily_working_pair(tmp_path, monkeypatch, store):

@@ -80,9 +80,17 @@ merge_economic_store() {
 
 pull_machine() {
   local mode="$1"
+  local market runs directory
+  market="$(store_path market.sqlite)"
+  runs="$(store_path runs.sqlite)"
+  if [[ "${mode}" == research ]]; then
+    directory="$(realpath -m -- "$2")"
+    market="${directory}/market.sqlite"
+    runs="${directory}/runs.sqlite"
+  fi
   local -a options=()
   if [[ "${mode}" != portfolio ]]; then
-    options+=(--runs "$(store_path runs.sqlite)")
+    options+=(--runs "${runs}")
   fi
   if [[ "${mode}" == daily ]]; then
     options+=(--lease-handle "${PUBLICATION_LEASE_HANDLE}")
@@ -91,7 +99,7 @@ pull_machine() {
     cd "${repo_root}" || exit 1
     UV_CACHE_DIR="${UV_CACHE_DIR:-/tmp/baibai-uv-cache}" \
       uv run python -m baibai_jobs.publication.machine_pull pull --mode "${mode}" \
-        --market "$(store_path market.sqlite)" --mirror "${lake_mirror}" \
+        --market "${market}" --mirror "${lake_mirror}" \
         --bucket "${stores_bucket}" "${options[@]}"
   )
 }
@@ -356,7 +364,7 @@ upload_portfolio_views() {
 }
 
 usage() {
-  printf 'usage: %s {pull-machine [--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--recheck-source SOURCE]...|upload-portfolio-views DIR [--require-current-main]}\n' "$0"
+  printf 'usage: %s {pull-machine [--research DIR|--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--recheck-source SOURCE]...|upload-portfolio-views DIR [--require-current-main]}\n' "$0"
   printf 'App publication: jobs/scripts/publish.sh --help\n'
 }
 
@@ -374,7 +382,7 @@ validate_command() {
       [[ $# -ge 2 && -n "$2" && "$2" != -* && ( $# -eq 2 || ( $# -eq 3 && "$3" == --require-current-main ) ) ]]
       ;;
     pull-machine)
-      [[ $# -eq 1 || ( $# -eq 2 && "$2" == "--daily-preflight" && -n "${PUBLICATION_LEASE_HANDLE:-}" ) ]]
+      [[ $# -eq 1 || ( $# -eq 2 && "$2" == "--daily-preflight" && -n "${PUBLICATION_LEASE_HANDLE:-}" ) || ( $# -eq 3 && "$2" == "--research" && -n "$3" && "$3" != -* ) ]]
       ;;
     hydrate-market-for-daily)
       [[ $# -eq 1 && -n "${PUBLICATION_LEASE_HANDLE:-}" ]]
@@ -437,6 +445,8 @@ case "${1:-}" in
   pull-machine)
     if [[ "${2:-}" == --daily-preflight ]]; then
       pull_machine daily
+    elif [[ "${2:-}" == --research ]]; then
+      pull_machine research "$3"
     else
       pull_machine full
     fi

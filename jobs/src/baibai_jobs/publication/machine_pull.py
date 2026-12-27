@@ -188,7 +188,7 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
     with (
         closing(Boto3R2Store(bucket=args.bucket)) as store,
         open_lake_source(mirror=args.mirror, bucket=args.bucket) as source,
-        nullcontext(None) if args.mode == "daily" else lake_session() as session,
+        lake_session() if args.mode in {"full", "portfolio"} else nullcontext(None) as session,
     ):
         if handle is not None:
             verify_held(store, handle)
@@ -285,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
     parser = commands.add_parser("pull")
-    parser.add_argument("--mode", choices=("full", "daily", "portfolio"), required=True)
+    parser.add_argument("--mode", choices=("full", "research", "daily", "portfolio"), required=True)
     parser.add_argument("--runs", type=Path)
     parser.add_argument("--lease-handle", type=Path)
     hydrate = commands.add_parser("hydrate-daily")
