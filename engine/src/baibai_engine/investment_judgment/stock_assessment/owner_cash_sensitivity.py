@@ -183,9 +183,31 @@ def _case(
         ),
     }
     if discount := inputs.equity_discount:
-        value = terminal / (1 + discount.annual_fraction) ** years
+        discount_factor = (1 + discount.annual_fraction) ** years
+        value = terminal / discount_factor
         result["current_d0_value_per_original_share"] = _decimal(value)
         result["current_d0_value_difference_per_original_share"] = _decimal(value - price)
+        # Match today's unadjusted price to discounted, distribution-free value.
+        # Unlike the holding-return target, this is independent of entry/sale fees,
+        # eligible receipts and the target period return. The equity discount stays
+        # fixed when solving for the terminal growth assumption.
+        parity_terminal = price * discount_factor
+        parity_equity = parity_terminal * shares
+        parity_business = parity_equity - capital
+        result["current_price_parity_d0"] = {
+            "required_terminal_value_per_original_share": _decimal(parity_terminal),
+            "required_business_value": _decimal(parity_business),
+            "next_annual_owner_cash_required": _decimal(parity_business * spread),
+            "terminal_net_capital_required": _decimal(parity_equity - cash / spread),
+            "perpetual_growth_required": (
+                _decimal(required - cash / parity_business) if parity_business > 0 else None
+            ),
+            "reverse_spread_basis": (
+                "positive_required_business_value"
+                if parity_business > 0
+                else "assumed_net_capital_covers_current_price_before_business_value"
+            ),
+        }
     if distribution := inputs.conditional_distribution:
         result["conditional_distribution_return_fraction_after_fees"] = _decimal(
             (terminal * sale_factor + distribution.amount_per_original_share) / outlay - 1
