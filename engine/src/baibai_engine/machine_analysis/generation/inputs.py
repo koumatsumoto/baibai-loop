@@ -8,7 +8,7 @@ from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from functools import partial
@@ -16,6 +16,7 @@ from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import SelectedReceiptReader
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.comparison_evidence import SavedComparisonEvidence
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGenerationStream
@@ -424,6 +425,7 @@ def read_and_generate_models(
     short_sale_reports_identity: InputSnapshot | None = None,
     us_industry: USIndustryMarketObservation | None = None,
     producer_recipe_sha256: str | None = None,
+    selected_receipts: SelectedReceiptReader | None = None,
 ) -> ModelGenerationStream:
     """callerは同じmarket sealと保存した経済selectionから入力を固定する。
 
@@ -548,14 +550,26 @@ def read_and_generate_models(
     }
     # Both reads refer to this same sealed model input. Its on-disk origin can still
     # name the prior lake release; the generation records this seal and its new export.
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
+    with (
+        closing(connect_read_only(path))
+        if selected_receipts is None
+        else nullcontext(selected_receipts.connection)
+    ) as connection:
+        if selected_receipts is None:
+            connection.execute("BEGIN")
+        else:
+            main = next(
+                row[2] for row in connection.execute("PRAGMA database_list") if row[1] == "main"
+            )
+            if not main or Path(main).resolve() != path.resolve() or not connection.in_transaction:
+                raise ValueError("selected receipts require the same sealed Market transaction")
         fiscal_eps = read_generation_monex_eps(
             connection,
             latest=latest,
             cutoff=monex_window.received_through,
             as_of=monex_window.as_of,
             prior_usable=monex_seeds,
+            selected_receipts=selected_receipts,
         )
 
     def companies() -> Iterator[CompanyModelInputs]:

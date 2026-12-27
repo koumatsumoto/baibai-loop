@@ -48,6 +48,7 @@ def integration(tmp_path, monkeypatch):
     initialize_database(economic).close()
     market = market_store(tmp_path / "market")
     prepared = SimpleNamespace(
+        receipt_set=None,
         release=SimpleNamespace(release_id="new-release"),
         serving=SimpleNamespace(pointer=None),
         release_sha256="a" * 64,

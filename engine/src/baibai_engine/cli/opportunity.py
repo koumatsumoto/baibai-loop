@@ -610,7 +610,14 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 "market": scope.market,
                 **scope.model_dump(
                     mode="json",
-                    include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
+                    include={
+                        "generation_id",
+                        "as_of",
+                        "evaluation_time",
+                        "subject_plan",
+                        "models",
+                        "storage_predecessor",
+                    },
                 ),
                 "subjects": entries,
             }
@@ -633,7 +640,14 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             ),
             **scope.model_dump(
                 mode="json",
-                include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
+                include={
+                    "generation_id",
+                    "as_of",
+                    "evaluation_time",
+                    "subject_plan",
+                    "models",
+                    "storage_predecessor",
+                },
             ),
         }
 
@@ -659,6 +673,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "generation_id": metadata.generation_id,
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
+            **metadata.model_dump(mode="json", include={"storage_predecessor"}),
         }
         evidence = {}
         for subject, models in rows:

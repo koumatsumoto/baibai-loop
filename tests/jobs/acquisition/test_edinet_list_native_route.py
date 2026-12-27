@@ -704,7 +704,9 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
     monkeypatch.setattr(r2, "Boto3R2Store", offline_store)
     monkeypatch.setattr(objects, "Boto3R2Store", offline_store)
     store.store_object("lake/fixture-pin.json", b"offline")
-    release = SimpleNamespace(dataset_names=lambda: ("edinet.document_lists",))
+    release = SimpleNamespace(
+        dataset_names=lambda: ("edinet.document_lists",), dataset_manifests={}
+    )
 
     @contextmanager
     def prefetched(cache, **kwargs):

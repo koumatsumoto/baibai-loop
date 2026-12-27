@@ -493,6 +493,13 @@ def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
             return store
 
     monkeypatch.setattr(job, "Boto3R2Store", Factory)
+    from contextlib import nullcontext
+
+    from baibai_engine.storage.snapshots.objects import LocalMirrorSource
+
+    monkeypatch.setattr(
+        job, "open_lake_source", lambda *, mirror, bucket: nullcontext(LocalMirrorSource(mirror))
+    )
     monkeypatch.setattr(job, "pin_current_jp_generation_master", lambda _: kwargs["current_master"])
 
     def fix_base(release_id, digest):

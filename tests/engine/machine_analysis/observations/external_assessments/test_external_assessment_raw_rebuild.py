@@ -16,8 +16,12 @@ from tests.helpers.external_assessment_html import (
     rakuten_html,
 )
 from tests.helpers.external_assessment_responses import seed_response
+from tests.helpers.native_receipt_fixture import seed_native_receipts
 
 from baibai_engine.cli.external_assessment import main as assessment_main
+from baibai_engine.data_collection.receipts.public_pages.contract import (
+    EQUITY_WEB_SOURCE_RESPONSES_DDL,
+)
 from baibai_engine.data_collection.receipts.public_pages.receipts import read_responses
 from baibai_engine.machine_analysis.observations.external_assessments.identity import (
     MODEL_VALUATION_TABLE,
@@ -38,6 +42,32 @@ from baibai_engine.machine_analysis.observations.external_assessments.store impo
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError, open_connection
 
 RECEIVED = datetime(2026, 10, 10, 16, 30, 12, 345678, tzinfo=UTC)
+
+
+def _capture_store():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(EQUITY_WEB_SOURCE_RESPONSES_DDL)
+    return closing(conn)
+
+
+def _originals(conn):
+    return read_responses(
+        conn,
+        [
+            row[0]
+            for row in conn.execute(
+                "SELECT receipt_id FROM equity_web_source_responses ORDER BY receipt_id"
+            )
+        ],
+    )
+
+
+def _raw_bytes(mirror, fixed):
+    return tuple(
+        (mirror / obj.key).read_bytes()
+        for part in fixed.dataset_manifest("equity_web.source_responses").partitions
+        for obj in part.objects
+    )
 
 
 def _capture(
@@ -123,7 +153,7 @@ def _pair(conn, *, ticker="7203", at=RECEIVED):
 def test_each_captured_source_decodes_its_original_bytes_encoding_and_time(
     tmp_path, source, expected_version, time_shift
 ):
-    with closing(open_connection(tmp_path / "market.sqlite")) as conn:
+    with _capture_store() as conn:
         ticker = "130A" if source == "kabumap" else "7203"
         attempt = (
             _pair(conn) if source == "rakuten" else _capture(conn, source=source, ticker=ticker)[0]
@@ -152,7 +182,7 @@ def test_each_captured_source_decodes_its_original_bytes_encoding_and_time(
 
 @pytest.mark.parametrize("source", ["monex", "kabumap", "rakuten"])
 def test_missing_value_remains_null_in_a_typed_observation(tmp_path, source):
-    with closing(open_connection(tmp_path / "market.sqlite")) as conn:
+    with _capture_store() as conn:
         if source == "rakuten":
             attempt = str(uuid.uuid4())
             _, page = _capture(conn, source="rakuten", attempt=attempt)
@@ -184,7 +214,7 @@ def test_missing_value_remains_null_in_a_typed_observation(tmp_path, source):
 
 
 def test_rakuten_rejects_wrong_iframe_url_parent_and_cross_attempt(tmp_path):
-    with closing(open_connection(tmp_path / "market.sqlite")) as conn:
+    with _capture_store() as conn:
         attempt = _pair(conn)
         page, iframe = sorted(
             _responses(conn, attempt), key=lambda response: response.role == "iframe"
@@ -204,7 +234,7 @@ def test_rakuten_rejects_wrong_iframe_url_parent_and_cross_attempt(tmp_path):
 
 
 def test_strict_saved_encoding_and_malformed_html_fail_instead_of_normal_null(tmp_path):
-    with closing(open_connection(tmp_path / "market.sqlite")) as conn:
+    with _capture_store() as conn:
         attempt = _capture(conn)[0]
         response = _responses(conn, attempt)[0]
         with pytest.raises(ParseError, match="response_encoding"):
@@ -225,21 +255,27 @@ def test_selected_replacement_matches_clean_parse_and_preserves_other_keys_and_l
     )
     target = tmp_path / "target.sqlite"
     clean = tmp_path / "clean.sqlite"
-    with closing(open_connection(target)) as conn:
+    with _capture_store() as conn:
         attempt = _capture(conn)[0]
         other_attempt = _capture(
             conn, ticker="9432", body=monex_html("9432", value="500円").encode("shift_jis")
         )[0]
         parsed = decode_attempt(_responses(conn, attempt))
         other = decode_attempt(_responses(conn, other_attempt))
-        original_l1 = conn.execute(
-            "SELECT receipt_id, body_gzip FROM equity_web_source_responses ORDER BY receipt_id"
-        ).fetchall()
-    with closing(open_connection(clean)) as conn:
+        originals = _originals(conn)
+    with _capture_store() as conn:
         clean_attempt = _capture(conn)[0]
+        clean_originals = _originals(conn)
+        clean_parsed = decode_attempt(clean_originals)
+    open_connection(target).close()
+    open_connection(clean).close()
     stale = parsed.model_copy(update={"consensus_target": 1.0})
     earlier = stale.model_copy(update={"fetched_at_utc": RECEIVED - timedelta(seconds=1)})
     save_observations(target, [stale, earlier, other])
+    save_observations(clean, [clean_parsed])
+    mirror, fixed = seed_native_receipts(target, originals, created_at=RECEIVED)
+    clean_mirror, _ = seed_native_receipts(clean, clean_originals, created_at=RECEIVED)
+    original_l1 = _raw_bytes(mirror, fixed)
     key = (parsed.ticker, parsed.fetched_at_utc.isoformat(timespec="microseconds"))
     rows = f"SELECT * FROM {MODEL_VALUATION_TABLE}"
     selected = rows + " WHERE (ticker, fetched_at_utc) = (?, ?)"
@@ -247,18 +283,13 @@ def test_selected_replacement_matches_clean_parse_and_preserves_other_keys_and_l
     with closing(sqlite3.connect(target)) as conn, closing(sqlite3.connect(clean)) as clean_conn:
         before = conn.execute(unselected, key).fetchall()
         assert len(before) == 2
-        assert rebuild_attempts(target, attempt_ids=[attempt]) == 1
-        assert rebuild_attempts(clean, attempt_ids=[clean_attempt]) == 1
+        assert rebuild_attempts(target, attempt_ids=[attempt], mirror=mirror) == 1
+        assert rebuild_attempts(clean, attempt_ids=[clean_attempt], mirror=clean_mirror) == 1
         expected = clean_conn.execute(selected, key).fetchone()
         assert expected is not None
         assert conn.execute(selected, key).fetchone() == expected
         assert conn.execute(unselected, key).fetchall() == before
-        assert (
-            conn.execute(
-                "SELECT receipt_id, body_gzip FROM equity_web_source_responses ORDER BY receipt_id"
-            ).fetchall()
-            == original_l1
-        )
+        assert _raw_bytes(mirror, fixed) == original_l1
 
 
 @pytest.mark.parametrize(
@@ -272,7 +303,7 @@ def test_selected_replacement_matches_clean_parse_and_preserves_other_keys_and_l
 )
 def test_invalid_selected_attempt_leaves_l2_untouched(tmp_path, invalid, message):
     path = tmp_path / "market.sqlite"
-    with closing(open_connection(path)) as conn:
+    with _capture_store() as conn:
         valid = _capture(conn)[0]
         parsed = decode_attempt(_responses(conn, valid))
         if invalid == "incomplete":
@@ -283,23 +314,28 @@ def test_invalid_selected_attempt_leaves_l2_untouched(tmp_path, invalid, message
             bad = str(uuid.uuid4())
         else:
             bad = _capture(conn)[0]
+        originals = _originals(conn)
+    open_connection(path).close()
     stale = parsed.model_copy(update={"consensus_target": 1.0})
     save_observations(path, [stale])
+    mirror, _ = seed_native_receipts(path, originals, created_at=RECEIVED)
     with closing(sqlite3.connect(path)) as conn:
         before = conn.execute(f"SELECT * FROM {MODEL_VALUATION_TABLE}").fetchall()
     with pytest.raises(ValueError, match=message):
-        rebuild_attempts(path, attempt_ids=[valid, bad])
+        rebuild_attempts(path, attempt_ids=[valid, bad], mirror=mirror)
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute(f"SELECT * FROM {MODEL_VALUATION_TABLE}").fetchall() == before
 
 
 def test_sql_failure_rolls_back_all_selected_keys(tmp_path):
     path = tmp_path / "market.sqlite"
-    with closing(open_connection(path)) as conn:
+    with _capture_store() as conn:
         first = _capture(conn, ticker="7203")[0]
         second = _capture(conn, ticker="9432")[0]
         first_parsed = decode_attempt(_responses(conn, first))
         second_parsed = decode_attempt(_responses(conn, second))
+        originals = _originals(conn)
+    open_connection(path).close()
     save_observations(
         path,
         [
@@ -307,29 +343,23 @@ def test_sql_failure_rolls_back_all_selected_keys(tmp_path):
             second_parsed.model_copy(update={"consensus_target": 2.0}),
         ],
     )
+    mirror, fixed = seed_native_receipts(path, originals, created_at=RECEIVED)
     with closing(sqlite3.connect(path)) as conn:
         before = conn.execute(f"SELECT * FROM {MODEL_VALUATION_TABLE} ORDER BY ticker").fetchall()
-        raw_before = conn.execute(
-            "SELECT receipt_id, body_gzip FROM equity_web_source_responses ORDER BY receipt_id"
-        ).fetchall()
+        raw_before = _raw_bytes(mirror, fixed)
         conn.execute(
             f"CREATE TRIGGER fail_second_insert BEFORE INSERT ON {MODEL_VALUATION_TABLE} "
             "WHEN NEW.ticker='9432' BEGIN SELECT RAISE(ABORT, 'injected'); END"
         )
         conn.commit()
     with pytest.raises(sqlite3.IntegrityError, match="injected"):
-        rebuild_attempts(path, attempt_ids=[first, second])
+        rebuild_attempts(path, attempt_ids=[first, second], mirror=mirror)
     with closing(sqlite3.connect(path)) as conn:
         assert (
             conn.execute(f"SELECT * FROM {MODEL_VALUATION_TABLE} ORDER BY ticker").fetchall()
             == before
         )
-        assert (
-            conn.execute(
-                "SELECT receipt_id, body_gzip FROM equity_web_source_responses ORDER BY receipt_id"
-            ).fetchall()
-            == raw_before
-        )
+        assert _raw_bytes(mirror, fixed) == raw_before
 
 
 def test_missing_db_and_old_schema_are_never_bootstrapped(tmp_path):
@@ -344,10 +374,25 @@ def test_missing_db_and_old_schema_are_never_bootstrapped(tmp_path):
 
 def test_cli_requires_unique_explicit_attempts_and_rebuilds_multiple(tmp_path, capsys):
     path = tmp_path / "market.sqlite"
-    with closing(open_connection(path)) as conn:
+    with _capture_store() as conn:
         first = _capture(conn, ticker="7203")[0]
         second = _capture(conn, source="kabumap", ticker="130A")[0]
-    args = ["rebuild-raw", "--db", str(path), "--attempt-id", first, "--attempt-id", second]
+        originals = _originals(conn)
+        observations = [decode_attempt(_responses(conn, aid)) for aid in (first, second)]
+    open_connection(path).close()
+    save_observations(path, observations)
+    mirror, _ = seed_native_receipts(path, originals, created_at=RECEIVED)
+    args = [
+        "rebuild-raw",
+        "--db",
+        str(path),
+        "--mirror",
+        str(mirror),
+        "--attempt-id",
+        first,
+        "--attempt-id",
+        second,
+    ]
     assert assessment_main(args) == 0
     assert '"observations_rebuilt": 2' in capsys.readouterr().out
     assert assessment_main([*args, "--attempt-id", first]) == 1

@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 import signal
-import sqlite3
 import stat
 import time
-from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -229,7 +227,7 @@ def test_private_capture_roundtrip_preserves_original_receipt(tmp_path):
     assert "consensus_target" not in path.read_text()
 
 
-def test_cli_collect_captures_only_and_import_requires_explicit_db(monkeypatch, tmp_path, capsys):
+def test_cli_collect_captures_only_and_direct_import_is_retired(monkeypatch, tmp_path, capsys):
     original = _original(attempt_id="00000000-0000-4000-8000-000000002024")
     observed = monex.parse_html(
         monex_html(),
@@ -259,59 +257,13 @@ def test_cli_collect_captures_only_and_import_requires_explicit_db(monkeypatch, 
         cli.main(["import", "--input", str(path)])
     db = tmp_path / "copy.sqlite"
     open_connection(db).close()
-    assert cli.main(["import", "--input", str(path), "--db", str(db)]) == 0
-    with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone() == (1,)
-    assert cli.main(["import", "--input", str(path), "--db", str(db)]) == 0
+    db_before = db.read_bytes()
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["import", "--input", str(path), "--db", str(db)])
+    assert db.read_bytes() == db_before
     output = capsys.readouterr().out
     assert original.attempt_id in output
     assert observed.fetched_at_utc.date().isoformat() not in output
-
-
-def test_cli_import_reports_storage_failure_without_values_or_http(monkeypatch, tmp_path, capsys):
-    def fail(*args):
-        raise ValueError("secret licensed numeric data")
-
-    from baibai_engine.data_collection.receipts.public_pages import capture
-
-    monkeypatch.setattr(capture, "load_capture", fail)
-    monkeypatch.setattr(
-        collection, "collect", lambda *args, **kwargs: pytest.fail("import accessed provider")
-    )
-    assert (
-        cli.main(
-            [
-                "import",
-                "--input",
-                str(tmp_path / "stage.json"),
-                "--db",
-                str(tmp_path / "copy.sqlite"),
-            ]
-        )
-        == 1
-    )
-    assert "secret" not in capsys.readouterr().err
-
-
-def test_cli_import_rejects_missing_or_unmigrated_db_without_bootstrap(
-    monkeypatch, tmp_path, capsys
-):
-    original = _original()
-    stage = tmp_path / "stage.json"
-    save_capture(stage, EquityWebCapture((original,), (original.attempt_id,)))
-    missing = tmp_path / "missing.sqlite"
-    assert cli.main(["import", "--input", str(stage), "--db", str(missing)]) == 1
-    assert not missing.exists()
-    assert json.loads(capsys.readouterr().err)["category"] == "storage_failure"
-    old = tmp_path / "old.sqlite"
-    with closing(sqlite3.connect(old)) as conn, conn:
-        conn.execute("CREATE TABLE old_store (value INTEGER)")
-    assert cli.main(["import", "--input", str(stage), "--db", str(old)]) == 1
-    assert json.loads(capsys.readouterr().err)["category"] == "schema_failure"
-    with closing(sqlite3.connect(old)) as conn, conn:
-        assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [
-            ("old_store",)
-        ]
 
 
 class Clock:

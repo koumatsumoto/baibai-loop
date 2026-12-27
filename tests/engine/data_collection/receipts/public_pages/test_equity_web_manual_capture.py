@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
-from contextlib import closing
 from datetime import UTC, datetime
 
 import pytest
@@ -27,27 +25,17 @@ from baibai_engine.data_collection.receipts.public_pages.capture import (
     save_capture,
 )
 from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
-from baibai_engine.data_collection.receipts.public_pages.receipts import read_responses
-from baibai_engine.machine_analysis.observations.external_assessments.contract import (
-    ANALYST_RATING_TABLE,
-    MODEL_VALUATION_TABLE,
-    QUANTS_SCORE_TABLE,
+from baibai_engine.machine_analysis.observations.external_assessments.normalization import (
+    ParseError,
+    rakuten,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.normalization import rakuten
+from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
+    decode_attempt,
+)
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 
-def _counts(db):
-    with closing(sqlite3.connect(db)) as conn:
-        return tuple(
-            conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            for table in (MODEL_VALUATION_TABLE, ANALYST_RATING_TABLE, QUANTS_SCORE_TABLE)
-        )
-
-
-def test_active_manual_collect_preserves_bytes_then_imports_without_network(
-    monkeypatch, tmp_path, capsys
-):
+def test_active_manual_collect_preserves_bytes_and_cannot_import(monkeypatch, tmp_path, capsys):
     bodies = (
         monex_html(value="--").encode(),
         kabumap_html("7203").encode("shift_jis"),
@@ -105,26 +93,12 @@ def test_active_manual_collect_preserves_bytes_then_imports_without_network(
 
     database = tmp_path / "market.sqlite"
     open_connection(database).close()
+    before_db = database.read_bytes()
     monkeypatch.setattr(collection, "collect", lambda *a, **k: pytest.fail("import used network"))
-    assert cli.main(["import", "--input", str(output), "--db", str(database)]) == 0
-    assert json.loads(capsys.readouterr().out) == {
-        "status": "imported",
-        "source_responses_inserted": 2,
-        "observations_inserted": 2,
-    }
-    with closing(sqlite3.connect(database)) as conn:
-        ids = tuple(response.receipt_id for response in capture.responses)
-        assert read_responses(conn, ids) == capture.responses
-        assert conn.execute(f"SELECT consensus_target FROM {MODEL_VALUATION_TABLE}").fetchone() == (
-            None,
-        )
-    assert _counts(database) == (1, 0, 1)
-    assert cli.main(["import", "--input", str(output), "--db", str(database)]) == 0
-    assert json.loads(capsys.readouterr().out) == {
-        "status": "imported",
-        "source_responses_inserted": 0,
-        "observations_inserted": 0,
-    }
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["import", "--input", str(output), "--db", str(database)])
+    assert database.read_bytes() == before_db
+    assert load_capture(output) == capture
 
 
 def test_parse_failure_originals_are_retained_but_non200_has_no_body(monkeypatch, tmp_path, capsys):
@@ -164,13 +138,6 @@ def test_parse_failure_originals_are_retained_but_non200_has_no_body(monkeypatch
     assert len(capture.responses) == 1
     assert capture.selected_attempt_ids == ()
     assert capture.responses[0].body == b"<html>bad ticker identity</html>"
-    database = tmp_path / "market.sqlite"
-    open_connection(database).close()
-    assert cli.main(["import", "--input", str(output), "--db", str(database)]) == 0
-    capsys.readouterr()
-    with closing(sqlite3.connect(database)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone() == (1,)
-    assert _counts(database) == (0, 0, 0)
 
 
 def test_budget_interruption_retains_only_received_attempt(tmp_path):
@@ -196,7 +163,7 @@ def test_budget_interruption_retains_only_received_attempt(tmp_path):
     assert load_capture(path) == capture
 
 
-def test_incomplete_selected_attempt_leaves_l2_empty_but_keeps_originals(tmp_path, capsys):
+def test_incomplete_selected_attempt_keeps_originals_but_cannot_decode(tmp_path):
     valid = _original(body=monex_html(value="--").encode())
     incomplete = EquityWebSourceResponse(
         receipt_id=str(uuid.uuid4()),
@@ -215,41 +182,28 @@ def test_incomplete_selected_attempt_leaves_l2_empty_but_keeps_originals(tmp_pat
         path,
         EquityWebCapture((valid, incomplete), (valid.attempt_id, incomplete.attempt_id)),
     )
-    database = tmp_path / "market.sqlite"
-    open_connection(database).close()
-    assert cli.main(["import", "--input", str(path), "--db", str(database)]) == 1
-    assert json.loads(capsys.readouterr().err)["category"] == "invalid_input_or_storage"
-    with closing(sqlite3.connect(database)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone() == (2,)
-    assert _counts(database) == (0, 0, 0)
+    capture = load_capture(path)
+    assert capture.responses == (valid, incomplete)
+    assert capture.selected_attempt_ids == (valid.attempt_id, incomplete.attempt_id)
+    with pytest.raises(ParseError, match="incomplete_attempt"):
+        decode_attempt((incomplete,))
 
 
-def test_incomplete_capture_cannot_borrow_previously_retained_iframe(tmp_path, capsys):
+def test_incomplete_capture_cannot_borrow_iframe_from_other_capture(tmp_path):
     page, iframe = pair_responses(
         "rakuten", "7203", received_at_utc=datetime(2026, 10, 10, 7, tzinfo=UTC)
     )
     complete = tmp_path / "complete.json"
     save_capture(complete, EquityWebCapture((page, iframe), (page.attempt_id,)))
-    database = tmp_path / "market.sqlite"
-    open_connection(database).close()
-    assert cli.main(["import", "--input", str(complete), "--db", str(database)]) == 0
-    capsys.readouterr()
-    with closing(sqlite3.connect(database)) as conn:
-        before = conn.execute(f"SELECT * FROM {ANALYST_RATING_TABLE}").fetchall()
-        assert len(before) == 1
-        assert read_responses(conn, (page.receipt_id, iframe.receipt_id)) == (page, iframe)
-
+    assert decode_attempt(load_capture(complete).responses) is not None
     outer_only = tmp_path / "outer-only.json"
     save_capture(outer_only, EquityWebCapture((page,), (page.attempt_id,)))
-    assert cli.main(["import", "--input", str(outer_only), "--db", str(database)]) == 1
-    assert json.loads(capsys.readouterr().err)["category"] == "invalid_input_or_storage"
-    with closing(sqlite3.connect(database)) as conn:
-        assert conn.execute(f"SELECT * FROM {ANALYST_RATING_TABLE}").fetchall() == before
-        assert conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone() == (2,)
+    with pytest.raises(ParseError, match="incomplete_attempt"):
+        decode_attempt(load_capture(outer_only).responses)
 
 
 @pytest.mark.parametrize("change", ["bad_base64", "missing_selected", "duplicate_key"])
-def test_invalid_capture_rejected_before_import(tmp_path, change, capsys):
+def test_invalid_capture_rejected(tmp_path, change):
     original = _original()
     path = tmp_path / "capture.json"
     save_capture(path, EquityWebCapture((original,), (original.attempt_id,)))
@@ -262,23 +216,17 @@ def test_invalid_capture_rejected_before_import(tmp_path, change, capsys):
         path.write_text(json.dumps(payload))
     else:
         path.write_text(path.read_text().replace('"format":', '"format":"duplicate", "format":'))
-    database = tmp_path / "market.sqlite"
-    open_connection(database).close()
-    assert cli.main(["import", "--input", str(path), "--db", str(database)]) == 1
-    assert json.loads(capsys.readouterr().err)["category"] == "invalid_input_or_storage"
-    with closing(sqlite3.connect(database)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone() == (0,)
+    with pytest.raises(
+        ValueError,
+        match=r"capture response encoding|selected attempt ID|duplicate capture JSON field",
+    ):
+        load_capture(path)
 
 
-def test_old_normalized_stage_is_explicitly_rejected_and_left_untouched(tmp_path, capsys):
+def test_old_normalized_stage_is_explicitly_rejected_and_left_untouched(tmp_path):
     path = tmp_path / "old.json"
     old = json.dumps({"format": "external-assessment-staging-v1", "observations": []})
     path.write_text(old)
     with pytest.raises(NotSourceCaptureError):
         load_capture(path)
-    database = tmp_path / "market.sqlite"
-    open_connection(database).close()
-    assert cli.main(["import", "--input", str(path), "--db", str(database)]) == 1
-    assert json.loads(capsys.readouterr().err)["category"] == "legacy_stage_unsupported"
     assert path.read_text() == old
-    assert _counts(database) == (0, 0, 0)

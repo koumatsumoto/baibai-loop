@@ -2,7 +2,6 @@
 
 from contextlib import closing
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
 from tests.helpers.external_assessment_html import (
@@ -13,7 +12,8 @@ from tests.helpers.external_assessment_html import (
     rakuten_html,
 )
 from tests.helpers.external_assessment_http import CaptureSession
-from tests.helpers.external_assessment_responses import seed_response
+from tests.helpers.external_assessment_responses import response
+from tests.helpers.native_receipt_fixture import seed_native_receipts
 
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import (
     Element,
@@ -25,9 +25,13 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
     numeric_text,
     rakuten,
 )
+from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
+    decode_attempt,
+)
 from baibai_engine.machine_analysis.observations.external_assessments.rebuild import (
     rebuild_attempts,
 )
+from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.acquisition.external_assessments.collection import collect
 
@@ -120,24 +124,26 @@ def test_collection_preserves_both_originals_and_observations_with_deep_first_pa
 
 def test_explicit_deep_raw_replay_preserves_receipts_and_original_time(tmp_path):
     path = tmp_path / "private.sqlite"
-    attempt = str(uuid4())
+    original = response(
+        "monex",
+        "7203",
+        nested(monex_html()).encode(),
+        url=monex.public_url("7203"),
+        received_at_utc=RECEIVED,
+    )
+    open_connection(path).close()
+    parsed = decode_attempt((original,))
+    save_observations(path, [parsed.model_copy(update={"consensus_target": 1.0})])
+    mirror, fixed = seed_native_receipts(path, [original], created_at=RECEIVED)
+    raw_paths = tuple(
+        mirror / obj.key
+        for part in fixed.dataset_manifest("equity_web.source_responses").partitions
+        for obj in part.objects
+    )
+    before = [item.read_bytes() for item in raw_paths]
+    assert rebuild_attempts(path, attempt_ids=[original.attempt_id], mirror=mirror) == 1
+    assert [item.read_bytes() for item in raw_paths] == before
     with closing(open_connection(path)) as conn:
-        seed_response(
-            conn,
-            attempt_id=attempt,
-            source="monex",
-            requested_ticker="7203",
-            role="page",
-            parent_receipt_id=None,
-            requested_url=monex.public_url("7203"),
-            received_at_utc=RECEIVED,
-            selected_encoding="utf-8",
-            body=nested(monex_html()).encode(),
-        )
-        before = conn.execute("SELECT * FROM equity_web_source_responses").fetchall()
-    assert rebuild_attempts(path, attempt_ids=[attempt]) == 1
-    with closing(open_connection(path)) as conn:
-        assert conn.execute("SELECT * FROM equity_web_source_responses").fetchall() == before
         assert conn.execute(
             "SELECT ticker, fetched_at_utc, consensus_target "
             "FROM external_assessment_model_valuation_observations"

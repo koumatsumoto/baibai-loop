@@ -9,7 +9,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from baibai_engine.data_collection.receipts.public_pages.receipts import read_responses
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    open_fixed_receipt_reader,
+)
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
@@ -33,7 +35,13 @@ def _selected_attempts(attempt_ids: Sequence[str]) -> tuple[str, ...]:
     return selected
 
 
-def rebuild_attempts(sqlite_path: Path, *, attempt_ids: Sequence[str]) -> int:
+def rebuild_attempts(
+    sqlite_path: Path,
+    *,
+    attempt_ids: Sequence[str],
+    mirror: Path | None = None,
+    bucket: str | None = None,
+) -> int:
     """Atomically replace only selected existing-key L2 rows; never acquire pages."""
     selected = _selected_attempts(attempt_ids)
     uri = sqlite_path.resolve().as_uri() + "?mode=rw"
@@ -43,25 +51,36 @@ def rebuild_attempts(sqlite_path: Path, *, attempt_ids: Sequence[str]) -> int:
             validate_current_schema(conn)
             rows: list[tuple[str, tuple[str, ...], tuple[Any, ...]]] = []
             keys: set[tuple[str, str, str]] = set()
-            for attempt_id in selected:
-                receipt_ids = [
-                    row[0]
-                    for row in conn.execute(
-                        "SELECT receipt_id FROM equity_web_source_responses "
-                        "WHERE attempt_id=? ORDER BY receipt_id",
-                        (attempt_id,),
+            with open_fixed_receipt_reader(conn, mirror=mirror, bucket=bucket) as reader:
+                groups = [
+                    tuple(
+                        row[0]
+                        for row in conn.execute(
+                            "SELECT receipt_id FROM equity_web_receipt_headers "
+                            "WHERE attempt_id=? ORDER BY receipt_id",
+                            (attempt_id,),
+                        )
                     )
+                    for attempt_id in selected
                 ]
-                if not receipt_ids:
+                if not all(groups):
                     raise ValueError("selected attempt is not retained")
-                table, names, values = observation_row(
-                    decode_attempt(read_responses(conn, receipt_ids))
-                )
-                key = (table, values[0], values[1])
-                if key in keys:
-                    raise ValueError("selected attempts produce a duplicate output key")
-                keys.add(key)
-                rows.append((table, names, values))
+                # This is a finite explicitly requested cohort, not the full
+                # receipt history. Shared original objects are read just once.
+                originals = {
+                    original.receipt_id: original
+                    for original in reader.iter_read(
+                        tuple(rid for group in groups for rid in group)
+                    )
+                }
+                for receipt_ids in groups:
+                    observations = decode_attempt(tuple(originals[rid] for rid in receipt_ids))
+                    table, names, values = observation_row(observations)
+                    key = (table, values[0], values[1])
+                    if key in keys:
+                        raise ValueError("selected attempts produce a duplicate output key")
+                    keys.add(key)
+                    rows.append((table, names, values))
             for table, names, values in rows:
                 conn.execute(
                     f"DELETE FROM {table} WHERE ticker=? AND fetched_at_utc=?",  # nosec B608

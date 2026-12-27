@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -11,9 +10,9 @@ from tests.helpers.external_assessment_html import monex_eps_row as row
 from tests.helpers.external_assessment_html import monex_eps_section as section
 from tests.helpers.external_assessment_html import monex_html
 from tests.helpers.external_assessment_responses import response
+from tests.helpers.native_receipt_fixture import seed_native_receipts
 
 from baibai_engine.cli.external_assessment import main
-from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
 from baibai_engine.machine_analysis.observations.external_assessments.monex_receipt import (
     project_monex_eps,
     read_monex_eps,
@@ -29,7 +28,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
     reference_eps,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 NOW = datetime(2025, 5, 5, 1, 0, 0, 123456, tzinfo=UTC)
 
@@ -133,12 +131,21 @@ def test_explicit_receipt_adds_only_opt_in_context_and_never_changes_the_store(t
     db = tmp_path / "market.sqlite"
     body = (monex_html() + section()).encode()
     native = response("monex", "7203", body, url=monex.public_url("7203"), received_at_utc=NOW)
-    with closing(open_connection(db)) as conn, conn:
-        insert_response(conn, native)
     old = decode_attempt([native], expected_parser_version="monex-theory-4")
     save_observations(db, [old])
+    mirror, _ = seed_native_receipts(db, [native], created_at=NOW)
     before = hashlib.sha256(db.read_bytes()).digest()
-    args = ["show", "--db", str(db), "--ticker", "7203", "--cutoff", NOW.isoformat()]
+    args = [
+        "show",
+        "--db",
+        str(db),
+        "--ticker",
+        "7203",
+        "--cutoff",
+        NOW.isoformat(),
+        "--mirror",
+        str(mirror),
+    ]
     assert main(args) == 0
     baseline = json.loads(capsys.readouterr().out)
     assert "selected_monex_eps_receipt" not in baseline
@@ -158,7 +165,9 @@ def test_explicit_receipt_adds_only_opt_in_context_and_never_changes_the_store(t
     )
     for ticker, cutoff in [("7203", NOW - timedelta(microseconds=1)), ("130A", NOW)]:
         with pytest.raises(ValueError, match="no matching retained"):
-            read_monex_eps(db, receipt_id=native.receipt_id, ticker=ticker, cutoff=cutoff)
+            read_monex_eps(
+                db, receipt_id=native.receipt_id, ticker=ticker, cutoff=cutoff, mirror=mirror
+            )
     assert hashlib.sha256(db.read_bytes()).digest() == before
 
 

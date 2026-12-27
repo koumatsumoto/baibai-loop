@@ -150,14 +150,41 @@ class NativeL1SourceRef(_SourceRefBase):
         return self
 
 
-# SQLite-backed L1 and L2 come from a seal; derived L2 names its exact L1.
+class ReceiptObjectSetSourceRef(_SourceRefBase):
+    """The immutable public-page receipt object inventory, not a second store."""
+
+    kind: Literal["receipt_object_set"]
+    dataset: Literal["equity_web.source_responses"]
+
+    @classmethod
+    def from_partitions(cls, partitions: Iterable[PartitionManifest]) -> ReceiptObjectSetSourceRef:
+        digest = receipt_object_set_sha256(partitions)
+        return cls(
+            kind="receipt_object_set",
+            dataset="equity_web.source_responses",
+            source_id=f"receipt-objects-{digest[:24]}",
+            sha256=digest,
+        )
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> ReceiptObjectSetSourceRef:
+        if self.source_id != f"receipt-objects-{self.sha256[:24]}":
+            raise ValueError("receipt object set identity does not match its digest")
+        return self
+
+
+# SQLite-backed L1/L2 share a seal; derived L2 names its exact L1. Only
+# the immutable public-page receipt owner can name an original object set.
 type SourceRef = Annotated[
-    SQLiteSnapshotSourceRef | L1DatasetSourceRef | NativeL1SourceRef, Field(discriminator="kind")
+    SQLiteSnapshotSourceRef | L1DatasetSourceRef | NativeL1SourceRef | ReceiptObjectSetSourceRef,
+    Field(discriminator="kind"),
 ]
 
 
 def parquet_source_kind(sources: Iterable[SourceRef]) -> ParquetSourceKind:
     """layerではなく、実際に固定したlineageでParquetの出所を決める。"""
+    # The receipt-object-set owner retains the original v1 physical Arrow tag.
+    # Source ownership changes, not the immutable Parquet schema or bytes.
     return (
         "l1_derived"
         if any(source.kind in {"l1_dataset", "native_l1"} for source in sources)
@@ -223,6 +250,26 @@ class PartitionManifest(BaseModel):
         if len(identities) != len(values):
             raise ValueError("partition sources cannot contain duplicates")
         return values
+
+
+def receipt_object_set_sha256(partitions: Iterable[PartitionManifest]) -> str:
+    """Bind exact objects to their calendar partitions, in inventory order."""
+    inventory = [
+        {
+            "values": dict(part.values),
+            "objects": [obj.model_dump(mode="json") for obj in part.objects],
+        }
+        for part in partitions
+    ]
+    return sha256(
+        canonical_json(
+            {
+                "dataset": "equity_web.source_responses",
+                "contract_version": 1,
+                "partitions": inventory,
+            }
+        )
+    ).hexdigest()
 
 
 class ManifestTotals(BaseModel):
@@ -311,10 +358,14 @@ class DatasetManifest(BaseModel):
             raise ValueError("lake datasets keep lineage on each partition")
         if any(not partition.sources for partition in self.partitions):
             raise ValueError("each lake partition requires source lineage")
-        if self.layer == "l1_source" and any(
-            source.kind != "sqlite_snapshot"
-            for partition in self.partitions
-            for source in partition.sources
+        if (
+            self.receipt_object_set_source() is None
+            and self.layer == "l1_source"
+            and any(
+                source.kind != "sqlite_snapshot"
+                for part in self.partitions
+                for source in part.sources
+            )
         ):
             raise ValueError("L1 source partitions cannot depend on a derived dataset")
         partition_identities: set[tuple[tuple[str, PartitionValue], ...]] = set()
@@ -349,6 +400,29 @@ class DatasetManifest(BaseModel):
         if actual_totals != expected_totals:
             raise ValueError("totals must equal the manifest object inventory")
         return self
+
+    def receipt_object_set_source(self) -> ReceiptObjectSetSourceRef | None:
+        sources = {
+            ref
+            for part in self.partitions
+            for ref in part.sources
+            if isinstance(ref, ReceiptObjectSetSourceRef)
+        }
+        if not sources:
+            return None
+        source = next(iter(sources))
+        if (
+            self.dataset != source.dataset
+            or self.layer != "l1_source"
+            or self.contract_version != 1
+            or self.partition_by != ("year", "month")
+            or any(part.sources != (source,) for part in self.partitions)
+            or source.sha256 != receipt_object_set_sha256(self.partitions)
+        ):
+            raise ValueError(
+                "receipt object set must bind the exact public-page original inventory"
+            )
+        return source
 
 
 class ReleaseDataset(BaseModel):
@@ -454,6 +528,7 @@ class ReleasePolicy(BaseModel):
     datasets: tuple[ReleaseDatasetPolicy, ...] = Field(min_length=1)
     max_manifest_bytes: int = Field(gt=0)
     max_objects: int = Field(gt=0)
+    native_receipt_owner: bool = False
 
     @model_validator(mode="after")
     def validate_dataset_inventory(self) -> ReleasePolicy:
@@ -604,6 +679,16 @@ def validate_release_policy(
     # Whether these datasets are one picture of the store at all comes before what the
     # picture says.
     validate_source_generations(release, manifests)
+    if (
+        policy.native_receipt_owner
+        and (raw := manifests.get("equity_web.source_responses")) is not None
+        and raw.receipt_object_set_source() is None
+    ):
+        raise ReleasePolicyError(
+            "production Market requires the native public-page original owner",
+            reason=ReleasePolicyReason.SOURCE_GENERATION_MISMATCH,
+            dataset="equity_web.source_responses",
+        )
 
     total_manifest_bytes = len(canonical_lake_model_bytes(release))
     total_objects = 0
@@ -700,7 +785,11 @@ def validate_source_generations(
 ) -> None:
     """SQLite-backed datasets share a seal; derived L2 names exact lake or native L1."""
     seals: set[tuple[str, str, int]] = set()
+    has_receipt_object_set = False
     for manifest in manifests.values():
+        if manifest.receipt_object_set_source() is not None:
+            _require_receipt_headers(release, manifests, manifest)
+            has_receipt_object_set = True
         sources = {source for partition in manifest.partitions for source in partition.sources}
         sqlite_sources = {
             source for source in sources if isinstance(source, SQLiteSnapshotSourceRef)
@@ -742,8 +831,63 @@ def validate_source_generations(
                     reason=ReleasePolicyReason.SOURCE_GENERATION_MISMATCH,
                     dataset=manifest.dataset,
                 )
+    if "equity_web.receipt_headers" in manifests and not has_receipt_object_set:
+        raise ReleasePolicyError(
+            "receipt headers require the native receipt object set in the same release",
+            reason=ReleasePolicyReason.SOURCE_GENERATION_MISMATCH,
+            dataset="equity_web.receipt_headers",
+        )
     if len(seals) > 1:
         raise ReleasePolicyError(
             "lake release datasets must share one SQLite snapshot generation",
             reason=ReleasePolicyReason.SOURCE_GENERATION_MISMATCH,
+        )
+
+
+def _require_receipt_headers(
+    release: ReleaseManifest,
+    manifests: Mapping[str, DatasetManifest],
+    raw: DatasetManifest,
+) -> None:
+    """A cold receipt owner and its derived hot membership enter the same release."""
+    header = manifests.get("equity_web.receipt_headers")
+    raw_entry = release.datasets.get(raw.dataset)
+    if raw_entry is None:
+        raise ReleasePolicyError(
+            "receipt object set is absent from the release",
+            reason=ReleasePolicyReason.SOURCE_GENERATION_MISMATCH,
+            dataset=raw.dataset,
+        )
+    expected_source = L1DatasetSourceRef(
+        kind="l1_dataset",
+        dataset=raw.dataset,
+        build_id=raw.build_id,
+        key=dataset_manifest_key(dataset=raw.dataset, build_id=raw.build_id),
+        source_id=f"l1-{raw_entry.manifest_sha256[:24]}",
+        sha256=raw_entry.manifest_sha256,
+    )
+
+    def counts(manifest: DatasetManifest) -> dict[tuple[tuple[str, PartitionValue], ...], int]:
+        return {
+            tuple(sorted(part.values.items())): sum(obj.rows for obj in part.objects)
+            for part in manifest.partitions
+        }
+
+    if (
+        header is None
+        or header.layer != "l2_processed"
+        or header.partition_by != raw.partition_by
+        or header.totals.rows != raw.totals.rows
+        or header.coverage_start != raw.coverage_start
+        or header.data_as_of != raw.data_as_of
+        or header.coverage_status != raw.coverage_status
+        or header.population_count != raw.population_count
+        or header.unavailable_dates != raw.unavailable_dates
+        or counts(header) != counts(raw)
+        or any(part.sources != (expected_source,) for part in header.partitions)
+    ):
+        raise ReleasePolicyError(
+            "receipt headers must describe the same fixed raw membership",
+            reason=ReleasePolicyReason.SOURCE_GENERATION_MISMATCH,
+            dataset=raw.dataset,
         )

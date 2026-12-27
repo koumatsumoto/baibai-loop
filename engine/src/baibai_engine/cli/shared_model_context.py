@@ -37,6 +37,7 @@ def _read(args: argparse.Namespace) -> dict[str, object]:
             "generation_id": metadata.generation_id,
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
+            **metadata.model_dump(mode="json", include={"storage_predecessor"}),
         }
         plan = metadata.subject_plan
         if args.subject is None:

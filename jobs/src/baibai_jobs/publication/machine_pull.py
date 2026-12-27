@@ -40,9 +40,15 @@ from baibai_engine.storage.snapshots.reader import (
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import validate_snapshot
-from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
-from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION
-from baibai_jobs.publication.datasets import LAKE_DATASETS
+from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+    LakeStoreOrigin,
+    read_lake_store_origin,
+)
+from baibai_engine.storage.sqlite.source_cache.schema import (
+    RECEIPT_STORAGE_LEGACY_SCHEMA_VERSION,
+    SQLITE_SCHEMA_VERSION,
+)
+from baibai_jobs.publication.datasets import LAKE_DATASETS, RECEIPT_STORAGE_LEGACY_DATASETS
 from baibai_jobs.publication.lease import LeaseError, _load_handle, verify_held
 from baibai_jobs.publication.machine_current import (
     MachineMemberUnavailable,
@@ -52,7 +58,7 @@ from baibai_jobs.publication.machine_current import (
     require_runs_model_base,
     require_runs_publication,
 )
-from baibai_jobs.publication.policy import release_policy_for_profile
+from baibai_jobs.publication.policy import RECEIPT_STORAGE_LEGACY_POLICY, release_policy_for_profile
 from baibai_jobs.publication.snapshot_release import PointerSnapshot, read_pointer_snapshot
 from baibai_jobs.publication.snapshot_write_cli import hydrate_release
 
@@ -84,6 +90,7 @@ def pull_current_machine(
     directory: Path,
     portfolio_only: bool = False,
     daily_preflight: bool = False,
+    receipt_storage_cutover_from: LakeStoreOrigin | None = None,
 ) -> Iterator[PulledMachine]:
     """Expose no working files until every requested member has been accepted together.
 
@@ -96,7 +103,24 @@ def pull_current_machine(
         pointer = before.pointer
         if pointer is None or pointer.machine is None:
             raise MachineMemberUnavailable("current does not name a machine pair")
-        release = resolve_machine_lake(source, pointer)
+        if receipt_storage_cutover_from is not None:
+            if (
+                portfolio_only
+                or daily_preflight
+                or receipt_storage_cutover_from
+                != LakeStoreOrigin(pointer.release_id, pointer.manifest_sha256)
+            ):
+                raise LakeCASConflict(
+                    "receipt storage cutover differs from its exact legacy current"
+                )
+            release = resolve_policy_release(
+                source,
+                pointer,
+                catalog=RECEIPT_STORAGE_LEGACY_DATASETS,
+                policy=RECEIPT_STORAGE_LEGACY_POLICY,
+            )
+        else:
+            release = resolve_machine_lake(source, pointer)
         with tempfile.TemporaryDirectory(dir=directory, prefix=".machine-pull-") as tmp:
             market = Path(tmp) / "market.sqlite"
             runs = None if portfolio_only else Path(tmp) / "runs.sqlite"
@@ -112,14 +136,19 @@ def pull_current_machine(
                 moved = isinstance(error, (R2PinnedObjectMismatch, LakeCASConflict)) or (
                     error.http_status == 404
                 )
-                if attempt or not moved:
+                if attempt or not moved or receipt_storage_cutover_from is not None:
                     raise
                 replacement = read_pointer_snapshot(store)
                 if replacement.precondition == before.precondition:
                     raise
                 before = replacement
                 continue
-            if validate_snapshot(market) != SQLITE_SCHEMA_VERSION:
+            expected_schema = (
+                RECEIPT_STORAGE_LEGACY_SCHEMA_VERSION
+                if receipt_storage_cutover_from is not None
+                else SQLITE_SCHEMA_VERSION
+            )
+            if validate_snapshot(market) != expected_schema:
                 raise sqlite3.DatabaseError("current Market requires the current SQLite schema")
             require_market_origin(pointer, market)
             model_base = None

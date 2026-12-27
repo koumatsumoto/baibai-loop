@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sqlite3
 import sys
 import time
@@ -13,6 +12,13 @@ from collections.abc import Callable
 from contextlib import closing, suppress
 from pathlib import Path
 
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import fixed_receipt_set
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS as RECEIPT_HEADERS,
+)
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_SOURCE_RESPONSES as RAW_RECEIPTS,
+)
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.duck import LakeSession
 from baibai_engine.storage.snapshots.hydrate import (
@@ -23,7 +29,6 @@ from baibai_engine.storage.snapshots.hydrate import (
     hydrate_market_store,
 )
 from baibai_engine.storage.snapshots.objects import (
-    MAX_BUFFERED_OBJECT_BYTES,
     LakeCredentialError,
     LakeObjectCache,
     LakeObjectError,
@@ -64,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     for command, mode, help_text in (
-        ("hydrate", "full", "fill a market SQLite store's lake tables from one fixed release"),
+        ("hydrate", "full", "fill a fixed Market's SQLite tables (native originals stay in Lake)"),
         (
             "hydrate-for-daily",
             "daily",
@@ -167,25 +172,6 @@ def _clear_independent_list_cache(
             )
 
 
-def _publication_web_inputs(release: FixedRelease, *, disk_free: int) -> frozenset[str]:
-    # The hosted daily runner will publish into this same mirror. Do not fetch a
-    # single extra object. Leave at least 15/16 of its free space for SQLite,
-    # the seal and other datasets; never carry more than 3 GiB between stages.
-    manifest = release.dataset_manifests.get("equity_web.source_responses")
-    if manifest is None:
-        return frozenset()
-    budget = min(3 * 1024**3, disk_free // 16)
-    keys = set()
-    # A new receipt day normally changes the latest month, whose complete history
-    # the same daily run verifies after publication. Preserve those exact bytes first.
-    for part in reversed(manifest.partitions):
-        for obj in reversed(part.objects):
-            if MAX_BUFFERED_OBJECT_BYTES < obj.bytes <= budget:
-                keys.add(obj.key)
-                budget -= obj.bytes
-    return frozenset(keys)
-
-
 def _daily_rebuilds_prices(release: FixedRelease, store: Path) -> bool:
     """Only the normal empty transfer already bound to this release can defer its prices."""
     name = "jquants.daily_bars"
@@ -221,6 +207,7 @@ def hydrate_release(
 ) -> HydrateReport:
     """Fill the working store from one resolved release, never from a second head."""
     deferred = None
+    cold_originals = mode in {"daily", "full"} and fixed_receipt_set(release) is not None
     if mode == "portfolio":
         # Portfolio facts live in App. Only prices and the calendar come from Market.
         dataset_names: tuple[str, ...] = (
@@ -237,16 +224,21 @@ def hydrate_release(
                 for name in dataset_names
                 if name not in NON_DAILY_DATASETS and name != deferred
             )
+        if cold_originals:
+            dataset_names = tuple(name for name in dataset_names if name != RAW_RECEIPTS.name)
+    if cold_originals:
+        accepted_dataset(release, RECEIPT_HEADERS)
     with prefetching_hydration_cache(
         cache, release=release, dataset_names=dataset_names, bucket=bucket
     ) as hydration_cache:
-        if (
-            mode == "daily"
-            and hydration_cache.evict_large_after_read
-            and hydration_cache.root.is_dir()
-        ):
-            hydration_cache.keep_for_export = _publication_web_inputs(
-                release, disk_free=shutil.disk_usage(hydration_cache.root).free
+        if cold_originals and hydration_cache.evict_large_after_read:
+            # A no-new receipt operation retains the exact existing header
+            # manifest. Keep these already-read objects for ordinary staging,
+            # which requires their local bytes. Original bodies stay cold.
+            hydration_cache.keep_for_export |= frozenset(
+                obj.key
+                for part in release.dataset_manifest(RECEIPT_HEADERS.name).partitions
+                for obj in part.objects
             )
         report = hydrate_market_store(
             session,
@@ -257,7 +249,7 @@ def hydrate_release(
             still_current=still_current,
             catalog=LAKE_DATASETS,
             require_empty_dataset=deferred,
-            prove_retained_dataset="equity_web.source_responses" if mode == "daily" else None,
+            prove_retained_dataset=RECEIPT_HEADERS.name if cold_originals else None,
             prepare_copy=(
                 lambda path: _clear_independent_list_cache(
                     release, path=path, mirror=cache.root, bucket=bucket, timed=True
@@ -266,10 +258,11 @@ def hydrate_release(
             if mode != "portfolio" and "edinet.list_responses" not in dataset_names
             else None,
         )
-        if report.retained_rows is not None:
-            # Optional local optimization only; the standard exact export remains valid.
-            with suppress(OSError):
-                save_proof(cache.root, report.retained_rows)
+        if cold_originals:
+            if report.retained_rows is None:
+                raise LakeHydrateError("native receipt header hydration has no exact proof")
+            # The native daily operation requires this metadata-only proof.
+            save_proof(cache.root, report.retained_rows)
         return report
 
 

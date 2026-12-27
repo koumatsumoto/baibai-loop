@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import sys
 from collections.abc import Sequence
-from contextlib import ExitStack, closing, suppress
+from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    FixedReceiptReader,
+    fixed_receipt_set,
+)
 from baibai_engine.data_collection.receipts.public_pages.receipts import (
-    read_responses as equity_web_read_responses,
+    response_digest as equity_web_response_digest,
+)
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.identity import (
     ANALYST_FORECAST_DATASET,
@@ -41,7 +48,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
     decode_attempt as external_assessment_decode_attempt,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import (
-    save_observations as external_assessment_save_observations,
+    insert_observations as external_assessment_insert_observations,
 )
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
@@ -61,12 +68,8 @@ from baibai_engine.storage.snapshots.objects import (
 )
 from baibai_engine.storage.snapshots.reader import FixedRelease as LakeFixedRelease
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
+from baibai_engine.storage.snapshots.retained_rows import RetainedRowsProof
 from baibai_engine.storage.snapshots.sources import sha256_file
-from baibai_engine.storage.sqlite.source_cache.equity_web_import import (
-    import_responses as equity_web_import_responses,
-)
-from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
-from baibai_engine.storage.sqlite.source_cache.schema import validate_current_schema
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan
 from baibai_jobs.acquisition.external_assessments.identity import (
     PARTIAL_TERMINAL_FORMAT,
@@ -88,14 +91,13 @@ from baibai_jobs.publication.external_assessment_verification import (
     verify_release_history as external_assessment_verify_release_history,
 )
 from baibai_jobs.publication.lease import PublicationLeaseHandle, verify_held
-from baibai_jobs.publication.public_page_verification import (
-    history_digests as equity_web_history_digests,
-)
-from baibai_jobs.publication.public_page_verification import (
-    response_digest as equity_web_response_digest,
-)
-from baibai_jobs.publication.public_page_verification import (
-    verify_release_history as equity_web_verify_release_history,
+from baibai_jobs.publication.machine_current import read_machine_current
+from baibai_jobs.publication.public_page_verification import verify_receipt_set
+from baibai_jobs.publication.receipt_set import (
+    ReceiptIntake,
+    ReceiptSetBuild,
+    ReceiptSetHandoff,
+    receipt_intake,
 )
 from baibai_jobs.publication.snapshot_publication import (
     _fetch,
@@ -152,12 +154,12 @@ def _import_confirmed_originals(
     store: ReceiptStore,
     plan: RunPlan,
     stages: dict[int, tuple[CohortStage, str]],
-    sqlite_path: Path,
     *,
     retained: tuple[set[tuple[int, int]], dict[str, str]],
     bundle_receipts: dict[str, dict[str, str]],
     acknowledged: dict[str, dict[str, str]] | None = None,
     reuse_ack_for_missing: bool = False,
+    intake: ReceiptIntake,
 ) -> tuple[int, dict[str, str], tuple[ExternalAssessmentObservation, ...]]:
     """Import one bounded bundle at a time; defer L2 until every bundle is valid."""
     source_inserted = 0
@@ -189,11 +191,8 @@ def _import_confirmed_originals(
                     expected = missing_bundle_acks.get(key)
                 if expected is None:
                     raise ValueError("external original is missing; keep this source incomplete")
-                uri = sqlite_path.resolve().as_uri() + "?mode=ro"
                 # Corrupt hydrated originals are canonical storage failures, not missing raw.
-                with closing(sqlite3.connect(uri, uri=True)) as conn:
-                    validate_current_schema(conn)
-                    responses = equity_web_read_responses(conn, tuple(expected))
+                responses = intake.read(tuple(expected))
             digests = {item.receipt_id: equity_web_response_digest(item) for item in responses}
             if expected is not None and digests != expected:
                 raise ValueError("acknowledged external original changed")
@@ -217,56 +216,62 @@ def _import_confirmed_originals(
                 selected_digests[response.receipt_id] = digests[response.receipt_id]
             # Acknowledged originals were read and matched in this very store.
             if expected is None:
-                source_inserted += equity_web_import_responses(sqlite_path, responses)
+                source_inserted += intake.retain(responses)
             retained[0].update(
                 (item.received_at_utc.year, item.received_at_utc.month) for item in responses
             )
             retained[1].update(digests)
             # Responses and their decompressed bodies die with this bundle iteration.
             del responses
-        # Open after this cohort's bundle commits; close before the next cohort writes.
-        with ExitStack() as reads:
-            reader: sqlite3.Connection | None = None
-            for entry in stage.result.entries:
-                attempt_info = attempts.get(entry.attempt_id) if entry.attempt_id else None
-                if entry.state in {"success", "normal_null"}:
-                    if attempt_info is None or attempt_info[:2] != (entry.source, entry.ticker):
-                        raise ValueError(
-                            "selected external assessment attempt has no matching original"
-                        )
-                    if reader is None:
-                        uri = sqlite_path.resolve().as_uri() + "?mode=ro"
-                        reader = reads.enter_context(closing(sqlite3.connect(uri, uri=True)))
-                    attempt = equity_web_read_responses(reader, attempt_info[2])
-                    if entry.observation is None:
-                        raise ValueError("selected external assessment observation is missing")
-                    parsed = external_assessment_decode_attempt(
-                        attempt, expected_parser_version=entry.observation.parser_version
+        for entry in stage.result.entries:
+            attempt_info = attempts.get(entry.attempt_id) if entry.attempt_id else None
+            if entry.state in {"success", "normal_null"}:
+                if attempt_info is None or attempt_info[:2] != (entry.source, entry.ticker):
+                    raise ValueError(
+                        "selected external assessment attempt has no matching original"
                     )
-                    if parsed != entry.observation:
-                        raise ValueError(
-                            "external assessment staged observation differs from original"
-                        )
-                    typed.append(parsed)
-                elif (
-                    entry.state == "failure"
-                    and entry.http_status == 200
-                    and (attempt_info is None or attempt_info[:2] != (entry.source, entry.ticker))
-                ):
-                    raise ValueError("failed HTTP 200 attempt has no retained original")
+                attempt = intake.read(attempt_info[2])
+                if entry.observation is None:
+                    raise ValueError("selected external assessment observation is missing")
+                parsed = external_assessment_decode_attempt(
+                    attempt, expected_parser_version=entry.observation.parser_version
+                )
+                if parsed != entry.observation:
+                    raise ValueError("external assessment staged observation differs from original")
+                typed.append(parsed)
+            elif (
+                entry.state == "failure"
+                and entry.http_status == 200
+                and (attempt_info is None or attempt_info[:2] != (entry.source, entry.ticker))
+            ):
+                raise ValueError("failed HTTP 200 attempt has no retained original")
     return source_inserted, selected_digests, tuple(typed)
 
 
-def merge_ready(
+def _save_plan_observations(
+    observations: Sequence[ExternalAssessmentObservation],
+    intake: ReceiptIntake,
+) -> int:
+    # One independently failed plan must not roll back earlier valid plans or
+    # the already-retained originals in the operation's separate temporary stage.
+    connection = intake.connection
+    connection.execute("SAVEPOINT external_plan")
+    try:
+        rows = external_assessment_insert_observations(connection, observations)
+    except BaseException:
+        connection.execute("ROLLBACK TO external_plan")
+        raise
+    finally:
+        connection.execute("RELEASE external_plan")
+    return rows
+
+
+def _merge_ready_plans(
     store: ReceiptStore,
     references: list[dict[str, str]],
     *,
-    database: Path,
+    intake: ReceiptIntake,
 ) -> dict[str, Any]:
-    """Preserve exact plans and each source's failure boundary; never publish here."""
-    origin = read_lake_store_origin(database)
-    if origin is None:
-        raise LakePublishError("common external integration requires a canonical hydrate")
     succeeded: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     observations: list[ExternalAssessmentObservation] = []
@@ -286,15 +291,15 @@ def merge_ready(
                 store,
                 item.plan,
                 item.stages,
-                database,
                 retained=(retained_months, retained_digests),
                 acknowledged=acknowledged_bundles(store, item.plan) if item.cumulative else None,
                 reuse_ack_for_missing=item.confirmed_partial and item.plan.sources == ("monex",),
                 bundle_receipts=bundle_receipts,
+                intake=intake,
             )
             if selected_digests.keys() & digests.keys():
                 raise ValueError("receipt identity shared by independent exact plans")
-            rows = external_assessment_save_observations(database, own)
+            rows = _save_plan_observations(own, intake)
         except (R2Error, LakeCASConflict):
             raise
         except (LakePublishError, ValueError, KeyError, TypeError) as error:
@@ -329,20 +334,51 @@ def merge_ready(
     }
     changed.update((SOURCE_RESPONSES_DATASET, year, month) for year, month in source_months)
     return {
-        "before_release_id": origin.release_id,
-        "before_manifest_sha256": origin.release_manifest_sha256,
         "plans": succeeded,
         "failed": failed,
         "changed": sorted(changed),
-        "history": external_assessment_history_digests(database, partitions=changed),
-        "source_history": [
-            [year, month, digest]
-            for (year, month), digest in sorted(
-                equity_web_history_digests(database, months=source_months).items()
-            )
-        ],
         "selected_digests": selected_digests,
     }
+
+
+def merge_ready_receipt_set(
+    store: ReceiptStore,
+    references: list[dict[str, str]],
+    *,
+    database: Path,
+    reader: FixedReceiptReader,
+    proof: RetainedRowsProof | None,
+    build_id: str,
+    producer_git_commit: str,
+    created_at: datetime | None = None,
+) -> tuple[dict[str, Any], ReceiptSetBuild | None]:
+    """Compose the native plans and new-only source stage in one header transaction.
+
+    The prepared originals and header proof are not a published generation.
+    Their source seal must use the new exact membership contract, not the old
+    raw-month SQLite history digest.
+    """
+    main = next(
+        row[2] for row in reader.connection.execute("PRAGMA database_list") if row[1] == "main"
+    )
+    if not main or Path(main).resolve() != database.resolve():
+        raise LakePublishError("receipt intake must use the same private Market")
+    with receipt_intake(reader, proof=proof) as intake:
+        state = _merge_ready_plans(store, references, intake=intake)
+        prepared = intake.finish(
+            build_id=build_id, producer_git_commit=producer_git_commit, created_at=created_at
+        )
+    return (
+        {
+            **state,
+            "before_release_id": reader.release.release_id,
+            "before_manifest_sha256": reader.release.manifest_sha256,
+            "history": external_assessment_history_digests(
+                database, partitions={tuple(item) for item in state["changed"]}
+            ),
+        },
+        prepared,
+    )
 
 
 def _local_readback_matches(path: Path, lake_object: LakeObject) -> bool:
@@ -352,7 +388,7 @@ def _local_readback_matches(path: Path, lake_object: LakeObject) -> bool:
 
 
 class _SealReadback(LakeObjectCache):
-    """Read optional verified prior originals or publisher GETs without copying them."""
+    """Read verified prior immutable objects or publisher GETs without copying them."""
 
     def __init__(
         self,
@@ -411,10 +447,14 @@ def verify_and_seal(
     directory: Path,
     same_run_readback: Path | None = None,
     same_run_mirror: Path | None = None,
+    receipt_set: ReceiptSetHandoff | None = None,
 ) -> list[dict[str, object]]:
     """Read back typed/source history without changing SQLite, then seal each plan."""
+    if "source_history" in state:
+        raise LakePublishError("source seal requires the matching original membership contract")
     verify_held(store, handle)
-    pointer = _serving_pointer(store).pointer
+    current = read_machine_current(store)
+    pointer = current.pointer
     if pointer is None:
         raise LakePublishError("common external readback requires a canonical release")
     directory.mkdir(parents=True, exist_ok=True)
@@ -430,6 +470,12 @@ def verify_and_seal(
             manifest_sha256=state["before_manifest_sha256"],
         ),
     )
+    raw = fixed_receipt_set(after)
+    prior_raw = fixed_receipt_set(before)
+    if (receipt_set is not None) != (raw is not None):
+        raise LakePublishError("source seal requires the current original membership contract")
+    if receipt_set is None and (prior_raw is not None or state["selected_digests"]):
+        raise LakePublishError("empty native source seal cannot contain original membership")
     changed = {(str(name), int(year), int(month)) for name, year, month in state["changed"]}
     if _unchanged_external_objects(before, changed) != _unchanged_external_objects(after, changed):
         raise LakePublishError(
@@ -439,6 +485,27 @@ def verify_and_seal(
     prepared = []
     for result in state["plans"]:
         item = load_ready(store, result["reference"])
+        # A marker's receipt identities must all have participated in the
+        # selected-original proof, including acknowledged old bundles on
+        # recovery. Retained originals of failed plans may also be selected.
+        expected_bundles = {
+            key for stage, _ in item.stages.values() for key in stage.raw_bundle_keys
+        }
+        bundles, selected = result.get("bundle_receipts"), state["selected_digests"]
+        if (
+            not isinstance(bundles, dict)
+            or bundles.keys() != expected_bundles
+            or any(
+                not isinstance(identities, dict)
+                or not identities
+                or any(
+                    receipt_id not in selected or selected[receipt_id] != digest
+                    for receipt_id, digest in identities.items()
+                )
+                for identities in bundles.values()
+            )
+        ):
+            raise LakePublishError("native marker receipts differ from the selected original proof")
         own = [
             observation
             for stage, _ in item.stages.values()
@@ -451,26 +518,32 @@ def verify_and_seal(
         if same_run_readback is not None and same_run_readback.name == pointer.manifest_sha256
         else None
     )
-    prior = before.dataset_manifests.get(SOURCE_RESPONSES_DATASET)
+    prior_names = (SOURCE_RESPONSES_DATASET, EQUITY_WEB_RECEIPT_HEADERS.name)
     cache = _SealReadback(
         store,
         directory,
         retained,
         same_run_mirror=same_run_mirror if retained is not None else None,
-        prior_originals=frozenset(obj for part in prior.partitions for obj in part.objects)
-        if retained is not None and same_run_mirror is not None and prior is not None
+        prior_originals=frozenset(
+            obj
+            for name in prior_names
+            if name in before.dataset_manifests
+            for part in before.dataset_manifest(name).partitions
+            for obj in part.objects
+        )
+        if retained is not None and same_run_mirror is not None
         else frozenset(),
     )
     with lake_session() as session:
-        equity_web_verify_release_history(
-            session,
-            release=after,
-            cache=cache,
-            expected_history={
-                (int(year), int(month)): digest for year, month, digest in state["source_history"]
-            },
-            selected_digests=state["selected_digests"],
-        )
+        if receipt_set is not None:
+            verify_receipt_set(
+                session,
+                before=before,
+                release=after,
+                cache=cache,
+                handoff=receipt_set,
+                selected_digests=state["selected_digests"],
+            )
         external_assessment_verify_release_history(
             session,
             release=after,
@@ -479,6 +552,10 @@ def verify_and_seal(
             observations=observations,
             partitions=changed,
         )
+    verify_held(store, handle)
+    confirmed = _serving_pointer(store)
+    if confirmed != current or confirmed.payload != current.payload:
+        raise LakePublishError("native receipt Machine changed before acknowledgement")
     results = []
     for item, result, own in prepared:
         verify_held(store, handle)

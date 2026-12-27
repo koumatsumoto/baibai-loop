@@ -105,6 +105,8 @@ def test_ordinary_daily_applies_current_sources_without_edinet_migration_review(
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
         "scope",
         "edinet_metrics_acceptance",
+        "receipt_storage_release_id",
+        "receipt_storage_manifest_sha256",
     }
     ids = [step.get("id") for step in steps]
     assert (
@@ -322,11 +324,13 @@ def test_main_dispatch_only_offers_scope_and_edinet_cutover(workflow, by_id):
     assert set(inputs) == {
         "edinet_metrics_acceptance",
         "scope",
+        "receipt_storage_release_id",
+        "receipt_storage_manifest_sha256",
     }
     assert "jp-input-probe" not in by_id
     scope = inputs["scope"]
     assert (scope["type"], scope["required"], scope["default"]) == ("choice", "true", "daily")
-    assert scope["options"] == ["daily", "saved-inputs"]
+    assert scope["options"] == ["daily", "saved-inputs", "receipt-storage-cutover"]
     for step in ("validate-input", "batch"):
         assert "--preserve-existing-generations" not in by_id[step]["run"]
 
@@ -407,12 +411,35 @@ def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(s
     assert "--economic-l1-outcome" in by_id["notify"]["run"]
 
 
-def _admits(condition, *, event, ref, scope="", repository="koumatsumoto/baibai-loop"):
+def _admits(
+    condition,
+    *,
+    event,
+    ref,
+    scope="",
+    repository="koumatsumoto/baibai-loop",
+    receipt_storage_release_id="",
+    receipt_storage_manifest_sha256="",
+):
     # These routing guards only use string equality, AND, OR and parentheses.
     # Bind context as values; a changed or unknown expression must not silently pass.
     predicate = condition.removeprefix("${{").removesuffix("}}")
-    values = {"repository": repository, "ref": ref, "event_name": event, "scope": scope}
-    for field in ("github.repository", "github.ref", "github.event_name", "inputs.scope"):
+    values = {
+        "repository": repository,
+        "ref": ref,
+        "event_name": event,
+        "scope": scope,
+        "receipt_storage_release_id": receipt_storage_release_id,
+        "receipt_storage_manifest_sha256": receipt_storage_manifest_sha256,
+    }
+    for field in (
+        "github.repository",
+        "github.ref",
+        "github.event_name",
+        "inputs.scope",
+        "inputs.receipt_storage_release_id",
+        "inputs.receipt_storage_manifest_sha256",
+    ):
         name = field.split(".")[1]
         predicate = predicate.replace(field, f"(:{name} COLLATE NOCASE)")
     predicate = predicate.replace("&&", " AND ").replace("||", " OR ")
@@ -426,6 +453,7 @@ def _admits(condition, *, event, ref, scope="", repository="koumatsumoto/baibai-
         ("schedule", "", "refs/heads/main", True, False),
         ("workflow_dispatch", None, "refs/heads/main", True, True),
         ("workflow_dispatch", "saved-inputs", "refs/heads/main", True, False),
+        ("workflow_dispatch", "receipt-storage-cutover", "refs/heads/main", False, False),
         ("workflow_dispatch", "unknown", "refs/heads/main", False, False),
         ("workflow_dispatch", "daily", "refs/heads/topic", False, False),
         ("workflow_dispatch", "saved-inputs", "refs/heads/topic", False, False),
@@ -446,6 +474,27 @@ def test_daily_routes_the_actual_trigger_without_waiting_for_us(
     assert "needs" not in jobs["daily"]
     assert "retirement" not in jobs
     assert "needs" not in jobs["us-market"]
+
+
+@pytest.mark.parametrize(
+    "cutover_inputs",
+    [
+        {"receipt_storage_release_id": "legacy-release"},
+        {"receipt_storage_manifest_sha256": "a" * 64},
+        {
+            "receipt_storage_release_id": "legacy-release",
+            "receipt_storage_manifest_sha256": "a" * 64,
+        },
+    ],
+)
+def test_invalid_daily_cutover_inputs_never_start_us_provider(workflow, cutover_inputs):
+    assert not _admits(
+        workflow["jobs"]["us-market"]["if"],
+        event="workflow_dispatch",
+        ref="refs/heads/main",
+        scope="daily",
+        **cutover_inputs,
+    )
 
 
 @pytest.mark.parametrize(

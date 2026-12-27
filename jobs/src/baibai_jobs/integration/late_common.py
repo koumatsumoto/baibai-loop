@@ -83,7 +83,7 @@ def _newly_visible_market_receipts(path: Path, *, after: datetime, through: date
             is not None
             for table, clock in (
                 ("jpx_source_responses", "received_at_utc"),
-                ("equity_web_source_responses", "received_at_utc"),
+                ("equity_web_receipt_headers", "received_at_utc"),
                 ("external_assessment_model_valuation_observations", "fetched_at_utc"),
                 ("external_assessment_quants_score_observations", "fetched_at_utc"),
             )

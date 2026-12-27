@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
+import json
 import sqlite3
 import uuid
 from collections.abc import Sequence
@@ -49,6 +51,73 @@ def validate_response(response: EquityWebSourceResponse) -> None:
         _uuid_text(response.parent_receipt_id, "parent_receipt_id")
 
 
+def response_from_snapshot_row(row: Sequence[object]) -> EquityWebSourceResponse:
+    """Read the original eleven-field L1 representation without guessing metadata."""
+    if len(row) != 11:
+        raise EquityWebReceiptError("invalid equity web L1 row shape")
+    try:
+        received = datetime.fromisoformat(cast("str", row[7]))
+        response = EquityWebSourceResponse(
+            receipt_id=cast("str", row[0]),
+            attempt_id=cast("str", row[1]),
+            source=cast("str", row[2]),  # type: ignore[arg-type]
+            requested_ticker=cast("str", row[3]),
+            role=cast("str", row[4]),  # type: ignore[arg-type]
+            parent_receipt_id=cast("str | None", row[5]),
+            requested_url=cast("str", row[6]),
+            received_at_utc=received,
+            selected_encoding=cast("str", row[9]),
+            body=gzip.decompress(cast("bytes", row[10])),
+        )
+        validate_response(response)
+        if row[8] != received.date().isoformat():
+            raise ValueError("equity web receipt date mismatch")
+        return response
+    except (OSError, EOFError, TypeError, ValueError):
+        raise EquityWebReceiptError("invalid equity web L1 response") from None
+
+
+def response_digest(response: EquityWebSourceResponse) -> str:
+    """Compact identity for exact selected-response metadata and original bytes."""
+    validate_response(response)
+    fields = (
+        response.receipt_id,
+        response.attempt_id,
+        response.source,
+        response.requested_ticker,
+        response.role,
+        response.parent_receipt_id,
+        response.requested_url,
+        response.received_at_utc.astimezone(UTC).isoformat(timespec="microseconds"),
+        response.received_at_utc.date().isoformat(),
+        response.selected_encoding,
+    )
+    digest = hashlib.sha256()
+    metadata = json.dumps(fields, ensure_ascii=True, separators=(",", ":")).encode()
+    digest.update(len(metadata).to_bytes(8, "big"))
+    digest.update(metadata)
+    digest.update(len(response.body).to_bytes(8, "big"))
+    digest.update(response.body)
+    return digest.hexdigest()
+
+
+def snapshot_response_row(response: EquityWebSourceResponse) -> tuple[object, ...]:
+    """The canonical physical row of a validated receipt, for SQL or original objects."""
+    return (
+        response.receipt_id,
+        response.attempt_id,
+        response.source,
+        response.requested_ticker,
+        response.role,
+        response.parent_receipt_id,
+        response.requested_url,
+        response.received_at_utc.astimezone(UTC).isoformat(timespec="microseconds"),
+        response.received_at_utc.date().isoformat(),
+        response.selected_encoding,
+        gzip.compress(response.body, mtime=0),
+    )
+
+
 def insert_response(conn: sqlite3.Connection, response: EquityWebSourceResponse) -> None:
     """Insert one validated original into the caller's open transaction."""
     if response.parent_receipt_id is not None:
@@ -76,19 +145,7 @@ def insert_response(conn: sqlite3.Connection, response: EquityWebSourceResponse)
         "receipt_id, attempt_id, source, requested_ticker, role, parent_receipt_id, "
         "requested_url, received_at_utc, received_on, selected_encoding, body_gzip) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            response.receipt_id,
-            response.attempt_id,
-            response.source,
-            response.requested_ticker,
-            response.role,
-            response.parent_receipt_id,
-            response.requested_url,
-            response.received_at_utc.astimezone(UTC).isoformat(timespec="microseconds"),
-            response.received_at_utc.date().isoformat(),
-            response.selected_encoding,
-            gzip.compress(response.body, mtime=0),
-        ),
+        snapshot_response_row(response),
     )
 
 

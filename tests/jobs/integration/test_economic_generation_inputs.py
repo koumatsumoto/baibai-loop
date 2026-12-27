@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import date, timedelta
 
 import pytest
@@ -36,6 +36,7 @@ from baibai_engine.machine_analysis.screening.selection_query import read_public
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key
 from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
+from baibai_engine.storage.snapshots.objects import LocalMirrorSource
 from baibai_jobs.cli import main as jobs_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.machine_current import require_market_origin, require_runs_publication
@@ -61,6 +62,9 @@ def integration(tmp_path, monkeypatch):
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
     monkeypatch.setattr(job, "_load_handle", lambda _: None)
     monkeypatch.setattr(job, "verify_held", lambda *_: None)
+    monkeypatch.setattr(
+        job, "open_lake_source", lambda *, mirror, **_: nullcontext(LocalMirrorSource(mirror))
+    )
     market = market_store(
         tmp_path / "market.sqlite",
         daily_bars=(("1301", DAY.isoformat(), 100, 1),),

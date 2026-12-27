@@ -206,6 +206,22 @@ PRODUCTION_RELEASE_POLICY = ReleasePolicy(
     max_objects=10_000,
 )
 
+RECEIPT_STORAGE_LEGACY_POLICY = PRODUCTION_RELEASE_POLICY
+RECEIPT_STORAGE_POLICY = PRODUCTION_RELEASE_POLICY.model_copy(
+    update={
+        "native_receipt_owner": True,
+        "datasets": (
+            *PRODUCTION_RELEASE_POLICY.datasets,
+            ReleaseDatasetPolicy(
+                dataset="equity_web.receipt_headers",
+                required=False,
+                require_complete_coverage=False,
+            ),
+        ),
+    }
+)
+PRODUCTION_RELEASE_POLICY = RECEIPT_STORAGE_POLICY
+
 
 def edinet_metrics_contract_is_current(manifest: ReleaseManifest) -> bool | None:
     """Compare the wire version; required presence belongs to release admission."""

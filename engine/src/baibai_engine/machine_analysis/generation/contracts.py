@@ -91,6 +91,30 @@ class GenerationSubject(BaseModel):
         return self
 
 
+class StoragePredecessor(BaseModel):
+    """Original fixed publication carried without economic recalculation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    market_release_id: Identifier
+    market_manifest_sha256: Digest
+    runs_member_key: Identifier
+    runs_member_size: Annotated[int, Field(gt=0)]
+    runs_sha256: Digest
+    generation_id: Identifier
+    selection_id: Identifier
+    selection_payload_sha256: Digest
+    published_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def publication_identity(self) -> Self:
+        if self.generation_id != f"models-{self.market_release_id}" or not (
+            self.selection_id.startswith(f"selection-{self.generation_id}-")
+        ):
+            raise ValueError("storage predecessor does not identify its former fixed publication")
+        return self
+
+
 class GenerationMetadata(BaseModel):
     """計算対象日・実行時刻と固定入力。モデルを読み込まない一覧にも使う。"""
 
@@ -109,9 +133,29 @@ class GenerationMetadata(BaseModel):
     producer_recipe_sha256: Digest | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    storage_predecessor: StoragePredecessor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     # The fixed plan is part of the identity; never infer one from stored models.
     subject_plan: dict[Identifier, GenerationSubject]
+
+    @model_validator(mode="after")
+    def storage_carry_identity(self) -> Self:
+        if (previous := self.storage_predecessor) is not None:
+            market = self.inputs.get("market")
+            if (
+                self.market != "JP"
+                or market is None
+                or market.kind != "lake_release"
+                or self.generation_id != f"models-{market.reference}"
+                or market.reference == previous.market_release_id
+                or self.evaluation_time > previous.published_at
+            ):
+                raise ValueError(
+                    "storage carry requires a new fixed JP envelope of an old evaluation"
+                )
+        return self
 
     def require_stock_target(self, subject: str) -> None:
         definition = self.subject_plan.get(subject)

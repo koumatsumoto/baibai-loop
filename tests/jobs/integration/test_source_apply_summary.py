@@ -37,7 +37,9 @@ def test_apply_summary_changes_only_stdout(tmp_path, monkeypatch, capsys, has_ex
         "changed": [["external_assessment.valuations", 2026, 11]],
         "selected_digests": digests,
     }
-    monkeypatch.setattr(sources, "merge_ready", lambda *_, **__: external)
+    monkeypatch.setattr(
+        sources, "_apply_external", lambda _, refs, **__: (external if refs else None, None)
+    )
     monkeypatch.setattr(
         sources, "extract_saved_edinet", lambda *_, **__: {"metrics": {"exit_code": 1}}
     )

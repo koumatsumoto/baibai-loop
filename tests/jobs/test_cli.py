@@ -15,7 +15,7 @@ def test_job_help_is_delegated_to_the_selected_batch_command(capsys) -> None:
     assert "--notice-output" in output
 
 
-@pytest.mark.parametrize("command", [[], ["collect"], ["import"]])
+@pytest.mark.parametrize("command", [[], ["collect"]])
 def test_external_acquisition_help_uses_its_current_jobs_entrypoint(capsys, command) -> None:
     with pytest.raises(SystemExit) as error:
         main(["external-assessment", *command, "--help"])
@@ -32,3 +32,10 @@ def test_jobs_help_exposes_only_current_model_integration(capsys) -> None:
     output = capsys.readouterr().out
     assert "model-integration" in output
     assert "restore-model-history" not in output
+
+
+def test_retired_external_direct_import_has_no_jobs_entrypoint(capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["external-assessment", "import", "--help"])
+    assert error.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err

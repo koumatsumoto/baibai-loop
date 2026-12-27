@@ -33,6 +33,16 @@ from baibai_engine.data_collection.providers.jquants.price_native import PriceL1
 from baibai_engine.data_collection.providers.jquants.short_sale_reports_native import (
     ShortSaleReportsL1,
 )
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    fixed_receipt_set,
+    receipt_header_identity,
+)
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS as RECEIPT_HEADERS,
+)
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_SOURCE_RESPONSES as RAW_RECEIPTS,
+)
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     EdinetModelInput,
@@ -60,14 +70,12 @@ from baibai_engine.storage.snapshots.reader import (
 )
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.release import create_release as create_lake_release
-from baibai_engine.storage.snapshots.retained_rows import take_proof
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.snapshots.writer import (
     LakeBuildReport,
     LakeExportReport,
     SealedSQLiteSnapshot,
     export_market_snapshot,
-    retain_dataset_snapshot,
     sealed_sqlite_snapshot,
     sqlite_seal_capacity,
 )
@@ -89,6 +97,12 @@ from baibai_jobs.publication.l1_calendar_export import export_calendar_from_nati
 from baibai_jobs.publication.l1_price_export import export_prices_from_native_input
 from baibai_jobs.publication.l1_trading_activity_export import MARGIN_ALERTS, SHORT_SALE_REPORTS
 from baibai_jobs.publication.policy import release_policy_for_profile
+from baibai_jobs.publication.receipt_set import (
+    ReceiptSetBuild,
+    ReceiptSetHandoff,
+    export_receipt_headers,
+    restore_receipt_set,
+)
 from baibai_jobs.publication.snapshot_release import (
     PointerSnapshot,
     StagedLake,
@@ -151,6 +165,7 @@ class PreparedMarketLake:
     previous_datasets: Mapping[str, DatasetManifest] | None = None
     retained_base: LakeFixedRelease | None = None
     retained_datasets: frozenset[str] = frozenset()
+    receipt_set: ReceiptSetBuild | None = None
 
 
 @contextmanager
@@ -164,6 +179,7 @@ def prepare_market_lake(
     edinet_input: InputSnapshot | None = None,
     base: PointerSnapshot | None = None,
     previous_inputs: Mapping[str, InputSnapshot] | None = None,
+    receipt_set_handoff: ReceiptSetHandoff | None = None,
 ) -> Iterator[PreparedMarketLake]:
     """一回のseal/exportから新releaseを固定する。公開pointer/originは動かさない。"""
     as_of = _publication_day(as_of, datetime.now(UTC))
@@ -180,6 +196,21 @@ def prepare_market_lake(
     serving_release = (
         _resolve_serving_release(store, mirror_root, previous) if previous is not None else None
     )
+    prior_receipts = fixed_receipt_set(serving_release) if serving_release is not None else None
+    if prior_receipts is not None and receipt_set_handoff is None:
+        raise LakePublishError("native receipt set requires its exact source application handoff")
+    prepared_receipts = None
+    git_commit = None
+    if receipt_set_handoff is not None:
+        if serving_release is None:
+            raise LakePublishError("new receipt set requires its fixed predecessor graph")
+        git_commit = lake_verified_git_commit()
+        prepared_receipts = restore_receipt_set(
+            receipt_set_handoff,
+            prior=serving_release,
+            mirror=mirror_root,
+            producer_git_commit=git_commit,
+        )
     _phase_progress("base_resolve", phase_started)
     fixed_edinet = read_edinet_input(store, edinet_input) if edinet_input is not None else None
     phase_started = _phase_progress("native_calendar")
@@ -284,39 +315,33 @@ def prepare_market_lake(
             name: item
             for name, item in LAKE_DATASETS.items()
             if name not in derived_names
+            and name not in {RAW_RECEIPTS.name, RECEIPT_HEADERS.name}
             and name not in NON_DAILY_DATASETS
             and name != "jquants.daily_bars"
             and name != "jquants.market_calendar"
             and name != "edinet.list_responses"
             and not (fixed_edinet is not None and name == "edinet.source_archives")
         }
-        git_commit = lake_verified_git_commit()
+        git_commit = git_commit or lake_verified_git_commit()
         retained: dict[str, LakeBuildReport] = {}
-        # The daily hydrate already read the authenticated original object bytes.
-        # A complete row-set and coverage match retains those immutable objects
-        # in a new manifest for this seal; otherwise take the ordinary export.
-        if base is not None and serving_release is not None:
-            proof = take_proof(mirror_root, serving_release.manifest_sha256)
-            name = "equity_web.source_responses"
-            previous_dataset = serving_release.dataset_manifests.get(name)
-            if (
-                proof is not None
-                and proof.release_sha256 == serving_release.manifest_sha256
-                and previous_dataset is not None
-                and name in catalog
-            ):
-                retained_report = retain_dataset_snapshot(
-                    dataset=catalog[name],
-                    source_snapshot=snapshot,
-                    mirror_root=mirror_root,
-                    previous=previous_dataset,
-                    proof=proof,
-                    previous_manifest_sha256=serving_release.dataset_manifest_sha256[name],
-                    producer_git_commit=git_commit,
-                )
-                if retained_report is not None:
-                    retained[name] = retained_report
-                    del catalog[name]
+        receipt_headers: LakeBuildReport | None = None
+        if prepared_receipts is not None:
+            retained[RAW_RECEIPTS.name] = prepared_receipts.raw
+            receipt_headers = export_receipt_headers(
+                source_snapshot=snapshot,
+                prepared=prepared_receipts,
+                mirror_root=mirror_root,
+                producer_git_commit=git_commit,
+                build_id=prepared_receipts.raw.manifest.build_id + "-headers",
+            )
+        else:
+            with closing(
+                sqlite3.connect(snapshot.path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+            ) as connection:
+                if receipt_header_identity(connection)[0]:
+                    raise LakePublishError(
+                        "native receipt headers lack their prepared original set"
+                    )
         export = export_market_snapshot(
             source_snapshot=snapshot,
             mirror_root=mirror_root,
@@ -328,6 +353,8 @@ def prepare_market_lake(
         )
         if derived_names or retained:
             datasets = {**export.datasets, **retained}
+            if receipt_headers is not None:
+                datasets[RECEIPT_HEADERS.name] = receipt_headers
             if "jquants.daily_bars" in derived_names:
                 datasets["jquants.daily_bars"] = export_prices_from_native_input(
                     source_snapshot=snapshot,
@@ -383,7 +410,10 @@ def prepare_market_lake(
                     serving_release.dataset_manifests if serving_release is not None else None
                 ),
                 retained_base=serving_release if retained else None,
-                retained_datasets=frozenset(retained),
+                retained_datasets=frozenset(retained)
+                if prior_receipts is not None
+                else frozenset(),
+                receipt_set=prepared_receipts,
             )
 
 

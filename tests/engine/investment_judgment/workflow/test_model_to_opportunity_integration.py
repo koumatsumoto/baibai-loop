@@ -13,8 +13,8 @@ import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.financial_native import fixed_empty_financial_input, seed_financial
-from tests.helpers.lake_release import publish_market_fixture
 from tests.helpers.master_calendar_native import pinned_jp_listing
+from tests.helpers.native_receipt_fixture import seed_native_receipts
 from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.screening_sqlite import seed_daily_bars
 
@@ -23,7 +23,9 @@ from baibai_engine.data_collection.receipts.native_sources.confirmations import 
     confirm_source_response,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
-from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    open_fixed_receipt_reader,
+)
 from baibai_engine.machine_analysis.generation.economic_inputs import (
     EconomicInputSession,
     rebuild_economic_input,
@@ -38,14 +40,13 @@ from baibai_engine.machine_analysis.models.external_assessment.models import (
     MONEX_DAY_PAIR_METHOD_VERSION,
     ExternalAssessment,
 )
-from baibai_engine.machine_analysis.observations.external_assessments import monex_generation
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import monex
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
-from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
+from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_jobs.integration.financial_native import model_input as financial_model_input
 
 START = datetime.fromisoformat("2026-10-14T15:45:00+09:00")
@@ -101,7 +102,6 @@ def _daily_observations(tmp_path, capsys):
             url=monex.public_url("1234"),
             received_at_utc=(START - timedelta(minutes=1)).astimezone(UTC),
         )
-        insert_response(conn, receipt)
         # Read the source close independently of the adjusted L2 calculation.
         quote_date, quote = conn.execute(
             "SELECT traded_at, close FROM jquants_daily_bars WHERE ticker=? AND traded_at=?",
@@ -110,8 +110,7 @@ def _daily_observations(tmp_path, capsys):
     save_observations(
         market, [decode_attempt((receipt,), expected_parser_version="monex-theory-4")]
     )
-    publish_market_fixture(market, "five-domain-source", created_at=START)
-    origin = read_lake_store_origin(market)
+    mirror, fixed = seed_native_receipts(market, [receipt], created_at=START.astimezone(UTC))
     financial_store = MemoryR2Store()
     financial_owner = seed_financial(
         financial_store,
@@ -157,24 +156,31 @@ def _daily_observations(tmp_path, capsys):
         source, as_of=START.date(), evaluation_time=START
     )
     generation_id = "synthetic-jp-daily"
-    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "sealed") as snapshot:
-        generated = read_and_generate_models(
-            generation_id=generation_id,
-            current_master=pinned_jp_listing(
-                as_of=START.date(), tickers=("1234",), received_at=START - timedelta(hours=1)
-            ),
-            financial_input=financial,
-            market_snapshot=snapshot,
-            market_release=InputRelease(
-                release_id=origin.release_id, manifest_sha256=origin.release_manifest_sha256
-            ),
-            economic_input=rebuild_economic_input(econ_store, source, economic),
-            as_of=START.date(),
-            evaluation_time=START,
-            ttm_rules=DEFAULT_TTM_RULES,
-            tickers=("1234",),
-        )
-        assert ModelGenerationStore(runs).publish_stream(generated).created
+    with (
+        sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "sealed") as snapshot,
+        closing(connect_read_only(snapshot.path)) as connection,
+    ):
+        connection.execute("BEGIN")
+        with open_fixed_receipt_reader(connection, mirror=mirror, bucket=None) as reader:
+            assert reader is not None
+            generated = read_and_generate_models(
+                generation_id=generation_id,
+                current_master=pinned_jp_listing(
+                    as_of=START.date(), tickers=("1234",), received_at=START - timedelta(hours=1)
+                ),
+                financial_input=financial,
+                market_snapshot=snapshot,
+                market_release=InputRelease(
+                    release_id=fixed.release_id, manifest_sha256=fixed.manifest_sha256
+                ),
+                economic_input=rebuild_economic_input(econ_store, source, economic),
+                as_of=START.date(),
+                evaluation_time=START,
+                ttm_rules=DEFAULT_TTM_RULES,
+                tickers=("1234",),
+                selected_receipts=reader,
+            )
+            assert ModelGenerationStore(runs).publish_stream(generated).created
     return _evidence(capsys, runs, generation_id), quote_date, quote
 
 
@@ -321,35 +327,44 @@ def test_monex_fixed_research_uses_the_same_eligible_price_pair_and_eps_original
                 url=monex.public_url("1234"),
                 received_at_utc=at.astimezone(UTC),
             )
-            insert_response(conn, r)
             receipts.append(r)
     save_observations(market, [decode_attempt((receipt,)) for receipt in receipts])
-    reads = mocker.spy(monex_generation, "read_responses")
+    mirror, fixed = seed_native_receipts(market, receipts, created_at=upper.astimezone(UTC))
     financial = fixed_empty_financial_input(tmp_path / "financial-native", as_of)
-    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as snapshot:
+    with (
+        sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as snapshot,
+        closing(connect_read_only(snapshot.path)) as connection,
+    ):
+        connection.execute("BEGIN")
+        with open_fixed_receipt_reader(connection, mirror=mirror, bucket=None) as reader:
+            assert reader is not None
+            reads = mocker.spy(reader, "iter_read")
 
-        def build():
-            return read_and_generate_models(
-                generation_id="fixed-overnight",
-                current_master=pinned_jp_listing(
-                    as_of=as_of, tickers=("1234",), received_at=a - timedelta(hours=1)
-                ),
-                financial_input=financial,
-                market_snapshot=replace(snapshot, sealed_at=seal_clock),
-                market_release=InputRelease(release_id="fixture-release", manifest_sha256="a" * 64),
-                economic_input=None,
-                as_of=as_of,
-                evaluation_time=evaluation,
-                ttm_rules=DEFAULT_TTM_RULES,
-                tickers=("1234",),
-            )
+            def build():
+                return read_and_generate_models(
+                    generation_id="fixed-overnight",
+                    current_master=pinned_jp_listing(
+                        as_of=as_of, tickers=("1234",), received_at=a - timedelta(hours=1)
+                    ),
+                    financial_input=financial,
+                    market_snapshot=replace(snapshot, sealed_at=seal_clock),
+                    market_release=InputRelease(
+                        release_id=fixed.release_id, manifest_sha256=fixed.manifest_sha256
+                    ),
+                    economic_input=None,
+                    as_of=as_of,
+                    evaluation_time=evaluation,
+                    ttm_rules=DEFAULT_TTM_RULES,
+                    tickers=("1234",),
+                    selected_receipts=reader,
+                )
 
-        store = ModelGenerationStore(runs)
-        assert store.publish_stream(build()).created
-        assert not store.publish_stream(
-            build()
-        ).created  # same frozen input and clock, exact replay
-    assert [call.args[1] for call in reads.call_args_list] == [(receipts[latest].receipt_id,)] * 2
+            store = ModelGenerationStore(runs)
+            assert store.publish_stream(build()).created
+            assert not store.publish_stream(
+                build()
+            ).created  # same frozen input and clock, exact replay
+    assert [call.args[0] for call in reads.call_args_list] == [(receipts[latest].receipt_id,)] * 2
     market.rename(
         tmp_path / "unused.sqlite"
     )  # normal Research consumes runs, never the live source

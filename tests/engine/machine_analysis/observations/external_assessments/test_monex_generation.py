@@ -1,6 +1,6 @@
 """A generation may read only the unique originals in its finite latest-price input."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -9,8 +9,12 @@ import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.model_generation import fixture_plan, generation, publish_generation
+from tests.helpers.native_receipt_fixture import seed_native_receipts
 
-from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    SelectedReceiptReader,
+    open_fixed_receipt_reader,
+)
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
@@ -36,9 +40,18 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observations,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
+from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 
 NOW = datetime(2026, 5, 7, 15, 0, 0, 384, tzinfo=UTC)
+
+
+@contextmanager
+def _selected(path, mirror):
+    with closing(connect_read_only(path)) as conn:
+        conn.execute("BEGIN")
+        with open_fixed_receipt_reader(conn, mirror=mirror, bucket=None) as reader:
+            assert reader is not None
+            yield reader
 
 
 def receipt(ticker, *, at=NOW, extra=None):
@@ -55,51 +68,54 @@ def test_seal_reads_only_unique_selected_bodies_and_reuses_one_identity_checked_
     current = receipt("7203")
     prior = receipt("6758", at=older)
     duplicate = receipt("1234")
-    corrupted = receipt("4567")
+    old_price_page = receipt("4567")
+    invalid_html = replace(old_price_page, body=b"<html>unrecognized Monex page</html>")
     others = [
         duplicate,
         receipt("1234"),
-        corrupted,
+        invalid_html,
         receipt("4568"),
         receipt("7203", at=NOW - timedelta(hours=2)),
         receipt("6758", at=older - timedelta(days=30)),
         replace(receipt("7203"), source="kabumap"),
     ]
     latest = {
-        x.requested_ticker: decode_attempt((x,)) for x in [current, prior, duplicate, corrupted]
+        x.requested_ticker: decode_attempt((x,))
+        for x in [current, prior, duplicate, old_price_page]
     }
-    with closing(open_connection(tmp_path / "snapshot.sqlite")) as conn, conn:
-        for item in [current, prior, *others]:
-            insert_response(conn, item)
-        conn.execute(
-            "UPDATE equity_web_source_responses SET body_gzip=x'00' WHERE receipt_id=?",
-            (corrupted.receipt_id,),
-        )
+    db = tmp_path / "snapshot.sqlite"
+    save_observations(db, tuple(latest.values()))
+    mirror, _ = seed_native_receipts(db, [current, prior, *others])
+    with _selected(db, mirror) as reader:
+        conn = reader.connection
         sql = []
         conn.set_trace_callback(sql.append)
         with (
-            patch.object(
-                monex_generation, "read_responses", wraps=monex_generation.read_responses
-            ) as read,
+            patch.object(reader, "iter_read", wraps=reader.iter_read) as read,
             patch.object(monex, "document", wraps=monex.document) as documents,
         ):
             result = monex_generation.read_generation_monex_eps(
-                conn, latest=latest, cutoff=NOW, as_of=NOW.date() + timedelta(days=1)
+                conn,
+                latest=latest,
+                cutoff=NOW,
+                as_of=NOW.date() + timedelta(days=1),
+                selected_receipts=reader,
             )
-        assert {args.args[1][0] for args in read.call_args_list} == {
+        assert read.call_count == 1
+        assert set(read.call_args.args[0]) == {
             current.receipt_id,
             prior.receipt_id,
-            corrupted.receipt_id,
+            invalid_html.receipt_id,
         }
-        assert documents.call_count == 2
+        assert documents.call_count == 3
         assert [item.count("received_on=") for item in sql if "INDEXED BY" in item] == [1, 1]
         plans = conn.execute(
-            "EXPLAIN QUERY PLAN " + monex_generation._DAY_KEYS, (NOW.date().isoformat(),)
+            "EXPLAIN QUERY PLAN " + monex_generation._HEADER_DAY_KEYS, (NOW.date().isoformat(),)
         ).fetchall()
-        assert any("USING INDEX idx_equity_web_source_responses_received_on" in p[3] for p in plans)
-    assert capsys.readouterr().err.strip() == (
+        assert any("USING INDEX idx_equity_web_receipt_headers_received_on" in p[3] for p in plans)
+    assert capsys.readouterr().err.strip().splitlines()[-1] == (
         "model inputs: phase=monex_fiscal_eps eligible=4 indexed_days=2 unique_body_reads=3 "
-        f"decoded_bodies=2 decoded_bytes={len(current.body) + len(prior.body)} "
+        f"decoded_bodies=3 decoded_bytes={len(current.body) + len(prior.body) + len(invalid_html.body)} "
         "ambiguous=1 failed=1 accepted=2 reused_usable=0"
     )
     assert {t: r.receipt_id for t, r in result.items()} == {
@@ -129,18 +145,21 @@ def test_foreign_old_absent_or_out_of_cutoff_is_not_bound_to_a_model(tmp_path, d
         price = price.model_copy(update={"parser_version": "old-or-new"})
     if difference == "url":
         price = price.model_copy(update={"source_url": monex.public_url("6758")})
-    with closing(open_connection(tmp_path / "snapshot.sqlite")) as conn, conn:
-        insert_response(conn, native)
+    db = tmp_path / "snapshot.sqlite"
+    save_observations(db, [decode_attempt((native,))])
+    mirror, _ = seed_native_receipts(db, [native])
+    with _selected(db, mirror) as reader:
         result = monex_generation.read_generation_monex_eps(
-            conn,
+            reader.connection,
             latest={"7203": price},
             cutoff=NOW - timedelta(microseconds=1) if difference == "clock" else NOW,
             as_of=NOW.date() if difference == "day" else price.snapshot_date,
+            selected_receipts=reader,
         )
     assert result == {}
 
 
-@pytest.mark.parametrize("fault", ["no_original", "no_table", "ambiguous", "bad_gzip"])
+@pytest.mark.parametrize("fault", ["no_original", "no_table", "ambiguous", "bad_html"])
 def test_eligible_price_survives_missing_eps_without_borrowing_either_neighbors_original(
     tmp_path, fault
 ):
@@ -150,18 +169,16 @@ def test_eligible_price_survives_missing_eps_without_borrowing_either_neighbors_
     target = receipt("7203", at=a, extra="" if fault == "no_table" else None)
     future = receipt("7203", at=NOW)
     save_observations(db, [decode_attempt((x,)) for x in (past, target, future)])
-    with closing(open_connection(db)) as conn, conn:
-        for x in (past, future):
-            insert_response(conn, x)
-        if fault != "no_original":
-            insert_response(conn, target)
-        if fault == "ambiguous":
-            insert_response(conn, receipt("7203", at=a))
-        if fault == "bad_gzip":
-            conn.execute(
-                "UPDATE equity_web_source_responses SET body_gzip=x'00' WHERE receipt_id=?",
-                (target.receipt_id,),
-            )
+    originals = [past, future]
+    if fault != "no_original":
+        originals.append(
+            replace(target, body=b"<html>unrecognized Monex page</html>")
+            if fault == "bad_html"
+            else target
+        )
+    if fault == "ambiguous":
+        originals.append(receipt("7203", at=a))
+    mirror, _ = seed_native_receipts(db, originals)
     day = decode_attempt((target,)).snapshot_date
     window = MonexGenerationWindow(as_of=day, received_through=NOW)
     history = read_observation_population(db, tickers=("7203",), cutoff=NOW, monex_window=window)[
@@ -169,18 +186,18 @@ def test_eligible_price_survives_missing_eps_without_borrowing_either_neighbors_
     ]
     anchor = latest_monex(history.model_valuations)
     assert anchor == decode_attempt((target,))
-    with (
-        closing(open_connection(db)) as conn,
-        patch.object(
-            monex_generation, "read_responses", wraps=monex_generation.read_responses
-        ) as read,
-    ):
-        eps = monex_generation.read_generation_monex_eps(
-            conn, latest={"7203": anchor}, cutoff=NOW, as_of=day
+    with _selected(db, mirror) as reader:
+        with patch.object(reader, "iter_read", wraps=reader.iter_read) as read:
+            eps = monex_generation.read_generation_monex_eps(
+                reader.connection,
+                latest={"7203": anchor},
+                cutoff=NOW,
+                as_of=day,
+                selected_receipts=reader,
+            )
+        assert [call.args[0] for call in read.call_args_list if call.args[0]] == (
+            [(target.receipt_id,)] if fault in {"bad_html", "no_table"} else []
         )
-    assert [call.args[1] for call in read.call_args_list] == (
-        [(target.receipt_id,)] if fault in {"bad_gzip", "no_table"} else []
-    )
     assert eps == {}
     model = analyze(history, evaluated_at=NOW)
     assert model.method_version == MONEX_DAY_PAIR_METHOD_VERSION
@@ -194,10 +211,14 @@ def test_single_cutoff_and_day_pair_keep_distinct_payloads_in_runs(tmp_path):
     price = decode_attempt((r,))
     prior = receipt("7203", at=NOW - timedelta(days=1))
     save_observations(db, [decode_attempt((prior,)), price])
-    with closing(open_connection(db)) as conn, conn:
-        insert_response(conn, r)
+    mirror, _ = seed_native_receipts(db, [r])
+    with _selected(db, mirror) as reader:
         eps = monex_generation.read_generation_monex_eps(
-            conn, latest={"7203": price}, cutoff=NOW, as_of=price.snapshot_date
+            reader.connection,
+            latest={"7203": price},
+            cutoff=NOW,
+            as_of=price.snapshot_date,
+            selected_receipts=reader,
         )["7203"]
     single = read_observations(db, "7203", NOW)
     daily = read_observation_population(
@@ -271,32 +292,45 @@ def test_verified_prior_usable_can_only_replace_the_unique_exact_current_operand
     unavailable = receipt("6758", extra="")
     unavailable_price = decode_attempt((unavailable,))
     assert unavailable_price is not None
-    with closing(open_connection(tmp_path / "snapshot.sqlite")) as conn, conn:
-        insert_response(conn, unavailable)
-        if case != "missing":
-            insert_response(conn, current)
-        if case == "ambiguous":
-            insert_response(conn, receipt("7203"))
-        latest = {"7203": price, "6758": unavailable_price}
+    db = tmp_path / "snapshot.sqlite"
+    originals = [unavailable]
+    if case != "missing":
+        originals.append(current)
+    if case == "ambiguous":
+        originals.append(receipt("7203"))
+    latest = {"7203": price, "6758": unavailable_price}
+    save_observations(db, tuple(latest.values()))
+    mirror, _ = seed_native_receipts(db, originals)
+    with _selected(db, mirror) as fixed:
+        reader = SelectedReceiptReader(
+            fixed.connection,
+            session=fixed.session,
+            cache=fixed.cache,
+            raw=fixed.raw,
+            retained_originals=frozenset(fixed.objects),
+        )
         cold = monex_generation.read_generation_monex_eps(
-            conn, latest=latest, cutoff=NOW, as_of=price.snapshot_date
+            reader.connection,
+            latest=latest,
+            cutoff=NOW,
+            as_of=price.snapshot_date,
+            selected_receipts=reader,
         )
         capsys.readouterr()
-        with patch.object(
-            monex_generation, "read_responses", wraps=monex_generation.read_responses
-        ) as read:
+        with patch.object(reader, "iter_read", wraps=reader.iter_read) as read:
             warm = monex_generation.read_generation_monex_eps(
-                conn,
+                reader.connection,
                 latest=latest,
                 cutoff=NOW,
                 as_of=price.snapshot_date,
                 prior_usable={"7203": seed},
+                selected_receipts=reader,
             )
         assert warm == cold
         if case == "same":
             assert warm["7203"].reference_eps.current_fy.eps_jpy_per_share == -3.5
             assert warm["7203"].reference_eps.next_fy.eps_jpy_per_share == 0
-        reads = {call.args[1][0] for call in read.call_args_list}
+        reads = {receipt_id for call in read.call_args_list for receipt_id in call.args[0]}
         assert unavailable.receipt_id in reads
         assert (current.receipt_id in reads) is (
             case in {"new_receipt", "changed_price", "attempt_mismatch"}

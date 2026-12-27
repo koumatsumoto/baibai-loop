@@ -15,20 +15,27 @@ from tests.helpers.external_assessment_http import RawSession as Session
 from tests.helpers.external_assessment_http import connect as connect
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
+    FixtureReceiptSource,
+    apply_native,
+    fixed_native_reader,
+    fresh_native_market,
     integrate_ready_plans,
     pair_responses,
     ready_reference,
+    retain_fixture_originals,
     upload_bundle,
 )
 from tests.helpers.external_assessment_publication import _plan as _plan
 from tests.helpers.external_assessment_publication import _stage as _stage
 from tests.helpers.external_assessment_publication import publication as publication
-from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 
 import baibai_jobs.acquisition.external_assessments.daily as daily
 import baibai_jobs.integration.external_assessments as integration
 import baibai_jobs.publication.snapshot_publication as publisher
-from baibai_engine.data_collection.receipts.public_pages.receipts import read_responses
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import receipt_header_identity
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS,
+)
 from baibai_engine.machine_analysis.observations.external_assessments.contract import (
     ANALYST_RATING_TABLE,
     MODEL_VALUATION_TABLE,
@@ -43,12 +50,11 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.rebuild import (
     rebuild_attempts,
 )
+from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
-from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
-from baibai_engine.storage.sqlite.source_cache.equity_web_import import (
-    import_responses as equity_web_import_responses,
-)
+from baibai_engine.storage.snapshots.objects import LakeObjectCache
+from baibai_engine.storage.snapshots.retained_rows import save_proof
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     write_lake_store_origin,
@@ -64,9 +70,6 @@ from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.external_assessment_verification import (
     history_digests as external_assessment_history_digests,
 )
-from baibai_jobs.publication.public_page_verification import (
-    history_digests as equity_web_history_digests,
-)
 
 
 def _publish(publication, plan, suffix):
@@ -75,7 +78,7 @@ def _publish(publication, plan, suffix):
 
 def _source_count(database):
     with closing(sqlite3.connect(database)) as conn:
-        return conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone()[0]
+        return conn.execute("SELECT COUNT(*) FROM equity_web_receipt_headers").fetchone()[0]
 
 
 def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_rebuild(publication):
@@ -96,9 +99,8 @@ def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_reb
         for source, responses in (("monex", monex), ("rakuten", rakuten), ("kabumap", kabumap))
     ]
     # 楽天はすでに保存されている原本・評価であり、今回の日次引渡しではない。
-    assert equity_web_import_responses(database, (*retry, *rakuten)) == 3
-    assert rebuild_attempts(database, attempt_ids=(rakuten[0].attempt_id,)) == 1
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    assert save_observations(database, [external_assessment_decode_attempt(rakuten)]) == 1
+    assert retain_fixture_originals(publication, (*retry, *rakuten)) == 3
     plans = []
     for entry, originals in ((entries[0], monex), (entries[2], kabumap)):
         source = entry[0]
@@ -112,14 +114,12 @@ def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_reb
     assert sum(result["source_responses_added"] for result in results) == 2
     assert external_assessment_decode_attempt(monex).consensus_target is None
     assert _source_count(database) == 5
-    assert len(equity_web_history_digests(database, months={(2026, 9)})) == 1
+    with closing(sqlite3.connect(database)) as conn:
+        assert receipt_header_identity(conn)[0] == 5
 
     pointer = publisher._serving_pointer(store).pointer
-    source_mirror = directory / "source-only-mirror"
+    source_mirror = mirror
     release = publisher._resolve_serving_release(store, source_mirror, pointer)
-    for partition in release.dataset_manifests[integration.SOURCE_RESPONSES_DATASET].partitions:
-        for obj in partition.objects:
-            publisher._fetch(store, source_mirror, obj.key, expected_sha256=obj.sha256)
     clean = directory / "source-only.sqlite"
     open_connection(clean).close()
     # Partial hydration repairs an already-bound release. This new fixture is
@@ -128,24 +128,28 @@ def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_reb
         write_lake_store_origin(conn, LakeStoreOrigin(release.release_id, release.manifest_sha256))
         conn.commit()
     with lake_session() as session:
-        hydrate_market_store(
+        report = hydrate_market_store(
             session,
             release=release,
-            cache=LakeObjectCache(root=source_mirror, source=LocalMirrorSource(source_mirror)),
+            cache=LakeObjectCache(root=source_mirror, source=FixtureReceiptSource(store)),
             store=clean,
-            dataset_names=(integration.SOURCE_RESPONSES_DATASET,),
+            dataset_names=(EQUITY_WEB_RECEIPT_HEADERS.name,),
             catalog=LAKE_DATASETS,
+            prove_retained_dataset=EQUITY_WEB_RECEIPT_HEADERS.name,
         )
+    assert report.retained_rows is not None
+    save_proof(source_mirror, report.retained_rows)
     tables = (MODEL_VALUATION_TABLE, ANALYST_RATING_TABLE, QUANTS_SCORE_TABLE)
     with closing(sqlite3.connect(clean)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone() == (5,)
+        assert conn.execute("SELECT COUNT(*) FROM equity_web_receipt_headers").fetchone() == (5,)
         assert [
             conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in tables
         ] == [0, 0, 0]
-        assert read_responses(conn, (retry[0].receipt_id,)) == retry
+    with fixed_native_reader(store, clean, source_mirror) as reader:
+        assert reader.read((retry[0].receipt_id,)) == retry
 
     selected = (monex[0].attempt_id, rakuten[0].attempt_id, kabumap[0].attempt_id)
-    assert rebuild_attempts(clean, attempt_ids=selected) == 3
+    assert rebuild_attempts(clean, attempt_ids=selected, mirror=source_mirror) == 3
     with (
         closing(sqlite3.connect(database)) as published,
         closing(sqlite3.connect(clean)) as rebuilt,
@@ -158,7 +162,7 @@ def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_reb
             assert rebuilt.execute(query, key).fetchone() == expected
             assert rebuilt.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (1,)
     with pytest.raises(ParseError, match="incomplete_attempt"):
-        rebuild_attempts(clean, attempt_ids=(retry[0].attempt_id,))
+        rebuild_attempts(clean, attempt_ids=(retry[0].attempt_id,), mirror=source_mirror)
     with closing(sqlite3.connect(clean)) as conn:
         assert [
             conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in tables
@@ -182,32 +186,16 @@ def test_actual_receiver_bundle_flows_into_fixed_release(publication, connect, s
 def test_old_original_history_and_existing_derived_rows_roundtrip_in_clean_hydrate(publication):
     store, plan, _, database, _, directory = publication
     older = pair_responses("monex", "9999", received_at_utc=RECEIVED)
-    assert equity_web_import_responses(database, older) == 1
+    assert retain_fixture_originals(publication, older) == 1
     report = _publish(publication, plan, "clean-replay")
     assert report["readback"] == "verified"
     assert report["source_responses_added"] == 2
     assert _source_count(database) == 3
-    pointer = publisher._serving_pointer(store).pointer
     mirror = directory / "clean-replay-mirror"
-    release = publisher._resolve_serving_release(store, mirror, pointer)
-    for manifest in release.dataset_manifests.values():
-        for partition in manifest.partitions:
-            for obj in partition.objects:
-                publisher._fetch(store, mirror, obj.key, expected_sha256=obj.sha256)
     restored = directory / "clean-replay.sqlite"
-    open_connection(restored).close()
-    with lake_session() as session:
-        hydrate_market_store(
-            session,
-            release=release,
-            cache=LakeObjectCache(root=mirror, source=LocalMirrorSource(mirror)),
-            store=restored,
-            dataset_names=release.dataset_names(),
-            catalog=LAKE_DATASETS,
-        )
-    assert equity_web_history_digests(restored, months={(2026, 9)}) == equity_web_history_digests(
-        database, months={(2026, 9)}
-    )
+    fresh_native_market(store, restored, mirror)
+    with closing(sqlite3.connect(database)) as before, closing(sqlite3.connect(restored)) as after:
+        assert receipt_header_identity(before) == receipt_header_identity(after)
     assert external_assessment_history_digests(restored) == external_assessment_history_digests(
         database
     )
@@ -232,8 +220,8 @@ def test_malformed_http_200_publishes_original_without_typed_row(publication):
     assert external_assessment_history_digests(database) == before
 
 
-def test_raw_only_retry_publishes_previously_imported_original(publication, monkeypatch):
-    store, previous, _, database, _, _ = publication
+def test_raw_only_retry_from_fixed_current_publishes_unadopted_original(publication, monkeypatch):
+    store, previous, _, database, mirror, _ = publication
     plan = _plan(previous, run_id="source-raw-only-retry")
     malformed = pair_responses("monex", "7203", received_at_utc=RECEIVED, malformed=True)
     _stage(
@@ -245,23 +233,25 @@ def test_raw_only_retry_publishes_previously_imported_original(publication, monk
     )
     pointer = publisher._serving_pointer(store)
     typed_before = external_assessment_history_digests(database)
-    original_digests = integration.equity_web_history_digests
+    original_digests = integration.external_assessment_history_digests
 
     def fail_after_local_import(*args, **kwargs):
         original_digests(*args, **kwargs)
         raise RuntimeError("synthetic validation interruption")
 
     with monkeypatch.context() as patch:
-        patch.setattr(integration, "equity_web_history_digests", fail_after_local_import)
+        patch.setattr(integration, "external_assessment_history_digests", fail_after_local_import)
         with pytest.raises(RuntimeError, match="synthetic validation interruption"):
             _publish(publication, plan, "raw-only-interrupted")
     assert _source_count(database) == 1
     assert external_assessment_history_digests(database) == typed_before
     assert publisher._serving_pointer(store) == pointer
 
+    fresh_native_market(store, database, mirror)
     report = _publish(publication, plan, "raw-only-resumed")
     assert report["readback"] == "verified"
-    assert report["source_responses_added"] == report["rows_added"] == 0
+    assert report["source_responses_added"] == 1
+    assert report["rows_added"] == 0
     assert publisher._serving_pointer(store) != pointer
     references, failed = available_ready(store)
     assert references == failed == []
@@ -278,7 +268,7 @@ def test_nonresponse_failure_has_no_original_or_typed_row(publication):
 
 
 def test_later_missing_bundle_keeps_earlier_l1_but_no_l2_or_pointer(publication):
-    store, previous, _, database, _, _ = publication
+    store, previous, _, database, mirror, _ = publication
     plan = _plan(previous, run_id="source-later-missing", tickers=("6758", "7203"), cohort_size=1)
     first = pair_responses("monex", "6758", received_at_utc=RECEIVED)
     _stage(
@@ -315,16 +305,17 @@ def test_later_missing_bundle_keeps_earlier_l1_but_no_l2_or_pointer(publication)
     pointer = publisher._serving_pointer(store)
     typed_before = external_assessment_history_digests(database)
     reference = ready_reference(store, plan)
-    state = integration.merge_ready(store, [reference], database=database)
+    state, _ = apply_native(store, [reference], database=database, mirror=mirror)
     assert len(state["failed"]) == 1
     assert state["plans"] == []
     assert _source_count(database) == 1
     assert external_assessment_history_digests(database) == typed_before
     assert publisher._serving_pointer(store) == pointer
     store.values[second_key] = withheld
+    fresh_native_market(store, database, mirror)
     report = _publish(publication, plan, "missing-retry")
     assert report["readback"] == "verified"
-    assert report["source_responses_added"] == 1
+    assert report["source_responses_added"] == 2
     assert report["rows_added"] == 2
     assert _source_count(database) == 2
 
@@ -333,7 +324,7 @@ def test_later_missing_bundle_keeps_earlier_l1_but_no_l2_or_pointer(publication)
     "fault", ["wrong_run", "wrong_cohort", "wrong_pair", "wrong_attempt", "staged_mismatch"]
 )
 def test_mismatched_original_or_stage_blocks_l2_and_pointer(publication, fault):
-    store, previous, _, database, _, _ = publication
+    store, previous, _, database, mirror, _ = publication
     plan = _plan(previous, run_id=f"source-{fault}")
     selected = pair_responses("monex", "7203", received_at_utc=RECEIVED)
     original = selected
@@ -365,7 +356,7 @@ def test_mismatched_original_or_stage_blocks_l2_and_pointer(publication, fault):
     pointer = publisher._serving_pointer(store)
     typed_before = external_assessment_history_digests(database)
     reference = ready_reference(store, plan)
-    state = integration.merge_ready(store, [reference], database=database)
+    state, _ = apply_native(store, [reference], database=database, mirror=mirror)
     assert len(state["failed"]) == 1
     assert state["plans"] == []
     assert external_assessment_history_digests(database) == typed_before
@@ -384,8 +375,8 @@ def test_readback_checks_owner_contract_before_materializing(owner, mutation):
     from baibai_engine.machine_analysis.observations.external_assessments.snapshot_contracts import (
         EXTERNAL_ASSESSMENT_ANALYST_FORECAST_OBSERVATIONS,
     )
-    from baibai_engine.storage.snapshots.reader import LakeReadError
-    from baibai_jobs.publication import external_assessment_verification, public_page_verification
+    from baibai_engine.storage.snapshots.reader import LakeReadError, accepted_dataset
+    from baibai_jobs.publication import external_assessment_verification
 
     descriptor = (
         EQUITY_WEB_SOURCE_RESPONSES
@@ -405,11 +396,11 @@ def test_readback_checks_owner_contract_before_materializing(owner, mutation):
         dataset_manifests={descriptor.name: manifest},
         dataset_manifest=lambda _name: manifest,
     )
-    verifier = (
-        public_page_verification.verify_release_history
-        if owner == "original"
-        else external_assessment_verification.verify_release_history
-    )
-    owner_inputs = {"selected_digests": {}} if owner == "original" else {"observations": ()}
-    with pytest.raises(LakeReadError, match=r"layer|partition layout"):
-        verifier(None, release=release, cache=None, expected_history={}, **owner_inputs)
+    if owner == "original":
+        with pytest.raises(LakeReadError, match=r"layer|partition layout"):
+            accepted_dataset(release, descriptor)
+    else:
+        with pytest.raises(LakeReadError, match=r"layer|partition layout"):
+            external_assessment_verification.verify_release_history(
+                None, release=release, cache=None, expected_history={}, observations=()
+            )

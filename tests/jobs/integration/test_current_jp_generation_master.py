@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -52,6 +52,7 @@ from baibai_engine.machine_analysis.observations.stocks.models import SecurityMa
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.snapshots.objects import LocalMirrorSource
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.cli import main as jobs_cli
@@ -415,6 +416,7 @@ def cli_case(tmp_path, run_inputs, monkeypatch):
     seal = run_inputs["market_snapshot"]
     known = seal.sealed_at + timedelta(minutes=1)
     prepared = SimpleNamespace(
+        receipt_set=None,
         serving=SimpleNamespace(pointer=None),
         release=SimpleNamespace(
             release_id="no-master-fixture",
@@ -462,6 +464,11 @@ def cli_case(tmp_path, run_inputs, monkeypatch):
         return {}
 
     monkeypatch.setattr(job, "Boto3R2Store", FakeClient)
+    # This fixture has no external receipt bodies; bind the actual reader
+    # to its private local mirror, without opening real R2.
+    monkeypatch.setattr(
+        job, "open_lake_source", lambda *, mirror, **_: nullcontext(LocalMirrorSource(mirror))
+    )
     monkeypatch.setattr(job, "datetime", FixedClock)
     monkeypatch.setattr(job, "read_machine_current", lambda store: None)
     monkeypatch.setattr(job, "_load_handle", lambda path: object())

@@ -11,16 +11,20 @@ from datetime import date, datetime
 from gzip import BadGzipFile
 from zlib import error as DeflateError
 
-from baibai_engine.data_collection.receipts.public_pages.receipts import read_responses
+from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import SelectedReceiptReader
+from baibai_engine.data_collection.receipts.public_pages.receipts import (
+    EquityWebReceiptError,
+)
 
 from .models import ModelValuationObservation, MonexEPSReceipt, utc_datetime
 from .monex_receipt import project_monex_eps
 from .normalization import monex
 
-_DAY_INDEX = "idx_equity_web_source_responses_received_on"
-_DAY_KEYS = """
-    SELECT requested_ticker,received_at_utc,requested_url,receipt_id,attempt_id
-    FROM equity_web_source_responses INDEXED BY idx_equity_web_source_responses_received_on
+_HEADER_DAY_KEYS = """
+    SELECT requested_ticker,received_at_utc,requested_url,receipt_id,attempt_id,
+           body_sha256,object_key
+    FROM equity_web_receipt_headers INDEXED BY idx_equity_web_receipt_headers_received_on
     WHERE received_on=? AND source='monex' AND role='page' AND parent_receipt_id IS NULL
 """
 
@@ -48,9 +52,12 @@ def read_generation_monex_eps(
     cutoff: datetime,
     as_of: date,
     prior_usable: Mapping[str, MonexEPSSeed] | None = None,
+    selected_receipts: SelectedReceiptReader | None = None,
 ) -> dict[str, MonexEPSReceipt]:
     """同一seal/transactionはcallerが保持。世代ごとに最新観測のUTC日だけを索引で一度ずつ読む。"""
     cutoff = utc_datetime(cutoff)
+    if selected_receipts is not None and selected_receipts.connection is not connection:
+        raise EquityWebReceiptError("Monex selection requires the verified receipt header view")
     wanted: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
     for ticker, price in latest.items():
         if (
@@ -80,53 +87,73 @@ def read_generation_monex_eps(
         )
         return found
 
-    if (
-        not wanted
-        or not connection.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?", (_DAY_INDEX,)
-        ).fetchone()
-    ):
+    if not wanted:
         return report()
+    if selected_receipts is None:
+        if connection.execute("SELECT 1 FROM equity_web_receipt_headers LIMIT 1").fetchone():
+            raise EquityWebReceiptError("Monex selection requires the verified receipt header view")
+        return report()
+    chosen: dict[str, str] = {}
     for day, keys in wanted.items():
         days += 1
-        unique: dict[str, tuple[str, str] | None] = {}
-        for ticker, stamp_text, url, receipt_id, attempt_id in connection.execute(
-            _DAY_KEYS, (day,)
-        ):
+        unique: dict[str, tuple[str, str, str, str] | None] = {}
+        for (
+            ticker,
+            stamp_text,
+            url,
+            receipt_id,
+            attempt_id,
+            body_sha,
+            object_key,
+        ) in connection.execute(_HEADER_DAY_KEYS, (day,)):
             if (ticker, stamp_text, url) in keys:
-                unique[ticker] = None if ticker in unique else (receipt_id, attempt_id)
+                unique[ticker] = (
+                    None if ticker in unique else (receipt_id, attempt_id, body_sha, object_key)
+                )
         # 日内の重複もすべて確定してから、選ばれた原本の圧縮本体だけを主キーで展開する。
         for ticker, identity in unique.items():
             if identity is None:
                 ambiguous += 1
                 continue
-            receipt_id, _attempt_id = identity
+            receipt_id, attempt_id, body_sha, object_key = identity
             seed = prior_usable.get(ticker) if prior_usable is not None else None
             # The caller supplies seeds only for complete prior raw rows already
             # proven byte-identical in this seal. UUID/clock alone is not that proof.
             if (
                 seed is not None
                 and seed.prices == latest[ticker]
-                and (seed.receipt.receipt_id, seed.receipt.attempt_id) == identity
+                and (seed.receipt.receipt_id, seed.receipt.attempt_id) == (receipt_id, attempt_id)
                 and seed.receipt.ticker == ticker
                 and seed.receipt.source_url == seed.prices.source_url
                 and seed.receipt.received_at_utc == seed.prices.fetched_at_utc
                 and _has_usable_eps(seed.receipt)
+                and object_key in selected_receipts.retained_originals
+                and body_sha == seed.receipt.body_sha256
             ):
                 found[ticker] = seed.receipt
                 reused += 1
                 continue
             unique_reads += 1
-            try:
-                (receipt,) = read_responses(connection, (receipt_id,))
-                opened += 1
-                raw_bytes += len(receipt.body)
-                eps = project_monex_eps(
-                    receipt, ticker=ticker, cutoff=cutoff, expected_prices=latest[ticker]
-                )
-            except (ValueError, EOFError, BadGzipFile, DeflateError):
-                failed += 1
-                continue
-            if _has_usable_eps(eps):
-                found[ticker] = eps
+            chosen[receipt_id] = ticker
+
+    def observe(receipt: EquityWebSourceResponse, ticker: str) -> None:
+        nonlocal opened, raw_bytes, failed
+        opened += 1
+        raw_bytes += len(receipt.body)
+        try:
+            eps = project_monex_eps(
+                receipt, ticker=ticker, cutoff=cutoff, expected_prices=latest[ticker]
+            )
+        except (ValueError, EOFError, BadGzipFile, DeflateError):
+            # The selected original is valid; its actual HTML may be unparseable.
+            failed += 1
+            return
+        if _has_usable_eps(eps):
+            found[ticker] = eps
+
+    # All latest-date matches and ambiguities are fixed before any read or
+    # seed. Exhaust the grouped stream, retaining only the typed EPS.
+    # A selected missing/corrupt original is an integrity error.
+    for receipt in selected_receipts.iter_read(tuple(chosen)):
+        observe(receipt, chosen[receipt.receipt_id])
     return report()
