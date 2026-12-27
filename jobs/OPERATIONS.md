@@ -78,7 +78,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 
 `failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。 `completed_with_deferred_inputs` の場合は `deferred_inputs` の理由と基準日を確認する。EDINET の `latest_document_list_delayed` は最新一覧が未受領という意味で、処理の成否は `status` と `exit_code`、使用した入力の基準日は `input_asof` と、出力にあれば `snapshot_asof` で別々に確認する。通常Commonの固定一覧で、実効基準日と受領した日本日付が同じ日についてEDINETが明示的な一覧未提供（本文404 Not Found）だけを返し、その日の有効一覧がない場合も `current_document_list_unavailable` として延期を記録する。[EDINETの過去分更新](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/WZEK0090_001.html)では日付切替後の当日一覧が前日までの確定の証拠となるため、この原本を空の有効一覧や過去日確定にせず、取得元の失敗は別に残す。以降の実効日に未解消なら通常の過去日欠落として報告する。明示EDINET受入・厳密な原本再構築・個別TOB読取は従来の失敗契約を維持する。遅延だけを理由に日次を再送せず、次の取得・統合を確認する。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
-通常の手動実行と `saved-inputs` の日本株[モデル基準日](src/baibai_jobs/schedule.py)は、元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。米国の立会日は別に決まる。
+通常の手動実行（`daily` / `saved-inputs`）の日本株の[要求日](src/baibai_jobs/schedule.py)は元の実行作成日（日本時間）、定期実行では元の実行作成時点の直近の定期枠の日。要求日は待機や再実行で動かず、watchdogもこの日を監視する。実際のモデル基準日（`asof`）は、lease内で照合した現行日本株Generationの基準日と要求日の新しい方。[遅延統合](#machine-publication)で両者が異なる場合は、ログの `requested_asof` が元の要求日を示す。日本株の価格は実際のモデル基準日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。米国の立会日は別に決まる。
 
 ### 起動先と公開の排他
 

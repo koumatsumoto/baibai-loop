@@ -331,21 +331,28 @@ def seed_us_publication(
     store = ScreeningSelectionStore(next_runs)
     if previous is not None:
         progress = _split_progress(ready, previous) if ready is not None else 0
-        boundary_changed = (
-            ready is not None
-            and ready.history_boundaries_sha256 is not None
-            and ready.history_boundaries_sha256 != previous_history_boundaries_sha256(previous)
-        )
-        if progress == 0 and boundary_changed and ready is not None:
+        same_split_change = False
+        if progress == 0 and ready is not None and ready.history_boundaries_sha256 is not None:
             prior_finance = previous_financial_cutoff(previous)
+            finance_cutoff = ready.financial.sec.cutoff if ready.financial is not None else None
             if prior_finance is not None and (
-                ready.financial is None or ready.financial.sec.cutoff < prior_finance
+                finance_cutoff is None or finance_cutoff < prior_finance
             ):
                 ready = None
-                boundary_changed = False
+            else:
+                # A retained notice can set the group clock later than either SEC input.
+                # Compare the two finance observations on their own clock.
+                same_split_change = (
+                    ready.history_boundaries_sha256 != previous_history_boundaries_sha256(previous)
+                    or (
+                        finance_cutoff is not None
+                        and (prior_finance is None or finance_cutoff > prior_finance)
+                        and ready.sha256 == previous_source_sha256(previous, source_key)
+                    )
+                )
         if (
             progress <= 0
-            and not (progress == 0 and boundary_changed)
+            and not same_split_change
             and store.retain_latest_us(
                 previous,
                 unless_newer=(ready.technical.price_session, _evaluation_time(ready))
