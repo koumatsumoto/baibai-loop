@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v8"
+    assert current.revision == "baibai-strategy-map-v9"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -36,6 +36,20 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "テクニカル分析",
             "業界動向",
             "社会動向",
+        )
+    )
+    market = " ".join((stages["market"].summary, *stages["market"].details))
+    assert "2027年の消費・不動産の大幅悪化" in stages["market"].summary
+    assert all(
+        phrase in market
+        for phrase in (
+            "本人の想定",
+            "公式予測や確定条件ではない",
+            "民間の住宅・開発需要",
+            "既存インフラの維持・保守",
+            "法定業務や生活必需品",
+            "誰が支払い、需要を先送りできるか",
+            "業種名だけで選ばない",
         )
     )
     assert len(stages["discovery"].details) == 7
@@ -85,6 +99,8 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "一時要因",
             "必要投資",
             "借換・返済",
+            "自由に使える余剰資金",
+            "一年に限られる場合と、その後も続く場合",
             "決算後",
             "余剰資金",
             "株数",
