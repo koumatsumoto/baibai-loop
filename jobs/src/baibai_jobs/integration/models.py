@@ -70,9 +70,17 @@ from baibai_engine.storage.objects.r2 import (
     R2OperationStopped,
 )
 from baibai_engine.storage.paths import MARKET_DB_PATH, RUNS_DB_PATH
+from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.keys import release_manifest_key
 from baibai_engine.storage.snapshots.models import ReleasePolicyError
-from baibai_engine.storage.snapshots.objects import LakeObjectError, LocalMirrorSource, mirror_path
+from baibai_engine.storage.snapshots.objects import (
+    LakeObjectCache,
+    LakeObjectError,
+    LakeObjectSource,
+    LocalMirrorSource,
+    mirror_path,
+    open_lake_source,
+)
 from baibai_engine.storage.snapshots.reader import resolve_release
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
@@ -111,6 +119,7 @@ from baibai_jobs.publication.machine_current import (
 )
 from baibai_jobs.publication.machine_origin import current_daily_run
 from baibai_jobs.publication.policy import edinet_metrics_contract_is_current
+from baibai_jobs.publication.receipt_set import ReceiptSetHandoff, prepared_receipt_reader
 from baibai_jobs.publication.snapshot_publication import (
     PreparedMarketLake,
     daily_external_readback_dir,
@@ -210,6 +219,11 @@ def _external_readback_options(
     except OSError:  # Includes a second invocation in the same attempt.
         return {}
     eligible: dict[str, int] = {}
+    if (headers := prepared.export.datasets.get("equity_web.receipt_headers")) is not None:
+        partitions |= frozenset(
+            (headers.manifest.dataset, int(part.values["year"]), int(part.values["month"]))
+            for part in headers.manifest.partitions
+        )
     for name, year, month in sorted(partitions):
         if (dataset := prepared.export.datasets.get(name)) is None:
             continue
@@ -330,8 +344,8 @@ def _saved_comparison_evidence(
         return None
     retained = prepared.retained_base if verified_pair else None
     through = None
-    # The existing export has already checked every prior raw row (including
-    # the compressed body) in the current seal. No further wide proof is needed.
+    # Native preparation proves immutable retained object membership. Each EPS
+    # seed also matches its exact header and original body SHA.
     if (
         retained is not None
         and retained.release_id == pointer.release_id
@@ -370,6 +384,8 @@ def integrate_models(
     external_partitions: frozenset[tuple[str, int, int]] = frozenset(),
     late_requested_asof: date | None = None,
     allow_retain: bool = False,
+    receipt_set_handoff: ReceiptSetHandoff | None = None,
+    receipt_source: LakeObjectSource | None = None,
 ) -> dict[str, object]:
     """Publish under the lease; take a closed, dedicated local working copy."""
     handle = _load_handle(lease_handle)
@@ -436,8 +452,11 @@ def integrate_models(
                     edinet_input=edinet_input,
                     base=snapshot,
                     previous_inputs=previous_inputs,
+                    receipt_set_handoff=receipt_set_handoff,
                 )
             )
+        if receipt_set_handoff is not None and prepared.receipt_set is None:
+            raise LakePublishError("native receipt model input was not prepared")
         evaluation_time = max(evaluated_at, prepared.source_snapshot.sealed_at)
         # The Lake export above verified the checkout and recorded the full Git SHA.
         recipe = producer_recipe_sha256()
@@ -563,6 +582,17 @@ def integrate_models(
                 },
             }
         phase_started = _phase_progress("model_inputs")
+        source = receipt_source
+        if source is None:
+            source = run.enter_context(open_lake_source(mirror=mirror, bucket=bucket))
+        selected_receipts = run.enter_context(
+            prepared_receipt_reader(
+                source_snapshot=prepared.source_snapshot,
+                prepared=prepared.receipt_set,
+                session=run.enter_context(lake_session()),
+                cache=LakeObjectCache(root=mirror, source=source),
+            )
+        )
         generation = read_and_generate_models(
             generation_id=f"models-{prepared.release.release_id}",
             market_snapshot=prepared.source_snapshot,
@@ -587,6 +617,7 @@ def integrate_models(
             calendar_identity=prepared.calendar_identity,
             margin_alerts_identity=prepared.margin_alerts_identity,
             short_sale_reports_identity=prepared.short_sale_reports_identity,
+            selected_receipts=selected_receipts,
         )
         _phase_progress("model_inputs", phase_started)
         phase_started = _phase_progress("model_generation")
@@ -691,7 +722,13 @@ def integrate_models(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs model-integration", description=__doc__)
-    parser.add_argument("--asof", type=date.fromisoformat, required=True)
+    parser.add_argument("--asof", type=date.fromisoformat)
+    parser.add_argument(
+        "--receipt-storage-cutover-from",
+        nargs=2,
+        metavar=("RELEASE_ID", "MANIFEST_SHA256"),
+        help="one-time pinned legacy Market storage cutover; no source or model evaluation",
+    )
     parser.add_argument("--market", type=Path, default=MARKET_DB_PATH)
     parser.add_argument("--economic", type=Path, default=DEFAULT_ECONOMIC_DB_PATH)
     parser.add_argument("--runs", type=Path, default=RUNS_DB_PATH)
@@ -718,8 +755,103 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_receipt_storage_cutover(args: argparse.Namespace) -> int:
+    from baibai_engine.storage.snapshots.identity import verified_git_commit
+    from baibai_engine.storage.sqlite.source_cache.lake_origin import LakeStoreOrigin
+    from baibai_jobs.publication.machine_pull import pull_current_machine
+    from baibai_jobs.publication.receipt_storage_cutover import cutover_receipt_storage
+
+    committed = None
+    try:
+        expected = LakeStoreOrigin(*args.receipt_storage_cutover_from)
+        producer = verified_git_commit()
+        handle = _load_handle(args.lease_handle)
+        bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
+        with (
+            closing(
+                Boto3R2Store(
+                    bucket=bucket,
+                    env={**os.environ, "R2_STOP_ON_REJECTION": "1"},
+                    verify_put_with_head=False,
+                )
+            ) as store,
+            open_lake_source(mirror=args.mirror, bucket=bucket) as source,
+        ):
+            committed, retired = cutover_receipt_storage(
+                store=store,
+                source=source,
+                expected=expected,
+                directory=args.mirror,
+                lease=handle,
+                producer_git_commit=producer,
+            )
+            # A confirmed switch must be readable by the ordinary native strict
+            # pair reader. Failure here is not permission to roll back or retry.
+            verify_held(store, handle)
+            with pull_current_machine(store, source, directory=args.mirror) as observed:
+                if (
+                    observed.current != committed.current
+                    or observed.current.payload != committed.current.payload
+                ):
+                    raise LakePublishError(
+                        "receipt storage cutover current changed before readback"
+                    )
+                assert observed.model_base is not None
+                previous = observed.model_base.generation.storage_predecessor
+                if previous is None or (
+                    previous.market_release_id,
+                    previous.market_manifest_sha256,
+                ) != (expected.release_id, expected.release_manifest_sha256):
+                    raise LakePublishError("receipt storage cutover lacks its carried predecessor")
+                receipt = {
+                    "operation": "receipt_storage_cutover",
+                    "status": "verified",
+                    "release_id": observed.release.release_id,
+                    "release_manifest_sha256": observed.release.manifest_sha256,
+                    "generation_id": observed.model_base.generation.generation_id,
+                    "selection_id": observed.model_base.selection_id,
+                    "storage_predecessor": previous.model_dump(mode="json"),
+                    "retired_previous_members": retired,
+                }
+            verify_held(store, handle)
+    except (Exception, R2OperationStopped) as error:
+        write_json_atomic(
+            args.notice_output,
+            {
+                "operation": "receipt_storage_cutover",
+                "status": "failed",
+                "switch_confirmed": True if committed is not None else None,
+                "error_type": type(error).__name__,
+            },
+        )
+        print("receipt storage cutover failed: " + type(error).__name__, file=sys.stderr)
+        return 1
+    write_json_atomic(args.notice_output, receipt)
+    print("receipt storage cutover: verified")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.receipt_storage_cutover_from is not None:
+        if (
+            any(
+                value is not None
+                for value in (
+                    args.asof,
+                    args.integration_report,
+                    args.growth_start,
+                    args.late_requested_asof,
+                    args.current_listing_master,
+                )
+            )
+            or args.daily_origin
+        ):
+            parser.error("receipt storage cutover is not a model integration or source adoption")
+        return _run_receipt_storage_cutover(args)
+    if args.asof is None:
+        parser.error("--asof is required for ordinary model integration")
     try:
         current_master = pin_current_jp_generation_master(args.current_listing_master)
         publication_run = current_daily_run() if args.daily_origin else None
@@ -727,6 +859,7 @@ def main(argv: list[str] | None = None) -> int:
         external_readback_dir = None
         external_partitions: frozenset[tuple[str, int, int]] = frozenset()
         edinet_input = None
+        receipt_set_handoff = None
         allow_retain = False
         if args.late_requested_asof is not None and (
             publication_run is None or args.integration_report is None
@@ -745,6 +878,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             if report.get("edinet_input") is not None:
                 edinet_input = InputSnapshot.model_validate(report["edinet_input"])
+            if report.get("receipt_set") is not None:
+                receipt_set_handoff = ReceiptSetHandoff.model_validate(report["receipt_set"])
             if publication_run is not None and (external := report.get("external")):
                 external_partitions = frozenset(
                     (str(name), int(year), int(month)) for name, year, month in external["changed"]
@@ -803,6 +938,7 @@ def main(argv: list[str] | None = None) -> int:
                 external_partitions=external_partitions,
                 late_requested_asof=args.late_requested_asof,
                 allow_retain=allow_retain,
+                receipt_set_handoff=receipt_set_handoff,
             )
     except (Exception, R2OperationStopped) as error:
         notice: dict[str, object] = {

@@ -227,6 +227,8 @@ uv run baibai-jobs snapshots hydrate \
 
 完全mirrorならbucket不要。必要なobjectをR2から読む場合は `--bucket baibai-stores` を加える。対象は現在の公開世代で、退役済みの世代を復元しない。作業DBに旧EDINET原受領cacheが残る場合も[照合](#edinet-list-native-l1)にbucketが必要。hydrateはlake所管tableを置換するため、対象契約に合う既存のmarket作業DBと一時snapshot容量が必要。空ファイルや唯一の未公開copyに実行しない。store-local取得coverageは作らない。未収録・欠損・破損を別release/providerで補わず、旧commitで過去の世代を復元しない。Parquetは[reader](../engine/src/baibai_engine/storage/snapshots/reader.py)の検証済みpathで読み、globで混ぜない。
 
+外部評価原本は固定Lakeのimmutable objectに保持し、通常・完全hydrateは受領メタデータと型付き観測をMarketに展開する。同じoriginの作業DBと展開時のmirrorで固有のreceiptやattemptを指定する。旧Lakeの固定原本は読めるが旧全本文型Marketを現行へ戻さない。
+
 ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済みParquetの `baibai.source_kind` に保存した `legacy_sqlite_import` は、既存objectのSHA・key・固定releaseの読取を変えないためそのまま使う。物理タグの変更は既存releaseの読取を含む別の契約移行とし、通常publishで既存objectを書き換えない。
 
 <a id="reviewed-opportunities"></a>
@@ -383,7 +385,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧
 
-Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。日次の `model-integration` だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。Lakeだけを現行へ切り替えるwriterは持たず、保存済みの旧Lake-only releaseは固定参照として読める。
+Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。同じ `model-integration` の日次writerと明示一回移行だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。Lakeだけを現行へ切り替えるwriterは持たず、保存済みの旧Lake-only releaseは固定参照として読める。
 
 新しいRunsの日本株には、そのreleaseのGenerationと現行政策のSelectionだけを入れる。日次の直前版は、固定releaseのGenerationと実際に保存された一つのSelection識別子を入力系譜として読む。政策変更前の候補本文を現行の探索には使わず、現行政策のSelectionを生成・公開する。遅着入力でも識別子が現行政策と異なれば既存世代を維持しない。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
@@ -391,7 +393,16 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 
 遅れて起動した共通統合は、元のrun対象日と原本の取得日時・対象日を保ったまま、照合済みRunsの日本株Generation基準日より統合・公開を逆戻りさせない。明示EDINET受入条件が現行より古ければ比較条件を変えず停止する。遅延runで同じ版の原本・モデル入力・対象期と既存の市場観測を確認でき、未sealの引渡しもなければ、既存Machineを維持して再生成・再公開を省く（`retained_current=true`）。同日訂正・追加原本・判断に効く時点の変化・未確認入力では通常の生成に進む。既存の公開を新規公開件数として数えず、取得失敗の報告・旧組の後処理・保有表示更新・lease返却は省略しない。生成元の全Git commitはLakeに残し、再利用の判断ではMarket/Runsの生成責務に属するコード・依存関係・実行環境のrecipeを照合する。独立したWeb・文書・試験・銘柄評価公開だけの変更は再生成の理由にしない。recipeを持たない既存世代は、通常の生成で一度更新する。
 
-日次hydrateでは、株式サイトの公開原本 (`equity_web.source_responses`) を固定Lakeから読む際に、全行・全列（圧縮本文を含む）の内容識別を一時的に記録する。同じ作業の固定SQLiteで前回の受領日末までの全行・全列が一致し、カバレッジの始点・状態・SQLite schemaが同じ場合だけ、前回と同一のimmutable Parquet objectを再利用する。新しい受領日だけが増えたときは、その日ごとのobjectだけを出力する。同月に追加する場合は前回末月のobjectがそれぞれ単一の受領日を持つことをhydrate中に確認する。今回のsealと実際のカバレッジから新しいdataset manifestを作り、前回のmanifestと原本は変更しない。他のSQLite由来datasetも同じ今回のsealを参照する。前回範囲の追記・訂正・削除、異なる境界layout・coverage・schema、又は一時照合が得られない場合は通常の完全出力を行う。再利用するobjectも既存の公開先の内容識別・容量を確認し、欠損・不一致では公開を停止する。行数や日時だけでは一致としない。一時照合は使用時に除去し、新たなデータ所管や恒久cacheを設けない。同じ日次attempt・現在の公開releaseに結び付いたsealは、新規PUTの必須読戻しを変えず、前releaseと完全一致する原本objectを既存のhydrate mirrorから内容識別・容量を照合して再利用できる。既存の有限mirror容量では新しい受領月を優先する。旧原本の欠損・不一致や別attemptでは通常の原本取得に戻り、変更月全体と選択した受領の照合は省かない。成功時の `external seal readback` は原本・処理済みobjectの今回のmaterializeごとの取得・再利用数と容量、およびそのうち旧原本mirrorの再利用分を集計する（objectの重複排除数やHTTP試行数とは別）。
+株式サイトの原本は、固定Lakeの原本objectを削除・再圧縮せず、その受領メタデータの全行を固定Marketへ展開して照合する。移行時は旧原本の全objectと受領を一度全件照合し、以後は全旧objectの同じ固定descriptorを保ち、同日・過去月も新規受領だけを追記する。新規objectの公開時の必須読戻し、旧objectの公開先の内容識別・容量確認は維持する。source sealでは新しい正規Machineと原本manifest・受領メタデータ全行の内容識別を照合し、採用した受領の実原本を検証する。未選択の旧本文を毎日読み直して検証する契約ではない。処理済み観測の変更月照合、source markerの確定条件、leaseと回復の境界は従来どおり。
+
+**一度だけの受領原本owner移行（旧schema58から現行59）**：旧currentのrelease IDとmanifest SHA-256を固定し、通常writer・表示更新が待機/実行中でない専用の時間枠に、現行mainから同じ共通workflowの `receipt-storage-cutover` を手動指定する。他のsource取得・モデル再評価・ACK・保有表示更新はしない。初回は固定旧全objectの実バイトを照合する容量が必要で、同じimmutable原本keyを引き継ぐ。新しいGeneration/Selectionの発行時刻は移行時点、評価日・評価時刻・既存モデル/候補は旧値のまま、`storage_predecessor` に旧固定release/Runs/Selectionの識別を残す。実currentを新schemaで読み戻せるまで通常日次を起動しない。切替の応答が失われたときは同じpointerの実状態を確認し、再起動・旧pointerへの書戻しを自動では行わない。受入後はこの一回限りの入口を退役させる。
+
+```bash
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main \
+  -f scope=receipt-storage-cutover \
+  -f "receipt_storage_release_id=${OLD_RELEASE_ID:?}" \
+  -f "receipt_storage_manifest_sha256=${OLD_MANIFEST_SHA256:?}"
+```
 
 経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
 
@@ -622,7 +633,7 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 
 [数値の取得枠](../.github/workflows/cloud-external-assessment.yml)はMonexと株マップ。個社TradingViewは[必要時のL3調査](#tradingview-expectations)だけに使う。楽天・みんかぶの数値は[廃止判断](https://github.com/koumatsumoto/baibai-loop/issues/1820#issuecomment-6856119813)により新規取得・新しい評価への旧値採用をしない。旧原本や保持済みの隔離copyは読めるが、旧planから未試行pairを取得し直さない。ニュースやトウシル[記事](#article-acquisition)の扱いとは別。
 
-通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。
+通常TLS/proxyで有限銘柄を直列取得し、試行別private captureを診断用に保持できる。固定Marketへの直接importは廃止した。通常の統合は正規ready handoffからだけ原本と観測を採用する。
 
 手元で新たに2銘柄を取得する例。`PRIVATE_CAPTURE` は未使用の保存先を指定する。
 
@@ -630,11 +641,7 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output "${PRIVATE_CAPTURE:?}"
 ```
 
-`collect` が非0でも `status: captured` なら、全件成功ではないがcaptureは保存済みなので、再取得せず同じファイルを取り込む。`import` は受領した原本を残し、取得時に解析できた観測だけを一括で追加する（再現できなければ観測を追加せず失敗、取り込み済みなら追加0件で正常）。
-
-```bash
-uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --db "${LOCAL_MARKET_COPY:?}"
-```
+`collect` が非0でも `status: captured` なら受領済みのcaptureは保存されている。これは診断資料であり、公開原本・型付き観測への採用ではない。
 
 本番で通常のMonex取得を起動する場合だけ、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"` を使う。上の2銘柄や手元のcaptureを指定する操作ではない。
 
@@ -648,7 +655,7 @@ uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --d
 
 [通常取得](../.github/workflows/cloud-external-assessment-source.yml)は公開用leaseの外で `acquire` → `ready --cumulative` と進む。`ready` が保存済みのstageを調べるので、別途 `inspect` は不要。`ready_for_integration` は引き渡し済みで、公開完了ではない。共通統合が固定した集合を公開し、読み戻してから受領を確定する（ack）。同じplanにreadyが一つだけで本文SHAに対応するackがあればstageを再点検しない。同じ一覧で完了印が未掲載なら初回の不存在照会も省くが、掲載された完了印は本文を確認し、未採用の集合は従来どおり完了印を選択前後に確認する。複数なら包含関係を確認し、後着の小さい集合で上書きしない。401/403/429や未完を理由にplanを自動で閉じない。残りを取得せず確定分だけで計画を閉じる場合は、型付き観測（正常欠測を含む）が保存済みの取得元を一つ選び、手動なら元の `batch_id`、定期ならその取得元の既存plan IDを `batch_id` に指定し、`-f operation=stage_confirmed_partial` で共通統合に渡す。pointer更新後にterminalの記録が失敗したら現状を読み、未確定なら新たにhydrateして再適用する。再開に使うのは確定済みstageのみ。未確定の試行や期限切れ原本の復元は保証しない。`history_digests` は保存後の比較基準で、更新前の全履歴の保全を証明しない。
 
-保存原本の再解析が必要なときは、対象の試行を `uv run baibai-engine external-assessment rebuild-raw --db "${LOCAL_MARKET_COPY:?}" --attempt-id "${ATTEMPT_ID:?}"` で再解析する。元の受領日、対象L2の差分、直前/直後cutoffの値を確かめて[共通公開](#machine-publication)へ進む。HTTPを再試行せず、未公開の旧copyは本番へ戻さない。
+保存原本の再解析が必要なときは、対象の試行を `uv run baibai-engine external-assessment rebuild-raw --db "${LOCAL_MARKET_COPY:?}" --attempt-id "${ATTEMPT_ID:?}"` で再解析する。展開時と同じ `--mirror` を必ず指定する。選択原本がmirrorにない場合だけ `--bucket baibai-stores` を指定し、同じ固定releaseに属する検証済みobjectを読む。元の受領日、対象L2の差分、直前/直後cutoffの値を確かめて[共通公開](#machine-publication)へ進む。取得元HTTPを再試行せず、未公開の旧copyは本番へ戻さない。
 
 <a id="tradingview-expectations"></a>
 ### 個社TradingView

@@ -4,10 +4,16 @@ from datetime import date, timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import kabumap_html, kabumap_not_computed_html
-from tests.helpers.external_assessment_publication import RECEIVED, _plan, _stage, prepare_plan
+from tests.helpers.external_assessment_publication import (
+    RECEIVED,
+    _plan,
+    _stage,
+    apply_native,
+    prepare_plan,
+    publish_native,
+)
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.external_assessment_responses import response
-from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import kabumap
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
@@ -23,7 +29,7 @@ from baibai_jobs.integration.external_assessment_ready import (
     read_acknowledgement,
     save_ready,
 )
-from baibai_jobs.integration.external_assessments import merge_ready, verify_and_seal
+from baibai_jobs.integration.external_assessments import verify_and_seal
 
 
 @pytest.mark.parametrize("not_computed", [False, True])
@@ -63,7 +69,7 @@ def test_old_success_and_new_not_computed_survive_integration_and_readback(
         (original,),
     )
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
-    state = merge_ready(store, [reference], database=database)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
     assert state["failed"] == []
     assert state["plans"][0]["rows_added"] == 1
     assert state["plans"][0]["source_responses_added"] == 1
@@ -73,8 +79,17 @@ def test_old_success_and_new_not_computed_survive_integration_and_readback(
     assert history.latest.availability == ("not_computed" if not_computed else "available")
     assert history.latest.composite_score == (None if not_computed else 42)
     assert history.latest.score_as_of_date == (None if not_computed else date(2026, 10, 9))
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "kabumap")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    verify_and_seal(
+        store, state, handle=handle, directory=directory / "kabumap", receipt_set=handoff
+    )
     saved = load_ready(store, reference)
     ack = read_acknowledgement(store, saved, reference)
     assert ack["readback"] == "verified"
@@ -86,4 +101,4 @@ def test_old_success_and_new_not_computed_survive_integration_and_readback(
         "failure": 0,
         "unattempted": 0,
     }
-    assert merge_ready(store, [reference], database=database)["plans"] == []
+    assert apply_native(store, [reference], database=database, mirror=mirror)[0]["plans"] == []

@@ -6,7 +6,6 @@ from collections import Counter
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
-from gzip import BadGzipFile
 from unittest.mock import Mock
 
 import pytest
@@ -14,19 +13,21 @@ from tests.helpers.external_assessment_publication import (
     RECEIVED,
     _plan,
     _stage,
+    apply_native,
     pair_responses,
     prepare_plan,
+    publish_native,
+    refresh_native,
 )
 from tests.helpers.external_assessment_publication import publication as publication
-from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_jobs.acquisition.external_assessments.staging as staging
+from baibai_engine.data_collection.receipts.public_pages.receipts import EquityWebReceiptError
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
 from baibai_engine.storage.objects.r2 import LakePublishError
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.external_assessment_ready import (
     _pending_ready,
     acknowledged_bundles,
@@ -36,7 +37,7 @@ from baibai_jobs.integration.external_assessment_ready import (
     read_acknowledgement,
     save_ready,
 )
-from baibai_jobs.integration.external_assessments import merge_ready, verify_and_seal
+from baibai_jobs.integration.external_assessments import verify_and_seal
 
 
 def make_partial(publication, source="monex"):
@@ -77,10 +78,17 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     first = save_ready(store, prepared)
     assert store.get_keys.count(raw_key) == 1
     assert raw_key not in store.head_keys
-    state = merge_ready(store, [first], database=database)
+    state, handoff = apply_native(store, [first], database=database, mirror=mirror)
     assert state["failed"] == []
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "first")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    verify_and_seal(store, state, handle=handle, directory=directory / "first", receipt_set=handoff)
     assert staging.read_terminal(store, plan) is None
     ack = read_acknowledgement(store, load_ready(store, first), first)
     assert ack["state_counts"]["unattempted"] == 1
@@ -195,7 +203,8 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
             [{"key": first["key"], "sha256": hashlib.sha256(changed).hexdigest()}],
             [],
         )
-    assert merge_ready(store, [first], database=database)["plans"] == []
+    assert apply_native(store, [first], database=database, mirror=mirror)[0]["plans"] == []
+    refresh_native(store, database, mirror)
 
     # 短期handoffが失効しても、先に公開済みの原受領はcanonical hydrateから再読する。
     for key in load_ready(store, first).stages[0][0].raw_bundle_keys:
@@ -205,11 +214,20 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     second = save_ready(store, prepare_plan(store, plan, cumulative=True))
     assert store.get_keys.count(acknowledgement_key(plan, first)) == 1
     assert available_ready(store) == ([second], [])
-    state = merge_ready(store, [second], database=database)
+    state, handoff = apply_native(store, [second], database=database, mirror=mirror)
     assert state["failed"] == []
     assert state["plans"][0]["source_responses_added"] == 1
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    (result,) = verify_and_seal(store, state, handle=handle, directory=directory / "second")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    (result,) = verify_and_seal(
+        store, state, handle=handle, directory=directory / "second", receipt_set=handoff
+    )
     assert result["receipt_date_coverage"] == {"2026-10-01": {"monex": 2}}
     assert staging.read_terminal(store, plan) is None
     assert read_acknowledgement(store, load_ready(store, first), first) == ack
@@ -299,12 +317,21 @@ def test_raw_only_parse_failure_can_be_handed_off_and_not_marked_success(publica
     store.store_object(staging.stage_key(plan, 0), staging.stage_bytes(plan, changed))
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
     _, _, handle, database, mirror, directory = publication
-    state = merge_ready(store, [reference], database=database)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
     assert state["failed"] == []
     assert state["plans"][0]["rows_added"] == 0
     assert state["plans"][0]["source_responses_added"] == 1
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "raw-only")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    verify_and_seal(
+        store, state, handle=handle, directory=directory / "raw-only", receipt_set=handoff
+    )
     ack = read_acknowledgement(store, load_ready(store, reference), reference)
     assert ack["observations"] == 0
     assert available_ready(store) == ([], [])
@@ -329,8 +356,15 @@ def test_ack_write_response_loss_is_idempotent_without_closing_plan(publication,
     store, plan = make_partial(publication)
     _, _, handle, database, mirror, directory = publication
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
-    state = merge_ready(store, [reference], database=database)
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     put = integration.put_private
 
     def lost_response(*args, **kwargs):
@@ -339,9 +373,11 @@ def test_ack_write_response_loss_is_idempotent_without_closing_plan(publication,
 
     monkeypatch.setattr(integration, "put_private", lost_response)
     with pytest.raises(LakePublishError, match="ack response lost"):
-        verify_and_seal(store, state, handle=handle, directory=directory / "lost")
+        verify_and_seal(
+            store, state, handle=handle, directory=directory / "lost", receipt_set=handoff
+        )
     assert available_ready(store) == ([], [])
-    assert merge_ready(store, [reference], database=database)["plans"] == []
+    assert apply_native(store, [reference], database=database, mirror=mirror)[0]["plans"] == []
     assert staging.read_terminal(store, plan) is None
 
 
@@ -351,15 +387,24 @@ def test_failed_readback_does_not_acknowledge_partial_originals(publication, mon
     store, plan = make_partial(publication)
     _, _, handle, database, mirror, directory = publication
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
-    state = merge_ready(store, [reference], database=database)
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
 
     def reject(*args, **kwargs):
         raise ValueError("independent native verification failed")
 
-    monkeypatch.setattr(integration, "equity_web_verify_release_history", reject)
+    monkeypatch.setattr(integration, "verify_receipt_set", reject)
     with pytest.raises(ValueError, match="native verification"):
-        verify_and_seal(store, state, handle=handle, directory=directory / "rejected")
+        verify_and_seal(
+            store, state, handle=handle, directory=directory / "rejected", receipt_set=handoff
+        )
     assert read_acknowledgement(store, load_ready(store, reference), reference) is None
     assert available_ready(store) == ([reference], [])
 
@@ -418,8 +463,8 @@ def test_missing_unacknowledged_original_never_seals_or_invents_zero(publication
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
     for key in load_ready(store, reference).stages[0][0].raw_bundle_keys:
         del store.values[key]
-    database = publication[3]
-    state = merge_ready(store, [reference], database=database)
+    database, mirror = publication[3:5]
+    state, _ = apply_native(store, [reference], database=database, mirror=mirror)
     assert state["plans"] == []
     assert state["failed"] == [{"reference": reference, "reason": "ValueError"}]
     assert read_acknowledgement(store, load_ready(store, reference), reference) is None
@@ -454,11 +499,18 @@ def test_legacy_spelled_reference_with_the_same_retained_body_still_seals(public
     with monkeypatch.context() as patch:
         patch.setattr(store, "put_file", control_only)
         reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
-    state = merge_ready(store, [reference], database=database)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
     assert state["failed"] == []
     assert state["plans"][0]["source_responses_added"] == 1
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "alias")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    verify_and_seal(store, state, handle=handle, directory=directory / "alias", receipt_set=handoff)
     ack = read_acknowledgement(store, load_ready(store, reference), reference)
     assert set(ack["bundle_receipts"]) == {legacy}
     assert legacy not in store.values
@@ -470,18 +522,31 @@ def test_corrupt_canonical_receipt_stays_fatal_during_cumulative_import(publicat
     store, plan = make_partial(publication, source=source)
     _, _, handle, database, mirror, directory = publication
     first = save_ready(store, prepare_plan(store, plan, cumulative=True))
-    state = merge_ready(store, [first], database=database)
+    state, handoff = apply_native(store, [first], database=database, mirror=mirror)
     assert state["failed"] == []
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "first")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    verify_and_seal(store, state, handle=handle, directory=directory / "first", receipt_set=handoff)
     (receipt_id, *_) = next(iter(state["plans"][0]["bundle_receipts"].values()))
     add_cohort(store, plan, 1)
     extended = save_ready(store, prepare_plan(store, plan, cumulative=True))
-    with closing(open_connection(database)) as conn, conn:
-        conn.execute(
-            "UPDATE equity_web_source_responses SET body_gzip=x'7878' WHERE receipt_id=?",
-            (receipt_id,),
-        )
-    with pytest.raises(BadGzipFile):
-        merge_ready(store, [extended], database=database)
+    import sqlite3
+
+    from baibai_engine.storage.snapshots.objects import LakeObjectError
+
+    with closing(sqlite3.connect(database)) as conn:
+        (key,) = conn.execute(
+            "SELECT object_key FROM equity_web_receipt_headers WHERE receipt_id=?", (receipt_id,)
+        ).fetchone()
+    (mirror / key).unlink(missing_ok=True)
+    item = store.values[key]
+    store.values[key] = replace(item, body=b"X" + item.body[1:])
+    with pytest.raises((LakeObjectError, EquityWebReceiptError)):
+        apply_native(store, [extended], database=database, mirror=mirror)
     assert staging.read_terminal(store, plan) is None

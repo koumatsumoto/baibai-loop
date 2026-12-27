@@ -1,30 +1,34 @@
-"""同じbundleのdigestは共有し、別の保存・読戻し境界の照合は保つ。"""
+"""The exact bundle digest is shared while native intake and retained readback remain separate."""
 
-import sqlite3
+from contextlib import contextmanager
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
     _stage,
+    fixed_native_reader,
     pair_responses,
+    retain_fixture_originals,
 )
-from tests.helpers.lake_release import market_store
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.external_assessment_publication import publication as publication
 
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import receipt_header_identity
+from baibai_engine.data_collection.receipts.public_pages.receipts import response_digest
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
-from baibai_engine.storage.sqlite.source_cache.equity_web_import import import_responses
+from baibai_engine.storage.snapshots.retained_rows import take_proof
 from baibai_jobs.acquisition.external_assessments.cohorts import make_plan, new_result
 from baibai_jobs.acquisition.external_assessments.staging import CohortStage, read_stages
 from baibai_jobs.integration import external_assessments as integration
-from baibai_jobs.publication.public_page_verification import response_digest
+from baibai_jobs.publication.receipt_set import receipt_intake
 
 
 @pytest.fixture
-def originals(tmp_path):
-    store = MemoryR2Store()
+def originals(publication):
+    store, *_ = publication
     plan = make_plan(
         run_id="digest-reuse",
         tickers=("6758", "7203"),
@@ -56,141 +60,125 @@ def originals(tmp_path):
         }
         for index, responses in enumerate(bundles)
     }
-    return (
-        store,
-        plan,
-        stages,
-        bundles,
-        tuple(observations),
-        expected,
-        market_store(tmp_path / "market.sqlite"),
-    )
+    return plan, stages, bundles, tuple(observations), expected
+
+
+@contextmanager
+def _intake(publication):
+    store, _, _, database, mirror, _ = publication
+    with fixed_native_reader(store, database, mirror) as reader:
+        proof = None if reader.raw is None else take_proof(mirror, reader.release.manifest_sha256)
+        with receipt_intake(reader, proof=proof) as intake:
+            yield intake
+            intake.finish(build_id=f"digest-{uuid4().hex}", producer_git_commit="a" * 40)
 
 
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_import_shares_each_bundle_digest_without_changing_receipts(
-    originals, mocker, acknowledged
+    publication, originals, mocker, acknowledged
 ):
-    store, plan, stages, bundles, observations, expected, database = originals
+    store, *_ = publication
+    plan, stages, bundles, observations, expected = originals
     if acknowledged:
-        for responses in bundles:
-            import_responses(database, responses)
-        store.values.clear()  # 既公開の原本はhydrate済みDBから読む。
+        retain_fixture_originals(publication, tuple(item for bundle in bundles for item in bundle))
+        for key in expected:
+            store.delete_object(key)
     digest_calls = mocker.spy(integration, "equity_web_response_digest")
-    imports = mocker.spy(integration, "equity_web_import_responses")
     retained, bundle_receipts = (set(), {}), {}
-    actual = integration._import_confirmed_originals(
-        store,
-        plan,
-        stages,
-        database,
-        retained=retained,
-        acknowledged=expected if acknowledged else None,
-        bundle_receipts=bundle_receipts,
-    )
     digests = {
         identity: digest for values in expected.values() for identity, digest in values.items()
     }
-    months = {(2026, 9), (2026, 10)}
-    assert actual == (0 if acknowledged else len(digests), digests, observations)
-    assert retained == (months, digests)
+    with _intake(publication) as intake:
+        retained_calls = mocker.spy(intake, "retain")
+        actual = integration._import_confirmed_originals(
+            store,
+            plan,
+            stages,
+            retained=retained,
+            acknowledged=expected if acknowledged else None,
+            bundle_receipts=bundle_receipts,
+            intake=intake,
+        )
+        assert actual == (0 if acknowledged else len(digests), digests, observations)
+        assert retained_calls.call_count == (0 if acknowledged else len(bundles))
+    assert retained == ({(2026, 9), (2026, 10)}, digests)
     assert bundle_receipts == expected
     assert sorted(call.args[0].receipt_id for call in digest_calls.call_args_list) == sorted(
         digests
     )
-    assert imports.call_count == (0 if acknowledged else len(bundles))
 
 
-def test_selected_attempts_reuse_one_reader_only_until_the_next_cohort_write(
-    originals, monkeypatch
+def test_selected_attempt_failure_rolls_back_the_native_transaction(
+    publication, originals, monkeypatch
 ):
-    store, plan, stages, _, observations, _, database = originals
-    original_read = integration.equity_web_read_responses
-    readers = []
+    store, _, _, database, mirror, _ = publication
+    plan, stages, _, _, _ = originals
+    with fixed_native_reader(store, database, mirror) as reader:
+        before = receipt_header_identity(reader.connection)
 
-    def read(reader, identities):
-        if not readers or readers[-1] is not reader:
-            readers.append(reader)
-        return original_read(reader, identities)
+        def fail_inside_intake():
+            with receipt_intake(reader, proof=None) as intake:
+                original_read = intake.read
 
-    def store_bundle(path, responses):
-        for reader in readers:
-            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-                reader.execute("SELECT 1")
-        return import_responses(path, responses)
+                def stop(identities):
+                    original_read(identities)
+                    raise ValueError("incomplete original")
 
-    monkeypatch.setattr(integration, "equity_web_read_responses", read)
-    monkeypatch.setattr(integration, "equity_web_import_responses", store_bundle)
-    _, _, actual = integration._import_confirmed_originals(
-        store, plan, stages, database, retained=(set(), {}), bundle_receipts={}
-    )
-    assert actual == observations
-    assert len(readers) == len(stages) == 2
-    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-        readers[-1].execute("SELECT 1")
+                monkeypatch.setattr(intake, "read", stop)
+                integration._import_confirmed_originals(
+                    store, plan, stages, retained=(set(), {}), bundle_receipts={}, intake=intake
+                )
+
+        with pytest.raises(ValueError, match="incomplete original"):
+            fail_inside_intake()
+        assert receipt_header_identity(reader.connection) == before
 
 
-def test_failed_attempt_read_closes_the_cohort_reader(originals, monkeypatch):
-    store, plan, stages, _, _, _, database = originals
-    readers = []
-
-    def stop(reader, _):
-        readers.append(reader)
-        raise ValueError("incomplete original")
-
-    monkeypatch.setattr(integration, "equity_web_read_responses", stop)
-    with pytest.raises(ValueError, match="incomplete original"):
-        integration._import_confirmed_originals(
-            store, plan, stages, database, retained=(set(), {}), bundle_receipts={}
-        )
-    assert len(readers) == 1
-    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-        readers[0].execute("SELECT 1")
-
-
-def test_acknowledged_digest_mismatch_still_stops_before_import(originals):
-    store, plan, stages, bundles, _, expected, database = originals
-    for responses in bundles:
-        import_responses(database, responses)
+def test_acknowledged_digest_mismatch_still_stops_before_import(publication, originals):
+    store, _, _, database, mirror, _ = publication
+    plan, stages, bundles, _, expected = originals
+    retain_fixture_originals(publication, tuple(item for bundle in bundles for item in bundle))
     first = next(iter(expected.values()))
     first[next(iter(first))] = "0" * 64
-    before = database.read_bytes()
-    retained, bundle_receipts = (set(), {}), {}
-    with pytest.raises(ValueError, match="acknowledged external original changed"):
-        integration._import_confirmed_originals(
-            store,
-            plan,
-            stages,
-            database,
-            retained=retained,
-            acknowledged=expected,
-            bundle_receipts=bundle_receipts,
-        )
-    assert database.read_bytes() == before
+    with fixed_native_reader(store, database, mirror) as reader:
+        before = receipt_header_identity(reader.connection)
+        proof = take_proof(mirror, reader.release.manifest_sha256)
+        retained, bundle_receipts = (set(), {}), {}
+        with (
+            pytest.raises(ValueError, match="acknowledged external original changed"),
+            receipt_intake(reader, proof=proof) as intake,
+        ):
+            integration._import_confirmed_originals(
+                store,
+                plan,
+                stages,
+                retained=retained,
+                acknowledged=expected,
+                bundle_receipts=bundle_receipts,
+                intake=intake,
+            )
+        assert receipt_header_identity(reader.connection) == before
     assert retained == (set(), {})
     assert bundle_receipts == {}
 
 
-def test_empty_stage_needs_no_digest(originals, monkeypatch):
-    store, plan, _, _, _, _, database = originals
+def test_empty_stage_needs_no_digest(publication, originals, monkeypatch):
+    store, *_ = publication
+    plan, *_ = originals
 
     def unexpected(_):
         pytest.fail("an unattempted stage has no original to digest")
 
     monkeypatch.setattr(integration, "equity_web_response_digest", unexpected)
-    monkeypatch.setattr(
-        integration.sqlite3,
-        "connect",
-        lambda *a, **kw: pytest.fail("empty stage opened a database"),
-    )
     retained, bundle_receipts = (set(), {}), {}
-    assert integration._import_confirmed_originals(
-        store,
-        plan,
-        {0: (CohortStage(new_result(plan, 0)), "unused")},
-        database,
-        retained=retained,
-        bundle_receipts=bundle_receipts,
-    ) == (0, {}, ())
+    with _intake(publication) as intake:
+        assert integration._import_confirmed_originals(
+            store,
+            plan,
+            {0: (CohortStage(new_result(plan, 0)), "unused")},
+            retained=retained,
+            bundle_receipts=bundle_receipts,
+            intake=intake,
+        ) == (0, {}, ())
     assert retained == (set(), {})
     assert bundle_receipts == {}

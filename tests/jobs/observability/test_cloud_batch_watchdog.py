@@ -779,7 +779,25 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     )
     run_name = workflow["run-name"]
 
-    assert run_name == "daily"
+    assert (
+        run_name
+        == "${{ inputs.scope == 'receipt-storage-cutover' && 'receipt-storage-cutover' || 'daily' }}"
+    )
+    cutover = workflow["jobs"]["receipt-storage-cutover"]
+    assert "github.event_name == 'workflow_dispatch'" in cutover["if"]
+    assert "inputs.scope == 'receipt-storage-cutover'" in cutover["if"]
+    assert workflow["jobs"]["daily"]["concurrency"] == cutover["concurrency"]
+    assert workflow["jobs"]["daily"]["timeout-minutes"] == cutover["timeout-minutes"]
+    steps = [step.get("name", "") for step in cutover["steps"]]
+    assert steps[-3:] == [
+        "Acquire publication lease",
+        "Carry the exact old pair into native receipt storage",
+        "Release publication lease",
+    ]
+    assert not any(
+        "Notify" in name or "Publish retained portfolio" in name or "economic" in name
+        for name in steps
+    )
 
 
 def test_market_scopes_match_the_workflow_run_name() -> None:
@@ -1375,15 +1393,16 @@ def test_scheduled_check_keeps_its_existing_missing_notice_with_truncated_histor
 
 
 @pytest.mark.parametrize("status", ["queued", "in_progress", "completed"])
-def test_us_only_dispatch_cannot_cover_a_missing_jp_day(tmp_path, monkeypatch, status):
+@pytest.mark.parametrize("title", [US_ONLY_RUN_TITLE, "receipt-storage-cutover"])
+def test_non_daily_dispatch_cannot_cover_a_missing_jp_day(tmp_path, monkeypatch, status, title):
     def unexpected_jobs(*args, **kwargs):
-        pytest.fail("US-only dispatch is not a JP attempt")
+        pytest.fail("non-daily dispatch is not a JP attempt")
 
     monkeypatch.setattr("baibai_jobs.observability.watchdog.subprocess.run", unexpected_jobs)
     row = _run(
         created_at=FIRED_AT - timedelta(hours=1),
         event="workflow_dispatch",
-        display_title=US_ONLY_RUN_TITLE,
+        display_title=title,
         status=status,
         batch_asof=None,
     )

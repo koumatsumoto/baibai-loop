@@ -29,13 +29,14 @@ from baibai_engine.storage.snapshots.keys import release_manifest_key as lake_re
 from baibai_engine.storage.snapshots.models import DatasetManifest as LakeDatasetManifest
 from baibai_engine.storage.snapshots.models import L1DatasetSourceRef as LakeL1DatasetSourceRef
 from baibai_engine.storage.snapshots.models import NativeL1SourceRef as LakeNativeL1SourceRef
+from baibai_engine.storage.snapshots.models import (
+    ReceiptObjectSetSourceRef,
+    canonical_lake_model_bytes,
+    load_lake_model_json,
+)
 from baibai_engine.storage.snapshots.models import ReleaseManifest as LakeReleaseManifest
 from baibai_engine.storage.snapshots.models import (
     SQLiteSnapshotSourceRef as LakeSQLiteSnapshotSourceRef,
-)
-from baibai_engine.storage.snapshots.models import (
-    canonical_lake_model_bytes,
-    load_lake_model_json,
 )
 from baibai_engine.storage.snapshots.models import (
     validate_release_policy as validate_lake_release_policy,
@@ -321,31 +322,48 @@ def _retained_prior_keys(
         tuple(part.values[name] for name in current.partition_by): part.objects
         for part in current.partitions
     }
-    if current.data_as_of == prior.data_as_of:
-        if tuple(before.items()) != tuple(after.items()) or prior.totals != current.totals:
-            return None
-    else:
+    if (
+        prior.receipt_object_set_source() is not None
+        and current.receipt_object_set_source() is not None
+    ):
+        # Native receipts are immutable additions, including late receipt days.
+        # The owner has checked the exact old header projection and new rows.
+        # Keep any old month and every original object in exactly its old order.
         if (
-            prior.dataset != "equity_web.source_responses"
-            or prior.partition_by != ("year", "month")
-            or current.data_as_of <= prior.data_as_of
-            or current.totals.objects <= prior.totals.objects
+            current.data_as_of < prior.data_as_of
+            or current.coverage_start > prior.coverage_start
+            or tuple(period for period in after if period in before) != tuple(before)
+            or any(
+                after.get(period, ())[: len(objects)] != objects
+                for period, objects in before.items()
+            )
+        ):
+            return None
+        if tuple(before.items()) == tuple(after.items()):
+            if (
+                prior.totals != current.totals
+                or prior.data_as_of != current.data_as_of
+                or prior.coverage_start != current.coverage_start
+            ):
+                return None
+        elif (
+            current.totals.objects <= prior.totals.objects
             or current.totals.rows <= prior.totals.rows
+            or current.totals.bytes <= prior.totals.bytes
         ):
             return None
-        boundary = (prior.data_as_of.year, prior.data_as_of.month)
-        if tuple(period for period in after if period in before) != tuple(before):
-            return None
-        # All old objects remain in their exact partition and original order;
-        # only the last prior month and newer months may have new local objects.
-        if any(
-            after.get(period, ())[: len(objects)] != objects for period, objects in before.items()
-        ):
-            return None
-        if any(
-            period < boundary and before.get(period) != objects for period, objects in after.items()
-        ):
-            return None
+        return frozenset(obj.key for objects in before.values() for obj in objects)
+    # The only non-native predecessor is the one-shot legacy migration.
+    # It must carry the identical original inventory, never append.
+    if (
+        current.receipt_object_set_source() is None
+        or prior.receipt_object_set_source() is not None
+        or tuple(before.items()) != tuple(after.items())
+        or prior.totals != current.totals
+        or prior.data_as_of != current.data_as_of
+        or prior.coverage_start != current.coverage_start
+    ):
+        return None
     return frozenset(obj.key for objects in before.values() for obj in objects)
 
 
@@ -359,12 +377,16 @@ def _stage_release(
     retained_base: FixedRelease | None = None,
     retained_datasets: frozenset[str] = frozenset(),
 ) -> StagedLake:
-    if retained_datasets and (
-        retained_base is None
-        or base.pointer is None
-        or retained_base.release_id != base.pointer.release_id
-        or retained_base.manifest_sha256 != base.pointer.manifest_sha256
-        or retained_base.manifest_key != base.pointer.manifest_key
+    if retained_datasets - {"equity_web.source_responses"}:
+        raise LakePublishError("only the native original owner may retain prior objects")
+    if (retained_datasets and retained_base is None) or (
+        retained_base is not None
+        and (
+            base.pointer is None
+            or retained_base.release_id != base.pointer.release_id
+            or retained_base.manifest_sha256 != base.pointer.manifest_sha256
+            or retained_base.manifest_key != base.pointer.manifest_key
+        )
     ):
         raise LakePublishError("retained datasets require the fixed serving base")
     local_graph_started = _phase_progress("local_graph")
@@ -403,7 +425,16 @@ def _stage_release(
         ):
             raise LakePublishError(f"release and dataset manifest disagree: {dataset_name}")
         manifests[dataset_name] = manifest
+        receipt_source = manifest.receipt_object_set_source()
+        if (
+            receipt_source is not None
+            and base.pointer is not None
+            and dataset_name not in retained_datasets
+            and (retained_base is None or dataset_name in retained_base.dataset_manifests)
+        ):
+            raise LakePublishError("existing receipt objects require the fixed retained base")
         retained_keys: frozenset[str] = frozenset()
+        migrating_receipt_set = False
         if dataset_name in retained_datasets:
             prior = (
                 retained_base.dataset_manifests.get(dataset_name)
@@ -415,14 +446,18 @@ def _stage_release(
                 if retained_base is not None
                 else None
             )
+            prior_receipt_source = None if prior is None else prior.receipt_object_set_source()
+            migrating_receipt_set = (
+                receipt_source is not None and prior is not None and prior_receipt_source is None
+            )
+            native_receipt_append = receipt_source is not None and prior_receipt_source is not None
             if (
                 prior is None
                 or prior_entry is None
                 or retained_base is None
                 or prior.dataset != dataset_name
                 or prior.layer != "l1_source"
-                or dataset_name not in LAKE_DATASETS
-                or not LAKE_DATASETS[dataset_name].has_binary_payload
+                or receipt_source is None
                 or hashlib.sha256(canonical_lake_model_bytes(prior)).hexdigest()
                 != prior_entry.manifest_sha256
                 or prior_entry.manifest_sha256
@@ -430,22 +465,14 @@ def _stage_release(
                 or prior.layer != manifest.layer
                 or prior.contract_version != manifest.contract_version
                 or prior.partition_by != manifest.partition_by
-                or prior.coverage_start != manifest.coverage_start
+                or (prior.coverage_start != manifest.coverage_start and not native_receipt_append)
                 or prior.coverage_status != manifest.coverage_status
                 or prior.population_count != manifest.population_count
                 or prior.unavailable_dates != manifest.unavailable_dates
-                or {
-                    source.schema_version
-                    for part in prior.partitions
-                    for source in part.sources
-                    if isinstance(source, LakeSQLiteSnapshotSourceRef)
-                }
-                != {
-                    source.schema_version
-                    for part in manifest.partitions
-                    for source in part.sources
-                    if isinstance(source, LakeSQLiteSnapshotSourceRef)
-                }
+                or (
+                    migrating_receipt_set
+                    and (prior.totals != manifest.totals or prior.data_as_of != manifest.data_as_of)
+                )
                 or (prior_keys := _retained_prior_keys(prior, manifest)) is None
             ):
                 raise LakePublishError(
@@ -456,20 +483,31 @@ def _stage_release(
             for source in partition.sources:
                 if not isinstance(
                     source,
-                    (LakeSQLiteSnapshotSourceRef, LakeL1DatasetSourceRef, LakeNativeL1SourceRef),
+                    (
+                        LakeSQLiteSnapshotSourceRef,
+                        LakeL1DatasetSourceRef,
+                        LakeNativeL1SourceRef,
+                        ReceiptObjectSetSourceRef,
+                    ),
                 ):
                     raise LakePublishError("lake graph contains an unsupported source reference")
             for item in partition.objects:
-                # The exact retained base object was already authenticated in
-                # hydration; remote closure is still required, but not a new copy.
-                object_path = (
-                    None if item.key in retained_keys else _mirror_path(mirror_root, item.key)
+                # On first ownership cutover every retained original must have its
+                # verified local bytes. Remote closure still requires the existing
+                # immutable object; a missing old original is not a new PUT.
+                retained = item.key in retained_keys
+                local = (
+                    _mirror_path(mirror_root, item.key)
+                    if migrating_receipt_set or not retained
+                    else None
                 )
-                if object_path is not None and (
-                    sha256_file(object_path) != item.sha256
-                    or object_path.stat().st_size != item.bytes
+                if local is not None and (
+                    not local.is_file()
+                    or local.stat().st_size != item.bytes
+                    or sha256_file(local) != item.sha256
                 ):
                     raise LakePublishError(f"local object does not match manifest: {item.key}")
+                object_path = None if retained else local
                 uploads.append(
                     (
                         item.key,

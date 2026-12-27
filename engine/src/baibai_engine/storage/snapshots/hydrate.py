@@ -23,7 +23,7 @@ from baibai_engine.storage.snapshots.contracts import (
     freeze_catalog,
 )
 from baibai_engine.storage.snapshots.duck import LakeSession
-from baibai_engine.storage.snapshots.models import PartitionManifest
+from baibai_engine.storage.snapshots.models import PartitionManifest, validate_source_generations
 from baibai_engine.storage.snapshots.objects import (
     MAX_BUFFERED_OBJECT_BYTES,
     LakeObjectCache,
@@ -140,6 +140,20 @@ def expected_row_totals(plan: ReleaseLoadPlan) -> dict[str, int]:
     for item in plan.objects:
         expected[item.dataset] = expected.get(item.dataset, 0) + item.rows
     return dict(sorted(expected.items()))
+
+
+def sqlite_projection_names(release: FixedRelease) -> tuple[str, ...]:
+    """Published datasets whose rows belong to the working SQLite projection.
+
+    ReceiptObjectSetSourceRef is restricted by the graph contract to the
+    immutable equity Web originals. Their verified headers and all other
+    datasets still belong to the SQLite projection.
+    """
+    return tuple(
+        name
+        for name in release.dataset_names()
+        if release.dataset_manifest(name).receipt_object_set_source() is None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +276,6 @@ def hydrate_market_store(
                             rows=count,
                             row_sha256=digest,
                             observed_as_of=observed,
-                            last_partition_daily=identity.last_partition_daily,
                         )
                 write_lake_store_origin(
                     connection,
@@ -340,6 +353,17 @@ def require_safe_hydrate_transition(
     with closing(sqlite3.connect(f"{store.resolve().as_uri()}?mode=ro", uri=True)) as connection:
         for name in omitted:
             dataset = catalog[name]
+            if (
+                name == "equity_web.source_responses"
+                and connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+                    (dataset.sqlite_table,),
+                ).fetchone()
+                is None
+            ):
+                # The native original owner has no SQLite table, including a
+                # fixed release that has not received its first public page.
+                continue
             try:
                 held = int(
                     connection.execute(
@@ -419,16 +443,43 @@ def _dehydrate_copy(
             "market store origin does not match the release selected for dehydration"
         )
     require_still_current(still_current, release)
+    projected = sqlite_projection_names(release)
+    cold = release.dataset_manifests.keys() - set(projected)
+    if cold:
+        # Omit only the explicitly native source owner from SQLite counts, not
+        # arbitrary L1 data or mismatching/half-cutover header graphs.
+        validate_source_generations(release.manifest, release.dataset_manifests)
+        for name in cold:
+            accepted_dataset(release, catalog[name])
     published = expected_row_totals(
-        plan_release_load(
-            release, dataset_names=tuple(sorted(release.dataset_manifests)), catalog=catalog
-        )[0]
+        plan_release_load(release, dataset_names=projected, catalog=catalog)[0]
     )
     bytes_before = store.stat().st_size
     removed: dict[str, int] = {}
     connection = sqlite3.connect(store)
     try:
         for name, dataset in sorted(catalog.items()):
+            if name in cold or (
+                name == "equity_web.source_responses" and name not in release.dataset_manifests
+            ):
+                has_raw_table = (
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+                        (dataset.sqlite_table,),
+                    ).fetchone()
+                    is not None
+                )
+                if omitted.get(dataset.sqlite_table, 0) or (
+                    has_raw_table
+                    and connection.execute(
+                        f"SELECT 1 FROM {dataset.sqlite_table} LIMIT 1"  # nosec B608
+                    ).fetchone()
+                    is not None
+                ):
+                    raise LakeHydrateError("native receipt originals must not remain in SQLite")
+                # The original object set was staged by the Lake owner. No
+                # original rows were removed from this compact SQLite copy.
+                continue
             held = int(
                 connection.execute(
                     f"SELECT COUNT(*) FROM {dataset.sqlite_table}"  # nosec B608
@@ -606,26 +657,14 @@ def load_dataset_rows(
         f"VALUES ({', '.join('?' for _ in names)})"
     )
     loaded = 0
-    boundary = (
-        max(partitions, key=lambda part: (part.values["year"], part.values["month"]))
-        if row_identity is not None
-        and partitions
-        and dataset.has_binary_payload
-        and dataset.object_date_grain == "day"
-        and dataset.partition_by == ("year", "month")
-        else None
-    )
     for partition in partitions:
         paths = materialize_partitions(cache, dataset=dataset, partitions=(partition,))
         try:
-            if partition is boundary and row_identity is not None:
-                batches = _boundary_daily_batches(paths, names, dataset, partition, row_identity)
-            else:
-                batches = (
-                    _binary_hydrate_batches(paths, names)
-                    if dataset.has_binary_payload
-                    else iter_partition_rows(session, dataset=dataset, paths=paths, columns=names)
-                )
+            batches = (
+                _binary_hydrate_batches(paths, names)
+                if dataset.has_binary_payload
+                else iter_partition_rows(session, dataset=dataset, paths=paths, columns=names)
+            )
             for batch in batches:
                 if row_identity is not None:
                     row_identity.add(batch)
@@ -642,42 +681,6 @@ def load_dataset_rows(
                     ):
                         path.unlink(missing_ok=True)
     return loaded
-
-
-def _boundary_daily_batches(
-    paths: Sequence[Path],
-    names: tuple[str, ...],
-    dataset: LakeDataset,
-    partition: PartitionManifest,
-    identity: RowSetDigest,
-) -> Iterator[list[tuple[object, ...]]]:
-    """Witness a single-day object layout during the existing binary decode."""
-    prefix = f"{partition.values['year']}-{int(partition.values['month']):02d}-"
-    column = names.index(dataset.date_column)
-    previous = ""
-    daily = True
-    for path in paths:
-        day: str | None = None
-        for batch in _binary_hydrate_batches((path,), names):
-            for row in batch:
-                value = row[column]
-                if not isinstance(value, str) or not value.startswith(prefix):
-                    daily = False
-                elif day is None:
-                    try:
-                        if date.fromisoformat(value).isoformat() != value:
-                            daily = False
-                    except ValueError:
-                        daily = False
-                    day = value
-                elif value != day:
-                    daily = False
-            yield batch
-        if day is None or day <= previous:
-            daily = False
-        else:
-            previous = day
-    identity.last_partition_daily = daily
 
 
 def _binary_hydrate_batches(

@@ -8,8 +8,10 @@ from datetime import datetime
 from pathlib import Path
 
 from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    open_fixed_receipt_reader,
+)
 from baibai_engine.data_collection.receipts.public_pages.receipts import (
-    read_responses,
     validate_response,
 )
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -23,19 +25,30 @@ from .normalization.monex_eps import reference_eps
 
 
 def read_monex_eps(
-    path: Path, *, receipt_id: str, ticker: str, cutoff: datetime
+    path: Path,
+    *,
+    receipt_id: str,
+    ticker: str,
+    cutoff: datetime,
+    mirror: Path | None = None,
+    bucket: str | None = None,
 ) -> MonexEPSReceipt:
     ticker, cutoff = normalize_ticker(ticker), utc_datetime(cutoff)
     with closing(connect_read_only(path)) as conn:
         conn.execute("BEGIN")
-        row = conn.execute(
-            "SELECT received_at_utc FROM equity_web_source_responses "
-            "WHERE receipt_id=? AND source='monex' AND requested_ticker=? AND role='page'",
-            (receipt_id, ticker),
-        ).fetchone()
-        if row is None or utc_datetime(datetime.fromisoformat(row[0])) > cutoff:
-            raise ValueError("no matching retained Monex receipt at this cutoff")
-        (receipt,) = read_responses(conn, (receipt_id,))
+        with open_fixed_receipt_reader(conn, mirror=mirror, bucket=bucket) as reader:
+            header = reader.header(receipt_id)
+            received_at = (
+                header.received_at_utc
+                if header is not None
+                and header.source == "monex"
+                and header.requested_ticker == ticker
+                and header.role == "page"
+                else None
+            )
+            if received_at is None or utc_datetime(datetime.fromisoformat(received_at)) > cutoff:
+                raise ValueError("no matching retained Monex receipt at this cutoff")
+            (receipt,) = reader.read((receipt_id,))
     return project_monex_eps(receipt, ticker=ticker, cutoff=cutoff)
 
 

@@ -18,6 +18,7 @@ from baibai_engine.data_collection.providers.tradingview.snapshot_contracts impo
 )
 from baibai_engine.data_collection.receipts.articles.snapshot_contracts import ARTICLE_RECEIPTS
 from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS,
     EQUITY_WEB_SOURCE_RESPONSES,
 )
 from baibai_engine.machine_analysis.observations.articles.snapshot_contracts import (
@@ -116,3 +117,9 @@ LAKE_DATASETS = MappingProxyType(
         TENDER_OFFER_EXIT_VALUES.name: TENDER_OFFER_EXIT_VALUES,
     }
 )
+
+RECEIPT_STORAGE_LEGACY_DATASETS = LAKE_DATASETS
+RECEIPT_STORAGE_DATASETS = MappingProxyType(
+    {**LAKE_DATASETS, EQUITY_WEB_RECEIPT_HEADERS.name: EQUITY_WEB_RECEIPT_HEADERS}
+)
+LAKE_DATASETS = RECEIPT_STORAGE_DATASETS

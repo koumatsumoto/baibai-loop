@@ -185,7 +185,7 @@ def lake(tmp_path, monkeypatch):
 
 
 def publish_market_fixture(path: Path, release: str, *, created_at: datetime) -> None:
-    """Pin real financial/master/price Parquet for synthetic read and integration cases."""
+    """Pin ordinary financial/master/price fixture Parquet, not native receipt sets."""
     mirror = path.parent / "mirror"
     dataset_tables = {
         "jquants.fin_summaries": "jquants_fin_summaries",
@@ -195,7 +195,6 @@ def publish_market_fixture(path: Path, release: str, *, created_at: datetime) ->
         "edinet.source_archives": "edinet_source_archives",
         "jpx.source_bundles": "jpx_source_bundles",
         "jpx.source_responses": "jpx_source_responses",
-        "equity_web.source_responses": "equity_web_source_responses",
         "external_assessment.model_valuation_observations": "external_assessment_model_valuation_observations",
     }
     with closing(sqlite3.connect(path)) as connection:
@@ -257,6 +256,20 @@ def export_market_fixture(
     previous: Mapping[str, DatasetManifest] | None = None,
 ) -> LakeExportReport:
     """Build finite SQLite fixture releases through the current seal/export owners."""
+    # The native raw object contract remains readable in the Lake catalog, but
+    # it is no longer part of the current SQLite export catalog.
+    with closing(sqlite3.connect(sqlite_path)) as connection:
+        if (
+            connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='equity_web_source_responses'"
+            ).fetchone()
+            is None
+        ):
+            catalog = {
+                name: item
+                for name, item in catalog.items()
+                if name != "equity_web.source_responses"
+            }
     with sealed_sqlite_snapshot(sqlite_path=sqlite_path, mirror_root=mirror_root) as snapshot:
         return export_market_snapshot(
             source_snapshot=snapshot,

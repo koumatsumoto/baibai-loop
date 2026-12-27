@@ -14,6 +14,7 @@ from baibai_engine.storage.snapshots.hydrate import (
     DehydrateReport,
     _dehydrate_copy,
     durable_replace,
+    sqlite_projection_names,
 )
 from baibai_engine.storage.snapshots.reader import FixedRelease
 from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot
@@ -131,11 +132,7 @@ def make_market_transfer(
         projected = _project(
             source,
             copy,
-            {
-                dataset.sqlite_table
-                for name, dataset in catalog.items()
-                if name in release.dataset_manifests
-            },
+            {catalog[name].sqlite_table for name in sqlite_projection_names(release)},
         )
         omitted: dict[str, int]
         if projected is None:

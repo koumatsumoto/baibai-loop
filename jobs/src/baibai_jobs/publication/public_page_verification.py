@@ -1,157 +1,94 @@
-"""Verify complete affected L1 months and exact selected public response bytes."""
+"""Verify native header membership and exact selected public response bytes."""
 
 from __future__ import annotations
 
-import gzip
-import hashlib
-import json
-from collections.abc import Iterable, Mapping, Sequence
-from contextlib import closing
-from datetime import UTC, datetime
-from pathlib import Path
-from typing import cast
+from collections.abc import Mapping
+from typing import Any, cast
 
-from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
-from baibai_engine.data_collection.receipts.public_pages.receipts import validate_response
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    ReceiptHeader,
+    fixed_receipt_set,
+    iter_selected_originals,
+    receipt_objects,
+)
 from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS,
     EQUITY_WEB_SOURCE_RESPONSES,
 )
 from baibai_engine.storage.snapshots.duck import LakeSession
 from baibai_engine.storage.snapshots.objects import LakeObjectCache
 from baibai_engine.storage.snapshots.reader import (
     FixedRelease,
-    accepted_dataset,
     iter_partition_rows,
     materialize_partitions,
 )
-from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
-
-type Month = tuple[int, int]
-_NAMES = tuple(column.name for column in EQUITY_WEB_SOURCE_RESPONSES.columns)
+from baibai_engine.storage.snapshots.retained_rows import RowSetDigest
+from baibai_jobs.publication.receipt_set import ReceiptSetHandoff, receipt_previous_keys
 
 
-def _response(row: Sequence[object]) -> EquityWebSourceResponse:
-    try:
-        received = datetime.fromisoformat(cast("str", row[7]))
-        response = EquityWebSourceResponse(
-            receipt_id=cast("str", row[0]),
-            attempt_id=cast("str", row[1]),
-            source=cast("str", row[2]),  # type: ignore[arg-type]
-            requested_ticker=cast("str", row[3]),
-            role=cast("str", row[4]),  # type: ignore[arg-type]
-            parent_receipt_id=cast("str | None", row[5]),
-            requested_url=cast("str", row[6]),
-            received_at_utc=received,
-            selected_encoding=cast("str", row[9]),
-            body=gzip.decompress(cast("bytes", row[10])),
-        )
-        validate_response(response)
-        if row[8] != received.date().isoformat():
-            raise ValueError("equity web receipt date mismatch")
-        return response
-    except (OSError, TypeError, ValueError):
-        raise ValueError("invalid equity web L1 response") from None
-
-
-def response_digest(response: EquityWebSourceResponse) -> str:
-    """Compact identity for exact selected-response metadata and original bytes."""
-    validate_response(response)
-    fields = (
-        response.receipt_id,
-        response.attempt_id,
-        response.source,
-        response.requested_ticker,
-        response.role,
-        response.parent_receipt_id,
-        response.requested_url,
-        response.received_at_utc.astimezone(UTC).isoformat(timespec="microseconds"),
-        response.received_at_utc.date().isoformat(),
-        response.selected_encoding,
-    )
-    digest = hashlib.sha256()
-    metadata = json.dumps(fields, ensure_ascii=True, separators=(",", ":")).encode()
-    digest.update(len(metadata).to_bytes(8, "big"))
-    digest.update(metadata)
-    digest.update(len(response.body).to_bytes(8, "big"))
-    digest.update(response.body)
-    return digest.hexdigest()
-
-
-def _digest_rows(
-    rows: Iterable[Sequence[object]],
-    *,
-    selected: Mapping[str, str] | None = None,
-    found: set[str] | None = None,
-) -> str:
-    digest = hashlib.sha256()
-    for row in rows:
-        response = _response(row)
-        if selected is not None and response.receipt_id in selected:
-            if response_digest(response) != selected[response.receipt_id]:
-                raise ValueError("equity web L1 selected receipt readback mismatch")
-            assert found is not None
-            found.add(response.receipt_id)
-        metadata = json.dumps(tuple(row[:10]), ensure_ascii=True, separators=(",", ":")).encode()
-        digest.update(len(metadata).to_bytes(8, "big"))
-        digest.update(metadata)
-        digest.update(len(response.body).to_bytes(8, "big"))
-        digest.update(response.body)
-    return digest.hexdigest()
-
-
-def history_digests(database: Path, *, months: set[Month]) -> dict[Month, str]:
-    """Digest every retained receipt in each affected UTC year/month."""
-    result: dict[Month, str] = {}
-    with closing(connect_read_only(database)) as conn:
-        conn.execute("BEGIN")
-        for year, month in sorted(months):
-            start = f"{year:04}-{month:02}-01"
-            end = f"{year + (month == 12):04}-{month % 12 + 1:02}-01"
-            rows = conn.execute(
-                f"SELECT {','.join(_NAMES)} FROM equity_web_source_responses "  # nosec B608
-                "WHERE received_on >= ? AND received_on < ? ORDER BY receipt_id",
-                (start, end),
-            )
-            result[(year, month)] = _digest_rows(rows)
-    return result
-
-
-def verify_release_history(
+def verify_receipt_set(
     session: LakeSession,
     *,
+    before: FixedRelease,
     release: FixedRelease,
     cache: LakeObjectCache,
-    expected_history: Mapping[Month, str],
+    handoff: ReceiptSetHandoff,
     selected_digests: Mapping[str, str],
 ) -> None:
-    """Compare full changed-month history and selected original metadata/bytes."""
-    manifest = release.dataset_manifests.get(EQUITY_WEB_SOURCE_RESPONSES.name)
-    if expected_history and manifest is None:
-        raise ValueError("equity web L1 dataset missing from fixed release")
-    if manifest is not None:
-        accepted_dataset(release, EQUITY_WEB_SOURCE_RESPONSES)
-    selected = selected_digests
-    found: set[str] = set()
-    for year, month in sorted(expected_history):
-        assert manifest is not None
-        partitions = tuple(
-            part
-            for part in manifest.partitions
-            if (part.values["year"], part.values["month"]) == (year, month)
-        )
-        if len(partitions) != 1:
-            raise ValueError("equity web L1 changed partition missing")
+    """Verify the complete header projection and selected originals of a native release.
+
+    The immutable prior object inventory is retained in full. Unlike legacy
+    history verification, this does not reread the bytes of every old response
+    in changed months. Only the selected original objects require body reads.
+    """
+    raw_name, header_name = EQUITY_WEB_SOURCE_RESPONSES.name, EQUITY_WEB_RECEIPT_HEADERS.name
+    if (handoff.prior_release_id, handoff.prior_release_sha256) != (
+        before.release_id,
+        before.manifest_sha256,
+    ):
+        raise ValueError("native receipt readback belongs to a different prior release")
+    if (release.release_id, release.manifest_sha256) == (before.release_id, before.manifest_sha256):
+        raise ValueError("native receipt source seal requires the new verified Machine release")
+    prior, raw = fixed_receipt_set(before), fixed_receipt_set(release)
+    if (
+        raw is None
+        or raw.build_id != handoff.raw_build_id
+        or release.dataset_manifest_sha256[raw_name] != handoff.raw_manifest_sha256
+        or raw.totals.rows != handoff.header_rows
+        or (old_keys := receipt_previous_keys(prior, raw)) is None
+    ):
+        raise ValueError("native receipt publication differs from the prepared original set")
+    if len(old_keys) == raw.totals.objects and (
+        release.dataset_manifest_sha256[raw_name] != before.dataset_manifest_sha256[raw_name]
+        or release.dataset_manifest_sha256[header_name]
+        != before.dataset_manifest_sha256[header_name]
+    ):
+        raise ValueError("unchanged native original set or headers were rewritten")
+
+    identity = RowSetDigest()
+    selected: dict[str, ReceiptHeader] = {}
+    for partition in release.dataset_manifest(header_name).partitions:
         paths = materialize_partitions(
-            cache, dataset=EQUITY_WEB_SOURCE_RESPONSES, partitions=partitions
+            cache, dataset=EQUITY_WEB_RECEIPT_HEADERS, partitions=(partition,)
         )
-        rows = (
-            row
-            for batch in iter_partition_rows(
-                session, dataset=EQUITY_WEB_SOURCE_RESPONSES, paths=paths, columns=_NAMES
-            )
-            for row in batch
-        )
-        if _digest_rows(rows, selected=selected, found=found) != expected_history[(year, month)]:
-            raise ValueError("equity web L1 publication changed received history")
-    if found != set(selected):
-        raise ValueError("equity web L1 selected receipt missing from fixed release")
+        for batch in iter_partition_rows(session, dataset=EQUITY_WEB_RECEIPT_HEADERS, paths=paths):
+            identity.add(batch)
+            for row in batch:
+                receipt_id = cast(str, row[0])
+                if receipt_id not in selected_digests:
+                    continue
+                header = ReceiptHeader(*cast(Any, row))
+                if receipt_id in selected or header.response_digest != selected_digests[receipt_id]:
+                    raise ValueError("native selected receipt header readback mismatch")
+                selected[receipt_id] = header
+    if identity.result() != (handoff.header_rows, handoff.header_sha256):
+        raise ValueError("native receipt header readback differs from the prepared rows")
+    if selected.keys() != selected_digests.keys():
+        raise ValueError("native selected receipt is missing from the fixed headers")
+    # Header comparison includes the exact canonical ACK digest and body SHA.
+    # Exhaust the grouped reader before any marker can be written, while
+    # retaining no cohort of decompressed originals in memory.
+    for _ in iter_selected_originals(
+        session, cache, objects=receipt_objects(raw), headers=selected
+    ):
+        pass

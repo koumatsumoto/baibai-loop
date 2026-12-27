@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 
 import baibai_jobs.acquisition.external_assessments.staging as staging
 import baibai_jobs.integration.external_assessments as external_assessment
+import baibai_jobs.integration.sources as sources
 import baibai_jobs.publication.snapshot_publication as publisher
 from baibai_engine.data_collection.receipts.public_pages.models import (
     EquityWebSourceResponse,
     Source,
+)
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    FixedReceiptReader,
+    require_fixed_header_proof,
+)
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
     AnalystRatingObservation as ExternalAssessmentAnalystRatingObservation,
@@ -36,6 +47,14 @@ from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
     ObjectStore,
 )
+from baibai_engine.storage.snapshots.duck import lake_session
+from baibai_engine.storage.snapshots.objects import (
+    LakeObjectCache,
+    LakeObjectError,
+    LocalMirrorSource,
+)
+from baibai_engine.storage.snapshots.reader import resolve_release
+from baibai_engine.storage.snapshots.retained_rows import RetainedRowsProof, proof_path, take_proof
 from baibai_jobs.acquisition.external_assessments.cohorts import (
     RunPlan,
     make_plan,
@@ -60,7 +79,10 @@ from baibai_jobs.publication.machine_current import (
     finish_machine_retirement,
     publish_staged_machine,
 )
+from baibai_jobs.publication.machine_pull import pull_current_machine
+from baibai_jobs.publication.receipt_set import ReceiptSetHandoff, receipt_intake
 from baibai_jobs.publication.snapshot_release import read_pointer_snapshot
+from baibai_jobs.publication.snapshot_write_cli import hydrate_release, prepare_market_transfer
 from tests.helpers.external_assessment_html import (
     kabumap_html,
     minkabu_html,
@@ -69,7 +91,6 @@ from tests.helpers.external_assessment_html import (
     rakuten_html,
 )
 from tests.helpers.external_assessment_responses import response
-from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import configure_master_calendar_publication
@@ -175,6 +196,7 @@ def publication(tmp_path, monkeypatch):
         "jquants.market_calendar",
         "jquants.daily_bars",
         external_assessment.SOURCE_RESPONSES_DATASET,
+        EQUITY_WEB_RECEIPT_HEADERS.name,
         external_assessment.VALUATION_DATASET,
         external_assessment.RATING_DATASET,
         external_assessment.QUANTS_DATASET,
@@ -186,6 +208,7 @@ def publication(tmp_path, monkeypatch):
         publisher, "LAKE_DATASETS", {name: publisher.LAKE_DATASETS[name] for name in datasets}
     )
     monkeypatch.setattr(publisher, "lake_verified_git_commit", lambda: "a" * 40)
+    monkeypatch.setattr(sources, "verified_git_commit", lambda: "a" * 40)
     database = market_store(tmp_path / "market.sqlite", short_sale_reports=())
     common = {
         "ticker": "7203",
@@ -223,13 +246,16 @@ def publication(tmp_path, monkeypatch):
     )
     store = MemoryR2Store()
     mirror = tmp_path / "mirror"
-    seed_market_lake_fixture(
-        sqlite_path=database,
-        mirror_root=mirror,
+    handle, _ = acquire(store, "daily")
+    publish_native(
         store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=None,
+        directory=tmp_path,
         release_id="before-retail-daily",
     )
-    handle, _ = acquire(store, "operator")
     plan = make_plan(
         sources=("monex",),
         run_id="monex-synthetic-daily",
@@ -360,14 +386,111 @@ def ready_reference(store, plan, *, confirmed_partial=False):
     return save_ready(store, prepare_plan(store, plan, confirmed_partial=confirmed_partial))
 
 
-def integrate_ready_plans(batch, plans, suffix, *, confirmed_partial=False):
-    """Exercise merge, the shared publisher and readback without a source-only publisher."""
+class FixtureReceiptSource:
+    def __init__(self, store):
+        self.store = store
+
+    def read_bytes(self, key):
+        try:
+            return self.store.get_bytes(key)
+        except KeyError:
+            raise LakeObjectError("missing fixture original") from None
+
+
+def apply_native(store, references, *, database, mirror):
+    """Use the actual fixed-header intake and its explicit prepared handoff."""
+    state, handoff = sources._apply_external(
+        store,
+        references,
+        market=database,
+        mirror=mirror,
+        receipt_source=FixtureReceiptSource(store),
+    )
+    assert state is not None
+    return state, handoff
+
+
+def refresh_native(store, database, mirror, *, mode="daily"):
+    pointer = read_pointer_snapshot(store).pointer
+    assert pointer is not None
+    fixed = publisher._resolve_serving_release(store, mirror, pointer)
+    with lake_session() as session:
+        return hydrate_release(
+            session,
+            LakeObjectCache(root=mirror, source=FixtureReceiptSource(store)),
+            store=database,
+            release=fixed,
+            bucket=None,
+            mode=mode,
+        )
+
+
+def fresh_native_market(store, database, mirror):
+    """A failed private attempt is discarded; start from the current compact pair."""
+    with pull_current_machine(
+        store, FixtureReceiptSource(store), directory=mirror.parent
+    ) as pulled:
+        database.write_bytes(pulled.market.read_bytes())
+    return refresh_native(store, database, mirror)
+
+
+@contextmanager
+def fixed_native_reader(store, database, mirror):
+    pointer = read_pointer_snapshot(store).pointer
+    assert pointer is not None
+    fixed = publisher._resolve_serving_release(store, mirror, pointer)
+    with closing(sqlite3.connect(database)) as connection, lake_session() as session:
+        reader = FixedReceiptReader(
+            connection,
+            session=session,
+            cache=LakeObjectCache(root=mirror, source=FixtureReceiptSource(store)),
+            release=fixed,
+        )
+        proof = (
+            None
+            if reader.raw is None
+            else RetainedRowsProof.model_validate_json(
+                proof_path(mirror, fixed.manifest_sha256).read_bytes()
+            )
+        )
+        require_fixed_header_proof(reader, proof)
+        yield reader
+
+
+def retain_fixture_originals(batch, responses):
+    """Seed historic immutable originals through the actual native owner."""
     store, _, handle, database, mirror, directory = batch
-    references = [
-        ready_reference(store, plan, confirmed_partial=confirmed_partial) for plan in plans
-    ]
-    state = external_assessment.merge_ready(store, references, database=database)
-    assert state["failed"] == []
+    with fixed_native_reader(store, database, mirror) as reader:
+        proof = None if reader.raw is None else take_proof(mirror, reader.release.manifest_sha256)
+        with receipt_intake(reader, proof=proof) as intake:
+            inserted = intake.retain(responses)
+            build = intake.finish(build_id=f"historic-{uuid4().hex}", producer_git_commit="a" * 40)
+    assert build is not None
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=ReceiptSetHandoff.from_build(build),
+        directory=directory,
+        suffix=f"historic-{uuid4().hex}",
+    )
+    return inserted
+
+
+def publish_native(
+    *,
+    store,
+    database,
+    mirror,
+    handle,
+    handoff,
+    directory,
+    release_id=None,
+    suffix="machine",
+    retain_verified_readback=None,
+):
+    """Build one actual compact Market/Runs pair; hydrate only its real projections."""
 
     def while_held():
         verify_held(store, handle)
@@ -376,18 +499,58 @@ def integrate_ready_plans(batch, plans, suffix, *, confirmed_partial=False):
     base = read_pointer_snapshot(store)
     ready = finish_machine_retirement(store, base, while_held=while_held)
     with publisher.prepare_market_lake(
-        sqlite_path=database, mirror_root=mirror, store=store, base=base
+        sqlite_path=database,
+        mirror_root=mirror,
+        store=store,
+        base=base,
+        release_id=release_id,
+        receipt_set_handoff=handoff,
     ) as prepared:
-        staged, _ = publisher.stage_prepared_market_lake(prepared, store=store)
-        runs = directory / f"{suffix}.runs.sqlite"
+        staged, published = publisher.stage_prepared_market_lake(
+            prepared, store=store, retain_verified_readback=retain_verified_readback
+        )
+        fixed = resolve_release(
+            LocalMirrorSource(mirror),
+            staged.pointer.release_id,
+            manifest_sha256=staged.pointer.manifest_sha256,
+        )
+        runs = directory / f"{suffix}-{fixed.release_id}.runs.sqlite"
+        compact = directory / f"{suffix}-{fixed.release_id}.market.sqlite"
         publish_machine_generation(
-            runs,
-            release_id=staged.pointer.release_id,
-            release_sha256=staged.pointer.manifest_sha256,
+            runs, release_id=fixed.release_id, release_sha256=fixed.manifest_sha256
+        )
+        prepare_market_transfer(
+            prepared.source_snapshot,
+            compact,
+            release=fixed,
+            mirror=mirror,
+            bucket=None,
+            expected_seal_origin=prepared.export.store_origin,
         )
         publish_staged_machine(
-            store, lake=staged, market=database, runs=runs, while_held=while_held, base=ready
+            store, lake=staged, market=compact, runs=runs, while_held=while_held, base=ready
         )
+    refresh_native(store, database, mirror)
+    return published
+
+
+def integrate_ready_plans(batch, plans, suffix, *, confirmed_partial=False):
+    """Exercise merge, the shared publisher and readback without a source-only publisher."""
+    store, _, handle, database, mirror, directory = batch
+    references = [
+        ready_reference(store, plan, confirmed_partial=confirmed_partial) for plan in plans
+    ]
+    state, handoff = apply_native(store, references, database=database, mirror=mirror)
+    assert state["failed"] == []
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+        suffix=suffix,
+    )
     return external_assessment.verify_and_seal(
-        store, state, handle=handle, directory=directory / suffix
+        store, state, handle=handle, directory=directory / suffix, receipt_set=handoff
     )

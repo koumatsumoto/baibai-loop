@@ -10,8 +10,9 @@ import re
 import sqlite3
 import sys
 import time
+import uuid
 from collections.abc import Iterable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,14 @@ from baibai_engine.data_collection.providers.articles.contracts import (
 )
 from baibai_engine.data_collection.providers.jpx.receipt_store import (
     validate_receipts as validate_jpx_receipts,
+)
+from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+    FixedReceiptReader,
+    fixed_receipt_set,
+    receipt_header_identity,
+)
+from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
+    EQUITY_WEB_RECEIPT_HEADERS as RECEIPT_HEADERS,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
@@ -41,7 +50,21 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
 )
 from baibai_engine.storage.paths import MARKET_DB_PATH
+from baibai_engine.storage.snapshots.duck import lake_session
+from baibai_engine.storage.snapshots.identity import verified_git_commit
+from baibai_engine.storage.snapshots.keys import release_manifest_key
+from baibai_engine.storage.snapshots.objects import (
+    LakeObjectCache,
+    LakeObjectSource,
+    LocalMirrorSource,
+    open_lake_source,
+)
+from baibai_engine.storage.snapshots.release import LakeReleasePointer
+from baibai_engine.storage.snapshots.retained_rows import take_proof
 from baibai_engine.storage.sqlite.merge import MergeError
+from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+    read_lake_store_origin_from_connection,
+)
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError as MarketSchemaError
 from baibai_engine.storage.sqlite.source_cache.schema import (
     validate_current_schema as validate_market_schema,
@@ -59,7 +82,10 @@ from baibai_jobs.integration.edinet_metric_acceptance import (
     require_fixed_pair,
 )
 from baibai_jobs.integration.external_assessment_ready import available_ready
-from baibai_jobs.integration.external_assessments import merge_ready, verify_and_seal
+from baibai_jobs.integration.external_assessments import (
+    merge_ready_receipt_set,
+    verify_and_seal,
+)
 from baibai_jobs.integration.source_handoff import _JPX_COLLECTION, _replay
 from baibai_jobs.publication.jpx_verification import (
     capture_publication as capture_jpx_publication,
@@ -70,6 +96,8 @@ from baibai_jobs.publication.jpx_verification import (
 from baibai_jobs.publication.lease import _load_handle, verify_held
 from baibai_jobs.publication.machine_current import read_machine_current
 from baibai_jobs.publication.machine_origin import current_daily_run
+from baibai_jobs.publication.machine_pull import resolve_machine_lake
+from baibai_jobs.publication.receipt_set import ReceiptSetHandoff
 from baibai_jobs.publication.snapshot_publication import daily_external_readback_dir
 
 _NATIVE_EDINET_HANDOFF_SOURCES = frozenset({"edinet-list", "edinet-metrics", "edinet-facts"})
@@ -135,8 +163,77 @@ def apply(
     *,
     market: Path,
     asof: date,
+    mirror: Path = Path("stores"),
+    receipt_source: LakeObjectSource | None = None,
 ) -> dict[str, object]:
-    return _apply_plan(store, directory, market=market, asof=asof, plan=_read_plan(directory))
+    return _apply_plan(
+        store,
+        directory,
+        market=market,
+        asof=asof,
+        plan=_read_plan(directory),
+        mirror=mirror,
+        receipt_source=receipt_source,
+    )
+
+
+def _apply_external(
+    store: Boto3R2Store,
+    references: list[dict[str, str]],
+    *,
+    market: Path,
+    mirror: Path,
+    receipt_source: LakeObjectSource | None = None,
+) -> tuple[dict[str, Any] | None, ReceiptSetHandoff | None]:
+    """Use the verified hot Market, including when no external plan is pending."""
+    with closing(sqlite3.connect(market.resolve().as_uri() + "?mode=rw", uri=True)) as conn:
+        origin = read_lake_store_origin_from_connection(conn)
+        if origin is None:
+            # Fresh whole-Market bootstrap without source adoption is the only
+            # initial state that has not yet published a fixed origin.
+            if references or receipt_header_identity(conn)[0]:
+                raise LakePublishError("native receipt integration requires a fixed Market origin")
+            return None, None
+        fixed = resolve_machine_lake(
+            LocalMirrorSource(mirror),
+            LakeReleasePointer(
+                release_id=origin.release_id,
+                manifest_key=release_manifest_key(release_id=origin.release_id),
+                manifest_sha256=origin.release_manifest_sha256,
+            ),
+        )
+        raw = fixed_receipt_set(fixed)
+        if raw is None and receipt_header_identity(conn)[0]:
+            raise LakePublishError("empty native receipt graph contains unbound headers")
+        if raw is None and not references:
+            return None, None
+        proof = None if raw is None else take_proof(mirror, fixed.manifest_sha256)
+        if raw is not None and (proof is None or proof.dataset != RECEIPT_HEADERS.name):
+            raise LakePublishError("native receipt integration requires the fixed header proof")
+        with (
+            lake_session() as session,
+            nullcontext(receipt_source)
+            if receipt_source is not None
+            else open_lake_source(mirror=mirror, bucket=store.bucket) as source,
+        ):
+            state, prepared = merge_ready_receipt_set(
+                store,
+                references,
+                database=market,
+                reader=FixedReceiptReader(
+                    conn,
+                    session=session,
+                    cache=LakeObjectCache(root=mirror, source=source),
+                    release=fixed,
+                ),
+                proof=proof,
+                build_id=f"receipt-set-{uuid.uuid4().hex}",
+                producer_git_commit=verified_git_commit(),
+            )
+        return (
+            state if references else None,
+            None if prepared is None else ReceiptSetHandoff.from_build(prepared),
+        )
 
 
 def _apply_plan(
@@ -147,6 +244,8 @@ def _apply_plan(
     asof: date,
     plan: dict[str, Any],
     raw_acceptance: str | None = None,
+    mirror: Path = Path("stores"),
+    receipt_source: LakeObjectSource | None = None,
 ) -> dict[str, object]:
     if any(
         entry.get("source") in {"jquants-market", "jquants-financial"} for entry in plan["handoffs"]
@@ -227,8 +326,12 @@ def _apply_plan(
                 "recovery": recovery,
             }
         )
-    external = (
-        merge_ready(store, plan["external"], database=market) if plan.get("external") else None
+    external, receipt_set = _apply_external(
+        store,
+        plan.get("external", []),
+        market=market,
+        mirror=mirror,
+        receipt_source=receipt_source,
     )
     extractions = extract_saved_edinet(
         market,
@@ -247,6 +350,8 @@ def _apply_plan(
         "external": external,
         "external_failed": plan.get("external_failed", []),
     }
+    if receipt_set is not None:
+        report["receipt_set"] = receipt_set.model_dump(mode="json")
     jpx_bundles = [
         bundle_id
         for outcome in outcomes
@@ -346,6 +451,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("command", choices=("plan", "apply", "seal", "check"))
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--market", type=Path, default=MARKET_DB_PATH)
+    parser.add_argument("--mirror", type=Path, default=Path("stores"))
     parser.add_argument("--asof", type=date.fromisoformat)
     parser.add_argument("--summary", action="store_true", help="Log only apply counts")
     parser.add_argument("--lease-handle", type=Path)
@@ -531,6 +637,7 @@ def main(argv: list[str] | None = None) -> int:
                     asof=args.asof,
                     plan=plan,
                     raw_acceptance=os.environ.get("EDINET_METRICS_ACCEPTANCE"),
+                    mirror=args.mirror,
                 )
                 if args.summary:
                     print(json.dumps(_apply_summary(report), sort_keys=True), flush=True)
@@ -581,6 +688,9 @@ def main(argv: list[str] | None = None) -> int:
                         same_run_readback=readback_directory,
                         same_run_mirror=args.daily_mirror
                         if readback_directory is not None
+                        else None,
+                        receipt_set=ReceiptSetHandoff.model_validate(report["receipt_set"])
+                        if report.get("receipt_set") is not None
                         else None,
                     )
                 for outcome in report["handoffs"]:

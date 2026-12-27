@@ -7,7 +7,8 @@ from uuid import uuid4
 import pytest
 from tests.helpers.external_assessment_html import minkabu_html as html
 from tests.helpers.external_assessment_html import no_coverage_html
-from tests.helpers.external_assessment_responses import seed_response
+from tests.helpers.external_assessment_responses import response
+from tests.helpers.native_receipt_fixture import seed_native_receipts
 
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import (
     ParseError,
@@ -91,21 +92,17 @@ def test_alphanumeric_ticker():
 
 def test_l1_replay_preserves_each_distinct_receipt(tmp_path):
     db = tmp_path / "market.sqlite"
-    attempt = str(uuid4())
-    with closing(open_connection(db)) as conn:
-        seed_response(
-            conn,
-            attempt_id=attempt,
-            source="minkabu",
-            requested_ticker="7203",
-            role="page",
-            parent_receipt_id=None,
-            requested_url=minkabu.public_url("7203"),
-            received_at_utc=NOW,
-            selected_encoding="utf-8",
-            body=html().encode(),
-        )
-    assert rebuild_attempts(db, attempt_ids=[attempt]) == 1
+    original = response(
+        "minkabu",
+        "7203",
+        html().encode(),
+        url=minkabu.public_url("7203"),
+        received_at_utc=NOW,
+    )
+    open_connection(db).close()
+    save_observations(db, [parse(at=NOW - timedelta(days=1))])
+    mirror, _ = seed_native_receipts(db, [original], created_at=NOW)
+    assert rebuild_attempts(db, attempt_ids=[original.attempt_id], mirror=mirror) == 1
     assert save_observations(db, [parse()]) == 0
     later = parse(html(eps="7"), at=NOW + timedelta(days=1))
     assert save_observations(db, [later]) == 1

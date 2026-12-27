@@ -282,6 +282,19 @@ class LakeObjectCache:
         self.transfers.fetched_bytes += lake_object.bytes
         return path
 
+    def materialize_local(self, lake_object: LakeObject) -> Path:
+        """Require an operation's newly prepared object, never refill from remote."""
+        path = mirror_path(self.root, lake_object.key)
+        if (
+            not path.is_file()
+            or path.stat().st_size != lake_object.bytes
+            or sha256_file(path) != lake_object.sha256
+        ):
+            raise LakeObjectError(f"required prepared local lake object differs: {lake_object.key}")
+        self.transfers.reused_objects += 1
+        self.transfers.reused_bytes += lake_object.bytes
+        return path
+
     def _cached_identity_holds(self, path: Path, lake_object: LakeObject) -> bool:
         """Discard a damaged derived copy only when another source can refill it."""
 

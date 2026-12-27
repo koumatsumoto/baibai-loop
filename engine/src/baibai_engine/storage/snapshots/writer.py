@@ -42,6 +42,7 @@ from baibai_engine.storage.snapshots.keys import (
 from baibai_engine.storage.snapshots.models import (
     CoverageStatus,
     DatasetManifest,
+    L1DatasetSourceRef,
     LakeObject,
     ManifestTotals,
     NativeL1SourceRef,
@@ -54,8 +55,6 @@ from baibai_engine.storage.snapshots.models import (
     validate_dataset_contract,
 )
 from baibai_engine.storage.snapshots.retained_rows import (
-    RetainedRowsProof,
-    RowSetDigest,
     update_row_digest,
 )
 from baibai_engine.storage.snapshots.sources import sha256_file
@@ -210,7 +209,7 @@ def export_dataset_snapshot(
     source_snapshot: SealedSQLiteSnapshot,
     build_id: str | None = None,
     created_at: datetime | None = None,
-    native_source: NativeL1SourceRef | None = None,
+    native_source: L1DatasetSourceRef | NativeL1SourceRef | None = None,
     native_coverage_status: CoverageStatus | None = None,
     object_date_grain: Literal["day", "month"] | None = None,
     previous: DatasetManifest | None = None,
@@ -220,7 +219,7 @@ def export_dataset_snapshot(
     """Derive every partition of one dataset from the sealed snapshot.
 
     The sealed snapshot is passed in rather than captured here: it belongs to the
-    operation, and one export writes every dataset from one seal. Native lineage
+    operation, and one export writes every dataset from one seal. L1 lineage
     is supplied only for projections rebuilt from that fixed input in this operation.
 
     Existing binary source objects may be reused after comparison to this seal.
@@ -430,167 +429,15 @@ def export_dataset_snapshot(
         raise LakeBuildError(str(exc)) from exc
 
 
-def retain_dataset_snapshot(
-    *,
-    dataset: LakeDataset,
-    source_snapshot: SealedSQLiteSnapshot,
-    mirror_root: Path,
-    previous: DatasetManifest,
-    proof: RetainedRowsProof,
-    previous_manifest_sha256: str,
-    producer_git_commit: str,
-) -> LakeBuildReport | None:
-    """Reuse immutable Parquet objects, deriving a new manifest from this exact seal."""
-    if (
-        not dataset.has_binary_payload
-        or dataset.layer != "l1_source"
-        or proof.dataset != dataset.name
-        or proof.dataset_manifest_sha256 != previous_manifest_sha256
-        or proof.rows != previous.totals.rows
-    ):
-        return None
-    validate_dataset_contract(previous, dataset)
-    if any(
-        not isinstance(source, SQLiteSnapshotSourceRef)
-        or source.schema_version != source_snapshot.ref.schema_version
-        for part in previous.partitions
-        for source in part.sources
-    ):
-        return None
-    manifest_path = _mirror_path(
-        mirror_root, dataset_manifest_key(dataset=dataset.name, build_id=previous.build_id)
-    )
-    if sha256_file(manifest_path) != previous_manifest_sha256:
-        raise LakeBuildError("retained input manifest differs from its verified identity")
-    if hashlib.sha256(canonical_lake_model_bytes(previous)).hexdigest() != previous_manifest_sha256:
-        return None
-    if proof.observed_as_of != previous.data_as_of or previous.unavailable_dates:
-        return None
-    now = datetime.now(UTC)
-    build_id = f"{now:%Y%m%dT%H%M%SZ}-sqlite-{uuid.uuid4().hex[:8]}"
-    parts = {
-        tuple(int(part.values[name]) for name in previous.partition_by): part.model_copy(
-            update={"sources": (source_snapshot.ref,)}
-        )
-        for part in previous.partitions
-    }
-    new_objects = 0
-    with _open_immutable(source_snapshot.path) as connection:
-        _validate_sqlite_contract(connection, dataset)
-        origin = read_lake_store_origin_from_connection(connection)
-        if origin is None or origin.release_manifest_sha256 != proof.release_sha256:
-            return None
-        cutoff = previous.data_as_of.isoformat()
-        table = dataset.sqlite_table
-        column = dataset.date_column
-        scope = f"FROM {table} WHERE {column}<=?"
-        # A different prefix count proves change. Equality still requires all values.
-        count = connection.execute(f"SELECT COUNT(*) {scope}", (cutoff,)).fetchone()[0]  # nosec B608
-        if count != proof.rows:
-            return None
-        whole_count = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosec B608
-        coverage_status, coverage_start, data_as_of, population_count = _coverage_assessment(
-            connection, dataset
-        )
-        if (coverage_status, coverage_start, population_count) != (
-            previous.coverage_status,
-            previous.coverage_start,
-            previous.population_count,
-        ):
-            return None
-        days: tuple[date, ...] = ()
-        if whole_count != proof.rows:
-            # Only the existing receipt-owner day layout supports this optional append.
-            boundary = (previous.data_as_of.year, previous.data_as_of.month)
-            if (
-                dataset.name != "equity_web.source_responses"
-                or dataset.object_date_grain != "day"
-                or dataset.partition_by != ("year", "month")
-                or max(parts) != boundary
-            ):
-                return None
-            day_sql = f"SELECT DISTINCT {column} FROM {table} WHERE {column}>? ORDER BY {column}"  # nosec B608
-            days = tuple(
-                _iso_date(row[0], dataset=dataset) for row in connection.execute(day_sql, (cutoff,))
-            )
-            if not days or days[-1] != data_as_of or days[0] <= previous.data_as_of:
-                return None
-            if (days[0].year, days[0].month) == boundary and not proof.last_partition_daily:
-                return None
-        elif data_as_of != previous.data_as_of:
-            return None
-        started = _phase_progress(f"retain.{dataset.name}")
-        names = ", ".join(column.name for column in dataset.columns)
-        identity = RowSetDigest()
-        # The whole-column comparison uses one table scan, not a BLOB lookup per date key.
-        prefix_sql = f"SELECT {names} FROM {table} NOT INDEXED WHERE {column}<=?"  # nosec B608
-        identity.add(connection.execute(prefix_sql, (cutoff,)))
-        matches = identity.result() == (proof.rows, proof.row_sha256)
-        _phase_progress(f"retain.{dataset.name}", started)
-        if not matches:
-            return None
-        if days:
-            appended, new_objects = _append_new_receipt_days(
-                connection=connection,
-                dataset=dataset,
-                mirror_root=mirror_root,
-                build_id=build_id,
-                snapshot=source_snapshot,
-                days=days,
-            )
-            if (
-                sum(obj.rows for part in appended for obj in part.objects)
-                != whole_count - proof.rows
-            ):
-                raise LakeBuildError("receipt append does not cover the complete suffix")
-            for part in appended:
-                period = tuple(int(part.values[name]) for name in dataset.partition_by)
-                if (old := parts.get(period)) is not None:
-                    part = part.model_copy(update={"objects": old.objects + part.objects})
-                parts[period] = part
-    # The retained objects and any independently checked suffix describe this seal.
-    ordered = tuple(part for _, part in sorted(parts.items()))
-    manifest = previous.model_copy(
-        update={
-            "build_id": build_id,
-            "producer_git_commit": producer_git_commit,
-            "created_at": now,
-            "coverage_start": coverage_start,
-            "data_as_of": data_as_of,
-            "coverage_status": coverage_status,
-            "population_count": population_count,
-            "partitions": ordered,
-            "totals": ManifestTotals(
-                objects=sum(len(part.objects) for part in ordered),
-                bytes=sum(obj.bytes for part in ordered for obj in part.objects),
-                rows=sum(obj.rows for part in ordered for obj in part.objects),
-            ),
-        }
-    )
-    manifest_path = _mirror_path(
-        mirror_root, dataset_manifest_key(dataset=dataset.name, build_id=build_id)
-    )
-    _write_immutable(manifest_path, canonical_lake_model_bytes(manifest))
-    return LakeBuildReport(
-        manifest_path=manifest_path,
-        manifest=manifest,
-        partitions=len(manifest.partitions),
-        new_objects=new_objects,
-    )
-
-
-def _append_new_receipt_days(
+def _build_receipt_days(
     *,
     connection: sqlite3.Connection,
     dataset: LakeDataset,
-    mirror_root: Path,
-    build_id: str,
-    snapshot: SealedSQLiteSnapshot,
+    staging_root: Path,
+    sources: tuple[SourceRef, ...],
     days: tuple[date, ...],
-) -> tuple[tuple[PartitionManifest, ...], int]:
-    """Build and check only the strictly later days of a proved unchanged receipt prefix."""
-    started = _phase_progress(f"append.{dataset.name}")
-    staging_root = _workspace_path(mirror_root, "staging", build_id)
+) -> tuple[_BuiltPartition, ...]:
+    """Stream exact new rows in primary-key order, one physical object per UTC day."""
     staging_root.mkdir(parents=True)
     built = []
     for day in days:
@@ -602,32 +449,23 @@ def _append_new_receipt_days(
                 period=period,
                 staging_root=staging_root,
                 rows=_period_rows(connection, dataset, period, on=label),
-                sources=(snapshot.ref,),
+                sources=sources,
                 object_label=label,
             )
         )
-    new_objects = _promote_partitions(mirror_root, built)
     for day, item in zip(days, built, strict=True):
         obj = item.manifest.objects[0]
+        assert item.staged_path is not None
         _validate_parquet(
-            _mirror_path(mirror_root, obj.key),
+            item.staged_path,
             dataset=dataset,
             period=item.period,
             expected_rows=_period_rows(connection, dataset, item.period, on=day.isoformat()),
             expected_object=obj,
+            source_kind=parquet_source_kind(sources),
             unversioned=True,
         )
-    partitions = tuple(
-        PartitionManifest(
-            values=period_values(dataset, period),
-            objects=tuple(obj for item in group for obj in item.manifest.objects),
-            sources=(snapshot.ref,),
-        )
-        for period, group in groupby(built, key=lambda item: item.period)
-    )
-    shutil.rmtree(staging_root)
-    _phase_progress(f"append.{dataset.name}", started)
-    return partitions, new_objects
+    return tuple(built)
 
 
 def export_market_snapshot(

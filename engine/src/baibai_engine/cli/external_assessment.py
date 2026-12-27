@@ -13,7 +13,21 @@ from baibai_engine.machine_analysis.generation.runners.external_assessment impor
     external_assessment,
 )
 from baibai_engine.storage.paths import MARKET_DB_PATH
+from baibai_engine.storage.snapshots.objects import LakeCredentialError, LakeObjectError
+from baibai_engine.storage.snapshots.reader import LakeReadError
+from baibai_engine.storage.sqlite.source_cache.lake_origin import LakeStoreOriginError
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
+
+_READ_ERRORS = (
+    ValueError,
+    SQLiteSchemaError,
+    OSError,
+    sqlite3.Error,
+    LakeCredentialError,
+    LakeObjectError,
+    LakeReadError,
+    LakeStoreOriginError,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,6 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument(
         "--monex-eps-receipt-id", help="also read fiscal EPS from this exact retained Monex page"
     )
+    for command in (show, rebuild):
+        command.add_argument(
+            "--mirror", type=Path, help="the mirror used to hydrate the fixed Market"
+        )
+        command.add_argument(
+            "--bucket", help="read selected missing original objects from this bucket"
+        )
     return parser
 
 
@@ -44,8 +65,10 @@ def main(argv: list[str] | None = None, /) -> int:
         )
 
         try:
-            rebuilt = rebuild_attempts(args.db, attempt_ids=args.attempt_id)
-        except (ValueError, SQLiteSchemaError, OSError, sqlite3.Error):
+            rebuilt = rebuild_attempts(
+                args.db, attempt_ids=args.attempt_id, mirror=args.mirror, bucket=args.bucket
+            )
+        except _READ_ERRORS:
             print("error: external assessment raw rebuild failed", file=sys.stderr)
             return 1
         print(json.dumps({"status": "rebuilt", "observations_rebuilt": rebuilt}, sort_keys=True))
@@ -69,6 +92,8 @@ def main(argv: list[str] | None = None, /) -> int:
                 receipt_id=args.monex_eps_receipt_id,
                 ticker=args.ticker,
                 cutoff=args.cutoff,
+                mirror=args.mirror,
+                bucket=args.bucket,
             )
             print(
                 json.dumps(
@@ -81,6 +106,6 @@ def main(argv: list[str] | None = None, /) -> int:
                 )
             )
         return 0
-    except (ValueError, SQLiteSchemaError, OSError, sqlite3.Error) as error:
+    except _READ_ERRORS as error:
         print(f"error: external assessment read failed: {error}", file=sys.stderr)
         return 1

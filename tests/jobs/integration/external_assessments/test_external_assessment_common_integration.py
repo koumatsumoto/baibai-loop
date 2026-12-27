@@ -9,17 +9,20 @@ import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
+    FixtureReceiptSource,
     _plan,
     _stage,
+    apply_native,
     pair_responses,
     prepare_plan,
+    publish_native,
+    refresh_native,
 )
 from tests.helpers.external_assessment_publication import (
     independent_plans as independent_plans,
 )
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.external_assessment_responses import response
-from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_jobs.acquisition.external_assessments.staging as staging
@@ -43,18 +46,11 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
 )
 from baibai_engine.storage.snapshots.models import LakeObject
-from baibai_engine.storage.sqlite.source_cache.lake_origin import (
-    LakeStoreOrigin,
-    write_lake_store_origin,
-)
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.external_assessment_ready import load_ready, save_ready
 from baibai_jobs.integration.external_assessments import (
     VALUATION_DATASET,
-    merge_ready,
     verify_and_seal,
 )
-from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.external_assessment_verification import (
     history_digests as external_assessment_history_digests,
 )
@@ -90,13 +86,20 @@ def test_two_ready_sources_use_one_common_publication_and_keep_separate_verified
     store, selected, handle, database, mirror, directory = independent_plans
     references = ready_references(independent_plans)
     before = publisher._serving_pointer(store)
-    state = merge_ready(store, references, database=database)
+    state, handoff = apply_native(store, references, database=database, mirror=mirror)
     assert publisher._serving_pointer(store) == before
     assert state["failed"] == []
     # A separate source legitimately updates its facts in this same integration.
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute("UPDATE jquants_daily_bars SET close = close + 1")
-    published = seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    published = publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     object_serializations = []
     dump = LakeObject.model_dump
 
@@ -107,12 +110,24 @@ def test_two_ready_sources_use_one_common_publication_and_keep_separate_verified
     with monkeypatch.context() as patch:
         patch.setattr(LakeObject, "model_dump", count_explicit_object_serialization)
         results = verify_and_seal(
-            store, state, handle=handle, directory=directory / "common-readback"
+            store,
+            state,
+            handle=handle,
+            directory=directory / "common-readback",
+            receipt_set=handoff,
         )
     assert len(results) == 2
-    # Manifest entries are already typed and immutable. Comparing untouched
-    # external partitions never needs to serialize any graph's objects.
-    assert object_serializations == []
+    # Native receipt-set identity has to hash exact original descriptors. This
+    # must not serialize unrelated typed observations or other source graphs.
+    fixed = publisher._resolve_serving_release(
+        store, mirror, publisher._serving_pointer(store).pointer
+    )
+    raw_keys = {
+        obj.key
+        for part in fixed.dataset_manifest("equity_web.source_responses").partitions
+        for obj in part.objects
+    }
+    assert set(object_serializations) == raw_keys
     terminals = [
         staging.read_terminal(store, staging.read_plan(store, item["run_id"])) for item in selected
     ]
@@ -138,28 +153,37 @@ def test_common_seal_reuses_only_current_notice_and_exact_prior_origins(
             store, plan, 0, [("monex", "9432", "observed", raw[0].attempt_id, observed, 200)], raw
         )
         staging.save_new_plan(store, plan)
-        state = merge_ready(
-            store, [save_ready(store, prepare_plan(store, plan))], database=database
+        state, handoff = apply_native(
+            store, [save_ready(store, prepare_plan(store, plan))], database=database, mirror=mirror
         )
         assert not state["failed"]
-        seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+        publish_native(
+            store=store,
+            database=database,
+            mirror=mirror,
+            handle=handle,
+            handoff=handoff,
+            directory=directory,
+        )
         pointer = publisher._serving_pointer(store).pointer
         assert pointer is not None
         release = publisher._resolve_serving_release(store, mirror, pointer)
-        return state, release
+        return state, handoff, release
 
     earlier = RECEIVED - timedelta(days=1)
     old_day, new_day = (RECEIVED, earlier) if backfill else (earlier, RECEIVED)
-    state, prior = apply_at("historical-original-before", old_day)
-    verify_and_seal(store, state, handle=handle, directory=directory / "before-seal")
+    state, handoff, prior = apply_at("historical-original-before", old_day)
+    verify_and_seal(
+        store, state, handle=handle, directory=directory / "before-seal", receipt_set=handoff
+    )
     old = prior.dataset_manifest("equity_web.source_responses")
     old_objects = {obj for part in old.partitions for obj in part.objects}
-    state, current = apply_at("historical-original-next", new_day)
+    state, handoff, current = apply_at("historical-original-next", new_day)
     actual = current.dataset_manifest("equity_web.source_responses")
     objects = {obj for part in actual.partitions for obj in part.objects}
     assert old_objects < objects
     assert all((mirror / obj.key).is_file() for obj in objects)
-    assert state["source_history"][0][:2] == [2026, 9]
+    assert handoff.header_rows == 2
     gets = len(store.get_keys)
     capsys.readouterr()
     same_run_readback = directory / (current.manifest_sha256 if bound else "0" * 64)
@@ -170,12 +194,12 @@ def test_common_seal_reuses_only_current_notice_and_exact_prior_origins(
         directory=directory / "after-seal",
         same_run_readback=same_run_readback,
         same_run_mirror=mirror,
+        receipt_set=handoff,
     )
     assert result[0]["readback"] == "verified"
     raw_downloads = set(store.get_keys[gets:]) & {obj.key for obj in objects}
-    # No actual publisher GET was retained by this fixture, so the new raw object
-    # must be downloaded; valid current notice may avoid only prior immutable bytes.
-    assert raw_downloads == {obj.key for obj in (objects - old_objects if bound else objects)}
+    # The old unselected original is never read; the selected new one is read back.
+    assert raw_downloads == {obj.key for obj in objects - old_objects}
     lines = [
         line.removeprefix("external seal readback: ")
         for line in capsys.readouterr().err.splitlines()
@@ -183,10 +207,7 @@ def test_common_seal_reuses_only_current_notice_and_exact_prior_origins(
     ]
     assert len(lines) == 1
     transfers = json.loads(lines[0])
-    assert transfers["prior_mirror_objects"] == (len(old_objects) if bound else 0)
-    assert transfers["prior_mirror_bytes"] == (
-        sum(obj.bytes for obj in old_objects) if bound else 0
-    )
+    assert transfers["prior_mirror_objects"] == transfers["prior_mirror_bytes"] == 0
     actual_objects = {
         obj.key: obj.bytes
         for manifest in current.dataset_manifests.values()
@@ -201,7 +222,7 @@ def test_common_seal_reuses_only_current_notice_and_exact_prior_origins(
 
 
 def test_common_integration_replays_frozen_monex_v4_with_or_without_reference_eps(publication):
-    store, previous, _, database, _, _ = publication
+    store, previous, handle, database, mirror, directory = publication
     references = []
     originals = []
     for ticker, lower in [("7203", ""), ("6758", monex_eps_section())]:
@@ -245,15 +266,27 @@ def test_common_integration_replays_frozen_monex_v4_with_or_without_reference_ep
         references.append(save_ready(store, prepare_plan(store, plan)))
         originals.append(original)
 
-    state = merge_ready(store, references, database=database)
+    state, handoff = apply_native(store, references, database=database, mirror=mirror)
     assert state["failed"] == []
     assert [
         (p["reference"], p["rows_added"], p["source_responses_added"]) for p in state["plans"]
     ] == [(ref, 1, 1) for ref in references]
     assert set(state["selected_digests"]) == {x.receipt_id for x in originals}
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     legacy, extended = [
         read_monex_eps(
-            database, receipt_id=x.receipt_id, ticker=x.requested_ticker, cutoff=RECEIVED
+            database,
+            receipt_id=x.receipt_id,
+            ticker=x.requested_ticker,
+            cutoff=RECEIVED,
+            mirror=mirror,
         ).reference_eps
         for x in originals
     ]
@@ -266,8 +299,17 @@ def test_common_readback_failure_never_repairs_sqlite_or_seals_any_terminal(
     independent_plans, monkeypatch
 ):
     store, selected, handle, database, mirror, directory = independent_plans
-    state = merge_ready(store, ready_references(independent_plans), database=database)
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    state, handoff = apply_native(
+        store, ready_references(independent_plans), database=database, mirror=mirror
+    )
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     before = database.read_bytes()
 
     def reject(*args, **kwargs):
@@ -279,7 +321,13 @@ def test_common_readback_failure_never_repairs_sqlite_or_seals_any_terminal(
     )
     for _ in range(2):
         with pytest.raises(ValueError, match="independent readback"):
-            verify_and_seal(store, state, handle=handle, directory=directory / "failed-readback")
+            verify_and_seal(
+                store,
+                state,
+                handle=handle,
+                directory=directory / "failed-readback",
+                receipt_set=handoff,
+            )
         assert database.read_bytes() == before
         assert all(
             staging.read_terminal(store, staging.read_plan(store, item["run_id"])) is None
@@ -312,10 +360,23 @@ def test_explicit_partial_confirmation_keeps_access_halt_and_exact_partial_termi
     with pytest.raises(ValueError, match="explicit confirmed partial"):
         prepare_plan(store, plan)
     reference = save_ready(store, prepare_plan(store, plan, confirmed_partial=True))
-    state = merge_ready(store, [reference], database=database)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
     assert state["failed"] == []
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "partial-common-readback")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    verify_and_seal(
+        store,
+        state,
+        handle=handle,
+        directory=directory / "partial-common-readback",
+        receipt_set=handoff,
+    )
     terminal = staging.read_terminal(store, plan)
     assert terminal["state_counts"]["failure"] == 1
     assert terminal["observations"] == 1
@@ -346,13 +407,29 @@ def test_failed_decode_in_another_month_keeps_originals_and_does_not_block_healt
     good = ready_references(independent_plans)[1]
     june = {(VALUATION_DATASET, 2026, 6)}
     typed_before = external_assessment_history_digests(database, partitions=june)
-    state = merge_ready(store, [bad_ref, good], database=database)
+    state, handoff = apply_native(store, [bad_ref, good], database=database, mirror=mirror)
     assert len(state["failed"]) == 1
     assert len(state["plans"]) == 1
-    assert any(month == 6 for _, month, _ in state["source_history"])
+    assert handoff is not None
+    with closing(sqlite3.connect(database)) as conn:
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM equity_web_receipt_headers WHERE received_on LIKE '2026-06-%'"
+            ).fetchone()[0]
+            >= 1
+        )
     assert external_assessment_history_digests(database, partitions=june) == typed_before
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
-    results = verify_and_seal(store, state, handle=handle, directory=directory / "mixed-readback")
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    results = verify_and_seal(
+        store, state, handle=handle, directory=directory / "mixed-readback", receipt_set=handoff
+    )
     assert len(results) == 1
     assert results[0]["readback"] == "verified"
     assert staging.read_terminal(store, failed) is None
@@ -411,16 +488,30 @@ def test_invalid_raw_container_keeps_retained_originals_and_allows_healthy_sourc
     store.store_object(key, payload, content_type="application/gzip")
     june = {(VALUATION_DATASET, 2026, 6)}
     typed_before = external_assessment_history_digests(database, partitions=june)
-    state = merge_ready(store, [bad, good], database=database)
+    state, handoff = apply_native(store, [bad, good], database=database, mirror=mirror)
     assert state["failed"] == [{"reference": bad, "reason": "ValueError"}]
     assert [entry["reference"] for entry in state["plans"]] == [good]
     assert receipts[0] in state["selected_digests"]
     assert receipts[1] not in state["selected_digests"]
-    assert any(month == 6 for _, month, _ in state["source_history"])
+    assert handoff is not None
+    with closing(sqlite3.connect(database)) as conn:
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM equity_web_receipt_headers WHERE received_on LIKE '2026-06-%'"
+            ).fetchone()[0]
+            >= 1
+        )
     assert external_assessment_history_digests(database, partitions=june) == typed_before
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     results = verify_and_seal(
-        store, state, handle=handle, directory=directory / "container-readback"
+        store, state, handle=handle, directory=directory / "container-readback", receipt_set=handoff
     )
     assert len(results) == 1
     assert results[0]["readback"] == "verified"
@@ -447,7 +538,7 @@ def test_kabumap_fresh_score_readback_with_a_separate_tradingview_update(
     )
     staging.save_new_plan(store, plan)
     reference = save_ready(store, prepare_plan(store, plan))
-    state = merge_ready(store, [reference], database=database)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
     assert state["failed"] == []
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute(
@@ -467,15 +558,22 @@ def test_kabumap_fresh_score_readback_with_a_separate_tradingview_update(
                 )
             ],
         )
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     fresh = directory / "kabumap-fresh-readback"
     assert not fresh.exists()
     if unexpected_score:
         with pytest.raises(LakePublishError, match="unrelated external"):
-            verify_and_seal(store, state, handle=handle, directory=fresh)
+            verify_and_seal(store, state, handle=handle, directory=fresh, receipt_set=handoff)
         assert staging.read_terminal(store, plan) is None
         return
-    results = verify_and_seal(store, state, handle=handle, directory=fresh)
+    results = verify_and_seal(store, state, handle=handle, directory=fresh, receipt_set=handoff)
     assert results[0]["readback"] == "verified"
     assert staging.read_terminal(store, plan)["observations"] == 1
     assert any("quants_score_observations" in str(path) for path in fresh.rglob("*.parquet"))
@@ -485,24 +583,23 @@ def test_terminal_failure_resumes_only_pending_source_from_fresh_hydration(
     independent_plans, monkeypatch
 ):
     import baibai_jobs.integration.external_assessments as integration
-    from baibai_engine.storage.snapshots.duck import lake_session
-    from baibai_engine.storage.snapshots.hydrate import dehydrate_market_store, hydrate_market_store
-    from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
-    from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
-    from baibai_jobs.integration.external_assessment_ready import available_ready
-    from baibai_jobs.publication.public_page_verification import (
-        history_digests as equity_web_history_digests,
+    from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
+        receipt_header_identity,
     )
+    from baibai_jobs.integration.external_assessment_ready import available_ready
+    from baibai_jobs.publication.machine_pull import pull_current_machine
 
     store, selected, handle, database, mirror, directory = independent_plans
-    before = publisher._serving_pointer(store).pointer
-    metadata = directory / "retained-metadata.sqlite"
-    backup_to_new_file(database, metadata)
-    base = publisher._resolve_serving_release(store, mirror, before)
-    dehydrate_market_store(metadata, release=base, catalog=LAKE_DATASETS)
     references = ready_references(independent_plans)
-    state = merge_ready(store, references, database=database)
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    state, handoff = apply_native(store, references, database=database, mirror=mirror)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     put = integration.put_private
     failed_key = staging.prefix(selected[1]["run_id"]) + "/published.json"
 
@@ -513,52 +610,55 @@ def test_terminal_failure_resumes_only_pending_source_from_fresh_hydration(
 
     monkeypatch.setattr(integration, "put_private", fail_second)
     with pytest.raises(LakePublishError, match="terminal response"):
-        verify_and_seal(store, state, handle=handle, directory=directory / "first-readback")
+        verify_and_seal(
+            store, state, handle=handle, directory=directory / "first-readback", receipt_set=handoff
+        )
     first_key = staging.prefix(selected[0]["run_id"]) + "/published.json"
     first_terminal = store.values[first_key].body
     assert failed_key not in store.values
     history = external_assessment_history_digests(database)
-    originals = equity_web_history_digests(database, months={(2026, 9)})
+    with closing(sqlite3.connect(database)) as conn:
+        originals = receipt_header_identity(conn)
 
     # A replacement runner starts from retained metadata, not this attempt's mutable DB.
     fresh = directory / "fresh.sqlite"
-    fresh.write_bytes(metadata.read_bytes())
     fresh_mirror = directory / "fresh-mirror"
-    current = publisher._serving_pointer(store).pointer
-    fixed = publisher._resolve_serving_release(store, fresh_mirror, current)
-    for manifest in fixed.dataset_manifests.values():
-        for partition in manifest.partitions:
-            for obj in partition.objects:
-                publisher._fetch(store, fresh_mirror, obj.key, expected_sha256=obj.sha256)
-    with lake_session() as session:
-        hydrate_market_store(
-            session,
-            release=fixed,
-            cache=LakeObjectCache(root=fresh_mirror, source=LocalMirrorSource(fresh_mirror)),
-            store=fresh,
-            dataset_names=fixed.dataset_names(),
-            catalog=LAKE_DATASETS,
-        )
+    with pull_current_machine(store, FixtureReceiptSource(store), directory=directory) as pulled:
+        fresh.write_bytes(pulled.market.read_bytes())
+    refresh_native(store, fresh, fresh_mirror)
     assert external_assessment_history_digests(fresh) == history
-    assert equity_web_history_digests(fresh, months={(2026, 9)}) == originals
+    with closing(sqlite3.connect(fresh)) as conn:
+        assert receipt_header_identity(conn) == originals
     pending, failed = available_ready(store)
     assert failed == []
     assert pending == references[1:]
-    resumed = merge_ready(store, pending, database=fresh)
+    resumed, resumed_handoff = apply_native(store, pending, database=fresh, mirror=fresh_mirror)
     assert resumed["failed"] == []
     assert resumed["plans"][0]["rows_added"] == 0
     assert resumed["plans"][0]["source_responses_added"] == 0
-    seed_market_lake_fixture(sqlite_path=fresh, mirror_root=fresh_mirror, store=store)
+    publish_native(
+        store=store,
+        database=fresh,
+        mirror=fresh_mirror,
+        handle=handle,
+        handoff=resumed_handoff,
+        directory=directory,
+    )
     monkeypatch.setattr(integration, "put_private", put)
     result = verify_and_seal(
-        store, resumed, handle=handle, directory=directory / "resumed-readback"
+        store,
+        resumed,
+        handle=handle,
+        directory=directory / "resumed-readback",
+        receipt_set=resumed_handoff,
     )
     assert len(result) == 1
     assert result[0]["source"] == "kabumap"
     assert result[0]["readback"] == "verified"
     assert store.values[first_key].body == first_terminal
     assert external_assessment_history_digests(fresh) == history
-    assert equity_web_history_digests(fresh, months={(2026, 9)}) == originals
+    with closing(sqlite3.connect(fresh)) as conn:
+        assert receipt_header_identity(conn) == originals
     assert available_ready(store) == ([], [])
 
 
@@ -570,8 +670,15 @@ def test_terminal_acknowledgement_loss_does_not_reopen_a_verified_source(
 
     store, selected, handle, database, mirror, directory = independent_plans
     reference = ready_references(independent_plans)[0]
-    state = merge_ready(store, [reference], database=database)
-    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
     put = integration.put_private
 
     def saved_then_lost(*args, **kwargs):
@@ -580,7 +687,9 @@ def test_terminal_acknowledgement_loss_does_not_reopen_a_verified_source(
 
     monkeypatch.setattr(integration, "put_private", saved_then_lost)
     with pytest.raises(LakePublishError, match="acknowledgement lost"):
-        verify_and_seal(store, state, handle=handle, directory=directory / "lost-ack")
+        verify_and_seal(
+            store, state, handle=handle, directory=directory / "lost-ack", receipt_set=handoff
+        )
     plan = staging.read_plan(store, selected[0]["run_id"])
     assert staging.read_terminal(store, plan)["readback"] == "verified"
     pending, failed = available_ready(store)
@@ -597,31 +706,30 @@ def test_terminal_acknowledgement_loss_does_not_reopen_a_verified_source(
         LakePublishError("R2 is only text in this source-contract error"),
     ],
 )
-def test_external_source_failure_scope_uses_error_type(tmp_path, monkeypatch, boundary, error):
+def test_external_source_failure_scope_uses_error_type(publication, monkeypatch, boundary, error):
     import baibai_jobs.integration.external_assessment_ready as ready
     import baibai_jobs.integration.external_assessments as integration
 
-    store = MemoryR2Store()
+    store, _, _, database, mirror, _ = publication
+    if boundary == "ready":
+        store = MemoryR2Store()
     reference = {"key": "coordination/external-assessment/run/ready-fixed.json", "sha256": "a" * 64}
     store.store_object(reference["key"], b"{}")
 
     def reject(*args, **kwargs):
         raise error
 
-    database = tmp_path / "market.sqlite"
     if boundary == "ready":
         monkeypatch.setattr(ready, "read_plan", reject)
         expected = {"run_id": "run", "reason": "LakePublishError"}
     else:
-        with closing(open_connection(database)) as conn, conn:
-            write_lake_store_origin(conn, LakeStoreOrigin("base", "b" * 64))
         monkeypatch.setattr(integration, "load_ready", reject)
         expected = {"reference": reference, "reason": "LakePublishError"}
 
     def invoke():
         if boundary == "ready":
             return ready.available_ready(store)[1]
-        return integration.merge_ready(store, [reference], database=database)["failed"]
+        return apply_native(store, [reference], database=database, mirror=mirror)[0]["failed"]
 
     if type(error) is not LakePublishError:
         with pytest.raises(type(error)):

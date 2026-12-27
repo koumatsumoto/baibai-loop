@@ -66,6 +66,7 @@ _MACHINE_PUBLICATION_STEPS = (
     "Release publication lease",
 )
 US_ONLY_RUN_TITLE = "us-market-only"
+RECEIPT_STORAGE_CUTOVER_TITLE = "receipt-storage-cutover"
 
 
 class WatchdogInputError(ValueError):
@@ -195,11 +196,11 @@ def parse_runs(payload: object, *, jp_daily: bool = False) -> tuple[WorkflowRun,
         if not isinstance(run_number, int) or isinstance(run_number, bool):
             raise WatchdogInputError("run run_number must be an integer")
         event = str(entry.get("event", "unknown"))
-        # A US-only dispatch never runs JP, even while its jobs have not appeared.
+        # These explicit dispatches never run ordinary JP daily, even before jobs appear.
         if (
             jp_daily
             and event == "workflow_dispatch"
-            and entry.get("display_title") == US_ONLY_RUN_TITLE
+            and entry.get("display_title") in (US_ONLY_RUN_TITLE, RECEIPT_STORAGE_CUTOVER_TITLE)
         ):
             continue
         created_at = _parse_instant(entry.get("created_at"), field="created_at")
