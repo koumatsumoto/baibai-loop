@@ -49,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--subject",
         action="append",
         required=True,
-        help="JP code or exact US L2 instrument ID; repeat to compare one model",
+        help="JP code or exact US L2 instrument ID; repeat within one fixed generation",
     )
     evidence.add_argument(
         "--model", help="only this model on the exact subject (no shared context)"
@@ -532,6 +532,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         evidence_notes,
         market_context_evidence_roles,
     )
+    from baibai_engine.machine_analysis.generation.contracts import research_subjects
     from baibai_engine.machine_analysis.generation.query import (
         read_research_model_inputs,
         stream_generation_subjects,
@@ -549,8 +550,8 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
     multiple = len(subjects) > 1
     if len(set(subjects)) != len(subjects):
         raise ValueError("duplicate evidence subjects")
-    if multiple and (args.model is None or edinet_options):
-        raise ValueError("multiple subjects require --model without optional EDINET source reads")
+    if multiple and edinet_options:
+        raise ValueError("multiple subjects cannot use optional EDINET source reads")
     if edinet_options and (args.market != "JP" or args.model not in (None, "company_financials")):
         raise ValueError("optional EDINET source reads apply only to Japanese company financials")
     if args.model is None:
@@ -561,17 +562,49 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         )
         if scope is None:
             raise ValueError("generation not found for the requested market")
-        subject = subjects[0]
-        if not any(model.subject == subject for model in scope.models):
+        observed = {model.subject for model in scope.models}
+        if any(subject not in observed for subject in subjects):
             raise ValueError("no saved issuer observation for this subject")
+
+        def issuer_notes(subject: str, models: tuple[GeneratedModel, ...]) -> dict[str, object]:
+            return {
+                **evidence_notes(scope, scope.result("company_financials", subject)),
+                **market_context_evidence_roles(
+                    scope, subject=subject, models=models, shared_read=True
+                ),
+            }
+
+        if multiple:
+            # Share exact owner rows only once. Use the L2 closure to avoid
+            # attributing one requested issuer's industry context to another.
+            entries = []
+            for subject in subjects:
+                observation_subjects = research_subjects(scope, (subject,))
+                included = set(observation_subjects)
+                entries.append(
+                    {
+                        "subject": subject,
+                        "observation_subjects": observation_subjects,
+                        **issuer_notes(
+                            subject,
+                            tuple(model for model in scope.models if model.subject in included),
+                        ),
+                    }
+                )
+            return {
+                "market": scope.market,
+                **scope.model_dump(
+                    mode="json",
+                    include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
+                ),
+                "subjects": entries,
+            }
+        subject = subjects[0]
         financial = scope.result("company_financials", subject)
         return {
             "market": scope.market,
             "subject": subject,
-            **evidence_notes(scope, financial),
-            **market_context_evidence_roles(
-                scope, subject=subject, models=scope.models, shared_read=True
-            ),
+            **issuer_notes(subject, scope.models),
             **(
                 _edinet_research_evidence(
                     scope, financial, include_cash=args.edinet_cash_flow, requests=requests

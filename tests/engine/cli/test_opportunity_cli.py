@@ -161,10 +161,16 @@ def test_multiple_subject_evidence_keeps_exact_observation_and_missing_state(
     }
     if market == "JP":
         assert rows[0]["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
+    assert main([*args, "--subject", second, "--subject", first]) == 0
+    full = json.loads(capsys.readouterr().out)
+    assert [row["subject"] for row in full["subjects"]] == [second, first]
+    assert {row["subject"] for row in full["models"]} == {first, second}
     assert main([*args, *subjects]) == 1
-    assert "multiple subjects require --model" in capsys.readouterr().err
+    unavailable = capsys.readouterr()
+    assert not unavailable.out
+    assert "no saved issuer observation" in unavailable.err
     assert main([*args, *subjects, *model, "--edinet-cash-flow"]) == 1
-    assert "multiple subjects require --model" in capsys.readouterr().err
+    assert "multiple subjects cannot use optional EDINET source reads" in capsys.readouterr().err
     assert main([*args, *model, "--subject", second, "--subject", second.lower()]) == 1
     duplicate = capsys.readouterr()
     assert not duplicate.out

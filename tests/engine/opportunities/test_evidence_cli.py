@@ -1,6 +1,7 @@
 """L3 reads one issuer and its L2 industry/macro context from the same Runs snapshot."""
 
 import json
+import sqlite3
 from datetime import UTC, date, datetime
 from hashlib import sha256
 
@@ -451,3 +452,204 @@ def test_older_same_scope_interim_balance_filing_is_identified_in_named_evidence
         observed = result["observation"] if options else result["models"][0]
         assert observed == financial.model_dump(mode="json")
     assert runs.read_bytes() == before
+
+
+@pytest.mark.parametrize("market", ["JP", "US"])
+def test_full_multi_evidence_restores_each_issuer_and_owned_context_once(
+    tmp_path, monkeypatch, capsys, market
+):
+    from baibai_engine.machine_analysis.generation import query
+
+    seed = generation()
+    if market == "JP":
+        first, second, missing, unrelated = "123A", "5678", "9999", "2468"
+    else:
+        first, second, missing, unrelated = (
+            "us:provider:A",
+            "us:provider:a",
+            "us:provider:missing",
+            "us:provider:unrelated",
+        )
+    sector_a, sector_b, ancestor, outside = "SECA", "SECB", "ANCE", "OUTS"
+    financial = seed.result("company_financials", "1234")
+    shared = seed.result("market_context", "market")
+    assert financial is not None
+    assert shared is not None
+    financials = tuple(
+        financial.model_copy(
+            update={
+                "subject": subject,
+                "payload": {
+                    "earnings_price": {"price_date": price},
+                    "expected_price_date": "2026-10-23",
+                    "financial": {"fcf_yield": 0.10, "ocf_yield": 0.2, "pcfr": 5.0},
+                },
+            }
+        )
+        for subject, price in ((first, "2026-10-22"), (second, "2026-10-23"))
+    )
+    issuer_contexts = tuple(
+        GeneratedModel(
+            subject=subject,
+            model_id="market_context",
+            calculation_revision="v1",
+            payload={
+                "master": {"sector_33": industry, "snapshot_date": "2026-10-24"},
+                "price": {"source": subject},
+                **(
+                    {"listed_successor_plan": {"conditions": ["approval"]}}
+                    if subject == first
+                    else {}
+                ),
+            },
+        )
+        for subject, industry in ((first, "銀行業"), (second, "機械"))
+    )
+    sector_models = tuple(
+        shared.model_copy(update={"subject": subject, "payload": {"sector": subject}})
+        for subject in (sector_a, sector_b, ancestor, outside)
+    )
+    models = (
+        *financials,
+        *issuer_contexts,
+        shared,
+        *sector_models,
+        financial.model_copy(update={"subject": unrelated}),
+    )
+    plan = {
+        first: GenerationSubject(
+            scope="stock",
+            model_ids=("company_financials", "market_context"),
+            related_subjects=(sector_a,),
+        ),
+        second: GenerationSubject(
+            scope="stock",
+            model_ids=("company_financials", "market_context"),
+            related_subjects=(sector_b,),
+        ),
+        missing: GenerationSubject(scope="stock", model_ids=("company_financials",)),
+        unrelated: GenerationSubject(scope="stock", model_ids=("company_financials",)),
+        sector_a: GenerationSubject(
+            scope="sector", model_ids=("market_context",), related_subjects=(ancestor,)
+        ),
+        sector_b: GenerationSubject(scope="sector", model_ids=("market_context",)),
+        ancestor: GenerationSubject(scope="sector", model_ids=("market_context",)),
+        outside: GenerationSubject(scope="sector", model_ids=("market_context",)),
+        "market": GenerationSubject(scope="market", model_ids=("market_context",)),
+    }
+    fixed = seed.model_copy(update={"market": market, "subject_plan": plan, "models": models})
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    # Unselected corrupt rows must not be decoded or leak into another issuer's slice.
+    with sqlite3.connect(runs) as db:
+        db.execute(
+            "UPDATE generated_model SET payload_gzip=? WHERE subject IN (?, ?)",
+            (b"invalid", unrelated, outside),
+        )
+    original = runs.read_bytes()
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        market,
+        "--generation-id",
+        fixed.generation_id,
+    ]
+    calls = []
+    read = query.read_research_model_inputs
+
+    def counted(*args, **kwargs):
+        calls.append(tuple(kwargs["targets"]))
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(query, "read_research_model_inputs", counted)
+    monkeypatch.setattr(
+        r2, "Boto3R2Store", lambda **_: pytest.fail("ordinary full evidence must be local")
+    )
+    single = {}
+    for subject in (first, second):
+        assert main([*args, "--subject", subject]) == 0
+        single[subject] = json.loads(capsys.readouterr().out)
+    calls.clear()
+    for order in ((second, first), (first, second)):
+        assert main([*args, "--subject", order[0], "--subject", order[1]]) == 0
+        assert calls.pop() == order
+        assert not calls
+        batch = json.loads(capsys.readouterr().out)
+        entries = batch.pop("subjects")
+        assert [entry["subject"] for entry in entries] == list(order)
+        assert {row["subject"] for row in batch["models"]} == set(plan) - {
+            missing,
+            unrelated,
+            outside,
+        }
+        assert len({(row["subject"], row["model_id"]) for row in batch["models"]}) == len(
+            batch["models"]
+        )
+        for entry in entries:
+            subject = entry["subject"]
+            closure = set(entry.pop("observation_subjects"))
+            assert closure == (
+                {first, sector_a, ancestor, "market"}
+                if subject == first
+                else {second, sector_b, "market"}
+            )
+            restored = {
+                **batch,
+                **entry,
+                "subject_plan": {
+                    key: value for key, value in batch["subject_plan"].items() if key in closure
+                },
+                "models": [row for row in batch["models"] if row["subject"] in closure],
+            }
+            assert restored == single[subject]
+    assert runs.read_bytes() == original
+    # Missing, shared target or normalized duplicate must not emit partial JSON.
+    for subject, reason in (
+        (missing, "no saved issuer observation"),
+        ("9998" if market == "JP" else "us:provider:absent", "no saved issuer observation"),
+        (sector_a, "shared context instead of a stock"),
+        (first.lower() if market == "JP" else first, "duplicate evidence subjects"),
+    ):
+        assert main([*args, "--subject", first, "--subject", subject]) == 1
+        out = capsys.readouterr()
+        assert not out.out
+        assert reason in out.err
+    calls.clear()
+    for option in (
+        ["--edinet-cash-flow"],
+        ["--edinet-source-field", "jppfs_cor:PurchaseOfSoftwareInvCF", "InterimDuration"],
+    ):
+        assert main([*args, "--subject", first, "--subject", second, *option]) == 1
+        out = capsys.readouterr()
+        assert not out.out
+        assert "optional EDINET source reads" in out.err
+    assert not calls
+    for flag, value in (
+        ("--market", "US" if market == "JP" else "JP"),
+        ("--generation-id", "absent"),
+    ):
+        wrong = list(args)
+        wrong[wrong.index(flag) + 1] = value
+        # The requested identifier must be syntactically valid in the chosen market.
+        targets = (
+            (first, second) if flag == "--generation-id" or market == "JP" else ("1234", "5678")
+        )
+        assert main([*wrong, "--subject", targets[0], "--subject", targets[1]]) == 1
+        out = capsys.readouterr()
+        assert not out.out
+        assert "generation not found for the requested market" in out.err
+    # A chosen corrupt payload is different: the entire batch must fail.
+    with sqlite3.connect(runs) as db:
+        db.execute(
+            "UPDATE generated_model SET payload_gzip=? WHERE subject=? AND model_id=?",
+            (b"invalid", first, "company_financials"),
+        )
+    corrupted = runs.read_bytes()
+    assert main([*args, "--subject", second, "--subject", first]) == 1
+    out = capsys.readouterr()
+    assert not out.out
+    assert "Not a gzipped file" in out.err
+    assert runs.read_bytes() == corrupted
