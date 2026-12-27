@@ -1151,6 +1151,206 @@ def test_jt_nil_remains_missing_and_jgaap_bond_redemption_keeps_sign():
         ] == expected
 
 
+@pytest.mark.parametrize(
+    ("doc", "ticker", "standard", "start", "end", "has_clock", "fact_key", "amount"),
+    [
+        (
+            "S100Z3JA",
+            "3439",
+            "Japan GAAP",
+            "2025-07-01",
+            "2026-06-30",
+            False,
+            "reported_capital_allocation_facts",
+            -50_000_000,
+        ),
+        (
+            "S100YG7Z",
+            "6803",
+            "IFRS",
+            "2025-04-01",
+            "2026-03-31",
+            True,
+            "reported_combined_equipment_facts",
+            -151_000_000,
+        ),
+    ],
+)
+def test_annual_only_research_reads_selected_retained_type5_original(
+    tmp_path, monkeypatch, capsys, doc, ticker, standard, start, end, has_clock, fact_key, amount
+):
+    # The amounts are from the documented type=5 excerpts; the ZIP, added
+    # identity and receipt/filing clocks here are fixture inputs, not production.
+    store, lists, native = native_edinet_store(tmp_path, monkeypatch)
+    raw = _quoted_statement_excerpt(
+        doc,
+        identity={
+            "EDINETCode": "E00000",
+            "SecurityCode": ticker + "0",
+            "AccountingStandards": standard,
+            "WhetherConsolidatedFinancialStatementsArePrepared": "true",
+        },
+        periods={"CurrentFiscalYearStartDate": start, "CurrentFiscalYearEndDate": end},
+    )
+    original = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+    if not has_clock:
+        original = NativeArchive(
+            original.metadata.model_copy(update={"received_at_utc": None}), raw
+        )
+    decoy = NativeArchive.from_response(
+        doc, 1, EdinetResponse(AT, csv_archive("要素ID\t値\nother\t99"))
+    )
+    archives = native.publish((original, decoy))
+    snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
+    financial = GeneratedModel(
+        model_id="company_financials",
+        subject=ticker,
+        calculation_revision="retained-annual-fixture",
+        payload={
+            "financial": {
+                # The distinct latest J-Quants scope does not select the EDINET scope.
+                "consolidation_basis": "non_consolidated",
+                "edinet_document_type": "120",
+                "edinet_source_doc_id": doc,
+                "edinet_source_submit_datetime": "2026-12-09 12:00",
+                "edinet_reported_flows": {
+                    "source_doc_id": doc,
+                    "consolidation_basis": "consolidated",
+                    "period_kind": "annual",
+                    "filing_fiscal_period": {"start": start, "end": end},
+                },
+            }
+        },
+    )
+    g = generation()
+    g = g.model_copy(
+        update={
+            "as_of": AT.date(),
+            "evaluation_time": AT,
+            "inputs": {**g.inputs, "edinet": snapshot},
+            "subject_plan": fixture_plan((financial,)),
+            "models": (financial,),
+        }
+    )
+    db = tmp_path / "runs.sqlite"
+    publish_generation(g, path=db)
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--subject",
+        ticker,
+        "--runs-path",
+        str(db),
+        "--generation-id",
+        g.generation_id,
+        "--model",
+        "company_financials",
+    ]
+    assert main(args) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert not reads
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    annual = out.pop("reported_edinet_annual_cash_flow")
+    assert out == {**before, "supplemental_edinet_cash_flow": None}
+    assert len(reads) == 1
+    assert reads[0].endswith(original.metadata.sha256 + ".zip")
+    assert annual["source"] == {
+        **original.metadata.model_dump(mode="json"),
+        "submitted_at": "2026-12-09T12:00:00+09:00",
+    }
+    assert annual["source_selection_at"] == AT.isoformat()
+    assert annual["accounting_standard"] == standard
+    assert annual["consolidation_basis"] == "consolidated"
+    assert annual["period"]["start"] == start
+    assert annual["period"]["end"] == end
+    assert annual["period"]["context"] == "CurrentYearDuration"
+    assert annual["period"][fact_key][0]["amount_jpy"] == amount
+    assert "amounts" not in annual["period"]
+    assert "reported_cash_facts" not in annual["period"]
+    assert "arithmetic_fcf" not in annual
+    assert "ttm_start" not in annual
+    if ticker == "3439":
+        assert annual["reported_cash_balance_evidence"]["measurement_date"] == end
+        assert {
+            fact["kind"]: fact["amount_jpy"]
+            for fact in annual["reported_cash_balance_evidence"]["facts"]
+        } == {"cash_and_deposits": 4_704_521_000, "cash_and_cash_equivalents": 3_659_214_000}
+
+
+@pytest.mark.parametrize(
+    ("changed", "revise", "expected_reads"),
+    [
+        ({"doc_id": "S100NONE"}, {}, 0),
+        ({"submitted_at": AT + timedelta(seconds=1)}, {}, 0),
+        ({"cutoff": AT - timedelta(seconds=1)}, {}, 0),
+        ({"expected_period": (AT.date(), AT.date())}, {}, 0),
+        ({"expected_period": (AT.date().replace(year=2024), AT.date().replace(year=2025))}, {}, 1),
+        ({"basis": "non_consolidated"}, {}, 1),
+        ({}, {"wrong_ticker": True}, 1),
+    ],
+)
+def test_annual_research_checks_selected_source_period_and_cutoff(
+    tmp_path, monkeypatch, changed, revise, expected_reads
+):
+    store, _, archives, _ = saved(tmp_path, monkeypatch, basis="consolidated")
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    settings = {
+        "doc_id": FY,
+        "submitted_at": datetime(2026, 7, 1, tzinfo=UTC),
+        "expected_period": (
+            datetime(2025, 5, 1, tzinfo=UTC).date(),
+            datetime(2026, 4, 30, tzinfo=UTC).date(),
+        ),
+        "basis": "consolidated",
+        "cutoff": AT,
+        **changed,
+    }
+    assert (
+        owner.read_annual_cash_research("9999" if revise else "1234", archives, **settings) is None
+    )
+    assert len(reads) == expected_reads
+
+
+def test_annual_research_correction_does_not_become_original_annual():
+    from baibai_engine.cli.opportunity import _selected_annual_cash_source
+
+    financial = {
+        "edinet_document_type": "120",
+        "edinet_source_doc_id": FY,
+        "edinet_source_submit_datetime": "2026-07-01 15:00",
+        "edinet_reported_flows": {
+            "source_doc_id": FY,
+            "period_kind": "annual",
+            "consolidation_basis": "consolidated",
+            "filing_fiscal_period": {"start": "2025-05-01", "end": "2026-04-30"},
+        },
+    }
+    assert _selected_annual_cash_source(financial) is not None
+    assert _selected_annual_cash_source({**financial, "edinet_document_type": "130"}) is None
+    assert _selected_annual_cash_source({**financial, "edinet_source_doc_id": H}) is None
+
+
 def test_capital_allocation_is_current_declared_scope_original_only(tmp_path, monkeypatch):
     _, _, archives, select = saved(
         tmp_path,

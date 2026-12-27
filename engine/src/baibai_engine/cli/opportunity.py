@@ -283,13 +283,40 @@ def _retained_edinet_own_shares(args: argparse.Namespace) -> dict[str, object]:
     )
 
 
+def _selected_annual_cash_source(financial: object) -> tuple[str, str, str, str, str] | None:
+    """The selected EDINET annual observation, not the latest J-Quants statement."""
+    if not isinstance(financial, dict) or financial.get("edinet_document_type") != "120":
+        return None
+    flows = financial.get("edinet_reported_flows")
+    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
+        return None
+    doc = flows.get("source_doc_id")
+    submitted = financial.get("edinet_source_submit_datetime")
+    basis = flows.get("consolidation_basis")
+    period = flows.get("filing_fiscal_period")
+    if (
+        not isinstance(doc, str)
+        or doc != financial.get("edinet_source_doc_id")
+        or not isinstance(submitted, str)
+        or basis not in ("consolidated", "non_consolidated")
+        or not isinstance(period, dict)
+    ):
+        return None
+    start, end = period.get("start"), period.get("end")
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    return doc, submitted, basis, start, end
+
+
 def _cash_flow_evidence(
     scope: GenerationMetadata, model: GeneratedModel | None
 ) -> dict[str, object]:
+    from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
     from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
     from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         CashBridgeSources,
+        read_annual_cash_research,
         read_edinet_pair_research,
     )
     from baibai_engine.storage.objects.r2 import (
@@ -302,16 +329,17 @@ def _cash_flow_evidence(
     pair = financial.get("cash_bridge_sources") if isinstance(financial, dict) else None
     basis = financial.get("consolidation_basis") if isinstance(financial, dict) else None
     saved = scope.inputs.get("edinet")
+    annual = _selected_annual_cash_source(financial) if pair is None else None
     result = None
     bounds = None
+    annual_result = None
     reason = "no_eligible_retained_source_pair"
-    if (
+    pair_eligible = (
         pair is not None
-        and saved is not None
-        and model is not None
         and isinstance(basis, str)
         and basis in {"consolidated", "non_consolidated"}
-    ):
+    )
+    if saved is not None and model is not None and (annual is not None or pair_eligible):
         try:
             reason = "incomparable_or_unproven_periods"
             with closing(
@@ -319,17 +347,31 @@ def _cash_flow_evidence(
             ) as store:
                 fixed = read_edinet_input(store, saved)
                 if fixed.selected_at <= scope.evaluation_time:
-                    for kind, value in read_edinet_pair_research(
-                        model.subject,
-                        CashBridgeSources.model_validate(pair),
-                        fixed.archives,
-                        basis=basis,
-                        cutoff=scope.evaluation_time,
-                    ):
-                        if kind == "cash_flow":
-                            result = value
-                        else:
-                            bounds = value
+                    if annual is not None:
+                        doc, submitted, annual_basis, start, end = annual
+                        annual_result = read_annual_cash_research(
+                            model.subject,
+                            fixed.archives,
+                            doc_id=doc,
+                            submitted_at=filing_submitted_at(submitted),
+                            expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
+                            basis=annual_basis,
+                            cutoff=scope.evaluation_time,
+                        )
+                        if annual_result is not None:
+                            annual_result["source_selection_at"] = fixed.selected_at.isoformat()
+                    elif isinstance(basis, str):
+                        for kind, value in read_edinet_pair_research(
+                            model.subject,
+                            CashBridgeSources.model_validate(pair),
+                            fixed.archives,
+                            basis=basis,
+                            cutoff=scope.evaluation_time,
+                        ):
+                            if kind == "cash_flow":
+                                result = value
+                            else:
+                                bounds = value
         except (
             EDINETProviderError,
             LakePublishError,
@@ -346,7 +388,14 @@ def _cash_flow_evidence(
     return {
         "supplemental_edinet_cash_flow": result,
         **({"reported_ordinary_share_bounds": bounds} if bounds is not None else {}),
-        **({"edinet_cash_flow_unavailable": reason} if result is None else {}),
+        **(
+            {"reported_edinet_annual_cash_flow": annual_result} if annual_result is not None else {}
+        ),
+        **(
+            {"edinet_cash_flow_unavailable": reason}
+            if result is None and annual_result is None
+            else {}
+        ),
     }
 
 
