@@ -274,6 +274,8 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 `--model` は指定した個社モデルだけを返す。同じ市場・世代の複数銘柄を比較する場合は `--model company_financials --subject 1301 --subject 1332` のように銘柄を繰り返し指定し、`observations` で銘柄ごとの観測と注意点を読む。観測なしは `observation: null` で、財務・価格のゼロや選抜からの除外を意味しない。重複した銘柄指定はエラーとし、観測が一件もなく当該モデルの予定も確認できない場合もモデル名の誤記と未収録を区別できないためエラーとする。共有文脈の取得・EDINET補助原本の取得は従来どおり単銘柄で行う。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
+**正式評価に進むときは、**探索用の `--model` の抜粋だけに頼らず、対象銘柄ごとに上の `--model` なしの読取で `subject_plan` と `models` を照合し、[七観点](../docs/reference/stock-assessment.md#opportunity-report)の個社・共有観測を確認する。別の作業環境へ渡す場合は、同じ固定release・RunsのSHA-256・世代・評価時点と、対象銘柄の七観点に必要な公開情報由来の移送可能な観測・出典を、まとめて一度に渡す（App・台帳・認証情報は含めない）。抜粋にないこと（未移送）、固定世代で対象外又は未生成であること、原典が欠測であることを区別する。抜粋にないだけで未評価とせず、必要なら同じ固定世代の既存観測を補い、後日の値で過去の不足を埋めない。
+
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
 日本株の法定原本を探すときは、まず手元の受領済み原本（対象文書・受領時刻・本文SHAを照合）、なければ同じ固定世代が参照する保管原本を再利用する。中間期の現金創出は下記の `--edinet-cash-flow` で保存済み通期・中間CSVを読む。公開済み評価の出典URLや原稿の査読署名は、本文の受領・保存を証明しない。判断を左右する未確認の原表・注記、対象期や後続の開示は、財務モデルの `financial.edinet_source_doc_id` や `financial.cash_bridge_sources` の `annual` / `interim` の `doc_id`（保存されている場合）から [EDINETの原本PDF](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK5Y.pdf) 等の公式資料を必要な分だけ確認する。会計範囲・対象期・提出時刻と取得時点を区別し、取得した原本と受領記録を別担当の査読にも共有する。同一資料と分かっている場合は別掲載先から取り直さず、独立した裏付けにも数えない。
