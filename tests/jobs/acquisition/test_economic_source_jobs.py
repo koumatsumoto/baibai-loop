@@ -105,6 +105,123 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
         )
 
 
+def test_jp_housing_starts_retains_national_counts_as_research_source(tmp_path, monkeypatch):
+    from tests.helpers.provider_fixtures import _dashboard_payload
+
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.estat import dashboard
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    source_id = "estat-dashboard-housing-starts"
+    source = require_source(source_id)
+    assert source.frequency == "monthly"
+    assert source.provider == "estat_dashboard"
+    assert source.provider_series_id == "0802010103000010000"
+    assert dashboard.source_url_selectors(source) == {
+        "Lang": "JP",
+        "IndicatorCode": "0802010103000010000",
+        "Cycle": "1",
+        "IsSeasonalAdjustment": "1",
+        "RegionCode": "00000",
+    }
+    assert source_id in selected_sources("estat")
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Actual shape/values from the Dec 28 2026 public Dashboard response.
+    # Nov 62,434 is independently stated in MLIT's Dec 25 release.
+    def row(period, value, provisional="0"):
+        return {
+            "VALUE": {
+                "@indicator": source.provider_series_id,
+                "@unit": "066",
+                "@stat": "00600120",
+                "@regionCode": "00000",
+                "@time": period,
+                "@cycle": "1",
+                "@regionRank": "2",
+                "@isSeasonal": "1",
+                "@isProvisional": provisional,
+                "$": value,
+            }
+        }
+
+    first_historical = row("19830100", "79896")
+    year_ago = row("20251100", "59524")
+    october = row("20261000", "64695")
+    november = row("20261100", "62434")
+    # Synthetic later revision retains its own source receipt and flag;
+    # never backdate current response bytes to the observation month.
+    revision = row("20261100", "62435", provisional="1")
+    responses = iter(
+        [
+            _dashboard_payload([first_historical, year_ago, october, november]),
+            _dashboard_payload([first_historical, year_ago, october, revision]),
+        ]
+    )
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return next(responses)
+
+    monkeypatch.setattr(dashboard, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    with closing(initialize_database(database)):
+        pass
+    first, second = date(2026, 10, 1), date(2026, 11, 1)
+    cutoff = date(2026, 12, 28)
+    received_since = datetime.now(UTC)
+    assert (
+        economic_cli.main(
+            [
+                "refresh",
+                source_id,
+                "--all-history",
+                "--end",
+                cutoff.isoformat(),
+                "--db",
+                str(database),
+            ]
+        )
+        == 0
+    )
+    assert len(calls) == 1
+    with closing(open_read_only_connection(database)) as conn:
+        for day, expected in (
+            (date(1983, 1, 1), first_historical),
+            (date(2025, 11, 1), year_ago),
+            (second, november),
+        ):
+            observed = next(read_snapshots(conn, day, day, source_id=source_id))
+            assert observed.records == (expected["VALUE"],)
+            assert received_since <= observed.fetched_at <= datetime.now(UTC)
+    assert acquire("estat", source_id, cutoff, tmp_path / "housing-revision", database) == 0
+    assert calls == [(source.source_url, {"TimeFrom": "19480100", "TimeTo": "20261200"})] * 2
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(
+            snapshot
+            for snapshot in read_snapshots(conn, first, second, source_id=source_id)
+            if snapshot.records
+        )
+        assert [snapshot.observed_at for snapshot in snapshots] == [first, second]
+        assert [snapshot.records[0] for snapshot in snapshots] == [
+            october["VALUE"],
+            revision["VALUE"],
+        ]
+        assert received_since <= snapshots[-1].fetched_at <= datetime.now(UTC)
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM economic_source_records WHERE source_id=? AND observed_at=?",
+                (source_id, second.isoformat()),
+            ).fetchone()[0]
+            == 2
+        )
+
+
 def test_handoff_contains_only_new_selected_receipts_and_preserves_a_b_a(tmp_path):
     source = tmp_path / "source.sqlite"
     snapshot(source, "fed-h15", "A")

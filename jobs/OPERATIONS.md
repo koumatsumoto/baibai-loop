@@ -554,6 +554,8 @@ current-onlyは実取得日を使い、他handoffの日付は動かさない。�
 
 FRB H.8の[非預金金融機関向け銀行貸出残高](https://fred.stlouisfed.org/series/LNFACBW027SBOG)（`fred-lnfacbw027sbog`、週次・季調済・10億ドル）は既存FRED取得に含める研究用L1。2025年以降の[報告区分変更](https://www.federalreserve.gov/releases/h8/h8notes.htm)を跨ぐ比較に注意する。非銀行全般への銀行貸出であり、私募融資の満期・償還・損失ではない。研究時は固定した経済DBの同source IDから採用済みnative行を読む。L2の指標registry・選抜・割安評価には追加しない。
 
+国交省の[住宅着工統計](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103000010000)（`estat-dashboard-housing-starts`、全国・新設総戸数・月次原数値、戸）は既存e-Stat取得に含める研究用L1。取得時の原数値・速報確報区分・実受領時刻を保持する。例えば[2026年11月分](https://www.mlit.go.jp/report/press/joho04_hh_001405.html)は12月25日公表で、観測月末や取得した過去履歴の各月を初回利用可能日としない。前年同月や連続する同期間の戸数を比較し、不動産の成約価格・中古在庫や個社の受注とは区別する。L2の指標registry・選抜・割安評価には追加しない。導入時は過去比較に必要な全履歴を、先に上記の`refresh --all-history`でこのsourceだけ取得し、確認済みの経済正本を基点に既存lease付き`push-indicators`で統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいe-Stat計画入力を発行・読戻してから次の定期取得に進む。初回に直近分と全履歴を二重取得しない。
+
 <a id="frb-z1-private-credit"></a>
 #### FRB Z.1の私募融資（公表版）
 

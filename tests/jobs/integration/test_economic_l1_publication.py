@@ -77,6 +77,44 @@ def run(tmp_path, setup, name="run", *, asof=DAY):
     )
 
 
+def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
+    tmp_path, setup, monkeypatch
+):
+    from baibai_engine.data_collection.receipts.native_sources import planning_inputs
+
+    group = "economic-estat"
+    source = "estat-dashboard-housing-starts"
+    store, _, _ = setup
+    tables = planning_inputs._DAY_INPUTS[group]
+    old_tables = tuple(item for item in tables if item[0] != source)
+    assert len(old_tables) + 1 == len(tables)
+    # The previous release had no coverage table for this new source.
+    with monkeypatch.context() as old:
+        old.setitem(planning_inputs._DAY_INPUTS, group, old_tables)
+        initial = run(tmp_path, setup, "before-housing")
+    assert group in initial["inputs_updated"]
+    canonical = store.values["indicators.sqlite"]
+    with pytest.raises(ValueError, match="invalid acquisition coverage table"):
+        load_input(store, group, tmp_path / "obsolete.sqlite", tmp_path / "obsolete")
+
+    # Use the same normal publication owner, not a new input writer or an old-plan fallback.
+    after = run(tmp_path, setup, "with-housing")
+    assert after["l1_sealed"]
+    assert after["canonical_generations"] == initial["canonical_generations"]
+    assert store.values["indicators.sqlite"] == canonical
+    assert after["inputs_updated"] == [group]
+    assert group not in after["inputs_reused"]
+    path = tmp_path / "current.sqlite"
+    load_input(store, group, path, tmp_path / "current")
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM economic_estat_dashboard_housing_starts_input_days"
+        ).fetchone() == (0,)
+    unchanged = run(tmp_path, setup, "again")
+    assert unchanged["inputs_updated"] == []
+    assert group in unchanged["inputs_reused"]
+
+
 def test_l1_and_every_input_publish_without_market_runs_lake_or_models(tmp_path, setup):
     store, _, _ = setup
     stage(tmp_path, store)
