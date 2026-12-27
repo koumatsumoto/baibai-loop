@@ -1,6 +1,7 @@
 """固定EDINET→日次の参照→単銘柄調査。数値は原本を模倣した小さな対照。"""
 
 import json
+from csv import DictReader
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from baibai_engine.machine_analysis.models.company_growth.models import InputRel
 from baibai_engine.machine_analysis.observations.disclosures.edinet_document_store import (
     ObservedFilingHistory,
 )
+from baibai_engine.machine_analysis.observations.financials import edinet_cash_bridge as owner
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     CashBridgeSources,
     Filing,
@@ -186,6 +188,11 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         if standard == "IFRS"
         else "jppfs_cor:CashAndCashEquivalents"
     )
+    allocation = (
+        (_BUSINESS_ACQUISITION, "business_acquisition", "investing")
+        if standard == "IFRS"
+        else (_BOND_REDEMPTION, "bond_redemption", "financing")
+    )
     store, lists, archives, select = saved(
         tmp_path,
         monkeypatch,
@@ -194,6 +201,7 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         annual_case={"extra_rows": [(cash_concept, "CurrentYearInstant" + suffix, "JPY", "350")]},
         extra_rows=[
             (cash_concept, "InterimInstant" + suffix, "JPY", "425"),
+            (allocation[0], "InterimDuration" + suffix, "JPY", "-60"),
             (
                 "jpigp_cor:IncreaseDecreaseInTradePayablesOpeCFIFRS",
                 "InterimDuration" + suffix,
@@ -302,6 +310,12 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         }
     ]
     interim = cf["periods"]["interim"]
+    assert interim["reported_capital_allocation_facts"] == [
+        _allocation_fact(
+            allocation[0], "InterimDuration" + suffix, -60, allocation[1], allocation[2]
+        )
+    ]
+    assert "reported_capital_allocation_facts" not in cf["periods"]["annual"]
     if standard == "IFRS":
         assert interim["reported_working_capital_facts"] == [
             {
@@ -649,6 +663,228 @@ def test_original_jgaap_period_evidence_excerpts(
         assert TAX_NET not in _ttm_facts(result)
     if ticker == "9537":
         assert INTEREST not in _ttm_facts(result)
+
+
+_BUSINESS_ACQUISITION = "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS"
+_NCI_ACQUISITION = (
+    "jpigp_cor:PaymentsForAcquisitionOfInterestsInSubsidiariesFromNonControllingInterestsFinCFIFRS"
+)
+_BOND_REDEMPTION = "jppfs_cor:RedemptionOfBondsFinCF"
+
+
+def _allocation_fact(concept, context, amount, kind, role):
+    return {
+        "source_concept": concept,
+        "source_context": context,
+        "amount_jpy": amount,
+        "kind": kind,
+        "role": role,
+    }
+
+
+def _quoted_statement_excerpt(doc, *, identity, periods):
+    # Use exact native type=5 rows from the repository's documented originals.
+    # These reduced fixture ZIPs are not the native original ZIPs; the DEI
+    # needed by the bridge is supplied as a fixture from the checked periods.
+    path = Path(__file__).parents[4] / "fixtures" / "edinet" / (doc + ".tsv")
+    with path.open(encoding="utf-8") as handle:
+        rows = [
+            tuple(row[k] for k in ("要素ID", "コンテキストID", "ユニットID", "値"))
+            for row in DictReader(handle, delimiter="\t")
+        ]
+    extra = [
+        ("jpdei_cor:" + k + "DEI", "FilingDateInstant", "－", value)
+        for k, value in {**identity, **periods}.items()
+    ]
+    return csv_archive(
+        "要素ID\tコンテキストID\tユニットID\t値\n"
+        + "\n".join("\t".join(r) for r in (*rows, *extra))
+    )
+
+
+def test_inpex_actual_reported_capital_allocation_is_not_capex_or_ttm(tmp_path, monkeypatch):
+    # The scope and dates of the 1605 annual and interim source documents were
+    # checked separately using their type=1 context and filing metadata. The
+    # acquisition amounts below are from type=5 only, not inferred from XBRL.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    identity = {"EDINETCode": "E00043", "SecurityCode": "16050"}
+    originals, filings = [], []
+    for doc, dates, submitted in (
+        (
+            "S100XU9L",
+            {"CurrentFiscalYearStartDate": "2025-01-01", "CurrentFiscalYearEndDate": "2025-12-31"},
+            "2026-03-26T06:17:00Z",
+        ),
+        (
+            "S100YV6Y",
+            {
+                "CurrentFiscalYearStartDate": "2026-01-01",
+                "CurrentPeriodEndDate": "2026-06-30",
+                "PreviousFiscalYearStartDate": "2025-01-01",
+                "ComparativePeriodEndDate": "2025-06-30",
+            },
+            "2026-08-10T04:34:00Z",
+        ),
+    ):
+        raw = _quoted_statement_excerpt(doc, identity=identity, periods=dates)
+        item = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        originals.append(item)
+        filings.append(
+            Filing(
+                doc_id=doc,
+                sha256=item.metadata.sha256,
+                submitted_at=datetime.fromisoformat(submitted),
+            )
+        )
+    archives = native.publish(originals)
+    sources = CashBridgeSources(annual=filings[0], interim=filings[1])
+
+    def read():
+        result = read_cash_bridge("1605", sources, archives, basis="consolidated", cutoff=AT)
+        assert result is not None
+        return result
+
+    result = read()
+    with monkeypatch.context() as old:
+        old.setattr(owner, "_CAPITAL_ALLOCATION_CONCEPTS", {}, raising=False)
+        baseline = read()
+    periods = result["periods"]
+    assert periods["annual"].pop("reported_capital_allocation_facts") == [
+        _allocation_fact(
+            _BUSINESS_ACQUISITION,
+            "CurrentYearDuration",
+            -43_017_000_000,
+            "business_acquisition",
+            "investing",
+        )
+    ]
+    assert periods["interim"].pop("reported_capital_allocation_facts") == [
+        _allocation_fact(
+            _NCI_ACQUISITION,
+            "InterimDuration",
+            -59_910_000_000,
+            "subsidiary_interests_acquired_from_noncontrolling",
+            "financing",
+        )
+    ]
+    assert "reported_capital_allocation_facts" not in periods["comparative_interim"]
+    assert result == baseline
+    assert result["operating_cash_flow"] == 819_873_000_000
+    assert result["ppe_acquisitions"] == 12_425_000_000
+    assert result["intangible_acquisitions"] is None
+    assert result["arithmetic_fcf"] is None
+
+
+def test_jt_nil_remains_missing_and_jgaap_bond_redemption_keeps_sign():
+    # The reported cash lines are actual fixture excerpts. The issuer and
+    # dates supplied here are statement-identity test inputs, not receipts.
+    cases = (
+        (
+            "S100YTCC",
+            "2914",
+            False,
+            {
+                "CurrentFiscalYearStartDate": "2026-01-01",
+                "CurrentPeriodEndDate": "2026-06-30",
+                "PreviousFiscalYearStartDate": "2025-01-01",
+                "ComparativePeriodEndDate": "2025-06-30",
+            },
+            [
+                [],
+                [
+                    _allocation_fact(
+                        _NCI_ACQUISITION,
+                        "Prior1InterimDuration",
+                        -5_000_000,
+                        "subsidiary_interests_acquired_from_noncontrolling",
+                        "financing",
+                    )
+                ],
+            ],
+        ),
+        (
+            "S100Z3JA",
+            "3439",
+            True,
+            {"CurrentFiscalYearStartDate": "2025-07-01", "CurrentFiscalYearEndDate": "2026-06-30"},
+            [
+                [
+                    _allocation_fact(
+                        _BOND_REDEMPTION,
+                        "CurrentYearDuration",
+                        -50_000_000,
+                        "bond_redemption",
+                        "financing",
+                    )
+                ]
+            ],
+        ),
+    )
+    for doc, ticker, annual, dates, expected in cases:
+        raw = _quoted_statement_excerpt(
+            doc, identity={"EDINETCode": "E00000", "SecurityCode": ticker + "0"}, periods=dates
+        )
+        source = Filing(doc_id=doc, sha256="a" * 64, submitted_at=AT)
+        parsed = owner._periods(raw, ticker, source, annual=annual, basis="consolidated")
+        assert parsed is not None
+        assert [
+            owner._period_payload(p).get("reported_capital_allocation_facts", []) for p in parsed[2]
+        ] == expected
+
+
+def test_capital_allocation_is_current_declared_scope_original_only(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        basis="consolidated",
+        annual_case={
+            "cash_facts": {
+                "CurrentYearDuration": _facts(
+                    {
+                        _BUSINESS_ACQUISITION: "-40",
+                        _NCI_ACQUISITION: "-8",
+                    }
+                )
+            }
+        },
+        cash_facts={
+            "InterimDuration": _facts({_BUSINESS_ACQUISITION: "-22", _NCI_ACQUISITION: "0"}),
+            "Prior1InterimDuration": _facts(
+                {
+                    _BUSINESS_ACQUISITION: "-18",
+                    _NCI_ACQUISITION: "-4",
+                }
+            ),
+        },
+        extra_rows=[
+            (_BUSINESS_ACQUISITION, "InterimDuration", "JPY", "-99"),  # conflicting
+            (_NCI_ACQUISITION, "InterimDuration_NonConsolidatedMember", "JPY", "-99"),
+            (_NCI_ACQUISITION, "CurrentYearDuration", "JPY", "-99"),
+            (_BOND_REDEMPTION, "InterimDuration", "JPY", "-99"),  # wrong standard
+            (_NCI_ACQUISITION, "Prior1InterimDuration", "USD", "-99"),
+            (_NCI_ACQUISITION, "InterimDuration", "JPY", "0"),  # identical duplicate
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    periods = result["periods"]
+    assert len(periods["annual"]["reported_capital_allocation_facts"]) == 2
+    assert periods["interim"]["reported_capital_allocation_facts"] == [
+        _allocation_fact(
+            _NCI_ACQUISITION,
+            "InterimDuration",
+            0,
+            "subsidiary_interests_acquired_from_noncontrolling",
+            "financing",
+        )
+    ]
+    assert periods["comparative_interim"]["reported_capital_allocation_facts"] == [
+        _allocation_fact(
+            _BUSINESS_ACQUISITION, "Prior1InterimDuration", -18, "business_acquisition", "investing"
+        )
+    ]
+    assert _ttm_facts(result) == {}
+    assert result["arithmetic_fcf"] == 115
 
 
 def test_ambiguous_declaration_does_not_choose_a_statement_scope(tmp_path, monkeypatch):

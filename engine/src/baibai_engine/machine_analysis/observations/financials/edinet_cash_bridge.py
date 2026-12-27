@@ -164,6 +164,27 @@ _IFRS_WORKING_CAPITAL_CONCEPTS = (
 )
 
 
+# Explicit capital allocation lines from retained type=5 statements. Unlike
+# equipment acquisition, these are distinct investing/financing uses of cash.
+# Keep reported amounts per period only; do not infer recurring or total uses.
+_CAPITAL_ALLOCATION_CONCEPTS = {
+    "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS": (
+        "IFRS",
+        "business_acquisition",
+        "investing",
+    ),
+    (
+        "jpigp_cor:PaymentsForAcquisitionOfInterestsInSubsidiaries"
+        "FromNonControllingInterestsFinCFIFRS"
+    ): (
+        "IFRS",
+        "subsidiary_interests_acquired_from_noncontrolling",
+        "financing",
+    ),
+    "jppfs_cor:RedemptionOfBondsFinCF": ("Japan GAAP", "bond_redemption", "financing"),
+}
+
+
 # JGAAP has distinct balance-sheet deposits and cash-flow equivalents. IFRS
 # reports the cash-equivalent concept itself; do not alias it to deposits.
 _BALANCE_CASH_CONCEPTS: dict[
@@ -263,6 +284,7 @@ class Period(BaseModel):
     amounts: dict[str, int | None]
     reported_cash_amounts: dict[str, int]
     reported_working_capital_amounts: dict[str, int]
+    reported_capital_allocation_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -270,10 +292,20 @@ def _cash_detail(concept: str, amount: int) -> dict[str, object]:
     return {"source_concept": concept, "amount_jpy": amount, "kind": kind, "role": role}
 
 
+def _capital_allocation_detail(concept: str, amount: int) -> dict[str, object]:
+    _, kind, role = _CAPITAL_ALLOCATION_CONCEPTS[concept]
+    return {"source_concept": concept, "amount_jpy": amount, "kind": kind, "role": role}
+
+
 def _period_payload(period: Period) -> dict[str, object]:
     return {
         **period.model_dump(
-            mode="json", exclude={"reported_cash_amounts", "reported_working_capital_amounts"}
+            mode="json",
+            exclude={
+                "reported_cash_amounts",
+                "reported_working_capital_amounts",
+                "reported_capital_allocation_amounts",
+            },
         ),
         "reported_cash_facts": [
             {**_cash_detail(concept, amount), "source_context": period.context}
@@ -292,6 +324,21 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "working_capital_read_semantics": "reported_lines_not_additive_or_normalized",
             }
             if period.reported_working_capital_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_capital_allocation_facts": [
+                    {
+                        **_capital_allocation_detail(concept, amount),
+                        "source_context": period.context,
+                    }
+                    for concept, amount in sorted(
+                        period.reported_capital_allocation_amounts.items()
+                    )
+                ]
+            }
+            if period.reported_capital_allocation_amounts
             else {}
         ),
     }
@@ -327,6 +374,11 @@ def _periods(
     if not issuer:
         return None
     concepts = _core_concepts(standard)
+    capital_allocation = tuple(
+        concept
+        for concept, (declared, _, _) in _CAPITAL_ALLOCATION_CONCEPTS.items()
+        if declared == standard
+    )
 
     def period(name: str, start: str, end: str) -> Period | None:
         context = name + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
@@ -357,6 +409,9 @@ def _periods(
             )
             if standard == "IFRS" and amounts["operating_cash_flow"] is not None
             else {},
+            reported_capital_allocation_amounts=exact_jpy_amounts(
+                rows, capital_allocation, context, _integer_amount
+            ),
         )
 
     if annual:
