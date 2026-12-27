@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     jp_close = commands.add_parser(
         "retained-jp-close",
-        help="read one unadjusted J-Quants close from an explicit fixed Market store",
+        help="read one unadjusted J-Quants close and session prices from a fixed Market store",
         description=(
             "Read only the requested ticker and session from an already verified Market copy. "
             "This is not proof of screening adoption, a first receipt, or a trade."
@@ -125,8 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
     from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
+    from baibai_engine.machine_analysis.observations.prices.price_models import (
+        jquants_positive_number,
+    )
     from baibai_engine.machine_analysis.observations.prices.price_reader import (
-        read_ticker_bars,
+        read_retained_jquants_session,
         retained_session_rows_unavailable,
     )
     from baibai_engine.storage.sqlite.source_cache.lake_origin import (
@@ -143,7 +146,7 @@ def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
             origin = read_lake_store_origin_from_connection(connection)
             if origin is None:
                 raise ValueError("market_origin_not_recorded")
-            bars = read_ticker_bars(connection, {args.session: {ticker}})
+            bars = read_retained_jquants_session(connection, ticker=ticker, session=args.session)
             if bars == [] and retained_session_rows_unavailable(connection, args.session):
                 raise ValueError("retained_jp_price_rows_unavailable")
     except LakeStoreOriginError as exc:
@@ -152,15 +155,21 @@ def _retained_jp_close(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("fixed_market_read_failed") from exc
     if bars is None:
         raise ValueError("retained_jp_price_coverage_unavailable")
-    if not bars or bars[0].close <= 0:
+    if not bars or bars[0].bar.close <= 0:
         raise ValueError("retained_jp_close_not_found")
-    bar = bars[0]
+    observed = bars[0]
+    bar = observed.bar
+    low, high = observed.session_range or (None, None)
     return {
         "market": "JP",
         "ticker": bar.ticker,
         "session": bar.traded_at.isoformat(),
         "close_yen": bar.close,
+        "open_yen": observed.open_price,
+        "session_low_yen": low,
+        "session_high_yen": high,
         "volume": bar.volume,
+        "turnover_value_yen": jquants_positive_number(bar.turnover_value),
         "price_basis": "unadjusted_daily_close",
         "source": "jquants.daily_bars",
         "release_id": origin.release_id,

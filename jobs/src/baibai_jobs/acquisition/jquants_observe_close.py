@@ -21,6 +21,7 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     page_records,
 )
 from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
+from baibai_engine.machine_analysis.observations.prices.price_models import jquants_session_range
 from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
 from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -157,16 +158,9 @@ def _quote(
         )
     ):
         return None
-    low, high = row.get("L"), row.get("H")
+    bounds = jquants_session_range(close, low=row.get("L"), high=row.get("H"))
     session_range = (
-        {"session_low_yen": low, "session_high_yen": high}
-        if ((type(low) is int and low > 0) or (type(low) is float and isfinite(low) and low > 0))
-        and (
-            (type(high) is int and high > 0)
-            or (type(high) is float and isfinite(high) and high > 0)
-        )
-        and low <= close <= high
-        else {}
+        {"session_low_yen": bounds[0], "session_high_yen": bounds[1]} if bounds is not None else {}
     )
     return {
         "market": "JP",
