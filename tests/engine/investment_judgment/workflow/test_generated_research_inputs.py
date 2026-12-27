@@ -512,11 +512,13 @@ def test_market_display_semantics_compaction_is_lossless_and_detached():
         }
     }
     before = deepcopy(original)
-    projected = _project_market_context(
-        original, full_result_ref="/inputs/generation/models/0/payload"
-    )
+    projected = _project_market_context(original, generation_id="fixed", subject="market")
     assert original == before
-    assert projected["full_result_ref"] == "/inputs/generation/models/0/payload"
+    assert projected["generation_model_ref"] == {
+        "generation_id": "fixed",
+        "subject": "market",
+        "model_id": "market_context",
+    }
     assert "inherits" in projected["reading"]["read_semantics_inheritance"]
     for old, new in zip(original["reading"]["series"], projected["reading"]["series"], strict=True):
         reconstructed = {
@@ -550,7 +552,9 @@ def test_market_display_serializes_common_semantics_once_per_projection(monkeypa
                 ],
             }
         }
-        result = generated_inputs._project_market_context(original, full_result_ref="saved")
+        result = generated_inputs._project_market_context(
+            original, generation_id="fixed", subject="market"
+        )
         assert result["reading"]["read_semantics"] == common
         assert all(
             row["read_semantics"] == {"vintage_cutoff": None} for row in result["reading"]["series"]
@@ -573,7 +577,10 @@ def test_market_display_checks_all_rows_before_encoding_common_semantics(monkeyp
             "series": [{"read_semantics": {"known_at_applied": False}}, {}],
         }
     }
-    assert generated_inputs._project_market_context(original, full_result_ref="unused") == original
+    assert (
+        generated_inputs._project_market_context(original, generation_id="fixed", subject="market")
+        == original
+    )
 
 
 @pytest.mark.parametrize("row", [{"series_id": "a"}, {"read_semantics": {}}, None])
@@ -581,7 +588,7 @@ def test_market_display_does_not_invent_metadata_for_partial_rows(row):
     from baibai_engine.investment_judgment.workflow.generated_inputs import _project_market_context
 
     original = {"reading": {"read_semantics": {"known_at_applied": False}, "series": [row]}}
-    assert _project_market_context(original, full_result_ref="unused") == original
+    assert _project_market_context(original, generation_id="fixed", subject="market") == original
 
 
 def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path):
@@ -655,10 +662,13 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
     assert visits == len(saved.models)
     assert set(view["securities"]) == {"1234", *additional_tickers}
     projected = view["shared_subjects"]["market"]["models"]["market_context"]
-    index = next(i for i, m in enumerate(saved.models) if m.subject == "market")
-    assert projected["full_result_ref"] == f"/inputs/generation/models/{index}/payload"
+    assert projected["generation_model_ref"] == {
+        "generation_id": saved.generation_id,
+        "subject": "market",
+        "model_id": "market_context",
+    }
     assert projected["reading"]["series"][0]["read_semantics"] == {"vintage_cutoff": None}
-    assert saved.models[index].payload == market
+    assert saved.result("market_context", "market").payload == market
     assert saved.model_dump_json() == before
 
 
@@ -779,8 +789,6 @@ def test_market_display_keeps_retained_tradingview_evidence():
             ],
         },
     }
-    projected = _project_market_context(
-        source, full_result_ref="/inputs/generation/models/0/payload"
-    )
+    projected = _project_market_context(source, generation_id="fixed", subject="market")
     assert projected["tradingview_market"] == source["tradingview_market"]
     assert projected is not source
