@@ -27,6 +27,26 @@ def jquants_has_zero_activity(*, volume: object, turnover_value: object) -> bool
     return volume == 0 or turnover_value == 0
 
 
+def jquants_positive_number(value: object) -> int | float | None:
+    """A numeric raw price or amount, not a string or inferred zero."""
+    if type(value) is int and value > 0:
+        return value
+    if type(value) is float and isfinite(value) and value > 0:
+        return value
+    return None
+
+
+def jquants_session_range(
+    close: float, *, low: object, high: object
+) -> tuple[int | float, int | float] | None:
+    """Use the raw low/high as a pair only if both agree with this close."""
+    lower = jquants_positive_number(low)
+    upper = jquants_positive_number(high)
+    if lower is None or upper is None or not lower <= close <= upper:
+        return None
+    return lower, upper
+
+
 def close_conflicts_with_jquants_row(
     close: float, *, high: object, low: object, volume: object, turnover_value: object
 ) -> bool:

@@ -355,7 +355,11 @@ def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
         "ticker": "7131",
         "session": "2026-12-16",
         "close_yen": 3540.0,
+        "open_yen": 3540.0,
+        "session_low_yen": 3540.0,
+        "session_high_yen": 3540.0,
         "volume": 1000.0,
+        "turnover_value_yen": 3540000.0,
         "price_basis": "unadjusted_daily_close",
         "source": "jquants.daily_bars",
         "release_id": origin.release_id,
@@ -365,9 +369,10 @@ def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
         i for i, statement in enumerate(trace) if "FROM lake_store_origin" in statement
     )
     quote_read = next(
-        i for i, statement in enumerate(trace) if "JOIN jquants_daily_bars" in statement
+        i for i, statement in enumerate(trace) if "FROM jquants_daily_bars b" in statement
     )
     assert trace.index("BEGIN") < origin_read < quote_read
+    assert sum("FROM jquants_daily_bars b" in statement for statement in trace) == 1
     assert main([*args, "--ticker", "285a", "--session", "2026-12-16"]) == 0
     fractional = json.loads(capsys.readouterr().out)
     assert (fractional["ticker"], fractional["close_yen"]) == ("285A", 99.6)
@@ -383,6 +388,137 @@ def test_retained_jp_close_is_exact_unadjusted_and_never_carries_forward(
         rejected = capsys.readouterr()
         assert not rejected.out
         assert reason in rejected.err
+    assert market.read_bytes() == before
+
+
+def test_retained_jp_close_reads_real_session_range_witnesses(tmp_path, capsys):
+    market = tmp_path / "fixed-market.sqlite"
+    # Fixed 2026-12-25 J-Quants witness: body cb381a73..., attempt 11668a27...
+    # The compact proofs omit the first two opening prices; do not invent them.
+    # The reported same-day yen turnover is retained in the matching L2 evidence.
+    examples = [
+        ("1381", None, 3245, 3180, 3215, 4300, 13837000),
+        ("4495", None, 1855, 1800, 1842, 34800, 63094800),
+        ("7079", 2600, 2609, 2541, 2598, 3400, 8733300),
+    ]
+    project_price_records(
+        market,
+        [
+            {
+                "Code": ticker + "0",
+                "Date": "2026-12-25",
+                "AdjFactor": 1,
+                **dict(zip(("O", "H", "L", "C", "Vo", "Va"), values, strict=True)),
+            }
+            for ticker, *values in examples
+        ],
+    )
+    with closing(sqlite3.connect(market)) as connection, connection:
+        write_lake_store_origin(connection, LakeStoreOrigin("fixture-20261225", "b" * 64))
+    before = market.read_bytes()
+    for ticker, opening, high, low, close, volume, turnover in examples:
+        assert (
+            main(
+                [
+                    "opportunity",
+                    "retained-jp-close",
+                    "--market-path",
+                    str(market),
+                    "--ticker",
+                    ticker,
+                    "--session",
+                    "2026-12-25",
+                ]
+            )
+            == 0
+        )
+        result = json.loads(capsys.readouterr().out)
+        assert (result["ticker"], result["session"], result["price_basis"]) == (
+            ticker,
+            "2026-12-25",
+            "unadjusted_daily_close",
+        )
+        assert (
+            result["open_yen"],
+            result["session_high_yen"],
+            result["session_low_yen"],
+            result["close_yen"],
+            result["volume"],
+            result["turnover_value_yen"],
+        ) == (opening, high, low, close, volume, turnover)
+    assert market.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_fields"),
+    [
+        ({"O": None}, (None, 95, 105, 100000)),
+        ({"L": None}, (99, None, None, 100000)),
+        ({"H": None}, (99, None, None, 100000)),
+        ({"L": -10}, (99, None, None, 100000)),
+        ({"O": 106}, (None, None, None, 100000)),
+        ({"O": 94}, (None, None, None, 100000)),
+        ({"Va": None}, (99, 95, 105, None)),
+        ({"Vo": None}, (99, 95, 105, 100000)),
+        ({"H": 99}, None),
+        ({"L": 101}, None),
+        ({"Vo": 0}, None),
+        ({"Va": 0}, None),
+        (dict.fromkeys(("O", "H", "L", "C", "Vo", "Va")), None),
+    ],
+)
+def test_retained_jp_range_keeps_independent_close_and_rejects_contradictions(
+    tmp_path, capsys, overrides, expected_fields
+):
+    market = tmp_path / "fixed-market.sqlite"
+    project_price_records(
+        market,
+        [
+            {
+                "Code": "13010",
+                "Date": "2026-12-25",
+                "AdjFactor": 1,
+                "O": 99,
+                "H": 105,
+                "L": 95,
+                "C": 100,
+                "Vo": 1000,
+                "Va": 100000,
+                **overrides,
+            }
+        ],
+    )
+    with closing(sqlite3.connect(market)) as connection, connection:
+        write_lake_store_origin(connection, LakeStoreOrigin("fixture-20261225", "b" * 64))
+    before = market.read_bytes()
+    status = main(
+        [
+            "opportunity",
+            "retained-jp-close",
+            "--market-path",
+            str(market),
+            "--ticker",
+            "1301",
+            "--session",
+            "2026-12-25",
+        ]
+    )
+    output = capsys.readouterr()
+    if expected_fields is None:
+        assert status == 1
+        assert not output.out
+        assert "retained_jp_close_not_found" in output.err
+    else:
+        assert status == 0
+        result = json.loads(output.out)
+        assert result["close_yen"] == 100
+        assert (
+            result["open_yen"],
+            result["session_low_yen"],
+            result["session_high_yen"],
+            result["turnover_value_yen"],
+        ) == expected_fields
+        assert result["volume"] == overrides.get("Vo", 1000)
     assert market.read_bytes() == before
 
 
