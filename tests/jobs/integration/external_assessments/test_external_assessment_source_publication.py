@@ -23,6 +23,7 @@ from tests.helpers.external_assessment_publication import (
 from tests.helpers.external_assessment_publication import _plan as _plan
 from tests.helpers.external_assessment_publication import _stage as _stage
 from tests.helpers.external_assessment_publication import publication as publication
+from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 
 import baibai_jobs.acquisition.external_assessments.daily as daily
 import baibai_jobs.integration.external_assessments as integration
@@ -97,7 +98,7 @@ def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_reb
     # 楽天はすでに保存されている原本・評価であり、今回の日次引渡しではない。
     assert equity_web_import_responses(database, (*retry, *rakuten)) == 3
     assert rebuild_attempts(database, attempt_ids=(rakuten[0].attempt_id,)) == 1
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     plans = []
     for entry, originals in ((entries[0], monex), (entries[2], kabumap)):
         source = entry[0]

@@ -10,6 +10,7 @@ import baibai_jobs.publication.lease as publication_lease
 import baibai_jobs.publication.snapshot_publication as publisher
 import baibai_jobs.publication.snapshot_release as lake_publish
 from baibai_jobs.publication.lease import LeaseError
+from baibai_jobs.publication.machine_current import MachineSwitchUnconfirmed
 
 
 @pytest.mark.parametrize("failure", ["expired", "replaced"])
@@ -58,11 +59,11 @@ def test_lease_lost_during_remote_closure_stops_before_pointer_switch(
     assert not any(key.endswith("/published.json") for key in store.values)
 
 
-def test_pointer_generation_conflict_remains_enforced_with_a_valid_lease(publication):
+def test_unconfirmed_pointer_conflict_cannot_seal_source_with_a_valid_lease(publication):
     store, plan, *_ = publication
     previous = publisher._serving_pointer(store).pointer
     store.conflict_pointer = True
-    with pytest.raises(lake_publish.LakeCASConflict):
+    with pytest.raises(MachineSwitchUnconfirmed):
         integrate_ready_plans(publication, [plan], "generation-conflict")
     assert publisher._serving_pointer(store).pointer == previous
     assert not any(key.endswith("/published.json") for key in store.values)

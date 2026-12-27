@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import uuid
 from collections.abc import Iterator, Mapping
@@ -13,13 +14,16 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import export_market_fixture, market_store
+from tests.helpers.model_generation import publish_machine_generation
 
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     LakeCASConflict,
     LakePublishError,
+    R2Error,
     RemoteObject,
 )
 from baibai_engine.storage.snapshots import models as lake_models
@@ -28,24 +32,35 @@ from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
 from baibai_engine.storage.snapshots.keys import (
     current_release_pointer_key,
     dataset_manifest_key,
-    release_manifest_key,
     validate_lake_object_key,
 )
 from baibai_engine.storage.snapshots.models import (
     ReleaseManifest,
-    canonical_lake_model_bytes,
     load_lake_model_json,
 )
 from baibai_engine.storage.snapshots.objects import open_lake
 from baibai_engine.storage.snapshots.prefetch import prefetching_hydration_cache
 from baibai_engine.storage.snapshots.reader import resolve_current_release
 from baibai_engine.storage.snapshots.release import LakeReleasePointer, create_release
+from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+    LakeStoreOrigin,
+    write_lake_store_origin,
+)
 from baibai_jobs.publication.datasets import (
     LAKE_DATASETS,
 )
+from baibai_jobs.publication.machine_current import (
+    MachineSwitchUnconfirmed,
+    StagedMachine,
+    activate_machine,
+    finish_machine_retirement,
+    stage_machine_members,
+)
 from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_release import (
-    publish_release,
+    StagedLake,
+    read_pointer_snapshot,
+    stage_release,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -116,6 +131,8 @@ class _IsolatedStore:
         return self._store.bucket
 
     def remote_key(self, key: str) -> str:
+        if re.fullmatch(r"machine/payloads/[0-9a-f]{32}/(?:market|runs)\.sqlite", key):
+            return self.prefix + key
         return self.prefix + validate_lake_object_key(key)
 
     def reader_store(self, *, bucket: str, env: Mapping[str, str]) -> _IsolatedStore:
@@ -167,6 +184,13 @@ class _IsolatedStore:
         # A failed or unacknowledged initial PUT does not prove we own the key.
         self._created.add(remote_key)
         return result
+
+    def delete_object(self, key: str) -> None:
+        remote = self.remote_key(key)
+        if remote not in self._created:
+            pytest.fail("R2 acceptance cannot delete an unacknowledged creation")
+        self._store.delete_object(remote)
+        self._created.remove(remote)
 
     def cleanup(self) -> None:
         # Use only acknowledged creations, never a bucket or prefix inventory.
@@ -237,6 +261,27 @@ def _download_lake_closure(store: _IsolatedStore, mirror: Path) -> None:
         for partition in manifest.partitions:
             for item in partition.objects:
                 download(item.key)
+
+
+def _stage_pair(
+    store: _IsolatedStore, mirror: Path, release_path: Path, market: Path, tmp_path: Path
+) -> tuple[StagedLake, StagedMachine]:
+    base = read_pointer_snapshot(store)
+    ready = finish_machine_retirement(store, base, while_held=lambda: None)
+    lake = stage_release(
+        mirror_root=mirror, release_manifest_path=release_path, store=store, base=base
+    )
+    release = lake.pointer
+    transfer = _emptied_market(market, tmp_path / f"{release.release_id}-market.sqlite")
+    with closing(sqlite3.connect(transfer)) as connection, connection:
+        write_lake_store_origin(
+            connection, LakeStoreOrigin(release.release_id, release.manifest_sha256)
+        )
+    runs = tmp_path / f"{release.release_id}-runs.sqlite"
+    publish_machine_generation(
+        runs, release_id=release.release_id, release_sha256=release.manifest_sha256
+    )
+    return lake, stage_machine_members(store, lake=lake, base=ready, market=transfer, runs=runs)
 
 
 def test_actual_r2_conditional_writes_refuse_a_stale_generation(
@@ -312,14 +357,16 @@ def test_actual_r2_lake_publish_and_read_back_into_a_market_store(
         policy=release_policy_for_profile("production"),
     )
 
-    first = publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    first, candidate = _stage_pair(store, mirror, release_path, sqlite_path, tmp_path)
+    committed = activate_machine(store, candidate, before_switch=lambda: None)
     immediate = store.head(current_release_pointer_key())
     assert immediate is not None
-    assert immediate.etag == first.pointer_etag
+    assert immediate.etag == committed.current.precondition.etag
     immediate_pointer = load_lake_model_json(
         store.get_bytes(current_release_pointer_key()), LakeReleasePointer
     )
-    assert immediate_pointer.release_id == first.release_id
+    assert immediate_pointer == candidate.pointer
+    assert immediate_pointer.release_id == first.pointer.release_id
     remote_mirror = tmp_path / "remote-reader"
     _download_lake_closure(store, remote_mirror)
 
@@ -369,7 +416,13 @@ def test_actual_r2_lake_publish_and_read_back_into_a_market_store(
     assert _lake_table_contents(mirrored_store) == _lake_table_contents(sqlite_path)
 
     # A run that changes nothing must not move the closure's bytes again.
-    unchanged = publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    # Restaging an unchanged graph does not republish an already active release.
+    unchanged = stage_release(
+        mirror_root=mirror,
+        release_manifest_path=release_path,
+        store=store,
+        base=read_pointer_snapshot(store),
+    )
     assert unchanged.transfers.uploaded_bytes == 0
     assert unchanged.transfers.downloaded_bytes < first.transfers.uploaded_bytes
 
@@ -385,7 +438,8 @@ def test_actual_r2_lake_publish_and_read_back_into_a_market_store(
         catalog=LAKE_DATASETS,
         policy=release_policy_for_profile("production"),
     )
-    publish_release(mirror_root=mirror, release_manifest_path=successor_path, store=store)
+    _, successor = _stage_pair(store, mirror, successor_path, sqlite_path, tmp_path)
+    activate_machine(store, successor, before_switch=lambda: None)
     serving = load_lake_model_json(
         store.get_bytes(current_release_pointer_key()), LakeReleasePointer
     )
@@ -422,6 +476,7 @@ def test_actual_r2_reconciles_a_real_pointer_commit_after_a_wrapper_error(
         policy=release_policy_for_profile("production"),
     )
     pointer_key = current_release_pointer_key()
+    _, candidate = _stage_pair(delegate, mirror, release_path, sqlite_path, tmp_path)
 
     class FaultAfterPointerCommit:
         def __init__(self) -> None:
@@ -431,7 +486,9 @@ def test_actual_r2_reconciles_a_real_pointer_commit_after_a_wrapper_error(
             if self.armed and key == pointer_key:
                 if fault == "head":
                     self.armed = False
-                    raise LakePublishError("injected one-shot HEAD failure after real commit")
+                    raise R2Error(
+                        "injected one-shot HEAD failure after real commit"
+                    ) from EndpointConnectionError(endpoint_url="https://example.invalid")
                 if fault == "unknown":
                     raise LakePublishError("injected unreadable pointer after real commit")
             return delegate.head(key)
@@ -439,7 +496,9 @@ def test_actual_r2_reconciles_a_real_pointer_commit_after_a_wrapper_error(
         def get_bytes(self, key: str) -> bytes:
             if self.armed and key == pointer_key and fault == "get":
                 self.armed = False
-                raise LakePublishError("injected one-shot GET failure after real commit")
+                raise R2Error(
+                    "injected one-shot GET failure after real commit"
+                ) from EndpointConnectionError(endpoint_url="https://example.invalid")
             return delegate.get_bytes(key)
 
         def download_file(self, key: str, path: Path, *, expect_bytes: int | None = None) -> None:
@@ -470,23 +529,16 @@ def test_actual_r2_reconciles_a_real_pointer_commit_after_a_wrapper_error(
             self.armed = True
             if fault == "conflict":
                 successor_id = f"acceptance-successor-{uuid.uuid4().hex}"
-                successor = canonical_lake_model_bytes(
-                    LakeReleasePointer(
-                        release_id=successor_id,
-                        manifest_key=release_manifest_key(release_id=successor_id),
-                        manifest_sha256="f" * 64,
-                    )
+                successor_path, _ = create_release(
+                    dataset_manifest_paths=[item.manifest_path for item in build.datasets.values()],
+                    mirror_root=mirror,
+                    release_id=successor_id,
+                    created_at=datetime.now(UTC),
+                    catalog=LAKE_DATASETS,
+                    policy=release_policy_for_profile("production"),
                 )
-                successor_path = tmp_path / "successor-pointer.json"
-                successor_path.write_bytes(successor)
-                delegate.put_file(
-                    key,
-                    successor_path,
-                    sha256=hashlib.sha256(successor).hexdigest(),
-                    content_md5=_content_md5(successor_path),
-                    content_type="application/json",
-                    if_match=result.etag,
-                )
+                _, successor = _stage_pair(delegate, mirror, successor_path, sqlite_path, tmp_path)
+                activate_machine(delegate, successor, before_switch=lambda: None)
                 raise LakePublishError("injected error after a real successor won")
             if fault in {"put", "unknown"}:
                 raise LakePublishError("injected response loss after real pointer commit")
@@ -494,30 +546,21 @@ def test_actual_r2_reconciles_a_real_pointer_commit_after_a_wrapper_error(
 
     store = FaultAfterPointerCommit()
     if fault == "conflict":
-        with pytest.raises(LakeCASConflict, match="different release"):
-            publish_release(
-                mirror_root=mirror,
-                release_manifest_path=release_path,
-                store=store,
-            )
+        with pytest.raises(LakeCASConflict, match="machine current does not match the candidate"):
+            activate_machine(store, candidate, before_switch=lambda: None)
         return
     if fault == "unknown":
-        with pytest.raises(LakePublishError, match="outcome is unknown"):
-            publish_release(
-                mirror_root=mirror,
-                release_manifest_path=release_path,
-                store=store,
-            )
+        with pytest.raises(
+            MachineSwitchUnconfirmed, match="machine current switch is not confirmed"
+        ):
+            activate_machine(store, candidate, before_switch=lambda: None)
         return
 
-    report = publish_release(
-        mirror_root=mirror,
-        release_manifest_path=release_path,
-        store=store,
-    )
-    assert report.release_id == release_id
+    report = activate_machine(store, candidate, before_switch=lambda: None)
+    assert report.current.pointer == candidate.pointer
     current = load_lake_model_json(delegate.get_bytes(pointer_key), LakeReleasePointer)
     assert current.release_id == release_id
+    assert current == candidate.pointer
 
 
 def test_actual_r2_wrong_credentials_do_not_leak(r2_store: _IsolatedStore) -> None:

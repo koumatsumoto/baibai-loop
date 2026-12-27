@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pyarrow.parquet as pq
 import pytest
+from tests.helpers.lake_fixture_publication import seed_prepared_market_lake_fixture
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import (
@@ -144,7 +145,7 @@ def publish(store, market, mirror, *, identity, asof):
     ) as prepared:
         manifest = prepared.export.datasets[DATASET.name].manifest
         saved = prepared.price_identity
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     keys = [
         key for key in store.put_keys if f"/{DATASET.name}/" in key and key.endswith(".parquet")
     ]

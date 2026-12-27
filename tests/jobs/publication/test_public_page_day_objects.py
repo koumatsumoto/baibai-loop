@@ -13,6 +13,10 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import export_market_fixture
 from tests.helpers.master_calendar_native import (
@@ -55,7 +59,6 @@ from baibai_jobs.publication.public_page_verification import (
     response_digest,
     verify_release_history,
 )
-from baibai_jobs.publication.snapshot_release import publish_release
 
 AT = datetime(2026, 10, 1, tzinfo=UTC)
 
@@ -239,7 +242,7 @@ def test_next_day_and_late_receipts_only_rewrite_their_day_and_keep_old_input(tm
     import_responses(database, (response(90, 0), response(10, 1), response(50, 2)))
     store = MemoryR2Store()
     path, initial = build(database, mirror, "initial")
-    publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=path, store=store)
     original_rows = read_rows(mirror, initial)
     original_bytes = {
         key: value.body
@@ -251,7 +254,7 @@ def test_next_day_and_late_receipts_only_rewrite_their_day_and_keep_old_input(tm
             import_responses(database, (added,))
         path, fixed = build(database, mirror, f"later-{index}")
         store.put_keys.clear()
-        publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+        seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=path, store=store)
         parquet_puts = [key for key in store.put_keys if key.endswith(".parquet")]
         assert len(parquet_puts) == (0 if added is None else 1)
         assert read_rows(mirror, initial) == original_rows
@@ -304,7 +307,7 @@ def test_publication_keeps_exact_old_months_and_splits_only_changed_periods(tmp_
         database, mirror, "legacy-months", dataset=replace(DATASET, object_date_grain=None)
     )
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=path, store=store)
     original_rows = read_rows(mirror, original)
     old_objects = {
         obj.key: store.values[obj.key].body
@@ -361,7 +364,7 @@ def test_publication_keeps_exact_old_months_and_splits_only_changed_periods(tmp_
             assert all(
                 part.sources == (prepared.source_snapshot.ref,) for part in manifest.partitions
             )
-            publication.publish_prepared_market_lake(prepared, store=store)
+            seed_prepared_market_lake_fixture(prepared, store=store)
             current = resolve_release(
                 LocalMirrorSource(current_mirror),
                 prepared.release.release_id,
@@ -595,7 +598,7 @@ def test_daily_prepare_consumes_row_proof_and_stages_exact_retained_base(
     path, original = build(database, old_mirror, "retained-base", dataset=original_contract)
     narrow_release_policy(monkeypatch, datasets=(DATASET.name, rebuilt_dataset))
     store = MemoryR2Store()
-    publish_release(mirror_root=old_mirror, release_manifest_path=path, store=store)
+    seed_lake_release_fixture(mirror_root=old_mirror, release_manifest_path=path, store=store)
     base = read_pointer_snapshot(store)
     market, mirror = tmp_path / "target.sqlite", tmp_path / "working"
     open_connection(market).close()

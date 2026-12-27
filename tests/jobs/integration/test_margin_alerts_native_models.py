@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import date, timedelta
 
 import pytest
+from tests.helpers.lake_fixture_publication import seed_prepared_market_lake_fixture
 from tests.helpers.margin_alerts_native import AT, DAY, attempt, records
 from tests.helpers.master_calendar_native import (
     native_master_calendar_publication as native_master_calendar_publication,
@@ -435,7 +436,7 @@ def test_normal_publication_fixes_one_head_for_seal_reader_and_lineage(tmp_path,
         )
         owner.commit([attempt("later", at=AT + timedelta(hours=2), rows=records(long=999))])
         store.get_keys.clear()
-        published = publication.publish_prepared_market_lake(prepared, store=store)
+        published = seed_prepared_market_lake_fixture(prepared, store=store)
         assert HEAD_KEY not in store.get_keys
         assert rows(prepared.source_snapshot.path) == snapshot_rows
     assert published.uploaded_objects > 0

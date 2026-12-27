@@ -19,6 +19,7 @@ from tests.helpers.external_assessment_publication import (
 )
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.external_assessment_responses import response
+from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_jobs.acquisition.external_assessments.staging as staging
@@ -95,7 +96,7 @@ def test_two_ready_sources_use_one_common_publication_and_keep_separate_verified
     # A separate source legitimately updates its facts in this same integration.
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute("UPDATE jquants_daily_bars SET close = close + 1")
-    published = publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    published = seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     object_serializations = []
     dump = LakeObject.model_dump
 
@@ -141,7 +142,7 @@ def test_common_seal_reuses_only_current_notice_and_exact_prior_origins(
             store, [save_ready(store, prepare_plan(store, plan))], database=database
         )
         assert not state["failed"]
-        publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+        seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
         pointer = publisher._serving_pointer(store).pointer
         assert pointer is not None
         release = publisher._resolve_serving_release(store, mirror, pointer)
@@ -266,7 +267,7 @@ def test_common_readback_failure_never_repairs_sqlite_or_seals_any_terminal(
 ):
     store, selected, handle, database, mirror, directory = independent_plans
     state = merge_ready(store, ready_references(independent_plans), database=database)
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     before = database.read_bytes()
 
     def reject(*args, **kwargs):
@@ -313,7 +314,7 @@ def test_explicit_partial_confirmation_keeps_access_halt_and_exact_partial_termi
     reference = save_ready(store, prepare_plan(store, plan, confirmed_partial=True))
     state = merge_ready(store, [reference], database=database)
     assert state["failed"] == []
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     verify_and_seal(store, state, handle=handle, directory=directory / "partial-common-readback")
     terminal = staging.read_terminal(store, plan)
     assert terminal["state_counts"]["failure"] == 1
@@ -350,7 +351,7 @@ def test_failed_decode_in_another_month_keeps_originals_and_does_not_block_healt
     assert len(state["plans"]) == 1
     assert any(month == 6 for _, month, _ in state["source_history"])
     assert external_assessment_history_digests(database, partitions=june) == typed_before
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     results = verify_and_seal(store, state, handle=handle, directory=directory / "mixed-readback")
     assert len(results) == 1
     assert results[0]["readback"] == "verified"
@@ -417,7 +418,7 @@ def test_invalid_raw_container_keeps_retained_originals_and_allows_healthy_sourc
     assert receipts[1] not in state["selected_digests"]
     assert any(month == 6 for _, month, _ in state["source_history"])
     assert external_assessment_history_digests(database, partitions=june) == typed_before
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     results = verify_and_seal(
         store, state, handle=handle, directory=directory / "container-readback"
     )
@@ -466,7 +467,7 @@ def test_kabumap_fresh_score_readback_with_a_separate_tradingview_update(
                 )
             ],
         )
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     fresh = directory / "kabumap-fresh-readback"
     assert not fresh.exists()
     if unexpected_score:
@@ -501,7 +502,7 @@ def test_terminal_failure_resumes_only_pending_source_from_fresh_hydration(
     dehydrate_market_store(metadata, release=base, catalog=LAKE_DATASETS)
     references = ready_references(independent_plans)
     state = merge_ready(store, references, database=database)
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     put = integration.put_private
     failed_key = staging.prefix(selected[1]["run_id"]) + "/published.json"
 
@@ -547,7 +548,7 @@ def test_terminal_failure_resumes_only_pending_source_from_fresh_hydration(
     assert resumed["failed"] == []
     assert resumed["plans"][0]["rows_added"] == 0
     assert resumed["plans"][0]["source_responses_added"] == 0
-    publisher.publish_market_lake(sqlite_path=fresh, mirror_root=fresh_mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=fresh, mirror_root=fresh_mirror, store=store)
     monkeypatch.setattr(integration, "put_private", put)
     result = verify_and_seal(
         store, resumed, handle=handle, directory=directory / "resumed-readback"
@@ -570,7 +571,7 @@ def test_terminal_acknowledgement_loss_does_not_reopen_a_verified_source(
     store, selected, handle, database, mirror, directory = independent_plans
     reference = ready_references(independent_plans)[0]
     state = merge_ready(store, [reference], database=database)
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     put = integration.put_private
 
     def saved_then_lost(*args, **kwargs):

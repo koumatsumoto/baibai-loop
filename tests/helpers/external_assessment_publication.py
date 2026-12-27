@@ -56,6 +56,11 @@ from baibai_jobs.integration.external_assessment_ready import (
     save_ready,
 )
 from baibai_jobs.publication.lease import acquire, verify_held
+from baibai_jobs.publication.machine_current import (
+    finish_machine_retirement,
+    publish_staged_machine,
+)
+from baibai_jobs.publication.snapshot_release import read_pointer_snapshot
 from tests.helpers.external_assessment_html import (
     kabumap_html,
     minkabu_html,
@@ -64,9 +69,11 @@ from tests.helpers.external_assessment_html import (
     rakuten_html,
 )
 from tests.helpers.external_assessment_responses import response
+from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import configure_master_calendar_publication
+from tests.helpers.model_generation import publish_machine_generation
 from tests.helpers.price_native import configure_price_publication
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -216,7 +223,7 @@ def publication(tmp_path, monkeypatch):
     )
     store = MemoryR2Store()
     mirror = tmp_path / "mirror"
-    publisher.publish_market_lake(
+    seed_market_lake_fixture(
         sqlite_path=database,
         mirror_root=mirror,
         store=store,
@@ -361,13 +368,26 @@ def integrate_ready_plans(batch, plans, suffix, *, confirmed_partial=False):
     ]
     state = external_assessment.merge_ready(store, references, database=database)
     assert state["failed"] == []
-    verify_held(store, handle)
-    publisher.publish_market_lake(
-        sqlite_path=database,
-        mirror_root=mirror,
-        store=store,
-        before_pointer_switch=lambda: verify_held(store, handle),
-    )
+
+    def while_held():
+        verify_held(store, handle)
+
+    while_held()
+    base = read_pointer_snapshot(store)
+    ready = finish_machine_retirement(store, base, while_held=while_held)
+    with publisher.prepare_market_lake(
+        sqlite_path=database, mirror_root=mirror, store=store, base=base
+    ) as prepared:
+        staged, _ = publisher.stage_prepared_market_lake(prepared, store=store)
+        runs = directory / f"{suffix}.runs.sqlite"
+        publish_machine_generation(
+            runs,
+            release_id=staged.pointer.release_id,
+            release_sha256=staged.pointer.manifest_sha256,
+        )
+        publish_staged_machine(
+            store, lake=staged, market=database, runs=runs, while_held=while_held, base=ready
+        )
     return external_assessment.verify_and_seal(
         store, state, handle=handle, directory=directory / suffix
     )

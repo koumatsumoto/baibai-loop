@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import timedelta
 
 import pytest
+from tests.helpers.lake_fixture_publication import seed_prepared_market_lake_fixture
 from tests.helpers.master_calendar_native import (
     native_master_calendar_publication as native_master_calendar_publication,
 )
@@ -460,7 +461,7 @@ def test_normal_publication_and_paired_hydrate_keep_coverage(tmp_path, monkeypat
             [attempt("after-freeze", at=AT + timedelta(hours=2), rows=records(name="later"))]
         )
         reads_before_publish = store.get_keys.count(HEAD_KEY)
-        published = publication.publish_prepared_market_lake(prepared, store=store)
+        published = seed_prepared_market_lake_fixture(prepared, store=store)
         assert rows(prepared.source_snapshot.path) == expected_rows
         assert store.get_keys.count(HEAD_KEY) == reads_before_publish
     release = resolve_release(

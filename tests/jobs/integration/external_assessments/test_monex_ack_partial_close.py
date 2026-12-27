@@ -18,6 +18,7 @@ from tests.helpers.external_assessment_publication import (
 )
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.external_assessment_responses import response
+from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
@@ -58,7 +59,7 @@ def _publish(publication, reference, *, database=None):
     database = initial if database is None else database
     state = merge_ready(store, [reference], database=database)
     assert state["failed"] == []
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     (result,) = verify_and_seal(store, state, handle=handle, directory=directory / "readback")
     assert result["readback"] == "verified"
     return result

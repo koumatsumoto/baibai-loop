@@ -73,7 +73,6 @@ from baibai_engine.storage.snapshots.writer import (
 )
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
-    LakeStoreOriginError,
     advance_lake_store_origin,
     read_lake_store_origin,
 )
@@ -94,7 +93,6 @@ from baibai_jobs.publication.snapshot_release import (
     PointerSnapshot,
     StagedLake,
     TransferReport,
-    publish_release,
     read_pointer_snapshot,
     stage_release,
 )
@@ -145,9 +143,6 @@ class PreparedMarketLake:
     release_manifest_path: Path
     release: LakeReleaseManifest
     release_sha256: str
-    base_resolve_seconds: float
-    seal_export_seconds: float
-    release_create_seconds: float
     edinet_input: EdinetModelInput | None = None
     price_identity: InputSnapshot | None = None
     calendar_identity: InputSnapshot | None = None
@@ -179,7 +174,6 @@ def prepare_market_lake(
         MARGIN_ALERTS.dataset.name,
         SHORT_SALE_REPORTS.dataset.name,
     }
-    started = time.perf_counter()
     phase_started = _phase_progress("base_resolve")
     serving = _serving_pointer(store) if base is None else base
     previous = serving.pointer
@@ -285,7 +279,6 @@ def prepare_market_lake(
         if free < required:
             with closing(sqlite3.connect(sqlite_path)) as connection:
                 connection.execute("VACUUM")
-    base_finished = time.perf_counter()
     with sealed_sqlite_snapshot(sqlite_path=sqlite_path, mirror_root=mirror_root) as snapshot:
         catalog = {
             name: item
@@ -363,7 +356,6 @@ def prepare_market_lake(
                     )
             export = replace(export, datasets=datasets)
         phase_started = _phase_progress("release_prepare")
-        export_finished = time.perf_counter()
         with _export_manifest_snapshot(export.datasets, mirror_root) as manifest_paths:
             release_path, release = create_lake_release(
                 dataset_manifest_paths=manifest_paths,
@@ -382,9 +374,6 @@ def prepare_market_lake(
                 release_manifest_path=release_path,
                 release=release,
                 release_sha256=hashlib.sha256(canonical_lake_model_bytes(release)).hexdigest(),
-                base_resolve_seconds=base_finished - started,
-                seal_export_seconds=export_finished - base_finished,
-                release_create_seconds=time.perf_counter() - export_finished,
                 edinet_input=fixed_edinet,
                 price_identity=price_identity,
                 calendar_identity=calendar_identity,
@@ -441,77 +430,6 @@ def _market_report(
         uploaded_bytes=transfers.uploaded_bytes,
         transfers=transfers,
     )
-
-
-def publish_prepared_market_lake(
-    prepared: PreparedMarketLake,
-    *,
-    store: ObjectStore,
-    before_pointer_switch: Callable[[], None] | None = None,
-    verified_readback_root: Path | None = None,
-    retain_verified_readback: Callable[[str, Path], None] | None = None,
-) -> MarketLakePublishReport:
-    """生成に使用したreleaseをそのまま公開する。export/createをやり直さない。"""
-    published = publish_release(
-        mirror_root=prepared.mirror_root,
-        release_manifest_path=prepared.release_manifest_path,
-        expected_release_sha256=prepared.release_sha256,
-        store=store,
-        pointer_precondition=prepared.serving.precondition,
-        before_pointer_switch=before_pointer_switch,
-        verified_readback_root=verified_readback_root,
-        retain_verified_readback=retain_verified_readback,
-    )
-    target_origin = LakeStoreOrigin(
-        release_id=published.release_id,
-        release_manifest_sha256=prepared.release_sha256,
-    )
-    try:
-        advance_lake_store_origin(
-            prepared.sqlite_path, expected=prepared.export.store_origin, target=target_origin
-        )
-    except LakeStoreOriginError as exc:
-        raise LakePublishError(
-            f"the lake pointer advanced but the local market store origin did not: {exc}; "
-            "hydrate the store from current before publishing again"
-        ) from exc
-    print(
-        "lake publish phases: "
-        f"base_resolve={prepared.base_resolve_seconds:.3f}s "
-        f"seal_plan_export={prepared.seal_export_seconds:.3f}s "
-        f"release_create={prepared.release_create_seconds:.3f}s "
-        f"local_graph={published.local_graph_seconds:.3f}s "
-        f"remote_closure={published.remote_closure_seconds:.3f}s "
-        f"pointer={published.pointer_seconds:.3f}s",
-        file=sys.stderr,
-    )
-    return _market_report(prepared, published.release_id, published.transfers)
-
-
-def publish_market_lake(
-    *,
-    sqlite_path: Path,
-    mirror_root: Path,
-    store: ObjectStore,
-    release_id: str | None = None,
-    before_pointer_switch: Callable[[], None] | None = None,
-    verified_readback_root: Path | None = None,
-    edinet_input: InputSnapshot | None = None,
-) -> MarketLakePublishReport:
-    """単独公開の入口。共通統合はprepareとpublishの間でモデルを生成する。"""
-    with prepare_market_lake(
-        sqlite_path=sqlite_path,
-        mirror_root=mirror_root,
-        store=store,
-        release_id=release_id,
-        edinet_input=edinet_input,
-    ) as prepared:
-        return publish_prepared_market_lake(
-            prepared,
-            store=store,
-            before_pointer_switch=before_pointer_switch,
-            verified_readback_root=verified_readback_root,
-        )
 
 
 def _serving_pointer(store: ObjectStore) -> PointerSnapshot:

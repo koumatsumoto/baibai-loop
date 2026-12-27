@@ -14,7 +14,7 @@ from baibai_engine.storage.snapshots.release import create_release
 from baibai_engine.storage.snapshots.writer import export_dataset_snapshot, sealed_sqlite_snapshot
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
-from baibai_jobs.publication.snapshot_release import publish_release
+from baibai_jobs.publication.snapshot_release import read_pointer_snapshot, stage_release
 
 
 def monthly_release(tmp_path: Path, *, months: int = 36) -> tuple[Path, Path]:
@@ -66,8 +66,12 @@ def test_only_heads_overlap_and_every_request_and_byte_remains_accounted(tmp_pat
             super().download_file(key, path, expect_bytes=expect_bytes)
 
     store = Store()
+    base = read_pointer_snapshot(store)
+    store.head_keys.clear()
     with expect_parallel_reads(store, "head", max_workers=8):
-        first = publish_release(mirror_root=mirror, release_manifest_path=release, store=store)
+        first = stage_release(
+            mirror_root=mirror, release_manifest_path=release, store=store, base=base
+        )
     assert first.transfers.uploaded_objects == 38
     assert first.transfers.head_requests == len(store.head_keys)
     assert first.transfers.get_requests == len(store.get_keys)
@@ -79,7 +83,9 @@ def test_only_heads_overlap_and_every_request_and_byte_remains_accounted(tmp_pat
     store.get_keys.clear()
     store.put_keys.clear()
 
-    second = publish_release(mirror_root=mirror, release_manifest_path=release, store=store)
+    second = stage_release(
+        mirror_root=mirror, release_manifest_path=release, store=store, base=base
+    )
     assert second.transfers.uploaded_objects == 0
     assert second.transfers.reused_objects == 38
     assert second.transfers.head_requests == len(store.head_keys)
@@ -90,14 +96,12 @@ def test_only_heads_overlap_and_every_request_and_byte_remains_accounted(tmp_pat
     assert store.values == originals
     output = capsys.readouterr()
     assert output.out == ""
-    for phase in ("local_graph", "remote_closure", "pointer"):
+    for phase in ("local_graph", "remote_closure"):
         assert output.err.count(f"lake publication: phase={phase} state=start") == 2
         assert output.err.count(f"lake publication: phase={phase} state=done") == 2
 
 
-def test_failed_readback_never_switches_pointer_and_same_input_retry_reuses_objects(
-    tmp_path, capsys
-):
+def test_failed_readback_cannot_stage_and_same_input_retry_reuses_objects(tmp_path, capsys):
     mirror, release = monthly_release(tmp_path)
 
     class Store(MemoryR2Store):
@@ -110,29 +114,27 @@ def test_failed_readback_never_switches_pointer_and_same_input_retry_reuses_obje
             super().download_file(key, path, expect_bytes=expect_bytes)
 
     store = Store()
-    guard_calls = []
+    base = read_pointer_snapshot(store)
     with pytest.raises(R2Error, match="injected readback failure"):
-        publish_release(
+        stage_release(
             mirror_root=mirror,
             release_manifest_path=release,
             store=store,
-            before_pointer_switch=lambda: guard_calls.append(True),
+            base=base,
         )
     assert "lake/pointers/market/current.json" not in store.values
-    assert guard_calls == []
     existing = dict(store.values)
     output = capsys.readouterr().err
     assert "phase=remote_closure state=start" in output
     assert "phase=remote_closure state=done" not in output
     assert "phase=pointer" not in output
 
-    result = publish_release(
+    result = stage_release(
         mirror_root=mirror,
         release_manifest_path=release,
         store=store,
-        before_pointer_switch=lambda: guard_calls.append(True),
+        base=base,
     )
     assert result.transfers.reused_objects == 10
     assert result.transfers.uploaded_objects == 28
-    assert guard_calls == [True]
     assert all(store.values[key] == value for key, value in existing.items())
