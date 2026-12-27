@@ -133,6 +133,17 @@ def incumbent(tmp_path):
     return store, pointer.pointer, result.current
 
 
+def test_first_machine_activation_cannot_overwrite_another_first_pair(tmp_path):
+    store = ReadStore()
+    first = _candidate(store, tmp_path, "first")
+    competing = _candidate(store, tmp_path, "competing")
+    committed = _activate(store, first)
+    with pytest.raises(LakeCASConflict):
+        _activate(store, competing)
+    assert read_pointer_snapshot(store) == committed.current
+    assert read_pointer_snapshot(store).pointer == first.pointer
+
+
 def test_lake_only_fixtures_keep_wire_but_are_not_a_machine_current(incumbent):
     store, _, _ = incumbent
     old = _lake("lake-only")

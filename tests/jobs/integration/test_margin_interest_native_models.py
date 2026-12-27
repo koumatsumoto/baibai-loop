@@ -4,6 +4,10 @@ from contextlib import closing
 from datetime import date, timedelta
 
 import pytest
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.margin_interest_native import AT, DAY, attempt, calendar, records
 from tests.helpers.master_calendar_native import (
     native_master_calendar_publication as native_master_calendar_publication,
@@ -118,7 +122,6 @@ def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, mon
     from baibai_jobs.publication import snapshot_publication as publication
     from baibai_jobs.publication.datasets import LAKE_DATASETS
     from baibai_jobs.publication.policy import release_policy_for_profile
-    from baibai_jobs.publication.snapshot_release import publish_release
     from baibai_jobs.publication.snapshot_write_cli import hydrate_release, prepare_market_transfer
 
     store, owner, cal, market, mirror = setup(tmp_path)
@@ -244,7 +247,7 @@ def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, mon
         catalog=catalog,
         policy=release_policy_for_profile("production"),
     )
-    publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=path, store=store)
     old = resolve_current_release(
         source, catalog=catalog, policy=release_policy_for_profile("production")
     )
@@ -280,7 +283,7 @@ def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, mon
         assert set(prepared.release.datasets) == set(active)
         assert ordinary_outputs(prepared.source_snapshot) == with_credit
         assert prepared.price_identity.descriptor["summary"]["closed_unrequested_days"] == 2
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     current = resolve_current_release(
         source, catalog=catalog, policy=release_policy_for_profile("production")
     )

@@ -1,8 +1,7 @@
-"""Publish one sealed lake graph under an explicit mutable-pointer precondition."""
+"""Stage one immutable Lake graph for the sole Machine publication owner."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import os
 import sys
@@ -120,23 +119,6 @@ class TransferReport:
         }
 
 
-@dataclass(frozen=True)
-class PublishReport:
-    release_id: str
-    transfers: TransferReport
-    pointer_etag: str
-    local_graph_seconds: float
-    remote_closure_seconds: float
-    pointer_seconds: float
-
-    def as_dict(self) -> dict[str, object]:
-        return {
-            "release_id": self.release_id,
-            "pointer_etag": self.pointer_etag,
-            **self.transfers.as_dict(),
-        }
-
-
 @dataclass
 class _RemotePublication:
     """One publication's remote reads: counted, bounded, and never repeated.
@@ -213,8 +195,6 @@ class _RemotePublication:
         sha256: str,
         content_md5: str,
         content_type: str,
-        if_match: str | None = None,
-        if_none_match: bool = False,
     ) -> RemoteObject:
         """Write one object and record the request the adapter makes to prove it landed.
 
@@ -229,8 +209,7 @@ class _RemotePublication:
             sha256=sha256,
             content_md5=content_md5,
             content_type=content_type,
-            if_match=if_match,
-            if_none_match=if_none_match,
+            if_none_match=True,
         )
         self.head_requests += 1
         return result
@@ -243,15 +222,6 @@ class _RemotePublication:
         payload = self.get_bytes(key)
         _validate_pointer_bytes(key, remote, payload)
         return payload
-
-    def require_pointer_bytes(self, *, key: str, expected: bytes) -> None:
-        """Prove the pointer this run switched now holds exactly the bytes it wrote."""
-
-        remote = self.head(key)
-        if remote is None:
-            raise LakePublishError(f"remote pointer is missing after its switch: {key}")
-        if self.read_pointer(key, remote) != expected:
-            raise LakePublishError(f"remote pointer bytes postcondition failed: {key}")
 
     def _require_bytes(self, *, key: str, expected_sha256: str, expected_size: int) -> None:
         destination = (
@@ -302,116 +272,11 @@ def _validate_pointer_bytes(key: str, remote: RemoteObject, payload: bytes) -> N
         raise LakePublishError(f"remote pointer bytes differ from their identity: {key}")
 
 
-def publish_release(
-    *,
-    mirror_root: Path,
-    release_manifest_path: Path,
-    store: ObjectStore,
-    pointer_precondition: PointerPrecondition | None = None,
-    expected_release_sha256: str | None = None,
-    before_pointer_switch: Callable[[], None] | None = None,
-    verified_readback_root: Path | None = None,
-    retain_verified_readback: Callable[[str, Path], None] | None = None,
-) -> PublishReport:
-    """Upload immutable graph nodes, then atomically switch the one mutable pointer."""
-    publication = _RemotePublication(
-        store=store,
-        verified_readback_root=verified_readback_root,
-        retain_verified_readback=retain_verified_readback,
-    )
-    pointer_key = lake_current_release_pointer_key()
-    if pointer_precondition is None:
-        initial = publication.head(pointer_key)
-        if initial is not None:
-            try:
-                initial_pointer = load_lake_model_json(
-                    publication.read_pointer(pointer_key, initial), LakeReleasePointer
-                )
-            except ValueError:
-                raise LakePublishError("serving pointer is invalid") from None
-            _require_lake_only(initial_pointer)
-        pointer_precondition = PointerPrecondition(etag=None if initial is None else initial.etag)
-    staged = _stage_release(
-        publication, mirror_root, release_manifest_path, expected_release_sha256
-    )
-    pointer = staged.pointer
-    pointer_started = _phase_progress("pointer")
-    current = publication.head(pointer_key)
-    if current is not None:
-        serving = load_lake_model_json(
-            publication.read_pointer(pointer_key, current), LakeReleasePointer
-        )
-        _require_lake_only(serving)
-        # Republishing the same release is the retry of an interrupted publication, and
-        # it has to be exactly the same release rather than the same name.
-        if serving.release_id == pointer.release_id:
-            if (
-                serving.manifest_key != pointer.manifest_key
-                or serving.manifest_sha256 != pointer.manifest_sha256
-            ):
-                raise LakePublishError("current pointer reuses release ID with different identity")
-            _phase_progress("pointer", pointer_started)
-            return PublishReport(
-                release_id=pointer.release_id,
-                transfers=publication.report(),
-                pointer_etag=current.etag,
-                local_graph_seconds=staged.local_graph_seconds,
-                remote_closure_seconds=staged.remote_closure_seconds,
-                pointer_seconds=time.perf_counter() - pointer_started,
-            )
-    with tempfile.NamedTemporaryFile(prefix="baibai-lake-pointer-", suffix=".json") as temporary:
-        temporary.write(canonical_lake_model_bytes(pointer))
-        temporary.flush()
-        pointer_payload = Path(temporary.name).read_bytes()
-        # A long export/upload can outlive the caller's publication lease. The
-        # pointer ETag protects its generation, while this checks the caller's
-        # authority immediately before the conditional write. A failed guard is
-        # not an ambiguous attempted switch and must never enter reconciliation.
-        if before_pointer_switch is not None:
-            before_pointer_switch()
-        try:
-            result = publication.put(
-                pointer_key,
-                Path(temporary.name),
-                sha256=hashlib.sha256(pointer_payload).hexdigest(),
-                content_md5=base64.b64encode(
-                    hashlib.md5(pointer_payload, usedforsecurity=False).digest()
-                ).decode(),
-                content_type="application/json",
-                if_match=pointer_precondition.etag,
-                if_none_match=pointer_precondition.etag is None,
-            )
-            publication.require_pointer_bytes(key=pointer_key, expected=pointer_payload)
-        except LakePublishError as exc:
-            result = _reconcile_pointer_switch(
-                publication,
-                key=pointer_key,
-                expected=pointer_payload,
-                cause=exc,
-            )
-    _phase_progress("pointer", pointer_started)
-    return PublishReport(
-        release_id=pointer.release_id,
-        transfers=publication.report(),
-        pointer_etag=result.etag,
-        local_graph_seconds=staged.local_graph_seconds,
-        remote_closure_seconds=staged.remote_closure_seconds,
-        pointer_seconds=time.perf_counter() - pointer_started,
-    )
-
-
-def _require_lake_only(pointer: LakeReleasePointer) -> None:
-    if pointer.machine is not None:
-        raise LakePublishError("cannot replace machine current with a Lake-only pointer")
-
-
 @dataclass(frozen=True, slots=True)
 class StagedLake:
     pointer: LakeReleasePointer
     transfers: TransferReport
-    local_graph_seconds: float
-    remote_closure_seconds: float
-    base: PointerSnapshot | None
+    base: PointerSnapshot
 
 
 def stage_release(
@@ -490,13 +355,12 @@ def _stage_release(
     release_manifest_path: Path,
     expected_release_sha256: str | None,
     *,
-    base: PointerSnapshot | None = None,
+    base: PointerSnapshot,
     retained_base: FixedRelease | None = None,
     retained_datasets: frozenset[str] = frozenset(),
 ) -> StagedLake:
     if retained_datasets and (
         retained_base is None
-        or base is None
         or base.pointer is None
         or retained_base.release_id != base.pointer.release_id
         or retained_base.manifest_sha256 != base.pointer.manifest_sha256
@@ -673,8 +537,6 @@ def _stage_release(
             manifest_sha256=release_sha256,
         ),
         transfers=publication.report(),
-        local_graph_seconds=remote_closure_started - local_graph_started,
-        remote_closure_seconds=time.perf_counter() - remote_closure_started,
         base=base,
     )
 
@@ -684,29 +546,6 @@ def _phase_progress(phase: str, started: float | None = None) -> float:
     state = "start" if started is None else f"done elapsed_seconds={now - started:.3f}"
     print(f"lake publication: phase={phase} state={state}", file=sys.stderr, flush=True)
     return now
-
-
-def _reconcile_pointer_switch(
-    publication: _RemotePublication,
-    *,
-    key: str,
-    expected: bytes,
-    cause: Exception,
-) -> RemoteObject:
-    """Resolve a conditional PUT whose remote commit result is ambiguous."""
-
-    try:
-        remote = publication.head(key)
-        if remote is None:
-            raise LakePublishError("lake pointer is absent after an ambiguous switch")
-        actual = publication.read_pointer(key, remote)
-    except LakePublishError as reconciliation_error:
-        raise LakePublishError(
-            "lake current pointer switch outcome is unknown; resolve current before retrying"
-        ) from reconciliation_error
-    if actual == expected:
-        return remote
-    raise LakeCASConflict("lake current pointer moved to a different release") from cause
 
 
 def _ensure_immutable(
@@ -742,7 +581,6 @@ def _ensure_immutable(
                 sha256=digest,
                 content_md5=content_md5,
                 content_type=content_type,
-                if_none_match=True,
             )
         except LakeCASConflict:
             uploaded = False

@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from tests.helpers.external_assessment_responses import seed_response
+from tests.helpers.lake_fixture_publication import seed_lake_release_fixture
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -45,7 +46,6 @@ from baibai_jobs.publication.public_page_verification import (
     verify_release_history,
 )
 from baibai_jobs.publication.snapshot_release import (
-    publish_release,
     read_pointer_snapshot,
     stage_release,
 )
@@ -418,7 +418,7 @@ def immutable_web_rows(tmp_path, monkeypatch):
         policy=release_policy_for_profile("production"),
     )
     remote = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=remote)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=remote)
     source = LocalMirrorSource(mirror)
     release = resolve_release(
         source,

@@ -325,11 +325,7 @@ def stage_machine_members(
     while_held: Callable[[], None] | None = None,
 ) -> StagedMachine:
     """Bind verified graph and locally paired snapshots to the original current head."""
-    if (
-        lake.base is None
-        or lake.base != base.snapshot
-        or lake.base.payload != base.snapshot.payload
-    ):
+    if lake.base != base.snapshot or lake.base.payload != base.snapshot.payload:
         raise LakePublishError("machine base differs from the staged Lake")
     _require_publication_release(base.snapshot.pointer, lake.pointer)
     market_size = _require_sealed_body(market)

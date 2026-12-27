@@ -10,6 +10,10 @@ from types import SimpleNamespace
 import pytest
 from tests.helpers.archived_trend import SURVEY, saved_artifact
 from tests.helpers.jquants_receipts import receive
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import export_market_fixture, market_store
 from tests.helpers.master_calendar_native import seed_calendar
@@ -40,7 +44,6 @@ from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.publication import snapshot_publication as publication
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
-from baibai_jobs.publication.snapshot_release import publish_release
 from baibai_jobs.publication.snapshot_write_cli import hydrate_release
 
 ARCHIVE = {
@@ -108,7 +111,7 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(
         catalog=catalog,
         policy=release_policy_for_profile("production"),
     )
-    publish_release(mirror_root=mirror, release_manifest_path=old_path, store=remote)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=old_path, store=remote)
     old = resolve_current_release(
         source, catalog=catalog, policy=release_policy_for_profile("production")
     )
@@ -146,7 +149,7 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(
         sqlite_path=market, mirror_root=mirror, store=remote, as_of=DAY, release_id="current"
     ) as prepared:
         assert set(prepared.release.datasets) == set(prepared.export.datasets) == {ACTIVE}
-        publication.publish_prepared_market_lake(prepared, store=remote)
+        seed_prepared_market_lake_fixture(prepared, store=remote)
     assert article_keys.isdisjoint(remote.get_keys + remote.put_keys)
     assert remote.delete_keys == []
     assert old_article_bodies == {key: remote.values[key].body for key in article_keys}

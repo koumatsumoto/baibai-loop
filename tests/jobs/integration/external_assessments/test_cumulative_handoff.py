@@ -18,10 +18,10 @@ from tests.helpers.external_assessment_publication import (
     prepare_plan,
 )
 from tests.helpers.external_assessment_publication import publication as publication
+from tests.helpers.lake_fixture_publication import seed_market_lake_fixture
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_jobs.acquisition.external_assessments.staging as staging
-import baibai_jobs.publication.snapshot_publication as publisher
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
@@ -79,7 +79,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert raw_key not in store.head_keys
     state = merge_ready(store, [first], database=database)
     assert state["failed"] == []
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     verify_and_seal(store, state, handle=handle, directory=directory / "first")
     assert staging.read_terminal(store, plan) is None
     ack = read_acknowledgement(store, load_ready(store, first), first)
@@ -208,7 +208,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     state = merge_ready(store, [second], database=database)
     assert state["failed"] == []
     assert state["plans"][0]["source_responses_added"] == 1
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     (result,) = verify_and_seal(store, state, handle=handle, directory=directory / "second")
     assert result["receipt_date_coverage"] == {"2026-10-01": {"monex": 2}}
     assert staging.read_terminal(store, plan) is None
@@ -303,7 +303,7 @@ def test_raw_only_parse_failure_can_be_handed_off_and_not_marked_success(publica
     assert state["failed"] == []
     assert state["plans"][0]["rows_added"] == 0
     assert state["plans"][0]["source_responses_added"] == 1
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     verify_and_seal(store, state, handle=handle, directory=directory / "raw-only")
     ack = read_acknowledgement(store, load_ready(store, reference), reference)
     assert ack["observations"] == 0
@@ -330,7 +330,7 @@ def test_ack_write_response_loss_is_idempotent_without_closing_plan(publication,
     _, _, handle, database, mirror, directory = publication
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
     state = merge_ready(store, [reference], database=database)
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     put = integration.put_private
 
     def lost_response(*args, **kwargs):
@@ -352,7 +352,7 @@ def test_failed_readback_does_not_acknowledge_partial_originals(publication, mon
     _, _, handle, database, mirror, directory = publication
     reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
     state = merge_ready(store, [reference], database=database)
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
 
     def reject(*args, **kwargs):
         raise ValueError("independent native verification failed")
@@ -457,7 +457,7 @@ def test_legacy_spelled_reference_with_the_same_retained_body_still_seals(public
     state = merge_ready(store, [reference], database=database)
     assert state["failed"] == []
     assert state["plans"][0]["source_responses_added"] == 1
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     verify_and_seal(store, state, handle=handle, directory=directory / "alias")
     ack = read_acknowledgement(store, load_ready(store, reference), reference)
     assert set(ack["bundle_receipts"]) == {legacy}
@@ -472,7 +472,7 @@ def test_corrupt_canonical_receipt_stays_fatal_during_cumulative_import(publicat
     first = save_ready(store, prepare_plan(store, plan, cumulative=True))
     state = merge_ready(store, [first], database=database)
     assert state["failed"] == []
-    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
+    seed_market_lake_fixture(sqlite_path=database, mirror_root=mirror, store=store)
     verify_and_seal(store, state, handle=handle, directory=directory / "first")
     (receipt_id, *_) = next(iter(state["plans"][0]["bundle_receipts"].values()))
     add_cohort(store, plan, 1)

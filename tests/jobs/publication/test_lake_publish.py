@@ -10,6 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_market_lake_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import export_market_fixture, market_store
 from tests.helpers.master_calendar_native import (
@@ -33,7 +38,6 @@ from baibai_engine.storage.snapshots.keys import current_release_pointer_key, da
 from baibai_engine.storage.snapshots.reader import resolve_current_release
 from baibai_engine.storage.snapshots.release import (
     LakeReleasePointer,
-    canonical_lake_model_bytes,
     create_release,
 )
 from baibai_engine.storage.snapshots.writer import (
@@ -59,8 +63,6 @@ from baibai_jobs.publication.machine_current import (
 )
 from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_release import (
-    PointerPrecondition,
-    publish_release,
     read_pointer_snapshot,
     stage_release,
 )
@@ -185,39 +187,27 @@ def _bind_market_store_to_pointer(path: Path, pointer: LakeReleasePointer) -> No
         )
 
 
-def _replace_pointer(store: MemoryR2Store, payload: bytes) -> None:
-    store.store_object("lake/pointers/market/current.json", payload)
-
-
-def test_publish_uploads_immutable_graph_before_current_pointer(tmp_path) -> None:
+def test_stage_uploads_immutable_graph_without_current_pointer(tmp_path) -> None:
     mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
+    base = read_pointer_snapshot(store)
+    store.head_keys.clear()
 
-    first = publish_release(
-        mirror_root=mirror,
-        release_manifest_path=release_path,
-        store=store,
+    first = stage_release(
+        mirror_root=mirror, release_manifest_path=release_path, store=store, base=base
     )
-    second = publish_release(
-        mirror_root=mirror,
-        release_manifest_path=release_path,
-        store=store,
+    second = stage_release(
+        mirror_root=mirror, release_manifest_path=release_path, store=store, base=base
     )
 
     assert first.transfers.uploaded_objects == 5
     assert second.transfers.uploaded_objects == 0
     assert second.transfers.reused_objects == 5
     assert not any(key.startswith("lake/build-inputs/") for key in store.values)
-    assert "lake/pointers/market/current.json" in store.values
-    # A run that changes nothing moves no immutable object bytes. The mutable pointer
-    # is read once to freeze the starting generation and once for exact-retry detection.
-    assert second.transfers.downloaded_bytes == 2 * len(
-        store.values["lake/pointers/market/current.json"].body
-    )
-    assert not any(
-        key.startswith(("lake/l1/source/", "lake/l2/processed/"))
-        for key in store.get_keys[len(store.get_keys) - second.transfers.get_requests :]
-    )
+    assert current_release_pointer_key() not in store.values
+    assert current_release_pointer_key() not in store.head_keys + store.get_keys + store.put_keys
+    assert second.transfers.downloaded_bytes == 0
+    assert second.transfers.get_requests == 0
 
 
 def test_upload_copy_is_released_before_remote_readback(tmp_path: Path) -> None:
@@ -238,108 +228,21 @@ def test_upload_copy_is_released_before_remote_readback(tmp_path: Path) -> None:
             super().download_file(key, path, expect_bytes=expect_bytes)
 
     store = ReadbackStore()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=store)
     assert store.sealed
 
 
 def test_publication_proves_each_remote_key_once(tmp_path: Path) -> None:
     mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=store)
     store.head_keys.clear()
 
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=store)
 
     graph_heads = [key for key in store.head_keys if not key.startswith("lake/pointers/")]
     assert sorted(graph_heads) == sorted(set(graph_heads))
     assert set(graph_heads) == {key for key in store.values if not key.startswith("lake/pointers/")}
-
-
-def test_pointer_cas_conflict_leaves_current_unchanged(tmp_path) -> None:
-    mirror, release_path = _release(tmp_path)
-    store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
-    original = store.values["lake/pointers/market/current.json"].body
-    successor_path, _ = create_release(
-        dataset_manifest_paths=sorted((mirror / "lake/manifests/datasets").glob("*/*.json")),
-        mirror_root=mirror,
-        release_id="release-2",
-        created_at=datetime(2026, 1, 7, tzinfo=UTC),
-        catalog=LAKE_DATASETS,
-        policy=release_policy_for_profile("production"),
-    )
-    store.conflict_pointer = True
-
-    with pytest.raises(LakeCASConflict):
-        publish_release(
-            mirror_root=mirror,
-            release_manifest_path=successor_path,
-            store=store,
-        )
-
-    assert store.values["lake/pointers/market/current.json"].body == original
-
-
-def test_final_cas_uses_the_starting_pointer_generation(tmp_path: Path) -> None:
-    mirror, first_path = _release(tmp_path)
-    store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=first_path, store=store)
-    pointer_key = "lake/pointers/market/current.json"
-    initial = store.head(pointer_key)
-    assert initial is not None
-    second_path = _successor_release(mirror, "release-2")
-    third_path = _successor_release(mirror, "release-3")
-    publish_release(mirror_root=mirror, release_manifest_path=second_path, store=store)
-    successor = store.values[pointer_key].body
-
-    with pytest.raises(LakeCASConflict):
-        publish_release(
-            mirror_root=mirror,
-            release_manifest_path=third_path,
-            store=store,
-            pointer_precondition=PointerPrecondition(etag=initial.etag),
-        )
-
-    assert store.values[pointer_key].body == successor
-
-
-def test_absent_starting_pointer_uses_if_none_match(tmp_path: Path) -> None:
-    mirror, first_path = _release(tmp_path)
-    store = MemoryR2Store()
-    second_path = _successor_release(mirror, "release-2")
-    publish_release(mirror_root=mirror, release_manifest_path=first_path, store=store)
-    successor = store.values["lake/pointers/market/current.json"].body
-
-    with pytest.raises(LakeCASConflict):
-        publish_release(
-            mirror_root=mirror,
-            release_manifest_path=second_path,
-            store=store,
-            pointer_precondition=PointerPrecondition(etag=None),
-        )
-
-    assert store.values["lake/pointers/market/current.json"].body == successor
-
-
-def test_exact_target_identity_is_an_idempotent_retry_with_no_put(tmp_path: Path) -> None:
-    mirror, first_path = _release(tmp_path)
-    store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=first_path, store=store)
-    initial = store.head("lake/pointers/market/current.json")
-    assert initial is not None
-    second_path = _successor_release(mirror, "release-2")
-    publish_release(mirror_root=mirror, release_manifest_path=second_path, store=store)
-    puts_before = len(store.put_keys)
-
-    report = publish_release(
-        mirror_root=mirror,
-        release_manifest_path=second_path,
-        store=store,
-        pointer_precondition=PointerPrecondition(etag=initial.etag),
-    )
-
-    assert report.release_id == "release-2"
-    assert len(store.put_keys) == puts_before
 
 
 def test_release_manifest_change_after_planning_is_refused(tmp_path: Path) -> None:
@@ -350,7 +253,7 @@ def test_release_manifest_change_after_planning_is_refused(tmp_path: Path) -> No
     release_path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(LakePublishError, match="changed after its publication was planned"):
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=release_path,
             expected_release_sha256=expected,
@@ -381,7 +284,7 @@ def test_export_manifest_replacement_after_release_creation_never_moves_current(
     monkeypatch.setattr(market_publish_module, "lake_verified_git_commit", lambda: "a" * 40)
 
     with pytest.raises(LakePublishError, match="release and dataset manifest disagree"):
-        market_publish_module.publish_market_lake(
+        seed_market_lake_fixture(
             sqlite_path=tmp_path / "market.sqlite",
             mirror_root=mirror,
             store=store,
@@ -391,131 +294,23 @@ def test_export_manifest_replacement_after_release_creation_never_moves_current(
     assert "lake/pointers/market/current.json" not in store.values
 
 
-@pytest.mark.parametrize("failure_phase", ["put", "head", "get"])
-def test_ambiguous_pointer_switch_reconciles_an_exact_committed_target(
-    tmp_path: Path, failure_phase: str
-) -> None:
-    mirror, release_path = _release(tmp_path)
-
-    class AmbiguousStore(MemoryR2Store):
-        armed = False
-
-        def put_file(self, key: str, path: Path, **kwargs: object) -> RemoteObject:
-            result = super().put_file(key, path, **kwargs)  # type: ignore[arg-type]
-            if self.armed and key == "lake/pointers/market/current.json":
-                raise AssertionError("a pointer PUT may happen only once")
-            if key == "lake/pointers/market/current.json":
-                if failure_phase == "put":
-                    raise R2Error("injected response timeout after commit")
-                self.armed = True
-            return result
-
-        def head(self, key: str) -> RemoteObject | None:
-            if (
-                self.armed
-                and failure_phase == "head"
-                and key == "lake/pointers/market/current.json"
-            ):
-                self.armed = False
-                raise R2Error("injected HEAD timeout after commit")
-            return super().head(key)
-
-        def get_bytes(self, key: str) -> bytes:
-            if self.armed and failure_phase == "get" and key == "lake/pointers/market/current.json":
-                self.armed = False
-                raise R2Error("injected GET timeout after commit")
-            return super().get_bytes(key)
-
-    store = AmbiguousStore()
-
-    report = publish_release(
-        mirror_root=mirror,
-        release_manifest_path=release_path,
-        store=store,
-    )
-
-    assert report.release_id == "release-1"
-    serving = LakeReleasePointer.model_validate_json(
-        store.values["lake/pointers/market/current.json"].body
-    )
-    assert serving.release_id == "release-1"
-
-
-def test_ambiguous_pointer_switch_reports_a_different_successor_as_conflict(
-    tmp_path: Path,
-) -> None:
-    mirror, release_path = _release(tmp_path)
-    successor = canonical_lake_model_bytes(
-        LakeReleasePointer(
-            release_id="concurrent-successor",
-            manifest_key="lake/manifests/releases/market/concurrent-successor.json",
-            manifest_sha256="d" * 64,
-        )
-    )
-
-    class SuccessorStore(MemoryR2Store):
-        def put_file(self, key: str, path: Path, **kwargs: object) -> RemoteObject:
-            result = super().put_file(key, path, **kwargs)  # type: ignore[arg-type]
-            if key == "lake/pointers/market/current.json":
-                _replace_pointer(self, successor)
-                raise R2Error("injected timeout after another writer won")
-            return result
-
-    store = SuccessorStore()
-
-    with pytest.raises(LakeCASConflict, match="different release"):
-        publish_release(
-            mirror_root=mirror,
-            release_manifest_path=release_path,
-            store=store,
-        )
-
-    assert store.values["lake/pointers/market/current.json"].body == successor
-
-
-def test_ambiguous_pointer_switch_reports_unknown_when_it_cannot_read_current(
-    tmp_path: Path,
-) -> None:
-    mirror, release_path = _release(tmp_path)
-
-    class UnreadableStore(MemoryR2Store):
-        committed = False
-
-        def put_file(self, key: str, path: Path, **kwargs: object) -> RemoteObject:
-            result = super().put_file(key, path, **kwargs)  # type: ignore[arg-type]
-            if key == "lake/pointers/market/current.json":
-                self.committed = True
-                raise R2Error("injected response timeout after commit")
-            return result
-
-        def head(self, key: str) -> RemoteObject | None:
-            if self.committed and key == "lake/pointers/market/current.json":
-                raise R2Error("injected reconciliation timeout")
-            return super().head(key)
-
-    with pytest.raises(LakePublishError, match="outcome is unknown"):
-        publish_release(
-            mirror_root=mirror,
-            release_manifest_path=release_path,
-            store=UnreadableStore(),
-        )
-
-
 def test_market_publish_conflicts_if_current_moves_during_export(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mirror, first_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=first_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=first_path, store=store)
     pointer = LakeReleasePointer.model_validate_json(
         store.values["lake/pointers/market/current.json"].body
     )
     _bind_market_store_to_pointer(tmp_path / "market.sqlite", pointer)
     successor_path = _successor_release(mirror, "concurrent-successor")
+    base = read_pointer_snapshot(store)
+    ready = finish_machine_retirement(store, base, while_held=lambda: None)
     original_export = market_publish_module.export_market_snapshot
 
     def concurrent_export(**kwargs: object) -> object:
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=successor_path,
             store=store,
@@ -525,13 +320,20 @@ def test_market_publish_conflicts_if_current_moves_during_export(
     monkeypatch.setattr(market_publish_module, "export_market_snapshot", concurrent_export)
     monkeypatch.setattr(market_publish_module, "lake_verified_git_commit", lambda: "a" * 40)
 
-    with pytest.raises(LakeCASConflict):
-        market_publish_module.publish_market_lake(
-            sqlite_path=tmp_path / "market.sqlite",
-            mirror_root=mirror,
-            store=store,
-            release_id="target",
+    market = tmp_path / "market.sqlite"
+    with market_publish_module.prepare_market_lake(
+        sqlite_path=market, mirror_root=mirror, store=store, release_id="target", base=base
+    ) as prepared:
+        staged, _ = market_publish_module.stage_prepared_market_lake(prepared, store=store)
+        runs = tmp_path / "target.runs.sqlite"
+        publish_machine_generation(
+            runs,
+            release_id=staged.pointer.release_id,
+            release_sha256=staged.pointer.manifest_sha256,
         )
+        candidate = stage_machine_members(store, lake=staged, base=ready, market=market, runs=runs)
+        with pytest.raises(LakeCASConflict):
+            activate_machine(store, candidate, before_switch=lambda: None)
 
     serving = LakeReleasePointer.model_validate_json(
         store.values["lake/pointers/market/current.json"].body
@@ -546,7 +348,7 @@ def test_first_publication_needs_no_store_origin(
     store = MemoryR2Store()
     monkeypatch.setattr(market_publish_module, "lake_verified_git_commit", lambda: "a" * 40)
 
-    report = market_publish_module.publish_market_lake(
+    report = seed_market_lake_fixture(
         sqlite_path=tmp_path / "market.sqlite",
         mirror_root=mirror,
         store=store,
@@ -589,7 +391,7 @@ def test_publication_uses_current_nonempty_optional_scope(
     mirror = tmp_path / "mirror"
     store = MemoryR2Store()
     monkeypatch.setattr(market_publish_module, "lake_verified_git_commit", lambda: "a" * 40)
-    market_publish_module.publish_market_lake(
+    seed_market_lake_fixture(
         sqlite_path=sqlite_path,
         mirror_root=mirror,
         store=store,
@@ -600,7 +402,7 @@ def test_publication_uses_current_nonempty_optional_scope(
             "DELETE FROM jquants_source_pages WHERE source='financial_summaries' AND received_on < '2026-02-01'"
         )
 
-    report = market_publish_module.publish_market_lake(
+    report = seed_market_lake_fixture(
         sqlite_path=sqlite_path,
         mirror_root=mirror,
         store=store,
@@ -620,7 +422,7 @@ def test_origin_is_checked_from_the_same_sealed_snapshot_that_is_exported(
 ) -> None:
     mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=store)
     pointer = LakeReleasePointer.model_validate_json(
         store.values["lake/pointers/market/current.json"].body
     )
@@ -648,7 +450,7 @@ def test_origin_is_checked_from_the_same_sealed_snapshot_that_is_exported(
     before = store.values["lake/pointers/market/current.json"].body
 
     with pytest.raises(LakeBuildError, match="sealed SQLite store origin differs"):
-        market_publish_module.publish_market_lake(
+        seed_market_lake_fixture(
             sqlite_path=live_store,
             mirror_root=mirror,
             store=store,
@@ -658,7 +460,7 @@ def test_origin_is_checked_from_the_same_sealed_snapshot_that_is_exported(
     assert store.values["lake/pointers/market/current.json"].body == before
 
 
-def test_origin_update_failure_reports_that_the_pointer_already_advanced(
+def test_origin_update_failure_during_stage_leaves_current_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mirror, _ = _release(tmp_path)
@@ -670,18 +472,15 @@ def test_origin_update_failure_reports_that_the_pointer_already_advanced(
 
     monkeypatch.setattr(market_publish_module, "advance_lake_store_origin", fail_origin_update)
 
-    with pytest.raises(LakePublishError, match=r"pointer advanced.*origin did not"):
-        market_publish_module.publish_market_lake(
+    with pytest.raises(LakeStoreOriginError, match="disk full"):
+        seed_market_lake_fixture(
             sqlite_path=tmp_path / "market.sqlite",
             mirror_root=mirror,
             store=store,
-            release_id="published-before-local-failure",
+            release_id="staged-before-local-failure",
         )
 
-    serving = LakeReleasePointer.model_validate_json(
-        store.values["lake/pointers/market/current.json"].body
-    )
-    assert serving.release_id == "published-before-local-failure"
+    assert current_release_pointer_key() not in store.values
     assert read_lake_store_origin(tmp_path / "market.sqlite") is None
 
 
@@ -697,7 +496,7 @@ def test_pointer_head_get_straddle_fails_its_metadata_identity(tmp_path: Path) -
             return super().get_bytes(key)
 
     store = StraddlingStore()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=store)
     store.armed = True
 
     with pytest.raises(LakePublishError, match="pointer bytes differ"):
@@ -710,7 +509,7 @@ def test_structurally_valid_mirror_replacement_is_healed_from_remote(
 ) -> None:
     mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=release_path, store=store)
     pointer = LakeReleasePointer.model_validate_json(
         store.values["lake/pointers/market/current.json"].body
     )
@@ -737,7 +536,9 @@ def test_remote_manifest_digest_mismatch_stops_before_export(
 ) -> None:
     source_mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(mirror_root=source_mirror, release_manifest_path=release_path, store=store)
+    seed_lake_release_fixture(
+        mirror_root=source_mirror, release_manifest_path=release_path, store=store
+    )
     pointer = LakeReleasePointer.model_validate_json(
         store.values["lake/pointers/market/current.json"].body
     )
@@ -761,7 +562,7 @@ def test_remote_manifest_digest_mismatch_stops_before_export(
     monkeypatch.setattr(market_publish_module, "export_market_snapshot", unexpected_export)
 
     with pytest.raises(LakePublishError, match="downloaded lake object digest mismatch"):
-        market_publish_module.publish_market_lake(
+        seed_market_lake_fixture(
             sqlite_path=tmp_path / "market.sqlite",
             mirror_root=tmp_path / "fresh-mirror",
             store=store,
@@ -779,7 +580,7 @@ def test_publish_rejects_local_graph_symlinks_outside_mirror(tmp_path: Path) -> 
     metadata_link.symlink_to(outside)
 
     with pytest.raises(LakePublishError, match="escapes mirror root"):
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=metadata_link,
             store=MemoryR2Store(),
@@ -789,7 +590,7 @@ def test_publish_rejects_local_graph_symlinks_outside_mirror(tmp_path: Path) -> 
 def test_reuse_rejects_remote_integrity_metadata_change(tmp_path: Path) -> None:
     mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(
+    seed_lake_release_fixture(
         mirror_root=mirror,
         release_manifest_path=release_path,
         store=store,
@@ -799,7 +600,7 @@ def test_reuse_rejects_remote_integrity_metadata_change(tmp_path: Path) -> None:
     value.metadata["sha256"] = "f" * 64
 
     with pytest.raises(LakePublishError, match="remote object metadata postcondition"):
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=release_path,
             store=store,
@@ -813,39 +614,13 @@ def test_release_dataset_digest_mismatch_never_creates_pointer(tmp_path: Path) -
     store = MemoryR2Store()
 
     with pytest.raises(LakePublishError, match="release and dataset manifest disagree"):
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=release_path,
             store=store,
         )
 
     assert "lake/pointers/market/current.json" not in store.values
-
-
-def test_same_release_id_requires_exact_pointer_identity(tmp_path: Path) -> None:
-    mirror, release_path = _release(tmp_path)
-    store = MemoryR2Store()
-    publish_release(
-        mirror_root=mirror,
-        release_manifest_path=release_path,
-        store=store,
-    )
-    key = "lake/pointers/market/current.json"
-    wrong = canonical_lake_model_bytes(
-        LakeReleasePointer(
-            release_id="release-1",
-            manifest_key="lake/manifests/releases/market/release-1.json",
-            manifest_sha256="f" * 64,
-        )
-    )
-    store.store_object(key, wrong)
-
-    with pytest.raises(LakePublishError, match="different identity"):
-        publish_release(
-            mirror_root=mirror,
-            release_manifest_path=release_path,
-            store=store,
-        )
 
 
 def test_the_transfer_report_counts_every_request_the_run_made(tmp_path: Path) -> None:
@@ -859,7 +634,11 @@ def test_the_transfer_report_counts_every_request_the_run_made(tmp_path: Path) -
     mirror, release_path = _release(tmp_path)
     store = MemoryR2Store()
 
-    report = publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    base = read_pointer_snapshot(store)
+    store.head_keys.clear()
+    report = stage_release(
+        mirror_root=mirror, release_manifest_path=release_path, store=store, base=base
+    )
 
     assert report.transfers.head_requests == len(store.head_keys)
     assert report.transfers.get_requests == len(store.get_keys)
@@ -883,7 +662,7 @@ def test_success_response_with_missing_remote_object_stops_before_pointer(
 
     store = DroppingStore()
     with pytest.raises(LakePublishError, match="remote object is missing"):
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=release_path,
             store=store,
@@ -909,7 +688,7 @@ def test_local_graph_mutation_after_validation_is_rejected(
 
     monkeypatch.setattr(lake_publish_module, "_ensure_immutable", mutate_then_upload)
     with pytest.raises(LakePublishError, match="local upload source differs"):
-        publish_release(
+        seed_lake_release_fixture(
             mirror_root=mirror,
             release_manifest_path=release_path,
             store=MemoryR2Store(),
@@ -977,7 +756,9 @@ def test_a_one_month_correction_moves_only_that_month(tmp_path: Path) -> None:
 
     sqlite_path, mirror, release_path = _two_month_release(tmp_path)
     store = MemoryR2Store()
-    first = publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+    first = seed_lake_release_fixture(
+        mirror_root=mirror, release_manifest_path=release_path, store=store
+    )
     closure_bytes = sum(
         len(value.body)
         for key, value in store.values.items()
@@ -1006,7 +787,9 @@ def test_a_one_month_correction_moves_only_that_month(tmp_path: Path) -> None:
     )
 
     before = len(store.get_keys)
-    second = publish_release(mirror_root=mirror, release_manifest_path=successor_path, store=store)
+    second = seed_lake_release_fixture(
+        mirror_root=mirror, release_manifest_path=successor_path, store=store
+    )
 
     assert corrected.datasets["jquants.daily_bars"].partitions == 2
     assert corrected.datasets["jquants.daily_bars"].new_objects == 1
@@ -1038,7 +821,7 @@ def test_prepared_release_reuses_one_seal_without_publishing_or_reexporting(tmp_
             raise AssertionError("publication must reuse the generation input")
 
         monkeypatch.setattr(market_publish_module, "export_market_snapshot", unexpected_export)
-        report = market_publish_module.publish_prepared_market_lake(prepared, store=store)
+        report = seed_prepared_market_lake_fixture(prepared, store=store)
         assert report.release_id == prepared.release.release_id
         assert report.release_manifest_sha256 == prepared.release_sha256
     assert not snapshot_path.exists()
@@ -1073,7 +856,7 @@ pytestmark = pytest.mark.usefixtures(
 def test_staged_lake_and_machine_are_visible_together_to_the_existing_lake_reader(tmp_path):
     mirror, first_path = _release(tmp_path)
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=first_path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=first_path, store=store)
     base = read_pointer_snapshot(store)
     assert base.pointer is not None
     assert base.pointer.release_id == "release-1"
@@ -1087,7 +870,7 @@ def test_staged_lake_and_machine_are_visible_together_to_the_existing_lake_reade
         base=base,
     )
     assert head not in store.head_keys + store.get_keys
-    assert store.put_keys.count(head) == 1
+    assert store.put_keys.count(head) == 0
     assert staged.pointer.manifest_key == store.put_keys[-1]
     _bind_market_store_to_pointer(tmp_path / "market.sqlite", staged.pointer)
     runs = tmp_path / "runs.sqlite"
@@ -1102,7 +885,7 @@ def test_staged_lake_and_machine_are_visible_together_to_the_existing_lake_reade
     result = activate_machine(store, candidate, before_switch=lambda: None)
     assert result.detached == ()  # This simulation starts with a Lake-only pointer.
     assert read_machine_current(store).pointer == candidate.pointer
-    assert store.put_keys.count(head) == 2
+    assert store.put_keys.count(head) == 1
     assert "machine-manifest.json" not in store.values
 
     class LakeSource:
@@ -1116,7 +899,5 @@ def test_staged_lake_and_machine_are_visible_together_to_the_existing_lake_reade
         candidate.pointer.release_id,
         candidate.pointer.manifest_sha256,
     )
-    with pytest.raises(LakePublishError, match="cannot replace machine current"):
-        publish_release(mirror_root=mirror, release_manifest_path=first_path, store=store)
     assert read_machine_current(store) == result.current
-    assert store.put_keys.count(head) == 2
+    assert store.put_keys.count(head) == 1

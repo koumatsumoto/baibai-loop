@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 
 import pytest
+from tests.helpers.lake_fixture_publication import seed_prepared_market_lake_fixture
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.master_calendar_native import (
     native_master_calendar_publication as native_master_calendar_publication,
@@ -73,7 +74,7 @@ def legacy(tmp_path, monkeypatch):
         sqlite_path=market, mirror_root=mirror, store=store, release_id="legacy"
     ) as prepared:
         old = prepared
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     saved = retain_edinet_input(store, lists, archives, selected_at=datetime.now(UTC))
     del store.values[ARCHIVE_HEAD]
     del store.values[LIST_HEAD]
@@ -107,7 +108,7 @@ def test_normal_publication_omits_raw_after_fixed_metadata_proof_and_preserves_l
         assert archive_count(market) == 0
         with closing(sqlite3.connect(market)) as connection, connection:
             assert read_scope(connection) == archives.scope
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
         current = resolve_release(
             LocalMirrorSource(mirror), "native", manifest_sha256=prepared.release_sha256
         )
@@ -258,7 +259,7 @@ def test_empty_cold_or_failed_model_copy_retries_without_full_legacy_hydrate(
         edinet_input=saved,
     ) as prepared:
         assert RAW not in prepared.export.datasets
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     with closing(sqlite3.connect(market)) as connection, connection:
         assert read_scope(connection) == archives.scope
     assert read_lake_store_origin(market).release_id == "retry"
@@ -274,7 +275,7 @@ def test_raw_omission_does_not_weaken_existing_omitted_table_or_rowcount_guards(
         release_id="native",
         edinet_input=saved,
     ) as prepared:
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
         current = resolve_release(
             LocalMirrorSource(mirror), "native", manifest_sha256=prepared.release_sha256
         )
@@ -367,7 +368,7 @@ def test_native_release_does_not_compact_one_unrelated_free_page_unless_seal_nee
     with publication.prepare_market_lake(
         sqlite_path=market, mirror_root=mirror, store=store, release_id="native", edinet_input=saved
     ) as prepared:
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     from baibai_jobs.integration import edinet_archive_native
 
     free_pages = []

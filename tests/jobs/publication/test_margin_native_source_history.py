@@ -8,6 +8,10 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.margin_alerts_native import attempt as alert_attempt
@@ -112,7 +116,6 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
 
         from baibai_engine.storage.snapshots.release import create_release
         from baibai_jobs.publication.policy import release_policy_for_profile
-        from baibai_jobs.publication.snapshot_release import publish_release
 
         exported = export_market_fixture(
             sqlite_path=market,
@@ -128,7 +131,9 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
             catalog=publication.LAKE_DATASETS,
             policy=release_policy_for_profile("production"),
         )
-        publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+        seed_lake_release_fixture(
+            mirror_root=mirror, release_manifest_path=release_path, store=store
+        )
         from baibai_engine.storage.sqlite.source_cache.lake_origin import (
             LakeStoreOrigin,
             write_lake_store_origin,
@@ -170,7 +175,7 @@ def test_native_margin_exports_remaining_sources_and_preserves_originals(
         assert prepared.export.datasets["jquants.source_pages"].manifest.coverage_start == date(
             2026, 10, 2
         )
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     assert all(store.values[key].body == body for key, body in originals.items())
     with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT * FROM jquants_source_pages").fetchall() == raw
@@ -185,7 +190,7 @@ def test_native_margin_without_historical_pages_omits_optional_dataset(
         sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="only-native"
     ) as prepared:
         assert "jquants.source_pages" not in prepared.release.datasets
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     assert all(store.values[key].body == body for key, body in originals.items())
 
 

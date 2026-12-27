@@ -10,6 +10,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import export_market_fixture
 from tests.helpers.master_calendar_native import (
@@ -38,7 +42,6 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.publication import snapshot_publication as publication
 from baibai_jobs.publication.policy import release_policy_for_profile
-from baibai_jobs.publication.snapshot_release import publish_release
 
 LEGACY = replace(DATASET, object_date_grain=None)
 AT = datetime(2026, 11, 7, tzinfo=UTC)
@@ -104,7 +107,7 @@ def test_old_catalog_reads_new_days_and_new_catalog_reads_old_months(tmp_path):
     new_path, new = build(database, mirror, "new-days", DATASET)
     store = MemoryR2Store()
     for path in (old_path, new_path):
-        publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+        seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=path, store=store)
     assert old.dataset_manifest(DATASET.name).totals.objects == 2
     assert new.dataset_manifest(DATASET.name).totals.objects == 3
     assert DATASET.arrow_schema_for("sqlite_snapshot").equals(
@@ -179,7 +182,7 @@ def test_publication_reuses_old_months_and_only_changes_receipt_day_objects(tmp_
         insert(database, number, f"2026-10-{day:02d}")
     path, old = build(database, mirror, "legacy", LEGACY)
     store = MemoryR2Store()
-    publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+    seed_lake_release_fixture(mirror_root=mirror, release_manifest_path=path, store=store)
     old_bytes = {
         key: value.body
         for key, value in store.values.items()
@@ -235,7 +238,7 @@ def test_publication_reuses_old_months_and_only_changes_receipt_day_objects(tmp_
                 prepared.source_snapshot.ref.sha256
                 == monthly.dataset_manifest(DATASET.name).partitions[0].sources[0].sha256
             )
-            publication.publish_prepared_market_lake(prepared, store=store)
+            seed_prepared_market_lake_fixture(prepared, store=store)
         puts = [key for key in store.put_keys if key.endswith(".parquet")]
         assert len(puts) == expected_puts
         current_keys = {obj.key for part in manifest.partitions for obj in part.objects}

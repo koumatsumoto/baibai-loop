@@ -9,6 +9,10 @@ import pytest
 from tests.engine.data_collection.providers.jquants.test_calendar_native import (
     attempt as calendar_attempt,
 )
+from tests.helpers.lake_fixture_publication import (
+    seed_lake_release_fixture,
+    seed_prepared_market_lake_fixture,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.r2_store import MemoryR2Store
@@ -66,7 +70,6 @@ def mixed_release(tmp_path, monkeypatch):
             write_lake_store_origin,
         )
         from baibai_jobs.publication.policy import release_policy_for_profile
-        from baibai_jobs.publication.snapshot_release import publish_release
 
         exported = export_market_fixture(
             sqlite_path=market,
@@ -82,7 +85,9 @@ def mixed_release(tmp_path, monkeypatch):
             catalog=publication.LAKE_DATASETS,
             policy=release_policy_for_profile("production"),
         )
-        publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
+        seed_lake_release_fixture(
+            mirror_root=mirror, release_manifest_path=release_path, store=store
+        )
         pointer = publication._serving_pointer(store).pointer
         with closing(sqlite3.connect(market)) as connection, connection:
             write_lake_store_origin(
@@ -106,7 +111,7 @@ def test_native_publication_keeps_historical_financial_originals(mixed_release):
     ) as prepared:
         actual = prepared.export.datasets["jquants.source_pages"].manifest
         assert actual.coverage_start == date(2026, 2, 1)
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     assert all(store.values[key].body == body for key, body in originals.items())
     # Normal Market publication needs neither a retired master head nor its packs.
     assert not any(key.startswith("l1/jquants/master/") for key in store.get_keys)
@@ -152,5 +157,5 @@ def test_native_only_capture_needs_no_optional_historical_dataset(mixed_release)
         sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="native-only"
     ) as prepared:
         assert "jquants.source_pages" not in prepared.release.datasets
-        publication.publish_prepared_market_lake(prepared, store=store)
+        seed_prepared_market_lake_fixture(prepared, store=store)
     assert all(store.values[key].body == body for key, body in originals.items())
