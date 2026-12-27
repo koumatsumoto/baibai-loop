@@ -1,6 +1,6 @@
 name: cloud-daily-batch
 # The watchdog tracks the original integration date; the notice records the effective date.
-run-name: ${{ inputs.scope == 'receipt-storage-cutover' && 'receipt-storage-cutover' || 'daily' }}
+run-name: daily
 
 on:
   schedule:
@@ -10,22 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "daily: 通常の日米日次。saved-inputs: 米国取得なし。receipt-storage-cutover: 旧固定保存の一度だけの移行。"
+        description: "daily: 通常の日米日次。saved-inputs: 米国取得なし。"
         required: true
         type: choice
         default: daily
         options:
           - daily
           - saved-inputs
-          - receipt-storage-cutover
-      receipt_storage_release_id:
-        description: "【一度だけの移行】現在の旧Lake release ID。通常は空欄"
-        required: false
-        type: string
-      receipt_storage_manifest_sha256:
-        description: "【一度だけの移行】同じ旧release manifest SHA-256。通常は空欄"
-        required: false
-        type: string
       edinet_metrics_acceptance:
         description: "【EDINET抽出の切替時のみ】基準日を含む事前比較済みの受入条件JSON。通常は空欄"
         required: false
@@ -70,11 +61,8 @@ jobs:
         id: validate-input
         env:
           EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
-          RECEIPT_STORAGE_RELEASE_ID: ${{ inputs.receipt_storage_release_id }}
-          RECEIPT_STORAGE_MANIFEST_SHA256: ${{ inputs.receipt_storage_manifest_sha256 }}
           PYTHONPATH: jobs/src
         run: |
-          test -z "${RECEIPT_STORAGE_RELEASE_ID:-}${RECEIPT_STORAGE_MANIFEST_SHA256:-}"
           asof=$(python3 -m baibai_jobs.integration.workflow_inputs daily --edinet-metrics-acceptance "${EDINET_METRICS_ACCEPTANCE:-}")
           echo "asof=$asof" >> "$GITHUB_OUTPUT"
 
@@ -344,78 +332,11 @@ jobs:
             --lease-release-outcome "${{ steps.lease-release.outcome }}" \
             --cancelled "${{ steps.cancellation.outputs.cancelled || 'false' }}"
 
-  # Explicit one-time migration, never a scheduled daily or economic observation.
-  # Retire this manual entry after the fixed new pair has been accepted.
-  receipt-storage-cutover:
-    env:
-      UV_NO_DEV: "true"
-    if: >-
-      ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
-      && github.event_name == 'workflow_dispatch' && inputs.scope == 'receipt-storage-cutover' }}
-    concurrency:
-      group: cloud-publish
-      queue: max
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 210
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Validate exact manual predecessor and checkout
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ inputs.receipt_storage_release_id }}
-          MANIFEST_SHA256: ${{ inputs.receipt_storage_manifest_sha256 }}
-          EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
-        run: |
-          [[ "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
-          [[ "$MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]
-          test -z "${EDINET_METRICS_ACCEPTANCE:-}"
-          current_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          test "$current_sha" = "$(git rev-parse HEAD)"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - name: Sync Python environment
-        run: uv sync --locked
-      - name: Acquire publication lease
-        id: lease-acquire
-        env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: uv run python -m baibai_jobs.publication.lease acquire --purpose daily --handle "$RUNNER_TEMP/publication-lease-handle.json"
-      - name: Carry the exact old pair into native receipt storage
-        env:
-          RELEASE_ID: ${{ inputs.receipt_storage_release_id }}
-          MANIFEST_SHA256: ${{ inputs.receipt_storage_manifest_sha256 }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_STOP_ON_REJECTION: '1'
-        run: |
-          umask 077
-          uv run baibai-jobs model-integration --receipt-storage-cutover-from "$RELEASE_ID" "$MANIFEST_SHA256" \
-            --lease-handle "$RUNNER_TEMP/publication-lease-handle.json" --notice-output "$RUNNER_TEMP/receipt-storage-cutover.json"
-      - name: Release publication lease
-        if: ${{ always() && steps.lease-acquire.outputs.acquired == 'true' }}
-        env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: uv run python -m baibai_jobs.publication.lease release --handle "$RUNNER_TEMP/publication-lease-handle.json"
-
   # The JP publication still runs and reports its own outcome if the US job fails.
   us-market:
     if: >-
       ${{ github.ref == 'refs/heads/main'
-      && github.event_name == 'workflow_dispatch' && inputs.scope == 'daily'
-      && inputs.receipt_storage_release_id == '' && inputs.receipt_storage_manifest_sha256 == '' }}
+      && github.event_name == 'workflow_dispatch' && inputs.scope == 'daily' }}
     # Share this lock with US recovery so the input writer is never duplicated.
     concurrency:
       group: us-market-input-writer

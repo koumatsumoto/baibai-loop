@@ -30,7 +30,6 @@ from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
     SelectedReceiptReader,
     fixed_receipt_set,
     insert_receipt_header,
-    iter_receipt_object_rows,
     receipt_header_identity,
     receipt_objects,
     require_fixed_header_proof,
@@ -64,7 +63,7 @@ from baibai_engine.storage.snapshots.models import (
     parquet_source_kind,
 )
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, mirror_path
-from baibai_engine.storage.snapshots.reader import FixedRelease, accepted_dataset, verify_object
+from baibai_engine.storage.snapshots.reader import FixedRelease, verify_object
 from baibai_engine.storage.snapshots.retained_rows import RetainedRowsProof
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
@@ -296,60 +295,6 @@ def _save_manifest(mirror: Path, manifest: DatasetManifest) -> Path:
     path = mirror / dataset_manifest_key(dataset=manifest.dataset, build_id=manifest.build_id)
     writer._write_immutable(path, canonical_lake_model_bytes(manifest))
     return path
-
-
-def build_receipt_set(
-    connection: sqlite3.Connection,
-    *,
-    session: LakeSession,
-    cache: LakeObjectCache,
-    release: FixedRelease,
-    build_id: str,
-    producer_git_commit: str,
-    created_at: datetime | None = None,
-) -> ReceiptSetBuild:
-    """Prove the initial membership from every original in one fixed release.
-
-    The caller owns an empty header table in a private working copy. Old object
-    bytes remain exactly where the Lake owns them. This is initial derivation,
-    not daily hydration.
-    """
-    validate_identifier(build_id, label="build_id")
-    accepted_dataset(release, RAW)
-    raw = release.dataset_manifest(RAW.name)
-    now = created_at or datetime.now(UTC)
-    with _write_headers(connection):
-        require_receipt_origin(connection, release)
-        if connection.execute(f"SELECT 1 FROM {HEADER.sqlite_table} LIMIT 1").fetchone():  # nosec B608
-            raise EquityWebReceiptError("initial receipt header projection must be empty")
-        for part in raw.partitions:
-            for obj in part.objects:
-                for row in iter_receipt_object_rows(session, cache, part, obj):
-                    original = response_from_snapshot_row(row)
-                    insert_receipt_header(
-                        connection, ReceiptHeader.from_response_row(row, original, obj.key)
-                    )
-        require_receipt_membership(connection, raw)
-        manifest = _receipt_manifest(
-            raw,
-            raw.partitions,
-            build_id=build_id,
-            producer_git_commit=producer_git_commit,
-            created_at=now,
-        )
-        path = _save_manifest(cache.root, manifest)
-        identity = receipt_header_identity(connection)
-    return ReceiptSetBuild(
-        raw=writer.LakeBuildReport(
-            manifest_path=path,
-            manifest=manifest,
-            partitions=len(manifest.partitions),
-            new_objects=0,
-        ),
-        header_identity=identity,
-        origin=LakeStoreOrigin(release.release_id, release.manifest_sha256),
-        retained_originals=frozenset(receipt_objects(raw)),
-    )
 
 
 def _require_prepared_header(

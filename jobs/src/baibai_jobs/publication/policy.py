@@ -17,6 +17,7 @@ from baibai_engine.storage.snapshots.models import (
 PRODUCTION_RELEASE_POLICY = ReleasePolicy(
     policy_version=1,
     profile="production",
+    native_receipt_owner=True,
     datasets=(
         ReleaseDatasetPolicy(
             dataset="articles.source_receipts",
@@ -70,6 +71,11 @@ PRODUCTION_RELEASE_POLICY = ReleasePolicy(
         ),
         ReleaseDatasetPolicy(
             dataset="equity_web.source_responses",
+            required=False,
+            require_complete_coverage=False,
+        ),
+        ReleaseDatasetPolicy(
+            dataset="equity_web.receipt_headers",
             required=False,
             require_complete_coverage=False,
         ),
@@ -205,22 +211,6 @@ PRODUCTION_RELEASE_POLICY = ReleasePolicy(
     max_manifest_bytes=16 * 1024 * 1024,
     max_objects=10_000,
 )
-
-RECEIPT_STORAGE_LEGACY_POLICY = PRODUCTION_RELEASE_POLICY
-RECEIPT_STORAGE_POLICY = PRODUCTION_RELEASE_POLICY.model_copy(
-    update={
-        "native_receipt_owner": True,
-        "datasets": (
-            *PRODUCTION_RELEASE_POLICY.datasets,
-            ReleaseDatasetPolicy(
-                dataset="equity_web.receipt_headers",
-                required=False,
-                require_complete_coverage=False,
-            ),
-        ),
-    }
-)
-PRODUCTION_RELEASE_POLICY = RECEIPT_STORAGE_POLICY
 
 
 def edinet_metrics_contract_is_current(manifest: ReleaseManifest) -> bool | None:

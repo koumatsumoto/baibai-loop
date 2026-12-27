@@ -39,7 +39,6 @@ from baibai_engine.data_collection.receipts.public_pages.receipts import (
     EquityWebReceiptError,
     insert_response,
     response_digest,
-    snapshot_response_row,
 )
 from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
     EQUITY_WEB_RECEIPT_HEADERS as HEADER,
@@ -59,7 +58,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.store impo
     insert_observations,
     save_observations,
 )
-from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.storage.objects.r2 import LakePublishError, R2Error
 from baibai_engine.storage.snapshots import hydrate as hydrate_owner
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.duck import lake_session
@@ -119,7 +118,6 @@ from baibai_jobs.publication.machine_current import (
 )
 from baibai_jobs.publication.receipt_set import (
     ReceiptSetHandoff,
-    build_receipt_set,
     export_receipt_headers,
     prepared_receipt_reader,
     receipt_intake,
@@ -191,42 +189,9 @@ def _fixture_current(store, staged):
 @pytest.fixture
 def native(graph, tmp_path):
     mirror, store = graph["mirror"], graph["store"]
-    db = tmp_path / "actual-header-builder.sqlite"
-    with closing(_header_db(db, graph["old"])) as connection, lake_session() as session:
-        prepared = build_receipt_set(
-            connection,
-            session=session,
-            cache=LakeObjectCache(root=mirror, source=LocalMirrorSource(mirror)),
-            release=graph["old"],
-            build_id="actual-raw-cutover",
-            producer_git_commit="c" * 40,
-        )
-        expected_rows = _rows(connection)
-    assert _objects(prepared.raw.manifest) == graph["old_objects"]
-    assert prepared.raw.new_objects == 0
-    assert len(expected_rows) == prepared.raw.manifest.totals.rows == 3
-    with writer.sealed_sqlite_snapshot(sqlite_path=db, mirror_root=mirror) as snapshot:
-        header = export_receipt_headers(
-            source_snapshot=snapshot,
-            prepared=prepared,
-            mirror_root=mirror,
-            producer_git_commit="c" * 40,
-            build_id="actual-headers",
-        )
-    # Independent original Phase-1A fixture and product builder write the same
-    # actual physical header objects despite their different lineage manifests.
-    assert _objects(header.manifest) == _objects(graph["header"])
-    path, release = create_release(
-        dataset_manifest_paths=[
-            prepared.raw.manifest_path,
-            header.manifest_path,
-            *(report.manifest_path for report in graph["new_reports"].values()),
-        ],
-        mirror_root=mirror,
-        release_id="actual-receipt-set",
-        catalog=graph["catalog"],
-        policy=graph["policy"],
-    )
+    db, prepared = graph["database"], graph["prepared"]
+    expected_rows = graph["expected_rows"]
+    path, release = graph["new_path"], graph["new_release"]
     fixed = _resolve(mirror, path, release.release_id)
     staged = snapshot_release.stage_release(
         mirror_root=mirror,
@@ -360,7 +325,7 @@ def test_unchanged_receipt_set_retains_exact_raw_and_header_manifest(native, dup
             producer_git_commit="d" * 40,
             build_id="unused-header",
         )
-    assert headers.manifest == f["header"].manifest
+    assert headers.manifest == f["graph"]["header"]
     assert not (
         f["hot_cache"].root
         / "lake/manifests/datasets/equity_web.receipt_headers/unused-header.json"
@@ -486,6 +451,27 @@ def _append_and_stage(native, tmp_path, *, responses, expected_additions, build_
     fixed = _resolve(cache.root, path, rel.release_id)
     _fixture_current(store, staged)
     return appended, hd, fixed, new_rows
+
+
+def test_new_header_readback_failure_cannot_stage_or_switch(native, tmp_path, monkeypatch):
+    store = native["store"]
+    original_pointer = store.values[current_release_pointer_key()].body
+    old_bytes = native["graph"]["old_bytes"]
+    download = store.download_file
+
+    def fail_header(key, path, **kwargs):
+        if key.startswith("lake/l2/processed/equity_web.receipt_headers/"):
+            raise R2Error("injected new header readback failure")
+        return download(key, path, **kwargs)
+
+    monkeypatch.setattr(store, "download_file", fail_header)
+    added = response("monex", "9432", b"new", received_at_utc=datetime(2026, 11, 20, tzinfo=UTC))
+    with pytest.raises(R2Error, match="new header readback"):
+        _append_and_stage(
+            native, tmp_path, responses=(added,), expected_additions=1, build_id="failed-header"
+        )
+    assert store.values[current_release_pointer_key()].body == original_pointer
+    assert {key: store.values[key].body for key in old_bytes} == old_bytes
 
 
 def _rehydrate(native, tmp_path, fixed, suffix):
@@ -643,93 +629,6 @@ def test_append_rejects_original_conflicts_without_partial_header(native, fault)
                 producer_git_commit="d" * 40,
             )
         assert _rows(connection) == prior
-
-
-@pytest.mark.parametrize("fault", ["duplicate-receipt", "foreign-parent", "invalid-gzip"])
-def test_initial_builder_rejects_invalid_original_membership(graph, tmp_path, fault):
-    # A physically valid immutable Parquet file can still contain a conflicting
-    # receipt or bad gzip. The initial full projection must not silently omit it.
-    mirror = graph["mirror"]
-    original = graph["originals"][2]
-    if fault == "duplicate-receipt":
-        row = snapshot_response_row(replace(original, body=b"contradictory original"))
-    elif fault == "foreign-parent":
-        row = snapshot_response_row(
-            response(
-                "rakuten",
-                "9999",
-                b"iframe",
-                role="iframe",
-                parent_receipt_id=original.receipt_id,
-                received_at_utc=original.received_at_utc,
-            )
-        )
-    else:
-        valid = snapshot_response_row(
-            response(
-                "monex",
-                "6758",
-                b"received",
-                received_at_utc=original.received_at_utc,
-            )
-        )
-        row = (*valid[:10], b"x")
-    raw = graph["old_raw"]
-    first, *rest = raw.partitions
-    stage = mirror / f"bad-original-{fault}"
-    stage.mkdir()
-    built = writer._build_period(
-        dataset=RAW,
-        period=(2026, 10),
-        staging_root=stage,
-        rows=(row,),
-        sources=first.sources,
-    )
-    writer._promote_partitions(mirror, (built,))
-    bad = built.manifest.objects[0]
-    dirty = raw.model_copy(
-        update={
-            "build_id": f"dirty-{fault}",
-            "partitions": (first.model_copy(update={"objects": (*first.objects, bad)}), *rest),
-            "totals": ManifestTotals(
-                objects=raw.totals.objects + 1,
-                rows=raw.totals.rows + 1,
-                bytes=raw.totals.bytes + bad.bytes,
-            ),
-        }
-    )
-    path = mirror / dataset_manifest_key(dataset=RAW.name, build_id=dirty.build_id)
-    writer._write_immutable(path, canonical_lake_model_bytes(dirty))
-    release_path, release = create_release(
-        dataset_manifest_paths=[
-            path,
-            *(
-                report.manifest_path
-                for name, report in graph["reports"].items()
-                if name != RAW.name
-            ),
-        ],
-        mirror_root=mirror,
-        release_id=f"dirty-{fault}",
-        catalog=graph["catalog"],
-        policy=graph["policy"].model_copy(update={"native_receipt_owner": False}),
-    )
-    fixed = _resolve(mirror, release_path, release.release_id)
-    db = tmp_path / "invalid-initial-header.sqlite"
-    with closing(_header_db(db, fixed)) as connection, lake_session() as session:
-        with pytest.raises(EquityWebReceiptError):
-            build_receipt_set(
-                connection,
-                session=session,
-                cache=LakeObjectCache(root=mirror, source=LocalMirrorSource(mirror)),
-                release=fixed,
-                build_id="rejected-initial",
-                producer_git_commit="d" * 40,
-            )
-        assert _rows(connection) == []
-    assert not (
-        mirror / dataset_manifest_key(dataset=RAW.name, build_id="rejected-initial")
-    ).exists()
 
 
 def _plan_for_receipts(

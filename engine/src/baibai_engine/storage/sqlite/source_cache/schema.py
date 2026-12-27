@@ -29,7 +29,6 @@ from baibai_engine.data_collection.providers.tradingview.contract import (
 from baibai_engine.data_collection.receipts.articles.storage_contracts import ARTICLE_RECEIPTS_DDL
 from baibai_engine.data_collection.receipts.public_pages.contract import (
     EQUITY_WEB_RECEIPT_HEADERS_DDL,
-    EQUITY_WEB_SOURCE_RESPONSES_DDL,
 )
 from baibai_engine.machine_analysis.observations.articles.storage_contracts import (
     ARTICLE_OBSERVATIONS_DDL,
@@ -75,22 +74,21 @@ from baibai_engine.storage.sqlite.source_cache.storage_contracts import (
     SOURCE_COVERAGE_DDL,
 )
 
-RECEIPT_STORAGE_LEGACY_SCHEMA_VERSION = 58
-RECEIPT_STORAGE_SCHEMA_VERSION = 59
-SQLITE_SCHEMA_VERSION = RECEIPT_STORAGE_SCHEMA_VERSION
+SQLITE_SCHEMA_VERSION = 59
 
 # EDINET list projection reconstructs the current rows from retained source receipts.
 # A later response can omit fields after the public-inspection period; historical carry
 # comes from earlier receipts for the same day, never from previously derived L2 rows.
 # These indexes are part of the required read contract. Other indexes remain
 # performance choices in the DDL; do not broaden the acceptance contract implicitly.
-_RECEIPT_STORAGE_LEGACY_INDEX_NAMES = (
+_REQUIRED_INDEX_NAMES = (
     "idx_jquants_daily_bars_traded_at",
     "idx_source_coverage_source_window",
     "idx_edinet_list_responses_date_received",
+    "idx_equity_web_receipt_headers_received_on",
 )
 
-_RECEIPT_STORAGE_LEGACY_SQL = (
+_SCHEMA_SQL = (
     JQUANTS_DAILY_BARS_DDL
     + JQUANTS_FIN_SUMMARIES_DDL
     + JPX_EARNINGS_CALENDAR_DDL
@@ -122,22 +120,10 @@ _RECEIPT_STORAGE_LEGACY_SQL = (
     + EDINET_LIST_RESPONSES_DDL
     + JPX_SOURCE_BUNDLES_DDL
     + TRADINGVIEW_SOURCE_RECEIPTS_DDL
-    + EQUITY_WEB_SOURCE_RESPONSES_DDL
+    + EQUITY_WEB_RECEIPT_HEADERS_DDL
     + ARTICLE_RECEIPTS_DDL
     + ARTICLE_OBSERVATIONS_DDL
 )
-
-# The only one-shot Market shape transition. The canonical raw DDL remains
-# available to the temporary receipt intake and historical Parquet owner.
-_RECEIPT_STORAGE_SQL = _RECEIPT_STORAGE_LEGACY_SQL.replace(
-    EQUITY_WEB_SOURCE_RESPONSES_DDL, EQUITY_WEB_RECEIPT_HEADERS_DDL
-)
-_RECEIPT_STORAGE_INDEX_NAMES = (
-    *_RECEIPT_STORAGE_LEGACY_INDEX_NAMES,
-    "idx_equity_web_receipt_headers_received_on",
-)
-_SCHEMA_SQL = _RECEIPT_STORAGE_SQL
-_REQUIRED_INDEX_NAMES = _RECEIPT_STORAGE_INDEX_NAMES
 
 
 class SQLiteSchemaError(RuntimeError):
@@ -257,49 +243,11 @@ def _validate_schema(
 def validate_current_schema(conn: sqlite3.Connection) -> None:
     """Validate that an existing market SQLite connection has the current schema."""
     _validate_current_schema(conn, _existing_tables(conn))
-    if (
-        SQLITE_SCHEMA_VERSION == RECEIPT_STORAGE_SCHEMA_VERSION
-        and "equity_web_source_responses" in _existing_tables(conn)
-    ):
+    if "equity_web_source_responses" in _existing_tables(conn):
         raise SQLiteSchemaError("native Market cannot contain the legacy raw projection")
 
 
-def migrate_empty_receipt_projection(conn: sqlite3.Connection) -> None:
-    """An explicitly pinned compact predecessor, not a runtime compatibility reader."""
-    tables = _existing_tables(conn)
-    _validate_schema(
-        conn,
-        tables,
-        RECEIPT_STORAGE_LEGACY_SCHEMA_VERSION,
-        _RECEIPT_STORAGE_LEGACY_SQL,
-        _RECEIPT_STORAGE_LEGACY_INDEX_NAMES,
-    )
-    if "equity_web_receipt_headers" in tables or not conn.in_transaction:
-        raise SQLiteSchemaError("receipt storage migration requires a private legacy transaction")
-    if conn.execute("SELECT 1 FROM equity_web_source_responses LIMIT 1").fetchone():
-        raise SQLiteSchemaError("legacy compact Market still contains original receipt bodies")
-    conn.execute("DROP TABLE equity_web_source_responses")
-    for statement in EQUITY_WEB_RECEIPT_HEADERS_DDL.split(";"):
-        if statement.strip():
-            conn.execute(statement)
-    conn.execute(f"PRAGMA user_version = {RECEIPT_STORAGE_SCHEMA_VERSION}")
-    validate_receipt_storage_schema(conn)
-
-
-def validate_receipt_storage_schema(conn: sqlite3.Connection) -> None:
-    tables = _existing_tables(conn)
-    _validate_schema(
-        conn,
-        tables,
-        RECEIPT_STORAGE_SCHEMA_VERSION,
-        _RECEIPT_STORAGE_SQL,
-        _RECEIPT_STORAGE_INDEX_NAMES,
-    )
-    if "equity_web_source_responses" in tables:
-        raise SQLiteSchemaError("native Market cannot contain the legacy raw projection")
-
-
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=1)
 def _expected_schema_shape(
     schema_sql: str,
     required_indexes: tuple[str, ...],

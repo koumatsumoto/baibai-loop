@@ -353,18 +353,7 @@ def _retained_prior_keys(
         ):
             return None
         return frozenset(obj.key for objects in before.values() for obj in objects)
-    # The only non-native predecessor is the one-shot legacy migration.
-    # It must carry the identical original inventory, never append.
-    if (
-        current.receipt_object_set_source() is None
-        or prior.receipt_object_set_source() is not None
-        or tuple(before.items()) != tuple(after.items())
-        or prior.totals != current.totals
-        or prior.data_as_of != current.data_as_of
-        or prior.coverage_start != current.coverage_start
-    ):
-        return None
-    return frozenset(obj.key for objects in before.values() for obj in objects)
+    return None
 
 
 def _stage_release(
@@ -434,7 +423,6 @@ def _stage_release(
         ):
             raise LakePublishError("existing receipt objects require the fixed retained base")
         retained_keys: frozenset[str] = frozenset()
-        migrating_receipt_set = False
         if dataset_name in retained_datasets:
             prior = (
                 retained_base.dataset_manifests.get(dataset_name)
@@ -447,10 +435,6 @@ def _stage_release(
                 else None
             )
             prior_receipt_source = None if prior is None else prior.receipt_object_set_source()
-            migrating_receipt_set = (
-                receipt_source is not None and prior is not None and prior_receipt_source is None
-            )
-            native_receipt_append = receipt_source is not None and prior_receipt_source is not None
             if (
                 prior is None
                 or prior_entry is None
@@ -458,6 +442,7 @@ def _stage_release(
                 or prior.dataset != dataset_name
                 or prior.layer != "l1_source"
                 or receipt_source is None
+                or prior_receipt_source is None
                 or hashlib.sha256(canonical_lake_model_bytes(prior)).hexdigest()
                 != prior_entry.manifest_sha256
                 or prior_entry.manifest_sha256
@@ -465,14 +450,9 @@ def _stage_release(
                 or prior.layer != manifest.layer
                 or prior.contract_version != manifest.contract_version
                 or prior.partition_by != manifest.partition_by
-                or (prior.coverage_start != manifest.coverage_start and not native_receipt_append)
                 or prior.coverage_status != manifest.coverage_status
                 or prior.population_count != manifest.population_count
                 or prior.unavailable_dates != manifest.unavailable_dates
-                or (
-                    migrating_receipt_set
-                    and (prior.totals != manifest.totals or prior.data_as_of != manifest.data_as_of)
-                )
                 or (prior_keys := _retained_prior_keys(prior, manifest)) is None
             ):
                 raise LakePublishError(
@@ -492,15 +472,8 @@ def _stage_release(
                 ):
                     raise LakePublishError("lake graph contains an unsupported source reference")
             for item in partition.objects:
-                # On first ownership cutover every retained original must have its
-                # verified local bytes. Remote closure still requires the existing
-                # immutable object; a missing old original is not a new PUT.
                 retained = item.key in retained_keys
-                local = (
-                    _mirror_path(mirror_root, item.key)
-                    if migrating_receipt_set or not retained
-                    else None
-                )
+                local = None if retained else _mirror_path(mirror_root, item.key)
                 if local is not None and (
                     not local.is_file()
                     or local.stat().st_size != item.bytes
