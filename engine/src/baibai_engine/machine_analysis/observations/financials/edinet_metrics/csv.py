@@ -428,11 +428,15 @@ def reported_financing_cash_concepts(
     if basis not in {"consolidated", "non_consolidated"}:
         return ()
     if accounting_standard == "Japan GAAP":
-        return tuple(
-            tag
-            for name, tags in _FINANCING_CASH_TAGS.items()
-            if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
-            for tag in tags
+        return (
+            *(
+                tag
+                for name, tags in _FINANCING_CASH_TAGS.items()
+                if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
+                for tag in tags
+            ),
+            "jppfs_cor:PurchaseOfTreasuryStockFinCF",
+            "jppfs_cor:ProceedsFromDisposalOfTreasuryStockFinCF",
         )
     if accounting_standard == "IFRS" and (not annual or basis == "consolidated"):
         return tuple(
