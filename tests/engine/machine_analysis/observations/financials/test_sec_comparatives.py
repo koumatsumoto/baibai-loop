@@ -6,6 +6,9 @@ from json import dumps
 
 import pytest
 
+from baibai_engine.machine_analysis.models.company_financials.reported_comparisons import (
+    sec_reported_change,
+)
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecFilingWitness,
@@ -13,12 +16,21 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecPublicFilingObservation,
     SecReportedDuration,
     SecRevenueAmbiguity,
+    observe_sec_annual_comparatives,
     observe_sec_comparatives,
     observe_sec_revenue,
     sec_filing_index_url,
 )
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecIssuerFinancialObservations,
+)
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
     select_sec_fiscal_periods,
+)
+from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    USQuarterEndEquity,
+    USTTMOperatingIncome,
+    evaluate_us_financial_discovery,
 )
 
 _CIK = "0000000042"
@@ -395,3 +407,271 @@ def test_fss_double_tagged_sales_must_reconcile_in_both_columns(tag, edit):
             "us-gaap:Revenues",
             f"us-gaap:{_OTHER_REVENUE}",
         ]
+
+
+@pytest.fixture
+def payx_revenue_columns():
+    # PAYX 2026-11-30 10-Q, SEC 0000723531-26-000013, p.1:
+    # original entity-wide, USD inline facts; not a retained CompanyFacts response.
+    # The receipt IDs below belong only to a minimal synthetic CompanyFacts fixture.
+    cik, accession = "0000723531", "0000723531-26-000013"
+    current = SecReportedDuration(date(2026, 9, 1), date(2026, 11, 30))
+    prior = SecReportedDuration(date(2025, 9, 1), date(2025, 11, 30))
+    ytd = SecReportedDuration(date(2026, 6, 1), current.end)
+    prior_ytd = SecReportedDuration(date(2025, 6, 1), prior.end)
+    accepted = datetime.fromisoformat("2026-12-22T21:02:23Z")
+    cutoff = accepted + timedelta(days=1)
+    filing = SecFilingWitness(
+        cik, accession, "10-Q", "fixture:filing", accepted, None, None, cutoff
+    )
+    index = SecPublicFilingObservation(
+        cik, accession, cutoff, "fixture:index", sec_filing_index_url(cik, accession), current.end
+    )
+    facts = {
+        name: [
+            _fact(period, value, accn=accession, fp="Q2")
+            for period, value in zip((current, prior, ytd, prior_ytd), amounts, strict=True)
+        ]
+        for name, amounts in {
+            _REVENUE: (1_626_000_000, 1_557_600_000, 3_256_500_000, 3_097_600_000),
+            _OTHER_REVENUE: (1_576_100_000, 1_503_300_000, 3_156_800_000, 2_995_700_000),
+            "InterestIncomeOperating": (49_900_000, 54_300_000, 99_700_000, 101_900_000),
+            "CostsAndExpenses": (1_052_200_000, 985_700_000, 2_063_500_000, 1_983_800_000),
+            _INCOME: (573_800_000, 571_900_000, 1_193_000_000, 1_113_800_000),
+        }.items()
+    }
+    facts[_CFO] = [
+        _fact(ytd, 795_100_000, accn=accession, fp="Q2"),
+        _fact(prior_ytd, 1_163_300_000, accn=accession, fp="Q2"),
+    ]
+
+    def read():
+        capture = replace(_capture(facts, cik=int(cik)), received_at=cutoff)
+        return capture, _observe(
+            capture,
+            filing=filing,
+            expected_cik=cik,
+            cutoff=cutoff,
+            reporting_quarter="Q2",
+            current_quarter=current,
+            prior_quarter=prior,
+            current_fiscal_start=ytd.start,
+            prior_fiscal_start=prior_ytd.start,
+            publicly_observed_by=index,
+        )
+
+    return facts, filing, index, read
+
+
+@pytest.mark.parametrize("operating_loss", [False, True])
+def test_reported_payx_total_revenue_is_selected_not_constructed(
+    payx_revenue_columns, operating_loss
+):
+    facts, filing, index, read = payx_revenue_columns
+    if operating_loss:
+        # A separate synthetic loss case, not PAYX's reported profit.
+        facts["CostsAndExpenses"][0]["val"] = 1_636_000_000
+        facts[_INCOME][0]["val"] = -10_000_000
+    capture, observations = read()
+    rows = _by_metric(observations)
+    revenue = rows["revenue"]
+    assert revenue.basis == "quarter"
+    assert revenue.current_period == SecReportedDuration(date(2026, 9, 1), date(2026, 11, 30))
+    assert revenue.prior_period == SecReportedDuration(date(2025, 9, 1), date(2025, 11, 30))
+    for i, (observed, expected) in enumerate(
+        zip((revenue.current, revenue.prior), (1_626_000_000, 1_557_600_000), strict=True)
+    ):
+        assert isinstance(observed, SecIssuerUsdObservation)
+        assert (observed.amount, observed.concept, observed.unit, observed.scope) == (
+            expected,
+            "us-gaap:Revenues",
+            "USD",
+            "filing_entity",
+        )
+        assert observed.fact_paths == (f"/facts/us-gaap/Revenues/units/USD/{i}",)
+        assert observed.filing == filing
+        assert observed.publicly_observed_by == index
+        assert observed.companyfacts_body_sha256 == capture.body_sha256
+    assert sec_reported_change(revenue)[0] == 68_400_000
+    assert rows["operating_cash_flow"].current.amount == 795_100_000
+    assert rows["operating_income"].current.amount == facts[_INCOME][0]["val"]
+    # A standalone amount query still keeps the two different native concepts.
+    raw = observe_sec_revenue(
+        capture,
+        filing,
+        expected_cik=filing.issuer_cik,
+        period_start=revenue.current_period.start,
+        period_end=revenue.current_period.end,
+        cutoff=capture.received_at,
+        publicly_observed_by=index,
+    )
+    assert isinstance(raw, SecRevenueAmbiguity)
+    assert raw.reason == "conflicting_amounts"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_prior_interest",
+        "wrong_interest_accession",
+        "wrong_interest_duration",
+        "wrong_interest_currency",
+        "wrong_interest_form",
+        "conflicting_interest",
+        "negative_interest",
+        "zero_interest",
+        "wrong_revenue_identity",
+        "missing_cost",
+        "negative_cost",
+        "wrong_operating_identity",
+        "invalid_cost",
+        "gross_profit_present",
+        "different_tax_basis",
+        "missing_current_contract",
+        "equal_prior_revenue",
+    ],
+)
+def test_operating_interest_revenue_never_chooses_a_partial_or_conflicting_pair(
+    payx_revenue_columns, case
+):
+    facts, _, _, read = payx_revenue_columns
+    interest = facts["InterestIncomeOperating"]
+    expense = facts["CostsAndExpenses"]
+    if case == "missing_prior_interest":
+        del interest[1]
+    elif case == "wrong_interest_accession":
+        interest[1]["accn"] = _OTHER
+    elif case == "wrong_interest_duration":
+        interest[1]["start"] = "2025-06-01"
+        del interest[3]  # Wrong half-year duration may not replace the missing quarter.
+    elif case == "wrong_interest_currency":
+        facts["InterestIncomeOperating"] = {"USD": [interest[0]], "EUR": [interest[1]]}
+    elif case == "wrong_interest_form":
+        interest[1]["form"] = "10-K"
+    elif case == "conflicting_interest":
+        interest.append({**interest[1], "val": 1})
+    elif case == "negative_interest":
+        interest[0]["val"] = -1
+        facts[_OTHER_REVENUE][0]["val"] = facts[_REVENUE][0]["val"] + 1
+    elif case == "zero_interest":
+        interest[0]["val"] = 0
+    elif case == "wrong_revenue_identity":
+        interest[1]["val"] += 1
+    elif case == "missing_cost":
+        del expense[0]
+    elif case == "negative_cost":
+        expense[0]["val"] = -1
+        facts[_INCOME][0]["val"] = facts[_REVENUE][0]["val"] + 1
+    elif case == "wrong_operating_identity":
+        facts[_INCOME][1]["val"] += 1
+    elif case == "invalid_cost":
+        expense[0]["val"] = False
+    elif case == "gross_profit_present":
+        facts["GrossProfit"] = [{**expense[0], "val": 1}]
+    elif case == "different_tax_basis":
+        facts["RevenueFromContractWithCustomerIncludingAssessedTax"] = [
+            {**facts[_OTHER_REVENUE][1], "val": facts[_OTHER_REVENUE][1]["val"] + 1}
+        ]
+    elif case == "missing_current_contract":
+        del facts[_OTHER_REVENUE][0]
+    elif case == "equal_prior_revenue":
+        facts[_OTHER_REVENUE][1]["val"] = facts[_REVENUE][1]["val"]
+    _, rows = read()
+    revenue = _by_metric(rows)["revenue"]
+    assert any(
+        isinstance(column, SecRevenueAmbiguity) for column in (revenue.current, revenue.prior)
+    )
+    assert sec_reported_change(revenue)[0] is None
+
+
+def test_operating_interest_proof_restores_profit_growth_not_recovery(payx_revenue_columns):
+    facts, filing, _, read = payx_revenue_columns
+    _, resolved = read()
+    # Only the income-statement values are source-derived. The independent positive
+    # annual operand below is a test fixture for the discovery route, not a PAYX valuation.
+    close = datetime.fromisoformat("2026-12-24T18:00:00Z")
+    period_end = date(2026, 11, 30)
+    equity = USQuarterEndEquity(
+        filing.issuer_cik, filing.accession, period_end, Decimal(3_650_800_000)
+    )
+    annual = USTTMOperatingIncome(
+        filing.issuer_cik, SecReportedDuration(date(2025, 12, 1), period_end), Decimal(1)
+    )
+
+    def discovery(rows):
+        return evaluate_us_financial_discovery(
+            "PAYX",
+            issuer=SecIssuerFinancialObservations(
+                filing.issuer_cik, ("PAYX",), period_end, filing.accession, rows
+            ),
+            common_stock=True,
+            operating_margin_applicable=True,
+            equity=equity,
+            annual=annual,
+            capitalization=None,
+            price_close_at=close,
+        )
+
+    result = discovery(resolved)
+    assert result.growth.state == "research_candidate"
+    assert result.growth.matched_paths == ("profit_growth",)
+    assert result.operating_recovery is None
+    del facts["InterestIncomeOperating"]
+    _, unresolved = read()
+    old = discovery(unresolved)
+    assert old.growth.state == "input_unresolved"
+    assert not old.growth.matched_paths
+    assert old.operating_recovery is None
+
+
+def test_operating_interest_revenue_also_uses_only_reported_complete_annual_columns():
+    # A synthetic annual presentation, not inferred from PAYX's interim amounts.
+    current = SecReportedDuration(date(2025, 1, 1), date(2025, 12, 31))
+    prior = SecReportedDuration(date(2024, 1, 1), date(2024, 12, 31))
+    accepted = datetime.fromisoformat("2026-02-01T21:00:00Z")
+    cutoff = accepted + timedelta(days=1)
+    filing = replace(
+        _FILING,
+        form="10-K",
+        accepted_at=accepted,
+        published_at=None,
+        publication_ref=None,
+        received_at=cutoff,
+    )
+    index = SecPublicFilingObservation(
+        _CIK,
+        _ACCESSION,
+        cutoff,
+        "fixture:annual-index",
+        sec_filing_index_url(_CIK, _ACCESSION),
+        current.end,
+    )
+    raw = {
+        tag: [
+            _fact(period, amount, form="10-K", fp="FY")
+            for period, amount in zip((current, prior), amounts, strict=True)
+        ]
+        for tag, amounts in {
+            _REVENUE: (400, 350),
+            _OTHER_REVENUE: (390, 330),
+            "InterestIncomeOperating": (10, 20),
+            "CostsAndExpenses": (390, 355),
+            _INCOME: (10, -5),
+        }.items()
+    }
+    capture = replace(_capture(raw), received_at=cutoff)
+    rows = _by_metric(
+        observe_sec_annual_comparatives(
+            capture,
+            filing,
+            expected_cik=_CIK,
+            current_year=current,
+            prior_year=prior,
+            cutoff=cutoff,
+            publicly_observed_by=index,
+        )
+    )
+    assert rows["revenue"].basis == "annual"
+    assert (rows["revenue"].current.amount, rows["revenue"].prior.amount) == (400, 350)
+    assert rows["revenue"].current.fact_paths == ("/facts/us-gaap/Revenues/units/USD/0",)
+    assert rows["operating_income"].prior.amount == -5

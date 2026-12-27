@@ -474,16 +474,18 @@ def _read_comparative_columns(
         ):
             continue
         # Non-unique or tax-inclusive sales require both income statements to reconcile.
-        if (
-            metric == "revenue"
-            and (left in _ABSENT_FACT or isinstance(left, SecRevenueAmbiguity))
-            and (
-                pair := _reported_gross_profit_sales(
-                    source, (current, prior), native_sales=(left, right)
-                )
+        if metric == "revenue" and (left in _ABSENT_FACT or isinstance(left, SecRevenueAmbiguity)):
+            pair = _reported_gross_profit_sales(
+                source, (current, prior), native_sales=(left, right)
             )
-        ):
-            left, right = pair
+            if (
+                pair is None
+                and isinstance(left, SecRevenueAmbiguity)
+                and isinstance(right, SecRevenueAmbiguity)
+            ):
+                pair = _reported_operating_interest_revenue(source, (current, prior), (left, right))
+            if pair is not None:
+                left, right = pair
         rows.append(SecStatementComparison(metric, basis, current, prior, left, right))
     return tuple(rows)
 
@@ -684,6 +686,51 @@ def _reported_gross_profit_sales(
     return current, prior
 
 
+def _reported_operating_interest_revenue(
+    source: _PinnedCompanyFacts,
+    periods: tuple[SecReportedDuration, SecReportedDuration],
+    columns: tuple[SecRevenueAmbiguity, SecRevenueAmbiguity],
+) -> tuple[SecIssuerUsdObservation, SecIssuerUsdObservation] | None:
+    """Resolve a reported total with a distinct customer-service and operating-interest subtotal."""
+    # PAYX 2026 Q2: the issuer explicitly presents service revenue plus
+    # operating interest, then total revenue minus total costs equals operating income.
+    if any(
+        tuple(fact.concept for fact in column.candidates) != _REVENUE_CONCEPTS
+        or column.reason != "conflicting_amounts"
+        for column in columns
+    ):
+        return None
+    try:
+        with localcontext(prec=34) as context:
+            context.traps[Inexact] = True
+            for period, column in zip(periods, columns, strict=True):
+                total, service = column.candidates
+                interest = _read_amount(source, period, "us-gaap:InterestIncomeOperating")
+                expense = _read_amount(source, period, "us-gaap:CostsAndExpenses")
+                operating = _read_amount(source, period, "us-gaap:OperatingIncomeLoss")
+                gross = _read_amount(source, period, "us-gaap:GrossProfit")
+                tax_inclusive = _read_amount(source, period, _TAX_INCLUSIVE_REVENUE)
+                if (
+                    isinstance(interest, str)
+                    or isinstance(expense, str)
+                    or isinstance(operating, str)
+                    or service.amount <= 0
+                    or interest[0] <= 0
+                    or expense[0] < 0
+                    # This presentation has no gross-profit subtotal. Do not override
+                    # a different presentation or mix inconsistent sales-tax bases.
+                    or not isinstance(gross, str)
+                    or (not isinstance(tax_inclusive, str) and tax_inclusive[0] != service.amount)
+                    or context.add(service.amount, interest[0]) != total.amount
+                    or context.subtract(total.amount, expense[0]) != operating[0]
+                ):
+                    return None
+    except (ValueError, ArithmeticError):
+        return None
+    # Select the original aggregate fact and its own paths; never return a constructed sum.
+    return columns[0].candidates[0], columns[1].candidates[0]
+
+
 def _read_amount(
     source: _PinnedCompanyFacts,
     period: SecReportedDuration | date,
@@ -695,6 +742,8 @@ def _read_amount(
         "us-gaap:CostOfRevenue",
         "us-gaap:CostOfGoodsAndServicesSold",
         "us-gaap:GrossProfit",
+        "us-gaap:InterestIncomeOperating",
+        "us-gaap:CostsAndExpenses",
     ],
 ) -> tuple[Decimal, tuple[str, ...]] | _MissingAmount:
     tag = concept.removeprefix("us-gaap:")
