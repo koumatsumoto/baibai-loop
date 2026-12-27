@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
+import { OPPORTUNITY_CONCLUSIONS } from '../api/opportunities'
 import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage } from '../api/strategy'
 import type { StrategyView, TrialReview } from '../api/types'
 import { LoadingIndicator } from '../components/LoadingIndicator'
@@ -157,7 +158,9 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
   const after = counts.both + counts.proposal_only
   const retained = experiment.rows.find(item => item.cohort === 'both')
   // A representative trade-off, not a ranking or a new recommendation.
-  const dropped = experiment.rows.filter(item => item.cohort === 'baseline_only' && item.usual_return !== null)
+  const excluded = experiment.rows.filter(item => item.cohort === 'baseline_only')
+  const excludedSupported = excluded.filter(item => item.conclusion === 'supported').length
+  const dropped = excluded.filter(item => item.usual_return !== null)
     .sort((a, b) => Number(b.usual_return) - Number(a.usual_return))[0]
   const width = (count: number) => paired === 0 ? 0 : 100 * count / paired
   return <SectionCard title="買付条件の比較" description={`${experiment.proposal.label}（試案）`} hint={<div className="grid gap-2">
@@ -167,7 +170,9 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
     <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
-      <TrialDecision review={review} />
+      <TrialDecision review={review} comparisonFact={excluded.length > 0
+        ? `試案で外れる${excluded.length}件のうち、元の評価で「${OPPORTUNITY_CONCLUSIONS.supported}」だったのは${excludedSupported}件です。`
+        : undefined} />
       <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
         <p className="type-meta text-muted-foreground">比較可能な銘柄の条件適合数（{paired}/{coverage.total}件）</p>
         <div className="mt-2 flex items-center gap-3" aria-label={`比較可能な銘柄の適合数：${before}件から${after}件`}>
