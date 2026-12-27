@@ -277,6 +277,93 @@ def test_xelll_cover_subordinated_notes_do_not_classify_the_common_stock():
     assert _observe(receipt, symbol="XELM", venue="XNAS") == "no_matching_context"
 
 
+def test_bax_cover_venue_annotation_identifies_only_the_bound_nyse_symbol():
+    # SEC 0001628280-26-068278: visible DEI triples c-2 and c-3, raw TradingSymbol f-16/f-19.
+    title = "Common Stock, $1.00 par value"
+    debt_title = "1.3% Global Notes due 2029"
+    exchange = "New York Stock Exchange"
+    receipt = _capture(
+        _row(title, "BAX (NYSE)", exchange, "c-2") + _row(debt_title, "BAX 29", exchange, "c-3"),
+        contexts=_context("c-2") + _context("c-3"),
+    )
+    stock = _observe(receipt, symbol="BAX")
+    assert isinstance(stock, SecCoverSecurity)
+    assert (stock.symbol, stock.context_ref, stock.common_stock) == ("BAX", "c-2", True)
+    assert (stock.security_title, stock.exchange_label) == (title, exchange)
+    assert stock.body_sha256 == receipt.body_sha256
+    debt = _observe(receipt, symbol="BAX 29")
+    assert isinstance(debt, SecCoverSecurity)
+    assert (debt.symbol, debt.context_ref, debt.common_stock) == ("BAX 29", "c-3", None)
+    assert _observe(receipt, symbol="BAX", venue="XNAS") == "no_matching_context"
+    assert _observe(receipt, symbol="BAX", cutoff=_RECEIVED - timedelta(microseconds=1)) == (
+        "not_yet_received"
+    )
+    assert _observe(receipt, symbol="BAX", association_cik="0000999999") == "no_matching_context"
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "venue"),
+    [
+        ("BAX (NYSE)", "NYSE American", "XASE"),
+        ("BAX (NYSE)", "Nasdaq", "XNAS"),
+        ("BAX (NYSE)", "Nasdaq", "XNYS"),
+        ("BAX (NYSE American)", "NYSE", "XNYS"),
+        ("BAX (NASDAQ)", "NYSE", "XNYS"),
+        ("BAX (Class A)", "NYSE", "XNYS"),
+        ("BAX (NYSE) notes", "NYSE", "XNYS"),
+        ("BAX 29 (NYSE)", "NYSE", "XNYS"),
+        ("BAXX (NYSE)", "NYSE", "XNYS"),
+        ("BAX.A (NYSE)", "NYSE", "XNYS"),
+    ],
+)
+def test_explicit_nyse_annotation_does_not_expand_the_bound_symbol_or_venue(
+    symbol, exchange, venue
+):
+    assert _observe(
+        _capture(_row("Common Stock", symbol, exchange)), symbol="BAX", venue=venue
+    ) == ("no_matching_context")
+
+
+def test_nyse_annotation_preserves_share_class_and_title_checks():
+    receipt = _capture(
+        _row("Class A Common Stock", "BIO.A (NYSE)", ref="a")
+        + _row("Class B Preferred Stock", "BIO.B (NYSE)", ref="b")
+        + _row("American Depositary Shares", "BIO (NYSE)", ref="adr"),
+        contexts=_context("a") + _context("b") + _context("adr"),
+    )
+    ordinary = _observe(receipt, symbol="BIO.A", reported_symbol="BIO-A")
+    preferred = _observe(receipt, symbol="BIO.B")
+    adr = _observe(receipt, symbol="BIO")
+    assert isinstance(ordinary, SecCoverSecurity)
+    assert isinstance(preferred, SecCoverSecurity)
+    assert isinstance(adr, SecCoverSecurity)
+    assert (ordinary.symbol, ordinary.context_ref, ordinary.common_stock) == ("BIO.A", "a", True)
+    assert preferred.common_stock is False
+    assert adr.common_stock is False
+    assert _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B") == "no_matching_context"
+    contradictory = _capture(_row("Class A Common Stock", "BIO.B (NYSE)"))
+    assert _observe(contradictory, symbol="BIO.B", reported_symbol="BIO-B") == "no_matching_context"
+
+
+def test_nyse_annotation_does_not_resolve_conflicting_cover_facts():
+    rows = _row("Common Stock", "BAX (NYSE)")
+    assert _observe(_capture(rows + _fact("TradingSymbol", "BAX")), symbol="BAX") == (
+        "ambiguous_context"
+    )
+    assert _observe(_capture(rows + _fact("SecurityExchangeName", "Nasdaq")), symbol="BAX") == (
+        "ambiguous_context"
+    )
+    assert (
+        _observe(
+            _capture(
+                rows + _row("Common Stock", "BAX", ref="b"), contexts=_context("a") + _context("b")
+            ),
+            symbol="BAX",
+        )
+        == "ambiguous_context"
+    )
+
+
 def test_ibacr_cover_keeps_conversion_rights_out_of_the_ordinary_listing():
     # SEC 0001493152-26-056241: visible DEI facts 30-32 (IBAC) and 33-35 (IBACR).
     ordinary = "Common Stock, par value $0.0001 per share"
