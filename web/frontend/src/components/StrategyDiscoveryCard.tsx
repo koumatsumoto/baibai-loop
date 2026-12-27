@@ -15,10 +15,13 @@ function cashAmount(yen: number) {
   return yen !== 0 && Math.abs(yen) < 1_000_000 ? formatYen(yen) : `${hundredMillions.format(yen / 100_000_000)}億円`
 }
 
-function Count({ label, count }: { label: string; count: number }) {
+function Count({ label, count, detail }: { label: string; count: number; detail?: string }) {
   return <div className="grid min-w-0 gap-1">
     <dt className="type-meta text-muted-foreground">{label}</dt>
-    <dd className="type-heading text-lg"><NumericText text={formatGroupedDecimal(String(count))} /><span className="ml-1 type-meta font-normal">件</span></dd>
+    <dd className="type-heading text-lg">
+      <NumericText text={formatGroupedDecimal(String(count))} /><span className="ml-1 type-meta font-normal">件</span>
+      {detail && <span className="block type-meta font-normal text-muted-foreground">{detail}</span>}
+    </dd>
   </div>
 }
 
@@ -88,9 +91,9 @@ function MethodCase({ item }: { item: DiscoveryMethodCaseResult }) {
 
 export function StrategyDiscoveryCard({ comparison, review }: { comparison: DiscoveryMethodComparison; review: TrialReview }) {
   const { source, counts, research_case: researchCase } = comparison
-  return <SectionCard title="発掘方法の比較" description="従来の財務指標で見落とした企業を探す" hint={<div className="grid gap-2">
+  return <SectionCard title="発掘方法の比較" description="年次の営業CFから設備取得を引いた額も探索に使う" hint={<div className="grid gap-2">
     <p>同じ銘柄群で、株価などの共通条件が一致する旧版と新版を比較。各件数は異なる指標で、買付件数や投資成績ではありません。</p>
-    <p>追加の年次CF比較：通常の探索 {counts.ordinary_added}件、非公開化関連の別枠との重複 {counts.nonpublic_event_overlap}件。主な調査経路の変更：別の財務根拠による調査 {counts.changed_to_research}件、資料の確認 {counts.changed_to_input_review}件。</p>
+    <p>追加の年次CF比較：通常の探索 {counts.ordinary_added}件、非公開化関連の別枠との重複 {counts.nonpublic_event_overlap}件。</p>
     <p>固定時の公開時刻：従来 <time dateTime={source.before_published_at}>{formatJstDateTime(source.before_published_at)}</time>、変更後 <time dateTime={source.after_published_at}>{formatJstDateTime(source.after_published_at)}</time>。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-3">
@@ -99,7 +102,8 @@ export function StrategyDiscoveryCard({ comparison, review }: { comparison: Disc
       <dl className="grid grid-cols-3 gap-2 rounded-lg bg-surface-subtle p-3 sm:gap-4 sm:p-4">
         <Count label="年次CF比較を追加" count={counts.reported_cash_added} />
         <Count label="従来の財務経路なし" count={counts.prior_finance_paths_absent} />
-        <Count label="主な調査経路の変更" count={counts.lane_changed} />
+        <Count label="主な調査経路の変更" count={counts.lane_changed}
+          detail={`別の財務調査 ${formatGroupedDecimal(String(counts.changed_to_research))}件・資料確認 ${formatGroupedDecimal(String(counts.changed_to_input_review))}件`} />
       </dl>
       {researchCase && <MethodCase item={researchCase} />}
     </div>

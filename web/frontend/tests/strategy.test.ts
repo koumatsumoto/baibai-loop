@@ -205,11 +205,13 @@ describe('strategy publication display', () => {
       const html = render(createElement(StrategyLab, { view }))
       const card = html.slice(html.indexOf('発掘方法の比較'),html.indexOf('買付条件の比較'))
       const hints = info.mock.calls.filter(([props]) => props.label === '発掘方法の比較').map(([props]) => render(createElement('div', null, props.children))).join('')
-      expect(card).toContain('従来の財務指標で見落とした企業を探す')
+      expect(card).toContain('年次の営業CFから設備取得を引いた額も探索に使う')
       expect(card).toMatch(/今回の判断<\/p>[\s\S]*試験の発掘方法は調査に残す。[\s\S]*以前の指標で見えない根拠を調べられる例。[\s\S]*同じ日本株 /)
       expect(card).toContain('同じ日本株 ')
       expect(card).toContain('120')
       expect(card).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*従来の財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>3<\/span>/)
+      expect(card).toMatch(/主な調査経路の変更<\/dt>[\s\S]*?別の財務調査 2件・資料確認 1件<\/span><\/dd>/)
+      expect(hints).not.toContain('資料の確認')
       expect(hints).toContain('通常の探索 ')
       expect(hints).toContain('非公開化関連の別枠との重複 ')
       expect(hints).toContain('買付件数や投資成績ではありません。')
@@ -234,6 +236,23 @@ describe('strategy publication display', () => {
       const unchanged = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
       expect(html.slice(html.indexOf('買付条件の比較')).replace(/:R[0-9a-z]+:/g, '')).toEqual(unchanged.slice(unchanged.indexOf('買付条件の比較')).replace(/:R[0-9a-z]+:/g, ''))
     } finally { info.mockRestore() }
+  })
+
+  it('keeps the three discovery measures distinct, explaining the change beside its count', () => {
+    const comparison = {
+      ...discovery, research_case: null,
+      source: { ...discovery.source, population_count: 3690 },
+      counts: { reported_cash_added: 289, ordinary_added: 285, nonpublic_event_overlap: 4,
+        prior_finance_paths_absent: 11, lane_changed: 6, changed_to_research: 4, changed_to_input_review: 2 },
+    }
+    const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null,
+      reviews: { policy: null, discovery: discoveryReview, price_observation: null } }
+    const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: comparison }) }))
+    expect(html).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>289<\/span>[\s\S]*従来の財務経路なし<\/dt>[\s\S]*>11<\/span>[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>6<\/span>[\s\S]*別の財務調査 4件・資料確認 2件<\/span><\/dd>/)
+    expect(html).not.toMatch(/買付推奨|投資成績|研究用の会社/)
+    const zero = { ...comparison, counts: { ...comparison.counts, lane_changed: 0, changed_to_research: 0, changed_to_input_review: 0 } }
+    const zeroHtml = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: zero }) }))
+    expect(zeroHtml).toContain('別の財務調査 0件・資料確認 0件')
   })
 
   it('links the map to both published review types or to a discovery-only lab', () => {
