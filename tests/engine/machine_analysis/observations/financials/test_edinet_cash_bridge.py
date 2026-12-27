@@ -204,6 +204,12 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
             (cash_concept, "InterimInstant" + suffix, "JPY", "425"),
             (allocation[0], "InterimDuration" + suffix, "JPY", "-60"),
             (
+                _COMBINED_IFRS if standard == "IFRS" else _COMBINED_JGAAP,
+                "InterimDuration" + suffix,
+                "JPY",
+                "-15",
+            ),
+            (
                 "jpigp_cor:IncreaseDecreaseInTradePayablesOpeCFIFRS",
                 "InterimDuration" + suffix,
                 "JPY",
@@ -314,6 +320,13 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
     assert interim["reported_capital_allocation_facts"] == [
         _allocation_fact(
             allocation[0], "InterimDuration" + suffix, -60, allocation[1], allocation[2]
+        )
+    ]
+    assert interim["reported_combined_equipment_facts"] == [
+        _combined_equipment_fact(
+            _COMBINED_IFRS if standard == "IFRS" else _COMBINED_JGAAP,
+            "InterimDuration" + suffix,
+            -15,
         )
     ]
     assert "reported_capital_allocation_facts" not in cf["periods"]["annual"]
@@ -854,6 +867,158 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
         )
     elif case.endswith("body_missing"):
         assert after["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
+
+
+_COMBINED_JGAAP = "jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF"
+_COMBINED_IFRS = "jpigp_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCFIFRS"
+
+
+def _combined_equipment_fact(concept, context, amount):
+    return {
+        "source_concept": concept,
+        "source_context": context,
+        "amount_jpy": amount,
+        "role": "investing",
+        "read_semantics": "reported_combined_line_not_additive_or_ttm",
+    }
+
+
+@pytest.mark.parametrize(
+    ("doc", "ticker", "standard", "annual", "dates", "concept", "expected"),
+    [
+        (
+            "S100YU8C",
+            "5946",
+            "Japan GAAP",
+            False,
+            {
+                "CurrentFiscalYearStartDate": "2026-01-01",
+                "CurrentPeriodEndDate": "2026-06-30",
+                "PreviousFiscalYearStartDate": "2025-01-01",
+                "ComparativePeriodEndDate": "2025-06-30",
+            },
+            _COMBINED_JGAAP,
+            [
+                ("InterimDuration", 4_857_000_000, -1_136_000_000),
+                ("Prior1InterimDuration", 4_872_000_000, -769_000_000),
+            ],
+        ),
+        (
+            "S100YG7Z",
+            "6803",
+            "IFRS",
+            True,
+            {
+                "CurrentFiscalYearStartDate": "2025-04-01",
+                "CurrentFiscalYearEndDate": "2026-03-31",
+            },
+            _COMBINED_IFRS,
+            [("CurrentYearDuration", 1_610_000_000, -151_000_000)],
+        ),
+    ],
+)
+def test_actual_combined_equipment_lines_remain_in_their_reported_periods(
+    doc, ticker, standard, annual, dates, concept, expected
+):
+    # Exact amount, concept and context from documented type=5 excerpts.
+    # Identity and DEI dates are test inputs, not the original receipt.
+    original = _quoted_statement_excerpt(
+        doc,
+        identity={
+            "EDINETCode": "E00000",
+            "SecurityCode": ticker + "0",
+            "AccountingStandards": standard,
+            "WhetherConsolidatedFinancialStatementsArePrepared": "true",
+        },
+        periods=dates,
+    )
+    source = Filing(doc_id=doc, sha256="a" * 64, submitted_at=AT)
+    parsed = owner._periods(original, ticker, source, annual=annual, basis="consolidated")
+    assert parsed is not None
+    periods = [owner._period_payload(period) for period in parsed[2]]
+    assert len(periods) == len(expected)
+    for period, (context, cfo, acquisition) in zip(periods, expected, strict=True):
+        assert period["amounts"] == {
+            "operating_cash_flow": cfo,
+            "ppe_acquisitions": None,
+            "intangible_acquisitions": None,
+        }
+        assert period["reported_combined_equipment_facts"] == [
+            _combined_equipment_fact(concept, context, acquisition)
+        ]
+        assert "reported_combined_equipment_amounts" not in period
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [("Japan GAAP", "consolidated"), ("IFRS", "non_consolidated")],
+)
+def test_combined_equipment_evidence_is_not_an_additional_acquisition_operand(
+    tmp_path, monkeypatch, standard, basis
+):
+    concept = _COMBINED_JGAAP if standard == "Japan GAAP" else _COMBINED_IFRS
+    other = _COMBINED_IFRS if standard == "Japan GAAP" else _COMBINED_JGAAP
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_suffix = "" if suffix else "_NonConsolidatedMember"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={
+            "extra_rows": [(concept, "CurrentYearDuration" + suffix, "JPY", "-20")],
+        },
+        extra_rows=[
+            (concept, "InterimDuration" + suffix, "JPY", "-15"),
+            (concept, "InterimDuration" + suffix, "JPY", "-15"),
+            (other, "InterimDuration" + suffix, "JPY", "-999"),  # other standard
+            (concept, "InterimDuration" + other_suffix, "JPY", "-999"),  # other scope
+            (concept, "InterimInstant" + suffix, "JPY", "-999"),  # not a duration
+            (concept, "Prior1InterimDuration" + suffix, "JPY", "－"),  # nil
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    for name, context, amount in (
+        ("annual", "CurrentYearDuration", -20),
+        ("interim", "InterimDuration", -15),
+    ):
+        assert result["periods"][name]["reported_combined_equipment_facts"] == [
+            _combined_equipment_fact(concept, context + suffix, amount)
+        ]
+    assert "reported_combined_equipment_facts" not in result["periods"]["comparative_interim"]
+    assert "reported_combined_equipment_facts" not in result
+
+
+@pytest.mark.parametrize(
+    ("extra", "should_report"),
+    [
+        ([("JPY", "-")], True),  # half-width dash: EDINET numeric zero
+        ([("JPY", "－")], False),  # full-width nil
+        ([("JPY", "-9"), ("JPY", "-10")], False),
+        ([("JPY", "-9"), ("USD", "-9")], False),
+    ],
+)
+def test_combined_equipment_preserves_zero_and_does_not_fill_invalid_facts(
+    tmp_path, monkeypatch, extra, should_report
+):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[(_COMBINED_JGAAP, "InterimDuration", unit, value) for unit, value in extra],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    period = result["periods"]["interim"]
+    assert ("reported_combined_equipment_facts" in period) is should_report
+    if should_report:
+        assert period["reported_combined_equipment_facts"] == [
+            _combined_equipment_fact(_COMBINED_JGAAP, "InterimDuration", 0)
+        ]
+    assert result["arithmetic_fcf"] == 115
 
 
 def test_inpex_actual_reported_capital_allocation_is_not_capex_or_ttm(tmp_path, monkeypatch):
