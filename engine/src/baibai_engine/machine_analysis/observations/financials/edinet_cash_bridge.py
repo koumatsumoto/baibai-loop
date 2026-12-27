@@ -660,7 +660,13 @@ def _period_payload(period: Period) -> dict[str, object]:
 
 
 def _periods(
-    rows: Sequence[Mapping[str, str]], ticker: str, source: Filing, *, annual: bool, basis: str
+    rows: Sequence[Mapping[str, str]],
+    ticker: str,
+    source: Filing,
+    *,
+    annual: bool,
+    basis: str,
+    include_comparative_annual: bool = False,
 ) -> (
     tuple[
         str,
@@ -802,6 +808,38 @@ def _periods(
             else None
         )
     periods = tuple(p for p in values if p is not None)
+    if annual and include_comparative_annual:
+        prior = period(
+            "Prior1YearDuration", "PreviousFiscalYearStartDate", "PreviousFiscalYearEndDate"
+        )
+        comparative_end_reported = any(
+            row["要素ID"] == "jpdei_cor:ComparativePeriodEndDateDEI"
+            and row["コンテキストID"] == "FilingDateInstant"
+            for row in rows
+        )
+        if (
+            prior is not None
+            and is_annual_period(prior.start, prior.end)
+            and prior.end + timedelta(days=1) == periods[0].start
+            and (
+                not comparative_end_reported
+                or dei("ComparativePeriodEndDate") == prior.end.isoformat()
+            )
+            and (
+                any(value is not None for value in prior.amounts.values())
+                or any(
+                    (
+                        prior.reported_cash_amounts,
+                        prior.reported_working_capital_amounts,
+                        prior.reported_capital_allocation_amounts,
+                        prior.reported_combined_equipment_amounts,
+                        prior.reported_software_acquisition_amounts,
+                        prior.reported_financing_cash_amounts,
+                    )
+                )
+            )
+        ):
+            periods += (prior,)
     return (
         issuer,
         standard,
@@ -839,7 +877,14 @@ def read_annual_cash_research(
     reader = reader or SelectedEdinetResearchReader(archives)
     if reader.archives is not archives:
         raise ValueError("research reader must use the same fixed EDINET archive")
-    parsed = _periods(reader.read(doc_id), ticker, source, annual=True, basis=basis)
+    parsed = _periods(
+        reader.read(doc_id),
+        ticker,
+        source,
+        annual=True,
+        basis=basis,
+        include_comparative_annual=True,
+    )
     if parsed is None or parsed[2] is None:
         return None
     period = parsed[2][0]
@@ -860,6 +905,7 @@ def read_annual_cash_research(
             "submitted_at": source.model_dump(mode="json")["submitted_at"],
         },
         "period": details,
+        **({"comparative_annual": _period_payload(parsed[2][1])} if len(parsed[2]) > 1 else {}),
         **(
             {"reported_cash_balance_evidence": parsed[3].model_dump(mode="json", exclude_none=True)}
             if parsed[3] is not None
