@@ -341,6 +341,7 @@ def _cash_flow_evidence(
     annual = _selected_annual_cash_source(financial) if pair is None else None
     result = None
     bounds = None
+    post_period_events_note = None
     annual_result = None
     reason = "no_eligible_retained_source_pair"
     pair_eligible = (
@@ -379,8 +380,10 @@ def _cash_flow_evidence(
                         ):
                             if kind == "cash_flow":
                                 result = value
-                            else:
+                            elif kind == "ordinary_share_bounds":
                                 bounds = value
+                            elif kind == "post_period_events_note":
+                                post_period_events_note = value
         except (
             EDINETProviderError,
             LakePublishError,
@@ -397,6 +400,11 @@ def _cash_flow_evidence(
     return {
         "supplemental_edinet_cash_flow": result,
         **({"reported_ordinary_share_bounds": bounds} if bounds is not None else {}),
+        **(
+            {"reported_post_period_events_note": post_period_events_note}
+            if post_period_events_note is not None
+            else {}
+        ),
         **(
             {"reported_edinet_annual_cash_flow": annual_result} if annual_result is not None else {}
         ),

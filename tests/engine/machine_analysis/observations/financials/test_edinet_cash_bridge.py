@@ -34,7 +34,10 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge i
     read_cash_bridge,
     select_cash_bridge_sources,
 )
-from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EdinetMetricRecord,
+)
 
 AT = datetime(2026, 12, 10, tzinfo=UTC)
 FY = "S100FI01"
@@ -2290,3 +2293,216 @@ def test_jgaap_working_capital_cannot_establish_missing_cfo(tmp_path, monkeypatc
     assert result is not None
     assert result["arithmetic_fcf"] is None
     assert "reported_working_capital_facts" not in result["periods"]["comparative_interim"]
+
+
+def test_actual_5252_post_period_note_keeps_original_text_without_cash_comparison(
+    tmp_path, monkeypatch, capsys
+):
+    # Exact retained source rows only. The fixture ZIP is reconstructed from
+    # the restricted excerpt, not the production archive or a new receipt.
+    fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZI5K.tsv"
+    with fixture.open(encoding="utf-8-sig") as handle:
+        source_rows = list(DictReader(handle, delimiter="\t"))
+    text = next(
+        row["値"] for row in source_rows if row["要素ID"] == EDINET_POST_PERIOD_ISSUE_ELEMENT
+    )
+    assert len(text) == 1696
+    assert "本第三者割当に係る払込みが完了" in text
+    assert "35,000株" in text
+    assert "20％を下回らない" in text
+    assert "現在精査中" in text
+    store, lists, native = native_edinet_store(tmp_path, monkeypatch)
+    receipt_at = datetime.fromisoformat("2026-11-16T18:57:22.833294Z")
+    item = NativeArchive.from_response(
+        "S100ZI5K",
+        5,
+        EdinetResponse(receipt_at, csv_archive(fixture.read_text(), encoding="utf-16-le")),
+    )
+    archives = native.publish([item])
+    snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
+    sources = CashBridgeSources(
+        annual=Filing(doc_id=FY, sha256="f" * 64, submitted_at=AT - timedelta(days=180)),
+        interim=Filing(
+            doc_id=item.metadata.doc_id,
+            sha256=item.metadata.sha256,
+            submitted_at=datetime.fromisoformat("2026-11-16T15:53:00+09:00"),
+        ),
+    )
+    financial = GeneratedModel(
+        model_id="company_financials",
+        subject="5252",
+        calculation_revision="retained-fixture",
+        payload={
+            "financial": {
+                "cash_bridge_sources": sources.model_dump(mode="json"),
+                "consolidation_basis": "consolidated",
+            }
+        },
+    )
+    g = generation()
+    g = g.model_copy(
+        update={
+            "as_of": AT.date(),
+            "evaluation_time": AT,
+            "inputs": {**g.inputs, "edinet": snapshot},
+            "subject_plan": fixture_plan((financial,)),
+            "models": (financial,),
+        }
+    )
+    db = tmp_path / "runs.sqlite"
+    publish_generation(g, path=db)
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--subject",
+        "5252",
+        "--runs-path",
+        str(db),
+        "--generation-id",
+        g.generation_id,
+        "--model",
+        "company_financials",
+    ]
+    assert main(args) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert "reported_post_period_events_note" not in before
+    assert not reads
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    after = json.loads(capsys.readouterr().out)
+    assert len(reads) == 1
+    assert after["reported_post_period_events_note"] == {
+        "ticker": "5252",
+        "issuer": "E38474",
+        "accounting_standard": "Japan GAAP",
+        "consolidation_basis": "consolidated",
+        "period_start": "2026-04-01",
+        "period_end": "2026-09-30",
+        "source_concept": EDINET_POST_PERIOD_ISSUE_ELEMENT,
+        "source_context": "InterimDuration",
+        "reported_text": text,
+        "read_semantics": "reported_note_not_verified_event_status_or_cash",
+        "source_doc_id": "S100ZI5K",
+        "source_archive_sha256": item.metadata.sha256,
+        "source_submitted_at": "2026-11-16T15:53:00+09:00",
+        "source_received_at_utc": "2026-11-16T18:57:22.833294Z",
+        "source_stored_on": "2026-11-16",
+    }
+    assert after["observation"] == before["observation"]
+    assert after["supplemental_edinet_cash_flow"] is None
+    assert after["edinet_cash_flow_unavailable"] == "incomparable_or_unproven_periods"
+    assert (
+        item.metadata.sha256 != "81e150a99a484f4e21cc59d10922092e1a29c04fab9a1e9264e0166bf0c75b67"
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "exact",
+        "duplicate",
+        "missing",
+        "empty",
+        "wrong_context",
+        "wrong_unit",
+        "conflict",
+        "unit_conflict",
+        "ifrs",
+        "standalone",
+        "unknown_period",
+        "annual_only",
+        "later_receipt",
+        "earlier_than_submission",
+        "legacy_receipt",
+        "wrong_source",
+    ],
+)
+def test_post_period_note_scope_and_cash_arithmetic_are_independent(tmp_path, monkeypatch, case):
+    concept = EDINET_POST_PERIOD_ISSUE_ELEMENT
+    # Preserve exact whitespace and avoid interpreting planned/actual wording.
+    text = "　2026年11月２日決議、12月予定。 "
+    fact = (concept, "InterimDuration", "－", text)
+    rows = {
+        "duplicate": [fact, fact],
+        "missing": [],
+        "empty": [(concept, "InterimDuration", "－", "　 ")],
+        "wrong_context": [(concept, "Prior1InterimDuration", "－", text)],
+        "wrong_unit": [(concept, "InterimDuration", "JPY", text)],
+        "conflict": [fact, (concept, "InterimDuration", "－", "契約済み")],
+        "unit_conflict": [fact, (concept, "InterimDuration", "JPY", text)],
+        "annual_only": [],
+    }.get(case, [fact])
+    standard = "IFRS" if case == "ifrs" else "Japan GAAP"
+    basis = "non_consolidated" if case == "standalone" else "consolidated"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        deis={} if case == "unknown_period" else {"TypeOfCurrentPeriod": "HY"},
+        extra_rows=rows,
+        annual_case={"extra_rows": [(concept, "CurrentYearDuration", "－", text)]}
+        if case == "annual_only"
+        else None,
+        receipt_at=AT - timedelta(days=6) if case == "earlier_than_submission" else AT,
+        receipt_time_known=case != "legacy_receipt",
+    )
+    sources = select()["1234"]
+    if case == "wrong_source":
+        sources = sources.model_copy(
+            update={"interim": sources.interim.model_copy(update={"sha256": "f" * 64})}
+        )
+    cutoff = AT - timedelta(microseconds=1) if case == "later_receipt" else AT
+    results = dict(
+        owner.read_edinet_pair_research("1234", sources, archives, basis=basis, cutoff=cutoff)
+    )
+    if case in {"exact", "duplicate", "legacy_receipt"}:
+        note = results.pop("post_period_events_note")
+        assert note["reported_text"] == text
+        assert note["source_context"] == "InterimDuration"
+        assert note["source_archive_sha256"] == sources.interim.sha256
+        assert note["source_received_at_utc"] == (
+            None if case == "legacy_receipt" else "2026-12-10T00:00:00Z"
+        )
+    assert "post_period_events_note" not in results
+    if case in {"later_receipt", "wrong_source"}:
+        assert not results
+        return
+    cf = results["cash_flow"]
+    assert (
+        cf["operating_cash_flow"],
+        cf["ppe_acquisitions"],
+        cf["intangible_acquisitions"],
+        cf["arithmetic_fcf"],
+    ) == (140, 20, 5, 115)
+    assert cf == read_cash_bridge("1234", sources, archives, basis=basis, cutoff=cutoff)
+    assert "reported_text" not in json.dumps(cf)
+    if case == "exact":
+        # The independent control omits only the note row. The two source
+        # ZIPs must have different identities; every other cash field is equal.
+        _, _, control_archives, control_select = saved(
+            tmp_path / "no-note",
+            monkeypatch,
+            standard=standard,
+            basis=basis,
+            deis={"TypeOfCurrentPeriod": "HY"},
+        )
+        control_sources = control_select()["1234"]
+        control = read_cash_bridge(
+            "1234", control_sources, control_archives, basis=basis, cutoff=cutoff
+        )
+        assert control is not None
+        assert cf["sources"]["interim"]["sha256"] != control["sources"]["interim"]["sha256"]
+        cf["sources"]["interim"]["sha256"] = control["sources"]["interim"]["sha256"]
+        assert cf == control

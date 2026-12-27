@@ -39,7 +39,10 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share
     ReportedOrdinaryShareBounds,
     ordinary_share_voting_bounds,
 )
-from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EdinetMetricRecord,
+)
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
     prior_year_dates_match,
@@ -432,6 +435,7 @@ def _periods(
         tuple[Period, ...] | None,
         _CashBalanceEvidence | None,
         ReportedOrdinaryShareBounds | None,
+        dict[str, object] | None,
     ]
     | None
 ):
@@ -541,8 +545,40 @@ def _periods(
                 "Prior1InterimDuration", "PreviousFiscalYearStartDate", "ComparativePeriodEndDate"
             ),
         ]
+    note: dict[str, object] | None = None
+    current = values[0]
+    # Preserve the proven current consolidated JP half-year note verbatim.
+    # A text block is not a typed event, a completion test or a cash-flow item.
+    if (
+        not annual
+        and standard == "Japan GAAP"
+        and basis == "consolidated"
+        and current is not None
+        and dei("TypeOfCurrentPeriod") == "HY"
+    ):
+        reported = [
+            row
+            for row in rows
+            if row["要素ID"] == EDINET_POST_PERIOD_ISSUE_ELEMENT
+            and row["コンテキストID"] == "InterimDuration"
+        ]
+        if reported and all(row["ユニットID"] == "－" for row in reported):
+            texts = {row["値"] for row in reported}
+            if len(texts) == 1 and (text := next(iter(texts))) and text.strip():
+                note = {
+                    "period_start": current.start.isoformat(),
+                    "period_end": current.end.isoformat(),
+                    "source_concept": EDINET_POST_PERIOD_ISSUE_ELEMENT,
+                    "source_context": "InterimDuration",
+                    "reported_text": text,
+                    "read_semantics": "reported_note_not_verified_event_status_or_cash",
+                }
     if not all(values):
-        return (issuer, standard, None, None, bounds) if bounds is not None else None
+        return (
+            (issuer, standard, None, None, bounds, note)
+            if bounds is not None or note is not None
+            else None
+        )
     periods = tuple(p for p in values if p is not None)
     return (
         issuer,
@@ -552,6 +588,7 @@ def _periods(
             rows, standard=standard, basis=basis, annual=annual, measurement_date=periods[0].end
         ),
         bounds,
+        note,
     )
 
 
@@ -630,7 +667,11 @@ def read_edinet_pair_research(
     *,
     basis: str,
     cutoff: datetime,
-) -> Iterator[tuple[Literal["ordinary_share_bounds", "cash_flow"], dict[str, object]]]:
+) -> Iterator[
+    tuple[
+        Literal["ordinary_share_bounds", "post_period_events_note", "cash_flow"], dict[str, object]
+    ]
+]:
     """Read each retained original once; a current stock fact is not a TTM operand.
 
     A proven interim observation is returned independently of a subsequently
@@ -668,6 +709,27 @@ def read_edinet_pair_research(
             "ordinary_share_bounds",
             {
                 **h[4].model_dump(mode="json"),
+                "source_doc_id": sources.interim.doc_id,
+                "source_archive_sha256": sources.interim.sha256,
+                "source_submitted_at": sources.interim.model_dump(mode="json")["submitted_at"],
+                "source_received_at_utc": interim_receipt.model_dump(mode="json")[
+                    "received_at_utc"
+                ],
+            },
+        )
+    if h[5] is not None and (
+        interim_receipt.received_at_utc is None
+        or interim_receipt.received_at_utc >= sources.interim.submitted_at
+    ):
+        yield (
+            "post_period_events_note",
+            {
+                **h[5],
+                "source_stored_on": interim_receipt.stored_on.isoformat(),
+                "ticker": ticker,
+                "issuer": h[0],
+                "accounting_standard": h[1],
+                "consolidation_basis": basis,
                 "source_doc_id": sources.interim.doc_id,
                 "source_archive_sha256": sources.interim.sha256,
                 "source_submitted_at": sources.interim.model_dump(mode="json")["submitted_at"],
