@@ -37,8 +37,13 @@ from baibai_engine.storage.objects.r2 import (
     R2OperationStopped,
     R2PinnedObjectMismatch,
 )
-from baibai_engine.storage.snapshots.keys import current_release_pointer_key, release_manifest_key
+from baibai_engine.storage.snapshots.keys import (
+    current_release_pointer_key,
+    dataset_manifest_key,
+    release_manifest_key,
+)
 from baibai_engine.storage.snapshots.models import (
+    DatasetManifest,
     ReleaseManifest,
     canonical_lake_model_bytes,
     load_lake_model_json,
@@ -987,6 +992,201 @@ def test_daily_cli_pins_old_origin_during_the_later_hydrate(
     assert HEAD not in store.get_keys + store.head_keys
     assert checks
     assert all(item is handle for item in checks)
+
+
+def _remote_daily_working_pair(tmp_path, monkeypatch, store):
+    _patch_machine_pull_transport(monkeypatch, store)
+    # Unlike the existing local-mirror tests, count the underlying object reads
+    # on a remote-style source, with a fresh working mirror for the pair.
+    monkeypatch.setattr(machine_pull, "open_lake_source", lambda **_: nullcontext(store))
+    handle = SimpleNamespace(purpose="daily")
+    checks = []
+    monkeypatch.setattr(machine_pull, "_load_handle", lambda _: handle)
+    monkeypatch.setattr(machine_pull, "verify_held", lambda _store, item: checks.append(item))
+    mirror = tmp_path / "working-mirror"
+    market = tmp_path / "work/market.sqlite"
+    runs = tmp_path / "work/runs.sqlite"
+    args = [
+        "--market",
+        str(market),
+        "--mirror",
+        str(mirror),
+        "--bucket",
+        "fake-stores",
+        "--lease-handle",
+        str(tmp_path / "lease"),
+    ]
+    return mirror, market, runs, args, handle, checks
+
+
+@pytest.mark.parametrize(
+    "mirror_state",
+    ["warm", "missing", "corrupt", "different_origin", "write_failure", "both_corrupt"],
+)
+def test_daily_preflight_hands_exact_metadata_to_hydration_without_repeat_gets(
+    incumbent, tmp_path, monkeypatch, capsys, mirror_state
+):
+    store, old, _ = incumbent
+    mirror, market, runs, args, handle, checks = _remote_daily_working_pair(
+        tmp_path, monkeypatch, store
+    )
+
+    def graph(pointer):
+        raw = store.values[pointer.manifest_key].body
+        release = load_lake_model_json(raw, ReleaseManifest)
+        manifests = {
+            dataset_manifest_key(dataset=name, build_id=entry.build_id): entry.manifest_sha256
+            for name, entry in release.datasets.items()
+        }
+        bodies = {}
+        rows = {}
+        for key in manifests:
+            dataset = load_lake_model_json(store.values[key].body, DatasetManifest)
+            rows[dataset.dataset] = dataset.totals.rows
+            for partition in dataset.partitions:
+                for item in partition.objects:
+                    bodies[item.key] = (item.sha256, item.bytes)
+        return {pointer.manifest_key: pointer.manifest_sha256, **manifests}, bodies, rows
+
+    metadata, bodies, rows = graph(old)
+    store.get_keys.clear()
+
+    def cannot_retain(cache, _release):
+        assert isinstance(cache.source, LocalMirrorSource)
+        raise OSError("fixture local write failed")
+
+    with monkeypatch.context() as preflight_only:
+        if mirror_state == "write_failure":
+            preflight_only.setattr(machine_pull, "materialize_release_metadata", cannot_retain)
+        assert machine_pull.main(["pull", "--mode", "daily", "--runs", str(runs), *args]) == 0
+    preflight = json.loads(capsys.readouterr().out)
+    assert preflight["release_id"] == old.release_id
+    assert preflight["hydrated_datasets"] == 0
+    assert sorted(key for key in store.get_keys if key in metadata) == sorted(metadata)
+    assert not set(bodies) & set(store.get_keys)
+    assert checks == [handle, handle]
+    # Even when another release exists, hydration follows only the embedded origin.
+    later = _candidate(store, tmp_path, "later")
+    _activate(store, later)
+    pointer = old
+    if mirror_state == "different_origin":
+        # A different already verified pair without its local metadata handoff.
+        with pull_current_machine(store, store, directory=tmp_path / "second-pull") as pulled:
+            machine_pull._install_working_files(pulled, market=market, runs=runs)
+        pointer = later.pointer
+        metadata, bodies, rows = graph(pointer)
+        assert not (mirror / pointer.manifest_key).exists()
+    elif mirror_state in ("missing", "corrupt", "both_corrupt"):
+        key = next(key for key in metadata if key != pointer.manifest_key)
+        if mirror_state == "missing":
+            (mirror / key).unlink()
+        else:
+            (mirror / key).write_bytes(b"{}")
+            if mirror_state == "both_corrupt":
+                store.store_object(key, b"{}")
+
+    before_market = market.read_bytes()
+    before_runs = runs.read_bytes()
+    store.get_keys.clear()
+    store.head_keys.clear()
+    if mirror_state == "both_corrupt":
+        assert machine_pull.main(["hydrate-daily", *args]) == 1
+        assert "machine pull stopped: LakeReadError" in capsys.readouterr().err
+        assert key in store.get_keys
+        assert not set(bodies) & set(store.get_keys)
+        assert (market.read_bytes(), runs.read_bytes()) == (before_market, before_runs)
+        return
+    assert machine_pull.main(["hydrate-daily", *args]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["release_id"] == pointer.release_id
+    assert result["release_manifest_sha256"] == pointer.manifest_sha256
+    assert result["rows"] == rows
+    assert result["fetched_objects"] == len(bodies)
+    assert result["fetched_bytes"] == sum(size for _, size in bodies.values())
+    assert sorted(key for key in store.get_keys if key in bodies) == sorted(bodies)
+    assert sorted(key for key in store.get_keys if key in metadata) == (
+        [] if mirror_state == "warm" else sorted(metadata)
+    )
+    assert HEAD not in store.get_keys + store.head_keys
+    assert read_lake_store_origin(market) == LakeStoreOrigin(
+        pointer.release_id, pointer.manifest_sha256
+    )
+    assert runs.read_bytes() == before_runs
+    for key, (digest, size) in bodies.items():
+        actual = (mirror / key).read_bytes()
+        assert len(actual) == size
+        assert hashlib.sha256(actual).hexdigest() == digest
+    for key, digest in metadata.items():
+        assert hashlib.sha256((mirror / key).read_bytes()).hexdigest() == digest
+    with (
+        closing(sqlite3.connect(tmp_path / "market.sqlite")) as original,
+        closing(sqlite3.connect(market)) as hydrated,
+    ):
+        for name in rows:
+            dataset = LAKE_DATASETS[name]
+            columns = ", ".join(col.name for col in dataset.columns)
+            order = ", ".join(dataset.primary_key)
+            query = f"SELECT {columns} FROM {dataset.sqlite_table} ORDER BY {order}"
+            assert hydrated.execute(query).fetchall() == original.execute(query).fetchall()
+
+
+@pytest.mark.parametrize("damage", ["pointer", "manifest"])
+def test_daily_preflight_still_checks_remote_pointer_and_graph_with_a_warm_mirror(
+    incumbent, tmp_path, monkeypatch, capsys, damage
+):
+    store, old, _ = incumbent
+    mirror, market, runs, args, _, _ = _remote_daily_working_pair(tmp_path, monkeypatch, store)
+    command = ["pull", "--mode", "daily", "--runs", str(runs), *args]
+    assert machine_pull.main(command) == 0
+    capsys.readouterr()
+    assert (
+        hashlib.sha256((mirror / old.manifest_key).read_bytes()).hexdigest() == old.manifest_sha256
+    )
+    previous = market.read_bytes(), runs.read_bytes()
+    key = HEAD if damage == "pointer" else old.manifest_key
+    store.store_object(key, b"{}")
+    store.get_keys.clear()
+    store.downloads.clear()
+    assert machine_pull.main(command) == 1
+    assert capsys.readouterr().err.startswith("machine pull stopped:")
+    assert key in store.get_keys
+    assert not store.downloads
+    assert (market.read_bytes(), runs.read_bytes()) == previous
+
+
+def test_valid_noncanonical_metadata_does_not_add_a_preflight_request(
+    incumbent, tmp_path, monkeypatch, capsys
+):
+    store, old, _ = incumbent
+    # Admit a genuinely different byte-level digest, not a mutated digest or an
+    # unverified pair. The native reader accepts valid noncanonical JSON.
+    raw = store.values[old.manifest_key].body + b"\n"
+    pointer = old.model_copy(update={"manifest_sha256": hashlib.sha256(raw).hexdigest()})
+    store.store_object(pointer.manifest_key, raw)
+    directory = tmp_path / "noncanonical-pair"
+    directory.mkdir()
+    market_source, runs_source = _files(directory, pointer)
+    assert pointer.machine is not None
+    members = {}
+    for role, path in (("market", market_source), ("runs", runs_source)):
+        member = getattr(pointer.machine, role)
+        store.store_object(member.key, path.read_bytes(), content_type="application/vnd.sqlite3")
+        receipt = store.head(member.key)
+        members[role] = member.model_copy(update={"etag": receipt.etag, "size": receipt.size})
+    pointer = pointer.model_copy(update={"machine": pointer.machine.model_copy(update=members)})
+    store.store_object(HEAD, canonical_lake_model_bytes(pointer))
+    mirror, market, runs, args, _, _ = _remote_daily_working_pair(tmp_path, monkeypatch, store)
+    store.get_keys.clear()
+    assert machine_pull.main(["pull", "--mode", "daily", "--runs", str(runs), *args]) == 0
+    assert json.loads(capsys.readouterr().out)["hydrated_datasets"] == 0
+    assert store.get_keys.count(pointer.manifest_key) == 1
+    assert not (mirror / pointer.manifest_key).exists()
+    assert read_lake_store_origin(market) == LakeStoreOrigin(
+        pointer.release_id, pointer.manifest_sha256
+    )
+    assert machine_pull.main(["hydrate-daily", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["release_manifest_sha256"] == pointer.manifest_sha256
+    assert (mirror / pointer.manifest_key).read_bytes() == raw
 
 
 @pytest.mark.parametrize("mode", ["full", "portfolio"])
