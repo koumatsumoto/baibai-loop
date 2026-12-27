@@ -216,6 +216,7 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
                 "JPY",
                 "83",
             ),
+            (_JP_CONTRACTS, "InterimDuration" + suffix, "JPY", "73"),
         ],
     )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
@@ -349,7 +350,9 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
             interim["working_capital_read_semantics"] == "reported_lines_not_additive_or_normalized"
         )
     else:
-        assert "reported_working_capital_facts" not in interim
+        assert interim["reported_working_capital_facts"] == [
+            _working_capital_fact(_JP_CONTRACTS, "InterimDuration" + suffix, 73)
+        ]
     assert "reported_working_capital_ttm_evidence" not in cf
     assert "reported_working_capital_facts" not in cf["periods"]["annual"]
     assert len(reads) == 2
@@ -876,6 +879,18 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
             _financing_fact(_LEASE, "Prior1InterimDuration_NonConsolidatedMember", -1_320_000)
         ]
         assert "reported_financing_cash_facts" not in cash["periods"]["annual"]
+        for key, context, receivables, contracts in (
+            ("interim", "InterimDuration_NonConsolidatedMember", 81_105_000, 54_501_000),
+            (
+                "comparative_interim",
+                "Prior1InterimDuration_NonConsolidatedMember",
+                50_956_000,
+                118_172_000,
+            ),
+        ):
+            facts = cash["periods"][key]["reported_working_capital_facts"]
+            assert _working_capital_fact(_JP_COMBINED_RECEIVABLES, context, receivables) in facts
+            assert _working_capital_fact(_JP_CONTRACTS, context, contracts) in facts
         assert cash == read_cash_bridge(
             "5870", sources, archives, basis="non_consolidated", cutoff=AT
         )
@@ -1259,6 +1274,13 @@ def test_actual_financing_lines_keep_exact_period_contexts(
     assert [owner._period_payload(p)["reported_financing_cash_facts"] for p in parsed[2]] == [
         [_financing_fact(concept, context, amount)] for concept, context, amount in expected
     ]
+    if doc == "S100ZPXW":
+        facts = owner._period_payload(parsed[2][0])["reported_working_capital_facts"]
+        assert (
+            _working_capital_fact(_JP_COMBINED_RECEIVABLES, "CurrentYearDuration", 704_748_000)
+            in facts
+        )
+        assert _working_capital_fact(_JP_CONTRACTS, "CurrentYearDuration", -5_654_000) in facts
 
 
 def test_kamei_source_derived_financing_lines_keep_prior_and_current():
@@ -2081,6 +2103,190 @@ def test_ifrs_working_capital_does_not_establish_missing_cfo(tmp_path, monkeypat
     result = read_cash_bridge(
         "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
     )
+    assert result is not None
+    assert result["arithmetic_fcf"] is None
+    assert "reported_working_capital_facts" not in result["periods"]["comparative_interim"]
+
+
+_JP_RECEIVABLES = "jppfs_cor:DecreaseIncreaseInNotesAndAccountsReceivableTradeOpeCF"
+_JP_COMBINED_RECEIVABLES = (
+    "jppfs_cor:DecreaseIncreaseInAccountsReceivableTradeAndContractAssetsOpeCF"
+)
+_JP_CONTRACTS = "jppfs_cor:IncreaseDecreaseInContractLiabilitiesOpeCF"
+_JP_UNEARNED = "jppfs_cor:IncreaseDecreaseInUnearnedRevenueOpeCF"
+
+
+def _working_capital_fact(concept, context, amount):
+    return {"source_concept": concept, "source_context": context, "amount_jpy": amount}
+
+
+def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monkeypatch):
+    # Exact WC excerpts from both original type=5 documents. The identity and
+    # dates are also retained in their same-document cash_bridge excerpts.
+    # Reduced ZIP and receipt clocks remain fixtures.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    identity = {"EDINETCode": "E05648", "SecurityCode": "87690"}
+    originals, filings = [], []
+    for doc, dates, submitted in (
+        (
+            "S100YKPM",
+            {"CurrentFiscalYearStartDate": "2025-04-01", "CurrentFiscalYearEndDate": "2026-03-31"},
+            "2026-06-25T09:00:00+09:00",
+        ),
+        (
+            "S100ZHCM",
+            {
+                "CurrentFiscalYearStartDate": "2026-04-01",
+                "CurrentPeriodEndDate": "2026-09-30",
+                "PreviousFiscalYearStartDate": "2025-04-01",
+                "ComparativePeriodEndDate": "2025-09-30",
+            },
+            "2026-11-13T09:00:00+09:00",
+        ),
+    ):
+        raw = _quoted_statement_excerpt(doc, identity=identity, periods=dates)
+        item = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        originals.append(item)
+        filings.append(
+            Filing(
+                doc_id=doc,
+                sha256=item.metadata.sha256,
+                submitted_at=datetime.fromisoformat(submitted),
+            )
+        )
+    archives = native.publish(originals)
+    sources = CashBridgeSources(annual=filings[0], interim=filings[1])
+
+    def read():
+        got = read_cash_bridge("8769", sources, archives, basis="consolidated", cutoff=AT)
+        assert got is not None
+        return got
+
+    result = read()
+    with monkeypatch.context() as old:
+        old.setattr(owner, "reported_jgaap_working_capital_concepts", lambda: ())
+        baseline = read()
+    for key, context, start, end, trade, prepaid in (
+        ("annual", "CurrentYearDuration", "2025-04-01", "2026-03-31", 21_624_000, 28_458_000),
+        ("interim", "InterimDuration", "2026-04-01", "2026-09-30", 130_948_000, 832_034_000),
+        (
+            "comparative_interim",
+            "Prior1InterimDuration",
+            "2025-04-01",
+            "2025-09-30",
+            182_414_000,
+            826_523_000,
+        ),
+    ):
+        period = result["periods"][key]
+        assert (period["start"], period["end"]) == (start, end)
+        assert period.pop("reported_working_capital_facts") == [
+            _working_capital_fact(_JP_RECEIVABLES, context, trade),
+            _working_capital_fact(_JP_UNEARNED, context, prepaid),
+        ]
+        assert (
+            period.pop("working_capital_read_semantics")
+            == "reported_lines_not_additive_or_normalized"
+        )
+    assert result == baseline
+    assert result["operating_cash_flow"] == 1_861_967_000
+    assert result["arithmetic_fcf"] == 1_104_008_000
+    assert "reported_working_capital_ttm_evidence" not in result
+    assert (
+        read_cash_bridge(
+            "8769", sources, archives, basis="consolidated", cutoff=AT - timedelta(microseconds=1)
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
+def test_jgaap_working_capital_keeps_distinct_lines_and_rejects_bad_facts(
+    tmp_path, monkeypatch, basis
+):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    inventory = "jppfs_cor:DecreaseIncreaseInInventoriesOpeCF"
+    payables = "jppfs_cor:IncreaseDecreaseInNotesAndAccountsPayableTradeOpeCF"
+    advances = "jppfs_cor:IncreaseDecreaseInAdvancesReceivedOpeCF"
+    current, prior, annual = (
+        "InterimDuration" + suffix,
+        "Prior1InterimDuration" + suffix,
+        "CurrentYearDuration" + suffix,
+    )
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis=basis,
+        annual_case={"extra_rows": [(_JP_CONTRACTS, annual, "JPY", "60")]},
+        extra_rows=[
+            (_JP_RECEIVABLES, current, "JPY", "17"),
+            (_JP_COMBINED_RECEIVABLES, current, "JPY", "21"),
+            (_JP_CONTRACTS, current, "JPY", "33"),
+            (_JP_UNEARNED, current, "JPY", "44"),
+            (advances, current, "JPY", "55"),
+            (inventory, current, "JPY", "-12"),
+            (inventory, current, "JPY", "-12"),
+            (payables, current, "JPY", "-"),
+            (_JP_RECEIVABLES, prior, "JPY", "-4"),
+            (_JP_CONTRACTS, prior, "JPY", "－"),
+            (_JP_COMBINED_RECEIVABLES, prior, "JPY", "-9"),
+            (_JP_COMBINED_RECEIVABLES, prior, "JPY", "-10"),
+            (_JP_UNEARNED, prior, "JPY", "3"),
+            (_JP_UNEARNED, prior, "USD", "3"),
+            (_JP_RECEIVABLES, "InterimDuration" + other_scope, "JPY", "999"),
+            (_JP_RECEIVABLES, "InterimInstant" + suffix, "JPY", "999"),
+            (_JP_RECEIVABLES, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            ("jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS", current, "JPY", "999"),
+            ("issuer:IncreaseDecreaseInContractLiabilitiesOpeCF", current, "JPY", "999"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    assert "reported_working_capital_ttm_evidence" not in result
+    assert result["reported_cash_ttm_evidence"] == []
+    for key, context, expected in (
+        ("annual", annual, {_JP_CONTRACTS: 60}),
+        (
+            "interim",
+            current,
+            {
+                _JP_RECEIVABLES: 17,
+                _JP_COMBINED_RECEIVABLES: 21,
+                _JP_CONTRACTS: 33,
+                _JP_UNEARNED: 44,
+                advances: 55,
+                inventory: -12,
+                payables: 0,
+            },
+        ),
+        ("comparative_interim", prior, {_JP_RECEIVABLES: -4}),
+    ):
+        period = result["periods"][key]
+        assert period["reported_working_capital_facts"] == [
+            _working_capital_fact(concept, context, amount)
+            for concept, amount in sorted(expected.items())
+        ]
+        assert (
+            period["working_capital_read_semantics"] == "reported_lines_not_additive_or_normalized"
+        )
+        assert "reported_working_capital_amounts" not in period
+
+
+@pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
+def test_jgaap_working_capital_cannot_establish_missing_cfo(tmp_path, monkeypatch, basis):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis=basis,
+        prior=("－", "-7", "-3"),
+        extra_rows=[(_JP_CONTRACTS, "Prior1InterimDuration" + suffix, "JPY", "45")],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
     assert result is not None
     assert result["arithmetic_fcf"] is None
     assert "reported_working_capital_facts" not in result["periods"]["comparative_interim"]
