@@ -21,11 +21,9 @@ from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_
 from baibai_engine.machine_analysis.observations.disclosures.delistings import DelistingSourceError
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import JPXProviderError
 from baibai_engine.machine_analysis.observations.disclosures.tender_offer import (
-    TenderOfferDocumentReader,
     TenderOfferError,
     TenderOfferExitSummary,
     TenderOfferExitValue,
-    build_tender_offer_exit_values,
     derive_tender_offer_exit_values,
     read_tender_offer_blocks,
     store_tender_offer_exit_values,
@@ -54,24 +52,6 @@ def refresh_jpx_delistings_command(*, sqlite_path: Path, stdout: TextIO | None =
         return 1
     print(f"refresh-jpx-delistings: rows={stored}", file=out, flush=True)
     return 0
-
-
-def build_tender_offer_exits_command(
-    *,
-    sqlite_path: Path,
-    asof_date: date,
-    reader: TenderOfferDocumentReader,
-    stdout: TextIO | None = None,
-) -> int:
-    """Derive tender-offer-price exit proxies from stored EDINET archives."""
-    return _store_and_report_exits(
-        sqlite_path=sqlite_path,
-        calculate=lambda: build_tender_offer_exit_values(
-            sqlite_path, reader=reader, asof=asof_date
-        ),
-        label="build-tender-offer-exits",
-        stdout=stdout,
-    )
 
 
 def build_saved_tender_offer_exits_command(
@@ -199,7 +179,6 @@ def _store_and_report_exits(
 
 __all__ = (
     "build_saved_tender_offer_exits_command",
-    "build_tender_offer_exits_command",
     "refresh_jpx_delistings_command",
     "refresh_tender_offer_exits_command",
 )

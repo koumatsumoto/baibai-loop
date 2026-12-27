@@ -6,7 +6,7 @@ import os
 import sqlite3
 import unittest
 import zipfile
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +17,7 @@ from tests.helpers.edinet_csv_zip import damaged_archive_directory, damaged_defl
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
 from baibai_engine.data_collection.providers.edinet.models import (
     EdinetAcquisitionError,
+    EDINETProviderError,
     EdinetRateLimitError,
 )
 from baibai_engine.machine_analysis.observations.disclosures.delistings import (
@@ -36,7 +37,6 @@ from baibai_engine.machine_analysis.observations.disclosures.tender_offer import
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_reader import EDINETReader
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.maintenance.market import cli as app
 from baibai_jobs.maintenance.market import delisting_cli
 
 _PRICE = "jptoo-ton_cor:PriceOfPurchaseEtcTextBlock"
@@ -298,18 +298,15 @@ class ControlEventExitBuildTest(unittest.TestCase):
                         "SRES": _archive({_OUTCOME: _SUCCESS}),
                     }
                 )
-                out = io.StringIO()
-                result = delisting_cli.build_tender_offer_exits_command(
-                    sqlite_path=sqlite_path, asof_date=self.ASOF, reader=reader, stdout=out
+                values, summary = build_tender_offer_exit_values(
+                    sqlite_path, reader=reader, asof=self.ASOF
                 )
 
-                self.assertEqual(result, 0)
-                self.assertEqual(
-                    [row.offer_price_yen for row in read_tender_offer_exit_values(sqlite_path)],
-                    expected,
-                )
+                self.assertEqual([row.offer_price_yen for row in values], expected)
                 if not expected:
-                    self.assertIn("price_or_outcome_unreadable=1", out.getvalue())
+                    self.assertEqual(
+                        summary.rejection_reason_counts, {"price_or_outcome_unreadable": 1}
+                    )
 
     def test_read_count_survives_an_unreadable_csv(self) -> None:
         for bad_document, expected_count in (("SRES", 1), ("SREG", 2)):
@@ -1311,7 +1308,7 @@ class ControlEventExitBuildTest(unittest.TestCase):
             self.assertEqual(store_tender_offer_exit_values(sqlite_path, ()), 0)
             self.assertEqual(read_tender_offer_exit_values(sqlite_path), ())
 
-    def test_offline_cli_reads_retained_archives_without_credentials_or_http(self) -> None:
+    def test_offline_reader_reads_retained_archives_without_credentials_or_http(self) -> None:
         with TemporaryDirectory() as tmp:
             sqlite_path = self._store(tmp, self._registration_and_result(), reason="公開買付け")
             self._retain_archives(
@@ -1321,28 +1318,18 @@ class ControlEventExitBuildTest(unittest.TestCase):
                     "SRES": _archive({_OUTCOME: _SUCCESS}),
                 },
             )
-            output = io.StringIO()
+            before = sqlite_path.read_bytes()
             with (
                 patch.dict(os.environ, {"EDINET_API_KEY": "", "JQUANTS_API_KEY": ""}),
-                patch.object(app, "load_project_env", return_value=None),
                 patch("requests.Session", side_effect=AssertionError("HTTP session constructed")),
-                patch.object(
-                    app, "EDINETRefresh", side_effect=AssertionError("acquisition constructed")
-                ),
-                redirect_stdout(output),
             ):
-                result = app.main(
-                    [
-                        "build-tender-offer-exits",
-                        "--asof",
-                        self.ASOF.isoformat(),
-                        "--sqlite-path",
-                        str(sqlite_path),
-                    ]
+                values, summary = build_tender_offer_exit_values(
+                    sqlite_path, reader=EDINETReader(sqlite_path), asof=self.ASOF
                 )
-            self.assertEqual(result, 0)
-            self.assertIn("resolved=1, reads=2", output.getvalue())
-            self.assertEqual(read_tender_offer_exit_values(sqlite_path)[0].offer_price_yen, 1060.0)
+            self.assertEqual(summary.resolved_count, 1)
+            self.assertEqual(summary.read_document_count, 2)
+            self.assertEqual(values[0].offer_price_yen, 1060.0)
+            self.assertEqual(sqlite_path.read_bytes(), before)
 
     def test_broken_archive_preserves_exits_in_offline_build_and_refresh(self) -> None:
         valid = _archive({_OUTCOME: _SUCCESS})
@@ -1375,12 +1362,10 @@ class ControlEventExitBuildTest(unittest.TestCase):
                         if route == "offline":
                             if content is not None:
                                 self._retain_archives(db, {"SRES": content})
-                            result = delisting_cli.build_tender_offer_exits_command(
-                                sqlite_path=db,
-                                asof_date=self.ASOF,
-                                reader=EDINETReader(db),
-                                stdout=io.StringIO(),
-                            )
+                            with self.assertRaises(EDINETProviderError):
+                                build_tender_offer_exit_values(
+                                    db, reader=EDINETReader(db), asof=self.ASOF
+                                )
                         else:
                             self._retain_archives(db, {"SRES": valid})
                             download = Mock(return_value=content)
@@ -1396,25 +1381,10 @@ class ControlEventExitBuildTest(unittest.TestCase):
                                     stdout=io.StringIO(),
                                 )
                             download.assert_called_once_with("SRES")
-                    self.assertEqual(result, 1)
-                    self.assertIn("EDINETProviderError:", stderr.getvalue())
+                            self.assertEqual(result, 1)
+                            self.assertIn("EDINETProviderError:", stderr.getvalue())
                     save.assert_not_called()
                     self.assertEqual(read_tender_offer_exit_values(db), (old,))
-
-    def test_successful_empty_offline_build_retracts_old_exit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            sqlite_path = self._store(tmp, self._registration_and_result(), reason="吸収合併")
-            store_tender_offer_exit_values(sqlite_path, (self._old_exit(),))
-            output = io.StringIO()
-            result = delisting_cli.build_tender_offer_exits_command(
-                sqlite_path=sqlite_path,
-                asof_date=self.ASOF,
-                reader=EDINETReader(sqlite_path),
-                stdout=output,
-            )
-            self.assertEqual(result, 0)
-            self.assertIn("resolved=0, reads=0", output.getvalue())
-            self.assertEqual(read_tender_offer_exit_values(sqlite_path), ())
 
     def test_refresh_acquires_only_documents_requested_by_newest_correction(self) -> None:
         with TemporaryDirectory() as tmp:
