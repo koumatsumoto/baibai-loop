@@ -63,7 +63,7 @@ describe('published opportunities', () => {
   it('shows a reviewed comparison, not an order or allocation, and leaves unestimated results blank', () => {
     const saved = parseOpportunityView(frame, 'us')
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
-    expect(html).toContain('割安の判断は未確定')
+    expect(html).toContain('割安の判断は保留')
     expect(html).toContain('100.00 USD')
     expect(html).toContain('推定1株価値（配当抜き）</dt><dd>125 USD</dd>')
     expect(html).toContain('割安度（価値比）<span class="sr-only">（配当抜き）</span></dt><dd>20.0%</dd>')
@@ -175,10 +175,10 @@ describe('published opportunities', () => {
     const { html, hint } = renderListWithHint(saved.items)
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
 
-    expect(hint).toContain('そのレポートで見込む配当分（現行方式では現在価値）')
+    expect(hint).toContain('見込配当（現行方式では現在価値）')
     expect(html).toContain(`>${discount}</span>`)
     expect(html).not.toContain('現行方式では現在価値')
-    expect(detail).toContain(`比較価格（試算） ${price}`)
+    expect(detail).toContain(`配当控除後価格 ${price}`)
     expect(detail).toContain(comparison.rationale)
     expect(saved.items[0].comparison_quote_price).toBe(comparison.comparison_quote_price)
   })
@@ -248,7 +248,7 @@ describe('published opportunities', () => {
     it.each([
       ['supported', '支持', '割安の根拠あり'],
       ['not_supported', '不支持', '割安の仮説を支持せず'],
-      ['undetermined', '未確定', '割安の判断は未確定'],
+      ['undetermined', '判断保留', '割安の判断は保留'],
     ])('shows the published conclusion separately from positive discount in the list and detail (%s)', (conclusion, shortLabel, label) => {
       const view = parseOpportunityView({ ...frame, market, items: [{ ...item, market, currency, conclusion }] }, route)
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
@@ -295,11 +295,11 @@ describe('published opportunities', () => {
       expect(rows[0]).toContain('>0.5%</span>')
       expect(rows[1]).toContain('>0.0%</span>')
       expect(html).not.toContain('現地通貨、投資家の税・売買費用控除前')
-      expect(html).not.toContain('そのレポートで見込む配当分')
-      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格は、基準価格からそのレポートで見込む配当分（現行方式では現在価値）を引いた試算です。収益率や利益確率とは別です。')
+      expect(html).not.toContain('見込配当')
+      expect(hint).toContain('割安度（配当抜き）＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。期末収益率や利益確率とは別です。')
       expect(hint).toContain('価格収益率：配当抜き、現地通貨、投資家の税・売買費用控除前')
       expect(hint).not.toContain('目盛りは一覧で共通')
-      for (const label of ['割安を支持', '不支持', '未確定']) expect(hint).toContain(`>${label}</span>`)
+      for (const label of ['割安を支持', '不支持', '判断保留']) expect(hint).toContain(`>${label}</span>`)
     })
 
     it.each([
@@ -398,11 +398,11 @@ describe('published opportunities', () => {
     expect(headings.slice(0, 10)).toEqual([
       '企業概要', 'マクロ・業界', '財務と成長', '評価の概要', '条件別の1株価格損益（確率未設定）', '7モデルの評価', '評価の根拠', '最大の反証', '見直す条件', '出典',
     ])
-    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*沿革・理念[\s\S]*1999年に創業[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*割安の判断は未確定[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*累計価格収益率（配当抜き）[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*7モデルの評価[\s\S]*今の株価を支える[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
+    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*沿革・理念[\s\S]*1999年に創業[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*割安の判断は保留[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*累計価格収益率（配当抜き）[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*7モデルの評価[\s\S]*今の株価を支える[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
     expect(html).toMatch(/<\/figure><details class="type-body"><summary[^>]*>試算の内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*最大の反証/)
     expect(html).toMatch(/企業概要<\/h3><a[^>]*href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/7モデルの評価[\s\S]*<h3 class="type-heading">評価の根拠<\/h3><a[^>]*focus-visible:outline-ring[^>]*href="#countercase">反証へ<\/a><\/div><p[^>]*>既存機/)
-    expect(html.match(/割安の判断は未確定/g)).toHaveLength(1)
+    expect(html.match(/割安の判断は保留/g)).toHaveLength(1)
     expect(html).toMatch(/評価日 <time dateTime="2026-12-09">2026-12-09<\/time>[\s\S]*?<dt>基準価格（1株）<\/dt>/)
     expect(html.match(/href="#countercase"/g)).toHaveLength(1)
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
@@ -438,7 +438,7 @@ describe('published opportunities', () => {
     expect(html).toContain('aria-label="割安評価の説明"')
     expect(html).not.toContain('現行方式では現在価値')
     expect(hint).toContain('（推定1株価値−比較価格）÷推定1株価値')
-    expect(hint).toContain('そのレポートで見込む配当分（現行方式では現在価値）')
+    expect(hint).toContain('見込配当（現行方式では現在価値）')
     expect(hint).toContain('推定価値との差は比較価格に対する比率')
     const legacy = renderDetailWithHint({ ...item, comparison_quote_price: null }, '割安評価')
     expect(legacy.html).toContain('aria-label="割安評価の説明"')
@@ -944,7 +944,7 @@ describe('published opportunities', () => {
     expect(rows[0]).toContain('type-heading text-foreground">0.0%</span>')
     expect(rows[0]).toMatch(/lucide-circle-check[^>]*aria-hidden="true"[\s\S]*class="sr-only">割安の根拠あり<[\s\S]*>0\.0%<\//)
     expect(rows[1]).toMatch(/lucide-circle-x[\s\S]*class="sr-only">割安の仮説を支持せず<[\s\S]*>未算出</)
-    expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は未確定<[\s\S]*>未算出</)
+    expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は保留<[\s\S]*>未算出</)
     expect(rows[2]).not.toMatch(/\b0(?:\.0)?%|中立/)
     expect(html).not.toMatch(/勝率|期待収益率|信頼度|条件別累計収益率|投資家の税・売買費用控除前|NaN|Infinity/)
   })
@@ -1026,7 +1026,7 @@ describe('published opportunities', () => {
     expect(html).toContain('基準価格 100.00 USD</span>')
     expect(html).toContain('評価日 <time dateTime="2026-12-09">2026-12-09</time>')
     expect(html).not.toMatch(/期間末|2027-12-09/)
-    expect(html).toContain('割安の判断は未確定')
+    expect(html).toContain('割安の判断は保留')
     expect(html).not.toContain('原典の留保')
     expect(html).toMatch(/割安度[\s\S]*>20\.0%</)
     expect(html).toContain('期待収益率（期間累計） 0.0%')

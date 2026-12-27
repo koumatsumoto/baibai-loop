@@ -30,7 +30,7 @@ type ReadState =
 const CONCLUSION_MARKS = {
   supported: { Icon: CircleCheck, color: 'text-positive', label: '割安を支持' },
   not_supported: { Icon: CircleX, color: 'text-destructive', label: '不支持' },
-  undetermined: { Icon: CircleQuestionMark, color: 'text-muted-foreground', label: '未確定' },
+  undetermined: { Icon: CircleQuestionMark, color: 'text-muted-foreground', label: '判断保留' },
 }
 
 function scenarioRange(item: OpportunityItem) {

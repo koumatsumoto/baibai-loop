@@ -144,7 +144,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <dd>
                 <NumericText text={formatLocalAmount(item.quote_price, currency)} />
                 {comparisonPrice != null && comparisonKey(comparisonPrice) !== comparisonKey(item.quote_price) && (
-                  <span className="block type-meta font-normal text-muted-foreground">比較価格（試算） <NumericText text={formatEstimatedAmount(comparisonPrice, currency)} /></span>
+                  <span className="block type-meta font-normal text-muted-foreground">配当控除後価格 <NumericText text={formatEstimatedAmount(comparisonPrice, currency)} /></span>
                 )}
               </dd>
             </div>

@@ -157,7 +157,7 @@ describe('strategy publication display', () => {
       expect(html).toContain('href="/opportunities/jp?assessment=' + first.assessment_id + '"')
       expect(html).toContain('TEST1 · 元の評価：割安の根拠あり')
       expect(html).toContain('TEST2 · 元の評価：割安の根拠あり')
-      expect(html).toContain('TEST3 · 元の評価：割安の判断は未確定')
+      expect(html).toContain('TEST3 · 元の評価：割安の判断は保留')
       expect(html).toContain('14.<span class="numeric-fraction">3</span>%')
       expect(html).toContain('-30.<span class="numeric-fraction">4</span>%')
       expect(html.match(/data-strategy-point=/g)).toHaveLength(2)
@@ -174,7 +174,7 @@ describe('strategy publication display', () => {
   })
 
   it.each([
-    ['undetermined', '割安の判断は未確定'],
+    ['undetermined', '割安の判断は保留'],
     ['not_supported', '割安の仮説を支持せず'],
   ] as const)('preserves the original %s verdict on a dropped report', (conclusion, label) => {
     const excluded: StrategyRow = { ...dropped, conclusion }
