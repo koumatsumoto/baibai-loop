@@ -230,3 +230,38 @@ def test_later_complete_receipt_resolves_prior_partial() -> None:
     old_partial = RetainedRequest("old", None, "partial", {"date": "20261102"}, at)
     newer = receipt("new", at + timedelta(seconds=1), [record(2)])
     assert rebuild_financial_days([old_partial, newer], days=(DAY,))[DAY].incomplete_requests == 0
+
+
+def test_verified_financial_rows_defer_rejected_receipt_errors_until_selection():
+    from baibai_engine.data_collection.providers.jquants.contracts import (
+        complete_request_with_records,
+    )
+    from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
+        normalize_financial_summaries,
+    )
+    from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+
+    at = datetime(2026, 11, 2, tzinfo=UTC)
+
+    def checked(values, stamp):
+        page = JQuantsPage(
+            "financial_summaries",
+            {"date": DAY.isoformat()},
+            stamp,
+            json.dumps({"data": [record(value) for value in values]}).encode(),
+        )
+        return complete_request_with_records((page,))
+
+    early, early_rows = checked([1, 2], at)
+    later, later_rows = checked([3], at + timedelta(minutes=1))
+    prepared = PreparedDayRows("financial_summaries", normalize_financial_summaries)
+    prepared.consume("old", early, early_rows)
+    prepared.consume("new", later, later_rows)
+    assert prepared.get("new", early) is None
+    a, b = RetainedRequest("old", early, None), RetainedRequest("new", later, None)
+    for ordered in ((a, b), (b, a)):
+        assert rebuild_financial_days(
+            ordered, days=(DAY,), prepared=prepared
+        ) == rebuild_financial_days(ordered, days=(DAY,))
+    with pytest.raises(ValueError, match="conflicting financial document identity"):
+        rebuild_financial_days((a,), days=(DAY,), prepared=prepared)
