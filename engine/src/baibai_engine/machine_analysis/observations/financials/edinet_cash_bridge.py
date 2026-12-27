@@ -33,6 +33,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
     exact_jpy_amounts,
     read_csv_zip_rows,
     reported_financing_cash_concepts,
+    reported_jgaap_working_capital_concepts,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
     ReportedOrdinaryShareBounds,
@@ -467,6 +468,11 @@ def _periods(
         if declared == standard
     )
     financing_cash = reported_financing_cash_concepts(standard, annual=annual, basis=basis)
+    working_capital = (
+        _IFRS_WORKING_CAPITAL_CONCEPTS
+        if standard == "IFRS"
+        else reported_jgaap_working_capital_concepts()
+    )
 
     def period(name: str, start: str, end: str) -> Period | None:
         context = name + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
@@ -493,9 +499,9 @@ def _periods(
                 rows, reported_cash_concepts(standard), context, _integer_amount
             ),
             reported_working_capital_amounts=exact_jpy_amounts(
-                rows, _IFRS_WORKING_CAPITAL_CONCEPTS, context, _integer_amount
+                rows, working_capital, context, _integer_amount
             )
-            if standard == "IFRS" and amounts["operating_cash_flow"] is not None
+            if amounts["operating_cash_flow"] is not None
             else {},
             reported_capital_allocation_amounts=exact_jpy_amounts(
                 rows, capital_allocation, context, _integer_amount

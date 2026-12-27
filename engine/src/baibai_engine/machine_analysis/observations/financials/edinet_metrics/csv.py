@@ -348,6 +348,25 @@ _JGAAP_REPORTED_CASH_DETAIL_TAGS = {
 }
 
 
+_JGAAP_WORKING_CAPITAL_FIELDS = (
+    "ocf_receivables_cash_effect",
+    "ocf_inventories_cash_effect",
+    "ocf_payables_cash_effect",
+    "ocf_contract_liabilities_cash_effect",
+    "ocf_advances_received_cash_effect",
+    "ocf_other_payables_cash_effect",
+)
+
+
+def reported_jgaap_working_capital_concepts() -> tuple[str, ...]:
+    """Exact Japanese reported operating-CF lines for period comparisons."""
+    return (
+        *(tag for field in _JGAAP_WORKING_CAPITAL_FIELDS for tag in _TAGS[field]),
+        _COMBINED_RECEIVABLES_TAG,
+        *_JGAAP_REPORTED_CASH_DETAIL_TAGS.values(),
+    )
+
+
 def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
@@ -806,15 +825,7 @@ def _operating_cash_details(
     statement_rows: Sequence[Mapping[str, str]],
     jgaap_current_context: str | None,
 ) -> dict[str, float | None]:
-    fields = (
-        "ocf_receivables_cash_effect",
-        "ocf_inventories_cash_effect",
-        "ocf_payables_cash_effect",
-        "ocf_contract_liabilities_cash_effect",
-        "ocf_advances_received_cash_effect",
-        "ocf_other_payables_cash_effect",
-    )
-    details = {field: _single_metric(rows, _TAGS[field]) for field in fields}
+    details = {field: _single_metric(rows, _TAGS[field]) for field in _JGAAP_WORKING_CAPITAL_FIELDS}
     receivables = "ocf_receivables_cash_effect"
     if jgaap_current_context is not None:
         current = [row for row in statement_rows if _row_context(row) == jgaap_current_context]
