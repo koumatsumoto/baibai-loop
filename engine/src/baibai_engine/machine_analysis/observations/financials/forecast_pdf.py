@@ -12,12 +12,16 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from baibai_engine.machine_analysis.observations.financials.forecast_units import (
+    ForecastDividendSplitBasis,
+    ForecastEpsSplitBasis,
+)
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     disclosure_identity,
 )
 from baibai_engine.primitives.time import JST
 
-REVISION = "issuer-forecast-pdf-v1"
+REVISION = "issuer-forecast-pdf-v2"
 type ForecastKind = Literal[
     "point",
     "range",
@@ -33,6 +37,10 @@ type Basis = Literal["consolidated", "nonconsolidated"]
 type Standard = Literal["JP", "IFRS"]
 type Metric = Literal["sales", "operating_profit", "ordinary_profit", "profit", "eps"]
 _DATE = r"(\d{4})年(\d{1,2})月(\d{1,2})日"
+_CONTINUED_ORDINARY_SPLIT_PLAN = (
+    _DATE + r"(?:を効力発生日として、|付で)普通株式(\d+)株につき(\d+)株の割合で株式分割"
+    r"(?:を実施する予定です。|を行う予定です。|を行うことを決議いたしました。|を行います。)"
+)
 _NUMBER = r"[△−-]?\d[\d,]*(?:\.\d+)?"
 _CELL = rf"{_NUMBER}(?:\s*[~〜～]\s*{_NUMBER})?"
 _JP_FIELDS: tuple[Metric, ...] = ("sales", "operating_profit", "ordinary_profit", "profit", "eps")
@@ -65,6 +73,8 @@ class ForecastPdfEvidence(BaseModel):
     # 観測値は原本の表示単位のまま保持する。中点や前年比を円額に変換しない。
     bounds: tuple[ForecastBound, ...] = ()
     rounding: Literal["truncate_below_unit", "round_to_unit", "unspecified"] = "unspecified"
+    eps_split_basis: ForecastEpsSplitBasis | None = None
+    dividend_split_basis: ForecastDividendSplitBasis | None = None
     reference_on: date | None = None
     evidence_page: int | None = None
     extractor_revision: str = REVISION
@@ -127,7 +137,304 @@ def _annual_table(first: str, compact: str, standard: Standard) -> tuple[Forecas
     )
 
 
+def _announced_eps_split(
+    section: str,
+    *,
+    bounds: tuple[ForecastBound, ...],
+    published: date,
+    end: date,
+    basis: Basis,
+) -> ForecastEpsSplitBasis | None:
+    # 配当欄ではなく、この年度の業績予想欄の分割後EPSと明示された分割前の金額だけ。
+    eps = next((v for v in bounds if v.metric == "eps" and v.lower == v.upper), None)
+    if eps is None:
+        return None
+    plans = list(
+        re.finditer(
+            _DATE + r"を効力発生日として、普通株式(\d+)株につき(\d+)株の割合で"
+            r"株式分割を実施する予定です。",
+            section,
+        )
+    )
+    label = "連結" if basis == "consolidated" else "個別"
+    notes = list(
+        re.finditer(
+            rf"{end.year}年0?{end.month}月期の{label}業績予想における1株当たり当期純利益については、"
+            r"株式分割の影響を考慮しております。なお、株式分割の影響を考慮しない場合の"
+            r"1株当たり当期純利益は([△−-]?)([\d,]+)円(\d{2})銭となります。",
+            section,
+        )
+    )
+    if len(plans) != 1 or len(notes) != 1 or plans[0].end() > notes[0].start():
+        return None
+    plan, note = plans[0], notes[0]
+    try:
+        effective_on = _day(plan.groups()[:3])
+    except ValueError:
+        return None
+    before_units, after_units = int(plan[4]), int(plan[5])
+    return _validated_eps_split(
+        before_eps=_numeric(f"{note[1]}{note[2]}.{note[3]}"),
+        after_eps=eps.lower,
+        effective_on=effective_on,
+        before_units=before_units,
+        after_units=after_units,
+        published=published,
+        end=end,
+    )
+
+
+def _validated_eps_split(
+    *,
+    before_eps: float,
+    after_eps: float,
+    effective_on: date,
+    before_units: int,
+    after_units: int,
+    published: date,
+    end: date,
+) -> ForecastEpsSplitBasis | None:
+    if not (published < effective_on <= end and 0 < before_units < after_units):
+        return None
+    # 両方が銭単位に丸められた同一EPSと整合するか。表示金額は換算せず原文のまま。
+    old_cents = round(before_eps * 100)
+    new_cents = round(after_eps * 100)
+    if 2 * abs(old_cents * before_units - new_cents * after_units) > before_units + after_units:
+        return None
+    return ForecastEpsSplitBasis(
+        before_eps_yen=before_eps,
+        after_eps_yen=after_eps,
+        effective_on=effective_on,
+        before_units=before_units,
+        after_units=after_units,
+    )
+
+
+# 実際の短信では非連結の表題に「個別」がなく、前頁の注記から折り返した
+# 予想表と年度見出しがPDFの抽出順で逆になる場合がある。二頁の分割注記と
+# 同じ通期の明示された前EPSが揃う場合だけ、既存の通期予想と同じ型を作る。
+def _split_point_row(
+    page: str, basis: Basis
+) -> tuple[re.Match[str], tuple[ForecastBound, ...]] | None:
+    profit_header = "親会社株主に帰属する当期純利益" if basis == "consolidated" else "当期純利益"
+    header = "売上高営業利益経常利益" + profit_header + "1株当たり当期純利益"
+    rows = list(
+        re.finditer(
+            r"(?m)^[ \t]*通期[ \t]+"
+            + r"[ \t]+".join(rf"({_NUMBER})" for _ in range(9))
+            + r"[ \t]*$",
+            page,
+        )
+    )
+    if len(rows) != 1 or not _compact(page[: rows[0].start()]).endswith(
+        header + "百万円%" * 4 + "円銭"
+    ):
+        return None
+    row = rows[0]
+    return row, tuple(
+        _bound(metric, amount) for metric, amount in zip(_JP_FIELDS, row.groups()[::2], strict=True)
+    )
+
+
+def _two_page_split_point(
+    base: ForecastPdfEvidence, first: str, second: str, *, published: date
+) -> ForecastPdfEvidence | None:
+    first_compact, second_compact = _compact(first), _compact(second)
+    if "決算短信〔日本基準〕" not in first_compact:
+        return None
+
+    # 予想期、普通株分割の効力日と比率、および前後の予想EPSを同一資料から結ぶ。
+    heading = r"3\.(\d{4}年\d{1,2}月期)の(連結)?業績予想\(" + _DATE + r"[~〜～]" + _DATE + r"\)"
+    headings = list(re.finditer(heading, first_compact + second_compact))
+    if len(headings) != 1:
+        return None
+    period = headings[0]
+    start, end = _annual_period(period)
+    label = f"{end.year}年{end.month}月期"
+    if period[1] not in {label, f"{end.year}年{end.month:02}月期"}:
+        return None
+    basis: Basis = "consolidated" if period[2] else "nonconsolidated"
+    if (
+        f"決算短信〔日本基準〕({'連結' if basis == 'consolidated' else '非連結'})"
+        not in first_compact
+    ):
+        return None
+    plan = _CONTINUED_ORDINARY_SPLIT_PLAN
+    yen_sen = r"([△−-]?\d[\d,]*)円(\d{2})銭"
+
+    if basis == "nonconsolidated":
+        # 表は第1頁、同時に配当を記載する第2頁の比較表では業績予想の行だけ。
+        if period.end() > len(first_compact):
+            return None
+        parsed = _split_point_row(first, basis)
+        if parsed is None or period[0] not in _compact(first[: parsed[0].start()]):
+            return None
+        if (
+            f"{label}の通期の業績予想における1株当たり当期純利益につきましては、"
+            "株式分割の影響を考慮しております。"
+        ) not in first_compact[period.end() :]:
+            return None
+        note_section = second_compact.partition("(株式分割後の配当および業績予想について)")[2]
+        plans = list(re.finditer(plan, note_section))
+        notes = list(
+            re.finditer(
+                rf"株式分割を考慮しない場合の{label}の配当予想および業績予想は以下の通りであります。"
+                rf"{label}の配当予想1株当たり配当金期末[△−-]?\d[\d,]*円\d{{2}}銭"
+                rf"{label}の業績予想1株当たり当期純利益{yen_sen}",
+                note_section,
+            )
+        )
+        if len(plans) != 1 or len(notes) != 1 or plans[0].end() > notes[0].start():
+            return None
+        split = plans[0]
+        before_eps = _numeric(f"{notes[0][1]}.{notes[0][2]}")
+    else:
+        # 中間短信の改頁では予想行の直後に普通株数3行、次に同年度の予想見出し。
+        if period.start() < len(first_compact):
+            return None
+        parsed = _split_point_row(second, basis)
+        if parsed is None:
+            return None
+        after_table = _compact(second[parsed[0].end() :])
+        second_heading = after_table.find(period[0])
+        shares = (
+            r"1期末発行済株式数\(自己株式を含む\)\d{4}年\d{1,2}月期中間期[\d,]+株"
+            r"\d{4}年\d{1,2}月期[\d,]+株"
+            r"2期末自己株式数\d{4}年\d{1,2}月期中間期[\d,]+株\d{4}年\d{1,2}月期[\d,]+株"
+            r"3期中平均株式数\(中間期\)\d{4}年\d{1,2}月期中間期[\d,]+株"
+            r"\d{4}年\d{1,2}月期中間期[\d,]+株"
+        )
+        if second_heading < 0 or re.fullmatch(shares, after_table[:second_heading]) is None:
+            return None
+        section = after_table[second_heading + len(period[0]) :].partition("※注記事項")[0]
+        plans = list(re.finditer(plan, section))
+        notes = list(
+            re.finditer(
+                rf"(?:{label}の1株当たり当期純利益については、当該株式分割を考慮した金額を記載しております。"
+                rf"なお、当該株式分割を考慮しない場合の{label}の1株当たり当期純利益は"
+                rf"|{label}の連結業績予想における1株当たり当期純利益については、当該株式分割の影響を"
+                r"考慮しています。当該株式分割を考慮しない場合の1株当たり当期純利益は、)"
+                rf"{yen_sen}となります。",
+                section,
+            )
+        )
+        if len(plans) == len(notes) == 1 and plans[0].end() <= notes[0].start():
+            split = plans[0]
+            # 同じ効力日の別記載で分割比率が明確に矛盾する場合は、単位を確定しない。
+            if any(
+                _day(previous.groups()[:3]) == _day(split.groups()[:3])
+                and int(previous[4]) * int(split[5]) != int(split[4]) * int(previous[5])
+                for previous in re.finditer(plan, first_compact)
+            ):
+                return None
+            before_eps = _numeric(f"{notes[0][1]}.{notes[0][2]}")
+        else:
+            # 前頁に明記した分割をそのまま参照する。同じ前頁の配当額はEPSには用いない。
+            plans = list(re.finditer(plan, first_compact))
+            notes = list(
+                re.finditer(
+                    rf"{label}の連結業績予想における1株当たり当期純利益については、前述の株式分割が"
+                    r"行われたと仮定し、算出しています。なお、当該株式分割を考慮しない場合の"
+                    rf"1株当たり当期純利益は、({_NUMBER})円となります。",
+                    section,
+                )
+            )
+            if len(plans) != 1 or len(notes) != 1 or re.search(plan, section):
+                return None
+            split = plans[0]
+            before_eps = _numeric(notes[0][1])
+    split_basis = _validated_eps_split(
+        before_eps=before_eps,
+        after_eps=parsed[1][-1].lower,
+        effective_on=_day(split.groups()[:3]),
+        before_units=int(split[4]),
+        after_units=int(split[5]),
+        published=published,
+        end=end,
+    )
+    if split_basis is None:
+        return None
+    return base.model_copy(
+        update={
+            "period_start": start,
+            "period_end": end,
+            "statement_basis": basis,
+            "accounting_standard": "JP",
+            "rounding": "truncate_below_unit"
+            if "百万円未満切捨て" in first_compact
+            else "unspecified",
+            "kind": "point",
+            "bounds": parsed[1],
+            "eps_split_basis": split_basis,
+            "evidence_page": 2,
+        }
+    )
+
+
+def _annual_dividend_split(
+    first: str, *, published: date, end: date
+) -> ForecastDividendSplitBasis | None:
+    # 配当欄の明示年額だけ。期末予想の額や中間と期末の合算は年額としない。
+    section = first.partition("2.配当の状況")[2]
+    section = re.split(r"3\.\d{4}年\d{1,2}月期の(?:連結|個別)?業績予想\(", section, maxsplit=1)[0]
+    if "直近に公表されている配当予想からの修正の有無:有" not in section:
+        return None
+    plans = list(re.finditer(_CONTINUED_ORDINARY_SPLIT_PLAN, section))
+    year = rf"{end.year}年0?{end.month}月期\(予想\)"
+    terminal = r"\d[\d,]*円(?:\d{2}銭)?"
+    annual = r"(\d[\d,]*)円(?:(\d{2})銭)?となります。"
+    prefixes = (
+        (
+            rf"{year}の1株当たり期末配当金については、株式分割の影響を考慮した金額を記載し、"
+            r"年間配当金合計は「-」として記載しております。なお、株式分割の影響を考慮しない場合の"
+            rf"期末配当金の金額は{terminal}、年間配当金合計の金額は"
+        ),
+        (
+            rf"{year}の1株当たり期末配当金については、当該株式分割を考慮した金額を記載し、"
+            r"年間配当金合計は「-」と記載しております。なお、当該株式分割を考慮しない場合の"
+            rf"{year}の1株当たり年間配当金は"
+        ),
+        (
+            rf"{year}の1株当たり期末配当金については、当該株式分割の影響を考慮した金額を記載し、"
+            r"年間配当金合計は「-」と記載しています。(?:当該)?株式分割を考慮しない場合の"
+            rf"{year}の期末配当金は{terminal}、年間配当金は"
+        ),
+    )
+    notes = [note for prefix in prefixes for note in re.finditer(prefix + annual, section)]
+    if len(plans) != 1 or len(notes) != 1 or plans[0].end() > notes[0].start():
+        return None
+    plan, note = plans[0], notes[0]
+    try:
+        effective_on = _day(plan.groups()[:3])
+    except ValueError:
+        return None
+    before_units, after_units = int(plan[4]), int(plan[5])
+    if not (published < effective_on <= end and 0 < before_units < after_units):
+        return None
+    return ForecastDividendSplitBasis(
+        annual_before_split_yen=_numeric(f"{note[1]}.{note[2] or '00'}"),
+        effective_on=effective_on,
+        before_units=before_units,
+        after_units=after_units,
+    )
+
+
 def extract_forecast_pages(base: ForecastPdfEvidence, pages: Sequence[str]) -> ForecastPdfEvidence:
+    """Read the earnings table and the independent, explicit annual dividend note."""
+    evidence = _extract_earnings_forecast_pages(base, pages)
+    dividend = (
+        _annual_dividend_split(
+            _compact(pages[0]), published=evidence.published_on, end=evidence.period_end
+        )
+        if pages and evidence.published_on is not None and evidence.period_end is not None
+        else None
+    )
+    return evidence.model_copy(update={"dividend_split_basis": dividend})
+
+
+def _extract_earnings_forecast_pages(
+    base: ForecastPdfEvidence, pages: Sequence[str]
+) -> ForecastPdfEvidence:
     """明示された通期の表・撤回・予想対象変更のみを観測する。未知の文面は推測しない。"""
     try:
         if not pages:
@@ -208,8 +515,22 @@ def extract_forecast_pages(base: ForecastPdfEvidence, pages: Sequence[str]) -> F
             values = _annual_table(first, compact, standard)
             if values:
                 kind = "range" if any(v.lower != v.upper for v in values) else "point"
-                return current.model_copy(update={"kind": kind, "bounds": values})
+                return current.model_copy(
+                    update={
+                        "kind": kind,
+                        "bounds": values,
+                        "eps_split_basis": _announced_eps_split(
+                            section, bounds=values, published=published, end=end, basis=basis
+                        ),
+                    }
+                )
             raise ValueError("forecast_pdf_annual_table_unsupported")
+        if len(pages) >= 2 and "株式分割" in compact:
+            split_point = _two_page_split_point(
+                base, first, unicodedata.normalize("NFKC", pages[1]), published=published
+            )
+            if split_point is not None:
+                return split_point
         transition = re.search(
             r"通期個別業績予想数値の修正\(" + _DATE + r"[~〜～]" + _DATE + r"\)", compact
         )
@@ -315,9 +636,11 @@ def extract_forecast_pdf(
         if len(reader.pages) > 80:
             return base.model_copy(update={"reason": "forecast_pdf_page_limit"})
         pages = [reader.pages[0].extract_text()] if len(reader.pages) else []
-        # 通常短信の表は第1頁。短期速報の同時通期修正を除外するときだけ全文を確認。
+        # 決算短信の分割注記が続く場合は第2頁も読む。短期速報は別の通期修正の有無を全文で確認。
         if pages and "決算速報" in _compact(pages[0]):
             pages.extend(page.extract_text() for page in reader.pages[1:])
+        elif pages and len(reader.pages) > 1 and "株式分割" in _compact(pages[0]):
+            pages.append(reader.pages[1].extract_text())
         return extract_forecast_pages(base, pages)
     except (PdfReadError, ValueError, KeyError) as error:
         return base.model_copy(

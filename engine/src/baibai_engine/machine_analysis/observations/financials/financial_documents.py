@@ -489,6 +489,15 @@ def _point_from_pdf(
         if original is None:
             merged.append(shown)
             continue
+        if (
+            metric == "eps"
+            and item.eps_split_basis is not None
+            and shown == item.eps_split_basis.after_eps_yen
+            and original == item.eps_split_basis.before_eps_yen
+        ):
+            # Both values are explicit in this one forecast; keep the table unit here.
+            merged.append(shown)
+            continue
         # 表示の精度を保ち、矛盾しない精密原値だけを優先する。
         margin = (
             (0.005 if metric == "eps" else unit / 2)
@@ -781,6 +790,36 @@ def project_financial_documents(
                         or dict(zip(_EARNINGS_FIELDS, (eps, profit, ordinary), strict=True))[field]
                         is not None
                     )
+            # 配当の根拠は会社業績の採否と別。同じ期間・原本で明記された分割前年額だけを採る。
+            dividend_pdfs = tuple(
+                item for item in matched_pdfs.get(i, ()) if item.dividend_split_basis is not None
+            )
+            dividend_pdf_sha = dividend_split_basis = None
+            if dividend_pdfs:
+                if len(matched_pdfs.get(i, ())) != 1:
+                    dps = None
+                    dividend_status = "unresolved"
+                else:
+                    item = dividend_pdfs[0]
+                    dividend_pdf_sha, dividend_split_basis = (
+                        item.source_sha256,
+                        item.dividend_split_basis,
+                    )
+                    assert dividend_split_basis is not None
+                    annual = dividend_split_basis.annual_before_split_yen
+                    if asof_date >= dividend_split_basis.effective_on or (
+                        dps is not None and dps != annual
+                    ):
+                        dps = None
+                        dividend_status = "unresolved"
+                    else:
+                        dps = annual
+                        dividend_status = "confirmed"
+                field_sources = [
+                    (field, keys) for field, keys in field_sources if field != "dps_forecast_annual"
+                ]
+                if row.disclosure_number:
+                    field_sources.append(("dps_forecast_annual", (row.disclosure_number,)))
             projected.append(
                 replace(
                     row,
@@ -796,10 +835,20 @@ def project_financial_documents(
                     forecast_scope_conflict_sources=scope_conflict_sources,
                     forecast_pdf_sha256=pdf_sha,
                     forecast_pdf_kind=pdf_kind,
+                    forecast_eps_split_basis=(
+                        pdf_items[0].eps_split_basis
+                        if len(pdf_items) == 1
+                        and pdf_kind == "point"
+                        and earnings_status == "confirmed"
+                        and eps is not None
+                        else None
+                    ),
                     forecast_pdf_conflict=pdf_conflict,
                     forecast_bounds=bounds,
                     forecast_status=earnings_status,
                     dividend_forecast_status=dividend_status,
+                    dividend_forecast_split_basis=dividend_split_basis,
+                    dividend_forecast_pdf_sha256=dividend_pdf_sha,
                 )
             )
     return sorted(projected, key=disclosure_revision)
@@ -969,6 +1018,7 @@ def latest_forecast_source(
                 sorted({row.disclosure_number for row in latest if row.disclosure_number})
             ),
             forecast_pdf_sha256=None,
+            forecast_eps_split_basis=None,
             forecast_eps=None,
             forecast_profit=None,
             forecast_ordinary_profit=None,
@@ -1033,12 +1083,38 @@ def latest_forecast_source(
             ),
         )
     if dividend:
-        source = replace(source, dps_forecast_annual=agreed["dps_forecast_annual"])
+        proofs = {
+            (row.dividend_forecast_pdf_sha256, row.dividend_forecast_split_basis)
+            for row in latest
+            if row.dividend_forecast_split_basis is not None
+        }
+        dividend_bases = {basis for _, basis in proofs}
+        if len(dividend_bases) > 1:
+            agreed["dps_forecast_annual"] = None
+            conflicts.add("dps_forecast_annual")
+        source = replace(
+            source,
+            dps_forecast_annual=agreed["dps_forecast_annual"],
+            dividend_forecast_split_basis=next(iter(dividend_bases))
+            if len(dividend_bases) == 1
+            else None,
+            dividend_forecast_pdf_sha256=next(iter(proofs))[0] if len(proofs) == 1 else None,
+        )
         if conflicts:
             return replace(source, dividend_forecast_status="unresolved")
     else:
+        # Equal reported EPS does not resolve conflicting share units from simultaneous filings.
+        eps_bases = {
+            row.forecast_eps_split_basis
+            for row in latest
+            if row.forecast_eps is not None or row.forecast_eps_split_basis is not None
+        }
+        if len(eps_bases) > 1:
+            agreed["forecast_eps"] = None
+            conflicts.add("forecast_eps")
         source = replace(
             source,
+            forecast_eps_split_basis=next(iter(eps_bases)) if len(eps_bases) == 1 else None,
             forecast_eps=agreed["forecast_eps"],
             forecast_profit=agreed["forecast_profit"],
             forecast_ordinary_profit=agreed["forecast_ordinary_profit"],
@@ -1081,6 +1157,11 @@ def forecast_source_trace(
     }
     if row.forecast_source_documents:
         trace["candidate_disclosure_numbers"] = ",".join(row.forecast_source_documents)
+    if dividend and row.dividend_forecast_split_basis is not None:
+        trace["pdf_evidence_kind"] = "explicit_annual_dividend_before_split"
+        trace["pdf_source_sha256"] = row.dividend_forecast_pdf_sha256
+        trace["dps_share_basis"] = "issuer_before_split_unit"
+        trace["split_effective_on"] = row.dividend_forecast_split_basis.effective_on.isoformat()
     if not dividend and row.forecast_pdf_kind:
         trace["pdf_evidence_kind"] = row.forecast_pdf_kind
         trace["pdf_source_sha256"] = row.forecast_pdf_sha256
