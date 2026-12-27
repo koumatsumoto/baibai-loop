@@ -126,6 +126,7 @@ class OwnerCashStressComparisonInput(_Record):
                 a.target_period_d0_return_fraction != 0
                 or a.conditional_distribution is not None
                 or a.alternatives
+                or a.cash_recovery is not None
             ):
                 raise ValueError(
                     "stress comparison requires D0 break-even assumptions "

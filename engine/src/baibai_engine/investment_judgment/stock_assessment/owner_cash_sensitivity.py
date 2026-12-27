@@ -1,7 +1,7 @@
 """Explicit going-concern owner cash arithmetic; not appraisal, screening or publication."""
 
 from datetime import date
-from decimal import Decimal, localcontext
+from decimal import ROUND_FLOOR, Decimal, localcontext
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
@@ -74,6 +74,16 @@ class OneFactorAlternative(_Record):
     basis: NonEmptyStr
 
 
+class CashRecoverySensitivity(_Record):
+    """Temporary lower cash on the base owner's cash basis, not a recovery forecast."""
+
+    depressed_annual_owner_cash: _Nonnegative
+    depressed_cash_assumption: NonEmptyStr
+    depressed_years: Annotated[
+        tuple[Annotated[int, Field(strict=True, gt=0)], ...], BeforeValidator(_tuple)
+    ] = ()
+
+
 class OwnerCashSensitivityInput(_Record):
     market: Literal["JP", "US"]
     ticker: NonEmptyStr
@@ -96,6 +106,9 @@ class OwnerCashSensitivityInput(_Record):
     equity_discount: EquityDiscount | None = None
     conditional_distribution: ConditionalDistribution | None = None
     alternatives: Annotated[tuple[OneFactorAlternative, ...], BeforeValidator(_tuple)] = ()
+    cash_recovery: CashRecoverySensitivity | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _context(self) -> Self:
@@ -107,6 +120,15 @@ class OwnerCashSensitivityInput(_Record):
             raise ValueError("market and quote currency differ")
         if len({case.label for case in self.alternatives}) != len(self.alternatives):
             raise ValueError("alternative labels must be unique")
+        if recovery := self.cash_recovery:
+            if self.terms.perpetual_growth_fraction != 0:
+                raise ValueError(
+                    "cash recovery sensitivity requires explicit zero perpetual growth"
+                )
+            if recovery.depressed_annual_owner_cash >= self.terms.next_annual_owner_cash:
+                raise ValueError("depressed cash must be lower than recovered base cash")
+            if len(set(recovery.depressed_years)) != len(recovery.depressed_years):
+                raise ValueError("depressed years must be unique")
         return self
 
 
@@ -133,6 +155,48 @@ def _alternative(terms: OwnerCashTerms, change: OneFactorAlternative) -> OwnerCa
     return OwnerCashTerms.model_validate(raw)
 
 
+def _valuation_fields(
+    inputs: OwnerCashSensitivityInput,
+    terminal: Decimal,
+    entry_factor: Decimal,
+    sale_factor: Decimal,
+    discount_factor: Decimal | None,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    price = inputs.quote_price_per_original_share
+    outlay = price * entry_factor
+    period: dict[str, object] = {
+        "terminal_value_per_original_share": _decimal(terminal),
+        "d0_return_fraction_after_fees": _decimal(terminal * sale_factor / outlay - 1),
+        "target_d0_entry_price_max": _decimal(
+            terminal * sale_factor / (entry_factor * (1 + inputs.target_period_d0_return_fraction))
+        ),
+    }
+    current: dict[str, object] = {}
+    if discount_factor is not None:
+        value = terminal / discount_factor
+        current = {
+            "current_d0_value_per_original_share": _decimal(value),
+            "current_d0_value_difference_per_original_share": _decimal(value - price),
+        }
+    conditional: dict[str, object] = {}
+    if distribution := inputs.conditional_distribution:
+        conditional["conditional_distribution_return_fraction_after_fees"] = _decimal(
+            (terminal * sale_factor + distribution.amount_per_original_share) / outlay - 1
+        )
+    return period, current, conditional
+
+
+def _required_terminal(
+    inputs: OwnerCashSensitivityInput, entry_factor: Decimal, sale_factor: Decimal
+) -> Decimal:
+    return (
+        inputs.quote_price_per_original_share
+        * entry_factor
+        * (1 + inputs.target_period_d0_return_fraction)
+        / sale_factor
+    )
+
+
 def _case(
     inputs: OwnerCashSensitivityInput,
     terms: OwnerCashTerms,
@@ -147,25 +211,24 @@ def _case(
     spread = required - growth
     shares = inputs.terminal_original_share_equivalent_count
     price = inputs.quote_price_per_original_share
-    target = inputs.target_period_d0_return_fraction
     terminal = (cash / spread + capital) / shares
     if terminal < 0:
         raise ValueError(
             "negative residual equity: going-concern owner cash formula not applicable"
         )
-    outlay = price * entry_factor
-    required_terminal = outlay * (1 + target) / sale_factor
+    required_terminal = _required_terminal(inputs, entry_factor, sale_factor)
     required_business_value = required_terminal * shares - capital
     # Signed algebra, not minimum forecast or proof free capital can be recovered.
     cash_required = required_business_value * spread
     spread_max = cash / required_business_value if required_business_value > 0 else None
+    discount = inputs.equity_discount
+    discount_factor = (1 + discount.annual_fraction) ** years if discount is not None else None
+    period, current, conditional = _valuation_fields(
+        inputs, terminal, entry_factor, sale_factor, discount_factor
+    )
     result: dict[str, object] = {
         "terms": terms.model_dump(mode="json"),
-        "terminal_value_per_original_share": _decimal(terminal),
-        "d0_return_fraction_after_fees": _decimal(terminal * sale_factor / outlay - 1),
-        "target_d0_entry_price_max": _decimal(
-            terminal * sale_factor / (entry_factor * (1 + target))
-        ),
+        **period,
         "required_terminal_value_per_original_share": _decimal(required_terminal),
         "next_annual_owner_cash_required_at_target": _decimal(cash_required),
         "required_business_value_at_target": _decimal(required_business_value),
@@ -182,11 +245,8 @@ def _case(
             else "assumed_net_capital_covers_target_before_business_value"
         ),
     }
-    if discount := inputs.equity_discount:
-        discount_factor = (1 + discount.annual_fraction) ** years
-        value = terminal / discount_factor
-        result["current_d0_value_per_original_share"] = _decimal(value)
-        result["current_d0_value_difference_per_original_share"] = _decimal(value - price)
+    if discount_factor is not None:
+        result.update(current)
         # Match today's unadjusted price to discounted, distribution-free value.
         # Unlike the holding-return target, this is independent of entry/sale fees,
         # eligible receipts and the target period return. The equity discount stays
@@ -208,9 +268,95 @@ def _case(
                 else "assumed_net_capital_covers_current_price_before_business_value"
             ),
         }
-    if distribution := inputs.conditional_distribution:
-        result["conditional_distribution_return_fraction_after_fees"] = _decimal(
-            (terminal * sale_factor + distribution.amount_per_original_share) / outlay - 1
+    result.update(conditional)
+    return result
+
+
+def _recovery_equity(
+    normal: Decimal, permanent: Decimal, rate: Decimal, depressed_years: int | None
+) -> Decimal:
+    # Annual owner cash begins the year AFTER the unchanged valuation horizon.
+    # Capital is already included in both endpoints and is never added twice.
+    if depressed_years is None:
+        return permanent
+    if depressed_years == 0:
+        return normal
+    return permanent + (normal - permanent) * (1 + rate) ** (-depressed_years)
+
+
+def _allowable_depressed_years(
+    normal: Decimal, permanent: Decimal, rate: Decimal, required_equity: Decimal
+) -> dict[str, object]:
+    # Distinguish a permanent-low endpoint that already suffices from a normal
+    # endpoint that cannot meet the hurdle even with immediate recovery.
+    if permanent >= required_equity:
+        state, limit, complete_years = "permanent_cash_meets_hurdle", None, None
+    elif normal < required_equity:
+        state, limit, complete_years = "even_immediate_recovery_misses_hurdle", None, None
+    else:
+        state = "finite_cash_duration_limit"
+        limit = ((normal - permanent) / (required_equity - permanent)).ln() / (1 + rate).ln()
+        complete_years = int(limit.to_integral_value(rounding=ROUND_FLOOR))
+        # Correct rounding at an exact whole-year boundary using the forward value.
+        if _recovery_equity(normal, permanent, rate, complete_years) < required_equity:
+            complete_years -= 1
+        elif _recovery_equity(normal, permanent, rate, complete_years + 1) >= required_equity:
+            complete_years += 1
+        if _recovery_equity(normal, permanent, rate, complete_years) == required_equity:
+            limit = Decimal(complete_years)
+    return {
+        "state": state,
+        "required_terminal_equity": _decimal(required_equity),
+        "algebraic_depressed_years_limit": _decimal(limit) if limit is not None else None,
+        "maximum_complete_depressed_years": complete_years,
+    }
+
+
+def _cash_recovery(
+    inputs: OwnerCashSensitivityInput,
+    recovery: CashRecoverySensitivity,
+    entry_factor: Decimal,
+    sale_factor: Decimal,
+    years: Decimal,
+) -> dict[str, object]:
+    terms = inputs.terms
+    rate = terms.terminal_required_return_fraction
+    capital = terms.terminal_net_capital
+    shares = inputs.terminal_original_share_equivalent_count
+    normal = terms.next_annual_owner_cash / rate + capital
+    permanent = recovery.depressed_annual_owner_cash / rate + capital
+    discount = inputs.equity_discount
+    discount_factor = (1 + discount.annual_fraction) ** years if discount is not None else None
+
+    def case(depressed_years: int | None) -> dict[str, object]:
+        residual = _recovery_equity(normal, permanent, rate, depressed_years)
+        result: dict[str, object] = {"depressed_years_after_horizon": depressed_years}
+        if residual < 0:
+            # A negative residual is not a negative ordinary share price.
+            result["unavailable_reason"] = "negative_residual_equity"
+            return result
+        period, current, conditional = _valuation_fields(
+            inputs, residual / shares, entry_factor, sale_factor, discount_factor
+        )
+        return {**result, **period, **current, **conditional}
+
+    result: dict[str, object] = {
+        "basis": "hypothetical_post_horizon_cash_recovery_on_base_terms_not_a_forecast",
+        "depressed_annual_owner_cash": _decimal(recovery.depressed_annual_owner_cash),
+        "depressed_cash_assumption": recovery.depressed_cash_assumption,
+        "immediate_recovery": case(0),
+        "finite_depressed_cash_cases": [case(duration) for duration in recovery.depressed_years],
+        "permanent_depressed_cash": case(None),
+        "target_d0_return_duration_limit": _allowable_depressed_years(
+            normal, permanent, rate, _required_terminal(inputs, entry_factor, sale_factor) * shares
+        ),
+    }
+    if discount_factor is not None:
+        result["current_price_parity_d0_duration_limit"] = _allowable_depressed_years(
+            normal,
+            permanent,
+            rate,
+            inputs.quote_price_per_original_share * discount_factor * shares,
         )
     return result
 
@@ -223,8 +369,8 @@ def calculate_owner_cash_sensitivity(inputs: OwnerCashSensitivityInput) -> dict[
         entry_factor, sale_factor = proportional_fee_factors(
             inputs.buy_fee_bps, inputs.sell_fee_bps
         )
-        context = inputs.model_dump(mode="json", exclude={"terms", "alternatives"})
-        return {
+        context = inputs.model_dump(mode="json", exclude={"terms", "alternatives", "cash_recovery"})
+        result = {
             **context,
             "basis": "hypothetical_owner_cash_after_fees_before_investor_tax",
             "years_actual_days_divided_by_365": _decimal(years),
@@ -239,3 +385,8 @@ def calculate_owner_cash_sensitivity(inputs: OwnerCashSensitivityInput) -> dict[
                 for change in inputs.alternatives
             ],
         }
+        if recovery := inputs.cash_recovery:
+            result["cash_recovery"] = _cash_recovery(
+                inputs, recovery, entry_factor, sale_factor, years
+            )
+        return result

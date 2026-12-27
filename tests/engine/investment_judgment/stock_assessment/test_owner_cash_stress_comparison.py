@@ -342,6 +342,17 @@ def test_stress_does_not_silently_accept_another_return_or_distribution():
     with pytest.raises(ValidationError, match="one reference per security"):
         _compare(_input(_subject("1001"), _subject("1001", public=True)))
 
+    item = _subject("1001", terms={"perpetual_growth_fraction": "0"})
+    item["assumptions"]["cash_recovery"] = {
+        "depressed_annual_owner_cash": "700",
+        "depressed_cash_assumption": "same cash basis, temporary lower demand",
+        "depressed_years": [1],
+    }
+    with pytest.raises(
+        ValidationError, match="D0 break-even assumptions and only common alternatives"
+    ):
+        _compare(_input(item, _subject("1002")))
+
 
 def test_zero_operations_and_no_equity_discount_preserve_base_without_inventing_parity():
     raw = _input(
