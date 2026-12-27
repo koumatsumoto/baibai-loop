@@ -1125,6 +1125,7 @@ def test_actual_8150_named_software_spending_keeps_periods_and_old_cash_bridge(
         return result
 
     result = read()
+    assert set(result["periods"]) == {"annual", "interim", "comparative_interim"}
     # Unknown QName discovery reads the reported labels from the same selected
     # H1 original. These are actual source rows, not an invented taxonomy mapping.
     labels = owner.read_selected_edinet_fields(
@@ -1727,14 +1728,21 @@ def test_annual_only_research_reads_selected_retained_type5_original(
     db = tmp_path / "runs.sqlite"
     publish_generation(g, path=db)
     reads = []
+    decodes = []
     get = store.get_bytes
+    decode = owner.read_csv_zip_rows
 
     def tracked(key):
         if key.endswith(".zip"):
             reads.append(key)
         return get(key)
 
+    def tracked_decode(raw):
+        decodes.append(raw)
+        return decode(raw)
+
     monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr(owner, "read_csv_zip_rows", tracked_decode)
     monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
     args = [
         "opportunity",
@@ -1753,11 +1761,13 @@ def test_annual_only_research_reads_selected_retained_type5_original(
     assert main(args) == 0
     before = json.loads(capsys.readouterr().out)
     assert not reads
+    assert not decodes
     assert main([*args, "--edinet-cash-flow"]) == 0
     out = json.loads(capsys.readouterr().out)
     annual = out.pop("reported_edinet_annual_cash_flow")
     assert out == {**before, "supplemental_edinet_cash_flow": None}
     assert len(reads) == 1
+    assert len(decodes) == 1
     assert reads[0].endswith(original.metadata.sha256 + ".zip")
     assert annual["source"] == {
         **original.metadata.model_dump(mode="json"),
@@ -1774,6 +1784,44 @@ def test_annual_only_research_reads_selected_retained_type5_original(
     assert "reported_cash_facts" not in annual["period"]
     assert "arithmetic_fcf" not in annual
     assert "ttm_start" not in annual
+    if ticker == "8150":
+        # The existing source-derived FY excerpt also contains both exact
+        # comparative dates and the prior reported CFO and named software line.
+        prior = annual["comparative_annual"]
+        assert (prior["start"], prior["end"], prior["context"]) == (
+            "2024-04-01",
+            "2025-03-31",
+            "Prior1YearDuration",
+        )
+        assert prior["amounts"] == {
+            "operating_cash_flow": 3_980_000_000,
+            "ppe_acquisitions": None,
+            "intangible_acquisitions": None,
+        }
+        assert prior["reported_software_acquisition_facts"] == [
+            _software_fact("Prior1YearDuration", -65_000_000)
+        ]
+        original_periods = owner._periods
+
+        def current_only(*args, include_comparative_annual=False, **kwargs):
+            return original_periods(*args, **kwargs)
+
+        reads.clear()
+        decodes.clear()
+        with monkeypatch.context() as old:
+            old.setattr(owner, "_periods", current_only)
+            assert main([*args, "--edinet-cash-flow"]) == 0
+        baseline = json.loads(capsys.readouterr().out)
+        assert baseline == {
+            **out,
+            "reported_edinet_annual_cash_flow": {
+                key: value for key, value in annual.items() if key != "comparative_annual"
+            },
+        }
+        assert len(reads) == 1
+        assert len(decodes) == 1
+    else:
+        assert "comparative_annual" not in annual
     source_fact = annual["period"][fact_key][0]
     field_args = [
         "--edinet-source-field",
@@ -1781,11 +1829,13 @@ def test_annual_only_research_reads_selected_retained_type5_original(
         source_fact["source_context"],
     ]
     reads.clear()
+    decodes.clear()
     assert main([*args, *field_args]) == 0
     exact = json.loads(capsys.readouterr().out)
     field_result = exact.pop("reported_edinet_source_fields")
     assert exact == before
     assert len(reads) == 1
+    assert len(decodes) == 1
     assert reads[0].endswith(original.metadata.sha256 + ".zip")
     assert field_result["source"] == annual["source"]
     assert field_result["source_selection_at"] == annual["source_selection_at"]
@@ -1797,11 +1847,13 @@ def test_annual_only_research_reads_selected_retained_type5_original(
         }
     ]
     reads.clear()
+    decodes.clear()
     assert main([*args, *field_args, "--edinet-cash-flow"]) == 0
     combined = json.loads(capsys.readouterr().out)
     assert combined.pop("reported_edinet_source_fields") == field_result
     assert combined == {**out, "reported_edinet_annual_cash_flow": annual}
     assert len(reads) == 1
+    assert len(decodes) == 1
     assert reads[0].endswith(original.metadata.sha256 + ".zip")
     if ticker == "3439":
         assert annual["period"]["reported_financing_cash_facts"] == [
@@ -1812,6 +1864,115 @@ def test_annual_only_research_reads_selected_retained_type5_original(
             fact["kind"]: fact["amount_jpy"]
             for fact in annual["reported_cash_balance_evidence"]["facts"]
         } == {"cash_and_deposits": 4_704_521_000, "cash_and_cash_equivalents": 3_659_214_000}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "complete",
+        "zero",
+        "financing_only",
+        "one_conflicting_amount",
+        "missing_dates",
+        "ambiguous_date",
+        "different_comparative_end",
+        "ambiguous_comparative_end",
+        "noncontiguous",
+        "short_year",
+        "no_facts",
+        "wrong_context",
+        "wrong_standard",
+        "wrong_currency",
+        "dash",
+        "conflicting_amounts",
+    ],
+)
+def test_annual_comparative_period_does_not_change_current_or_infer_missing_facts(case):
+    # Preserve the existing annual IFRS financing-fact scope (consolidated
+    # only). Other controls exercise the nonconsolidated prior context. The
+    # source-derived 8150 CLI separately proves consolidated JGAAP.
+    basis = "consolidated" if case in {"complete", "financing_only"} else "non_consolidated"
+    prior = "Prior1YearDuration" + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
+    cfo, ppe, intangible = ("jpigp_cor:" + key for key in KEYS)
+    dates = {"PreviousFiscalYearStartDate": "2024-05-01", "PreviousFiscalYearEndDate": "2025-04-30"}
+    rows = [
+        (cfo, prior, "JPY", "100"),
+        (ppe, prior, "JPY", "-10"),
+        (intangible, prior, "JPY", "-5"),
+    ]
+    lease = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
+    receivables = "jpigp_cor:DecreaseIncreaseInTradeReceivablesOpeCFIFRS"
+    if case == "complete":
+        rows.extend(((lease, prior, "JPY", "-3"), (receivables, prior, "JPY", "-4")))
+        dates["ComparativePeriodEndDate"] = "2025-04-30"
+    elif case == "zero":
+        rows = [(cfo, prior, "JPY", "0")]
+    elif case == "financing_only":
+        rows = [(lease, prior, "JPY", "-3")]
+    elif case == "one_conflicting_amount":
+        rows.append((ppe, prior, "JPY", "-11"))
+    elif case == "missing_dates":
+        dates.pop("PreviousFiscalYearEndDate")
+    elif case == "ambiguous_date":
+        rows.append(
+            ("jpdei_cor:PreviousFiscalYearEndDateDEI", "FilingDateInstant", "－", "2025-04-29")
+        )
+    elif case == "different_comparative_end":
+        dates["ComparativePeriodEndDate"] = "2025-04-29"
+    elif case == "ambiguous_comparative_end":
+        dates["ComparativePeriodEndDate"] = "2025-04-30"
+        rows.append(
+            ("jpdei_cor:ComparativePeriodEndDateDEI", "FilingDateInstant", "－", "2025-04-29")
+        )
+    elif case == "noncontiguous":
+        dates.update(
+            PreviousFiscalYearStartDate="2024-04-01", PreviousFiscalYearEndDate="2025-03-31"
+        )
+    elif case == "short_year":
+        dates["PreviousFiscalYearStartDate"] = "2024-11-01"
+    elif case == "no_facts":
+        rows = []
+    elif case == "wrong_context":
+        rows = [(cfo, "Prior1YearDuration", "JPY", "100")]
+    elif case == "wrong_standard":
+        rows = [("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", prior, "JPY", "100")]
+    elif case == "wrong_currency":
+        rows = [(cfo, prior, "USD", "100")]
+    elif case == "dash":
+        rows = [(cfo, prior, "JPY", "－")]
+    elif case == "conflicting_amounts":
+        rows = [(cfo, prior, "JPY", "100"), (cfo, prior, "JPY", "101")]
+    raw = owner.read_csv_zip_rows(body(True, basis=basis, deis=dates, extra_rows=rows))
+    source = Filing(doc_id=FY, sha256="a" * 64, submitted_at=AT)
+    settings = {"annual": True, "basis": basis}
+    baseline = owner._periods(raw, "1234", source, **settings)
+    actual = owner._periods(raw, "1234", source, **settings, include_comparative_annual=True)
+    assert baseline is not None
+    assert actual is not None
+    assert actual[:2] == baseline[:2]
+    assert actual[3:] == baseline[3:]
+    assert actual[2][0] == baseline[2][0]
+    if case not in {"complete", "zero", "financing_only", "one_conflicting_amount"}:
+        assert actual == baseline
+        return
+    assert len(actual[2]) == 2
+    comparison = actual[2][1]
+    assert (comparison.start, comparison.end, comparison.context) == (
+        date(2024, 5, 1),
+        date(2025, 4, 30),
+        prior,
+    )
+    assert comparison.amounts == {
+        "operating_cash_flow": None if case == "financing_only" else 0 if case == "zero" else 100,
+        "ppe_acquisitions": 10 if case == "complete" else None,
+        "intangible_acquisitions": None if case in {"zero", "financing_only"} else 5,
+    }
+    assert comparison.reported_financing_cash_amounts == (
+        {lease: -3} if case in {"complete", "financing_only"} else {}
+    )
+    assert comparison.reported_working_capital_amounts == (
+        {receivables: -4} if case == "complete" else {}
+    )
 
 
 @pytest.mark.parametrize(
