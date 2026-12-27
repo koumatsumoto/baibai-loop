@@ -16,6 +16,7 @@ from baibai_engine.investment_judgment.stock_assessment.calculation import (
     CalculationInput,
     calculate,
 )
+from baibai_engine.opportunities.model import OpportunityAssessment
 
 NOW = datetime.fromisoformat("2026-09-07T18:00:00+09:00")
 
@@ -226,6 +227,41 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
         assert not error.out
         assert error.err.startswith("error: ")
     assert path.read_bytes() == original
+
+    # The same analysis of an existing edition keeps its review attached. A valid draft
+    # whose contents no longer match that review must not silently become a new basis.
+    authored = json.loads(original)
+    assessment_id = OpportunityAssessment.model_validate(authored).digest()
+    record = {
+        "assessment": authored,
+        "review": {
+            "assessment_sha256": assessment_id,
+            "reviewer": "peer",
+            "reviewed_at": "2026-12-23T00:00:00Z",
+        },
+    }
+    opts = [
+        "30",
+        "30",
+        "--hypothetical-d0-entry-price",
+        hypothetical,
+        "--target-d0-return-fraction",
+        "0.1",
+    ]
+    assert workspace_cli.main([*command, *opts]) == 0
+    draft_result = json.loads(capsys.readouterr().out)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    reviewed_bytes = path.read_bytes()
+    assert workspace_cli.main([*command, *opts]) == 0
+    assert json.loads(capsys.readouterr().out) == {**draft_result, "assessment_id": assessment_id}
+    assert path.read_bytes() == reviewed_bytes
+    record["assessment"]["quote_price"] = str(Decimal(price) + 1)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert workspace_cli.main([*command, *opts]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "error: Value error, review does not match the exact assessment\n",
+    )
 
     authored = json.loads(original)
     # Even eligible distributions cannot make a positive D0 entry feasible at a zero sale value.
