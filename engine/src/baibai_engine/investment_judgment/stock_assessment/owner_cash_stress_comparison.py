@@ -127,6 +127,7 @@ class OwnerCashStressComparisonInput(_Record):
                 or a.conditional_distribution is not None
                 or a.alternatives
                 or a.cash_recovery is not None
+                or a.finite_growth is not None
             ):
                 raise ValueError(
                     "stress comparison requires D0 break-even assumptions "
