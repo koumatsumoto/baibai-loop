@@ -192,7 +192,8 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo ko
 
 | 確認したいもの | 必要な取得 |
 | --- | --- |
-| L2の観測と日米の候補 | `jobs/scripts/r2_transfer.sh pull-machine`。同じポインタのMarket/Runsを取得し、Marketを展開する。日次用の `--daily-preflight` は付けない。 |
+| L2の観測と日米の候補 | `jobs/scripts/r2_transfer.sh pull-machine --research "$RESEARCH_DIR"`。専用の私有作業領域に同じポインタの `market.sqlite`・`runs.sqlite` の組を検証して取得する。Lakeの展開を行わず、候補・観測はRunsから読む。 |
+| Marketの展開が必要な調査・作業 | `jobs/scripts/r2_transfer.sh pull-machine`。通常の作業用Market/Runsを取得し、Marketを展開する。日次用の `--daily-preflight` は付けない。 |
 | 台帳、保存済みの途中調査・市場判断 | [Appだけを取得](#application-db-を反映する)。候補と観測は別途Runsから読む。 |
 | [経済指標を読む](#指標観測とregistryの修正)ための原本だけ | `jobs/scripts/r2_transfer.sh pull-indicators`。Market・Runs・Appは取得しない。 |
 | Market・Runsと経済原本 | [`jobs/scripts/pull.sh`](scripts/pull.sh) はMachine、経済DBの順に取得する。経済DBの取得だけが失敗したら、Machineはそのまま使い、経済原本だけを取り直す。 |
@@ -203,7 +204,7 @@ Lakeの公開版だけを知りたい場合は次を使う。確認するのはm
 uv run baibai-jobs snapshots resolve --mirror stores --bucket baibai-stores --format json
 ```
 
-[Machine取得](src/baibai_jobs/publication/machine_pull.py)は両DBとLakeの検証・展開後に作業DBを置き換える。取得後は[日米の候補と終値の日付](#reviewed-opportunities)を確認できる。
+[Machine取得](src/baibai_jobs/publication/machine_pull.py)は同じreleaseのmanifest、Marketのorigin、Runsの現行選抜を照合し、両DBの検証後に作業DBを置き換える。研究用の取得ではこの照合までを行い、Marketの収録原本の取得・展開済みとはみなさない。必要な原典だけを別途読む。通常の取得はLakeを展開した後に作業DBを置き換える。取得後は[日米の候補と終値の日付](#reviewed-opportunities)を確認できる。
 
 特定の日次と照合する場合は、同じattemptでMachine・Lakeの公開まで成功した工程の結果JSON（`models_ready=true` かつ既存世代維持ではないもの）の `lake.release_id`・`lake.release_manifest_sha256` と取得結果の `release_id`・`release_manifest_sha256` が一致する版を使う。`screening_publications.JP` または `.US` の `generation_id`・`selection_id` を下の `selection-context` に `--generation-id`・`--screening-selection-id` で渡す。`pull-machine` が返す両IDは日本株専用。基準日だけでは発行分を特定できない。 `lake.data_as_of` は収録データセットの基準日の最小値で、日米の終値日ではない。採用した終値日は[日米の候補と終値の日付](#reviewed-opportunities)で確認する。
 後日同じ選抜と母集団を照合する場合は、現行のうちに版の一致を確かめた私有の `runs.sqlite` を照合が終わるまで次の取得で上書きせず、そのファイルを `--runs-path` に指定する。
@@ -227,7 +228,7 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 <a id="reviewed-opportunities"></a>
 ## 日米の候補を調べ、銘柄評価を保存・公開する
 
-新しい候補を探すときは[現在のRuns](#fixed-release-read)を使う。`pull-machine` で取得した場合は `PINNED_RUNS=stores/screening/runs.sqlite`。`MARKET` は `JP` または `US`。台帳DBは使わない。
+新しい候補を探すときは[現在のRuns](#fixed-release-read)を使う。研究用の取得では `PINNED_RUNS="$RESEARCH_DIR/runs.sqlite"`、展開付きの通常取得では `PINNED_RUNS=stores/screening/runs.sqlite`。`MARKET` は `JP` または `US`。台帳DBは使わない。
 候補が読めないときは、未公開と判断する前に、`--runs-path` が手元のファイルを指し、[世代・選抜ID](#fixed-release-read)が対象の発行分と一致することを確認する。
 
 ```bash

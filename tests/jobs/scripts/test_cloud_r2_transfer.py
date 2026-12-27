@@ -505,6 +505,8 @@ def test_indicator_push_uploads_nothing_when_the_merge_refuses(tmp_path: Path) -
         ("--help", "extra"),
         ("pull-app", "extra"),
         ("pull-machine", "extra"),
+        ("pull-machine", "--research"),
+        ("pull-machine", "--research", ""),
         ("pull-portfolio-market", "extra"),
         ("pull-indicators", "extra"),
         ("push-app",),

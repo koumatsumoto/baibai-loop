@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
     ("command", "mode"),
     [
         (("pull-machine",), "full"),
+        (("pull-machine", "--research", "research pair"), "research"),
         (("pull-machine", "--daily-preflight"), "daily"),
         (("pull-portfolio-market",), "portfolio"),
         (("hydrate-market-for-daily",), "hydrate-daily"),
@@ -33,6 +34,8 @@ def test_transfer_dispatches_one_pinned_hydration_path(tmp_path, command, mode, 
         R2_LAKE_MIRROR=str(mirror),
         MACHINE_TEST_EXIT=str(pull_exit),
     )
+    if mode == "research":
+        env.pop("PUBLICATION_LEASE_HANDLE")
     uv = bin_dir / "uv"
     uv.write_text(
         """#!/usr/bin/env python3
@@ -62,9 +65,12 @@ if "baibai_jobs.publication.machine_pull" in sys.argv:
         "cwd": str(root),
         "args": ["run", "python", "-m", "baibai_jobs.observability.repository_layout"],
     }
-    required = (
-        ["--runs", str(root / "stores/screening/runs.sqlite")] if mode in {"full", "daily"} else []
-    )
+    market = root / "stores/market/market.sqlite"
+    runs = root / "stores/screening/runs.sqlite"
+    if mode == "research":
+        market = tmp_path / "research pair/market.sqlite"
+        runs = tmp_path / "research pair/runs.sqlite"
+    required = ["--runs", str(runs)] if mode in {"full", "research", "daily"} else []
     if mode in {"daily", "hydrate-daily"}:
         required += ["--lease-handle", env["PUBLICATION_LEASE_HANDLE"]]
     assert transfer == {
@@ -76,7 +82,7 @@ if "baibai_jobs.publication.machine_pull" in sys.argv:
             "baibai_jobs.publication.machine_pull",
             *(["hydrate-daily"] if mode == "hydrate-daily" else ["pull", "--mode", mode]),
             "--market",
-            str(root / "stores/market/market.sqlite"),
+            str(market),
             "--mirror",
             str(mirror),
             "--bucket",
