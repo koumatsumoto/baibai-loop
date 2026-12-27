@@ -435,6 +435,8 @@ def test_native_accounting_flags_preserve_false_blank_missing_and_known_change()
         "ChgNoASRev": "true",
         "ChgByASRev": "",
         "RetroRst": "false",
+        "SigChgInC": "true",
+        "MatChgSub": "",
     }
     row = normalize_financial_summary(raw)
     assert row is not None
@@ -447,12 +449,56 @@ def test_native_accounting_flags_preserve_false_blank_missing_and_known_change()
         "ChgNoASRev": "true",
         "ChgAcEst": None,
         "RetroRst": "false",
+        "SigChgInC": "true",
+        "MatChgSub": "",
     }
     assert disclosure["disclosure_number"] == raw["DiscNo"]
     assert len(disclosure["document_payload_sha256"]) == 64
     assert read_earnings_price(json.loads(canonical_json(asdict(result)))) == result
     future = replace(row, disclosed_at=date(2026, 9, 1))
     assert observation([future]).accounting_disclosures == ()
+
+    # TTM uses three different reporting periods. A false current flag must
+    # not override the preceding FY change or an unknown prior-quarter flag.
+    current = {
+        **raw,
+        "DiscNo": "20260812000001",
+        "DiscDate": "2026-08-12",
+        "DocType": "1QFinancialStatements_Consolidated_JP",
+        "CurPerType": "1Q",
+        "CurPerSt": "2026-04-01",
+        "CurPerEn": "2026-06-30",
+        "CurFYSt": "2026-04-01",
+        "CurFYEn": "2027-03-31",
+        "NP": "30",
+        "SigChgInC": "false",
+    }
+    current.pop("MatChgSub")
+    prior = {
+        **current,
+        "DiscNo": "20250812000001",
+        "DiscDate": "2025-08-12",
+        "CurPerSt": "2025-04-01",
+        "CurPerEn": "2025-06-30",
+        "CurFYSt": "2025-04-01",
+        "CurFYEn": "2026-03-31",
+        "NP": "20",
+        "SigChgInC": "",
+        "MatChgSub": "true",
+    }
+    q1, old_q1 = normalize_financial_summary(current), normalize_financial_summary(prior)
+    assert q1 is not None
+    assert old_q1 is not None
+    ttm = observation([row, q1, old_q1])
+    assert ttm.profit_ttm_yen == 110
+    notices = {item["disclosure_number"]: item for item in ttm.accounting_disclosures}
+    for source, value, scope in ((raw, "true", ""), (current, "false", None), (prior, "", "true")):
+        item = notices[source["DiscNo"]]
+        assert (item["period_start"], item["period_end"]) == (
+            source["CurPerSt"],
+            source["CurPerEn"],
+        )
+        assert (item["flags"]["SigChgInC"], item["flags"]["MatChgSub"]) == (value, scope)
 
 
 def test_conflicting_completed_totals_do_not_select_a_share_denominator():

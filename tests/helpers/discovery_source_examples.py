@@ -12,6 +12,8 @@ NOTICE = {
         "ChgNoASRev": "true",
         "ChgAcEst": None,
         "RetroRst": "false",
+        "SigChgInC": "true",
+        "MatChgSub": "",
     },
 }
 
