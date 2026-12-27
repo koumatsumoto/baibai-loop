@@ -78,7 +78,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 
 `failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。 `completed_with_deferred_inputs` の場合は `deferred_inputs` の理由と基準日を確認する。EDINET の `latest_document_list_delayed` は最新一覧が未受領という意味で、処理の成否は `status` と `exit_code`、使用した入力の基準日は `input_asof` と、出力にあれば `snapshot_asof` で別々に確認する。通常Commonの固定一覧で、実効基準日と受領した日本日付が同じ日についてEDINETが明示的な一覧未提供（本文404 Not Found）だけを返し、その日の有効一覧がない場合も `current_document_list_unavailable` として延期を記録する。[EDINETの過去分更新](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/WZEK0090_001.html)では日付切替後の当日一覧が前日までの確定の証拠となるため、この原本を空の有効一覧や過去日確定にせず、取得元の失敗は別に残す。以降の実効日に未解消なら通常の過去日欠落として報告する。明示EDINET受入・厳密な原本再構築・個別TOB読取は従来の失敗契約を維持する。遅延だけを理由に日次を再送せず、次の取得・統合を確認する。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
-通常の手動実行と `saved-inputs` の日本株[モデル基準日](src/baibai_jobs/schedule.py)は、元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。米国の立会日は別に決まる。
+通常の手動実行（`daily` / `saved-inputs`）の日本株の[要求日](src/baibai_jobs/schedule.py)は元の実行作成日（日本時間）、定期実行では元の実行作成時点の直近の定期枠の日。要求日は待機や再実行で動かず、watchdogもこの日を監視する。実際のモデル基準日（`asof`）は、lease内で照合した現行日本株Generationの基準日と要求日の新しい方。[遅延統合](#machine-publication)で両者が異なる場合は、ログの `requested_asof` が元の要求日を示す。日本株の価格は実際のモデル基準日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。米国の立会日は別に決まる。
 
 ### 起動先と公開の排他
 
@@ -133,6 +133,8 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 3. **Runsへの採用**：米国専用の `acquire` は入力を保存するだけで、Runsを公開しない。保存済み入力は[共通日次の `saved-inputs`](#daily)で統合する。市場原本の引渡しは `market-plan` で固定する。米国の価格・財務は別に、モデル生成時に保存済みの入力を読み、評価時刻より後の入力は採用しない。採用結果は `daily` ジョブのモデル生成ステップの出力で確認する。`us_technical_publication` が `published` なら新規採用、`retained` なら前回の組と時刻を維持、`absent` なら米国の組はない。同じ出力の `screening_publications.JP` と `.US` が各市場のGeneration・Selection・基準日・評価時刻を示す。`published_at` はRuns内の選抜保存時刻であり、本番ポインタの切替時刻ではない。通知の `[OK]` や日本株の基準日だけで米国の更新を判断しない。
 
 `sec_prepared=updated` は固定原本の再読を完了し、新しい財務準備組を保存した結果。`unchanged` は同じsplitと財務参照を維持した結果で、不完全な組もあり得る。いずれも全銘柄の開示充足やRunsへの採用を示さない。`sec_prepared=partial` は今回の原本再読が不完全。通信障害だけで同じ根拠を再読できず、直前の完全な組を維持した場合は、その旨をログに残す。解析版の採用を確認するときは、同じ固定US Generationの財務入力参照にあるrecipe（不完全な再読では `:incomplete:` も付く）と個社財務モデルの `calculation_revision` を照合する。原本が不足していないなら、解析版の確認だけで再取得しない。
+
+保存済みの原本だけで財務解析を更新する必要がある場合は、同じ米国入力workflowを手動で `-f scope=prepare-saved` として起動できる（定期・入力なしは従来の取得）。`research_request` とは併用しない。現在の保存済みsplitと同一SHA・同一立会/対象範囲の無調整SIP原本、および調査時刻までのSEC原本を固定し、外部APIへの再照会なしで財務準備を行う。原本・価格・受領時刻は書き換えない。原本再読の欠け・対象不一致・時間切れ・競合では新たな組を成功扱いしない。完全な再読と条件付き保存の確認が必要（全銘柄の資料が揃うという意味ではない）。新しい調査締切・準備時刻は実際の処理時刻で、原本の受領時刻や株価日付とは区別する。準備後のRunsへの採用は上記3と同じく別の共通日次で確認する。
 
 取得と統合が別runなら、それぞれの対象attemptを確認する。取得側では立会日と受領件数、統合側では実際に採用した組を照合する。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 

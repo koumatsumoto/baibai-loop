@@ -286,3 +286,49 @@ def test_boundary_receipt_clock_cannot_replace_newer_same_split_finance(tmp_path
     assert result.generation.evaluation_time == boundary_clock
     assert previous_financial_cutoff(third) == finance_clock
     assert previous_history_boundaries_sha256(third) == "d" * 64
+
+
+@pytest.mark.parametrize("had_finance", [False, True])
+def test_admitted_notice_does_not_hide_intervening_finance(tmp_path, had_finance):
+    from tests.jobs.integration.test_us_financial_publication import _financial_input, _read
+
+    from baibai_jobs.integration.us_technical_publication import previous_financial_reference
+
+    ready = _financial_input()
+    finance = ready.financial
+    assert finance is not None
+    first_cutoff = finance.sec.cutoff
+    second_cutoff = first_cutoff + timedelta(seconds=1)
+    notice = second_cutoff + timedelta(minutes=1)
+    fixed = replace(
+        ready, history_boundaries_sha256="d" * 64, history_boundaries_received_at=notice
+    )
+
+    def seed(name, previous, finance):
+        path = tmp_path / name
+        status = seed_us_publication(
+            path,
+            previous=previous,
+            ready=replace(fixed, financial=finance),
+            source_key=SPLIT_CURRENT_KEY,
+            cutoff=notice,
+        )
+        return path, status
+
+    older = replace(finance, reference="fixture:before", operands_by_instrument={})
+    prior, status = seed("prior.sqlite", None, older if had_finance else None)
+    assert status == "published"
+    if had_finance:
+        assert _read(prior)["financial_candidate_count"] == 0
+    else:
+        assert previous_financial_reference(prior) is None
+
+    # An unchanged notice was already known when Common received a different saved SEC input.
+    newer = replace(finance, sec=replace(finance.sec, cutoff=second_cutoff))
+    result, status = seed("current.sqlite", prior, newer)
+    assert status == "published"
+    assert previous_history_boundaries_sha256(result) == fixed.history_boundaries_sha256
+    assert previous_financial_reference(result) == newer.reference
+    assert _read(result)["financial_candidate_count"] == 1
+    assert seed("retry.sqlite", result, newer)[1] == "retained"
+    assert seed("stale.sqlite", result, older)[1] == "retained"

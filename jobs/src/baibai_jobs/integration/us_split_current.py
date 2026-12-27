@@ -16,7 +16,10 @@ from typing import Literal
 
 from compression import zstd
 
-from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    SavedAlpacaSIPDay,
+    read_alpaca_sip_day,
+)
 from baibai_engine.machine_analysis.models.market_context.us_industry import (
     USIndustryMarketObservation,
 )
@@ -37,9 +40,10 @@ from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
     _verified_window,
 )
-from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
+from baibai_jobs.integration.us_sec_prepared import PreparedUSFinancialPin, read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
     USSplitStarterSource,
+    _usable_raw,
     admit_us_split_starter,
     replay_us_split_starter,
 )
@@ -130,6 +134,27 @@ def _covers_split_window(wire: SplitWire) -> bool:
     # A valid receipt can return fewer bars (new listings/holidays).  The
     # requested sessions, not a mutable roster or bar count, prove this bound.
     return all(query[1:3] == (start, wire.session) for _, query, _, _ in wire.captures)
+
+
+def read_saved_split_financial_pin(
+    store: ListingMasterStore, *, cutoff: datetime
+) -> PreparedUSFinancialPin | str:
+    """Reopen the previously admitted split and its exact current raw day, without acquisition."""
+    found = read_current_us_split_wire(store)
+    if found is None:
+        return "split_unavailable"
+    split, digest, body = found
+    if split.cutoff > cutoff or not _covers_split_window(split):
+        return "split_mismatch"
+    raw = read_alpaca_sip_day(store, session=split.session)
+    if raw is None:
+        return "raw_unavailable"
+    if raw.sha256 != split.raw_sha256 or not _usable_raw(raw.day, cutoff=split.cutoff):
+        return "split_mismatch"
+    raw.day.require_scope(
+        split.session, split.raw_closed_at, split.raw_expected, split.raw_scope_sha256
+    )
+    return PreparedUSFinancialPin.from_split(split, sha256=digest, body=body)
 
 
 def split_acquisition_status(

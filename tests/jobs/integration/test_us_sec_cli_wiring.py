@@ -30,6 +30,7 @@ from tests.jobs.integration.test_us_market_daily import (
     _native_split_fixture,
 )
 from tests.jobs.integration.test_us_market_daily import run as run
+from tests.jobs.integration.test_us_sec_daily_wiring import _with_finance_reference
 from tests.jobs.integration.test_us_sec_filing_acquisition import (
     _ACC_A,
     _ACCEPTED,
@@ -41,7 +42,10 @@ from tests.jobs.integration.test_us_sec_filing_acquisition import (
 )
 from tests.jobs.integration.test_us_sec_source import target as target
 
-from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    PREFIX,
+    read_alpaca_sip_day,
+)
 from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
 from baibai_engine.data_collection.providers.sec_edgar import SEC_TICKER_EXCHANGE_URL
 from baibai_engine.data_collection.providers.sec_edgar_native import (
@@ -55,7 +59,13 @@ from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.us_research_request import request_key
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
-from baibai_jobs.integration.us_sec_prepared import CURRENT_PREPARED_US_FINANCIAL_KEY
+from baibai_jobs.integration.us_sec_prepared import (
+    CURRENT_PREPARED_US_FINANCIAL_KEY,
+    PreparedUSFinancialPin,
+    prepare_us_financial,
+    read_prepared_us_pair,
+    save_prepared_us_financial,
+)
 from baibai_jobs.integration.us_sec_source import USSecDailySource, read_retained_sec_filing
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
@@ -1006,3 +1016,158 @@ def test_named_original_reaches_l2_without_waiting_for_roster_submissions(target
     assert financial.sec.by_instrument["us:alpaca:class-c"].reported_ticker.issuer_cik == _CIK
     assert set(financial.operands_by_instrument) == {"us:alpaca:class-c"}
     assert wire.starts == requests
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("complete", "updated"),
+        ("same_clock", "conflict"),
+        ("partial", "partial"),
+        ("raw_changed", "split_mismatch"),
+        ("future_split", "split_mismatch"),
+        ("budget", "budget_exhausted"),
+    ],
+)
+def test_manual_saved_prepare_replays_only_exact_retained_inputs(
+    run, monkeypatch, capsys, case, expected
+):
+    # The ordinary default first acquires the real-shaped native originals and split.
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    archive = []
+    code, report, _, store = run(
+        assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
+        bars_reply=lambda req, _: _whole(req, _payload(("GOOG",))),
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture([], expect_master=_MON, active_symbol="GOOG"),
+        seed_sec=lambda stored: archive.append(_seed_received_sec_archive(stored)),
+        sec_reply=lambda req, _: archive[0].request(req),
+    )
+    assert code == 0
+    assert report["sec_prepared"] == "updated"
+    prior_clock = _MON_ORIGIN
+    prepared_key = CURRENT_PREPARED_US_FINANCIAL_KEY
+    split_body = store.values[SPLIT_CURRENT_KEY].body
+    pin = PreparedUSFinancialPin.from_split(
+        decode_wire(split_body), sha256=sha256(split_body).hexdigest(), body=split_body
+    )
+    complete = read_fixed_us_sec_financial(
+        store, pin.target, cutoff=prior_clock, previous_reference=None
+    )
+    assert complete is not None
+    assert ":incomplete:" not in complete.reference
+    # Set up a previous recipe on exactly the same saved input, not a new SEC receipt.
+    prior_reference = re.sub(
+        r":recipe:native-fiscal-v\d+$", ":recipe:native-fiscal-v33", complete.reference
+    )
+    assert prior_reference != complete.reference
+    old = _with_finance_reference(complete, prior_reference)
+    del store.values[prepared_key]
+    assert (
+        save_prepared_us_financial(
+            store,
+            prepare_us_financial(pin, old, prepared_at=prior_clock),
+            before_write=lambda: True,
+        )
+        == "updated"
+    )
+    prior_body = store.values[prepared_key].body
+    raw_key = PREFIX + _FRI.isoformat() + ".json"
+
+    if case == "partial":
+        missing = read_sec_intake_current(store).checkpoint.issuers[_CIK].filings[_ACC_A].cover
+        del store.values[SEC_ORIGINAL_OBJECT_PREFIX + missing.body_sha256]
+    elif case == "raw_changed":
+        # Same session/scope/observation but not the previously admitted original bytes.
+        store.store_object(raw_key, b" " + store.values[raw_key].body)
+    elif case == "future_split":
+        later = decode_wire(split_body).model_copy(
+            update={"cutoff": prior_clock + timedelta(minutes=1)}
+        )
+        store.store_object(SPLIT_CURRENT_KEY, zstd.compress(later.model_dump_json().encode()))
+
+    now = prior_clock if case == "same_clock" else prior_clock + timedelta(seconds=20)
+    created = now - timedelta(minutes=81) if case == "budget" else now
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("saved-only preparation must not construct any provider or acquisition")
+
+    for name in (
+        "alpaca_paper_credentials_from_env",
+        "HTTPTransport",
+        "USSecDailySource",
+        "read_research_request",
+        "run_us_market_daily",
+    ):
+        monkeypatch.setattr(us_market_daily, name, forbidden)
+    monkeypatch.delenv("SEC_RESEARCH_REQUEST", raising=False)
+    monkeypatch.setattr(us_market_daily, "_now", lambda: now)
+    fixed = {key: item.body for key, item in store.values.items() if key != prepared_key}
+    store.put_keys.clear()
+    store.get_keys.clear()
+    store.head_keys.clear()
+    args = [
+        "--scope",
+        "prepare-saved",
+        "--event",
+        "workflow_dispatch",
+        "--run-created-at",
+        created.isoformat(),
+    ]
+    assert us_market_daily.main(args) == int(case != "complete")
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["scope"] == "prepare-saved"
+    assert receipt["sec_prepared"] == expected
+    assert {key: item.body for key, item in store.values.items() if key != prepared_key} == fixed
+    assert not store.delete_keys
+    if case == "complete":
+        assert store.put_keys == [prepared_key]
+        assert store.get_keys.count(SPLIT_CURRENT_KEY) == store.get_keys.count(raw_key) == 1
+        _, digest, replayed = read_prepared_us_pair(store, cutoff=now)
+        assert digest == pin.split_sha256
+        assert replayed.reference == complete.reference
+        assert replayed.sec.cutoff == now
+        assert replayed.sec.price_session == complete.sec.price_session
+        assert replayed.sec.by_issuer == complete.sec.by_issuer
+        assert replayed.operands_by_instrument == complete.operands_by_instrument
+        assert read_prepared_us_pair(store, cutoff=prior_clock) is None
+        new_body = store.values[prepared_key].body
+        store.put_keys.clear()
+        assert us_market_daily.main(args) == 0
+        assert json.loads(capsys.readouterr().out)["sec_prepared"] == "unchanged"
+        assert not store.put_keys
+        assert store.values[prepared_key].body == new_body
+    else:
+        assert not store.put_keys
+        assert store.values[prepared_key].body == prior_body
+        if case == "budget":
+            assert not store.get_keys
+            assert not store.head_keys
+        elif case in {"raw_changed", "future_split"}:
+            assert SEC_INTAKE_CURRENT_KEY not in store.get_keys
+            if case == "future_split":
+                assert raw_key not in store.get_keys
+
+
+@pytest.mark.parametrize(
+    ("event", "named_request"), [("schedule", ""), ("workflow_dispatch", "named")]
+)
+def test_saved_prepare_requires_manual_without_named_request(monkeypatch, event, named_request):
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid mode must not open a provider or store")
+
+    monkeypatch.setattr(us_market_daily, "Boto3R2Store", forbidden)
+    monkeypatch.setattr(us_market_daily, "alpaca_paper_credentials_from_env", forbidden)
+    monkeypatch.setenv("SEC_RESEARCH_REQUEST", named_request)
+    with pytest.raises(SystemExit) as error:
+        us_market_daily.main(
+            [
+                "--scope",
+                "prepare-saved",
+                "--event",
+                event,
+                "--run-created-at",
+                _MON_ORIGIN.isoformat(),
+            ]
+        )
+    assert error.value.code == 2
