@@ -120,7 +120,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
     <SectionCard
       title={item.company_name ? `${item.company_name} · ${code}` : code}
       leading={<SectorIcon ticker={item.ticker} sector={item.sector} />}
-      action={link && <TradingViewButton ticker={item.ticker} link={link} className="size-11 text-muted-foreground" />}
+      action={link && <TradingViewButton ticker={item.ticker} link={link} />}
       padded
     >
       <div className="grid min-w-0 gap-5 type-body [overflow-wrap:anywhere]">
