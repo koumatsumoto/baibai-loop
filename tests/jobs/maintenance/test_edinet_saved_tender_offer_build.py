@@ -466,24 +466,28 @@ def test_invalid_saved_identity_and_selection_clock_fail_without_replacement(
         delisting_cli.Boto3R2Store.assert_not_called()
 
 
-def test_help_and_legacy_build_never_open_native_store(tmp_path, monkeypatch):
-    store = Mock(side_effect=AssertionError("unexpected native store"))
-    monkeypatch.setattr(delisting_cli, "Boto3R2Store", store)
-    monkeypatch.setattr(cli, "load_project_env", Mock())
+def test_help_and_missing_saved_input_do_not_open_stores_or_replace_exits(
+    tmp_path, monkeypatch, capsys
+):
+    case = _case(tmp_path, monkeypatch)
+    store_tender_offer_exit_values(case.market, case.expected[0])
+    before = case.market.read_bytes()
+    _clear_trace(case)
+
     with pytest.raises(SystemExit) as exit_info:
-        cli.main(["build-tender-offer-exits", "--help"])
+        jobs_main(["maintain-market", "build-tender-offer-exits", "--help"])
     assert exit_info.value.code == 0
-    command = Mock(return_value=0)
-    monkeypatch.setattr(cli, "build_tender_offer_exits_command", command)
-    path = tmp_path / "market.sqlite"
-    assert (
-        cli.main(
-            ["build-tender-offer-exits", "--sqlite-path", str(path), "--asof", ASOF.isoformat()]
-        )
-        == 0
-    )
-    assert isinstance(command.call_args.kwargs["reader"], EDINETReader)
-    store.assert_not_called()
+    assert "--saved-input" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as exit_info:
+        jobs_main(["maintain-market", *_argv(case)[:-2]])
+    assert exit_info.value.code == 2
+    assert "--saved-input" in capsys.readouterr().err
+    assert case.market.read_bytes() == before
+    delisting_cli.Boto3R2Store.assert_not_called()
+    cli.load_project_env.assert_not_called()
+    assert not case.store.get_keys
+    assert not case.store.put_keys
 
 
 def test_missing_jpx_market_is_not_created_or_treated_as_successful_empty(
@@ -500,7 +504,7 @@ def test_missing_jpx_market_is_not_created_or_treated_as_successful_empty(
     assert not case.store.put_keys
 
 
-@pytest.mark.parametrize("mode", ["saved", "legacy", "refresh"])
+@pytest.mark.parametrize("mode", ["saved", "refresh"])
 def test_missing_jpx_projection_does_not_retract_established_exits(
     tmp_path, monkeypatch, capsys, mode
 ):

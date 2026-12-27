@@ -43,7 +43,6 @@ from baibai_jobs.maintenance.market.cache import (
 from baibai_jobs.maintenance.market.config import ConfigError, SourceMaintenanceConfig
 from baibai_jobs.maintenance.market.delisting_cli import (
     build_saved_tender_offer_exits_command,
-    build_tender_offer_exits_command,
     refresh_jpx_delistings_command,
     refresh_tender_offer_exits_command,
 )
@@ -138,7 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_market_store(delistings_parser)
 
     for name, help_text in (
-        ("build-tender-offer-exits", "derive tender-offer exits from stored EDINET archives"),
+        ("build-tender-offer-exits", "derive tender-offer exits from fixed EDINET inputs"),
         ("refresh-tender-offer-exits", "acquire EDINET archives and derive tender-offer exits"),
     ):
         exits_parser = subparsers.add_parser(name, help=help_text)
@@ -152,7 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
             exits_parser.add_argument(
                 "--saved-input",
                 type=Path,
-                help="EDINET InputSnapshot JSON (R2 lists/archives); omit to read local SQLite",
+                required=True,
+                help="fixed EDINET InputSnapshot JSON (R2 lists/archives)",
             )
 
     invalidate_parser = subparsers.add_parser(
@@ -245,17 +245,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.command == "build-tender-offer-exits":
-        exits_path = Path(args.sqlite_path)
-        if args.saved_input is not None:
-            return build_saved_tender_offer_exits_command(
-                sqlite_path=exits_path,
-                asof_date=_parse_iso_date(args.asof),
-                saved_input=args.saved_input,
-            )
-        return build_tender_offer_exits_command(
-            sqlite_path=exits_path,
+        return build_saved_tender_offer_exits_command(
+            sqlite_path=Path(args.sqlite_path),
             asof_date=_parse_iso_date(args.asof),
-            reader=EDINETReader(exits_path),
+            saved_input=args.saved_input,
         )
 
     if args.command == "refresh-tender-offer-exits":
