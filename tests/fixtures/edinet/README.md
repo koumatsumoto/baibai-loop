@@ -169,3 +169,14 @@ Amounts are signed JPY millions (m). Exact qualified concept, reported pay/recei
 ### Completed post-period ordinary issue
 
 S100ZI5K / 5252 (HY consolidated, submitted 2026-11-16 15:53 JST) retains 35 relevant exact source rows of the fixed type=5 native archive (354 decoded rows, original ZIP SHA256 `81e150a99a484f4e21cc59d10922092e1a29c04fab9a1e9264e0166bf0c75b67`, 21,698 bytes, received 2026-11-16T18:57:22.833294Z). The source itself reports 2026-09-30 ordinary 4,164,500, own shares 200+4 odd lots; 2026-11-16 reported ordinary 5,185,500; and completed third-party payment 2026-11-02 for 1,021,000 ordinary shares at 917 JPY, gross 936,257,000 JPY. The separate 35,000 shares sold by an existing shareholder are not newly issued shares. Fixture ZIPs are synthetic wrappers of the selected rows and have their own hashes; financial marker rows used in integration tests are synthetic. Neither the original ZIP digest nor the fixture states that 204 treasury shares were observed at the later date.
+
+### ソフトウエア取得の別掲報告（8150の固定CSV原本）
+
+2026-12-27固定世代の保存済みtype=5原本2件から、標準DEI・連結OCF・ソフトウエア取得支出の原値を抜粋。既存原本の読戻しのみで、provider再取得なし。
+
+| docID / 対象 | 原CSV ZIP SHA256 | 原本の取得支出 (JPY) |
+| --- | --- | --- |
+| S100ZBKS / H1 (2026-09-30) | `f6099936fb42006b2b308056c0114ae74c22184a3b8b668a5c7eba6914d89838` | 当中間 −63,000,000 / 前中間 −105,000,000 |
+| S100YCKF / FY (2026-03-31) | `24ecf297b40506bc2db946ac113a62e35cae13d2682085a61c6853b4738020ca` | 当期 −247,000,000 / 前期 −65,000,000 |
+
+H1の原本受領は2026-11-07T03:39:38.041376Z。FYは旧archiveで受領時計なし（保管日2026-10-18）、時刻を補わない。試験用ZIPは抜粋の再packであり原本の受領そのものではない。識別DEIはfixtureで与え、原本hash・受領時計を試験ZIPに転用しない。一般無形の取得全額、FCF、選抜への追加算式は変更しない。
