@@ -128,6 +128,234 @@ def test_same_capital_replacement_reports_both_d0_and_explicit_distribution():
     assert "tax_sensitivity" not in result
 
 
+def test_cash_period_return_compounds_each_available_cash_balance_not_shares_or_distributions():
+    original = calculate_capital_replacement(_terms(), *_pair())
+    rate = Decimal(".02")
+    result = calculate_capital_replacement(_terms(cash_period_return_fraction=str(rate)), *_pair())
+    assert result["comparison_market_date"] == "2026-12-27"
+    assert result["horizon_end"] == "2027-12-31"
+    assert result["cash_return_period_days"] == 369  # not 371 from old quote date
+    assert result["cash_basis"] == "explicit_period_cash_return_without_distribution_reinvestment"
+    old, new = original["pretax"], result["pretax"]
+    for key in (
+        "cash_if_sold_now",
+        "replacement_purchase_outlay",
+        "replacement_cash_remaining",
+        "replacement_cash_shortfall",
+    ):
+        assert new[key] == old[key]
+    assert Decimal(new["cash_terminal_value"]) == Decimal("283647.4") * (1 + rate)
+    assert Decimal(new["holding_additional_cash_terminal_value"]) == 100000 * (1 + rate)
+    assert Decimal(new["replacement_cash_remaining_terminal_value"]) == 23068 * (1 + rate)
+    for before, after in zip(old["cases"], new["cases"], strict=True):
+        for kind in ("d0", "conditional_distributions"):
+            if kind not in before:
+                assert kind not in after
+                continue
+            for key, change in (
+                ("holding_terminal_cash", 100000 * rate),
+                ("replacement_terminal_cash", 23068 * rate),
+                ("holding_difference_vs_cash", -Decimal("183647.4") * rate),
+                ("replacement_difference_vs_cash", -Decimal("260579.4") * rate),
+                ("replacement_difference_vs_holding", (23068 - 100000) * rate),
+            ):
+                assert Decimal(after[kind][key]) - Decimal(before[kind][key]) == change
+
+
+def test_explicit_zero_cash_return_preserves_default_comparison():
+    result = calculate_capital_replacement(_terms(), *_pair())
+    assert result == calculate_capital_replacement(
+        _terms(cash_period_return_fraction="0.000"), *_pair()
+    )
+    assert result["cash_basis"] == "constant_nominal_without_interest_or_reinvestment"
+    assert result["pretax"]["cash_if_sold_now"] == result["pretax"]["cash_terminal_value"]
+
+
+def _fixed_cash_case_terms(old_label, new_label, distribution, **overrides):
+    return _terms(
+        additional_cash="0",
+        scenario_pairs=[
+            {
+                "holding_label": old_label,
+                "replacement_label": new_label,
+                "comparison_basis": "Matched quote date and horizon; independent conditional cases",
+                "conditional_distributions": {
+                    "holding_per_share": "0",
+                    "replacement_per_share": distribution,
+                    "eligibility_basis": "Only if the stated rights and payment occur",
+                },
+            }
+        ],
+        **overrides,
+    )
+
+
+def test_reported_4495_7792_case_values_reverse_against_growing_cash():
+    # Actual reviewed case prices and terminal values, with synthetic review identities.
+    # A 1.477% short-rate observation is only a hypothetical 369-day return illustration,
+    # not a deposit offer or a quoted executable yield.
+    old = _reviewed("4495", "1842", [("Flat", "1842", "40")])
+    new = _reviewed("7792", "1462", [("Stalled growth", "1482.33", "54")])
+    base = calculate_capital_replacement(
+        _fixed_cash_case_terms("Flat", "Stalled growth", "54"), old, new
+    )["pretax"]
+    result = calculate_capital_replacement(
+        _fixed_cash_case_terms(
+            "Flat", "Stalled growth", "54", cash_period_return_fraction="0.014933065630271969"
+        ),
+        old,
+        new,
+    )["pretax"]
+    assert Decimal(result["cash_if_sold_now"]) == Decimal("183647.4")
+    assert Decimal(result["replacement_purchase_outlay"]) == Decimal("146638.6")
+    assert Decimal(result["replacement_cash_remaining"]) == Decimal("37008.8")
+    assert Decimal(base["cases"][0]["d0"]["replacement_difference_vs_cash"]) == Decimal("1149.701")
+    d0 = result["cases"][0]["d0"]
+    with_dist = result["cases"][0]["conditional_distributions"]
+    assert Decimal(result["cash_terminal_value"]).quantize(Decimal(".01")) == Decimal("186389.82")
+    assert Decimal(d0["replacement_terminal_cash"]).quantize(Decimal(".01")) == Decimal("185349.76")
+    assert Decimal(d0["replacement_difference_vs_cash"]).quantize(Decimal(".01")) == Decimal(
+        "-1040.06"
+    )
+    assert (
+        Decimal(with_dist["replacement_difference_vs_cash"])
+        - Decimal(d0["replacement_difference_vs_cash"])
+        == 5400
+    )
+
+
+@pytest.mark.parametrize(
+    ("distribution", "pretax_difference", "tax_difference"),
+    [
+        ("20", "-1864.12", "-1709.95"),
+        ("40", "135.88", "-116.25"),
+    ],
+)
+def test_reported_7079_4495_flat_values_depend_on_distribution_rights_and_cash_tax(
+    distribution, pretax_difference, tax_difference
+):
+    old = _reviewed("7079", "2598", [("Flat", "2598", "100")])
+    new = _reviewed("4495", "1842", [("Flat", "1842", "40")])
+    result = calculate_capital_replacement(
+        _fixed_cash_case_terms(
+            "Flat",
+            "Flat",
+            distribution,
+            cash_period_return_fraction="0.014933065630271969",
+            tax_sensitivity={
+                "holding_acquisition_basis_per_share": "2598",
+                "gain_rate_fraction": ".20315",
+                "distribution_rate_fraction": ".20315",
+                "cash_positive_return_rate_fraction": ".20315",
+            },
+        ),
+        old,
+        new,
+    )
+    pretax, taxed = result["pretax"], result["tax_sensitivity"]
+    assert Decimal(pretax["replacement_cash_remaining"]) == Decimal("74268")
+    assert Decimal(pretax["cash_terminal_value"]).quantize(Decimal(".01")) == Decimal("262888.57")
+    assert Decimal(taxed["cash_terminal_value"]).quantize(Decimal(".01")) == Decimal("262102.79")
+    for result_branch, expected in ((pretax, pretax_difference), (taxed, tax_difference)):
+        row = result_branch["cases"][0]
+        assert Decimal(row["conditional_distributions"]["replacement_difference_vs_cash"]).quantize(
+            Decimal(".01")
+        ) == Decimal(expected)
+        assert Decimal(row["d0"]["replacement_difference_vs_cash"]) < 0
+    assert (
+        Decimal(pretax["cases"][0]["conditional_distributions"]["replacement_terminal_cash"])
+        - Decimal(pretax["cases"][0]["d0"]["replacement_terminal_cash"])
+        == Decimal(distribution) * 100
+    )
+
+
+def test_cash_tax_rate_is_independent_and_must_be_explicit_for_positive_cash_return():
+    tax = {
+        "holding_acquisition_basis_per_share": "1800",
+        "gain_rate_fraction": ".1",
+        "distribution_rate_fraction": ".25",
+    }
+    with pytest.raises(ValueError, match="explicit cash tax sensitivity rate"):
+        calculate_capital_replacement(
+            _terms(tax_sensitivity=tax, cash_period_return_fraction=".02"), *_pair()
+        )
+
+    outcomes = []
+    for rate in ("0", ".35"):
+        result = calculate_capital_replacement(
+            _terms(
+                tax_sensitivity={**tax, "cash_positive_return_rate_fraction": rate},
+                cash_period_return_fraction=".02",
+            ),
+            *_pair(),
+        )
+        outcomes.append(result)
+    untaxed_cash, taxed_cash = outcomes[0]["tax_sensitivity"], outcomes[1]["tax_sensitivity"]
+    assert outcomes[0]["pretax"] == outcomes[1]["pretax"]
+    assert untaxed_cash["cash_if_sold_now"] == taxed_cash["cash_if_sold_now"]
+    assert Decimal(untaxed_cash["cash_period_return_fraction"]) == Decimal(".02")
+    assert Decimal(taxed_cash["cash_period_return_fraction"]) == Decimal(".013")
+    for branch in (untaxed_cash, taxed_cash):
+        center = branch["cases"][0]
+        assert (
+            Decimal(center["conditional_distributions"]["holding_terminal_cash"])
+            - Decimal(center["d0"]["holding_terminal_cash"])
+            == 3000
+        )
+        assert (
+            Decimal(center["conditional_distributions"]["replacement_terminal_cash"])
+            - Decimal(center["d0"]["replacement_terminal_cash"])
+            == 7500
+        )
+
+
+def test_taxed_cash_shortfall_cannot_be_funded_by_future_return():
+    result = calculate_capital_replacement(
+        _terms(
+            additional_cash="80000",
+            cash_period_return_fraction=".1",
+            tax_sensitivity={
+                "holding_acquisition_basis_per_share": "1500",
+                "gain_rate_fraction": ".2",
+                "distribution_rate_fraction": ".2",
+                "cash_positive_return_rate_fraction": "0",
+            },
+        ),
+        *_pair(),
+    )["tax_sensitivity"]
+    assert Decimal(result["replacement_cash_shortfall"]) == Decimal("3661.48")
+    assert Decimal(result["cash_terminal_value"]) > Decimal(result["replacement_purchase_outlay"])
+    assert result["replacement_cash_remaining_terminal_value"] is None
+    for case in result["cases"]:
+        assert case["d0"]["replacement_terminal_cash"] is None
+        if "conditional_distributions" in case:
+            assert case["conditional_distributions"]["replacement_terminal_cash"] is None
+
+
+def test_negative_cash_period_return_does_not_create_a_tax_credit():
+    tax = {
+        "holding_acquisition_basis_per_share": "1800",
+        "gain_rate_fraction": ".1",
+        "distribution_rate_fraction": ".2",
+    }
+    result = calculate_capital_replacement(
+        _terms(cash_period_return_fraction="-.05", tax_sensitivity=tax), *_pair()
+    )["tax_sensitivity"]
+    assert Decimal(result["cash_period_return_fraction"]) == Decimal("-.05")
+    assert Decimal(result["cash_terminal_value"]) == Decimal(result["cash_if_sold_now"]) * Decimal(
+        ".95"
+    )
+    assert Decimal(result["replacement_cash_remaining_terminal_value"]) == Decimal(
+        result["replacement_cash_remaining"]
+    ) * Decimal(".95")
+
+
+@pytest.mark.parametrize("rate", ["-1", "-1.01", "NaN", "Infinity", True])
+def test_cash_period_return_requires_a_finite_decimal_string_above_minus_one(rate):
+    with pytest.raises(ValueError, match="cash_period_return_fraction"):
+        _terms(cash_period_return_fraction=rate)
+
+
 def test_no_sunk_fee_recharged_and_equal_price_replacement_only_costs():
     old = _reviewed("1111", "100", [("Old same", "100", "0")])
     new = _reviewed("2222", "100", [("New same", "100", "0")])
@@ -261,11 +489,26 @@ def test_cli_uses_exact_reviewed_inputs_without_rewriting_them(tmp_path, capsys)
         path.write_text(reviewed.model_dump_json(), encoding="utf-8")
     original = [path.read_bytes() for path in paths]
     input_path = tmp_path / "input.json"
-    input_path.write_text(_terms().model_dump_json(), encoding="utf-8")
+    terms = _terms(cash_period_return_fraction=".02")
+    input_path.write_text(terms.model_dump_json(), encoding="utf-8")
     assert main(["--capital-replacement", str(input_path)]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result == calculate_capital_replacement(_terms(), old, new)
+    assert result == calculate_capital_replacement(terms, old, new)
     assert original == [path.read_bytes() for path in paths]
+    incomplete_tax = _terms(
+        cash_period_return_fraction=".02",
+        tax_sensitivity={
+            "holding_acquisition_basis_per_share": "1800",
+            "gain_rate_fraction": ".1",
+            "distribution_rate_fraction": ".25",
+        },
+    )
+    input_path.write_text(incomplete_tax.model_dump_json(), encoding="utf-8")
+    assert main(["--capital-replacement", str(input_path)]) == 2
+    assert capsys.readouterr().err.strip() == (
+        "error: positive cash return requires an explicit cash tax sensitivity rate"
+    )
+    input_path.write_text(terms.model_dump_json(), encoding="utf-8")
     invalid = deepcopy(new.model_dump(mode="json"))
     invalid["assessment"]["quote_price"] = "1"
     paths[1].write_text(json.dumps(invalid), encoding="utf-8")
