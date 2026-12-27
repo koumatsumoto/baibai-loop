@@ -143,6 +143,26 @@ def test_issuer_spend_is_original_amount_without_growth_projection(tag, metric):
     assert "FCF" not in report
 
 
+def test_continuing_operating_cash_is_separate_reported_annual_comparison():
+    bundle, files, _, args = _annual_receipts()
+    record = bundle["subjects"][0]["companyfacts"]
+    facts = json.loads(files[record["file"]])
+    gaap = facts["facts"]["us-gaap"]
+    current, prior = gaap["PaymentsToAcquirePropertyPlantAndEquipment"]["units"]["USD"]
+    tag = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+    gaap[tag] = {"units": {"USD": [dict(current, val=200), dict(prior, val=100)]}}
+    del gaap["NetCashProvidedByUsedInOperatingActivities"]
+    _replace_body(record, files, facts)
+    report = _compare_sec_report(bundle, files.__getitem__, args)
+    metric = "operating_cash_flow_continuing_operations"
+    assert f"{metric} (annual, current)" in report
+    assert f"us-gaap:{tag}" in report
+    assert f"{metric} (annual): 差額 USD +100; 前年比 +100.00%" in report
+    assert "operating_cash_flow (annual): 未算出:" in report
+    assert "FCF" not in report
+    assert "TTM" not in report
+
+
 @pytest.mark.parametrize("both_sources", [False, True])
 def test_fy_sources_show_which_original_pins_the_current_year(both_sources):
     bundle, files, index, args = _annual_receipts()

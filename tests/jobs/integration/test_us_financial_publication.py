@@ -66,6 +66,8 @@ def _financial_input(
     previous=None,
     supplemental=False,
     reported_shares=False,
+    continuing_cash=False,
+    total_cash=(-2, 14),
 ):
     if previous is None:
         sample = sec_fixture._master()
@@ -102,7 +104,7 @@ def _financial_input(
     ]
     for tag, periods, values in (
         ("OperatingIncomeLoss", sales, income),
-        ("NetCashProvidedByUsedInOperatingActivities", ytd, (-2, 14)),
+        ("NetCashProvidedByUsedInOperatingActivities", ytd, total_cash),
         ("PaymentsToAcquirePropertyPlantAndEquipment", ytd, (15, 3)),
     ):
         amounts = [
@@ -121,6 +123,12 @@ def _financial_input(
                     "USD": [{**point, "val": val} for point, val in zip(ytd, values, strict=True)]
                 }
             }
+    if continuing_cash:
+        concepts["NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"] = {
+            "units": {
+                "USD": [{**point, "val": val} for point, val in zip(ytd, (8, -3), strict=True)]
+            }
+        }
     if reported_shares:
         data["facts"]["dei"] = {
             "EntityCommonStockSharesOutstanding": {
@@ -440,6 +448,76 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     assert reported_issuer_cash_notes(payload) == {
         "reported_cash_after_other_productive_assets": cash
     }
+
+
+@pytest.mark.parametrize("total_cash", [(-2, 14), (None, None)])
+def test_continuing_operating_cash_reaches_research_without_filling_total(
+    tmp_path, capsys, total_cash
+):
+    baseline_path = tmp_path / "baseline.sqlite"
+    source = tmp_path / "runs.sqlite"
+    assert (
+        _publish(baseline_path, _financial_input(supplemental=True, total_cash=total_cash))
+        == "published"
+    )
+    assert (
+        _publish(
+            source, _financial_input(supplemental=True, continuing_cash=True, total_cash=total_cash)
+        )
+        == "published"
+    )
+    case = _read(source)
+    (candidate,) = case["candidates"]
+    (baseline,) = _read(baseline_path)["candidates"]
+    assert candidate["financial_screening"] == baseline["financial_screening"]
+    payload = candidate["financial_model"]["payload"]
+    before = baseline["financial_model"]["payload"]
+    rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
+    row = rows["operating_cash_flow_continuing_operations"]
+    assert (row["current"]["amount"], row["prior"]["amount"]) == ("8", "-3")
+    assert row["basis"] == "year_to_date"
+    assert row["current"]["concept"] == (
+        "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+    )
+    notes = reported_issuer_cash_notes(payload)
+    assert notes == reported_issuer_cash_notes(before)
+    if total_cash == (None, None):
+        assert rows["operating_cash_flow"]["current"] == "no_fact_for_scope"
+        assert rows["operating_cash_flow"]["prior"] == "no_fact_for_scope"
+        assert notes == {}
+    else:
+        assert rows["operating_cash_flow"]["current"]["amount"] == "-2"
+        assert len(notes) == 2
+    for options in ([], ["--model", "company_financials"]):
+        assert (
+            opportunity(
+                [
+                    "evidence",
+                    "--runs-path",
+                    str(source),
+                    "--market",
+                    "US",
+                    "--generation-id",
+                    case["generation_id"],
+                    "--subject",
+                    candidate["instrument_id"],
+                    *options,
+                ]
+            )
+            == 0
+        )
+        packet = loads(capsys.readouterr().out)
+        saved = (
+            packet["observation"]
+            if options
+            else next(
+                model for model in packet["models"] if model["model_id"] == "company_financials"
+            )
+        )
+        assert saved == candidate["financial_model"]
+        assert {
+            key: val for key, val in packet.items() if key.startswith("reported_cash_after_")
+        } == notes
 
 
 def test_sec_cash_keeps_exact_amounts_and_rejects_mixed_periods_or_sources(tmp_path):

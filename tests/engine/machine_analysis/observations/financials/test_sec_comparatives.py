@@ -40,6 +40,7 @@ _REVENUE = "Revenues"
 _OTHER_REVENUE = "RevenueFromContractWithCustomerExcludingAssessedTax"
 _INCOME = "OperatingIncomeLoss"
 _CFO = "NetCashProvidedByUsedInOperatingActivities"
+_CONTINUING_CFO = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
 _PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
 _OTHER_ASSETS = "PaymentsToAcquireOtherProductiveAssets"
 _SOFTWARE = "PaymentsToDevelopSoftware"
@@ -143,11 +144,12 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
 @pytest.mark.parametrize(
     ("metric", "tag"),
     [
+        ("operating_cash_flow_continuing_operations", _CONTINUING_CFO),
         ("other_productive_assets_cash_paid", _OTHER_ASSETS),
         ("software_development_cash_paid", _SOFTWARE),
     ],
 )
-def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_ppe(metric, tag):
+def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
     raw = _sample()
     baseline = _by_metric(_observe(_capture(raw)))
     assert metric not in baseline
@@ -160,7 +162,12 @@ def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_ppe(me
     capture = _capture(raw)
     rows = _by_metric(_observe(capture))
     assert set(rows) == {*baseline, metric}
-    assert rows["ppe_cash_paid"].current.amount == baseline["ppe_cash_paid"].current.amount
+    for base_metric in ("operating_cash_flow", "ppe_cash_paid"):
+        for column in ("current", "prior"):
+            assert (
+                getattr(rows[base_metric], column).amount
+                == getattr(baseline[base_metric], column).amount
+            )
     for fact, index, period, amount in (
         (rows[metric].current, 0, _YTD, 12),
         (rows[metric].prior, 1, _PRIOR_YTD, 9),
@@ -186,6 +193,72 @@ def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_ppe(me
     row = _by_metric(_observe(_capture(raw)))[metric]
     assert row.current == "invalid_fact"
     assert row.prior.amount == 5
+
+
+def test_mur_reported_continuing_cash_is_not_total_cash_or_capex():
+    # Literal CompanyFacts-shaped fixture from the cash-flow statement in MUR's
+    # 2026 Q3 10-Q (0001628280-26-070224). The actual CompanyFacts receipt was
+    # not read; neither this capture nor its witnesses is a production receipt.
+    accession = "0001628280-26-070224"
+    cik = "0000717423"
+    raw = {
+        _CONTINUING_CFO: [
+            _fact(_YTD, 1_517_609_000, accn=accession),
+            _fact(_PRIOR_YTD, 998_162_000, accn=accession),
+        ],
+        _OTHER_ASSETS: [
+            _fact(_YTD, 1_333_039_000, accn=accession),
+            _fact(_PRIOR_YTD, 827_007_000, accn=accession),
+        ],
+        _CFO: [_fact(_YTD, 1_700_000_000, accn=_OTHER)],
+    }
+    filing = replace(
+        _FILING, issuer_cik=cik, accession=accession, published_at=None, publication_ref=None
+    )
+    witness = SecPublicFilingObservation(
+        cik, accession, _RECEIPT, "fixture:index", sec_filing_index_url(cik, accession), _Q.end
+    )
+    capture = _capture(raw, cik=int(cik))
+    rows = _by_metric(
+        _observe(capture, filing=filing, expected_cik=cik, publicly_observed_by=witness)
+    )
+    metric = rows["operating_cash_flow_continuing_operations"]
+    assert (metric.basis, metric.current_period, metric.prior_period) == (
+        "year_to_date",
+        _YTD,
+        _PRIOR_YTD,
+    )
+    for fact, index, value in (
+        (metric.current, 0, 1_517_609_000),
+        (metric.prior, 1, 998_162_000),
+    ):
+        assert isinstance(fact, SecIssuerUsdObservation)
+        assert (fact.amount, fact.concept, fact.scope, fact.unit) == (
+            Decimal(value),
+            f"us-gaap:{_CONTINUING_CFO}",
+            "filing_entity",
+            "USD",
+        )
+        assert fact.filing == filing
+        assert fact.publicly_observed_by == witness
+        assert fact.companyfacts_receipt_id == capture.receipt_id
+        assert fact.companyfacts_received_at == capture.received_at
+        assert fact.companyfacts_body_sha256 == capture.body_sha256
+        assert fact.fact_paths == (f"/facts/us-gaap/{_CONTINUING_CFO}/units/USD/{index}",)
+    for metric_name in ("operating_cash_flow", "ppe_cash_paid"):
+        row = rows[metric_name]
+        assert row.current in ("unmapped_concept_or_unit", "no_fact_for_scope")
+        assert row.prior in ("unmapped_concept_or_unit", "no_fact_for_scope")
+    assert (
+        _observe(
+            capture,
+            filing=filing,
+            expected_cik=cik,
+            publicly_observed_by=witness,
+            cutoff=_RECEIPT - timedelta(microseconds=1),
+        )
+        == "not_yet_received"
+    )
 
 
 def test_cannot_fill_cash_with_other_filing_currency_or_quarter():
