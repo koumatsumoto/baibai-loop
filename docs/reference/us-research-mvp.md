@@ -40,7 +40,16 @@ SECのCIKは発行体の識別子で、株式クラスは特定しない。日�
 
 固定した選抜で銘柄だけを探すときは、`selection-context --market US --scope discover_new --request "selected US listing" --discovery-question universe --screening-selection-id "$SELECTION_ID" --ticker "$TICKER"` を使う。複数のティッカーは `--ticker` を繰り返す。同じ記号で主上場市場が異なる行も別に出るので、原典と合う `primary_mic` の `instrument_id` を読む。探索候補に入れ直したり、無調整の終値を読み出したりする操作ではない。
 
-同じ世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を確認する。`reported_cash_after_ppe` は10-Qの期首累計または10-Kの報告通期で、単独四半期・直近12か月ではない。財務モデルがなければ、固定選抜の対象行にある `financial.growth.missing` などの不足理由を読む。対象行が見つからないだけでは、不足がないとは言えない。金額や期間が確認できないときはゼロで補わず、該当する提出書類の原表を確かめる。設備後の現金を評価するときは同じ期間のCF原表を照合する。PPEとは別に `other_productive_assets_cash_paid`、`software_development_cash_paid` が報告される場合がある。`reported_cash_after_other_productive_assets` もその一科目だけを営業CFから控除した金額で、総設備投資・FCF・分配余力ではない。それぞれの内訳を原表で確認し、重複しない支出だけを一度控除する。たとえば別掲の周波数利用権取得・ソフト開発・借入元本返済などを見落とさず、非現金取得額は現金支出と混同しない。これらの補足は選抜や評価倍率を変更しない。
+金利・信用・需要を調べるときは、US世代の株価・ETF観測とは別に、[固定公開版](../../jobs/OPERATIONS.md#fixed-release-read)のJP世代が保持する日米・世界の[経済Reading](model-observations.md#reading)を一度読む。 `JP_GENERATION_ID` はその公開版のJP世代、`PINNED_RUNS` は照合済みRunsの作業コピー。
+
+```bash
+uv run --offline --no-sync baibai-engine investment-judgment shared-context \
+  --market JP --generation-id "$JP_GENERATION_ID" --runs-path "$PINNED_RUNS" --subject market
+```
+
+これはUS選抜ではなく調査の別根拠。返された `as_of` がマクロの調査対象日以前、`evaluation_time`・JP選抜の `published_at`・Machineの公開結果が研究の `known_at` 以前であることを照合し、`input_identities.economic` と `reading.series` の観測日・vintage・欠測・履歴範囲を確認する。Readingの `known_at_applied=false` / `point_in_time_guaranteed=false` に従い、過去US選抜への遡及や当時の公表値の再現には使わない。
+
+個社財務は選抜に対応するUS世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を確認する。`reported_cash_after_ppe` は10-Qの期首累計または10-Kの報告通期で、単独四半期・直近12か月ではない。財務モデルがなければ、固定選抜の対象行にある `financial.growth.missing` などの不足理由を読む。対象行が見つからないだけでは、不足がないとは言えない。金額や期間が確認できないときはゼロで補わず、該当する提出書類の原表を確かめる。設備後の現金を評価するときは同じ期間のCF原表を照合する。PPEとは別に `other_productive_assets_cash_paid`、`software_development_cash_paid` が報告される場合がある。`reported_cash_after_other_productive_assets` もその一科目だけを営業CFから控除した金額で、総設備投資・FCF・分配余力ではない。それぞれの内訳を原表で確認し、重複しない支出だけを一度控除する。たとえば別掲の周波数利用権取得・ソフト開発・借入元本返済などを見落とさず、非現金取得額は現金支出と混同しない。これらの補足は選抜や評価倍率を変更しない。
 
 同じ発行体・提出番号・書式・期末のUSD親会社持分が未記載の場合は、その同じ原本の非支配持分込み純資産から明記された非支配持分を差し引く。親会社持分の直接報告があれば優先し、矛盾・無効な直接値や片方の欠測、別期・別提出書類はゼロや推測で補わない。時価総額や普通株の権利の証拠とはしない。
 
