@@ -482,20 +482,12 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(html).not.toContain('短期実効金利と10年国債利回りの観測推移')
   })
 
-  it('keeps the previous v3 display only during cutover without new observations', () => {
+  it('refuses the retired v3 wire and never manufactures v4 observations', () => {
     const { residential_price: _, new_long_term_loan_rate: __, ...previous } = market
     const v3 = { ...synthetic, schema_version: 3, market_observation: previous }
-    const view = parseStrategyView(v3)
-    expect(view.schema_version).toBe(3)
-    expect(view.generation).toBe(v3.generation)
-    expect(view.market_observation?.residential_price).toBeNull()
-    expect(view.market_observation?.new_long_term_loan_rate).toBeNull()
-    expect(v3.market_observation).not.toHaveProperty('residential_price')
-    const html = render(createElement(StrategyMap, { view }))
-    expect(html).toContain('住宅着工')
-    expect(html).not.toContain('住宅価格（全国・名目）')
-    expect(html).not.toContain('国内銀行の新規長期貸出')
+    expect(() => parseStrategyView(v3)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: market })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v3, market_observation: null })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, schema_version: 4 })).toThrow('Invalid strategy view')
   })
 
