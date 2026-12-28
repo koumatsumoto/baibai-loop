@@ -389,7 +389,7 @@ CLIは認証済みAPIの本文から `generation` を再計算し、指定の評
 **配信受入を完了する。** 実際の評価の有用性を後から比較するため、上の全件照合が成功したら通常の配信受入の一部として必ず同じ認証済み受領・固定正本・期待ID集合を [配信検証の記録](src/baibai_jobs/publication/opportunities.py) に渡す。受領は成功した検証CLIの標準出力をそのまま保存したものを使い、手で作成・時刻修正しない。最初の実配信受入では末尾の `--previous-body-sha256 ...` の代わりに `--baseline` を一度だけ使い、以後は同市場の直前の保存済み記録が返した `body_sha256` を使う。既刊をこのためだけに再配信しない。
 
 ```bash
-uv run --offline --no-sync baibai-jobs publish-opportunities record-verification \
+uv run --offline --no-sync baibai-jobs publish-opportunities --record-verification \
   --market "$MARKET" --source-file "$PINNED_SOURCE_FILE" --source-sha256 "$SOURCE_SHA" \
   --expected-ids-file "$EXPECTED_IDS_FILE" --verification-receipt "$VERIFICATION_RECEIPT" \
   --previous-body-sha256 "${PREVIOUS_VERIFIED_BODY_SHA:?}"

@@ -560,24 +560,6 @@ def record_verified_edition(
     return result
 
 
-def build_verification_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="baibai-jobs publish-opportunities record-verification",
-        description="Retain an actually verified edition for future fixed-cohort research.",
-    )
-    parser.add_argument("--market", choices=("JP", "US"), required=True)
-    parser.add_argument("--source-file", type=Path, required=True)
-    parser.add_argument("--source-sha256", required=True)
-    parser.add_argument("--expected-ids-file", type=Path, required=True)
-    parser.add_argument("--verification-receipt", type=Path, required=True)
-    previous = parser.add_mutually_exclusive_group(required=True)
-    previous.add_argument(
-        "--baseline", action="store_true", help="first real verified edition only"
-    )
-    previous.add_argument("--previous-body-sha256", help="last retained same-market verification")
-    return parser
-
-
 def _read_file(path: Path) -> bytes:
     with path.open("rb") as stream:
         payload = stream.read(_MAX_BYTES + 1)
@@ -586,8 +568,7 @@ def _read_file(path: Path) -> bytes:
     return payload
 
 
-def _record_verification_main(argv: list[str]) -> int:
-    args = build_verification_parser().parse_args(argv)
+def _record_verification_main(args: argparse.Namespace) -> int:
     try:
         bound = bind_verified_edition(
             market=args.market,
@@ -638,11 +619,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="baibai-jobs publish-opportunities",
         description=__doc__,
-        epilog="Use record-verification --help to retain a successful authenticated edition.",
     )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--store", type=Path, help="local reviewed opportunity database (preview)")
-    source.add_argument("--source-sha256", help="publish this exact private source, no local file")
+    source.add_argument("--source-sha256", help="pin the exact reviewed private source")
     parser.add_argument("--market", choices=("JP", "US"), required=True)
     parser.add_argument(
         "--stage-reviewed", action="store_true", help="stage local reviewed changes"
@@ -660,15 +640,52 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("TICKER", "SHARE_CLASS"),
         help="confirm a distinct security for an already recorded ticker (stage only)",
     )
+    verification = parser.add_argument_group("verified edition research witness")
+    verification.add_argument(
+        "--record-verification",
+        action="store_true",
+        help="retain the successful authenticated edition, without publishing again",
+    )
+    verification.add_argument("--source-file", type=Path, help="exact staged private source copy")
+    verification.add_argument("--expected-ids-file", type=Path, help="independent expected IDs")
+    verification.add_argument(
+        "--verification-receipt", type=Path, help="successful verifier stdout"
+    )
+    previous = verification.add_mutually_exclusive_group()
+    previous.add_argument(
+        "--baseline", action="store_true", help="first real verified edition only"
+    )
+    previous.add_argument("--previous-body-sha256", help="last retained same-market verification")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    arguments = sys.argv[1:] if argv is None else argv
-    if arguments[:1] == ["record-verification"]:
-        return _record_verification_main(arguments[1:])
     parser = build_parser()
-    args = parser.parse_args(arguments)
+    args = parser.parse_args(argv)
+    witness_files = (args.source_file, args.expected_ids_file, args.verification_receipt)
+    if args.record_verification:
+        if (
+            args.store is not None
+            or args.stage_reviewed
+            or args.staged_source_out is not None
+            or args.allow_new_share_class
+        ):
+            parser.error("--record-verification is separate from staging and publication")
+        if any(path is None for path in witness_files) or not (
+            args.baseline or args.previous_body_sha256
+        ):
+            parser.error(
+                "--record-verification requires --source-sha256, --source-file, "
+                "--expected-ids-file, --verification-receipt and "
+                "--baseline or --previous-body-sha256"
+            )
+        return _record_verification_main(args)
+    if (
+        any(path is not None for path in witness_files)
+        or args.baseline
+        or args.previous_body_sha256 is not None
+    ):
+        parser.error("verification witness options require --record-verification")
     if args.stage_reviewed and args.store is None:
         parser.error("--stage-reviewed requires --store")
     if args.staged_source_out is not None and not args.stage_reviewed:

@@ -274,7 +274,7 @@ def test_source_and_expected_set_must_be_exact_before_io(tmp_path, monkeypatch, 
         main(
             [
                 "publish-opportunities",
-                "record-verification",
+                "--record-verification",
                 "--market",
                 "JP",
                 "--source-file",
@@ -291,6 +291,7 @@ def test_source_and_expected_set_must_be_exact_before_io(tmp_path, monkeypatch, 
         == 1
     )
     assert "witness failed" in capsys.readouterr().err
+
     future = json.loads(kwargs["verification_payload"])
     future["verified_at"] = "2099-01-01T00:00:00Z"
     paths["verification_payload"].write_bytes(encode_json(future).encode())
@@ -298,7 +299,7 @@ def test_source_and_expected_set_must_be_exact_before_io(tmp_path, monkeypatch, 
         main(
             [
                 "publish-opportunities",
-                "record-verification",
+                "--record-verification",
                 "--market",
                 "JP",
                 "--source-file",
@@ -315,6 +316,45 @@ def test_source_and_expected_set_must_be_exact_before_io(tmp_path, monkeypatch, 
         == 1
     )
     assert "witness failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--record-verification"],
+        [
+            "--record-verification",
+            "--source-file",
+            "SOURCE",
+            "--expected-ids-file",
+            "IDS",
+            "--verification-receipt",
+            "RECEIPT",
+        ],
+        [
+            "--record-verification",
+            "--source-file",
+            "SOURCE",
+            "--expected-ids-file",
+            "IDS",
+            "--verification-receipt",
+            "RECEIPT",
+            "--baseline",
+            "--previous-body-sha256",
+            "a" * 64,
+        ],
+        ["--record-verification", "--stage-reviewed"],
+        ["--source-file", "SOURCE"],
+        ["--baseline"],
+    ],
+)
+def test_witness_mode_never_falls_through_to_publication(options, monkeypatch):
+    from baibai_jobs.publication import opportunities
+
+    monkeypatch.setattr(opportunities, "Boto3R2Store", lambda **kw: pytest.fail("R2 opened"))
+    with pytest.raises(SystemExit) as result:
+        main(["publish-opportunities", "--market", "JP", "--source-sha256", "a" * 64, *options])
+    assert result.value.code == 2
 
 
 def test_previous_missing_cross_market_or_later_stops_without_write(tmp_path):
