@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.models 
     filing_identity,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.reader import (
+    read_debt_facts,
     read_segment_facts,
 )
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -58,19 +59,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_release_target(resolve_parser)
     resolve_parser.add_argument("--format", choices=("yaml", "json"), default="yaml")
-    segments = subparsers.add_parser(
-        "edinet-segments",
-        help="read one named annual filing's published segment facts from a fixed release",
-    )
-    segments.set_defaults(handler=_read)
-    segments.add_argument("--mirror", type=Path, required=True)
-    segments.add_argument("--bucket", help="read missing objects from this R2 bucket")
-    segments.add_argument("--release", required=True)
-    segments.add_argument("--manifest-sha256", required=True)
-    segments.add_argument("--ticker", required=True)
-    segments.add_argument("--doc-id", required=True)
-    segments.add_argument("--submitted-at", required=True, help="exact EDINET submission, JST")
-    segments.add_argument("--format", choices=("yaml", "json"), default="json")
+    for command, subject in (
+        ("edinet-segments", "segment facts"),
+        ("edinet-debt-schedule", "debt maturity rows"),
+    ):
+        facts = subparsers.add_parser(
+            command,
+            help=f"read one named annual filing's published {subject} from a fixed release",
+        )
+        facts.set_defaults(handler=_read)
+        facts.add_argument("--mirror", type=Path, required=True)
+        facts.add_argument("--bucket", help="read missing objects from this R2 bucket")
+        facts.add_argument("--release", required=True)
+        facts.add_argument("--manifest-sha256", required=True)
+        facts.add_argument("--ticker", required=True)
+        facts.add_argument("--doc-id", required=True)
+        facts.add_argument("--submitted-at", required=True, help="exact EDINET submission, JST")
+        facts.add_argument("--format", choices=("yaml", "json"), default="json")
     from baibai_jobs.publication.snapshot_write_cli import add_write_commands
 
     add_write_commands(subparsers)
@@ -119,7 +124,7 @@ def _read(args: argparse.Namespace) -> int:
     try:
         if args.command == "inventory":
             payload = inventory(args.root)
-        elif args.command == "edinet-segments":
+        elif args.command in {"edinet-segments", "edinet-debt-schedule"}:
             identity = filing_identity(
                 normalize_ticker(args.ticker), parse_doc_id(args.doc_id), args.submitted_at
             )
@@ -127,7 +132,10 @@ def _read(args: argparse.Namespace) -> int:
                 release = resolve_release(
                     source, args.release, manifest_sha256=args.manifest_sha256
                 )
-                payload = read_segment_facts(
+                read_facts = (
+                    read_segment_facts if args.command == "edinet-segments" else read_debt_facts
+                )
+                payload = read_facts(
                     release, LakeObjectCache(root=args.mirror, source=source), identity
                 )
         else:

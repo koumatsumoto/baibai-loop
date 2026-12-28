@@ -128,20 +128,38 @@ def test_facts_export_fixed_read_and_hydrate(tmp_path, monkeypatch):
         )
 
 
-def test_selected_segment_read_uses_only_the_requested_filing_month(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("kind", ["segments", "debt"])
+def test_selected_fact_read_uses_only_the_requested_filing_month(
+    tmp_path, monkeypatch, capsys, kind
+):
     names = ("edinet.segment_facts", "edinet.debt_schedule")
+    dataset_name = names[0] if kind == "segments" else names[1]
+    command = "edinet-segments" if kind == "segments" else "edinet-debt-schedule"
     narrow_release_policy(monkeypatch, datasets=names)
     db = tmp_path / "original.sqlite"
     sources = [
         ("1873", "S100YR5P", "2026-07-22 10:00"),
-        ("2501", "S100XTM0", "2026-03-27 10:00"),
+        ("2501", "S100XTM0", "2026-03-27 10:00")
+        if kind == "segments"
+        else ("1811", "S100YJ24", "2026-06-24 14:00"),
     ]
+    if kind == "debt":
+        # Synthetic dash for the null-vs-zero boundary; the real source rows above stay intact.
+        sources.append(("1873", "S100NILL", "2026-05-22 10:00"))
     expected = {}
     for ticker, doc, stamp in sources:
-        # Original-derived segment contexts/units/amounts; the filing clocks in
+        # Original-derived contexts/units/amounts; the filing clocks in
         # this fixture are test clocks, not verified publication timestamps.
-        facts = extract_facts(content=source_zip(doc), ticker=ticker, doc_id=doc, submitted=stamp)
-        expected[doc] = [row.model_dump(mode="json") for row in facts.segments]
+        content = (
+            source_zip("S100YR5P", replace={"&gt;1,282&lt;": "&gt;－&lt;"})
+            if doc == "S100NILL"
+            else source_zip(doc)
+        )
+        facts = extract_facts(content=content, ticker=ticker, doc_id=doc, submitted=stamp)
+        expected[doc] = [
+            row.model_dump(mode="json")
+            for row in (facts.segments if kind == "segments" else facts.debt)
+        ]
         store_facts(db, identity=filing_identity(ticker, doc, stamp), facts=facts)
     mirror = tmp_path / "mirror"
     fixed_at = datetime(2026, 9, 19, tzinfo=UTC)
@@ -182,7 +200,7 @@ def test_selected_segment_read_uses_only_the_requested_filing_month(tmp_path, mo
 
     monkeypatch.setattr(LakeObjectCache, "materialize", track)
     base = [
-        "edinet-segments",
+        command,
         "--mirror",
         str(mirror),
         "--release",
@@ -200,25 +218,52 @@ def test_selected_segment_read_uses_only_the_requested_filing_month(tmp_path, mo
         out = json.loads(capsys.readouterr().out)
         assert out["release_id"] == release.release_id
         assert out["release_manifest_sha256"] == digest
-        assert out["dataset_manifest_sha256"] == fixed.dataset_manifest_sha256[names[0]]
+        assert out["dataset"] == dataset_name
+        assert out["dataset_manifest_sha256"] == fixed.dataset_manifest_sha256[dataset_name]
+        assert (
+            out["dataset_data_as_of"]
+            == fixed.dataset_manifests[dataset_name].data_as_of.isoformat()
+        )
+        assert out["coverage_status"] == fixed.dataset_manifests[dataset_name].coverage_status
+        assert out["read_semantics"] == (
+            "reported_annual_segment_rows_not_complete_or_current_exposure"
+            if kind == "segments"
+            else "reported_annual_debt_schedule_rows_not_complete_or_current_liabilities"
+        )
         assert out["requested_filing"] == filing_identity(ticker, doc, stamp).model_dump(
             mode="json"
         )
         assert out["facts"] == expected[doc]
         assert "unavailable_reason" not in out
         month = int(stamp[5:7])
-        parts = selected_partitions(fixed, names[0], periods=((2026, month),))
+        parts = selected_partitions(fixed, dataset_name, periods=((2026, month),))
         assert reads == [obj.key for part in parts for obj in part.objects]
 
     # The actual issuer labels and absent facts (including nil) are not recoded.
-    current = [
-        row
-        for row in expected["S100YR5P"]
-        if row["segment_name"] == "住宅事業" and row["period_end"] == "2026-04-30"
-    ]
-    assert {row["metric"]: row["value"] for row in current}["external_sales"] == 25_316_000_000
-    assert any(row["value"] is None for row in expected["S100XTM0"])
-    assert any(row["segment_kind"] == "reconciliation" for row in expected["S100XTM0"])
+    if kind == "segments":
+        current = [
+            row
+            for row in expected["S100YR5P"]
+            if row["segment_name"] == "住宅事業" and row["period_end"] == "2026-04-30"
+        ]
+        assert {row["metric"]: row["value"] for row in current}["external_sales"] == 25_316_000_000
+        assert any(row["value"] is None for row in expected["S100XTM0"])
+        assert any(row["segment_kind"] == "reconciliation" for row in expected["S100XTM0"])
+    else:
+        debt = expected["S100YR5P"]
+        assert len(debt) == 11
+        assert {row["balance_sheet_date"] for row in debt} == {"2026-04-30"}
+        assert all(row["currency"] == "JPY" and "/table[" in row["source_locator"] for row in debt)
+        assert {
+            (row["debt_category"], row["due_from_months"], row["due_to_months"]): row["principal"]
+            for row in debt
+            if row["due_from_months"] == 12
+        } == {("bonds", 12, 24): 130_000_000, ("long_term_borrowings", 12, 24): 1_282_000_000}
+        assert {row["debt_category"] for row in expected["S100YJ24"]} == {
+            "short_term_borrowings",
+            "long_term_borrowings",
+        }
+        assert any(row["principal"] is None for row in expected["S100NILL"])
 
     for ticker, stamp in (("2501", sources[0][2]), ("1873", "2026-07-22 11:00")):
         assert snapshot_main(args(ticker, "S100YR5P", stamp)) == 1
@@ -246,18 +291,22 @@ def test_selected_segment_read_uses_only_the_requested_filing_month(tmp_path, mo
     }
 
 
-def test_old_fixed_release_without_optional_facts_remains_readable(lake, capsys):
+@pytest.mark.parametrize("command", ["edinet-segments", "edinet-debt-schedule"])
+def test_old_fixed_release_without_optional_facts_remains_readable(lake, capsys, command):
     mirror, pointer = lake
     source = LocalMirrorSource(mirror)
     fixed = resolve_release(source, pointer.release_id, manifest_sha256=pointer.manifest_sha256)
     assert fixed.release_id == pointer.release_id
-    assert "edinet.segment_facts" not in fixed.dataset_names()
+    dataset_name = (
+        "edinet.segment_facts" if command == "edinet-segments" else "edinet.debt_schedule"
+    )
+    assert dataset_name not in fixed.dataset_names()
     with pytest.raises(LakeReadError, match="does not contain dataset"):
-        accepted_dataset(fixed, LAKE_DATASETS["edinet.segment_facts"])
+        accepted_dataset(fixed, LAKE_DATASETS[dataset_name])
     assert (
         snapshot_main(
             [
-                "edinet-segments",
+                command,
                 "--mirror",
                 str(mirror),
                 "--release",
