@@ -1027,8 +1027,6 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 異なる経済正本の観測値を一つのSHAの下に継ぎ足さない。
 
-既存住宅取引量の追加初回だけ、旧schema 6を読める状態で受入済みの同じ固定入力・レビューと、同じ読戻し済み経済正本から作った新しい縮約を用意する。Webの新配備を確認し、旧配信本文SHAを前提に同じキーへschema 7を公開する。移行中の旧配信に取引量を補わず、nativeと認証済みHTTPの照合完了後に一時readerを削除する。別キー・恒久互換は残さない。
-
 ```bash
 uv run --offline --no-sync baibai-engine strategy observe-market \
   --db "${LOCAL_INDICATORS_COPY:?}" --asof "${ASOF:?}" --out "$PRIVATE_MARKET_OBSERVATION"

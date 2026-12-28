@@ -629,17 +629,12 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView({ ...v5, schema_version: 7 })).toThrow('Invalid strategy view')
   })
 
-  it('temporarily displays the actual v6 wire without adding an existing-home observation', () => {
+  it('refuses the retired v6 wire instead of manufacturing a transaction observation', () => {
     const { existing_housing_volume: _, ...previous } = paired
     const v6 = { ...synthetic, schema_version: 6, market_observation: previous }
-    const view = parseStrategyView(v6)
-    expect(view.schema_version).toBe(6)
-    expect(view.generation).toBe(v6.generation)
-    expect(view.market_observation).toEqual(paired)
-    const html = render(createElement(StrategyMap, { view }))
-    expect(html).toContain('実質消費の動向')
-    expect(html).not.toContain('既存住宅取引量（全国）')
-    expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, market_observation: paired }) })))
+    expect(() => parseStrategyView(v6)).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v6, market_observation: paired })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v6, market_observation: null })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v6, market_observation: { ...paired, existing_housing_volume: volume } })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v6, schema_version: 7 })).toThrow('Invalid strategy view')
   })
