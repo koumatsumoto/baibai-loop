@@ -600,6 +600,17 @@ BISの[日本の名目住宅価格指数](https://fred.stlouisfed.org/series/QJP
 
 国交省の[住宅着工統計](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103000010000)（`estat-dashboard-housing-starts`、全国・新設総戸数・月次原数値、戸）は既存e-Stat取得に含める研究用L1。取得時の原数値・速報確報区分・実受領時刻を保持する。例えば[2026年11月分](https://www.mlit.go.jp/report/press/joho04_hh_001405.html)は12月25日公表で、観測月末や取得した過去履歴の各月を初回利用可能日としない。前年同月や連続する同期間の戸数を比較し、不動産の成約価格・中古在庫や個社の受注とは区別する。L2の指標registry・選抜・割安評価には追加しない。導入時は[新規sourceの初回履歴取得](#economic-first-history)でこのsourceだけを `refresh --all-history` して統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいe-Stat計画入力を発行・読戻してから次の定期取得に進む。初回に直近分と全履歴を二重取得しない。
 
+同じ調査の[持家](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103010010010)（建築主の自己居住）、[貸家](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103010010020)（賃貸目的）、[分譲住宅](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103010010030)（建売・分譲目的）も独立した原数値を研究用L1に保持する。提供メタの始期は1983年1月。需要の違いを個社の販売先と照らす用途で、給与住宅を含まない3系列の合計を総戸数とはせず、分譲をマンションや戸建のどちらか一方の戸数とはみなさない。Dashboardの全国月次系列には分譲の細分がないため、必要時は国交省の[公表表](https://www.mlit.go.jp/report/press/content/kencha811.pdf#page=5)で同版・同期間を確かめる。
+
+3系列の初回履歴は既存総戸数を取り直さず、[新規sourceの初回履歴取得](#economic-first-history)の隔離DBで一緒に取得する。既存ownerで統合・読戻し後、変更されたe-Stat計画入力を発行・確認する。
+
+```bash
+uv run baibai-jobs acquire-economic refresh \
+  estat-dashboard-housing-starts-owner-occupied \
+  estat-dashboard-housing-starts-rental estat-dashboard-housing-starts-for-sale \
+  --all-history --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"
+```
+
 日銀の[国内銀行・新規長期貸出約定平均金利](https://www.stat-search.boj.or.jp/ssi/mtshtml/ir04_m_1.html)（`boj-new-long-loan-rate`、IR04:DLLR2CIDBNL3、月次・年率%）は借換時の資金調達費用の感応を調べる研究用L1。[統計の定義](https://www.boj.or.jp/statistics/outline/exp/exyaku.htm)に従い、期間1年以上の円建て新規実行額（書替を含む）による加重平均で、企業・家計等が混在する。既存借入の適用金利、個社の借換条件、貸出審査・延滞・私募融資の観測ではない。大型案件で振れ、公表・改定も遅れるため、例えば12月3日更新版の最新観測は10月であり、観測月初を利用可能時刻としない。[新規sourceの初回全履歴](#economic-first-history)は、既存BOJの既定開始年1998年ではなく `uv run baibai-jobs acquire-economic refresh boj-new-long-loan-rate --start 1993-10-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"` で明示して統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいBOJ計画入力を発行・読戻す。初回の直近分との二重取得はしない。L2の指標registry・選抜・割安評価へ自動採用しない。
 
 <a id="frb-z1-private-credit"></a>

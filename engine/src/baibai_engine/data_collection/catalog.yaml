@@ -108,6 +108,21 @@ sources:
     provider: estat_dashboard
     provider_series_id: '0802010103000010000'
     source_url: https://dashboard.e-stat.go.jp/api/1.0/Json/getData?Lang=JP&IndicatorCode=0802010103000010000&Cycle=1&IsSeasonalAdjustment=1&RegionCode=00000
+  estat-dashboard-housing-starts-for-sale:
+    frequency: monthly
+    provider: estat_dashboard
+    provider_series_id: '0802010103010010030'
+    source_url: https://dashboard.e-stat.go.jp/api/1.0/Json/getData?Lang=JP&IndicatorCode=0802010103010010030&Cycle=1&IsSeasonalAdjustment=1&RegionCode=00000
+  estat-dashboard-housing-starts-owner-occupied:
+    frequency: monthly
+    provider: estat_dashboard
+    provider_series_id: '0802010103010010010'
+    source_url: https://dashboard.e-stat.go.jp/api/1.0/Json/getData?Lang=JP&IndicatorCode=0802010103010010010&Cycle=1&IsSeasonalAdjustment=1&RegionCode=00000
+  estat-dashboard-housing-starts-rental:
+    frequency: monthly
+    provider: estat_dashboard
+    provider_series_id: '0802010103010010020'
+    source_url: https://dashboard.e-stat.go.jp/api/1.0/Json/getData?Lang=JP&IndicatorCode=0802010103010010020&Cycle=1&IsSeasonalAdjustment=1&RegionCode=00000
   estat-dashboard-nominal-wage-index:
     frequency: monthly
     provider: estat_dashboard

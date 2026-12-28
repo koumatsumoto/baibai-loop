@@ -384,6 +384,95 @@ def test_jp_housing_starts_retains_national_counts_as_research_source(tmp_path, 
         )
 
 
+def test_housing_use_categories_acquire_only_named_national_counts(tmp_path, monkeypatch):
+    from tests.helpers.provider_fixtures import _dashboard_payload
+
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.estat import dashboard
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    # Exact indicator IDs, original/monthly/national and first month are
+    # verified in the Dashboard getIndicatorInfo survey metadata (00600120).
+    # Observation values and receive/provisional clocks below are synthetic.
+    categories = {
+        "estat-dashboard-housing-starts-owner-occupied": "0802010103010010010",
+        "estat-dashboard-housing-starts-rental": "0802010103010010020",
+        "estat-dashboard-housing-starts-for-sale": "0802010103010010030",
+    }
+    replies = {}
+    expected = {}
+    first, last = date(1983, 1, 1), date(2026, 11, 1)
+    for index, (source_id, code) in enumerate(categories.items()):
+        source = require_source(source_id)
+        assert source.frequency == "monthly"
+        assert source.provider == "estat_dashboard"
+        assert source.provider_series_id == code
+        assert dashboard.source_url_selectors(source) == {
+            "Lang": "JP",
+            "IndicatorCode": code,
+            "Cycle": "1",
+            "IsSeasonalAdjustment": "1",
+            "RegionCode": "00000",
+        }
+        assert selected_sources("estat", source_id) == [source_id]
+        assert all(series.source_id != source_id for series in load_definitions().series)
+        rows = [
+            {
+                "@indicator": code,
+                "@unit": "066",
+                "@stat": "00600120",
+                "@regionCode": "00000",
+                "@time": period,
+                "@cycle": "1",
+                "@regionRank": "2",
+                "@isSeasonal": "1",
+                "@isProvisional": provisional,
+                "$": str(1000 * index + count),
+            }
+            for period, count, provisional in (("19830100", 125, "0"), ("20261100", 180, "1"))
+        ]
+        expected[source_id] = rows
+        replies[source.source_url] = _dashboard_payload([{"VALUE": row} for row in rows])
+
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return replies[url]
+
+    monkeypatch.setattr(dashboard, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    total = "estat-dashboard-housing-starts"
+    with closing(initialize_database(database)) as conn, conn:
+        store_snapshot(
+            conn, source_id=total, observed_at=last, fetched_at=WHEN, records=[{"value": "62434"}]
+        )
+    before = datetime.now(UTC)
+    assert (
+        economic_cli.main(
+            ["refresh", *categories, "--all-history", "--end", "2026-12-28", "--db", str(database)]
+        )
+        == 0
+    )
+    assert calls == [(url, {"TimeFrom": "19480100", "TimeTo": "20261200"}) for url in replies]
+    with closing(open_read_only_connection(database)) as conn:
+        for source_id, rows in expected.items():
+            for day, row in zip((first, last), rows, strict=True):
+                received = next(read_snapshots(conn, day, day, source_id=source_id))
+                assert received.records == (row,)
+                assert before <= received.fetched_at <= datetime.now(UTC)
+        previous = next(read_snapshots(conn, last, last, source_id=total))
+        assert previous.records == ({"value": "62434"},)
+        assert previous.fetched_at == WHEN
+        assert {
+            row[0] for row in conn.execute("SELECT DISTINCT source_id FROM economic_source_records")
+        } == {total, *categories}
+
+
 def test_handoff_contains_only_new_selected_receipts_and_preserves_a_b_a(tmp_path):
     source = tmp_path / "source.sqlite"
     snapshot(source, "fed-h15", "A")

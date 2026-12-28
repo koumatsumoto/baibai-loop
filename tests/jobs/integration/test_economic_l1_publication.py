@@ -232,21 +232,36 @@ def test_exact_fred_cli_requires_pair_and_uses_documented_mode(
     assert len(report["handoffs"]) == 1
 
 
+@pytest.mark.parametrize(
+    "new_sources",
+    [
+        ("estat-dashboard-housing-starts",),
+        (
+            "estat-dashboard-housing-starts-owner-occupied",
+            "estat-dashboard-housing-starts-rental",
+            "estat-dashboard-housing-starts-for-sale",
+        ),
+    ],
+)
 def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
-    tmp_path, setup, monkeypatch
+    tmp_path, setup, monkeypatch, new_sources
 ):
     from baibai_engine.data_collection.receipts.native_sources import planning_inputs
 
     group = "economic-estat"
-    source = "estat-dashboard-housing-starts"
+    total = "estat-dashboard-housing-starts"
     store, _, _ = setup
     tables = planning_inputs._DAY_INPUTS[group]
-    old_tables = tuple(item for item in tables if item[0] != source)
-    assert len(old_tables) + 1 == len(tables)
-    # The previous release had no coverage table for this new source.
+    old_tables = tuple(item for item in tables if item[0] not in new_sources)
+    assert len(old_tables) + len(new_sources) == len(tables)
+    if total not in new_sources:
+        stage(tmp_path, store, name="total", source=total, group="estat")
+    old_path = tmp_path / "prior.sqlite"
+    # The previous release had no coverage tables for the new sources.
     with monkeypatch.context() as old:
         old.setitem(planning_inputs._DAY_INPUTS, group, old_tables)
         initial = run(tmp_path, setup, "before-housing")
+        load_input(store, group, old_path, tmp_path / "prior")
     assert group in initial["inputs_updated"]
     canonical = store.values["indicators.sqlite"]
     with pytest.raises(ValueError, match="invalid acquisition coverage table"):
@@ -261,10 +276,17 @@ def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
     assert group not in after["inputs_reused"]
     path = tmp_path / "current.sqlite"
     load_input(store, group, path, tmp_path / "current")
-    with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute(
-            "SELECT COUNT(*) FROM economic_estat_dashboard_housing_starts_input_days"
-        ).fetchone() == (0,)
+    with closing(sqlite3.connect(path)) as conn, closing(sqlite3.connect(old_path)) as prior:
+        table_map = dict(tables)
+        for source_id in new_sources:
+            assert conn.execute(f"SELECT COUNT(*) FROM {table_map[source_id]}").fetchone() == (0,)
+        for _, table in old_tables:
+            query = f"SELECT observed_at FROM {table} ORDER BY observed_at"
+            assert conn.execute(query).fetchall() == prior.execute(query).fetchall()
+        if total not in new_sources:
+            assert conn.execute(f"SELECT observed_at FROM {table_map[total]}").fetchall() == [
+                (DAY.isoformat(),)
+            ]
     unchanged = run(tmp_path, setup, "again")
     assert unchanged["inputs_updated"] == []
     assert group in unchanged["inputs_reused"]
