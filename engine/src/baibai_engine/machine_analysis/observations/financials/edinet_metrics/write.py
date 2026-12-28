@@ -68,8 +68,8 @@ def store_edinet_metrics(
             "financing_lease_repayments_cash_effect, "
             "financing_noncontrolling_dividends_cash_effect, reported_ordinary_share_basis, "
             "ocf_unearned_revenue_cash_effect, ocf_construction_advances_cash_effect, "
-            "reported_cash_flow_evidence"
-            ") VALUES (" + ", ".join("?" for _ in range(44)) + ")",
+            "reported_cash_flow_evidence, balance_sheet_date"
+            ") VALUES (" + ", ".join("?" for _ in range(45)) + ")",
             rows,
         )
         persisted_count = date_range_row_count(
@@ -144,6 +144,7 @@ def _edinet_metric_rows(
         normalized = (
             normalize_metric_record(record)
             if record.get("reported_cash_flow_evidence") is not None
+            or record.get("balance_sheet_date") is not None
             or isinstance(ordinary_basis, EdinetCompletedPostPeriodIssue)
             else None
         )
@@ -197,6 +198,9 @@ def _edinet_metric_rows(
                 to_float(record.get("ocf_construction_advances_cash_effect")),
                 json.dumps([asdict(fact) for fact in cash_evidence], ensure_ascii=False)
                 if cash_evidence is not None
+                else None,
+                normalized.balance_sheet_date.isoformat()
+                if normalized is not None and normalized.balance_sheet_date is not None
                 else None,
             )
         )

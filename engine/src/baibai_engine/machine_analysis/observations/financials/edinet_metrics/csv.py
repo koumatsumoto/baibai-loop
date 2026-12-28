@@ -30,6 +30,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     REPORTED_DEBT_LOWER_BOUND,
     EdinetMetricRecord,
+    balance_date_matches_filing,
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 from baibai_engine.primitives.dates import add_months_clamped
@@ -222,6 +223,18 @@ def parse_csv_zip_metric_record(
             accounting_standard=accounting_standard,
             basis=basis,
             doc_type_code=doc_type_code,
+        ),
+        balance_sheet_date=_reported_balance_date(
+            native_rows,
+            rows,
+            doc_type=doc_type_code,
+            basis=basis,
+            period_start=period_start,
+            period_end=period_end,
+            submitted=submit_datetime,
+            cash=cash,
+            debt=debt,
+            securities=investment_securities,
         ),
         capex_source="purchase_of_fixed_assets" if capex_abs is not None else None,
         failure_reasons=tuple(dict.fromkeys(failures)),
@@ -650,6 +663,91 @@ def _sum_metric(rows: Sequence[Mapping[str, str]], tags: tuple[str, ...]) -> flo
     if not values or any(value is None for value in values.values()):
         return None
     return sum(value for value in values.values() if value is not None)
+
+
+def reported_dei_value(rows: Sequence[Mapping[str, str]], name: str) -> str | None:
+    """Read a unique reported type-5 DEI value, not the list's fiscal metadata."""
+    found = [
+        row
+        for row in rows
+        if _row_element(row) == "jpdei_cor:" + name + "DEI"
+        and _row_context(row) == "FilingDateInstant"
+    ]
+    if any(row.get("ユニットID") != "－" or not row.get("値") for row in found):
+        return None
+    values = {row["値"] for row in found}
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _reported_balance_date(
+    native_rows: Sequence[Mapping[str, str]],
+    rows: Sequence[Mapping[str, str]],
+    *,
+    doc_type: str,
+    basis: str | None,
+    period_start: date | None,
+    period_end: date | None,
+    submitted: str | None,
+    cash: float | None,
+    debt: float | None,
+    securities: float | None,
+) -> date | None:
+    # Only the retained known balances are dated. A date cannot prove a missing
+    # amount or repair the numeric parser's existing selection across contexts.
+    if (
+        basis not in {"consolidated", "non_consolidated"}
+        or period_start is None
+        or period_end is None
+        or submitted is None
+        or all(value is None for value in (cash, debt, securities))
+    ):
+        return None
+    annual = doc_type in {"120", "130"}
+    context = (
+        "CurrentYearInstant"
+        if annual
+        else "InterimInstant"
+        if doc_type in {"160", "170"}
+        else "CurrentQuarterInstant"
+    )
+    if basis == "non_consolidated":
+        context += "_NonConsolidatedMember"
+    try:
+        raw_date = reported_dei_value(native_rows, "CurrentPeriodEndDate")
+        measured = date.fromisoformat(raw_date or "")
+    except ValueError:
+        return None
+    if (
+        raw_date != measured.isoformat()
+        or reported_dei_value(native_rows, "CurrentFiscalYearStartDate") != period_start.isoformat()
+        or reported_dei_value(native_rows, "CurrentFiscalYearEndDate") != period_end.isoformat()
+        or not balance_date_matches_filing(measured, doc_type, period_start, period_end, submitted)
+    ):
+        return None
+
+    def at_instant(fact: Mapping[str, str]) -> bool:
+        return (
+            _row_context(fact) == context
+            and fact.get("ユニットID") == "JPY"
+            and fact.get("期間・時点", "時点") in {"", "時点"}
+        )
+
+    for amount, tags in ((cash, _TAGS["cash"]), (securities, _TAGS["investment_securities"])):
+        if amount is None:
+            continue
+        values = _metric_values(rows, tags)
+        chosen = next(tag for tag in tags if tag in values)
+        if any(not at_instant(row) for row in rows if _metric_element(_row_element(row)) == chosen):
+            return None
+    if debt is not None:
+        debt_tags = _TAGS["debt_components"] + _IFRS_DEBT_COMPONENTS + _IFRS_BORROWINGS_COMPONENTS
+        # The ordinary Japanese debt sum uses selected rows (not just instants).
+        # Retain its numeric result, but never claim a date for mixed contexts.
+        if any(
+            not at_instant(row) for row in rows if _element_matches(_row_element(row), debt_tags)
+        ):
+            return None
+    return measured
 
 
 def _debt_metric(
