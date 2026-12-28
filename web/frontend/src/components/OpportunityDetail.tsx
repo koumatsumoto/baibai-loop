@@ -182,11 +182,10 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
           </details>
         )}
         <OpportunityModelChart assessments={item.model_assessments} />
-        <ReportRationale item={item} hasEvidenceLinks={hasEvidenceLinks} />
-        <div className="grid gap-3 whitespace-pre-line">
-          <section><h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><ReportProse body={item.countercase} /></section>
-          <section><h3 className="type-heading">見直す条件</h3><ReportProse body={item.revisit_when} /></section>
-        </div>
+        {!item.report_context && <ReportRationale item={item} hasEvidenceLinks={hasEvidenceLinks} />}
+        <section className="grid gap-2 whitespace-pre-line"><h3 className="type-heading">見直す条件</h3><ReportProse body={item.revisit_when} /></section>
+        {item.report_context && <ReportRationale item={item} hasEvidenceLinks={hasEvidenceLinks} />}
+        <section className="grid gap-2 whitespace-pre-line"><h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="countercase" tabIndex={-1}>最大の反証</h3><ReportProse body={item.countercase} /></section>
         {evidence.length > 0 && (
           <section className="grid gap-2">
             <h3 className="scroll-mt-3 type-heading md:scroll-mt-16" id="sources" tabIndex={-1}>出典</h3>

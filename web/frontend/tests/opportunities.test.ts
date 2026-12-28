@@ -396,9 +396,9 @@ describe('published opportunities', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
     expect(headings.slice(0, 10)).toEqual([
-      '企業概要', 'マクロ・業界', '財務と成長', '評価の概要', '条件別の1株価格損益（確率未設定）', '7モデルの評価', '評価の根拠', '最大の反証', '見直す条件', '出典',
+      '企業概要', 'マクロ・業界', '財務と成長', '評価の概要', '条件別の1株価格損益（確率未設定）', '7モデルの評価', '見直す条件', '評価の根拠', '最大の反証', '出典',
     ])
-    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*沿革・理念[\s\S]*1999年に創業[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*割安の判断は保留[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*累計価格収益率（配当抜き）[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*7モデルの評価[\s\S]*今の株価を支える[\s\S]*需要が弱い場合[\s\S]*次の定期開示/)
+    expect(html).toMatch(/メーカーに検査装置を売り[\s\S]*沿革・理念[\s\S]*1999年に創業[\s\S]*設備投資の回復[\s\S]*営業利益が伸びた[\s\S]*割安の判断は保留[\s\S]*100\.00 USD[\s\S]*125 USD[\s\S]*<figure[\s\S]*累計価格収益率（配当抜き）[\s\S]*10 USD（10\.0%）[\s\S]*<\/figure>[\s\S]*7モデルの評価[\s\S]*次の定期開示[\s\S]*今の株価を支える[\s\S]*需要が弱い場合/)
     expect(html).toMatch(/<\/figure><details class="type-body"><summary[^>]*>試算の内訳（1株）<\/summary>[\s\S]*期間末価値 107 USD · 分配 3 USD[\s\S]*?<\/details>[\s\S]*最大の反証/)
     expect(html).toMatch(/企業概要<\/h3><a[^>]*href="#sources">出典へ<\/a>/)
     expect(html).toMatch(/7モデルの評価[\s\S]*<h3 class="type-heading">評価の根拠<\/h3><a[^>]*focus-visible:outline-ring[^>]*href="#countercase">反証へ<\/a><\/div><p[^>]*>既存機/)
@@ -408,6 +408,7 @@ describe('published opportunities', () => {
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
     expect(html.match(/設備投資の回復/g)).toHaveLength(1)
+    expect(html.match(/次の定期開示/g)).toHaveLength(1)
     const noMacro = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...report, gi_effect: null } }))
     expect(noMacro).not.toContain('マクロ・業界')
     const noBackground = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...report, report_context: { company_overview: '旧稿の概要', finance_and_growth: '旧稿の財務' } } }))
@@ -418,7 +419,7 @@ describe('published opportunities', () => {
     expect(oldWithMacro.match(/今の株価を支える/g)).toHaveLength(1)
     const noScenarios = renderToStaticMarkup(createElement(OpportunityDetail, { item: { ...item, scenarios: [] } }))
     expect(noScenarios).not.toMatch(/累計収益率|試算の内訳/)
-    expect(noScenarios).toMatch(/評価の概要[\s\S]*推定1株価値[\s\S]*企業と評価[\s\S]*原典の留保[\s\S]*最大の反証[\s\S]*見直す条件/)
+    expect(noScenarios).toMatch(/評価の概要[\s\S]*推定1株価値[\s\S]*企業と評価[\s\S]*原典の留保[\s\S]*見直す条件[\s\S]*最大の反証/)
     expect(noScenarios).toMatch(/企業と評価<\/h3><a[^>]*href="#sources">出典へ<\/a><a[^>]*href="#countercase">反証へ<\/a>/)
     expect(noScenarios).not.toContain('企業概要')
     expect(noScenarios).not.toContain('沿革・理念')
