@@ -207,13 +207,21 @@ export interface HoldingView {
 }
 
 /**
- * New housing units, raw nationwide monthly counts from e-Stat final prints.
+ * Nationwide raw new dwelling counts over the same three months in each year.
  */
 export interface HousingStartsComparison {
   unit: 'dwellings'
-  latest: MarketPoint
-  previous_year: MarketPoint | null
+  latest: HousingStartsPeriod
+  previous_year: HousingStartsPeriod | null
   year_on_year_pct: number | null
+}
+
+/**
+ * Three consecutive final monthly counts, retaining each original month and receipt.
+ */
+export interface HousingStartsPeriod {
+  months: MarketPoint[]
+  total_dwellings: number
 }
 
 export type Market = 'JP' | 'US'
@@ -475,7 +483,7 @@ export interface StrategyStage {
  * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 4
+  schema_version: 5
   map_revision: string
   objective: string
   map: StrategyStage[]
