@@ -411,6 +411,7 @@ def _edinet_research_evidence(
         SelectedEdinetResearchReader,
         read_annual_cash_research,
         read_edinet_pair_research,
+        read_interim_cash_research,
         read_selected_edinet_fields,
     )
     from baibai_engine.storage.objects.r2 import (
@@ -424,6 +425,19 @@ def _edinet_research_evidence(
     basis = financial.get("consolidation_basis") if isinstance(financial, dict) else None
     saved = scope.inputs.get("edinet")
     annual = _selected_annual_cash_source(financial) if include_cash and pair is None else None
+    interim = _selected_edinet_source(financial, "160") if include_cash and pair is None else None
+    if (
+        interim is not None
+        and isinstance(financial, dict)
+        and any(
+            financial.get(key) not in (None, value)
+            for key, value in (
+                ("edinet_source_period_start", interim[3]),
+                ("edinet_source_period_end", interim[4]),
+            )
+        )
+    ):
+        interim = None
     document_type = financial.get("edinet_document_type") if isinstance(financial, dict) else None
     selected = (
         _selected_edinet_source(financial, document_type)
@@ -438,6 +452,7 @@ def _edinet_research_evidence(
     bounds = None
     post_period_events_note = None
     annual_result = None
+    interim_result = None
     reason = "no_eligible_retained_source_pair"
     pair_eligible = (
         include_cash
@@ -445,7 +460,7 @@ def _edinet_research_evidence(
         and isinstance(basis, str)
         and basis in {"consolidated", "non_consolidated"}
     )
-    cash_eligible = annual is not None or pair_eligible
+    cash_eligible = annual is not None or interim is not None or pair_eligible
     if saved is not None and model is not None and (cash_eligible or selected is not None):
         try:
             if cash_eligible:
@@ -453,8 +468,9 @@ def _edinet_research_evidence(
             with ExitStack() as stack:
                 fixed = (shared_input or _EdinetResearchInput(scope, stack)).read()
                 if fixed.selected_at <= scope.evaluation_time:
+                    selected_source = selected or interim
                     reader = SelectedEdinetResearchReader(
-                        fixed.archives, selected[0] if selected else None
+                        fixed.archives, selected_source[0] if selected_source else None
                     )
                     if selected is not None and isinstance(document_type, str):
                         try:
@@ -519,6 +535,19 @@ def _edinet_research_evidence(
                         )
                         if annual_result is not None:
                             annual_result["source_selection_at"] = fixed.selected_at.isoformat()
+                    elif interim is not None:
+                        doc, submitted, interim_basis, start, end = interim
+                        interim_result = read_interim_cash_research(
+                            model.subject,
+                            reader,
+                            doc_id=doc,
+                            submitted_at=filing_submitted_at(submitted),
+                            expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
+                            basis=interim_basis,
+                            cutoff=scope.evaluation_time,
+                        )
+                        if interim_result is not None:
+                            interim_result["source_selection_at"] = fixed.selected_at.isoformat()
                     elif pair_eligible and isinstance(basis, str):
                         for kind, value in read_edinet_pair_research(
                             model.subject,
@@ -571,8 +600,13 @@ def _edinet_research_evidence(
                 else {}
             ),
             **(
+                {"reported_edinet_interim_cash_flow": interim_result}
+                if interim_result is not None
+                else {}
+            ),
+            **(
                 {"edinet_cash_flow_unavailable": reason}
-                if result is None and annual_result is None
+                if result is None and annual_result is None and interim_result is None
                 else {}
             ),
         }
