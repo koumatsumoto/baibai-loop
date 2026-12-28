@@ -250,6 +250,11 @@ def test_exact_fred_cli_requires_pair_and_uses_documented_mode(
             ),
         ),
         (
+            "economic-estat",
+            "estat-dashboard-housing-starts",
+            ("estat-dashboard-cti-household-real-2025",),
+        ),
+        (
             "economic-boj",
             "boj-tankan-lmfg",
             (

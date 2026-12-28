@@ -113,6 +113,11 @@ sources:
     provider: estat
     provider_series_id: 0004052037?cdCat01=0220&cdArea=00000&cdTab=1
     source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+  estat-dashboard-cti-household-real-2025:
+    frequency: monthly
+    provider: estat_dashboard
+    provider_series_id: '0704040300000290000'
+    source_url: https://dashboard.e-stat.go.jp/api/1.0/Json/getData?Lang=JP&IndicatorCode=0704040300000290000&Cycle=1&IsSeasonalAdjustment=2&RegionCode=00000
   estat-dashboard-housing-starts:
     frequency: monthly
     provider: estat_dashboard
