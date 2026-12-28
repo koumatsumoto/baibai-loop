@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 from baibai_engine.primitives.json import encode_json, unique_json_object
@@ -24,6 +26,14 @@ def build_parser() -> argparse.ArgumentParser:
     bind.add_argument("--serving-source", type=Path, required=True)
     bind.add_argument("--bindings", type=Path, required=True, help="private StrategyBindingPlan")
     bind.add_argument("--out", type=Path, required=True, help="new private input outside Git")
+    observe = commands.add_parser(
+        "observe-market", help="reduce the fixed economic copy into domestic market observations"
+    )
+    observe.add_argument("--db", required=True, type=Path)
+    observe.add_argument("--asof", required=True, type=date.fromisoformat)
+    observe.add_argument(
+        "--out", required=True, type=Path, help="new private observation outside Git"
+    )
     build = commands.add_parser(
         "build", help="compare a proposed rule and create a private artifact"
     )
@@ -34,6 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument(
         "--price-observation-input", type=Path, help="fixed private HistoricalPriceInput JSON"
+    )
+    build.add_argument(
+        "--market-observation", type=Path, help="fixed private MarketObservation JSON"
     )
     build.add_argument(
         "--reviews", type=Path, help="authored comparison-bound StrategyReviews JSON"
@@ -64,6 +77,13 @@ def _bind(args: argparse.Namespace) -> None:
     write_private_bytes_new(args.out, encode_json(fixed.model_dump(mode="json")).encode())
 
 
+def _observe_market(args: argparse.Namespace) -> None:
+    from baibai_engine.strategy_lab.market_observation import read_market_observation
+
+    observation = read_market_observation(args.db, as_of=args.asof)
+    write_private_bytes_new(args.out, encode_json(observation.model_dump(mode="json")).encode())
+
+
 def _build(args: argparse.Namespace) -> None:
     from baibai_engine.strategy_lab.artifact import (
         StrategyReviews,
@@ -72,6 +92,7 @@ def _build(args: argparse.Namespace) -> None:
     )
     from baibai_engine.strategy_lab.discovery_method import DiscoveryMethodInput
     from baibai_engine.strategy_lab.historical_price import read_historical_price_input
+    from baibai_engine.strategy_lab.market_observation import read_market_observation_input
     from baibai_engine.strategy_lab.source import read_strategy_input
 
     fixed = read_strategy_input(args.input)
@@ -109,6 +130,9 @@ def _build(args: argparse.Namespace) -> None:
         discovery_input=discovery,
         price_observation_input=observation,
         reviews=reviews,
+        market_observation=read_market_observation_input(args.market_observation)
+        if args.market_observation is not None
+        else None,
     )
     write_private_bytes_new(args.out, artifact_bytes(artifact))
 
@@ -119,15 +143,19 @@ def main(argv: list[str] | None = None) -> int:
         _require_private_output(args.out)
         if args.command == "bind":
             _bind(args)
+        elif args.command == "observe-market":
+            _observe_market(args)
         else:
             _build(args)
-    except (OSError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
         # Validation errors may contain private report values or identities. Do not print them.
         print("error: strategy preparation failed; check private input and output", file=sys.stderr)
         return 2
     print(
         "prepared private strategy input"
         if args.command == "bind"
+        else "prepared private market observation"
+        if args.command == "observe-market"
         else "prepared private strategy artifact"
     )
     return 0

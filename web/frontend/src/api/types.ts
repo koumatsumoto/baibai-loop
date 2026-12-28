@@ -206,7 +206,49 @@ export interface HoldingView {
   unrealized_pnl_pct: number | null
 }
 
+/**
+ * New housing units, raw nationwide monthly counts from e-Stat final prints.
+ */
+export interface HousingStartsComparison {
+  unit: 'dwellings'
+  latest: MarketPoint
+  previous_year: MarketPoint | null
+  year_on_year_pct: number | null
+}
+
 export type Market = 'JP' | 'US'
+
+/**
+ * Fixed current economic store projection; not a point-in-time reconstruction.
+ */
+export interface MarketObservation {
+  as_of: string
+  economic_sha256: string
+  series: MarketSeries[]
+  housing_starts: HousingStartsComparison | null
+}
+
+/**
+ * One actual observation and its stored receipt clock, not first public availability.
+ */
+export interface MarketPoint {
+  observed_at: string
+  value: number
+  received_at: string
+}
+
+/**
+ * At most twelve calendar months, with actual observation days and no interpolation.
+ */
+export interface MarketSeries {
+  series_id: MarketSeriesId
+  unit: MarketSeriesUnit
+  points: MarketPoint[]
+}
+
+export type MarketSeriesId = 'jp.real_consumption' | 'jp.policy_rate' | 'jp.10y'
+
+export type MarketSeriesUnit = 'index' | 'percent'
 
 export interface OpportunityEvidence {
   label: string
@@ -411,7 +453,7 @@ export interface StrategyStage {
  * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 2
+  schema_version: 3
   map_revision: string
   objective: string
   map: StrategyStage[]
@@ -421,6 +463,7 @@ export interface StrategyView {
   discovery_comparison: DiscoveryMethodComparison | null
   price_observation: HistoricalPriceObservation | null
   reviews: StrategyReviews
+  market_observation: MarketObservation | null
   generation: string
   published_at: string
 }

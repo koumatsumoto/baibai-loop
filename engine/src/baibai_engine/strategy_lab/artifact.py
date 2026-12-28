@@ -31,6 +31,7 @@ from baibai_engine.strategy_lab.historical_price import (
     HistoricalPriceObservation,
     observe_historical_prices,
 )
+from baibai_engine.strategy_lab.market_observation import MarketObservation
 from baibai_engine.strategy_lab.source import StrategyInput, StrategySourceReceipt
 
 HexDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -73,7 +74,7 @@ class _StrategyContent(BaseModel):
         extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
     )
 
-    schema_version: Literal[2]
+    schema_version: Literal[3]
     map_revision: str
     objective: str
     map: tuple[StrategyStage, ...]
@@ -83,6 +84,7 @@ class _StrategyContent(BaseModel):
     discovery_comparison: DiscoveryMethodComparison | None
     price_observation: HistoricalPriceObservation | None
     reviews: StrategyReviews
+    market_observation: MarketObservation | None
     generation: HexDigest
 
     @model_validator(mode="after")
@@ -185,6 +187,10 @@ class StrategyView(_StrategyContent):
 
     @model_validator(mode="after")
     def _validate_publication_time(self) -> Self:
+        if self.market_observation is not None and any(
+            point.received_at > self.published_at for point in self.market_observation.all_points()
+        ):
+            raise ValueError("strategy publication precedes its economic observation receipts")
         if any(
             result is not None and review is None
             for result, review in (
@@ -221,6 +227,7 @@ def build_strategy_artifact(
     discovery_input: DiscoveryMethodInput | None = None,
     price_observation_input: HistoricalPriceInput | None = None,
     reviews: StrategyReviews | None = None,
+    market_observation: MarketObservation | None = None,
 ) -> StrategyArtifact:
     """Bind strategy intent, fixed inputs and comparison to one version."""
     discovery = compare_discovery_method(discovery_input) if discovery_input is not None else None
@@ -235,7 +242,7 @@ def build_strategy_artifact(
         else StrategyReviews(policy=None, discovery=None, price_observation=None)
     )
     content = {
-        "schema_version": 2,
+        "schema_version": 3,
         "map_revision": strategy_map.revision,
         "objective": strategy_map.objective,
         "map": [stage.model_dump(mode="json") for stage in strategy_map.stages],
@@ -245,6 +252,9 @@ def build_strategy_artifact(
         "discovery_comparison": discovery.model_dump(mode="json") if discovery else None,
         "price_observation": observation.model_dump(mode="json") if observation else None,
         "reviews": reviewed.model_dump(mode="json"),
+        "market_observation": market_observation.model_dump(mode="json")
+        if market_observation is not None
+        else None,
     }
     return StrategyArtifact.model_validate(
         {
