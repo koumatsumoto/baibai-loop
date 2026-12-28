@@ -338,6 +338,11 @@ sources:
     provider: fred_csv
     provider_series_id: PPIFIS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=PPIFIS
+  fred-qjpn628bis:
+    frequency: quarterly
+    provider: fred_csv
+    provider_series_id: QJPN628BIS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=QJPN628BIS
   fred-rbjpbis:
     frequency: monthly
     provider: fred_csv
