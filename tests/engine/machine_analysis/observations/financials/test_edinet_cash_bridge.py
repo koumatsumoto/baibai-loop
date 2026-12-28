@@ -1710,6 +1710,201 @@ def _sbc_fact(context, amount):
     }
 
 
+def test_interim_only_research_keeps_current_facts_without_a_comparable_period(
+    tmp_path, monkeypatch, capsys
+):
+    # No annual original or prior comparable dates: a first consolidated
+    # period is still an independently useful current observation.
+    store, lists, native = native_edinet_store(tmp_path, monkeypatch)
+    start, end = "2026-05-01", "2027-04-30"
+    raw = body(
+        False,
+        standard="Japan GAAP",
+        basis="consolidated",
+        deis={
+            "CurrentFiscalYearEndDate": end,
+            "TypeOfCurrentPeriod": "HY",
+            "PreviousFiscalYearStartDate": "",
+            "ComparativePeriodEndDate": "",
+        },
+        extra_rows=[
+            (_SBC, "InterimDuration", "JPY", "43000000"),
+            (_SBC, "Prior1InterimDuration", "JPY", "34000000"),
+            (_LEASE, "InterimDuration", "JPY", "-220"),
+            (_NCI_DIVIDEND, "InterimDuration", "JPY", "－"),
+            ("jppfs_cor:CashAndDeposits", "InterimInstant", "JPY", "1000"),
+            ("jppfs_cor:CashAndCashEquivalents", "InterimInstant", "JPY", "200"),
+        ],
+    )
+    item = NativeArchive.from_response(H, 5, EdinetResponse(AT, raw))
+    archives = native.publish((item,))
+    snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
+    financial = GeneratedModel(
+        model_id="company_financials",
+        subject="1234",
+        calculation_revision="retained-interim-fixture",
+        payload={
+            "financial": {
+                "consolidation_basis": "non_consolidated",  # Not the selected EDINET scope.
+                "edinet_document_type": "160",
+                "edinet_source_doc_id": H,
+                "edinet_source_submit_datetime": "2026-12-05 15:00",
+                "edinet_reported_flows": {
+                    "source_doc_id": H,
+                    "period_kind": "interim",
+                    "consolidation_basis": "consolidated",
+                    "filing_fiscal_period": {"start": start, "end": end},
+                    "amounts": {"operating_cash_flow": 70},
+                },
+            }
+        },
+    )
+    g = generation()
+    g = g.model_copy(
+        update={
+            "as_of": AT.date(),
+            "evaluation_time": AT,
+            "inputs": {**g.inputs, "edinet": snapshot},
+            "subject_plan": fixture_plan((financial,)),
+            "models": (financial,),
+        }
+    )
+    db = tmp_path / "runs.sqlite"
+    publish_generation(g, path=db)
+    reads, decodes = [], []
+    get, decode = store.get_bytes, owner.read_csv_zip_rows
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    def tracked_decode(raw):
+        decodes.append(raw)
+        return decode(raw)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr(owner, "read_csv_zip_rows", tracked_decode)
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--subject",
+        "1234",
+        "--runs-path",
+        str(db),
+        "--generation-id",
+        g.generation_id,
+        "--model",
+        "company_financials",
+    ]
+    db_before = db.read_bytes()
+    assert main(args) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert reads == decodes == []
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    after = json.loads(capsys.readouterr().out)
+    supplemental = after.pop("reported_edinet_interim_cash_flow")
+    assert after == {**before, "supplemental_edinet_cash_flow": None}
+    assert len(reads) == len(decodes) == 1
+    assert reads[0].endswith(item.metadata.sha256 + ".zip")
+    assert supplemental["source"] == {
+        **item.metadata.model_dump(mode="json"),
+        "submitted_at": "2026-12-05T15:00:00+09:00",
+    }
+    assert supplemental["source_selection_at"] == AT.isoformat()
+    assert supplemental["consolidation_basis"] == "consolidated"
+    assert supplemental["read_semantics"] == "reported_interim_period_not_ttm_or_distributable_cash"
+    assert supplemental["period"] == {
+        "start": start,
+        "end": "2026-10-31",
+        "context": "InterimDuration",
+        "reported_share_based_compensation_facts": [_sbc_fact("InterimDuration", 43_000_000)],
+        "reported_financing_cash_facts": [_financing_fact(_LEASE, "InterimDuration", -220)],
+    }
+    assert supplemental["reported_cash_balance_evidence"]["measurement_date"] == "2026-10-31"
+    assert [f["amount_jpy"] for f in supplemental["reported_cash_balance_evidence"]["facts"]] == [
+        1000,
+        200,
+    ]
+    assert "arithmetic_fcf" not in supplemental
+    assert "ttm_start" not in supplemental
+    assert "comparative_interim" not in supplemental
+    raw_args = ["--edinet-source-field", _SBC, "InterimDuration"]
+    reads.clear()
+    decodes.clear()
+    assert main([*args, *raw_args]) == 0
+    raw_only = json.loads(capsys.readouterr().out)
+    fields = raw_only.pop("reported_edinet_source_fields")
+    assert raw_only == before
+    assert fields["fields"][0]["rows"][0]["raw_value"] == "43000000"
+    assert len(reads) == len(decodes) == 1
+    reads.clear()
+    decodes.clear()
+    assert main([*args, *raw_args, "--edinet-cash-flow"]) == 0
+    both = json.loads(capsys.readouterr().out)
+    assert both.pop("reported_edinet_source_fields") == fields
+    assert both.pop("reported_edinet_interim_cash_flow") == supplemental
+    assert both == after
+    assert len(reads) == len(decodes) == 1
+    assert db.read_bytes() == db_before
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "wrong_scope",
+        "missing_end",
+        "annual_end",
+        "wrong_period",
+        "amended",
+        "future_receipt",
+        "before_submission",
+    ],
+)
+def test_interim_only_research_requires_selected_current_source_scope(tmp_path, monkeypatch, case):
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    raw = body(
+        False,
+        standard="Japan GAAP",
+        basis="consolidated",
+        deis={
+            "CurrentFiscalYearEndDate": "2027-04-30",
+            "TypeOfCurrentPeriod": "FY" if case == "wrong_period" else "HY",
+            "CurrentPeriodEndDate": ""
+            if case == "missing_end"
+            else "2027-04-30"
+            if case == "annual_end"
+            else "2026-10-31",
+            "AmendmentFlag": "true" if case == "amended" else "false",
+        },
+    )
+    receipt_at = (
+        AT + timedelta(days=1)
+        if case == "future_receipt"
+        else AT - timedelta(days=10)
+        if case == "before_submission"
+        else AT
+    )
+    item = NativeArchive.from_response(H, 5, EdinetResponse(receipt_at, raw))
+    archives = native.publish((item,))
+    reader = owner.SelectedEdinetResearchReader(archives, H)
+    assert (
+        owner.read_interim_cash_research(
+            "1234",
+            reader,
+            doc_id=H,
+            submitted_at=AT - timedelta(days=5),
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis="non_consolidated" if case == "wrong_scope" else "consolidated",
+            cutoff=AT,
+        )
+        is None
+    )
+
+
 def test_shinobu_reported_share_compensation_keeps_each_period_without_changing_fcf(
     tmp_path, monkeypatch
 ):

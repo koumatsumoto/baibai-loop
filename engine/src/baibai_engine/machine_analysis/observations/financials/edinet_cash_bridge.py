@@ -685,6 +685,7 @@ def _periods(
     annual: bool,
     basis: str,
     include_comparative_annual: bool = False,
+    include_comparative_interim: bool = True,
 ) -> (
     tuple[
         str,
@@ -792,10 +793,15 @@ def _periods(
     else:
         values = [
             period("InterimDuration", "CurrentFiscalYearStartDate", "CurrentPeriodEndDate"),
-            period(
-                "Prior1InterimDuration", "PreviousFiscalYearStartDate", "ComparativePeriodEndDate"
-            ),
         ]
+        if include_comparative_interim:
+            values.append(
+                period(
+                    "Prior1InterimDuration",
+                    "PreviousFiscalYearStartDate",
+                    "ComparativePeriodEndDate",
+                )
+            )
     note: dict[str, object] | None = None
     current = values[0]
     # Preserve the proven current consolidated JP half-year note verbatim.
@@ -936,6 +942,65 @@ def read_annual_cash_research(
             else {}
         ),
         "read_semantics": "reported_annual_period_not_ttm_or_distributable_cash",
+    }
+
+
+def read_interim_cash_research(
+    ticker: str,
+    reader: SelectedEdinetResearchReader,
+    *,
+    doc_id: str,
+    submitted_at: datetime,
+    expected_period: tuple[date, date],
+    basis: str,
+    cutoff: datetime,
+) -> dict[str, object] | None:
+    """Current selected half-year facts, without assuming a comparable annual operand."""
+    # Reuse the exact selected-source admission (including dates, amendment,
+    # receipt, identity and scope), even when no raw fields were requested.
+    selected = read_selected_edinet_fields(
+        ticker,
+        reader,
+        doc_id=doc_id,
+        document_type="160",
+        submitted_at=submitted_at,
+        expected_period=expected_period,
+        basis=basis,
+        cutoff=cutoff,
+        requests=(),
+    )
+    if selected is None or selected["reported_current_period_end"] is None:
+        return None
+    receipt = reader.archives.metadata(doc_id, 5)
+    assert receipt is not None
+    parsed = _periods(
+        reader.read(doc_id),
+        ticker,
+        Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at),
+        annual=False,
+        basis=basis,
+        include_comparative_interim=False,
+    )
+    if parsed is None or parsed[2] is None:
+        return None
+    period = parsed[2][0]
+    details = _period_payload(period)
+    # As in the annual-only path, the current L2 amounts are not repeated.
+    del details["amounts"], details["reported_cash_facts"]
+    return {
+        "ticker": ticker,
+        "issuer": parsed[0],
+        "accounting_standard": parsed[1],
+        "consolidation_basis": basis,
+        "currency": "JPY",
+        "source": selected["source"],
+        "period": details,
+        **(
+            {"reported_cash_balance_evidence": parsed[3].model_dump(mode="json", exclude_none=True)}
+            if parsed[3] is not None
+            else {}
+        ),
+        "read_semantics": "reported_interim_period_not_ttm_or_distributable_cash",
     }
 
 
