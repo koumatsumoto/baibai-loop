@@ -233,34 +233,54 @@ def test_exact_fred_cli_requires_pair_and_uses_documented_mode(
 
 
 @pytest.mark.parametrize(
-    "new_sources",
+    ("group", "retained_source", "new_sources"),
     [
-        ("estat-dashboard-housing-starts",),
         (
-            "estat-dashboard-housing-starts-owner-occupied",
-            "estat-dashboard-housing-starts-rental",
-            "estat-dashboard-housing-starts-for-sale",
+            "economic-estat",
+            None,
+            ("estat-dashboard-housing-starts",),
+        ),
+        (
+            "economic-estat",
+            "estat-dashboard-housing-starts",
+            (
+                "estat-dashboard-housing-starts-owner-occupied",
+                "estat-dashboard-housing-starts-rental",
+                "estat-dashboard-housing-starts-for-sale",
+            ),
+        ),
+        (
+            "economic-boj",
+            "boj-tankan-lmfg",
+            (
+                "boj-tankan-sme-funding-position",
+                "boj-tankan-sme-lending-attitude",
+            ),
         ),
     ],
 )
-def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
-    tmp_path, setup, monkeypatch, new_sources
+def test_expanded_day_plan_is_issued_from_unchanged_economic_canonical(
+    tmp_path, setup, monkeypatch, group, retained_source, new_sources
 ):
     from baibai_engine.data_collection.receipts.native_sources import planning_inputs
 
-    group = "economic-estat"
-    total = "estat-dashboard-housing-starts"
     store, _, _ = setup
     tables = planning_inputs._DAY_INPUTS[group]
     old_tables = tuple(item for item in tables if item[0] not in new_sources)
     assert len(old_tables) + len(new_sources) == len(tables)
-    if total not in new_sources:
-        stage(tmp_path, store, name="total", source=total, group="estat")
+    if retained_source is not None:
+        stage(
+            tmp_path,
+            store,
+            name="retained",
+            source=retained_source,
+            group=group.removeprefix("economic-"),
+        )
     old_path = tmp_path / "prior.sqlite"
     # The previous release had no coverage tables for the new sources.
     with monkeypatch.context() as old:
         old.setitem(planning_inputs._DAY_INPUTS, group, old_tables)
-        initial = run(tmp_path, setup, "before-housing")
+        initial = run(tmp_path, setup, "before-expansion")
         load_input(store, group, old_path, tmp_path / "prior")
     assert group in initial["inputs_updated"]
     canonical = store.values["indicators.sqlite"]
@@ -268,7 +288,7 @@ def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
         load_input(store, group, tmp_path / "obsolete.sqlite", tmp_path / "obsolete")
 
     # Use the same normal publication owner, not a new input writer or an old-plan fallback.
-    after = run(tmp_path, setup, "with-housing")
+    after = run(tmp_path, setup, "expanded")
     assert after["l1_sealed"]
     assert after["canonical_generations"] == initial["canonical_generations"]
     assert store.values["indicators.sqlite"] == canonical
@@ -283,10 +303,13 @@ def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
         for _, table in old_tables:
             query = f"SELECT observed_at FROM {table} ORDER BY observed_at"
             assert conn.execute(query).fetchall() == prior.execute(query).fetchall()
-        if total not in new_sources:
-            assert conn.execute(f"SELECT observed_at FROM {table_map[total]}").fetchall() == [
-                (DAY.isoformat(),)
-            ]
+        for metadata in ("economic_source_runs", *planning_inputs.store.CONFIRMATION_TABLES):
+            query = f"SELECT * FROM {metadata} ORDER BY rowid"
+            assert conn.execute(query).fetchall() == prior.execute(query).fetchall()
+        if retained_source is not None:
+            assert conn.execute(
+                f"SELECT observed_at FROM {table_map[retained_source]}"
+            ).fetchall() == [(DAY.isoformat(),)]
     unchanged = run(tmp_path, setup, "again")
     assert unchanged["inputs_updated"] == []
     assert group in unchanged["inputs_reused"]

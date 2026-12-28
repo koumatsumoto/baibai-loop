@@ -35,6 +35,8 @@ _DAY_INPUTS = {
         "boj-reri",
         "boj-tankan-lmfg",
         "boj-tankan-lnonmfg",
+        "boj-tankan-sme-funding-position",
+        "boj-tankan-sme-lending-attitude",
         "boj-timeseries-strdclucon",
     ),
     "economic-umich_sca": (("umich-sca-ics", "economic_umich_input_days"),),
