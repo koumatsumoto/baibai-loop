@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { UnpublishedViewError } from './client'
 import { readableDashboard } from './dashboard'
@@ -16,26 +16,47 @@ function readFailure(reason: unknown): string {
 function useDashboardRead(setDisplayed: SetDisplayedDates) {
   const [data, setData] = useState<DashboardView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(true)
+  // The request owner also guards two clicks before React disables the button.
+  const active = useRef<{ scope: ReturnType<typeof pageReads>; pending: boolean } | null>(null)
 
-  useEffect(() => {
-    const { read, cancel } = pageReads()
-    setDisplayed({ source: 'dashboard', dates: {} })
-    read<DashboardView>('/api/dashboard', value => {
+  const startRead = useCallback((previous: DashboardView | null) => {
+    if (active.current?.pending) return false
+    active.current?.scope.cancel()
+    const request = { scope: pageReads(), pending: true }
+    active.current = request
+    // Keep the data and its dates from the last accepted response while refreshing.
+    if (previous === null) setDisplayed({ source: 'dashboard', dates: {} })
+    const finish = () => { request.pending = false; setPending(false) }
+    request.scope.read<DashboardView>('/api/dashboard', value => {
       if (!readableDashboard(value)) {
-        setDisplayed({ source: 'dashboard', dates: dashboardDateFailure() })
+        if (previous === null) setDisplayed({ source: 'dashboard', dates: dashboardDateFailure() })
         setError('資産状況の表示データが不正です。')
+        finish()
         return
       }
       setDisplayed({ source: 'dashboard', dates: dashboardDates(value) })
       setData(value)
+      setError(null)
+      finish()
     }, reason => {
-      setDisplayed({ source: 'dashboard', dates: dashboardDateFailure(reason) })
+      if (previous === null) setDisplayed({ source: 'dashboard', dates: dashboardDateFailure(reason) })
       setError(readFailure(reason))
+      finish()
     })
-    return () => { cancel(); setDisplayed() }
+    return true
   }, [setDisplayed])
 
-  return { data, error }
+  useEffect(() => {
+    startRead(null)
+    return () => {
+      active.current?.scope.cancel()
+      active.current = null
+      setDisplayed()
+    }
+  }, [setDisplayed, startRead])
+
+  return { data, error, pending, refresh: () => { if (startRead(data)) setPending(true) } }
 }
 
 const DashboardReadContext = createContext<ReturnType<typeof useDashboardRead> | undefined>(undefined)
