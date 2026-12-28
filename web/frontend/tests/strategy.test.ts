@@ -553,17 +553,12 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(onePeriodHtml).not.toContain('前年同期比')
   })
 
-  it('temporarily displays actual v5 without manufacturing household comparison', () => {
+  it('refuses the retired v5 wire instead of manufacturing a household comparison', () => {
     const { household_consumption: _, ...previous } = market
     const v5 = { ...synthetic, schema_version: 5, market_observation: previous }
-    const view = parseStrategyView(v5)
-    expect(view.schema_version).toBe(5)
-    expect(view.generation).toBe(synthetic.generation)
-    expect(view.market_observation).toEqual(market)
-    const html = render(createElement(StrategyMap, { view }))
-    expect(html).toContain('実質消費活動指数')
-    expect(html).not.toContain('共通起点')
+    expect(() => parseStrategyView(v5)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v5, market_observation: paired })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v5, market_observation: null })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v5, schema_version: 6 })).toThrow('Invalid strategy view')
   })
 

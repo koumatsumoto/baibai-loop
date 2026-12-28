@@ -1008,8 +1008,6 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 異なる経済正本の観測値を一つのSHAの下に継ぎ足さない。
 
-消費動向の比較を追加する初回だけ、旧schema 5を読める状態で受入済みの同じ固定入力・レビューと新しい経済縮約を用意し、新しいWebの配備確認後に旧配信本文SHAを前提としてschema 6を同じキーへ公開する。移行中の旧配信は消費活動指数単独のまま表示し、CTIを補わない。nativeと認証済みHTTP本文を照合した後、一時readerを削除する。別キー配信や恒久的な互換処理は行わない。
-
 ```bash
 uv run --offline --no-sync baibai-engine strategy observe-market \
   --db "${LOCAL_INDICATORS_COPY:?}" --asof "${ASOF:?}" --out "$PRIVATE_MARKET_OBSERVATION"
