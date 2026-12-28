@@ -2,7 +2,7 @@
 
 import json
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from tests.engine.machine_analysis.generation.test_economic_fixed_inputs import (
@@ -16,6 +16,7 @@ from tests.helpers.r2_store import MemoryR2Store, expect_parallel_reads
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
 )
+from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation.economic_inputs import rebuild_economic_input
 from baibai_engine.storage.objects.r2 import LakePublishError
@@ -23,6 +24,17 @@ from baibai_engine.storage.objects.r2 import LakePublishError
 
 def seed_months(path):
     with closing(initialize_database(path)) as connection, connection:
+        # Three retained receipt clocks force external blocks, regardless of row count.
+        # These tests intentionally exercise external transport rather than inline encoding.
+        for year in (2023, 2024, 2025):
+            for month in (1, 2):
+                store_snapshot(
+                    connection,
+                    source_id="fred-payems",
+                    observed_at=date(year, month, 1),
+                    fetched_at=CLOCK - timedelta(minutes=3 - month),
+                    records=[{"PAYEMS": str(100000 + month)}],
+                )
         confirm_source_response(
             connection,
             source_id="fred-payems",

@@ -339,7 +339,7 @@ def test_evicted_block_is_read_remotely_and_remote_failure_is_not_hidden(
     tmp_path, monkeypatch, remote_damage
 ):
     path = tmp_path / "economic.sqlite"
-    seed(path)
+    seed_months(path)
     store = MemoryR2Store()
     session = inputs.EconomicInputSession(store)
     saved = retain(session, path)
@@ -372,7 +372,7 @@ def test_evicted_block_is_read_remotely_and_remote_failure_is_not_hidden(
 
 def test_new_session_cannot_hide_changed_remote_bytes_with_prior_session_cache(tmp_path):
     path = tmp_path / "economic.sqlite"
-    seed(path)
+    seed_months(path)
     store = MemoryR2Store()
     first = inputs.EconomicInputSession(store)
     saved = retain(first, path)

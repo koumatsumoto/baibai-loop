@@ -33,7 +33,7 @@ def _clock_text(value: int) -> str:
 
 def inline_year(name: str, rows: dict[str, list[_Receipt]]) -> str | None:
     """Admission depends only on this original block, never on other blocks or a prior run."""
-    if rows["documents"] or len(rows["records"]) < 32:
+    if rows["documents"] or not rows["records"]:
         return None
     source, _, year = name.rpartition("/")
     if not (len(year) == 4 and year.isascii() and year.isdecimal() and year != "0000"):
