@@ -17,11 +17,11 @@ from uuid import UUID
 
 from httpx2 import BaseTransport, Request, Response, StreamError, TransportError
 
+from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.primitives.json import canonical_json
 
 _ACCEPT = "application/json"
 _ENCODING = "identity"
-_MAX_BODY_BYTES = 64 * 1024 * 1024  # This collector's buffer limit, not SEC's coverage.
 _TIMEOUT = {"connect": 10.0, "read": 20.0, "write": 10.0, "pool": 10.0}
 _CONTACT = re.compile(
     r"[A-Za-z0-9_+%\-]+(?:\.[A-Za-z0-9_+%\-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
@@ -743,7 +743,7 @@ def _read_raw(response: Response) -> tuple[bytes, _TransferFailure | None]:
     body = bytearray()
     try:
         for chunk in response.iter_raw():
-            space = _MAX_BODY_BYTES - len(body)
+            space = SEC_ORIGINAL_MAX_BYTES - len(body)
             if len(chunk) > space:
                 body.extend(chunk[:space])
                 # Close while the raw iterator is still held, not from its finalizer.

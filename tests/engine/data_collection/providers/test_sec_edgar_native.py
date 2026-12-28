@@ -6,8 +6,10 @@ from uuid import UUID
 import pytest
 from botocore.exceptions import NoCredentialsError, ReadTimeoutError
 from compression import zstd
+from pydantic import ValidationError
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 
+from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.data_collection.providers import sec_edgar_native
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
@@ -55,6 +57,20 @@ def _receipt(url, body, *, sequence=0, headers=()):
         receipt_id=f"fixture:{sequence}",
         headers=headers,
     )
+
+
+def test_original_receipt_and_read_share_finite_size_limit():
+    receipt = _receipt(FILING, b"original")
+    assert (
+        SecRawReceipt.model_validate(receipt.model_dump() | {"size": SEC_ORIGINAL_MAX_BYTES}).size
+        == SEC_ORIGINAL_MAX_BYTES
+    )
+    with pytest.raises(ValidationError):
+        SecRawReceipt.model_validate(receipt.model_dump() | {"size": SEC_ORIGINAL_MAX_BYTES + 1})
+    with pytest.raises(ValueError, match="invalid SEC original size"):
+        read_sec_original(
+            _Store(), body_sha256=receipt.body_sha256, size=SEC_ORIGINAL_MAX_BYTES + 1
+        )
 
 
 def test_keeps_exact_original_and_clock_of_each_distinct_capture():

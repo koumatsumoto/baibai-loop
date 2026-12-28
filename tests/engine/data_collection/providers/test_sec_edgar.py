@@ -259,7 +259,7 @@ def test_no_receipt_or_clock_is_invented_if_no_response_arrives() -> None:
 
 
 def test_limit_is_an_explicit_truncation_not_a_success(monkeypatch) -> None:
-    monkeypatch.setattr(sec_edgar, "_MAX_BODY_BYTES", len(_FACTS))
+    monkeypatch.setattr(sec_edgar, "SEC_ORIGINAL_MAX_BYTES", len(_FACTS))
     wanted = SecEdgarQuery("companyfacts", "10789")
     just_at_cap = _capture(wanted, lambda _: _response(_FACTS))
     beyond_cap = _capture(wanted, lambda _: _response(_FACTS + b" "))
@@ -350,7 +350,7 @@ def test_stopping_at_body_limit_closes_without_leaking_transport_exception(
 ) -> None:
     unraisable = []
     monkeypatch.setattr(sys, "unraisablehook", unraisable.append)
-    monkeypatch.setattr(sec_edgar, "_MAX_BODY_BYTES", len(_FACTS))
+    monkeypatch.setattr(sec_edgar, "SEC_ORIGINAL_MAX_BYTES", len(_FACTS))
     raw = Response(200, stream=_BrokenCloseWire())
     outcome = _capture(SecEdgarQuery("companyfacts", "10789"), lambda _: raw)
     gc.collect()
