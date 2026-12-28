@@ -539,6 +539,20 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.
 
 グループ一覧は `uv run baibai-jobs acquire-economic groups`。手動取得は指定しなければ実行作成日の日本日付が基準。過去の日付を照会できる取得元に限り、必要なら `-f asof=YYYY-MM-DD` を加える。手元の作業用DBで全履歴が必要な場合だけ `uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。
 
+手動FRED取得の採用を共通日次より先に必要とする場合、取得実行の固定受領結果にある `stage_id` と `manifest_sha256` の組を指定する。全経済受領の事前一覧は不要。通常の共有leaseを使い、処理先と出力DBは新しい私有パスにする。
+
+```bash
+integrate_selected_fred() {
+  uv run --offline --no-sync python -m baibai_jobs.integration.economic_sources \
+    --asof "${ASOF:?}" --directory "${PRIVATE_INTEGRATION_DIR:?}" \
+    --db "${PRIVATE_ECONOMIC_DB:?}" --lease-handle "$PUBLICATION_LEASE_HANDLE" \
+    --fred-handoff "${FRED_STAGE_ID:?}" "${FRED_MANIFEST_SHA256:?}"
+}
+with_publication_lease integrate_selected_fred
+```
+
+現行FRED受領だけから元の採用順を確かめ、指定した組が先頭の有効な未確定受領でなければ正本を取得する前に止まる。先行・順序不明・遅着・別版・確定済みを飛ばして適用しない。後続FREDと他グループの受領は通常処理に残す。正本と受領確定、全グループの次回入力は[通常の経済単独公開](#経済単独公開と失敗再開)と同じ手順で確認する。L2・銘柄評価は更新しない。
+
 H.15は[FRBのXML](https://www.federalreserve.gov/releases/h15/)を1回取得し、必要な観測日だけ保存する。旧CSVは当時の出典で読み、空・HTML・拒否を別経路で埋めない。
 
 取得窓と確認はsource別[policy](../engine/src/baibai_engine/data_collection/acquisition/policy.py)に従い、欠落を空seedで埋めず一律の短期窓へ狭めない。FRED全CSVとBOJ四半期APIは窓を狭めても通信は減らない。窓外の返却も保存し、日付の穴ごとに同じ応答を取り直さない。FREDの有効な完全CSVから消えた既知日は、元の受領を残して現行値を欠測とする。BOJ四半期で未返却の期は保存済みの行と受領時刻を保ち、明示 `null` と区別する。提供元の撤回や全履歴の充足は断定しない。期間指定できる取得元の `history_recovery_required` は別の有限期間または全履歴で回復する。

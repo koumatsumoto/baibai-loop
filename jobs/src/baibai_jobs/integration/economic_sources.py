@@ -36,6 +36,7 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     RemoteObject,
 )
+from baibai_engine.storage.snapshots.keys import validate_sha256
 from baibai_engine.storage.snapshots.sources import sha256_file, upload_checksums
 from baibai_engine.storage.sqlite.merge import MergeError
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
@@ -43,6 +44,7 @@ from baibai_jobs.acquisition.economic_input_retirement import (
     EconomicRetirementDeferred,
     temporary_economic_input_failure,
 )
+from baibai_jobs.acquisition.economic_staging import FRED_HANDOFF_NAMESPACE, stage_prefix
 from baibai_jobs.acquisition.market_context import validate_packet
 from baibai_jobs.acquisition.receipts import (
     ReceiptStore,
@@ -60,6 +62,29 @@ KEY = "indicators.sqlite"
 
 class EconomicIntegrationStore(PinnedDownloadStore, ReceiptStore, Protocol):
     """Read mutable canonical bytes and consume fixed source handoffs."""
+
+
+class FredSelectionError(ValueError):
+    """The requested fixed receipt cannot be selected without bypassing its source order."""
+
+
+def _selected_handoffs(
+    store: ReceiptStore, fred_handoff: tuple[str, str] | None
+) -> list[dict[str, object]]:
+    if fred_handoff is None:
+        return available_handoffs(store, market=False)
+    entries = available_handoffs(store, source="economic-fred_csv", market=False)
+    # An invalid manifest/marker may have no known clock or even a wrong declared source.
+    if any(entry.get("invalid") and "started_at" not in entry for entry in entries):
+        raise FredSelectionError("FRED receipt ordering is unresolved; use normal recovery")
+    if (
+        not entries
+        or (entries[0]["stage_id"], entries[0]["manifest_sha256"]) != fred_handoff
+        or entries[0].get("invalid")
+        or entries[0].get("late_before_integrated")
+    ):
+        raise FredSelectionError("selected FRED receipt is not the first valid pending handoff")
+    return entries[:1]
 
 
 def _read(store: PinnedDownloadStore, path: Path) -> RemoteObject:
@@ -109,17 +134,22 @@ def integrate(
     asof: date,
     lease_handle: Path,
     log_publication: bool = False,
+    fred_handoff: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     """Resume from originals; deduplicated unsealed rechecks may need explicit review."""
     if database.exists():
         raise FileExistsError("economic integration requires a fresh execution output")
+    if fred_handoff is not None:
+        stage_id, digest = fred_handoff
+        stage_prefix(stage_id, namespace=FRED_HANDOFF_NAMESPACE)
+        validate_sha256(digest)
     handle = _load_handle(lease_handle)
     verify_held(store, handle)
     # A new attempt cannot collide with an interrupted input's immutable manifest.
     identity = uuid.uuid4().hex
     work = directory / identity
     work.mkdir(parents=True, exist_ok=False)
-    entries = available_handoffs(store, market=False)
+    entries = _selected_handoffs(store, fred_handoff)
     write_json_atomic(work / "plan.json", {"handoffs": entries})
     base = work / "base.sqlite"
     original = _read(store, base)
@@ -321,6 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--asof", type=date.fromisoformat, required=True)
     parser.add_argument("--lease-handle", type=Path, required=True)
+    parser.add_argument(
+        "--fred-handoff",
+        nargs=2,
+        metavar=("STAGE_ID", "MANIFEST_SHA256"),
+        help="integrate only the exact first pending live FRED handoff under the same lease",
+    )
     return parser
 
 
@@ -335,9 +371,15 @@ def main(argv: list[str] | None = None) -> int:
             asof=args.asof,
             lease_handle=args.lease_handle,
             log_publication=True,
+            fred_handoff=(args.fred_handoff[0], args.fred_handoff[1])
+            if args.fred_handoff is not None
+            else None,
         )
         print(json.dumps(report, sort_keys=True))
         return 0
+    except FredSelectionError as error:
+        print(f"FRED handoff not selected: {error}", file=sys.stderr)
+        return 1
     except Exception as error:
         print(
             f"economic L1 integration failed: {type(error).__name__}; "
