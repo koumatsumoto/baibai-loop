@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from datetime import date
@@ -11,12 +12,19 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.data_collection.catalog import SourceDefinition, load_sources
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
+from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
+    SeriesDefinition,
+)
 from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
     load_definitions,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.estat import estat_values
+from baibai_engine.machine_analysis.observations.economic_indicators.native import (
+    read_native_series,
+)
 from baibai_engine.machine_analysis.observations.economic_indicators.observations import (
     ObservationRecord,
 )
@@ -28,6 +36,10 @@ from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.storage.snapshots.sources import sha256_file
 
 _HOUSING_SOURCE = "estat-dashboard-housing-starts"
+_PROPERTY_SOURCE = "fred-qjpn628bis"
+_LOAN_SOURCE = "boj-new-long-loan-rate"
+# BIS changed from urban residential land to residential property in 2008 Q2.
+_PROPERTY_BASIS_START = date(2008, 4, 1)
 type MarketSeriesId = Literal["jp.real_consumption", "jp.policy_rate", "jp.10y"]
 type MarketSeriesUnit = Literal["index", "percent"]
 _SERIES: tuple[tuple[MarketSeriesId, MarketSeriesUnit], ...] = (
@@ -92,17 +104,76 @@ class HousingStartsComparison(BaseModel):
             self.latest.observed_at, -12
         ):
             raise ValueError("housing starts comparison must use the same month a year earlier")
-        if self.year_on_year_pct != _housing_yoy(self.latest, self.previous_year):
+        if self.year_on_year_pct != _percent_change(self.latest, self.previous_year):
             raise ValueError("housing starts year-on-year must follow the same-month counts")
         return self
 
 
-def _housing_yoy(latest: MarketPoint, previous: MarketPoint | None) -> float | None:
+def _percent_change(latest: MarketPoint, previous: MarketPoint | None) -> float | None:
     return (
         100 * (latest.value / previous.value - 1)
         if previous is not None and previous.value > 0
         else None
     )
+
+
+class ResidentialPriceComparison(BaseModel):
+    """BIS nationwide nominal residential property index, not transaction volume."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    unit: Literal["nominal_index_2010_100"]
+    latest: MarketPoint
+    previous_year: MarketPoint | None
+    year_on_year_pct: float | None
+
+    @model_validator(mode="after")
+    def same_quarter(self) -> Self:
+        for point in (self.latest, self.previous_year):
+            if point is not None and (
+                point.observed_at < _PROPERTY_BASIS_START
+                or point.observed_at.day != 1
+                or point.observed_at.month not in (1, 4, 7, 10)
+                or point.value <= 0
+            ):
+                raise ValueError("residential prices require the same modern quarterly index")
+        _require_previous_year(self.latest, self.previous_year)
+        if self.year_on_year_pct != _percent_change(self.latest, self.previous_year):
+            raise ValueError("residential prices require a same-quarter year-on-year change")
+        return self
+
+
+class NewLongTermLoanRateComparison(BaseModel):
+    """BOJ weighted average annual rate of new long-term loans, not issuer debt costs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    unit: Literal["annual_percent"]
+    latest: MarketPoint
+    previous_year: MarketPoint | None
+    year_on_year_pp: float | None
+
+    @model_validator(mode="after")
+    def same_month(self) -> Self:
+        if any(
+            point.observed_at.day != 1
+            for point in (self.latest, self.previous_year)
+            if point is not None
+        ):
+            raise ValueError("new long-term loan rates require monthly observations")
+        _require_previous_year(self.latest, self.previous_year)
+        if self.year_on_year_pp != _rate_change(self.latest, self.previous_year):
+            raise ValueError("loan rates require a year-on-year percentage-point difference")
+        return self
+
+
+def _require_previous_year(latest: MarketPoint, previous: MarketPoint | None) -> None:
+    if previous is not None and previous.observed_at != add_months_clamped(latest.observed_at, -12):
+        raise ValueError("market comparison requires the same period a year earlier")
+
+
+def _rate_change(latest: MarketPoint, previous: MarketPoint | None) -> float | None:
+    return latest.value - previous.value if previous is not None else None
 
 
 class MarketObservation(BaseModel):
@@ -114,6 +185,8 @@ class MarketObservation(BaseModel):
     economic_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
     series: tuple[MarketSeries, ...]
     housing_starts: HousingStartsComparison | None
+    residential_price: ResidentialPriceComparison | None
+    new_long_term_loan_rate: NewLongTermLoanRateComparison | None
 
     @model_validator(mode="after")
     def fixed_series(self) -> Self:
@@ -124,14 +197,18 @@ class MarketObservation(BaseModel):
         return self
 
     def all_points(self) -> tuple[MarketPoint, ...]:
-        housing = self.housing_starts
         return (
             *(point for item in self.series for point in item.points),
-            *((housing.latest,) if housing is not None else ()),
             *(
-                (housing.previous_year,)
-                if housing is not None and housing.previous_year is not None
-                else ()
+                point
+                for comparison in (
+                    self.housing_starts,
+                    self.residential_price,
+                    self.new_long_term_loan_rate,
+                )
+                if comparison is not None
+                for point in (comparison.latest, comparison.previous_year)
+                if point is not None
             ),
         )
 
@@ -147,17 +224,69 @@ def _monthly_tail(rows: Sequence[ObservationRecord], *, first: date) -> tuple[Ma
     return tuple(tails[key] for key in sorted(tails))
 
 
+def _year_pair(
+    connection: sqlite3.Connection,
+    source: SourceDefinition,
+    *,
+    provider: str,
+    code: str,
+    frequency: str,
+    unit: MarketSeriesUnit,
+    as_of: date,
+    lower_bound: date | None = None,
+    expected_boj_unit: str | None = None,
+) -> tuple[MarketPoint, MarketPoint | None] | None:
+    """Read a named research-only source using the same native interpreter as L2."""
+    if (source.provider, source.provider_series_id, source.frequency) != (
+        provider,
+        code,
+        frequency,
+    ):
+        raise ValueError("market observation source definition differs")
+    # The latest quarter/month can be delayed; bound the read without filling gaps.
+    first = add_months_clamped(as_of.replace(day=1), -23)
+    if lower_bound is not None:
+        first = max(first, lower_bound)
+    if first > as_of:
+        return None
+    definition = SeriesDefinition(
+        series_id=source.source_id,
+        name=source.source_id,
+        category="strategy",
+        geography="JP",
+        frequency=frequency,
+        unit=unit,
+        provider=provider,
+        reading_key=code,
+        source_id=source.source_id,
+        source_url=source.source_url,
+    )
+    points = tuple(
+        MarketPoint(observed_at=row.observed_at, value=row.value, received_at=row.vintage_at)
+        for row in read_native_series(
+            connection, definition, start=first, end=as_of, expected_boj_unit=expected_boj_unit
+        )
+        if row.vintage_at is not None
+    )
+    if not points:
+        return None
+    latest = points[-1]
+    prior_day = add_months_clamped(latest.observed_at, -12)
+    return latest, next((point for point in points if point.observed_at == prior_day), None)
+
+
 def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
     """Reduce the retained, verified economic copy in one read-only transaction.
 
-    The current registered reader supplies rates and consumption. Housing is
-    research-only L1; use the same native e-Stat final-cell interpretation
-    without adding it to the L2 registry or the daily generation.
+    The current registered reader supplies rates and consumption. Housing,
+    property prices and new-loan rates are research-only L1; use existing
+    native interpreters without adding to the L2 registry or daily generation.
     """
     if not path.is_file():
         raise FileNotFoundError(path)
     first = add_months_clamped(as_of.replace(day=1), -11)
     definitions = load_definitions()
+    sources = load_sources()
     by_id = definitions.by_id()
     series = []
     with closing(open_read_only_connection(path)) as connection:
@@ -213,10 +342,55 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 unit="dwellings",
                 latest=latest,
                 previous_year=previous[0] if previous else None,
-                year_on_year_pct=_housing_yoy(latest, previous[0] if previous else None),
+                year_on_year_pct=_percent_change(latest, previous[0] if previous else None),
             )
+        property_pair = _year_pair(
+            connection,
+            sources[_PROPERTY_SOURCE],
+            provider="fred_csv",
+            code="QJPN628BIS",
+            frequency="quarterly",
+            unit="index",
+            as_of=as_of,
+            lower_bound=_PROPERTY_BASIS_START,
+        )
+        residential_price = (
+            ResidentialPriceComparison(
+                unit="nominal_index_2010_100",
+                latest=property_pair[0],
+                previous_year=property_pair[1],
+                year_on_year_pct=_percent_change(*property_pair),
+            )
+            if property_pair is not None
+            else None
+        )
+        loan_pair = _year_pair(
+            connection,
+            sources[_LOAN_SOURCE],
+            provider="boj_timeseries",
+            code="IR04:DLLR2CIDBNL3",
+            frequency="monthly",
+            unit="percent",
+            as_of=as_of,
+            expected_boj_unit="Percent per annum",
+        )
+        new_long_term_loan_rate = (
+            NewLongTermLoanRateComparison(
+                unit="annual_percent",
+                latest=loan_pair[0],
+                previous_year=loan_pair[1],
+                year_on_year_pp=_rate_change(*loan_pair),
+            )
+            if loan_pair is not None
+            else None
+        )
     return MarketObservation(
-        as_of=as_of, economic_sha256=sha256_file(path), series=tuple(series), housing_starts=housing
+        as_of=as_of,
+        economic_sha256=sha256_file(path),
+        series=tuple(series),
+        housing_starts=housing,
+        residential_price=residential_price,
+        new_long_term_loan_rate=new_long_term_loan_rate,
     )
 
 

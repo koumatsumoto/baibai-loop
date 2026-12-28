@@ -195,7 +195,7 @@ def test_invalid_serialized_artifact_is_rejected_before_any_store_access():
     assert not serving.put_keys
 
 
-def _previous_v2_wire(artifact):
+def _previous_v3_wire(artifact):
     # Synthetic original schema bytes, not an old live decoder or a migration registry.
     content = artifact.model_dump(
         mode="json",
@@ -204,10 +204,12 @@ def _previous_v2_wire(artifact):
             "source_input",
             "discovery_input",
             "price_observation_input",
-            "market_observation",
         },
     )
-    content["schema_version"] = 2
+    content["schema_version"] = 3
+    if content["market_observation"] is not None:
+        content["market_observation"].pop("residential_price")
+        content["market_observation"].pop("new_long_term_loan_rate")
     generation = sha256(encode_json(content).encode()).hexdigest()
     return (
         generation,
@@ -226,10 +228,33 @@ def _previous_v2_wire(artifact):
     )
 
 
-def test_exact_previous_wire_pin_replaces_v2_without_a_legacy_decoder():
+def test_exact_previous_wire_pin_replaces_v3_without_a_legacy_decoder():
+    from baibai_engine.strategy_lab.market_observation import MarketObservation
+
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
-    artifact = _map_only()
-    prior_generation, old_artifact, old_view = _previous_v2_wire(artifact)
+    observation = MarketObservation.model_validate(
+        {
+            "as_of": NOW.date(),
+            "economic_sha256": "a" * 64,
+            "series": [
+                {"series_id": "jp.real_consumption", "unit": "index", "points": []},
+                {"series_id": "jp.policy_rate", "unit": "percent", "points": []},
+                {"series_id": "jp.10y", "unit": "percent", "points": []},
+            ],
+            "housing_starts": None,
+            "residential_price": {
+                "unit": "nominal_index_2010_100",
+                "latest": {"observed_at": "2025-04-01", "value": 110, "received_at": NOW},
+                "previous_year": None,
+                "year_on_year_pct": None,
+            },
+            "new_long_term_loan_rate": None,
+        }
+    )
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=observation
+    )
+    prior_generation, old_artifact, old_view = _previous_v3_wire(artifact)
     old_key = f"strategy/artifacts/{prior_generation}.json"
     private.store_object(old_key, old_artifact)
     serving.store_object(STRATEGY_VIEW_KEY, old_view)
@@ -257,7 +282,8 @@ def test_exact_previous_wire_pin_replaces_v2_without_a_legacy_decoder():
     )
     assert result.changed
     assert private.values[old_key].body == old_artifact
-    assert decode_strategy_view(result.serving.payload).schema_version == 3
+    assert decode_strategy_view(result.serving.payload).schema_version == 4
+    assert decode_strategy_view(result.serving.payload).market_observation == observation
     retry = publish_artifact(
         artifact_bytes(artifact),
         expected_current_wire_sha256=sha256(old_view).hexdigest(),
@@ -274,7 +300,7 @@ def test_exact_previous_wire_pin_replaces_v2_without_a_legacy_decoder():
 def test_changed_previous_wire_stamp_is_not_the_pinned_predecessor():
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     artifact = _map_only()
-    _, _, old_view = _previous_v2_wire(artifact)
+    _, _, old_view = _previous_v3_wire(artifact)
     changed = old_view.replace(
         NOW.isoformat().encode(), (NOW + timedelta(days=1)).isoformat().encode()
     )

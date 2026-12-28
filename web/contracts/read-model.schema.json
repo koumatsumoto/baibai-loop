@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 28,
+  "schemaVersion": 29,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -1236,13 +1236,35 @@
               "type": "null"
             }
           ]
+        },
+        "residential_price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResidentialPriceComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_long_term_loan_rate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewLongTermLoanRateComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "as_of",
         "economic_sha256",
         "series",
-        "housing_starts"
+        "housing_starts",
+        "residential_price",
+        "new_long_term_loan_rate"
       ],
       "title": "MarketObservation",
       "type": "object"
@@ -1315,6 +1337,49 @@
         "percent"
       ],
       "type": "string"
+    },
+    "NewLongTermLoanRateComparison": {
+      "additionalProperties": false,
+      "description": "BOJ weighted average annual rate of new long-term loans, not issuer debt costs.",
+      "properties": {
+        "unit": {
+          "const": "annual_percent",
+          "title": "Unit",
+          "type": "string"
+        },
+        "latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pp"
+        }
+      },
+      "required": [
+        "unit",
+        "latest",
+        "previous_year",
+        "year_on_year_pp"
+      ],
+      "title": "NewLongTermLoanRateComparison",
+      "type": "object"
     },
     "OpportunityEvidence": {
       "properties": {
@@ -2047,6 +2112,49 @@
       "title": "ReservationView",
       "type": "object"
     },
+    "ResidentialPriceComparison": {
+      "additionalProperties": false,
+      "description": "BIS nationwide nominal residential property index, not transaction volume.",
+      "properties": {
+        "unit": {
+          "const": "nominal_index_2010_100",
+          "title": "Unit",
+          "type": "string"
+        },
+        "latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "unit",
+        "latest",
+        "previous_year",
+        "year_on_year_pct"
+      ],
+      "title": "ResidentialPriceComparison",
+      "type": "object"
+    },
     "RuleStatus": {
       "enum": [
         "meets",
@@ -2379,7 +2487,7 @@
       "description": "The current authenticated view, without the private reduced inputs.",
       "properties": {
         "schema_version": {
-          "const": 3,
+          "const": 4,
           "title": "Schema Version",
           "type": "integer"
         },

@@ -226,6 +226,8 @@ export interface MarketObservation {
   economic_sha256: string
   series: MarketSeries[]
   housing_starts: HousingStartsComparison | null
+  residential_price: ResidentialPriceComparison | null
+  new_long_term_loan_rate: NewLongTermLoanRateComparison | null
 }
 
 /**
@@ -249,6 +251,16 @@ export interface MarketSeries {
 export type MarketSeriesId = 'jp.real_consumption' | 'jp.policy_rate' | 'jp.10y'
 
 export type MarketSeriesUnit = 'index' | 'percent'
+
+/**
+ * BOJ weighted average annual rate of new long-term loans, not issuer debt costs.
+ */
+export interface NewLongTermLoanRateComparison {
+  unit: 'annual_percent'
+  latest: MarketPoint
+  previous_year: MarketPoint | null
+  year_on_year_pp: number | null
+}
 
 export interface OpportunityEvidence {
   label: string
@@ -369,6 +381,16 @@ export interface ReservationView {
   route_label: string | null
 }
 
+/**
+ * BIS nationwide nominal residential property index, not transaction volume.
+ */
+export interface ResidentialPriceComparison {
+  unit: 'nominal_index_2010_100'
+  latest: MarketPoint
+  previous_year: MarketPoint | null
+  year_on_year_pct: number | null
+}
+
 export type RuleStatus = 'meets' | 'not_meet' | 'unavailable'
 
 export interface StrategyComparison {
@@ -453,7 +475,7 @@ export interface StrategyStage {
  * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 3
+  schema_version: 4
   map_revision: string
   objective: string
   map: StrategyStage[]

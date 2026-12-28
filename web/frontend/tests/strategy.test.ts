@@ -35,7 +35,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 3, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 4, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -414,6 +414,8 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { series_id: 'jp.10y', unit: 'percent', points: [point('2029-01-30', 2.247), point('2029-12-24', 2.774)] },
     ],
     housing_starts: { unit: 'dwellings', latest: point('2029-11-01', 62434), previous_year: point('2028-11-01', 59524), year_on_year_pct: 4.888784355890063 },
+    residential_price: { unit: 'nominal_index_2010_100', latest: point('2029-04-01', 149.9458), previous_year: point('2028-04-01', 143.612), year_on_year_pct: 4.4103556805837885 },
+    new_long_term_loan_rate: { unit: 'annual_percent', latest: point('2029-10-01', 2.209), previous_year: point('2028-10-01', 1.554), year_on_year_pp: 0.655 },
   } as const
 
   it('renders observed units/dates, not a scenario score, and leaves fixed lab unchanged', () => {
@@ -432,19 +434,69 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       expect(html).toMatch(/1\.<span class="numeric-fraction">5<\/span>%/)
       expect(html).toMatch(/2\.<span class="numeric-fraction">8<\/span>%/)
       expect(html).toMatch(/\+4\.<span class="numeric-fraction">9<\/span>%/)
+      expect(html).toContain('住宅価格（全国・名目）')
+      expect(html).toContain('2029年4〜6月')
+      expect(html).toMatch(/\+4\.<span class="numeric-fraction">4<\/span>%/)
+      expect(html).toContain('国内銀行の新規長期貸出')
+      expect(html).toContain('2029/10')
+      expect(html).toMatch(/2\.<span class="numeric-fraction">2<\/span>%/)
+      expect(html).toMatch(/前年同月差 <span[^>]*>\+0\.<span class="numeric-fraction">7<\/span><\/span>ポイント/)
+      expect(html.match(/role="img" aria-label="[^"]+の観測推移"/g)).toHaveLength(2)
       expect(hints).toContain('家計調査の消費支出とは異なります')
       expect(hints).toContain('成約価格や中古住宅の取引量ではありません')
       expect(hints).toContain('誘導目標そのものではありません')
       expect(hints).toContain('最新月は途中までの場合があります')
+      expect(hints).toContain('全国・名目・非季調（2010年＝100）の四半期値')
+      expect(hints).toContain('公表が遅れるため')
+      expect(hints).toContain('東京固有の価格や取引量とは区別')
+      expect(hints).toContain('新規実行額による加重平均の年率')
+      expect(hints).toContain('個社の借換条件、既存借入の適用金利とは異なり')
+      expect(hints).toContain('BIS・住宅価格指数：最新観測の保存受領')
+      expect(hints).toContain('日銀・新規長期貸出約定平均金利：最新観測の保存受領')
       expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: synthetic })))
     } finally { info.mockRestore() }
   })
 
   it('does not invent missing observations and refuses mismatched series units', () => {
-    const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null }
+    const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null, residential_price: null, new_long_term_loan_rate: null }
     expect(render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))).not.toContain('国内景気の観測')
     expect(() => parseStrategyView({ ...synthetic, market_observation: { ...market, series: [...market.series].reverse() } })).toThrow('Invalid strategy view')
+    for (const changed of [
+      { ...market, residential_price: undefined },
+      { ...market, new_long_term_loan_rate: undefined },
+      { ...market, residential_price: { ...market.residential_price, unit: 'dwellings' } },
+      { ...market, new_long_term_loan_rate: { ...market.new_long_term_loan_rate, unit: 'percent' } },
+    ]) expect(() => parseStrategyView({ ...synthetic, market_observation: changed })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...synthetic, market_observation: undefined })).toThrow('Invalid strategy view')
+    const noPrior = {
+      ...empty,
+      residential_price: { ...market.residential_price, previous_year: null, year_on_year_pct: null },
+      new_long_term_loan_rate: { ...market.new_long_term_loan_rate, previous_year: null, year_on_year_pp: null },
+    }
+    const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: noPrior }) }))
+    expect(html).toContain('住宅価格（全国・名目）')
+    expect(html).toMatch(/149\.<span class="numeric-fraction">9<\/span>/)
+    expect(html).toContain('国内銀行の新規長期貸出')
+    expect(html).not.toContain('前年同月差')
+    expect(html).not.toContain('前年同期比')
+    expect(html).not.toContain('短期実効金利と10年国債利回りの観測推移')
+  })
+
+  it('keeps the previous v3 display only during cutover without new observations', () => {
+    const { residential_price: _, new_long_term_loan_rate: __, ...previous } = market
+    const v3 = { ...synthetic, schema_version: 3, market_observation: previous }
+    const view = parseStrategyView(v3)
+    expect(view.schema_version).toBe(3)
+    expect(view.generation).toBe(v3.generation)
+    expect(view.market_observation?.residential_price).toBeNull()
+    expect(view.market_observation?.new_long_term_loan_rate).toBeNull()
+    expect(v3.market_observation).not.toHaveProperty('residential_price')
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).toContain('住宅着工')
+    expect(html).not.toContain('住宅価格（全国・名目）')
+    expect(html).not.toContain('国内銀行の新規長期貸出')
+    expect(() => parseStrategyView({ ...v3, market_observation: market })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v3, schema_version: 4 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v2 wire instead of manufacturing an observation', () => {
