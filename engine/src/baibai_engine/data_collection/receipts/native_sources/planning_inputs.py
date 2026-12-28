@@ -31,6 +31,7 @@ _DAY_INPUTS = {
         "boj-export-price",
         "boj-import-price",
         "boj-mblong",
+        "boj-new-long-loan-rate",
         "boj-reri",
         "boj-tankan-lmfg",
         "boj-tankan-lnonmfg",

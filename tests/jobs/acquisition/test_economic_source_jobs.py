@@ -105,6 +105,104 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
         )
 
 
+def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.boj import timeseries
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    source_id = "boj-new-long-loan-rate"
+    source = require_source(source_id)
+    assert source.frequency == "monthly"
+    assert source.provider == "boj_timeseries"
+    assert source.provider_series_id == "IR04:DLLR2CIDBNL3"
+    assert source.source_url == "https://www.stat-search.boj.or.jp/api/v1/getDataCode"
+    assert selected_sources("boj", source_id) == [source_id]
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Selected published BOJ table values (December 3, 2026 update);
+    # the API response metadata and receipt clocks here are synthetic.
+    periods = [199310, 202510, 202609, 202610]
+    values = [4.39, 1.554, 2.228, 2.209]
+    series_metadata = {
+        "SERIES_CODE": "DLLR2CIDBNL3",
+        "FREQUENCY": "MONTHLY",
+        "UNIT": "Percent",
+    }
+    body = json.dumps(
+        {
+            "STATUS": 200,
+            "RESULTSET": [
+                {**series_metadata, "VALUES": {"SURVEY_DATES": periods, "VALUES": values}}
+            ],
+        }
+    )
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return body
+
+    monkeypatch.setattr(timeseries, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    with closing(initialize_database(database)):
+        pass
+    received_since = datetime.now(UTC)
+    assert (
+        economic_cli.main(
+            [
+                "refresh",
+                source_id,
+                "--start",
+                "1993-10-01",
+                "--end",
+                "2026-12-28",
+                "--db",
+                str(database),
+            ]
+        )
+        == 0
+    )
+    assert calls == [
+        (
+            source.source_url,
+            {
+                "format": "json",
+                "lang": "en",
+                "db": "IR04",
+                "code": "DLLR2CIDBNL3",
+                "startDate": "199310",
+                "endDate": "202612",
+            },
+        )
+    ]
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(
+            snapshot
+            for snapshot in read_snapshots(
+                conn, date(1993, 10, 1), date(2026, 12, 28), source_id=source_id
+            )
+            if snapshot.records
+        )
+        assert [snapshot.observed_at for snapshot in snapshots] == [
+            date(period // 100, period % 100, 1) for period in periods
+        ]
+        for snapshot, period, value in zip(snapshots, periods, values, strict=True):
+            assert snapshot.records == (
+                {
+                    "response_metadata": {"STATUS": 200},
+                    "series_metadata": series_metadata,
+                    "values_metadata": {},
+                    "survey_date": period,
+                    "value": value,
+                },
+            )
+            assert received_since <= snapshot.fetched_at <= datetime.now(UTC)
+
+
 def test_bis_jp_property_price_keeps_full_history_and_revisions_as_research(tmp_path, monkeypatch):
     from baibai_engine.data_collection.catalog import require_source
     from baibai_engine.data_collection.providers import fred
