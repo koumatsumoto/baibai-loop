@@ -52,9 +52,9 @@ SHARE_EVIDENCE = {
 }
 
 
-def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatch):
+def test_current_v8_roundtrip_keeps_reported_cash_details_and_balance_date(tmp_path, monkeypatch):
     dataset = EDINET_METRICS
-    assert dataset.contract_version == 7
+    assert dataset.contract_version == 8
     narrow_release_policy(monkeypatch, datasets=(dataset.name,))
     policy = release_policy_for_profile("production")
     source = tmp_path / "current.sqlite"
@@ -66,6 +66,14 @@ def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
             [
                 {
                     "ticker": "1826",
+                    "cash": 100,
+                    "consolidation_basis": "consolidated",
+                    "source_doc_id": "S100TEST",
+                    "document_type": "160",
+                    "source_submit_datetime": "2026-11-16 15:00",
+                    "source_period_start": "2026-04-01",
+                    "source_period_end": "2027-03-31",
+                    "balance_sheet_date": "2026-09-30",
                     "fcf_ttm": 80,
                     "financing_lease_repayments_cash_effect": -3,
                     "financing_noncontrolling_dividends_cash_effect": -5,
@@ -83,6 +91,7 @@ def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
     assert baseline is not None
     assert baseline.rows["6466"].record == record
     assert baseline.rows["1826"].record.reported_cash_flow_evidence is None
+    assert baseline.rows["1826"].record.balance_sheet_date == date(2026, 9, 30)
     mirror = tmp_path / "mirror"
     with writer.sealed_sqlite_snapshot(sqlite_path=source, mirror_root=mirror) as sealed:
         exported = writer.export_dataset_snapshot(
@@ -93,7 +102,7 @@ def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
             created_at=NOW,
             build_id="current-edinet",
         )
-    assert exported.manifest.contract_version == 7
+    assert exported.manifest.contract_version == 8
     path, release = create_release(
         catalog={dataset.name: dataset},
         policy=policy,
@@ -147,6 +156,9 @@ def test_current_v7_roundtrip_keeps_each_reported_cf_detail(tmp_path, monkeypatc
         assert connection.execute(
             "SELECT reported_cash_flow_evidence FROM edinet_metrics WHERE ticker='1826'"
         ).fetchone() == (None,)
+        assert connection.execute(
+            "SELECT balance_sheet_date FROM edinet_metrics WHERE ticker='1826'"
+        ).fetchone() == ("2026-09-30",)
 
 
 def _native_cash_evidence():

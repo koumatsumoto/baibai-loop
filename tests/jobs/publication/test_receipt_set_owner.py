@@ -1,6 +1,6 @@
 """Native receipt-set owner, using the same existing Lake writer and fixed reader.
 
-Current v59 schema and native Machine writer use only isolated fixture originals.
+Current v60 schema and native Machine writer use only isolated fixture originals.
 """
 
 from __future__ import annotations
@@ -150,7 +150,7 @@ class _Source:
 
 def _header_db(path, release):
     connection = open_connection(path)
-    assert connection.execute("PRAGMA user_version").fetchone() == (59,)
+    assert connection.execute("PRAGMA user_version").fetchone() == (60,)
     assert connection.execute(
         "SELECT 1 FROM sqlite_schema WHERE name='idx_equity_web_receipt_headers_received_on'"
     ).fetchone() == (1,)

@@ -19,6 +19,32 @@ _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
 REPORTED_DEBT_LOWER_BOUND = "reported_debt_components_lower_bound"
 
 
+def balance_date_matches_filing(
+    measured: date,
+    document_type: str | None,
+    period_start: date | None,
+    period_end: date | None,
+    submitted: str | None,
+) -> bool:
+    """A known statement instant must agree with its fiscal period and filing clock."""
+    if (
+        document_type not in {"120", "130", "140", "150", "160", "170"}
+        or period_start is None
+        or period_end is None
+        or not submitted
+    ):
+        return False
+    try:
+        stamp = datetime.fromisoformat(submitted)
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=JST)
+    return period_start < measured <= min(period_end, stamp.astimezone(JST).date()) and (
+        measured == period_end
+    ) == (document_type in {"120", "130"})
+
+
 @dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
 class EdinetOrdinaryShareBasis:
     """Same-year-end ordinary shares with an explicit no-treasury annual note."""
@@ -131,6 +157,7 @@ class EdinetMetricRecord:
     failure_reasons: tuple[str, ...] = ()
     reported_ordinary_share_basis: EdinetOrdinaryShareEvidence | None = None
     reported_cash_flow_evidence: tuple[EdinetReportedCashFact, ...] | None = None
+    balance_sheet_date: date | None = None
 
     @field_validator("reported_cash_flow_evidence")
     @classmethod
@@ -140,7 +167,20 @@ class EdinetMetricRecord:
         return canonical_cash_evidence(value) if value is not None else None
 
     @model_validator(mode="after")
-    def _cash_evidence_selected_statement(self) -> Self:
+    def _reported_evidence_selected_statement(self) -> Self:
+        if self.balance_sheet_date is not None and (
+            not self.source_doc_id
+            or self.consolidation_basis not in {"consolidated", "non_consolidated"}
+            or not balance_date_matches_filing(
+                self.balance_sheet_date,
+                self.document_type,
+                self.source_period_start,
+                self.source_period_end,
+                self.source_submit_datetime,
+            )
+            or all(value is None for value in (self.cash, self.debt, self.investment_securities))
+        ):
+            raise ValueError("EDINET balance date is outside the selected statement")
         facts = self.reported_cash_flow_evidence
         if facts is not None and (
             not self.source_doc_id

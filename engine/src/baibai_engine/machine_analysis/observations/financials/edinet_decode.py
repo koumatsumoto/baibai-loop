@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, cast
 
 from pydantic import TypeAdapter
@@ -80,7 +81,19 @@ def normalize_metric_record(record: Mapping[str, Any]) -> EdinetMetricRecord:
         reported_cash_flow_evidence=decode_reported_cash_flow_evidence(
             record.get("reported_cash_flow_evidence")
         ),
+        balance_sheet_date=decode_balance_sheet_date(record.get("balance_sheet_date")),
     )
+
+
+def decode_balance_sheet_date(value: str | date | None) -> date | None:
+    if value is None or type(value) is date:
+        return value
+    if not isinstance(value, str):
+        raise ValueError("invalid EDINET balance sheet date")
+    parsed = date.fromisoformat(value)
+    if parsed.isoformat() != value:
+        raise ValueError("invalid EDINET balance sheet date")
+    return parsed
 
 
 _ORDINARY_SHARE_BASIS: TypeAdapter[EdinetOrdinaryShareEvidence] = TypeAdapter(

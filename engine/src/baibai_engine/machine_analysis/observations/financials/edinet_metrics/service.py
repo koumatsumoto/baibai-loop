@@ -469,6 +469,7 @@ def _metric_record_payload(
         "reported_cash_flow_evidence": [asdict(fact) for fact in record.reported_cash_flow_evidence]
         if record.reported_cash_flow_evidence is not None
         else None,
+        "balance_sheet_date": _date_iso(record.balance_sheet_date),
         "extractor_revision": extractor_revision,
         "source_document_revision": source_document_revision,
     }

@@ -31,7 +31,7 @@ EDINET_METRICS = LakeDataset(
     sqlite_table="edinet_metrics",
     date_column="asof_date",
     coverage_authority="unproven",
-    contract_version=7,
+    contract_version=8,
     columns=(
         LakeColumn("asof_date", "TEXT", _TEXT, False, 1),
         LakeColumn("ticker", "TEXT", _TEXT, False, 2),
@@ -77,6 +77,7 @@ EDINET_METRICS = LakeDataset(
         LakeColumn("ocf_unearned_revenue_cash_effect", "REAL", _REAL, True),
         LakeColumn("ocf_construction_advances_cash_effect", "REAL", _REAL, True),
         LakeColumn("reported_cash_flow_evidence", "TEXT", _TEXT, True),
+        LakeColumn("balance_sheet_date", "TEXT", _TEXT, True),
     ),
 )
 

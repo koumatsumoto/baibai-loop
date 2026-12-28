@@ -42,6 +42,14 @@ def _reported_balances(
         if ENTITY_SCALE_MISMATCH not in (snapshot.edinet_failure_reasons or "").split(",")
         else None
     )
+    measured = (
+        record.balance_sheet_date
+        if any(
+            value is not None
+            for value in (snapshot.cash, snapshot.debt, snapshot.investment_securities, lower_bound)
+        )
+        else None
+    )
     return {
         "amount_unit": "JPY",
         "amounts": {
@@ -55,8 +63,10 @@ def _reported_balances(
         "source_doc_id": record.source_doc_id,
         "source_submit_datetime": record.source_submit_datetime,
         "document_type": record.document_type,
-        # 年度metadataやモデル生成日を、未保持のBS実測日へ転用しない。
-        "measurement_date": {"date": None, "reason": "fact_date_not_retained"},
+        "measurement_date": {
+            "date": measured.isoformat() if measured is not None else None,
+            "reason": None if measured is not None else "fact_date_not_retained",
+        },
         "filing_fiscal_period": {
             "start": record.source_period_start,
             "end": record.source_period_end,

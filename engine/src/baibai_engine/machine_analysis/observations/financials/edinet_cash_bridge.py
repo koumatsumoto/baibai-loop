@@ -34,6 +34,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
     csv_amount_text,
     exact_jpy_amounts,
     read_csv_zip_rows,
+    reported_dei_value,
     reported_financing_cash_concepts,
     reported_jgaap_working_capital_concepts,
 )
@@ -143,18 +144,6 @@ class SelectedEdinetResearchReader:
         return self._rows
 
 
-def _dei_value(rows: Sequence[Mapping[str, str]], name: str) -> str | None:
-    found = [
-        r
-        for r in rows
-        if r["要素ID"] == "jpdei_cor:" + name + "DEI" and r["コンテキストID"] == "FilingDateInstant"
-    ]
-    if any(r["ユニットID"] != "－" or not r["値"] for r in found):
-        return None
-    values = {r["値"] for r in found}
-    return next(iter(values)) if len(values) == 1 else None
-
-
 def read_selected_edinet_fields(
     ticker: str,
     reader: SelectedEdinetResearchReader,
@@ -190,7 +179,7 @@ def read_selected_edinet_fields(
     rows = reader.read(doc_id)
 
     def dei(name: str) -> str | None:
-        return _dei_value(rows, name)
+        return reported_dei_value(rows, name)
 
     standard, issuer = dei("AccountingStandards"), dei("EDINETCode")
     if (
@@ -698,7 +687,7 @@ def _periods(
     | None
 ):
     def dei(name: str) -> str | None:
-        return _dei_value(rows, name)
+        return reported_dei_value(rows, name)
 
     standard = dei("AccountingStandards")
     if (

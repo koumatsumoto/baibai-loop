@@ -299,6 +299,31 @@ def test_named_context_keeps_the_annual_balance_filing_and_later_book_date_separ
     assert generation.model_dump_json() == original
 
 
+def test_reported_balance_date_is_preferred_to_later_filing_clock():
+    financial = {
+        "net_cash_to_market_cap": 0.5,
+        "edinet_reported_balances": {
+            "source_doc_id": "S100TEST",
+            "document_type": "160",
+            "consolidation_basis": "consolidated",
+            "source_submit_datetime": "2026-11-16 15:53",
+            "measurement_date": {"date": "2026-06-30", "reason": None},
+        },
+        "book_equity": {"statement_basis": "consolidated", "measurement_date": "2026-09-30"},
+    }
+    assert generated_inputs.reported_balance_filing(financial) == {
+        "edinet_source_doc_id": "S100TEST",
+        "edinet_balance_measurement_date": "2026-06-30",
+        "jquants_book_measurement_date": "2026-09-30",
+        "ratios": ["net_cash_to_market_cap"],
+    }
+    financial["edinet_reported_balances"]["measurement_date"] = {
+        "date": "2026-09-30",
+        "reason": None,
+    }
+    assert generated_inputs.reported_balance_filing(financial) is None
+
+
 @pytest.mark.parametrize(
     ("period_end", "book_date", "doc_type", "ratio"),
     [

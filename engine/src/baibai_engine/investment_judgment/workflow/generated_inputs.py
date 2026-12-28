@@ -130,7 +130,7 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
 
 
 def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object] | None:
-    """Identify an older balance filing without inferring individual fact dates."""
+    """Prefer a source-proven balance date; filing clocks remain only bounds."""
     balances, book = financial.get("edinet_reported_balances"), financial.get("book_equity")
     if (
         not isinstance(balances, dict)
@@ -147,7 +147,20 @@ def reported_balance_filing(financial: dict[str, JsonValue]) -> dict[str, object
         return None
 
     document_type = balances.get("document_type")
-    if document_type == "160":
+    measurement = balances.get("measurement_date")
+    measured = measurement.get("date") if isinstance(measurement, dict) else None
+    if isinstance(measured, str):
+        edinet_scope, book_scope = balances.get("consolidation_basis"), book.get("statement_basis")
+        if edinet_scope == "non_consolidated":
+            edinet_scope = "nonconsolidated"
+        if edinet_scope not in ("consolidated", "nonconsolidated") or edinet_scope != book_scope:
+            return None
+        try:
+            source_day = date.fromisoformat(measured)
+        except ValueError:
+            return None
+        date_key = "edinet_balance_measurement_date"
+    elif document_type == "160":
         edinet_scope, book_scope = balances.get("consolidation_basis"), book.get("statement_basis")
         if edinet_scope == "non_consolidated":
             edinet_scope = "nonconsolidated"
