@@ -1,6 +1,6 @@
-import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
+import { CircleCheck, CircleQuestionMark, CircleX, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react'
-import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
+import { Link, useLinkClickHandler, useLocation, useNavigationType, useOutletContext, useParams, useSearchParams } from 'react-router'
 
 import {
   OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_MARKETS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS,
@@ -18,6 +18,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
 import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { REPORT_WIDE_VIEW, reportFocusTarget, startsMarketListAtTop } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -78,7 +79,25 @@ function ScenarioOutcomes({ range, scale }: {
   )
 }
 
-function candidateList(items: OpportunityItem[]) {
+// A holding link names an exact security. Never silently turn a missing code
+// into a company-name or partial-code match. Typed text is a separate search.
+function reportListSearch(params: URLSearchParams): string {
+  const result = new URLSearchParams()
+  const ticker = params.get('ticker')
+  const query = params.get('q')
+  if (ticker !== null) result.set('ticker', ticker)
+  else if (query?.trim()) result.set('q', query)
+  return result.toString()
+}
+
+function normalizedSearch(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase()
+}
+
+function candidateList(items: OpportunityItem[], search: string) {
+  const filter = new URLSearchParams(search)
+  const ticker = filter.get('ticker')
+  const query = normalizedSearch(filter.get('q') ?? '')
   const byTicker = new Map<string, OpportunityItem[]>()
   // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
   let scale = 0
@@ -93,7 +112,10 @@ function candidateList(items: OpportunityItem[]) {
       scale = Math.max(scale, Math.abs(Number(range.low.price_return_fraction)), Math.abs(Number(range.high.price_return_fraction)))
     }
   }
-  const choices = rows.map(({ item, range }) => {
+  const choices = rows.filter(({ item }) => ticker !== null
+    ? normalizedSearch(item.ticker) === normalizedSearch(ticker)
+    : normalizedSearch(item.ticker).includes(query) || normalizedSearch(item.company_name ?? '').includes(query)
+  ).map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
     const { Icon, color, label } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
@@ -103,11 +125,13 @@ function candidateList(items: OpportunityItem[]) {
     const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
       : comparisonReady && item.value_discount != null ? formatComparisonFraction(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
+    const reportSearch = new URLSearchParams(search)
+    reportSearch.set('assessment', item.assessment_id)
     return {
       id: item.assessment_id,
       sectorIcon: <SectorIcon ticker={item.ticker} sector={item.sector} />,
       chartButton: <TradingViewButton ticker={item.ticker} link={chart} className="absolute right-1 bottom-2" />,
-      search: new URLSearchParams({ assessment: item.assessment_id }).toString(),
+      search: reportSearch.toString(),
       content: (
         <>
           <span className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10">
@@ -170,7 +194,22 @@ function OpportunityChoiceLink({ id, search, current, children }: {
 }
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
-  const { choices, scale } = useMemo(() => candidateList(items), [items])
+  const [params, setParams] = useSearchParams()
+  const location = useLocation()
+  const navigation = useNavigationType()
+  const search = reportListSearch(params)
+  const query = params.get('ticker') ?? params.get('q') ?? ''
+  // BrowserRouter applies URL updates in a transition. Keep input/IME edits
+  // urgent, but restore the URL value on genuine navigation (including Back).
+  const [input, setInput] = useState({ routeKey: location.key, value: query })
+  if (input.routeKey !== location.key) {
+    setInput({
+      routeKey: location.key,
+      value: navigation === 'REPLACE' && location.state?.opportunitySearchEdit === true ? input.value : query,
+    })
+  }
+  const { choices, scale } = useMemo(() => candidateList(items, search), [items, search])
+  const shown = choices.length === items.length ? `${items.length}件` : `${choices.length}/${items.length}件`
   const showsDiscount = items.some(item => item.comparison_quote_price != null && item.value_discount != null)
   const showsPriceReturns = items.some(item => item.scenarios.length > 0)
   const showsExpectedReturns = items.some(item => item.expected_return != null)
@@ -178,8 +217,8 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   const showsGain = items.some(item => item.expected_return != null && item.probability_kind != null && item.probability_of_gain != null)
   return (
     <SectionCard
-      title={`公開レポート · ${items.length}件`}
-      description={scale > 0 ? '条件別累計価格収益率（配当抜き）' : undefined}
+      title={`公開レポート · ${shown}`}
+      description={choices.length > 0 && scale > 0 ? '条件別累計価格収益率（配当抜き）' : undefined}
       hint={items.length > 0 ? (
         <div className="grid gap-2">
           <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -196,6 +235,26 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
       ) : undefined}
       hintLabel="レポート一覧"
     >
+      <div className="relative border-b px-3 py-2 sm:px-5">
+        <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-6 size-4 -translate-y-1/2 text-muted-foreground sm:left-8" />
+        <Input
+          aria-label="銘柄コード・企業名で検索"
+          className="h-11 pl-9 type-body"
+          placeholder="銘柄コード・企業名で検索"
+          type="search"
+          value={input.value}
+          onChange={event => {
+            const value = event.currentTarget.value
+            setInput({ routeKey: location.key, value })
+            const next = new URLSearchParams(params)
+            next.delete('ticker')
+            if (value.trim()) next.set('q', value)
+            else next.delete('q')
+            setParams(next, { replace: true, state: { opportunitySearchEdit: true } })
+          }}
+        />
+      </div>
+      {choices.length === 0 && <p className="px-5 py-6 text-center type-body text-muted-foreground" role="status">該当する公開レポートはありません。</p>}
       <ul className="divide-y [&>li]:relative">
         {choices.map(({ id, search, sectorIcon, chartButton, content }) => (
           <li key={id}>
@@ -301,6 +360,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   useEffect(() => {
     const previous = previousSelection.current
     previousSelection.current = selected
+    if (previous === selected && location.state?.opportunitySearchEdit === true) return
     if (selected !== null) {
       const panel = detailPanel.current
       if (!panel) return
@@ -350,7 +410,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           <OpportunityListPane items={view.items} selected={selected} withDetail={detail !== undefined} />
           {detail && (
             <section aria-label={`${current.label}、${detail.ticker}、${shareClass}の評価詳細`} className="grid min-w-0 scroll-mt-3 gap-2 md:scroll-mt-16" ref={detailPanel} tabIndex={-1}>
-              <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 type-body underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
+              <Link className="route-choice inline-flex min-h-11 w-fit items-center px-2 py-1 type-body underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: reportListSearch(new URLSearchParams(location.search)) }}>一覧に戻る</Link>
               <OpportunityDetail item={detail} shareClass={shareClass} />
             </section>
           )}

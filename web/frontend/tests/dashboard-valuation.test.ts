@@ -173,13 +173,14 @@ describe('Dashboard valuation display', () => {
       remaining_quantity: 100, price_guard_yen: '1000', reserved_yen: 0,
       expires_at: '2026-07-20T15:30:00+09:00', expiry_label: '本日中', route_label: null,
     }
-    const orders = (reservations: ReservationView[]) => renderToStaticMarkup(createElement(PendingOrdersCard, {
+    const orders = (reservations: ReservationView[]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(PendingOrdersCard, {
       reservations, generatedAt: '2026-07-20T12:00:00+09:00',
-    }))
+    })))
     const partial = orders([sale])
     expect(partial).toContain('>残数量 / 指値</th>')
     expect(partial).toContain('>1 件</span>')
     expect(renderedText(partial)).toContain('売却2331')
+    expect(partial).toContain('href="/opportunities/jp?ticker=2331"')
     expect(renderedText(partial)).toContain('100 × ￥1,000')
     expect(renderedText(partial)).not.toContain('200 ×')
     expect(renderedText(partial)).not.toContain('100 株')
@@ -202,9 +203,9 @@ describe('Dashboard valuation display', () => {
       { ...base, reservation_id: 'materialized-date', ticker: '4444', expiry_label: '2026-10-16', expires_at: '2026-10-15T16:30:00Z' },
       { ...base, reservation_id: 'no-deadline', ticker: '5555', expiry_label: null },
     ]
-    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null, createElement(
       PendingOrdersCard, { reservations, generatedAt: '2026-10-16T15:30:00+09:00' },
-    )))
+    ))))
     expect(html).toContain('>注文状況</div>')
     expect(html).toContain('aria-label="注文状況の説明"')
     expect(html).toContain('>6 件</span>')
@@ -340,9 +341,9 @@ describe('Dashboard valuation display', () => {
       { ...holding('9999'), sector: '独自分類' },
     ]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
-      createElement(HoldingsTable, {
+      createElement(MemoryRouter, null, createElement(HoldingsTable, {
         holdings, warnings: [], quantityUnresolved: false, unrealizedPnlYen: null, unrealizedPnlPct: null,
-      }),
+      })),
     ))
     expect(html).not.toContain('>業種</th>')
     const cells = [...html.matchAll(/<tr[^>]*><th[^>]*scope="row"[^>]*>(.*?)<\/th>/g)].map(match => match[1])
@@ -354,6 +355,9 @@ describe('Dashboard valuation display', () => {
       expect(cell).toMatch(/<button[^>]*><svg[^>]*aria-hidden="true"/)
       expect(cell).toContain(`>${row.ticker}</span>`)
       expect(cell.indexOf('</button>')).toBeLessThan(cell.indexOf(`>${row.ticker}</span>`))
+      expect(cell).toContain(`href="/opportunities/jp?ticker=${row.ticker}"`)
+      expect(cell).toContain(`aria-label="${row.ticker} の調査レポートを探す"`)
+      expect(cell.indexOf('</button>')).toBeLessThan(cell.indexOf('href="/opportunities/jp?'))
     }
     expect(cells[0]).toContain('情報通信の合成企業')
     expect(new Set(cells.map(cell => cell.match(/<svg.*?<\/svg>/)?.[0])).size).toBe(3)
@@ -366,7 +370,7 @@ describe('Dashboard valuation display', () => {
       '倉庫・運輸関連業 情報・通信業 卸売業 小売業 銀行業 証券、商品先物取引業 保険業 その他金融業 不動産業 サービス業',
     ].join(' ').split(' ')
     function glyph(sector: string) {
-      const html = renderToStaticMarkup(createElement(PortfolioSecurityIdentity, { security: { ...holding('130A'), sector } }))
+      const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(PortfolioSecurityIdentity, { security: { ...holding('130A'), sector } })))
       expect(html).toContain(`aria-label="130A の業種：${sector}"`)
       return html.match(/<svg.*?<\/svg>/)?.[0]
     }
