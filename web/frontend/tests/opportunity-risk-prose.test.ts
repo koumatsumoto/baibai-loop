@@ -34,13 +34,13 @@ it('exposes already-authored risk paragraphs while keeping the review and fragme
     '次回決算で回収と入金を確認する。',
     '配当は権利・支払いを確認し、未決定分を事実として数えない。',
   ])
-  expect(html).toMatch(/企業概要[\s\S]*評価の根拠[\s\S]*href="#countercase">反証へ<\/a>[\s\S]*id="countercase" tabindex="-1">最大の反証[\s\S]*見直す条件/)
+  expect(html).toMatch(/企業概要[\s\S]*見直す条件[\s\S]*評価の根拠[\s\S]*href="#countercase">反証へ<\/a>[\s\S]*id="countercase" tabindex="-1">最大の反証/)
 })
 
 it('keeps an unbroken legacy risk statement as one escaped paragraph', () => {
   const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: {
     ...item, report_context: undefined, countercase: '<b>条件</b>であって実績ではない。',
   } }))
-  expect(html).toContain('企業と評価')
+  expect(html).toMatch(/企業と評価[\s\S]*見直す条件[\s\S]*最大の反証/)
   expect(riskProse(html, '最大の反証')).toEqual(['&lt;b&gt;条件&lt;/b&gt;であって実績ではない。'])
 })
