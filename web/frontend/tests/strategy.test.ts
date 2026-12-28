@@ -35,7 +35,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 2, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 3, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -397,5 +397,60 @@ describe('strategy publication display', () => {
     expect(strategyReadFailure(new ApiError(401, 'Unauthorized'))).toBe('unauthorized')
     expect(strategyReadFailure(new ApiError(404, 'Not Found'))).toBe('error')
     expect(strategyReadFailure(new TypeError('Invalid strategy view'))).toBe('error')
+  })
+})
+
+describe('domestic observations, separate from the stress hypothesis', () => {
+  const received = '2029-12-31T23:00:00Z'
+  const point = (observed_at: string, value: number) => ({ observed_at, value, received_at: received })
+  const market = {
+    as_of: '2029-12-31', economic_sha256: 'f'.repeat(64),
+    series: [
+      { series_id: 'jp.real_consumption', unit: 'index', points: [point('2029-01-01', 105.5), point('2029-03-01', 106.5)] },
+      { series_id: 'jp.policy_rate', unit: 'percent', points: [point('2029-01-30', .727), point('2029-12-23', 1.477)] },
+      { series_id: 'jp.10y', unit: 'percent', points: [point('2029-01-30', 2.247), point('2029-12-24', 2.774)] },
+    ],
+    housing_starts: { unit: 'dwellings', latest: point('2029-11-01', 62434), previous_year: point('2028-11-01', 59524), year_on_year_pct: 4.888784355890063 },
+  } as const
+
+  it('renders observed units/dates, not a scenario score, and leaves fixed lab unchanged', () => {
+    const view = parseStrategyView({ ...synthetic, market_observation: market })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyMap, { view }))
+      const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
+        .map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('現行の戦略'))
+      expect(html).toContain('住宅着工')
+      expect(html).toContain('62,434')
+      expect(html).toContain('59,524')
+      expect(html).toContain('2029-12-23')
+      expect(html).toContain('2029-12-24')
+      expect(html).toMatch(/1\.<span class="numeric-fraction">5<\/span>%/)
+      expect(html).toMatch(/2\.<span class="numeric-fraction">8<\/span>%/)
+      expect(html).toMatch(/\+4\.<span class="numeric-fraction">9<\/span>%/)
+      expect(hints).toContain('家計調査の消費支出とは異なります')
+      expect(hints).toContain('成約価格や中古住宅の取引量ではありません')
+      expect(hints).toContain('誘導目標そのものではありません')
+      expect(hints).toContain('最新月は途中までの場合があります')
+      expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: synthetic })))
+    } finally { info.mockRestore() }
+  })
+
+  it('does not invent missing observations and refuses mismatched series units', () => {
+    const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null }
+    expect(render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))).not.toContain('国内景気の観測')
+    expect(() => parseStrategyView({ ...synthetic, market_observation: { ...market, series: [...market.series].reverse() } })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...synthetic, market_observation: undefined })).toThrow('Invalid strategy view')
+  })
+
+  // Remove with the v2→v3 one-time reader once real v3 readback is accepted.
+  it('keeps the accepted v2 view unchanged during the one-time cutover', () => {
+    const { market_observation: _, ...old } = { ...synthetic, schema_version: 2 }
+    const view = parseStrategyView(old)
+    expect(view).toBe(old)
+    expect(render(createElement(StrategyMap, { view }))).not.toContain('国内景気の観測')
+    expect(render(createElement(StrategyMap, { view }))).toContain('現行の戦略')
+    expect(() => parseStrategyView({ ...old, market_observation: market })).toThrow('Invalid strategy view')
   })
 })

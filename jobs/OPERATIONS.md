@@ -931,6 +931,17 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 戦略マップは現在の判断手順を説明する。ラボは査読済み評価の同一範囲に一つの条件変更を重ねたAIの机上比較と、実際に受入済みの探索方法の変更比較を分ける。通常・景気悪化の役割は元シナリオを読み、明示して固定する。条件成立件数は買い判定・勝率・約定・将来利益ではない。探索方法の比較は同じ銘柄集合の追加観測・調査先の差であり、収益成績ではない。過去の価格観測は当時の固定選抜に対し、その公開を確認した後の最初の立会の無調整始値から最終立会の無調整終値までを別に集計する。株式単位・権利が変わった銘柄や同一と確かめられない銘柄、必要な日足が欠けた銘柄は未観測のまま集計に含め、配当・費用・実際の約定や将来の利益とは区別する。
 
+v3導入時に限り、旧v2の受入済み私有正本から固定入力・試案・レビューを抽出して、v3の中身を先に作成・照合する。Webの一時的なv2/v3読取を先に配備し、旧v2がまだ表示できることを確認した後、直前v2本文のSHAを条件としてv3を既存手順で公開・読戻す。v3の表示と固定比較の不変を受入後、Webからv2読取を直ちに削除する。受入できなければ旧版表示を維持して問題を直し、旧正本・配信物を削除しない。
+
+国内景気の観測は、2027年の戦略上の想定とは別に、現行の読戻し済み経済正本から私有環境で縮約する。消費活動指数（季調・旅行収支調整済、2020年=100）、実効無担保コールO/N・10年国債金利（月内最終の実観測）、住宅着工（新設戸数の原数値・確報）のみ。住宅着工は成約価格や中古取引量ではなく、家計調査の支出は消費活動指数と別。観測日と保存受領日時を保ち、未観測の月を補わない。新しい観測・訂正で表示内容が変わった場合にだけ、既存の経済取得後の読戻しを再利用する。逐日の自動更新・新規取得・選抜への反映はしない。
+
+```bash
+uv run --offline --no-sync baibai-engine strategy observe-market \
+  --db "${LOCAL_INDICATORS_COPY:?}" --asof "${ASOF:?}" --out "$PRIVATE_MARKET_OBSERVATION"
+```
+
+既刊との比較で実観測の日付・値・比較対象が同じなら更新しない。新しい縮約入力だけを追加する場合、既刊の固定入力・試案・比較結果・レビューの内容をそのまま保持し、`build` に `--market-observation "$PRIVATE_MARKET_OBSERVATION"` を付ける。通常の戦略再発行でも現行の観測入力を引き継ぎ、変更のない表示を更新理由にしない。
+
 現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
 
 ```bash
@@ -942,7 +953,7 @@ uv run --offline --no-sync baibai-engine strategy build \
   --input "$PRIVATE_STRATEGY_INPUT" --out "$PRIVATE_STRATEGY_DRAFT"
 ```
 
-変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。過去価格の観測を追加する場合は、当時の選抜全行・公開受入時刻・後続の日足原本と株式単位／権利を独立に照合した縮約入力に限り `--price-observation-input "$PRIVATE_PRICE_OBSERVATION_INPUT"` を付ける。画面には各群の集計・観測範囲と選んだ調査例だけを出し、全行・個別価格・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery / price_observation に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・探索比較・価格観測を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
+変更案を明示する場合は `build` に `--proposal "$PRIVATE_PROPOSAL"` を付け、別の材料だけを追加する更新では既刊の試案・固定入力・結果が同一であることを確かめる。実際の探索経路の比較を追加する場合は、旧・新選抜の正本と同じ集合を独立に照合して作成した縮約入力に限り `--discovery-input "$PRIVATE_DISCOVERY_INPUT"` を付ける。過去価格の観測を追加する場合は、当時の選抜全行・公開受入時刻・後続の日足原本と株式単位／権利を独立に照合した縮約入力に限り `--price-observation-input "$PRIVATE_PRICE_OBSERVATION_INPUT"` を付ける。画面には各群の集計・観測範囲と選んだ調査例だけを出し、全行・個別価格・生成や選抜の内部識別子は私有正本だけに残す。出力はGit外の新規私有ファイル。下書きの比較結果を読んで、戦略レベルの判断・理由・次に検証することを私有 `StrategyReviews` JSONの policy / discovery / price_observation に記す（各 `comparison_sha256` は対応する正準結果のSHA、`conclusion`、`reason`、`next_action`）。同じ入力・提案・探索比較・価格観測・国内景気の観測を保ち `build --reviews "$PRIVATE_STRATEGY_REVIEWS" --out "$PRIVATE_STRATEGY_ARTIFACT"` で公開用を作る。比較がない欄はnull。結果が変わったレビューやレビュー未記入の比較は公開できない。これは作者の判断であり、試算から自動で採用や買付けを決めない。確認した版だけ、単一の運用担当が既存の認証情報を使い私有環境で公開する。
 
 ```bash
 STRATEGY_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_STRATEGY_ARTIFACT" | cut -d ' ' -f 1)

@@ -195,7 +195,7 @@ def test_invalid_serialized_artifact_is_rejected_before_any_store_access():
     assert not serving.put_keys
 
 
-def _previous_v1_wire(artifact):
+def _previous_v2_wire(artifact):
     # Synthetic original schema bytes, not an old live decoder or a migration registry.
     content = artifact.model_dump(
         mode="json",
@@ -204,31 +204,39 @@ def _previous_v1_wire(artifact):
             "source_input",
             "discovery_input",
             "price_observation_input",
-            "price_observation",
-            "discovery_comparison",
-            "reviews",
+            "market_observation",
         },
     )
-    content["schema_version"] = 1
+    content["schema_version"] = 2
     generation = sha256(encode_json(content).encode()).hexdigest()
     return (
         generation,
-        encode_json({**content, "generation": generation, "source_input": None}).encode(),
+        encode_json(
+            {
+                **content,
+                "generation": generation,
+                "source_input": None,
+                "discovery_input": None,
+                "price_observation_input": None,
+            }
+        ).encode(),
         encode_json(
             {**content, "generation": generation, "published_at": NOW.isoformat()}
         ).encode(),
     )
 
 
-def test_exact_previous_wire_pin_replaces_v1_without_a_legacy_decoder():
+def test_exact_previous_wire_pin_replaces_v2_without_a_legacy_decoder():
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     artifact = _map_only()
-    prior_generation, old_artifact, old_view = _previous_v1_wire(artifact)
+    prior_generation, old_artifact, old_view = _previous_v2_wire(artifact)
     old_key = f"strategy/artifacts/{prior_generation}.json"
     private.store_object(old_key, old_artifact)
     serving.store_object(STRATEGY_VIEW_KEY, old_view)
     with pytest.raises(ValidationError):
         decode_strategy_view(old_view)
+    with pytest.raises(ValidationError):
+        decode_artifact(old_artifact)
     # Even the verified old generation is not the complete wire SHA precondition.
     with pytest.raises(LakeCASConflict, match="wire SHA differs"):
         publish_artifact(
@@ -249,13 +257,24 @@ def test_exact_previous_wire_pin_replaces_v1_without_a_legacy_decoder():
     )
     assert result.changed
     assert private.values[old_key].body == old_artifact
-    assert decode_strategy_view(result.serving.payload).schema_version == 2
+    assert decode_strategy_view(result.serving.payload).schema_version == 3
+    retry = publish_artifact(
+        artifact_bytes(artifact),
+        expected_current_wire_sha256=sha256(old_view).hexdigest(),
+        private=private,
+        serving=serving,
+        now=NOW + timedelta(days=1),
+    )
+    assert not retry.changed
+    assert retry.serving == result.serving
+    assert private.put_keys == [result.archive_key]
+    assert serving.put_keys == [STRATEGY_VIEW_KEY]
 
 
 def test_changed_previous_wire_stamp_is_not_the_pinned_predecessor():
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     artifact = _map_only()
-    _, _, old_view = _previous_v1_wire(artifact)
+    _, _, old_view = _previous_v2_wire(artifact)
     changed = old_view.replace(
         NOW.isoformat().encode(), (NOW + timedelta(days=1)).isoformat().encode()
     )
@@ -320,65 +339,3 @@ def test_unreviewed_draft_cannot_reach_any_publication_store():
     assert not serving.get_keys
     assert not serving.head_keys
     assert not serving.put_keys
-
-
-def test_exact_predecessor_v2_wire_replaced_without_nullable_legacy_decoder():
-    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
-    artifact = _map_only()
-    # The previous v2 projection had exactly these two review slots and no price observation.
-    content = artifact.model_dump(
-        mode="json",
-        exclude={
-            "generation",
-            "source_input",
-            "discovery_input",
-            "price_observation_input",
-            "price_observation",
-        },
-    )
-    content["reviews"].pop("price_observation")
-    prior_generation = sha256(encode_json(content).encode()).hexdigest()
-    old_artifact = encode_json(
-        {**content, "generation": prior_generation, "source_input": None, "discovery_input": None}
-    ).encode()
-    old_wire = encode_json(
-        {**content, "generation": prior_generation, "published_at": NOW.isoformat()}
-    ).encode()
-    old_key = f"strategy/artifacts/{prior_generation}.json"
-    private.store_object(old_key, old_artifact)
-    serving.store_object(STRATEGY_VIEW_KEY, old_wire)
-    with pytest.raises(ValidationError):
-        decode_strategy_view(old_wire)
-    with pytest.raises(ValidationError):
-        decode_artifact(old_artifact)
-    with pytest.raises(LakeCASConflict):
-        publish_artifact(
-            artifact_bytes(artifact),
-            expected_current_wire_sha256="absent",
-            private=private,
-            serving=serving,
-            now=NOW,
-        )
-    assert not private.put_keys
-    assert not serving.put_keys
-    published = publish_artifact(
-        artifact_bytes(artifact),
-        expected_current_wire_sha256=sha256(old_wire).hexdigest(),
-        private=private,
-        serving=serving,
-        now=NOW,
-    )
-    assert published.changed
-    assert private.values[old_key].body == old_artifact
-    assert decode_strategy_view(published.serving.payload).price_observation is None
-    retry = publish_artifact(
-        artifact_bytes(artifact),
-        expected_current_wire_sha256=sha256(old_wire).hexdigest(),
-        private=private,
-        serving=serving,
-        now=NOW + timedelta(days=1),
-    )
-    assert not retry.changed
-    assert retry.serving == published.serving
-    assert private.put_keys == [published.archive_key]
-    assert serving.put_keys == [STRATEGY_VIEW_KEY]

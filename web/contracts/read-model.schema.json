@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 27,
+  "schemaVersion": 28,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -1156,10 +1156,163 @@
       "title": "HoldingView",
       "type": "object"
     },
+    "HousingStartsComparison": {
+      "additionalProperties": false,
+      "description": "New housing units, raw nationwide monthly counts from e-Stat final prints.",
+      "properties": {
+        "unit": {
+          "const": "dwellings",
+          "title": "Unit",
+          "type": "string"
+        },
+        "latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "unit",
+        "latest",
+        "previous_year",
+        "year_on_year_pct"
+      ],
+      "title": "HousingStartsComparison",
+      "type": "object"
+    },
     "Market": {
       "enum": [
         "JP",
         "US"
+      ],
+      "type": "string"
+    },
+    "MarketObservation": {
+      "additionalProperties": false,
+      "description": "Fixed current economic store projection; not a point-in-time reconstruction.",
+      "properties": {
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "economic_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Economic Sha256",
+          "type": "string"
+        },
+        "series": {
+          "items": {
+            "$ref": "#/$defs/MarketSeries"
+          },
+          "title": "Series",
+          "type": "array"
+        },
+        "housing_starts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HousingStartsComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "as_of",
+        "economic_sha256",
+        "series",
+        "housing_starts"
+      ],
+      "title": "MarketObservation",
+      "type": "object"
+    },
+    "MarketPoint": {
+      "additionalProperties": false,
+      "description": "One actual observation and its stored receipt clock, not first public availability.",
+      "properties": {
+        "observed_at": {
+          "format": "date",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "received_at": {
+          "format": "date-time",
+          "title": "Received At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "observed_at",
+        "value",
+        "received_at"
+      ],
+      "title": "MarketPoint",
+      "type": "object"
+    },
+    "MarketSeries": {
+      "additionalProperties": false,
+      "description": "At most twelve calendar months, with actual observation days and no interpolation.",
+      "properties": {
+        "series_id": {
+          "$ref": "#/$defs/MarketSeriesId"
+        },
+        "unit": {
+          "$ref": "#/$defs/MarketSeriesUnit"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MarketPoint"
+          },
+          "maxItems": 12,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "series_id",
+        "unit",
+        "points"
+      ],
+      "title": "MarketSeries",
+      "type": "object"
+    },
+    "MarketSeriesId": {
+      "enum": [
+        "jp.real_consumption",
+        "jp.policy_rate",
+        "jp.10y"
+      ],
+      "type": "string"
+    },
+    "MarketSeriesUnit": {
+      "enum": [
+        "index",
+        "percent"
       ],
       "type": "string"
     },
@@ -2226,7 +2379,7 @@
       "description": "The current authenticated view, without the private reduced inputs.",
       "properties": {
         "schema_version": {
-          "const": 2,
+          "const": 3,
           "title": "Schema Version",
           "type": "integer"
         },
@@ -2300,6 +2453,16 @@
         "reviews": {
           "$ref": "#/$defs/StrategyReviews"
         },
+        "market_observation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketObservation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "generation": {
           "pattern": "^[a-f0-9]{64}$",
           "title": "Generation",
@@ -2322,6 +2485,7 @@
         "discovery_comparison",
         "price_observation",
         "reviews",
+        "market_observation",
         "generation",
         "published_at"
       ],

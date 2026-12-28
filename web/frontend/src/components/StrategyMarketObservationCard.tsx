@@ -1,0 +1,111 @@
+import type { MarketObservation, MarketPoint, MarketSeries } from '../api/types'
+import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
+import { NumericText } from './NumericText'
+import { SectionCard } from './SectionCard'
+
+const indexNumber = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const monthOrdinal = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7)) - 1
+const monthFromOrdinal = (value: number) => String(Math.floor(value / 12)) + "/" + String(value % 12 + 1).padStart(2, "0")
+const monthLabel = (value: string) => value.slice(0, 7).replace('-', '/')
+const latest = (series: MarketSeries) => series.points.at(-1)
+const sourceLabels = ['日本銀行・消費活動指数', '日本銀行・無担保コールO/N実効金利', '財務省・10年国債金利']
+
+function LineChart({ series, name, unit }: { series: MarketSeries[], name: string, unit: 'index' | 'percent' }) {
+  const points = series.flatMap(item => item.points)
+  if (!points.length) return null
+  const dates = points.map(point => point.observed_at).sort()
+  const end = monthOrdinal(dates.at(-1)!)
+  const first = end - 11
+  const values = points.map(point => point.value)
+  // Same units share one scale. The index's base 100 and rate zero orient the
+  // actual movements without magnifying a small change or signalling a verdict.
+  const step = unit === 'index' ? 5 : 1
+  const low = Math.floor(Math.min(unit === 'index' ? 100 : 0, ...values) / step) * step
+  const high = Math.max(low + step, Math.ceil(Math.max(unit === 'index' ? 100 : 0, ...values) / step) * step)
+  const x = (point: MarketPoint) => 42 + 275 * (monthOrdinal(point.observed_at) - first) / 11
+  const y = (point: MarketPoint) => 8 + 64 * (high - point.value) / (high - low)
+  const tick = (value: number) => unit === 'percent' ? formatPct(value) : String(value)
+  return <figure className="grid min-w-0 gap-1">
+    <svg role="img" aria-label={name} viewBox="0 0 329 90" className="block h-auto w-full overflow-visible">
+      {[low, high].map(value => <g key={value}>
+        <line x1={42} x2={317} y1={8 + 64 * (high - value) / (high - low)} y2={8 + 64 * (high - value) / (high - low)} className="stroke-border" />
+        <text x={36} y={12 + 64 * (high - value) / (high - low)} textAnchor="end" className="type-meta fill-muted-foreground">{tick(value)}</text>
+      </g>)}
+      {series.map((item, index) => {
+        const segments = item.points.map((point, position) => {
+          const previous = item.points[position - 1]
+          return previous && monthOrdinal(point.observed_at) - monthOrdinal(previous.observed_at) === 1
+            ? `L${x(point)} ${y(point)}` : `M${x(point)} ${y(point)}`
+        }).join(' ')
+        const color = index === 0 ? 'stroke-chart-1' : 'stroke-chart-3'
+        return <g key={item.series_id}>
+          <path d={segments} className={`${color} fill-none`} strokeWidth={2} strokeLinejoin="round" />
+          {item.points.map(point => <circle key={point.observed_at} cx={x(point)} cy={y(point)} r={2.5} className={`${color} fill-surface`} strokeWidth={1.4}>
+            <title>{`${point.observed_at}：${unit === 'percent' ? formatPct(point.value) : indexNumber.format(point.value)}`}</title>
+          </circle>)}
+        </g>
+      })}
+      <text x={42} y={87} className="type-meta fill-muted-foreground">{monthFromOrdinal(first)}</text>
+      <text x={317} y={87} textAnchor="end" className="type-meta fill-muted-foreground">{monthLabel(dates.at(-1)!)}</text>
+    </svg>
+  </figure>
+}
+
+function Value({ label, series, rate = false, color }: { label: string, series: MarketSeries, rate?: boolean, color?: string }) {
+  const point = latest(series)
+  return <div className="grid min-w-0 gap-0.5">
+    <p className="flex items-center gap-1.5 type-meta text-muted-foreground">{color && <span aria-hidden="true" className={`h-0.5 w-4 shrink-0 rounded-full ${color}`} />}{label}</p>
+    {point ? <>
+      <NumericText className="type-heading" text={rate ? formatPct(point.value) : indexNumber.format(point.value)} />
+      <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{rate ? point.observed_at : monthLabel(point.observed_at)}</time>
+    </> : <span className="type-body text-muted-foreground">未観測</span>}
+  </div>
+}
+
+function Housing({ observation }: { observation: MarketObservation['housing_starts'] }) {
+  if (!observation) return null
+  const { latest: current, previous_year: previous, year_on_year_pct: yoy } = observation
+  const high = Math.max(1, current.value, previous?.value ?? 0)
+  return <div className="grid min-w-0 gap-2">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <div><h3 className="type-heading">住宅着工</h3><span className="type-meta text-muted-foreground">全国・新設戸数</span></div>
+      {yoy !== null && <div className="text-right type-meta text-muted-foreground">前年同月比 <NumericText className="type-heading text-foreground" text={formatPct(yoy, { sign: true })} /></div>}
+    </div>
+    <figure className="grid gap-2" aria-label="住宅着工戸数の前年同月比較">
+      {[previous, current].filter((point): point is MarketPoint => point !== null).map(point => <div key={point.observed_at} className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-2 type-meta">
+        <time dateTime={point.observed_at} className="text-muted-foreground">{monthLabel(point.observed_at)}</time>
+        <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-surface-subtle"><div className={`h-full rounded-full ${point === current ? 'bg-chart-1' : 'bg-muted-foreground'}`} style={{ width: `${100 * point.value / high}%` }} /></div>
+        <span><NumericText className={point === current ? "font-medium text-foreground" : ""} text={formatGroupedDecimal(String(point.value))} /> 戸</span>
+      </div>)}
+    </figure>
+  </div>
+}
+
+export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {
+  const [consumption, call, jgb] = observation.series
+  if (!observation.housing_starts && observation.series.every(item => item.points.length === 0)) return null
+  return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
+    <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
+    <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は新設戸数の原数値・確報で、成約価格や中古住宅の取引量ではありません。</p>
+    <p>金利は月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
+    {observation.series.map((item, index) => {
+      const point = latest(item)
+      return point && <p key={item.series_id}>{sourceLabels[index]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time></p>
+    })}
+    {observation.housing_starts && <p>国交省・住宅着工統計（e-Stat）：最新観測の保存受領 <time dateTime={observation.housing_starts.latest.received_at}>{formatJstDateTime(observation.housing_starts.latest.received_at)}</time></p>}
+    <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>
+  </div>} padded>
+    <div className="grid min-w-0 gap-4 divide-y">
+      {consumption.points.length > 0 && <div className="grid min-w-0 gap-2 pb-3">
+        <div className="flex items-start justify-between gap-3"><h3 className="type-heading">実質消費活動指数</h3><div className="text-right"><Value label="2020年＝100" series={consumption} /></div></div>
+        <LineChart series={[consumption]} name="実質消費活動指数の観測推移" unit="index" />
+      </div>}
+      {observation.housing_starts && <div className="pb-3"><Housing observation={observation.housing_starts} /></div>}
+      {(call.points.length > 0 || jgb.points.length > 0) && <div className="grid min-w-0 gap-2">
+        <h3 className="type-heading">金利</h3>
+        <div className="grid grid-cols-2 gap-3"><Value label="無担保コールO/N" series={call} rate color="bg-chart-1" /><Value label="10年国債利回り" series={jgb} rate color="bg-chart-3" /></div>
+        <LineChart series={[call, jgb]} name="短期実効金利と10年国債利回りの観測推移" unit="percent" />
+      </div>}
+    </div>
+  </SectionCard>
+}
