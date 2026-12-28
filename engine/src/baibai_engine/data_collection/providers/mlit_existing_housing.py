@@ -310,6 +310,28 @@ def read_saved_volume_series(
     }
 
 
+def read_latest_saved_volume_series(
+    connection: sqlite3.Connection, *, source_id: str, cutoff: datetime
+) -> dict[str, object] | None:
+    """Select one retained publication at the receipt cutoff, then use its exact reader."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("MLIT latest release requires a timezone-aware receipt cutoff")
+    row = connection.execute(
+        "SELECT request_key FROM economic_source_documents WHERE source_id=? "
+        "AND request_key<=? AND fetched_at<=? ORDER BY request_key DESC, fetched_at DESC LIMIT 1",
+        (
+            source_id,
+            cutoff.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat(),
+            cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        ),
+    ).fetchone()
+    if row is None:
+        return None
+    return read_saved_volume_series(
+        connection, source_id=source_id, published_on=date.fromisoformat(row[0]), cutoff=cutoff
+    )
+
+
 class MlitExistingHousingSource:
     spec = ProviderSpec(name="mlit_existing_housing", all_history_start=FIRST_MONTH)
 

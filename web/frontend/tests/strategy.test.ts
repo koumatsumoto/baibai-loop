@@ -35,7 +35,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 6, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 7, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -409,6 +409,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
   const market = {
     as_of: '2029-12-31', economic_sha256: 'f'.repeat(64),
     household_consumption: null,
+    existing_housing_volume: null,
     series: [
       { series_id: 'jp.real_consumption', unit: 'index', points: [point('2029-01-01', 105.5), point('2029-03-01', 106.5)] },
       { series_id: 'jp.policy_rate', unit: 'percent', points: [point('2029-01-30', .727), point('2029-12-23', 1.477)] },
@@ -437,6 +438,72 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       recent_change: { period_start: '2029-08-01', period_end: '2029-10-01', activity_pct: -0.6287956327586941, household_pct: -2.0629015894487512 },
     },
   }
+
+  const volumePoints = (year: number, values: number[]) => values.map((value, index) => point(`${year}-0${index + 7}-01`, value))
+  const volume = {
+    source_id: 'mlit-existing-housing-volume', unit: 'index_2010_average_100_seasonally_adjusted',
+    published_on: '2029-12-25', received_at: received, source_url: 'https://www.mlit.go.jp/totikensangyo/content/000000001.xlsx',
+    body_sha256: 'a'.repeat(64), landing_sha256: 'b'.repeat(64), latest_month: '2029-09-01',
+    series: [
+      { series_id: 'national_total', latest: volumePoints(2029, [99, 99, 99.9]), previous_year: volumePoints(2028, [100, 100, 100]), year_on_year_pct: -0.7 },
+      { series_id: 'national_condominium_ge30', latest: volumePoints(2029, [97, 96, 96.8]), previous_year: volumePoints(2028, [100, 100, 100]), year_on_year_pct: -3.4 },
+      { series_id: 'south_kanto_condominium_ge30', latest: volumePoints(2029, [94, 93, 93.8]), previous_year: volumePoints(2028, [100, 100, 100]), year_on_year_pct: -6.4 },
+    ],
+  }
+
+  it('adds only a compact existing-home volume row, keeping national, regional and period meanings separate', () => {
+    const view = parseStrategyView({ ...synthetic, market_observation: { ...paired, existing_housing_volume: volume } })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyMap, { view }))
+      const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
+        .map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(html.indexOf('住宅着工')).toBeLessThan(html.indexOf('既存住宅取引量（全国）'))
+      expect(html.indexOf('既存住宅取引量（全国）')).toBeLessThan(html.indexOf('住宅価格（全国・名目）'))
+      expect(html).toMatch(/既存住宅取引量（全国）<\/h3>[\s\S]*?2029\/07<\/time>〜<time dateTime="2029-09-01">09<\/time>[\s\S]*?前年同期比 <span[^>]*>-0\.<span class="numeric-fraction">7<\/span>%/)
+      expect(html).not.toContain('南関東圏')
+      expect(html).not.toContain('30㎡以上のマンション')
+      expect(html.match(/role="img" aria-label="[^"]+の観測推移"/g)).toHaveLength(2)
+      expect(hints).toContain('季調指数（2010年平均＝100）')
+      expect(hints).toContain('同じ公表版の最新連続3か月平均を前年同期平均と比べます')
+      expect(hints).toContain('標本件数・取引価格・前期比ではなく')
+      expect(hints).toMatch(/全国 <span[^>]*>-3\.<span class="numeric-fraction">4<\/span>%[\s\S]*?南関東圏 <span[^>]*>-6\.<span class="numeric-fraction">4<\/span>%/)
+      expect(hints).toContain('公表 <time dateTime="2029-12-25">2029-12-25</time>')
+      expect(hints).toContain(received)
+      expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, market_observation: paired }) })))
+    } finally { info.mockRestore() }
+  })
+
+  it('does not invent missing volume or compare a different month or receipt', () => {
+    const changed = (series: unknown[]) => ({ ...volume, series })
+    const withVolume = (existing_housing_volume: unknown) => ({ ...synthetic, market_observation: { ...market, existing_housing_volume } })
+    const incomplete = changed([{ ...volume.series[0], previous_year: null, year_on_year_pct: null }, ...volume.series.slice(1)])
+    const html = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(incomplete)) }))
+    expect(html).toMatch(/既存住宅取引量（全国）[\s\S]*?前年同期比 <span>未確認<\/span>/)
+    const missing = changed([{ ...volume.series[0], latest: null, year_on_year_pct: null }, ...volume.series.slice(1)])
+    expect(render(createElement(StrategyMap, { view: parseStrategyView(withVolume(missing)) }))).not.toContain('既存住宅取引量（全国）')
+    for (const [missingIndex, availableLabel, missingLabel] of [[1, '南関東圏', '全国'], [2, '全国', '南関東圏']] as const) {
+      const partial = changed(volume.series.map((item, index) => index === missingIndex
+        ? { ...item, previous_year: null, year_on_year_pct: null } : item))
+      const info = vi.spyOn(infoHint, 'InfoHint')
+      try {
+        render(createElement(StrategyMap, { view: parseStrategyView(withVolume(partial)) }))
+        const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
+          .map(([props]) => render(createElement('div', null, props.children))).join('')
+        const regional = hints.match(/同期間の30㎡以上のマンションの前年同期比：[\s\S]*?<\/p>/)?.[0] ?? ''
+        expect(regional).toContain(`${availableLabel} <span`)
+        expect(regional).not.toContain(`${missingLabel} <span`)
+      } finally { info.mockRestore() }
+    }
+    for (const invalid of [
+      undefined, { ...volume, unit: 'dwellings' }, { ...volume, source_id: 'other' }, { ...volume, latest_month: '2029-10-01' },
+      changed([...volume.series].reverse()),
+      changed([{ ...volume.series[0], latest: volume.series[0].latest.slice(1) }, ...volume.series.slice(1)]),
+      changed([{ ...volume.series[0], latest: [point('2029-07-01', 99), point('2029-07-01', 99), point('2029-09-01', 99.9)] }, ...volume.series.slice(1)]),
+      changed([{ ...volume.series[0], latest: [{ ...volume.series[0].latest[0], received_at: '2029-12-26T01:00:00Z' }, ...volume.series[0].latest.slice(1)] }, ...volume.series.slice(1)]),
+      changed([{ ...volume.series[0], previous_year: null }, ...volume.series.slice(1)]),
+    ]) expect(() => parseStrategyView(withVolume(invalid))).toThrow('Invalid strategy view')
+  })
 
   it('compares household demand and aggregate activity in the same visual scale and period', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: paired })
@@ -559,7 +626,22 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v5)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v5, market_observation: paired })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v5, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v5, schema_version: 6 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v5, schema_version: 7 })).toThrow('Invalid strategy view')
+  })
+
+  it('temporarily displays the actual v6 wire without adding an existing-home observation', () => {
+    const { existing_housing_volume: _, ...previous } = paired
+    const v6 = { ...synthetic, schema_version: 6, market_observation: previous }
+    const view = parseStrategyView(v6)
+    expect(view.schema_version).toBe(6)
+    expect(view.generation).toBe(v6.generation)
+    expect(view.market_observation).toEqual(paired)
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).toContain('実質消費の動向')
+    expect(html).not.toContain('既存住宅取引量（全国）')
+    expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, market_observation: paired }) })))
+    expect(() => parseStrategyView({ ...v6, market_observation: { ...paired, existing_housing_volume: volume } })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v6, schema_version: 7 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v4 wire instead of manufacturing a period', () => {
@@ -568,7 +650,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v4)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v4, schema_version: 6 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v4, schema_version: 7 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v3 wire instead of manufacturing an observation', () => {
@@ -577,7 +659,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v3)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v3, schema_version: 6 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v3, schema_version: 7 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v2 wire instead of manufacturing an observation', () => {

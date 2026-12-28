@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 31,
+  "schemaVersion": 32,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -773,6 +773,136 @@
       "title": "ExecutionView",
       "type": "object"
     },
+    "ExistingHousingSeriesId": {
+      "enum": [
+        "national_total",
+        "national_condominium_ge30",
+        "south_kanto_condominium_ge30"
+      ],
+      "type": "string"
+    },
+    "ExistingHousingVolumeComparison": {
+      "additionalProperties": false,
+      "description": "One retained MLIT workbook edition, never prices or newly constructed dwellings.",
+      "properties": {
+        "source_id": {
+          "const": "mlit-existing-housing-volume",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "unit": {
+          "const": "index_2010_average_100_seasonally_adjusted",
+          "title": "Unit",
+          "type": "string"
+        },
+        "published_on": {
+          "format": "date",
+          "title": "Published On",
+          "type": "string"
+        },
+        "received_at": {
+          "format": "date-time",
+          "title": "Received At",
+          "type": "string"
+        },
+        "source_url": {
+          "pattern": "^https://www\\.mlit\\.go\\.jp/totikensangyo/content/\\d+\\.xlsx$",
+          "title": "Source Url",
+          "type": "string"
+        },
+        "body_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Body Sha256",
+          "type": "string"
+        },
+        "landing_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Landing Sha256",
+          "type": "string"
+        },
+        "latest_month": {
+          "format": "date",
+          "title": "Latest Month",
+          "type": "string"
+        },
+        "series": {
+          "items": {
+            "$ref": "#/$defs/ExistingHousingVolumeSeries"
+          },
+          "title": "Series",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_id",
+        "unit",
+        "published_on",
+        "received_at",
+        "source_url",
+        "body_sha256",
+        "landing_sha256",
+        "latest_month",
+        "series"
+      ],
+      "title": "ExistingHousingVolumeComparison",
+      "type": "object"
+    },
+    "ExistingHousingVolumePeriod": {
+      "items": {
+        "$ref": "#/$defs/MarketPoint"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "ExistingHousingVolumeSeries": {
+      "additionalProperties": false,
+      "description": "One index's same-edition three-month mean compared with a year earlier.",
+      "properties": {
+        "series_id": {
+          "$ref": "#/$defs/ExistingHousingSeriesId"
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExistingHousingVolumePeriod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExistingHousingVolumePeriod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "series_id",
+        "latest",
+        "previous_year",
+        "year_on_year_pct"
+      ],
+      "title": "ExistingHousingVolumeSeries",
+      "type": "object"
+    },
     "HistoricalCashSensitivity": {
       "additionalProperties": false,
       "description": "A particular researcher's retrospective adjustment, not a recorded fact.",
@@ -1336,6 +1466,16 @@
             }
           ]
         },
+        "existing_housing_volume": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExistingHousingVolumeComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "residential_price": {
           "anyOf": [
             {
@@ -1363,6 +1503,7 @@
         "series",
         "household_consumption",
         "housing_starts",
+        "existing_housing_volume",
         "residential_price",
         "new_long_term_loan_rate"
       ],
@@ -2588,7 +2729,7 @@
       "description": "The current authenticated view, without the private reduced inputs.",
       "properties": {
         "schema_version": {
-          "const": 6,
+          "const": 7,
           "title": "Schema Version",
           "type": "integer"
         },

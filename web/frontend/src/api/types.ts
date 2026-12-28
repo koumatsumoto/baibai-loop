@@ -132,6 +132,35 @@ export interface ExecutionView {
   purchase_lots: PurchaseLotView[]
 }
 
+export type ExistingHousingSeriesId = 'national_total' | 'national_condominium_ge30' | 'south_kanto_condominium_ge30'
+
+/**
+ * One retained MLIT workbook edition, never prices or newly constructed dwellings.
+ */
+export interface ExistingHousingVolumeComparison {
+  source_id: 'mlit-existing-housing-volume'
+  unit: 'index_2010_average_100_seasonally_adjusted'
+  published_on: string
+  received_at: string
+  source_url: string
+  body_sha256: string
+  landing_sha256: string
+  latest_month: string
+  series: ExistingHousingVolumeSeries[]
+}
+
+export type ExistingHousingVolumePeriod = MarketPoint[]
+
+/**
+ * One index's same-edition three-month mean compared with a year earlier.
+ */
+export interface ExistingHousingVolumeSeries {
+  series_id: ExistingHousingSeriesId
+  latest: ExistingHousingVolumePeriod | null
+  previous_year: ExistingHousingVolumePeriod | null
+  year_on_year_pct: number | null
+}
+
 /**
  * A particular researcher's retrospective adjustment, not a recorded fact.
  */
@@ -254,6 +283,7 @@ export interface MarketObservation {
   series: MarketSeries[]
   household_consumption: HouseholdConsumptionComparison | null
   housing_starts: HousingStartsComparison | null
+  existing_housing_volume: ExistingHousingVolumeComparison | null
   residential_price: ResidentialPriceComparison | null
   new_long_term_loan_rate: NewLongTermLoanRateComparison | null
 }
@@ -503,7 +533,7 @@ export interface StrategyStage {
  * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 6
+  schema_version: 7
   map_revision: string
   objective: string
   map: StrategyStage[]

@@ -2,11 +2,20 @@
 
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from io import BytesIO
 
+import openpyxl
 import pytest
+from tests.engine.data_collection.providers.test_mlit_existing_housing import workbook_bytes
 
+from baibai_engine.data_collection.providers import mlit_existing_housing as mlit
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
+)
+from baibai_engine.data_collection.receipts.native_sources.documents import (
+    SourceDocument,
+    store_document,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
@@ -124,6 +133,7 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     before = economic_copy.read_bytes()
     snapshot = read_market_observation(economic_copy, as_of=AS_OF)
     assert economic_copy.read_bytes() == before
+    assert snapshot.existing_housing_volume is None
     consumption, call, jgb = snapshot.series
     assert snapshot.household_consumption is None
     assert [point.observed_at for point in consumption.points] == [
@@ -195,6 +205,149 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     assert publish_strategy_view(artifact, now=RECEIVED).market_observation == snapshot
     with pytest.raises(ValueError, match="precedes"):
         publish_strategy_view(artifact, now=RECEIVED - timedelta(seconds=1))
+
+
+def _mlit_workbook(*, missing=False, second_edition=False):
+    latest = date(2026, 9, 1)
+    workbook = openpyxl.load_workbook(BytesIO(workbook_bytes(latest)))
+    try:
+        for sheet, column, prior, current in (
+            ("全国", "B", (100, 90, 110), (102, 92, 106) if second_edition else (99, 89, 109)),
+            ("全国", "N", (100, 100, 100), (96, None if missing else 97, 98)),
+            ("南関東圏", "N", (0, 0, 0), (0, 90, 100)),
+        ):
+            for year, values in ((2025, prior), (2026, current)):
+                for month, value in zip((7, 8, 9), values, strict=True):
+                    row = (year - 2008) * 12 + month + 8
+                    cell = workbook[sheet][f"{column}{row}"]
+                    # Assignment rather than passing None to Worksheet.cell (which keeps its value).
+                    cell.value = value
+        output = BytesIO()
+        workbook.save(output)
+        return output.getvalue()
+    finally:
+        workbook.close()
+
+
+def _save_mlit(path, body, *, received, publication=date(2026, 12, 25), latest=date(2026, 9, 1)):
+    with closing(initialize_database(path)) as connection, connection:
+        store_document(
+            connection,
+            SourceDocument(
+                source_id="mlit-existing-housing-volume",
+                request_key=publication.isoformat(),
+                source_url="https://www.mlit.go.jp/totikensangyo/content/002048197.xlsx",
+                content_type=mlit.XLSX_TYPE,
+                fetched_at=received,
+                payload=body,
+                metadata={
+                    "representation": mlit.REPRESENTATION,
+                    "published_on": publication.isoformat(),
+                    "latest_month": latest.isoformat(),
+                    "first_month": mlit.FIRST_MONTH.isoformat(),
+                    "landing_url": mlit.LANDING,
+                    "landing_sha256": "a" * 64,
+                },
+            ),
+        )
+
+
+def test_existing_housing_uses_one_native_edition_at_jst_cutoff(economic_copy, monkeypatch):
+    original = _mlit_workbook()
+    revised = _mlit_workbook(missing=True, second_edition=True)
+    # Same publication, real revisions on either side of the as-of date;
+    # a previous edition must not supply missing months for the selected edition.
+    _save_mlit(
+        economic_copy,
+        revised,
+        received=RECEIVED - timedelta(days=2),
+        publication=date(2026, 12, 24),
+    )
+    _save_mlit(economic_copy, original, received=RECEIVED + timedelta(hours=14, minutes=59))
+    _save_mlit(economic_copy, revised, received=RECEIVED + timedelta(hours=15))
+    monkeypatch.setattr(mlit, "fetch_bytes", lambda *_a, **_k: pytest.fail("retained reads only"))
+    before = sha256(economic_copy.read_bytes()).hexdigest()
+    snapshot = read_market_observation(economic_copy, as_of=AS_OF)
+    volume = snapshot.existing_housing_volume
+    assert volume is not None
+    assert volume.latest_month == date(2026, 9, 1)
+    assert volume.published_on == date(2026, 12, 25)
+    assert volume.received_at == RECEIVED + timedelta(hours=14, minutes=59)
+    assert volume.body_sha256 == sha256(original).hexdigest()
+    assert snapshot.economic_sha256 == before == sha256(economic_copy.read_bytes()).hexdigest()
+    national, condo, south = volume.series
+    assert national.latest is not None
+    assert national.previous_year is not None
+    assert [point.value for point in national.latest] == [99, 89, 109]
+    assert [point.observed_at for point in national.latest] == [date(2026, m, 1) for m in (7, 8, 9)]
+    assert [point.value for point in national.previous_year] == [100, 90, 110]
+    assert national.year_on_year_pct == pytest.approx(100 * (297 / 300 - 1))
+    assert condo.year_on_year_pct == pytest.approx(100 * (291 / 300 - 1))
+    assert south.previous_year is not None
+    assert south.latest is not None
+    assert [point.value for point in south.previous_year] == [0, 0, 0]
+    assert south.year_on_year_pct is None
+    assert all(
+        point in snapshot.all_points() and point.received_at == volume.received_at
+        for point in volume.all_points()
+    )
+
+    next_day = read_market_observation(
+        economic_copy, as_of=AS_OF + timedelta(days=1)
+    ).existing_housing_volume
+    assert next_day is not None
+    assert next_day.body_sha256 == sha256(revised).hexdigest()
+    assert next_day.series[0].year_on_year_pct == 0
+    assert next_day.series[1].latest is None
+    assert next_day.series[1].year_on_year_pct is None
+    assert next_day.series[1].previous_year is not None
+    assert sha256(economic_copy.read_bytes()).hexdigest() == before
+
+    for field, replacement, reason in (
+        ("year_on_year_pct", -99, "same-period index means"),
+        ("series_id", "national_condominium_ge30", "one dated edition and three series"),
+    ):
+        altered = snapshot.model_dump(mode="json")
+        altered["existing_housing_volume"]["series"][0][field] = replacement
+        with pytest.raises(ValueError, match=reason):
+            MarketObservation.model_validate(altered)
+    altered = snapshot.model_dump(mode="json")
+    altered["existing_housing_volume"]["series"][0]["latest"][0]["received_at"] = (
+        RECEIVED.isoformat()
+    )
+    with pytest.raises(ValueError, match="months differ from their edition"):
+        MarketObservation.model_validate(altered)
+
+
+def test_existing_housing_later_only_or_invalid_latest_never_substitutes_another_edition(
+    economic_copy,
+):
+    body = _mlit_workbook()
+    _save_mlit(economic_copy, body, received=RECEIVED + timedelta(days=1))
+    assert read_market_observation(economic_copy, as_of=AS_OF).existing_housing_volume is None
+    _save_mlit(
+        economic_copy,
+        b"broken newer edition",
+        received=RECEIVED + timedelta(days=2),
+        publication=date(2026, 12, 30),
+    )
+    with pytest.raises(mlit.IndicatorsProviderError, match="MLIT workbook"):
+        read_market_observation(economic_copy, as_of=date(2026, 12, 30))
+
+
+def test_existing_housing_without_complete_windows_still_binds_receipt_clock(tmp_path):
+    path = tmp_path / "source.sqlite"
+    latest = date(2008, 2, 1)
+    _save_mlit(path, workbook_bytes(latest), received=RECEIVED, latest=latest)
+    snapshot = read_market_observation(path, as_of=AS_OF)
+    assert snapshot.existing_housing_volume is not None
+    assert not snapshot.all_points()
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=snapshot
+    )
+    with pytest.raises(ValueError, match="precedes"):
+        publish_strategy_view(artifact, now=RECEIVED - timedelta(seconds=1))
+    assert publish_strategy_view(artifact, now=RECEIVED).market_observation == snapshot
 
 
 @pytest.fixture
