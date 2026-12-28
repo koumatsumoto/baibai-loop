@@ -47,6 +47,7 @@ _DAY_INPUTS = {
         "estat-cpi-core",
         "estat-cpi-core-yoy",
         "estat-cpi-services",
+        "estat-dashboard-cti-household-real-2025",
         "estat-dashboard-housing-starts",
         "estat-dashboard-housing-starts-for-sale",
         "estat-dashboard-housing-starts-owner-occupied",
