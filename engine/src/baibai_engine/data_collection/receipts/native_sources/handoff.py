@@ -130,7 +130,9 @@ class EconomicReceiptConflict(ValueError):
     """The same source receipt identity carries different original bytes."""
 
 
-def accept_rechecks(source: Path, canonical: Path, output: Path) -> dict[str, object]:
+def accept_rechecks(
+    source: Path, canonical: Path, output: Path, *, full_store_copy: bool = False
+) -> dict[str, object]:
     """Compare real received payloads in order against a read-only fresh canonical.
 
     Canonical remains append-only and change-only. Exact identities already there
@@ -169,6 +171,19 @@ def accept_rechecks(source: Path, canonical: Path, output: Path) -> dict[str, ob
         ):
             key = (str(row[0]), str(row[1]))
             if key[0] in scoped and key not in confirmations:
+                # A full local store contains old canonical receipts as well as
+                # newly received rows. Copying an identical receipt does not
+                # establish a new check. The later receipt merge still
+                # compares the original identities and payloads.
+                if (
+                    full_store_copy
+                    and current.execute(
+                        "SELECT 1 FROM economic_source_records WHERE source_id=? "
+                        "AND observed_at=? AND fetched_at=? AND record_count=? AND payload=?",
+                        row,
+                    ).fetchone()
+                ):
+                    continue
                 # Legacy handoffs already retain the actual recheck, including [].
                 # This proves only this day, never a whole-source period set.
                 confirmations[key] = (
