@@ -1,10 +1,11 @@
-import { createElement } from 'react'
+import { createElement, type ComponentProps, type MouseEvent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
 import { PortfolioReadScope } from '../src/api/use-dashboard'
+import { dashboardDates } from '../src/api/system-dates'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import * as infoHint from '../src/components/InfoHint'
@@ -16,18 +17,39 @@ const hooks = vi.hoisted(() => ({
   values: new Map<number, unknown>(),
   setters: [] as ReturnType<typeof vi.fn>[],
   effects: [] as (() => void | (() => void))[],
+  inScope: false,
+  owner: { current: null as unknown },
+  refresh: null as null | (() => void),
+  cleanup: null as null | (() => void),
 }))
-vi.mock('react', async original => ({
-  ...await original<typeof import('react')>(),
-  useState: (initial: unknown) => {
-    const index = hooks.setters.length
-    const setter = vi.fn()
-    hooks.setters.push(setter)
-    return [hooks.values.has(index) ? hooks.values.get(index) : typeof initial === 'function' ? initial() : initial, setter]
-  },
-  useEffect: (setup: () => void | (() => void)) => { hooks.effects.push(setup) },
-}))
+vi.mock('react', async original => {
+  const real = await original<typeof import('react')>()
+  return {
+    ...real,
+    useState: (initial: unknown) => {
+      const index = hooks.setters.length
+      const setter = vi.fn()
+      hooks.setters.push(setter)
+      return [hooks.values.has(index) ? hooks.values.get(index) : typeof initial === 'function' ? initial() : initial, setter]
+    },
+    useEffect: (setup: () => void | (() => void)) => { hooks.effects.push(setup) },
+    useRef: (initial: unknown) => hooks.inScope ? hooks.owner : real.useRef(initial),
+    useCallback: (callback: (...args: never[]) => unknown, deps: readonly unknown[]) => hooks.inScope ? callback : real.useCallback(callback, deps),
+  }
+})
 vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
+vi.mock('../src/components/ui/button', async original => {
+  const real = await original<typeof import('../src/components/ui/button')>()
+  return {
+    ...real,
+    Button: (props: ComponentProps<typeof real.Button>) => {
+      if (props['aria-label'] === '資産データを更新') {
+        hooks.refresh = () => props.onClick?.({} as MouseEvent<HTMLButtonElement>)
+      }
+      return createElement(real.Button, props)
+    },
+  }
+})
 
 // Separate DOM-role assertions from the visually styled text.
 function renderedText(html: string): string {
@@ -53,24 +75,28 @@ const pendingBuy: DashboardView['reservations'][number] = {
 }
 
 function render(Page = DashboardPage): string {
+  hooks.inScope = true
   const scope = PortfolioReadScope({ setDisplayed: hooks.setDisplayed, children: createElement(Page) })
+  hooks.inScope = false
+  hooks.refresh = null
   return renderToStaticMarkup(createElement(TooltipProvider, null,
     createElement(MemoryRouter, null, scope),
   ))
 }
-// Exercise the page's read effects and rerender with their results, without depending
-// on whether a read's error and response share a React state slot.
-async function renderAfterReads(Page = DashboardPage, settled = 1): Promise<string> {
-  render(Page)
-  hooks.effects[0]()
-  await vi.waitFor(() => {
-    expect(hooks.setters.reduce((n, setter) => n + setter.mock.calls.length, 0)).toBe(settled)
-  })
-  hooks.setters.forEach((setter, index) => {
+function applyReadState(setters = hooks.setters) {
+  setters.forEach((setter, index) => {
     if (setter.mock.calls.length) hooks.values.set(index, setter.mock.lastCall![0])
   })
   hooks.setters = []
   hooks.effects = []
+}
+// Exercise the page's read effects and rerender with their results, without depending
+// on the number of changes an accepted response makes to the shared data/error state.
+async function renderAfterReads(Page = DashboardPage): Promise<string> {
+  render(Page)
+  hooks.cleanup = hooks.effects[0]() ?? null
+  await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
+  applyReadState()
   return render(Page)
 }
 
@@ -79,6 +105,10 @@ afterEach(() => {
   hooks.values.clear()
   hooks.setters = []
   hooks.effects = []
+  hooks.owner.current = null
+  hooks.refresh = null
+  hooks.cleanup = null
+  hooks.inScope = false
   vi.unstubAllGlobals()
 })
 
@@ -264,6 +294,7 @@ it('keeps the portfolio heading and one quiet status while the single dashboard 
   expect(html).toContain('>資産状況</h1>')
   expect(html.match(/role="status"/g)).toHaveLength(1)
   expect(html).not.toMatch(/読み込んでいます|animate-spin|資産と損益|約定履歴/)
+  expect(html).toMatch(/aria-label="資産データを更新"[^>]*disabled/)
 })
 
 it('keeps the system timestamps out of portfolio content', () => {
@@ -318,9 +349,7 @@ describe('dashboard wire and execution history', () => {
     const cleanup = hooks.effects[0]()
     await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(settled))
     const originalSignal = vi.mocked(fetchJson).mock.calls[0][1]?.signal
-    hooks.values.set(0, settled)
-    hooks.setters = []
-    hooks.effects = []
+    applyReadState()
     const summary = render()
     expect(renderedText(summary)).toContain('1件')
     expect(hooks.effects).toHaveLength(1)
@@ -362,6 +391,97 @@ describe('dashboard wire and execution history', () => {
     await delayed
     await Promise.resolve()
     expect(signal?.aborted).toBe(true)
+    expect(hooks.setters[0]).not.toHaveBeenCalled()
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
+  })
+
+  it('refreshes both portfolio routes once and keeps the previous facts until a validated new snapshot arrives', async () => {
+    const previous = { ...validDashboard, executions: [buy] }
+    const fill = { ...buy, ticker: pendingBuy.ticker, company_name: '合成約定', quantity: pendingBuy.remaining_quantity }
+    const current: DashboardView = {
+      ...previous, generated_at: '2026-10-16T10:00:00+09:00', ledger_as_of: '2026-10-16T09:58:00+09:00',
+      reservations: [], executions: [fill, buy],
+    }
+    vi.mocked(fetchJson).mockResolvedValueOnce(previous)
+    expect(await renderAfterReads()).toContain('8929')
+    const priorDisplays = hooks.setDisplayed.mock.calls.length
+    let resolve!: (value: DashboardView) => void
+    vi.mocked(fetchJson).mockReturnValueOnce(new Promise(finish => { resolve = finish }))
+    const refreshSetters = hooks.setters.slice()
+    hooks.refresh!()
+    hooks.refresh!()
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+    expect(hooks.setDisplayed.mock.calls).toHaveLength(priorDisplays)
+    applyReadState()
+    const pendingHistory = render(ExecutionHistoryPage)
+    expect(pendingHistory).toContain('合成銘柄')
+    expect(pendingHistory).not.toMatch(/合成約定|前回の表示です|約定履歴を読み込んでいます/)
+    expect(pendingHistory).toMatch(/aria-busy="true" aria-label="資産データを更新"[^>]*disabled/)
+    expect(pendingHistory).toContain('motion-safe:animate-spin')
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+    resolve(current)
+    await vi.waitFor(() => expect(refreshSetters[2]).toHaveBeenCalledWith(false))
+    applyReadState(refreshSetters)
+    const history = render(ExecutionHistoryPage)
+    expect(history).toContain('合成約定')
+    expect(history).not.toContain('aria-busy="true"')
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith({ source: 'dashboard', dates: dashboardDates(current) })
+    expect(hooks.setDisplayed.mock.calls).toHaveLength(priorDisplays + 1)
+    applyReadState()
+    const summary = render()
+    expect(summary).toContain('2件')
+    expect(summary).not.toContain('注文状況')
+    expect(summary).not.toContain('前回の表示です')
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['network', 'malformed', 'unpublished'] as const)('retains the previous snapshot and its dates on a failed %s refresh, then recovers', async kind => {
+    const previous = { ...validDashboard, executions: [buy] }
+    vi.mocked(fetchJson).mockResolvedValueOnce(previous)
+    await renderAfterReads(ExecutionHistoryPage)
+    const previousDateCalls = hooks.setDisplayed.mock.calls.length
+    if (kind === 'malformed') vi.mocked(fetchJson).mockResolvedValueOnce({ holdings: null })
+    else vi.mocked(fetchJson).mockRejectedValueOnce(kind === 'network' ? new ApiError(503, 'fixture private error') : new UnpublishedViewError(404, 'fixture'))
+    hooks.refresh!()
+    await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
+    applyReadState()
+    const history = render(ExecutionHistoryPage)
+    expect(history).toContain('更新できません。前回の表示です。')
+    expect(history).toContain('合成銘柄')
+    expect(history).not.toMatch(/約定履歴はまだ公開されていません|約定履歴を読み込めません|fixture private error/)
+    expect(hooks.setDisplayed.mock.calls).toHaveLength(previousDateCalls)
+    applyReadState()
+    const summary = render()
+    expect(summary).toContain('更新できません。前回の表示です。')
+    expect(summary).toContain('8929')
+    expect(summary).not.toContain('資産・保有・未約定注文を読み込めません')
+    vi.mocked(fetchJson).mockResolvedValueOnce(previous)
+    hooks.refresh!()
+    await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
+    applyReadState()
+    expect(render()).not.toContain('前回の表示です')
+    expect(fetchJson).toHaveBeenCalledTimes(3)
+  })
+
+  it('retries the initial failure without creating or presenting an empty portfolio, and cancels a later refresh when leaving', async () => {
+    vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'fixture'))
+    const failed = await renderAfterReads()
+    expect(failed).toContain('資産・保有・未約定注文を読み込めません')
+    expect(failed).not.toMatch(/前回の表示です|保有銘柄はありません/)
+    vi.mocked(fetchJson).mockResolvedValueOnce(validDashboard)
+    hooks.refresh!()
+    await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
+    applyReadState()
+    expect(render()).toContain('合成保有')
+    let resolve!: (value: DashboardView) => void
+    vi.mocked(fetchJson).mockReturnValueOnce(new Promise(finish => { resolve = finish }))
+    hooks.refresh!()
+    const signal = vi.mocked(fetchJson).mock.calls[2][1]?.signal
+    hooks.cleanup?.()
+    expect(signal?.aborted).toBe(true)
+    resolve({ ...validDashboard, reservations: [] })
+    await Promise.resolve()
+    await Promise.resolve()
     expect(hooks.setters[0]).not.toHaveBeenCalled()
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
   })

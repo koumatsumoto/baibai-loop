@@ -10,6 +10,7 @@ import type {
   WarningView,
 } from '../api/types'
 import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboard'
+import { DashboardRefreshButton, DashboardRefreshFailure } from '../components/DashboardRefresh'
 import { PortfolioSecurityIdentity } from '../components/PortfolioSecurityIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingIndicator } from '../components/LoadingIndicator'
@@ -375,13 +376,14 @@ export function DashboardPage() {
   const { data, error } = useDashboard()
 
   return (
-    <PageShell title="資産状況">
+    <PageShell title="資産状況" action={<DashboardRefreshButton />}>
       {data === null && error === null && <LoadingIndicator label="資産状況を読み込んでいます" />}
-      {error === DASHBOARD_UNPUBLISHED_MESSAGE ? (
+      {data === null && (error === DASHBOARD_UNPUBLISHED_MESSAGE ? (
         <p className="type-body text-muted-foreground" role="status">資産状況は{DASHBOARD_UNPUBLISHED_MESSAGE}</p>
       ) : error !== null && (
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
-      )}
+      ))}
+      <DashboardRefreshFailure />
       {data && <PortfolioSection data={data} />}
     </PageShell>
   )
