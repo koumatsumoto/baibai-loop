@@ -40,22 +40,8 @@ class USSecIdentityTarget:
     def listing_sha256(self) -> str:
         return us_sec_listing_sha256(self.listing)
 
-
-@dataclass(frozen=True, slots=True)
-class USSecDailyTarget(USSecIdentityTarget):
-    """The current research roster and the actual, independent NY price close."""
-
-    price_close_at: datetime
-    research_listing: tuple[str, str] | None = None
-
-    @property
-    def price_session(self) -> date:
-        if self.price_close_at.utcoffset() is None:
-            raise ValueError("SEC settlement requires a timezone-aware price close")
-        return self.price_close_at.astimezone(ZoneInfo("America/New_York")).date()
-
     def current_identity(
-        self, checkpoint: SecIntakeCurrent, *, cutoff: datetime
+        self, checkpoint: SecIntakeCurrent, *, cutoff: datetime, exact_listing: bool = False
     ) -> SecCurrentIdentity | None:
         """Read only the current issuer originals known by this evaluation."""
         proof = checkpoint.identity
@@ -65,6 +51,11 @@ class USSecDailyTarget(USSecIdentityTarget):
             or self.listing.received_at > cutoff
             or proof is None
             or proof.directory.received_at > cutoff
+            or (
+                exact_listing
+                and (proof.listing_session, proof.listing_sha256)
+                != (self.listing.slice.session, self.listing_sha256)
+            )
         ):
             return None
         submissions = {
@@ -77,6 +68,19 @@ class USSecDailyTarget(USSecIdentityTarget):
             if len(submissions) == len(proof.submissions)
             else proof.model_copy(update={"submissions": submissions})
         )
+
+
+@dataclass(frozen=True, slots=True)
+class USSecDailyTarget(USSecIdentityTarget):
+    """The current research roster and the actual, independent NY price close."""
+
+    price_close_at: datetime
+
+    @property
+    def price_session(self) -> date:
+        if self.price_close_at.utcoffset() is None:
+            raise ValueError("SEC settlement requires a timezone-aware price close")
+        return self.price_close_at.astimezone(ZoneInfo("America/New_York")).date()
 
 
 type USSecIdentityStatus = Literal["updated", "unchanged", "partial", "unavailable"]

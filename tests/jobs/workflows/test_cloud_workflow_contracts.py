@@ -54,7 +54,15 @@ def test_us_saved_prepare_is_explicit_manual_and_has_no_provider_credentials() -
     steps = _steps(workflow, "acquire")
     acquire = next(step for step in steps if step.get("id") == "us-market-inputs")
     saved = next(step for step in steps if "--scope prepare-saved" in step.get("run", ""))
-    assert "github.event_name == 'schedule' || inputs.scope == 'acquire'" in acquire["if"]
+    named = next(step for step in steps if step.get("name") == "Collect one requested SEC filing")
+    assert (
+        "github.event_name == 'schedule' || (inputs.scope == 'acquire' && inputs.research_request == '')"
+        in acquire["if"]
+    )
+    assert (
+        "github.event_name == 'workflow_dispatch' && inputs.scope == 'acquire' && inputs.research_request != ''"
+        in named["if"]
+    )
     assert (
         "github.event_name == 'workflow_dispatch' && inputs.scope == 'prepare-saved'" in saved["if"]
     )
@@ -65,6 +73,7 @@ def test_us_saved_prepare_is_explicit_manual_and_has_no_provider_credentials() -
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",
     }
+    assert set(named["env"]) == set(saved["env"])
     assert "APCA_API_KEY_ID" in acquire["env"]
 
 

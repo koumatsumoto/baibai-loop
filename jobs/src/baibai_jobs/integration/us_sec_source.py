@@ -1227,10 +1227,11 @@ class USSecDailySource:
 
     def advance_periodic_filings(
         self,
-        target: USSecDailyTarget,
+        target: USSecIdentityTarget,
         *,
         deadline: datetime,
         max_filings: int,
+        research_listing: tuple[str, str] | None = None,
     ) -> USSecFilingsAdvance:
         """Advance the stored SEC cursor and attempt one bounded group of pending originals."""
         return self._run_periodics(
@@ -1239,16 +1240,18 @@ class USSecDailySource:
             max_filings=max_filings,
             expected_index_days=None,
             acquire_originals=True,
+            research_listing=research_listing,
         )
 
     def _run_periodics(
         self,
-        target: USSecDailyTarget,
+        target: USSecIdentityTarget,
         *,
         deadline: datetime,
         max_filings: int,
         expected_index_days: Sequence[date] | None,
         acquire_originals: bool,
+        research_listing: tuple[str, str] | None = None,
     ) -> USSecFilingsAdvance:
         # The day plan belongs to the EDGAR service, not the exchange's trading calendar.
         # Do not treat an unpublished, missing or failed expected index as an empty day.
@@ -1274,6 +1277,7 @@ class USSecDailySource:
                 max_filings=max_filings,
                 expected_index_days=expected_index_days,
                 acquire_originals=acquire_originals,
+                research_listing=research_listing,
             )
         except AcquisitionDeadlineExceeded:
             checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
@@ -1413,7 +1417,7 @@ class USSecDailySource:
     def _advance_filing_checkpoint(
         self,
         store: SecOriginalStore,
-        target: USSecDailyTarget,
+        target: USSecIdentityTarget,
         *,
         previous: SavedSecIntakeCurrent | None,
         started: datetime,
@@ -1421,12 +1425,15 @@ class USSecDailySource:
         max_filings: int,
         expected_index_days: Sequence[date] | None,
         acquire_originals: bool,
+        research_listing: tuple[str, str] | None,
     ) -> USSecFilingsAdvance:
         # Stop starting EDGAR requests early enough to commit the exact receipts
         # already saved. The store and final CAS still use the original deadline.
         acquisition_end = deadline - _FILING_CHECKPOINT_RESERVE
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
-        proof = target.current_identity(checkpoint, cutoff=started)
+        proof = target.current_identity(
+            checkpoint, cutoff=started, exact_listing=research_listing is not None
+        )
         directory = None
         if proof is not None:
             original = read_saved_sec_directory(store, proof.directory)
@@ -1452,9 +1459,9 @@ class USSecDailySource:
         research_key = None
         observed = None
         named_rows = None
-        if acquire_originals and target.research_listing is not None:
+        if acquire_originals and research_listing is not None:
             selection = self._named_latest_filing(
-                target.research_listing,
+                research_listing,
                 directory,
                 transport=transport,
                 deadline=acquisition_end,

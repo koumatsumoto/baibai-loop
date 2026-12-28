@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -57,7 +56,7 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.us_research_request import request_key
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, USSecIdentityTarget
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
@@ -903,18 +902,24 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     [
         ("XNAS", "ready", None),
         ("XNYS", "listing_unavailable", None),
-        ("XNAS", "ready", "packet"),
+        ("XNAS", "already_saved", "already"),
+        ("XNAS", "listing_unavailable", "identity"),
         ("XNAS", "companyfacts_unavailable", "facts_row"),
         ("XNAS", "preceding_10k_unavailable", "prior_index"),
     ],
 )
-def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_writer(
+def test_manual_private_latest_request_is_only_a_named_sec_source(
     run, monkeypatch, venue, expected, missing
 ):
-    if missing == "packet":
-        monkeypatch.setattr(
-            us_market_daily, "_prepare_sec_financial", lambda *a, **kw: "source_unavailable"
-        )
+    def forbidden(*args, **kwargs):
+        pytest.fail("named SEC research must not acquire or prepare US market inputs")
+
+    for name in (
+        "alpaca_paper_credentials_from_env",
+        "run_us_market_daily",
+        "_prepare_sec_financial",
+    ):
+        monkeypatch.setattr(us_market_daily, name, forbidden)
     monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
     body = canonical_json(
         {
@@ -927,15 +932,42 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
     digest = sha256(body).hexdigest()
     monkeypatch.setenv("SEC_RESEARCH_REQUEST", digest)
     archive = []
+    before = {}
 
     def seed(store):
-        wire = _seed_received_sec_archive(store)
-        if missing == "facts_row":
-            wire.facts_override = {"cik": int(_CIK), "facts": {}}
-        elif missing == "prior_index":
-            wire.bad_end = _FY
-        archive.append(wire)
+        if missing != "identity":
+            wire = _seed_received_sec_archive(store)
+            if missing == "facts_row":
+                wire.facts_override = {"cik": int(_CIK), "facts": {}}
+            elif missing == "prior_index":
+                wire.bad_end = _FY
+            elif missing == "already":
+                listing = read_current_listing_master(store)["US"]
+                result = wire.source.advance_periodic_filings(
+                    USSecIdentityTarget(listing),
+                    deadline=datetime(2026, 11, 25, 23, tzinfo=UTC),
+                    max_filings=1,
+                    research_listing=("XNAS", "GOOG"),
+                )
+                assert result.research_latest == "ready"
+            archive.append(wire)
         store.store_object(request_key(digest), body)
+        if missing == "already":
+            # Prior market/prepared objects are not even opened by this named read.
+            for key in (
+                PREFIX + _FRI.isoformat() + ".json",
+                SPLIT_CURRENT_KEY,
+                CURRENT_PREPARED_US_FINANCIAL_KEY,
+            ):
+                store.store_object(key, b"old unrelated market bytes")
+        before["checkpoint"] = read_sec_intake_current(store)
+        before["requests"] = list(archive[0].starts) if archive else []
+        before["fixed"] = {
+            key: value.body
+            for key, value in store.values.items()
+            if key != SEC_INTAKE_CURRENT_KEY and not key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+        }
+        before["writes"] = len(store.put_keys)
         get = store.get_verified_object
 
         def read(key, *, sha256, max_bytes, single_attempt=False):
@@ -945,23 +977,61 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
 
         monkeypatch.setattr(store, "get_verified_object", read)
 
-    code, report, _, store = run(
+    code, report, calls, store = run(
         event="workflow_dispatch",
         assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
-        bars_reply=lambda req, _: _whole(req, _payload(("GOOG",))),
-        identity_seen=_FRI_ORIGIN - timedelta(days=60),
-        split_reply=_native_split_fixture([], expect_master=_MON, active_symbol="GOOG"),
         seed_sec=seed,
         sec_reply=lambda req, _: archive[0].request(req),
     )
-    assert code == (0 if expected == "ready" else 1)
-    assert report["sip_prices"]["status"] == "saved"
+    assert code == int(expected not in {"ready", "already_saved"})
+    assert calls == []
+    assert set(report) == {"sec_filings"}
+    assert not any(
+        key.startswith(PREFIX) or key in {SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY}
+        for key in store.get_keys
+    )
     assert report["sec_filings"]["research_latest"] == expected
     assert report["sec_filings"]["ready"] == int(expected == "ready")
     assert not any(value in json.dumps(report) for value in ("GOOG", _CIK, _ACC_A, digest))
-    if missing in {"facts_row", "prior_index"}:
-        checkpoint = read_sec_intake_current(store).checkpoint
-        assert (_CIK, _ACC_A) in checkpoint.pending
+    assert {
+        key: value.body
+        for key, value in store.values.items()
+        if key != SEC_INTAKE_CURRENT_KEY and not key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+    } == before["fixed"]
+    writes = store.put_keys[before["writes"] :]
+    assert all(
+        key == SEC_INTAKE_CURRENT_KEY or key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+        for key in writes
+    )
+    checkpoint = read_sec_intake_current(store)
+    if expected in {"listing_unavailable", "already_saved"}:
+        assert checkpoint == before["checkpoint"]
+        assert not writes
+        if archive:
+            assert archive[0].starts[len(before["requests"]) :] == (
+                [filing_fixture._SUBMISSIONS] if expected == "already_saved" else []
+            )
+    else:
+        assert checkpoint.checkpoint.identity == before["checkpoint"].checkpoint.identity
+        assert (
+            checkpoint.checkpoint.scanned_through == before["checkpoint"].checkpoint.scanned_through
+        )
+        assert (
+            checkpoint.checkpoint.last_daily_index
+            == before["checkpoint"].checkpoint.last_daily_index
+        )
+        assert {
+            cik: value for cik, value in checkpoint.checkpoint.issuers.items() if cik != _CIK
+        } == {
+            cik: value
+            for cik, value in before["checkpoint"].checkpoint.issuers.items()
+            if cik != _CIK
+        }
+        assert writes.count(SEC_INTAKE_CURRENT_KEY) == 1
+    if missing in {"facts_row", "prior_index"} or expected in {"ready", "already_saved"}:
+        assert ((_CIK, _ACC_A) in checkpoint.checkpoint.pending) == (
+            missing in {"facts_row", "prior_index"}
+        )
         primary, _ = read_retained_sec_filing(
             store,
             cik=_CIK,
@@ -971,15 +1041,6 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
         )
         assert primary.query.accession == _ACC_A
         assert primary.body == archive[0].primary_cover()
-    elif missing == "packet":
-        assert report["sec_prepared"] == "source_unavailable"
-        assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
-    elif expected == "ready":
-        assert report["sec_prepared"] == "updated"
-        packet = read_current_us_technical(
-            store, cutoff=_MON_ORIGIN + timedelta(seconds=1), use_prepared_financial=True
-        )
-        assert packet.financial.sec.by_issuer[_CIK].periodic_period_end == date(2026, 9, 30)
 
 
 def test_named_original_reaches_l2_without_waiting_for_roster_submissions(target):
@@ -1002,9 +1063,9 @@ def test_named_original_reaches_l2_without_waiting_for_roster_submissions(target
     assert wire.source.capture_identity(target, deadline=target.price_close_at) == "partial"
     assert _CIK not in read_sec_intake_current(store).checkpoint.identity.submissions
     cold = False
-    named = replace(target, research_listing=("XNAS", "GOOG"))
+    named = USSecIdentityTarget(target.listing)
     result = wire.source.advance_periodic_filings(
-        named, deadline=target.price_close_at, max_filings=1
+        named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
     )
     assert result.research_latest == "ready"
     requests = list(wire.starts)
@@ -1016,6 +1077,30 @@ def test_named_original_reaches_l2_without_waiting_for_roster_submissions(target
     assert financial.sec.by_instrument["us:alpaca:class-c"].reported_ticker.issuer_cik == _CIK
     assert set(financial.operands_by_instrument) == {"us:alpaca:class-c"}
     assert wire.starts == requests
+
+
+def test_named_request_does_not_resume_on_the_next_new_york_day(run, monkeypatch):
+    monkeypatch.setenv("SEC_RESEARCH_REQUEST", "a" * 64)
+    code, report, calls, _ = run(
+        _MON_ORIGIN + timedelta(days=1),
+        origin=_MON_ORIGIN,
+        event="workflow_dispatch",
+    )
+    assert code == 1
+    assert report == {"status": "failed", "reason": "run_origin_expired"}
+    assert not calls
+
+
+def test_scheduled_invocation_cannot_accept_a_named_request(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid mode must not open a provider or store")
+
+    monkeypatch.setattr(us_market_daily, "Boto3R2Store", forbidden)
+    monkeypatch.setattr(us_market_daily, "alpaca_paper_credentials_from_env", forbidden)
+    monkeypatch.setenv("SEC_RESEARCH_REQUEST", "a" * 64)
+    with pytest.raises(SystemExit) as error:
+        us_market_daily.main(["--event", "schedule", "--run-created-at", _MON_ORIGIN.isoformat()])
+    assert error.value.code == 2
 
 
 @pytest.mark.parametrize(
