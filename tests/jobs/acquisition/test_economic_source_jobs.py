@@ -592,6 +592,109 @@ def test_housing_use_categories_acquire_only_named_national_counts(tmp_path, mon
         } == {total, *categories}
 
 
+def test_household_cti_acquires_only_current_base_adjusted_native_series(tmp_path, monkeypatch):
+    from tests.helpers.provider_fixtures import _dashboard_payload
+
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.estat import dashboard
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    # Selected ID, monthly national adjusted series and 2017 start are from
+    # getIndicatorInfo (survey 00200567, received 2026-12-28). The Sept/Oct
+    # values are from the 12/8 official release; native rows/flags and revision
+    # below are synthetic, not a claim that getData was acquired.
+    source_id = "estat-dashboard-cti-household-real-2025"
+    source = require_source(source_id)
+    assert source.frequency == "monthly"
+    assert source.provider == "estat_dashboard"
+    assert source.provider_series_id == "0704040300000290000"
+    assert dashboard.source_url_selectors(source) == {
+        "Lang": "JP",
+        "IndicatorCode": "0704040300000290000",
+        "Cycle": "1",
+        "IsSeasonalAdjustment": "2",
+        "RegionCode": "00000",
+    }
+    assert selected_sources("estat", source_id) == [source_id]
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    def row(period, value, provisional="0"):
+        return {
+            "@indicator": source.provider_series_id,
+            "@unit": "000",
+            "@stat": "00200567",
+            "@regionCode": "00000",
+            "@time": period,
+            "@cycle": "1",
+            "@regionRank": "2",
+            "@isSeasonal": "2",
+            "@isProvisional": provisional,
+            "$": value,
+        }
+
+    historical = row("20170100", "98.0")
+    september = row("20260900", "95.7")
+    october = row("20261000", "96.3")
+    revision = row("20261000", "-", provisional="1")
+    responses = iter(
+        _dashboard_payload([{"VALUE": cell} for cell in cells])
+        for cells in ((historical, september, october), (historical, september, revision))
+    )
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return next(responses)
+
+    monkeypatch.setattr(dashboard, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    with closing(initialize_database(database)):
+        pass
+    first, last = date(2017, 1, 1), date(2026, 10, 1)
+    cutoff = date(2026, 12, 28)
+    received_since = datetime.now(UTC)
+    assert (
+        economic_cli.main(
+            [
+                "refresh",
+                source_id,
+                "--start",
+                first.isoformat(),
+                "--end",
+                cutoff.isoformat(),
+                "--db",
+                str(database),
+            ]
+        )
+        == 0
+    )
+    with closing(open_read_only_connection(database)) as conn:
+        old = next(read_snapshots(conn, first, first, source_id=source_id))
+        recent = next(read_snapshots(conn, last, last, source_id=source_id))
+        assert old.records == (historical,)
+        assert recent.records == (october,)
+        assert received_since <= recent.fetched_at <= datetime.now(UTC)
+    assert acquire("estat", source_id, cutoff, tmp_path / "cti-recheck", database) == 0
+    assert calls == [(source.source_url, {"TimeFrom": "19480100", "TimeTo": "20261200"})] * 2
+    with closing(open_read_only_connection(database)) as conn:
+        prior = next(read_snapshots(conn, first, first, source_id=source_id))
+        latest = next(read_snapshots(conn, last, last, source_id=source_id))
+        assert prior == old
+        assert latest.records == (revision,)
+        assert recent.fetched_at < latest.fetched_at <= datetime.now(UTC)
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM economic_source_records WHERE source_id=? AND observed_at=?",
+                (source_id, last.isoformat()),
+            ).fetchone()[0]
+            == 2
+        )
+
+
 def test_handoff_contains_only_new_selected_receipts_and_preserves_a_b_a(tmp_path):
     source = tmp_path / "source.sqlite"
     snapshot(source, "fed-h15", "A")
