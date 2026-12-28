@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -42,6 +43,7 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import PdfStatement
 
 _INCOME_METRICS: tuple[PdfMetric, ...] = ("sales", "operating_profit", "parent_profit")
+_PRESENTATION_METRICS: tuple[Metric, ...] = ("sales", "operating_profit", "operating_margin")
 
 
 def _source(item: PdfStatement) -> SourceDocument:
@@ -89,6 +91,37 @@ def _metrics(
             }
         )
     return result
+
+
+def _presentation_quarter_metrics(
+    selected: PdfFinancialSelection, *, prior: bool, sector: str | None = None
+) -> dict[Metric, Value]:
+    current, predecessor = selected.current, selected.quarter_predecessor
+    if (
+        current is None
+        or predecessor is None
+        or current.income_presentation is None
+        or predecessor.income_presentation is None
+    ):
+        return {}
+
+    # Only the reclassified lines and their dependent margin are replaced.
+    def amounts(item: PdfStatement) -> dict[PdfMetric, int]:
+        return {pair.metric: (pair.comparative if prior else pair.current) for pair in item.pairs}
+
+    cumulative, first = amounts(current), amounts(predecessor)
+    difference: dict[PdfMetric, int] = {
+        metric: (value - first[metric]) * 1_000_000
+        for metric, value in cumulative.items()
+        if metric in {"sales", "operating_profit"} and metric in first
+    }
+    metrics = _metrics(
+        difference,
+        (_source(current), _source(predecessor)),
+        sector=sector,
+        precision="derived_from_truncated_display_amounts",
+    )
+    return {metric: metrics[metric] for metric in _PRESENTATION_METRICS}
 
 
 def _native_target(
@@ -238,6 +271,11 @@ def apply_pdf_periods(
         (_source(current),),
         sector=sector,
     )
+    if current.income_presentation is not None:
+        del reported_metrics["parent_profit"]
+    if selected.native_parent_profit_unchanged:
+        del annual_metrics["parent_profit"]
+    quarter_metrics = _presentation_quarter_metrics(selected, prior=False, sector=sector)
     for metric in _later_annual_conflicts(target, current, native_anchor, documents):
         del annual_metrics[metric]
         del reported_metrics[metric]
@@ -260,14 +298,15 @@ def apply_pdf_periods(
             metrics = dict(observation.metrics)
             if observation.measurement == "annual_ttm":
                 metrics.update(annual_metrics)
-                observation = observation.model_copy(
-                    update={
-                        "period_start": selected.period_start or observation.period_start,
-                        "period_status": "available"
-                        if selected.status == "available"
-                        else "matching_period_not_observed",
-                    }
-                )
+                if not selected.native_parent_profit_unchanged:
+                    observation = observation.model_copy(
+                        update={
+                            "period_start": selected.period_start or observation.period_start,
+                            "period_status": "available"
+                            if selected.status == "available"
+                            else "matching_period_not_observed",
+                        }
+                    )
             elif observation.measurement == "reported" or (
                 observation.measurement == "quarter"
                 and state.fiscal_period == "1Q"
@@ -275,6 +314,18 @@ def apply_pdf_periods(
                 == (current.current_start, current.current_end)
             ):
                 metrics.update(reported_metrics)
+            elif (
+                observation.measurement == "quarter"
+                and state.fiscal_period == "2Q"
+                and selected.quarter_predecessor is not None
+                and selected.quarter_predecessor.current_end is not None
+                and (observation.period_start, observation.period_end)
+                == (
+                    selected.quarter_predecessor.current_end + timedelta(days=1),
+                    current.current_end,
+                )
+            ):
+                metrics.update(quarter_metrics)
             observations.append(observation.model_copy(update={"metrics": metrics}))
         result.append(state.model_copy(update={"observations": tuple(observations)}))
     return tuple(result)
@@ -323,8 +374,43 @@ def apply_pdf_changes(
     after = {pair.metric: pair.current * 1_000_000 for pair in current.pairs}
     prior_metrics = _metrics(before, (_source(current),), sector=sector)
     current_metrics = _metrics(after, (_source(current),), sector=sector)
+    if current.income_presentation is not None:
+        del prior_metrics["parent_profit"]
+        del current_metrics["parent_profit"]
+    quarter_prior = _presentation_quarter_metrics(selected, prior=True, sector=sector)
+    quarter_current = _presentation_quarter_metrics(selected, prior=False, sector=sector)
+    predecessor = selected.quarter_predecessor
     result = []
     for change in changes:
+        if (
+            predecessor is not None
+            and predecessor.current_end is not None
+            and predecessor.comparative_end is not None
+            and change.target_cohort == target.cohort
+            and change.measurement == "quarter"
+            and (change.to_start, change.to_end)
+            == (predecessor.current_end + timedelta(days=1), current.current_end)
+            and change.metric in quarter_current
+        ):
+            prior, value = quarter_prior[change.metric], quarter_current[change.metric]
+            reason = (
+                _missing_change_reason(value, prior)
+                if prior.value is None or value.value is None
+                else None
+            )
+            result.append(
+                change.model_copy(
+                    update={
+                        "from_start": predecessor.comparative_end + timedelta(days=1),
+                        "from_end": current.comparative_end,
+                        **_change_amounts(change.metric, prior.value, value.value, reason=reason),
+                        "precision": "derived_from_truncated_display_amounts",
+                        "source_sha256": current.source_sha256,
+                        "native_prior_cohorts": (),
+                    }
+                )
+            )
+            continue
         if (
             change.target_cohort != target.cohort
             or change.to_start != current.current_start
@@ -472,6 +558,46 @@ def pdf_comparison_prior(
     if selected is None or selected.current is None:
         return None
     current = selected.current
+    predecessor = selected.quarter_predecessor
+    if (
+        change.measurement == "quarter"
+        and predecessor is not None
+        and predecessor.current_end is not None
+        and predecessor.comparative_end is not None
+        and change.source_sha256 == current.source_sha256
+        and (change.from_start, change.from_end)
+        == (predecessor.comparative_end + timedelta(days=1), current.comparative_end)
+        and (change.to_start, change.to_end)
+        == (predecessor.current_end + timedelta(days=1), current.current_end)
+        and change.metric in _PRESENTATION_METRICS
+    ):
+        pair_metrics = _presentation_quarter_metrics(selected, prior=True)
+        actual = _presentation_quarter_metrics(selected, prior=False)
+        if not pair_metrics or not actual or current.comparative_end is None:
+            return None
+        if change.metric == "operating_margin":
+            # The owned current observations already establish applicability; reconstruct
+            # the ratio from the same displayed sales/OP and their exact two documents.
+            for values in (pair_metrics, actual):
+                sales, profit = values["sales"], values["operating_profit"]
+                if sales.value is None or sales.value <= 0 or profit.value is None:
+                    return None
+                values["operating_margin"] = sales.model_copy(
+                    update={"value": profit.value / sales.value}
+                )
+        if (
+            pair_metrics[change.metric].value != change.from_value
+            or actual[change.metric].value != change.to_value
+            or observation.metrics.get(change.metric) != actual[change.metric]
+        ):
+            return None
+        return observation.model_copy(
+            update={
+                "period_start": predecessor.comparative_end + timedelta(days=1),
+                "period_end": current.comparative_end,
+                "metrics": pair_metrics,
+            }
+        )
     if (
         change.source_sha256 != current.source_sha256
         or (change.from_start, change.from_end)

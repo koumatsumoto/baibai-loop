@@ -13,6 +13,7 @@ from baibai_engine.machine_analysis.models.company_growth.calculations import (
 from baibai_engine.machine_analysis.models.company_growth.models import (
     COHORT_COMPARISON_REVISION,
     COHORT_PDF_COMPARISON_REVISION,
+    COHORT_PDF_PRESENTATION_REVISION,
     CompanyGrowth,
     Coverage,
     InputRelease,
@@ -88,7 +89,11 @@ def generate_company_growth(
             "pdf_supplement": pdf,
             "pdf_selection": selected_pdf,
             "pdf_input_reason": pdf_input_reason,
-            "calculation_method": COHORT_PDF_COMPARISON_REVISION
+            "calculation_method": COHORT_PDF_PRESENTATION_REVISION
+            if selected_pdf is not None
+            and selected_pdf.current is not None
+            and selected_pdf.current.income_presentation is not None
+            else COHORT_PDF_COMPARISON_REVISION
             if pdf is not None
             else COHORT_COMPARISON_REVISION,
             "input_release": input_release,

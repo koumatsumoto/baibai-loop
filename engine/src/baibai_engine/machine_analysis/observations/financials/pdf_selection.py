@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     accounting_period_identity,
@@ -63,6 +63,12 @@ class PdfFinancialSelection(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
     current: PdfStatement | None = None
+    quarter_predecessor: PdfStatement | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # A proven unchanged parent-profit column keeps its ordinary native TTM even
+    # when the reclassified sales/OP TTM is unavailable.
+    native_parent_profit_unchanged: bool = Field(default=False, exclude_if=lambda value: not value)
     annual: PdfStatement | None = None
     annual_latest_disclosure_number: str | None = None
     annual_revision_basis: AnnualRevisionBasis | None = None
@@ -374,6 +380,78 @@ def _select_pdf_financials_with_anchor(
     return _select_for_current(current_row, retained, rows, projected), current_row
 
 
+def _presentation_quarter_predecessor(
+    current_row: JQuantsFinancialSummary,
+    current: PdfStatement,
+    retained: Sequence[PdfStatement],
+    rows: Sequence[JQuantsFinancialSummary],
+) -> PdfStatement | None:
+    if (
+        current.income_presentation is None
+        or current_row.fiscal_period != "2Q"
+        or current_row.fiscal_year_end is None
+    ):
+        return None
+    assert current.current_start is not None
+    assert current.comparative_start is not None
+    previous = _latest(
+        [
+            row
+            for row in rows
+            if row.period_start == current.current_start
+            and row.period_end == add_months_clamped(current.current_start, 3) - timedelta(days=1)
+            and row.fiscal_year_end == current_row.fiscal_year_end
+            and row.fiscal_period == "1Q"
+            and accounting_standard(row) == accounting_standard(current_row)
+            and statement_basis(row) == statement_basis(current_row)
+        ]
+    )
+    if previous is None or not certainly_disclosed_by(previous, current_row):
+        return None
+    predecessor, _ = _matching_pdf(previous, retained)
+    if (
+        predecessor is None
+        or predecessor.income_presentation is None
+        or predecessor.comparative_start != current.comparative_start
+        or predecessor.comparative_end
+        != add_months_clamped(current.comparative_start, 3) - timedelta(days=1)
+        or predecessor.source_sha256 == current.source_sha256
+    ):
+        return None
+    return predecessor
+
+
+def _presentation_parent_profit_unchanged(
+    current_row: JQuantsFinancialSummary,
+    current: PdfStatement,
+    rows: Sequence[JQuantsFinancialSummary],
+) -> bool:
+    if current.income_presentation is None or current_row.fiscal_year_end is None:
+        return False
+    prior = _latest(
+        [
+            row
+            for row in rows
+            if (row.period_start, row.period_end)
+            == (current.comparative_start, current.comparative_end)
+            and row.fiscal_period == current_row.fiscal_period
+            and row.fiscal_year_end == add_months_clamped(current_row.fiscal_year_end, -12)
+            and accounting_standard(row) == accounting_standard(current_row)
+            and statement_basis(row) == statement_basis(current_row)
+        ]
+    )
+    if prior is None:
+        return False
+    pair = next(pair for pair in current.pairs if pair.metric == "parent_profit")
+    # This distinct parent-profit line is not a derived effect of the rent note.
+    return all(
+        row.profit is not None
+        and "profit" not in row.unresolved_actual_fields
+        and int(Decimal(str(row.profit)) / 1_000_000) == displayed
+        for row, displayed in ((current_row, pair.current), (prior, pair.comparative))
+    )
+
+
 def _select_for_current(
     current_row: JQuantsFinancialSummary,
     retained: Sequence[PdfStatement],
@@ -432,13 +510,21 @@ def _select_for_current(
         )
     if current.accounting_standard == "JP" and (
         current.current_end == add_months_clamped(current.current_start, 6) - timedelta(days=1)
+        or current.income_presentation is not None
     ):
         # Its own comparative is explicit; even a same-day annual reference can
         # refer to a different policy change. It cannot establish this TTM basis.
         return PdfFinancialSelection(
+            revision=REVISION + "-jp-presentation" if current.income_presentation else REVISION,
             status="unavailable",
             reason="jp_interim_annual_restatement_basis_unverified",
             current=current,
+            quarter_predecessor=_presentation_quarter_predecessor(
+                current_row, current, retained, rows
+            ),
+            native_parent_profit_unchanged=_presentation_parent_profit_unchanged(
+                current_row, current, rows
+            ),
             period_start=current.current_start,
             period_end=current.current_end,
         ).with_summary_ttm_fallback_blocked()
