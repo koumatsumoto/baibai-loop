@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from itertools import batched, groupby
 from operator import itemgetter
 from pathlib import Path
@@ -525,6 +526,115 @@ def _unavailable_rows(tickers: Sequence[str]) -> list[dict[str, Any]]:
     return [{"ticker": ticker, "state": "unavailable", "reported_rows": []} for ticker in tickers]
 
 
+def _buy_limit_argument(value: str) -> tuple[str, Decimal]:
+    try:
+        ticker, price = value.split("=", 1)
+        limit = Decimal(price)
+        if limit.is_finite() and limit > 0:
+            return normalize_ticker(ticker), limit
+    except (ValueError, InvalidOperation):
+        pass
+    raise argparse.ArgumentTypeError("buy limit must be TICKER=positive finite JPY price")
+
+
+def _reported_decimal(value: object) -> Decimal | None:
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None
+
+
+def _has_reported_action_basis(raw: dict[str, Any]) -> bool:
+    factor = _reported_decimal(raw.get("AdjFactor"))
+    if "ExRT" not in raw or factor is None or factor <= 0:
+        return False
+    kind = raw["ExRT"]
+    return factor == 1 if kind is None else str(kind).strip() in {"1", "2", "3"}
+
+
+def _selected_buy_limit_summaries(
+    days: Sequence[dict[str, Any]], limits: Sequence[tuple[str, Decimal]]
+) -> list[dict[str, Any]]:
+    """Count literal saved lows, not actual fills, within the already verified window."""
+    result = []
+    calendar = Counter(day["calendar"]["state"] for day in days)
+    for ticker, limit in limits:
+        prices: Counter[str] = Counter()
+        comparisons = {"below": 0, "equal": 0, "above": 0}
+        incomplete, share_actions, rights, unproved = [], [], [], []
+        for day in days:
+            if day["calendar"]["state"] != "open":
+                continue
+            session = day["date"]
+            price = day["price"]
+            row = next(row for row in price["rows"] if row["ticker"] == ticker)
+            prices[row["state"]] += 1
+            if not price["complete"]:
+                incomplete.append(session)
+            originals = row["reported_rows"]
+            kinds = {str(raw.get("ExRT")).strip() for raw in originals}
+            if kinds & {"1", "2"}:
+                share_actions.append(session)
+            if "3" in kinds:
+                rights.append(session)
+            # A missing factor/event, unknown action kind or other adjustment
+            # does not prove that one nominal buy limit is comparable over the window.
+            if not originals or not all(_has_reported_action_basis(raw) for raw in originals):
+                unproved.append(session)
+                continue
+            if row["state"] == "priced":
+                lows = {_reported_decimal(raw.get("L")) for raw in originals}
+                if len(lows) != 1 or None in lows:
+                    unproved.append(session)
+                    continue
+                low = lows.pop()
+                assert low is not None
+                comparisons["below" if low < limit else "equal" if low == limit else "above"] += 1
+        comparable = (
+            calendar["open"] > 0
+            and not calendar["unknown"]
+            and not (incomplete or share_actions or rights or unproved)
+            and prices["priced"] + prices["no_trade"] == calendar["open"]
+        )
+        result.append(
+            {
+                "ticker": ticker,
+                "limit_yen": str(limit),
+                "calendar_days": {
+                    state: calendar[state] for state in ("open", "closed", "unknown")
+                },
+                "open_price_rows": {
+                    state: prices[state]
+                    for state in (
+                        "priced",
+                        "no_trade",
+                        "missing",
+                        "mixed",
+                        "invalid",
+                        "unavailable",
+                    )
+                },
+                "incomplete_source_dates": incomplete,
+                "reported_share_action_dates": share_actions,
+                "reported_rights_action_dates": rights,
+                "unproved_comparison_dates": unproved,
+                # Explicit no-trade sessions are known not to touch a price, and
+                # remain in the exchange-open denominator. Unknowns never disappear.
+                "reported_low_comparison": (
+                    {
+                        **comparisons,
+                        "no_trade": prices["no_trade"],
+                        "open_sessions": calendar["open"],
+                    }
+                    if comparable
+                    else None
+                ),
+            }
+        )
+    return result
+
+
 def selected_price_window(
     store: ObjectStore,
     metadata: GenerationMetadata,
@@ -533,11 +643,16 @@ def selected_price_window(
     start: date,
     end: date,
     known_at: datetime,
+    buy_limits: Sequence[tuple[str, Decimal]] = (),
 ) -> dict[str, Any]:
     """Read literal prices from one fixed JP generation, not a new price projection."""
     tickers = tuple(normalize_ticker(ticker) for ticker in tickers)
     if not tickers or len(set(tickers)) != len(tickers):
         raise ValueError("selected price window requires distinct tickers")
+    if any(
+        ticker not in tickers or not value.is_finite() or value <= 0 for ticker, value in buy_limits
+    ) or len(set(buy_limits)) != len(buy_limits):
+        raise ValueError("buy limits require distinct selected ticker/positive price pairs")
     if (
         metadata.market != "JP"
         or known_at.utcoffset() is None
@@ -691,6 +806,11 @@ def selected_price_window(
             for identity, receipt in calendar_selection["receipts"].items()
         },
         "days": rows,
+        **(
+            {"buy_limit_comparisons": _selected_buy_limit_summaries(rows, buy_limits)}
+            if buy_limits
+            else {}
+        ),
     }
 
 
@@ -720,6 +840,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--ticker", action="append", default=[], help="Selected primary issue code; repeat."
     )
     parser.add_argument(
+        "--buy-limit",
+        type=_buy_limit_argument,
+        action="append",
+        default=[],
+        help="Optional reported-low comparison, TICKER=JPY price; repeat in selected mode.",
+    )
+    parser.add_argument(
         "--known-at", type=datetime.fromisoformat, help="Explicit cutoff for the selected read."
     )
     return parser
@@ -728,7 +855,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    selected = bool(args.generation_id or args.runs_path or args.ticker or args.known_at)
+    selected = bool(
+        args.generation_id or args.runs_path or args.ticker or args.known_at or args.buy_limit
+    )
     if selected:
         if not (args.generation_id and args.runs_path and args.ticker and args.known_at) or (
             args.saved_input is not None
@@ -761,6 +890,7 @@ def main(argv: list[str] | None = None) -> int:
                     start=args.start,
                     end=args.end,
                     known_at=args.known_at,
+                    buy_limits=args.buy_limit,
                 )
             else:
                 assert args.work_directory is not None

@@ -10,6 +10,7 @@ import json
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from tests.helpers.lake_release import market_store
@@ -418,6 +419,208 @@ def test_missing_native_fields_are_invalid_not_no_trade(fixed_window):
         "state": "invalid",
         "reported_rows": [{"Code": "43800", "Date": _day(3).isoformat(), "O": None}],
     }
+
+
+def test_selected_buy_limits_share_one_verified_read_and_keep_old_wire(
+    fixed_window, monkeypatch, capsys
+):
+    store, metadata, runs, *_ = fixed_window
+    monkeypatch.setattr(price_native, "Boto3R2Store", lambda **_: store)
+    args = _args(runs, metadata)
+    args[args.index("--end") + 1] = FIRST.isoformat()
+    assert price_native.main(args) == 0
+    previous = capsys.readouterr().out
+    ids = list(store.get_keys)
+    store.get_keys.clear()
+    assert (
+        price_native.main(
+            [
+                *args,
+                "--buy-limit",
+                "9414=951",
+                "--buy-limit",
+                "9414=950",
+                "--buy-limit",
+                "9414=949",
+                "--buy-limit",
+                "7792=950",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    summaries = result.pop("buy_limit_comparisons")
+    assert result == json.loads(previous)
+    assert json.dumps(result, allow_nan=False) + "\n" == previous
+    assert store.get_keys == ids
+    assert not store.put_keys
+    assert not store.delete_keys
+    assert [(item["ticker"], item["limit_yen"]) for item in summaries] == [
+        ("9414", "951"),
+        ("9414", "950"),
+        ("9414", "949"),
+        ("7792", "950"),
+    ]
+    assert [item["reported_low_comparison"] for item in summaries] == [
+        dict(below=1, equal=0, above=0, no_trade=0, open_sessions=1),
+        dict(below=0, equal=1, above=0, no_trade=0, open_sessions=1),
+        dict(below=0, equal=0, above=1, no_trade=0, open_sessions=1),
+        dict(below=0, equal=0, above=0, no_trade=1, open_sessions=1),
+    ]
+    assert summaries[-1]["open_price_rows"]["no_trade"] == 1
+
+
+def test_selected_buy_limit_distinguishes_actions_and_incomplete_rows(fixed_window):
+    summaries = _read(
+        fixed_window, buy_limits=(("9414", Decimal("950")), ("7792", Decimal("950")))
+    )["buy_limit_comparisons"]
+    first, second = summaries
+    assert first["calendar_days"] == dict(open=6, closed=1, unknown=1)
+    assert first["reported_share_action_dates"] == ["2026-12-02"]
+    assert first["reported_rights_action_dates"] == ["2026-12-07"]
+    assert first["incomplete_source_dates"] == [
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08",
+    ]
+    assert first["open_price_rows"] == dict(
+        priced=3, no_trade=0, missing=0, mixed=0, invalid=1, unavailable=2
+    )
+    assert first["reported_low_comparison"] is None
+    assert second["reported_share_action_dates"] == second["reported_rights_action_dates"] == []
+    assert "2026-12-03" in second["unproved_comparison_dates"]  # missing factor / unknown ExRT
+    assert second["open_price_rows"]["missing"] == 1
+    assert second["open_price_rows"]["no_trade"] == 1
+    assert second["open_price_rows"]["invalid"] == 1
+    assert second["reported_low_comparison"] is None
+
+
+def test_selected_buy_limit_never_counts_closed_days_as_missing_or_no_trade(fixed_window):
+    result = _read(
+        fixed_window, start=_day(5), end=_day(5), buy_limits=(("9414", Decimal("950")),)
+    )["buy_limit_comparisons"][0]
+    assert result["calendar_days"] == dict(open=0, closed=1, unknown=0)
+    assert sum(result["open_price_rows"].values()) == 0
+    assert result["reported_low_comparison"] is None
+
+
+@pytest.mark.parametrize(
+    ("fields", "share_actions", "rights", "unproved"),
+    [
+        ({"ExRT": "1", "AdjFactor": 0.5}, 1, 0, 0),
+        ({"ExRT": "2", "AdjFactor": 2}, 1, 0, 0),
+        ({"ExRT": "3", "AdjFactor": 0.9}, 0, 1, 0),
+        ({"ExRT": "9", "AdjFactor": 1}, 0, 0, 1),
+        ({"ExRT": None, "AdjFactor": 0.9}, 0, 0, 1),
+        ({"ExRT": None, "AdjFactor": None}, 0, 0, 1),
+        ({"ExRT": None, "AdjFactor": 0}, 0, 0, 1),
+        ({"ExRT": None}, 0, 0, 1),
+        ({"AdjFactor": 1}, 0, 0, 1),
+    ],
+)
+def test_reported_action_or_unproved_basis_alone_prevents_comparison(
+    fields, share_actions, rights, unproved
+):
+    # This isolates each condition from the simultaneous incomplete dates of the
+    # native fixture, including an explicit no-trade row with an action.
+    raw = {
+        key: value
+        for key, value in _no_trade(FIRST, "9414").items()
+        if key not in {"ExRT", "AdjFactor"}
+    }
+    raw.update(fields)
+    days = [
+        {
+            "date": FIRST.isoformat(),
+            "calendar": {"state": "open"},
+            "price": {
+                "complete": True,
+                "rows": [
+                    {"ticker": "9414", "state": "no_trade", "reported_rows": [raw]},
+                ],
+            },
+        }
+    ]
+    summary = price_native._selected_buy_limit_summaries(days, (("9414", Decimal(950)),))[0]
+    assert summary["open_price_rows"]["no_trade"] == 1
+    assert summary["incomplete_source_dates"] == []
+    assert len(summary["reported_share_action_dates"]) == share_actions
+    assert len(summary["reported_rights_action_dates"]) == rights
+    assert len(summary["unproved_comparison_dates"]) == unproved
+    assert summary["reported_low_comparison"] is None
+
+
+@pytest.mark.parametrize("state", ["missing", "mixed", "invalid", "unavailable"])
+def test_an_unresolved_open_row_alone_does_not_shrink_denominator(state):
+    raw = _price_row(FIRST, "9414", low=950.1)
+    days = [
+        {
+            "date": FIRST.isoformat(),
+            "calendar": {"state": "open"},
+            "price": {
+                "complete": True,
+                "rows": [
+                    {"ticker": "9414", "state": "priced", "reported_rows": [raw]},
+                ],
+            },
+        },
+        {
+            "date": _day(2).isoformat(),
+            "calendar": {"state": "open"},
+            "price": {
+                "complete": True,
+                "rows": [
+                    {"ticker": "9414", "state": state, "reported_rows": []},
+                ],
+            },
+        },
+    ]
+    limit = (("9414", Decimal("950.10")),)
+    summary = price_native._selected_buy_limit_summaries(days, limit)[0]
+    assert summary["calendar_days"]["open"] == 2
+    assert summary["open_price_rows"][state] == 1
+    assert summary["reported_low_comparison"] is None
+    # An independently closed session is outside that denominator.
+    days[1]["calendar"]["state"] = "closed"
+    summary = price_native._selected_buy_limit_summaries(days, limit)[0]
+    assert summary["reported_low_comparison"] == dict(
+        below=0, equal=1, above=0, no_trade=0, open_sessions=1
+    )
+    days[1]["calendar"]["state"] = "unknown"
+    summary = price_native._selected_buy_limit_summaries(days, limit)[0]
+    assert summary["calendar_days"]["unknown"] == 1
+    assert summary["reported_low_comparison"] is None
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        (("4380", Decimal("950")),),
+        (("9414", Decimal("950")), ("9414", Decimal("950.0"))),
+        (("9414", Decimal("NaN")),),
+        (("9414", Decimal("sNaN")),),
+        (("9414", Decimal("Infinity")),),
+        (("9414", Decimal("0")),),
+        (("9414", Decimal("-1")),),
+    ],
+)
+def test_invalid_buy_limits_do_not_read_originals(fixed_window, limits):
+    store, *_ = fixed_window
+    with pytest.raises(ValueError, match="buy limits"):
+        _read(fixed_window, buy_limits=limits)
+    assert store.get_keys == store.put_keys == []
+
+
+@pytest.mark.parametrize(
+    "value", ["9414", "9414=zero", "9414=0", "9414=NaN", "9414=Infinity", "9414=-1"]
+)
+def test_invalid_buy_limit_argument(value):
+    with pytest.raises(SystemExit):
+        price_native.build_parser().parse_args(
+            ["--start", FIRST.isoformat(), "--end", END.isoformat(), "--buy-limit", value]
+        )
 
 
 def test_later_saved_calendar_clock_stops_before_original_reads(fixed_window):
