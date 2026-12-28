@@ -2,9 +2,6 @@ import type { StrategyView } from './types'
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { ApiError, UnpublishedViewError } from './client'
 
-// One-time v6 display bridge while the v7 native artifact replaces the same key.
-// Keep the old publication identity and do not manufacture transaction observations.
-export type StrategyDisplayView = Omit<StrategyView, 'schema_version'> & { schema_version: 6 | 7 }
 export type StrategyExperiment = NonNullable<StrategyView['experiment']>
 export type StrategyRow = StrategyExperiment['rows'][number]
 export type StrategyStage = StrategyView['map'][number]
@@ -186,7 +183,7 @@ function householdComparison(value: unknown, activity: unknown): boolean {
       && ['activity_pct', 'household_pct'].every(key => typeof change[key] === 'number' && Number.isFinite(change[key])))
 }
 
-function marketObservation(value: unknown, previous: boolean): boolean {
+function marketObservation(value: unknown): boolean {
   if (!record(value) || !isCalendarDay(value.as_of) || !digest(value.economic_sha256)
     || !Array.isArray(value.series) || value.series.length !== 3) return false
   const series = value.series
@@ -196,14 +193,14 @@ function marketObservation(value: unknown, previous: boolean): boolean {
     && series.points.every(marketPoint))
     && nullable(value.household_consumption, item => householdComparison(item, series[0]))
     && nullable(value.housing_starts, housingComparison)
-    && (previous ? !('existing_housing_volume' in value) : nullable(value.existing_housing_volume, existingHousingVolume))
+    && nullable(value.existing_housing_volume, existingHousingVolume)
     && nullable(value.residential_price, item => annualComparison(item, 'nominal_index_2010_100', 'year_on_year_pct'))
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
 }
 
-export function parseStrategyView(value: unknown): StrategyDisplayView {
-  if (!record(value) || (value.schema_version !== 6 && value.schema_version !== 7)
-    || !nullable(value.market_observation, item => marketObservation(item, value.schema_version === 6)) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
+export function parseStrategyView(value: unknown): StrategyView {
+  if (!record(value) || value.schema_version !== 7
+    || !nullable(value.market_observation, marketObservation) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
     || !nullable(value.price_observation, priceObservation)
@@ -215,10 +212,7 @@ export function parseStrategyView(value: unknown): StrategyDisplayView {
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The
   // browser only checks their shape before displaying the signed-source result.
-  if (value.schema_version === 6 && record(value.market_observation)) {
-    return { ...value, market_observation: { ...value.market_observation, existing_housing_volume: null } } as unknown as StrategyDisplayView
-  }
-  return value as unknown as StrategyDisplayView
+  return value as unknown as StrategyView
 }
 
 export function strategyReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {
