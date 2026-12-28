@@ -869,7 +869,7 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 <a id="edinet-research-facts"></a>
 ### EDINET factsの取得と読取
 
-**事業別の公開値**は、固定リリースに収録された年次書類を1件指定すると、全Lakeの展開なしに読むことができる。`--release`・`--manifest-sha256` は調査用に取得した同じ固定release、銘柄・書類ID・正確な提出日時は利用可能な年次書類の識別に使う。現在の財務モデルが中間期の場合、直前通期は `financial.cash_bridge_sources.annual` から特定できる場合がある。訂正書類の場合も実際に使う書類を指定し、最新版や中間期のセグメントを推定しない。
+**事業別の公開値と返済期限別元本**は、固定リリースに収録された年次書類を1件指定すると、全Lakeの展開なしに読むことができる。`--release`・`--manifest-sha256` は調査用に取得した同じ固定release、銘柄・書類ID・正確な提出日時は利用可能な年次書類の識別に使う。現在の財務モデルが中間期の場合、直前通期は `financial.cash_bridge_sources.annual` から特定できる場合がある。訂正書類の場合も実際に使う書類を指定し、最新版や中間期の値を推定しない。
 
 ```bash
 uv run baibai-jobs snapshots edinet-segments \
@@ -878,7 +878,11 @@ uv run baibai-jobs snapshots edinet-segments \
   --ticker "${TICKER:?}" --doc-id "${DOC_ID:?}" --submitted-at "${SUBMITTED_AT:?提出時刻JST}"
 ```
 
-対象書類の提出JST月の `edinet.segment_facts` だけを読み、原典の事業名・外部/内部込み売上の区別・利益定義・期間・連単・通貨・locatorを保つ。`value` は通貨の単位額（JPYなら円）である。完全なlocal mirrorを使う場合はbucket不要。未収録・欠測はゼロではなく、地理別や最新四半期の構成を推定しない。[固定リリースを作業用SQLiteに展開](#local-release-hydrate)済みなら、同表 `edinet_segment_facts` と返済期限別元本 `edinet_debt_schedule` を照会できる。いずれも[任意の補足資料](../docs/reference/model-observations.md#edinet-research-facts)である。
+対象書類の提出JST月の `edinet.segment_facts` だけを読み、原典の事業名・外部/内部込み売上の区別・利益定義・期間・連単・通貨・locatorを保つ。`value` は通貨の単位額（JPYなら円）である。地理別や最新四半期の構成を推定しない。
+
+借入金・社債の返済期限別元本は、同じ引数で `snapshots edinet-debt-schedule` を使う。提出JST月の `edinet.debt_schedule` だけを読み、貸借対照表日・連単・債務区分・同日からの返済期限（月単位、例えば0〜12は1年以内）・通貨・原典locatorを保つ。`principal` は報告された円の元本であり、リース債務・適用金利・借換の成否・5年超を含む全債務ではない。年次の返済期限は直近四半期や今日の残高・期日に読み替えない。
+
+完全なlocal mirrorを使う場合はbucket不要。未収録・欠測はゼロではない。[固定リリースを作業用SQLiteに展開](#local-release-hydrate)済みなら、同表 `edinet_segment_facts` と `edinet_debt_schedule` を照会できる。いずれも[任意の補足資料](../docs/reference/model-observations.md#edinet-research-facts)である。
 
 銘柄と提出日（JST）で絞り、[訂正・取下げ後も利用できる書類](../engine/src/baibai_engine/data_collection/providers/edinet/annual_filings.py)と `source_doc_id` を照合する。日末の一覧から日中の状態は分からず、対象外でも書類がないとは限らない。比較時は対象期・連結範囲・通貨を揃え、抽出行だけで全債務や資金余命を判断しない。
 

@@ -887,8 +887,8 @@ def test_lake_domain_is_exposed_by_the_root_cli() -> None:
         (
             "dispatch",
             (
-                "{inventory,resolve,edinet-segments,hydrate,hydrate-for-daily,hydrate-portfolio,"
-                "dehydrate,gc}"
+                "{inventory,resolve,edinet-segments,edinet-debt-schedule,hydrate,"
+                "hydrate-for-daily,hydrate-portfolio,dehydrate,gc}"
             ),
         ),
         ("write", "{hydrate,hydrate-for-daily,hydrate-portfolio,dehydrate,gc}"),
