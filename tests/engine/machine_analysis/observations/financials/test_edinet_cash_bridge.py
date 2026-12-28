@@ -1502,6 +1502,158 @@ def test_financing_reported_sign_zero_and_exact_fact_conflict(
     assert result["arithmetic_fcf"] == 115
 
 
+_SBC = "jppfs_cor:ShareBasedCompensationExpensesOpeCF"
+_SBC_LABEL = "株式報酬費用、営業活動によるキャッシュ・フロー"
+
+
+def _sbc_fact(context, amount):
+    return {
+        "source_concept": _SBC,
+        "source_context": context,
+        "amount_jpy": amount,
+        "role": "operating",
+        "read_semantics": "reported_noncash_operating_adjustment_not_cash_outflow_or_ttm",
+    }
+
+
+def test_shinobu_reported_share_compensation_keeps_each_period_without_changing_fcf(
+    tmp_path, monkeypatch
+):
+    # The four SBC rows, labels, filing identity and periods are from the
+    # retained type=5 sources documented in tests/fixtures/edinet/README.md.
+    # Core CFO/capex amounts and the reduced ZIP receipt clock are synthetic.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    identity = {"EDINETCode": "E00473", "SecurityCode": "29030"}
+    originals, sources = [], []
+    for doc, annual, submitted, dates, amounts in (
+        (
+            "S100YE21",
+            True,
+            datetime.fromisoformat("2026-06-18T14:58:00+09:00"),
+            {
+                "CurrentFiscalYearStartDate": "2025-04-01",
+                "CurrentFiscalYearEndDate": "2026-03-31",
+                "PreviousFiscalYearStartDate": "2024-04-01",
+                "PreviousFiscalYearEndDate": "2025-03-31",
+            },
+            [("CurrentYearDuration", 78_000_000), ("Prior1YearDuration", 48_000_000)],
+        ),
+        (
+            "S100ZCH2",
+            False,
+            datetime.fromisoformat("2026-11-06T14:15:00+09:00"),
+            {
+                "CurrentFiscalYearStartDate": "2026-04-01",
+                "CurrentFiscalYearEndDate": "2027-03-31",
+                "CurrentPeriodEndDate": "2026-09-30",
+                "PreviousFiscalYearStartDate": "2025-04-01",
+                "ComparativePeriodEndDate": "2025-09-30",
+            },
+            [("InterimDuration", 43_000_000), ("Prior1InterimDuration", 34_000_000)],
+        ),
+    ):
+        raw = body(
+            annual,
+            standard="Japan GAAP",
+            basis="consolidated",
+            deis={**identity, **dates},
+            extra_rows=[(_SBC, context, "JPY", str(amount)) for context, amount in amounts],
+            item_labels={_SBC: _SBC_LABEL},
+        )
+        original = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        originals.append(original)
+        sources.append(Filing(doc_id=doc, sha256=original.metadata.sha256, submitted_at=submitted))
+    archives = native.publish(originals)
+    bridge_sources = CashBridgeSources(annual=sources[0], interim=sources[1])
+
+    def pair():
+        return read_cash_bridge("2903", bridge_sources, archives, basis="consolidated", cutoff=AT)
+
+    def annual():
+        return owner.read_annual_cash_research(
+            "2903",
+            archives,
+            doc_id=sources[0].doc_id,
+            submitted_at=sources[0].submitted_at,
+            expected_period=(date(2025, 4, 1), date(2026, 3, 31)),
+            basis="consolidated",
+            cutoff=AT,
+        )
+
+    result, annual_result = pair(), annual()
+    assert result is not None
+    assert annual_result is not None
+    key = "reported_share_based_compensation_facts"
+    for period, context, amount in (
+        ("annual", "CurrentYearDuration", 78_000_000),
+        ("interim", "InterimDuration", 43_000_000),
+        ("comparative_interim", "Prior1InterimDuration", 34_000_000),
+    ):
+        assert result["periods"][period].pop(key) == [_sbc_fact(context, amount)]
+    assert annual_result["period"].pop(key) == [_sbc_fact("CurrentYearDuration", 78_000_000)]
+    prior = annual_result.pop("comparative_annual")
+    assert prior[key] == [_sbc_fact("Prior1YearDuration", 48_000_000)]
+    assert (prior["start"], prior["end"]) == ("2024-04-01", "2025-03-31")
+    assert all(value is None for value in prior["amounts"].values())
+    with monkeypatch.context() as baseline:
+        baseline.setattr(owner, "_SHARE_BASED_COMPENSATION_CONCEPT", "jppfs_cor:Absent")
+        assert result == pair()
+        assert annual_result == annual()
+    assert result["arithmetic_fcf"] == 115
+    assert all(fact["source_concept"] != _SBC for fact in result["reported_cash_ttm_evidence"])
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis", "cells", "expected"),
+    [
+        ("Japan GAAP", "consolidated", [("JPY", "0")], 0),
+        ("Japan GAAP", "non_consolidated", [("JPY", "-3"), ("JPY", "-3")], -3),
+        ("Japan GAAP", "consolidated", [("JPY", "7"), ("JPY", "8")], None),
+        ("Japan GAAP", "consolidated", [("JPY", "7"), ("USD", "7")], None),
+        ("Japan GAAP", "consolidated", [("JPY", "－")], None),
+        ("Japan GAAP", "consolidated", [], None),
+        ("IFRS", "consolidated", [("JPY", "7")], None),
+    ],
+)
+def test_share_compensation_requires_exact_reported_context_not_cfo(
+    standard, basis, cells, expected
+):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    context = "InterimDuration" + suffix
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    cfo = owner._core_concepts(standard)["operating_cash_flow"]
+    raw = body(
+        False,
+        standard=standard,
+        basis=basis,
+        extra_rows=[
+            *[(_SBC, context, unit, amount) for unit, amount in cells],
+            (_SBC, "InterimDuration" + other_scope, "JPY", "99"),
+            (_SBC, "InterimInstant" + suffix, "JPY", "99"),
+            ("issuer:ShareBasedCompensationExpensesOpeCF", context, "JPY", "99"),
+            ("jppfs_cor:ShareBasedCompensationExpenses", context, "JPY", "99"),
+            (cfo, context, "JPY", "99"),  # conflicting current CFO does not erase the fact
+        ],
+    )
+    parsed = owner._periods(
+        owner.read_csv_zip_rows(raw),
+        "1234",
+        Filing(doc_id=H, sha256="a" * 64, submitted_at=AT),
+        annual=False,
+        basis=basis,
+    )
+    assert parsed is not None
+    current, prior = (owner._period_payload(period) for period in parsed[2])
+    key = "reported_share_based_compensation_facts"
+    assert current["amounts"]["operating_cash_flow"] is None
+    assert "reported_share_based_compensation_amounts" not in current
+    if expected is None:
+        assert key not in current
+    else:
+        assert current[key] == [_sbc_fact(context, expected)]
+    assert key not in prior
+
+
 def test_inpex_actual_reported_capital_allocation_is_not_capex_or_ttm(tmp_path, monkeypatch):
     # The scope and dates of the 1605 annual and interim source documents were
     # checked separately using their type=1 context and filing metadata. The
