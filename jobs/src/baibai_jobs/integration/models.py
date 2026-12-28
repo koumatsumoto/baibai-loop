@@ -140,10 +140,7 @@ class ModelIntegrationStore(FinancialObjectStore, MachineWriteStore, Protocol):
 
 def pin_current_jp_generation_master(path: Path | None) -> PinnedGenerationMaster | None:
     """Pin the JP section from one local artifact without rereading the remote head."""
-    try:
-        section = read_local_listing_market(path, "JP") if path is not None else None
-    except (OSError, ValueError):
-        section = None
+    section = read_local_listing_market(path, "JP") if path is not None else None
     return (
         PinnedGenerationMaster(section, f"{LISTING_MASTER_CURRENT_KEY}#JP")
         if section is not None
@@ -741,10 +738,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--integration-report", type=Path)
     parser.add_argument("--late-requested-asof", type=date.fromisoformat)
-    parser.add_argument(
+    listing = parser.add_mutually_exclusive_group(required=True)
+    listing.add_argument(
         "--current-listing-master",
         type=Path,
-        help="optional same-run listing classification; absent uses fixed company evidence",
+        help="same-run pinned listing classification; an unreadable or invalid file is an error",
+    )
+    listing.add_argument(
+        "--listing-master-unavailable",
+        action="store_true",
+        help="current listing pin was unavailable; use fixed company evidence",
     )
     return parser
 
@@ -753,7 +756,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        current_master = pin_current_jp_generation_master(args.current_listing_master)
+        current_master = (
+            None
+            if args.listing_master_unavailable
+            else pin_current_jp_generation_master(args.current_listing_master)
+        )
         publication_run = current_daily_run() if args.daily_origin else None
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
         external_readback_dir = None

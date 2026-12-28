@@ -207,6 +207,7 @@ def _apply_external(
             raise LakePublishError("empty native receipt graph contains unbound headers")
         if raw is None and not references:
             return None, None
+        producer_git_commit = verified_git_commit()
         proof = None if raw is None else take_proof(mirror, fixed.manifest_sha256)
         if raw is not None and (proof is None or proof.dataset != RECEIPT_HEADERS.name):
             raise LakePublishError("native receipt integration requires the fixed header proof")
@@ -228,7 +229,7 @@ def _apply_external(
                 ),
                 proof=proof,
                 build_id=f"receipt-set-{uuid.uuid4().hex}",
-                producer_git_commit=verified_git_commit(),
+                producer_git_commit=producer_git_commit,
             )
         return (
             state if references else None,
