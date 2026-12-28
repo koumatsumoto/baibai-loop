@@ -554,6 +554,8 @@ test ! -e "$LOCAL_INDICATORS_COPY" && test ! -L "$LOCAL_INDICATORS_COPY" &&
 
 既存のpushがlease下の現行正本を取得・統合するので、新規sourceだけの作業DBで正本を置換せず、他sourceの受領・確認時計も保つ。pushが失敗しても作業DBを取り直さず、[公開結果と再開手順](#経済単独公開と失敗再開)を確認する。既存sourceで過去の受領を使う確認・回復には通常の `pull-indicators` を使う。
 
+同時に必要な複数の新規sourceは、同じ期間指定で取得できるなら上の `refresh` にsource IDを並べて同じ未作成DBへ取得し、sourceごとの成功・受領を確認して一回のpushにまとめる。既に別々のsource-only DBが揃っている場合は、対象source IDが重ならないことを確かめ、作業copyへ既存の [`merge_stores(source, target)`](src/baibai_jobs/integration/native_source_merge.py) で原本・run・確認を統合する。全表が各入力の行の和と一致することを確かめ、元DBを保ったまま上の通常pushを一度だけ行い、各sourceの受領を読み戻す。現行正本に対する `reconcile_stores` はpush担当に任せ、事前統合には使わない。必要なsourceが揃っていない場合も、別の成功済み受領の採用を一律遅らせない。
+
 手動FRED取得の採用を共通日次より先に必要とする場合、取得実行の固定受領結果にある `stage_id` と `manifest_sha256` の組を指定する。全経済受領の事前一覧は不要。通常の共有leaseを使い、処理先と出力DBは新しい私有パスにする。
 
 ```bash
