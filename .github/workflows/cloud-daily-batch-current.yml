@@ -211,9 +211,11 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           args=(--asof "$INTEGRATION_ASOF" --integration-report "$RUNNER_TEMP/integration/applied.json" --lease-handle "$RUNNER_TEMP/publication-lease-handle.json" --notice-output "$RUNNER_TEMP/batch-notice.json" --daily-origin)
-          if [[ "${LISTING_MASTER_AVAILABLE:-false}" == true ]]; then
-            args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
-          fi
+          case "${LISTING_MASTER_AVAILABLE:?}" in
+            true) args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json") ;;
+            false) args+=(--listing-master-unavailable) ;;
+            *) exit 1 ;;
+          esac
           if [[ -n "${REQUESTED_ASOF:-}" && "$REQUESTED_ASOF" < "$INTEGRATION_ASOF" && -z "${MANUAL_ASOF:-}" ]]; then
             args+=(--late-requested-asof "$REQUESTED_ASOF")
           fi

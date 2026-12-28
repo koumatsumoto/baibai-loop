@@ -214,6 +214,7 @@ def test_failed_machine_publication_never_reports_ready_or_starts_another_proces
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_OUTPUT": str(output),
             "INTEGRATION_ASOF": "2026-10-25",
+            "LISTING_MASTER_AVAILABLE": "false",
         },
         capture_output=True,
         check=False,
@@ -223,6 +224,7 @@ def test_failed_machine_publication_never_reports_ready_or_starts_another_proces
     assert len(calls) == 1
     assert calls[0].startswith("run baibai-jobs model-integration ")
     assert "--daily-origin" in calls[0]
+    assert "--listing-master-unavailable" in calls[0]
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values == {"exit_code": str(exit_code)}
 
@@ -252,12 +254,14 @@ if args[1:4] == ["python", "-m", "baibai_jobs.integration.listing_master_current
     phase = "pin"
     assert Path(args[args.index("--output") + 1]) == pin
 else:
+    phase = "l2" if args[1:3] == ["baibai-jobs", "model-integration"] else "web"
     if os.environ["PIN_EXIT"] == "0":
         assert Path(args[args.index("--current-listing-master") + 1]) == pin
         assert pin.read_bytes() == b"same listing input"
+        assert "--listing-master-unavailable" not in args
     else:
         assert "--current-listing-master" not in args
-    phase = "l2" if args[1:3] == ["baibai-jobs", "model-integration"] else "web"
+        assert ("--listing-master-unavailable" in args) == (phase == "l2")
     if phase == "web":
         assert args[1:4] == ["python", "-m", "baibai_web.materialize"]
 with (runner / "calls").open("a") as log:
@@ -315,6 +319,34 @@ def test_listing_pin_status_remains_part_of_github_success_gate(by_id):
         assert by_id[phase]["env"]["LISTING_MASTER_AVAILABLE"] == (
             "${{ steps.listing-master.outputs.available }}"
         )
+
+
+@pytest.mark.parametrize("available", [None, "", "unknown"])
+def test_batch_never_assumes_a_missing_or_invalid_listing_pin_outcome(tmp_path, by_id, available):
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    uv = binary / "uv"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNNER_TEMP/calls"\n')
+    uv.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "INTEGRATION_ASOF": "2026-10-25",
+    }
+    env.pop("LISTING_MASTER_AVAILABLE", None)
+    if available is not None:
+        env["LISTING_MASTER_AVAILABLE"] = available
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", by_id["batch"]["run"]],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert not (tmp_path / "calls").exists()
 
 
 def test_main_dispatch_only_offers_scope_and_edinet_cutover(workflow, by_id):

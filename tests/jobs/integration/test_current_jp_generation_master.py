@@ -376,7 +376,7 @@ def test_current_sector_breadth_uses_actual_price_day_even_on_weekend(
     assert (sector["pct_above_ma20"], sector["sample_sizes"]["pct_above_ma20"]) == (1.0, 2)
 
 
-def _run_cli(root, name, *, listing=None):
+def _run_cli(root, name, *, listing=None, unavailable=False):
     args = [
         "model-integration",
         "--asof",
@@ -398,6 +398,8 @@ def _run_cli(root, name, *, listing=None):
     ]
     if listing is not None:
         args += ["--current-listing-master", str(listing)]
+    if unavailable:
+        args += ["--listing-master-unavailable"]
     status = jobs_cli(args)
     return status, json.loads((root / f"{name}.json").read_bytes())
 
@@ -684,15 +686,71 @@ def test_jp_generation_omits_us_context_outside_its_own_clocks(tmp_path, run_inp
     assert "us_industry" not in saved.result("market_context", "market").payload
 
 
-@pytest.mark.parametrize("case", ["omitted", "missing_file", "malformed_file", "future_receipt"])
-def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_path, cli_case, case):
-    listing = None if case == "omitted" else cli_case.listing
+@pytest.mark.parametrize("both", [False, True])
+def test_publishing_cli_requires_exactly_one_listing_intent(tmp_path, monkeypatch, both):
+    def unexpected_owner(**_):
+        pytest.fail("invalid CLI intent must not open the owner")
+
+    monkeypatch.setattr(job, "Boto3R2Store", unexpected_owner)
+    listing = tmp_path / "current.json" if both else None
+    with pytest.raises(SystemExit) as raised:
+        _run_cli(tmp_path, "invalid-intent", listing=listing, unavailable=both)
+    assert raised.value.code == 2
+    assert not (tmp_path / "invalid-intent.json").exists()
+
+
+@pytest.mark.parametrize("case", ["missing_file", "directory", "malformed_file"])
+def test_publishing_cli_refuses_invalid_claimed_listing_pin_before_owner(
+    tmp_path, cli_case, monkeypatch, case
+):
+    listing = cli_case.listing
     if case == "malformed_file":
         listing.write_bytes(b'{"JP":{"bad":"shape"}}')
+    elif case == "directory":
+        listing.mkdir()
+
+    def unexpected_owner(**_):
+        pytest.fail("invalid claimed listing pin must not open the owner")
+
+    monkeypatch.setattr(job, "Boto3R2Store", unexpected_owner)
+    result, notice = _run_cli(tmp_path, "invalid-pin", listing=listing)
+    assert result == 1
+    assert notice["models_ready"] is False
+    assert notice["failed_stage"] == "model-integration"
+    assert cli_case.calls == []
+    assert not (tmp_path / "invalid-pin.sqlite").exists()
+
+
+@pytest.mark.parametrize("case", ["unavailable", "us_only", "future_receipt"])
+def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_path, cli_case, case):
+    listing = None if case == "unavailable" else cli_case.listing
+    if case == "us_only":
+        section = CurrentListingMarket(
+            ListingSlice(
+                "US",
+                _DAY,
+                (
+                    ListingMasterRow(
+                        ("XNAS", "AAPL"),
+                        "US fixture",
+                        "common_stock",
+                        "listed",
+                        instrument_id=f"us:alpaca:{UUID(int=1)}",
+                    ),
+                ),
+            ),
+            ALPACA_ASSETS_SOURCE,
+            _RECEIVED,
+            1,
+            alpaca_assets_sha256="a" * 64,
+        )
+        listing.write_bytes(encode_current_listing_master({"US": section}))
     elif case == "future_receipt":
         _populate_listing(listing, received_at=cli_case.seal.sealed_at + timedelta(minutes=2))
 
-    result, notice = _run_cli(tmp_path, "market-only", listing=listing)
+    result, notice = _run_cli(
+        tmp_path, "market-only", listing=listing, unavailable=case == "unavailable"
+    )
     assert result == 0
     assert notice["models_ready"] is True
     assert notice["company_count"] == 0

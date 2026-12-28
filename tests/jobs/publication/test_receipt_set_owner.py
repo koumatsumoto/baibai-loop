@@ -82,7 +82,7 @@ from baibai_engine.storage.snapshots.reader import (
     resolve_release,
 )
 from baibai_engine.storage.snapshots.release import create_release
-from baibai_engine.storage.snapshots.retained_rows import proof_path
+from baibai_engine.storage.snapshots.retained_rows import proof_path, save_proof
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.snapshots.transfer import make_market_transfer
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
@@ -1460,6 +1460,39 @@ def test_native_apply_requires_unconsumed_exact_header_hydration_proof(applied_c
     assert not f["store"].get_keys
     assert not f["store"].put_keys
     assert f["store"].values[current_release_pointer_key()].body == original
+
+
+def test_native_apply_git_identity_failure_keeps_header_hydration_proof(native, monkeypatch):
+    f = native
+    store, market, mirror = f["store"], f["hot"], f["mirror"]
+    monkeypatch.setattr(machine_pull, "LAKE_DATASETS", f["graph"]["catalog"])
+    save_proof(mirror, f["proof"])
+    path = proof_path(mirror, f["fixed"].manifest_sha256)
+    before_proof = path.read_bytes()
+    before_stage = sorted(path.parent.iterdir())
+    before_market = market.read_bytes()
+    original_pointer = store.values[current_release_pointer_key()].body
+    store.get_keys.clear()
+    store.head_keys.clear()
+    store.put_keys.clear()
+    store.delete_keys.clear()
+
+    def missing_checkout():
+        raise RuntimeError("lake publication requires a source Git checkout")
+
+    monkeypatch.setattr(source_integration, "verified_git_commit", missing_checkout)
+    with pytest.raises(RuntimeError, match="requires a source Git checkout"):
+        source_integration._apply_external(
+            store, [], market=market, mirror=mirror, receipt_source=_Source(store)
+        )
+    assert path.read_bytes() == before_proof
+    assert sorted(path.parent.iterdir()) == before_stage
+    assert market.read_bytes() == before_market
+    assert not store.get_keys
+    assert not store.head_keys
+    assert not store.put_keys
+    assert not store.delete_keys
+    assert store.values[current_release_pointer_key()].body == original_pointer
 
 
 def test_handoff_rejects_digest_valid_but_incomplete_prior_object_set(applied_cold_daily):

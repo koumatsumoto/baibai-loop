@@ -28,7 +28,7 @@ load_project_env
 
 作業中のリポジトリの `.env` だけを読み込む。失敗したときは途中まで反映された設定で続けず、ファイルを直して新しいシェルでやり直す。
 
-手動CLIでは、対象作業コピーの準備済み環境を新しいシェルで読み直す（[開発環境](../docs/development.md#開発環境を用意する)の `env.sh`）。認証・R2読取の前に、取得を行わない一覧コマンドのヘルプ `uv run --offline --no-sync baibai-jobs acquire-economic list --help` で起動を確かめ、版や依存の不一致ならここで止める。既存環境だけで操作する対象実行には `UV_OFFLINE=1 UV_NO_SYNC=1` を指定し、その場で同期・導入や版制約の解除をしない。
+手動CLIでは、対象作業コピーの準備済み環境を新しいシェルで読み直す（[開発環境](../docs/development.md#開発環境を用意する)の `env.sh`）。認証・R2読取の前に、取得を行わない一覧コマンドのヘルプ `uv run --offline --no-sync baibai-jobs acquire-economic list --help` で起動を確かめ、版や依存の不一致ならここで止める。既存環境だけで操作する対象実行には `UV_OFFLINE=1 UV_NO_SYNC=1` を指定し、その場で同期・導入や版制約の解除をしない。Lake公開を担う手動CLI（`sources apply` を含む）は追跡ファイルに変更のない正規のGit checkoutで実行する。`git archive` の展開先は隔離抽出・試験用に限り、公開writerには使わない。
 
 Actionsの起動と認証が必要な実行結果の読取では、読み込んだ `GH_ACTIONS_TOKEN` を対象の `gh` コマンドにだけ `GH_TOKEN` として渡す。`publish.sh` から起動するときも同じ。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
 
@@ -439,6 +439,8 @@ with_publication_lease() (
 関数は処理の失敗後もreleaseを試す。解放失敗ではhandleを保持する。busyならowner/expiry/runを確認し、hard cancel後も元期限までは待つ。Actionsのqueueだけではlocal writerを排除できない。不正leaseは自動修復せず、全active/pending writerがいないと確認した明示復旧時だけexact keyを扱う。prefix削除や世代の書換えで古いwriterを通さない。
 
 原本に基づく修正は隔離copyで先に比較し、承認済みの共通日次へ同梱する。MarketやRunsだけの上書きは行わない。経済だけの承認済み変更は `with_publication_lease jobs/scripts/r2_transfer.sh push-indicators` を使い、L2利用のための再pushは不要。App・経済の手動転送では、条件付きPUTに対するAWS CLIの通常リトライを行わない。応答不明・有効なETagなしでは、成功扱いせず正本を照合する。
+
+保存済み入力によるMachine再生成には原則として[共通日次の `saved-inputs`](#daily)を使う。例外的に手動で `model-integration` を実行する場合も、新規の私有パス `PINNED_LISTING_MASTER` に `uv run python -m baibai_jobs.integration.listing_master_current --output "$PINNED_LISTING_MASTER"` で現行一覧を固定し、`--current-listing-master "$PINNED_LISTING_MASTER"` を渡す。終了値3で一覧を固定できない場合は `--listing-master-unavailable` を代わりに指定する。それ以外の失敗や指定ファイルの読取・形式エラーでは停止し、両方の省略や併用はできない。日本株の `master` がなければ価格が揃っていても候補母集団は独立した財務・価格証拠に限られ（`priced_company_financials`、対象0なら `market_context_only`）、テクニカルは `unavailable` になる。一覧を再取得したり旧一覧で補ったりしない。
 
 ### machine公開の結果不明
 
