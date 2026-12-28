@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -29,7 +30,7 @@ from baibai_jobs.acquisition.market_context import prepare as prepare_market_cap
 from baibai_jobs.acquisition.market_context import read_exact as read_market_capture
 from baibai_jobs.acquisition.receipts import available_handoffs
 from baibai_jobs.acquisition.source_inputs import input_key, load_input
-from baibai_jobs.integration.economic_sources import integrate
+from baibai_jobs.integration.economic_sources import FredSelectionError, integrate
 from baibai_jobs.publication.lease import LeaseError, _save_handle, acquire, release
 
 DAY = date(2020, 1, 1)
@@ -70,11 +71,165 @@ def stage(tmp_path, store, value="A", clock=AT, name="one", *, source=SOURCE, gr
     save_test_handoff(store, group + "-" + name, directory, group)
 
 
-def run(tmp_path, setup, name="run", *, asof=DAY):
+def run(tmp_path, setup, name="run", *, asof=DAY, fred_handoff=None):
     store, lease, _ = setup
     return integrate(
-        store, tmp_path / name, database=tmp_path / f"{name}.sqlite", asof=asof, lease_handle=lease
+        store,
+        tmp_path / name,
+        database=tmp_path / f"{name}.sqlite",
+        asof=asof,
+        lease_handle=lease,
+        fred_handoff=fred_handoff,
     )
+
+
+def _fred_selection(store, name):
+    stage_id = f"fred_csv-{name}"
+    manifest = f"coordination/{FRED_HANDOFF_NAMESPACE}/{stage_id}/handoff.json"
+    return stage_id, hashlib.sha256(store.values[manifest].body).hexdigest()
+
+
+def test_exact_fred_selection_reuses_owner_and_leaves_other_pending(tmp_path, setup, monkeypatch):
+    store, lease, handle = setup
+    stage(tmp_path, store, name="first")
+    selected = _fred_selection(store, "first")
+    # Identical owner and exact fixed source, only the other pending receipts differ.
+    single = VerifiedMemoryR2Store()
+    single.values = store.values.copy()
+    expected = run(tmp_path, (single, lease, handle), "normal")
+    stage(tmp_path, store, name="next", clock=AT + timedelta(hours=1), value="B")
+    stage(tmp_path, store, name="mof", group="mof_jgb", source="mof-jgbcm-all")
+    pending = {
+        key: value
+        for key, value in store.values.items()
+        if "/fred_csv-next/" in key or "/mof_jgb-mof/" in key
+    }
+    lists = []
+    iterate = store.iter_objects
+
+    def list_objects(prefix):
+        lists.append(prefix)
+        yield from iterate(prefix)
+
+    monkeypatch.setattr(store, "iter_objects", list_objects)
+    heads, gets = len(store.head_keys), len(store.get_keys)
+    actual = run(tmp_path, setup, "selected", fred_handoff=selected)
+    assert f"coordination/{FRED_HANDOFF_NAMESPACE}/" in lists
+    assert not any(prefix.startswith("coordination/economic-sources/") for prefix in lists)
+    assert set(pending) & set(store.head_keys[heads:] + store.get_keys[gets:]) == {
+        f"coordination/{FRED_HANDOFF_NAMESPACE}/fred_csv-next/handoff.json"
+    }
+    assert actual == expected
+    assert (tmp_path / "selected.sqlite").read_bytes() == (tmp_path / "normal.sqlite").read_bytes()
+    assert all(store.values[key] == value for key, value in pending.items())
+    assert not any(
+        key.endswith("/integrated.json") and ("/fred_csv-next/" in key or "/mof_jgb-mof/" in key)
+        for key in store.values
+    )
+    assert {row["stage_id"] for row in available_handoffs(store, market=False)} == {
+        "fred_csv-next",
+        "mof_jgb-mof",
+    }
+    # A valid later receipt is selectable once its predecessor has a verified terminal.
+    later = run(tmp_path, setup, "later", fred_handoff=_fred_selection(store, "next"))
+    assert later["l1_sealed"]
+    assert not later["handoffs"][0]["failed"]
+    assert [entry["stage_id"] for entry in available_handoffs(store, market=False)] == [
+        "mof_jgb-mof"
+    ]
+
+
+@pytest.mark.parametrize("reason", ["earlier", "wrong_sha", "missing", "unknown"])
+def test_exact_fred_selection_never_bypasses_earlier_or_unknown_receipt(tmp_path, setup, reason):
+    store, _, _ = setup
+    stage(tmp_path, store, name="first")
+    selected = _fred_selection(store, "first")
+    if reason == "earlier":
+        # Same start time is ordered by the immutable stage ID, not operator choice.
+        stage(tmp_path, store, name="aaa")
+    elif reason == "wrong_sha":
+        selected = (selected[0], "0" * 64)
+    elif reason == "missing":
+        selected = ("fred_csv-missing", selected[1])
+    else:
+        # The corrupt declared source sorts AFTER the valid entry, but the live
+        # FRED inbox still contains an unresolved receipt of unknown order.
+        stage(tmp_path, store, name="unknown", clock=AT + timedelta(hours=1))
+        manifest = f"coordination/{FRED_HANDOFF_NAMESPACE}/fred_csv-unknown/handoff.json"
+        payload = json.loads(store.values[manifest].body)
+        payload["result"]["group"] = "zzz"
+        store.store_object(manifest, json.dumps(payload).encode())
+    before = store.values.copy()
+    gets = len(store.get_keys)
+    with pytest.raises(FredSelectionError):
+        run(tmp_path, setup, fred_handoff=selected)
+    assert store.values == before
+    assert "indicators.sqlite" not in store.get_keys[gets:]
+    assert not (tmp_path / "run.sqlite").exists()
+
+
+@pytest.mark.parametrize("reason", ["terminal", "late", "disputed"])
+def test_exact_fred_selection_preserves_terminal_watermark(tmp_path, setup, reason):
+    store, _, _ = setup
+    stage(tmp_path, store, name="first", clock=AT + timedelta(hours=1))
+    selected = _fred_selection(store, "first")
+    run(tmp_path, setup, "sealed")
+    if reason != "terminal":
+        stage(tmp_path, store, name="older", clock=AT, value="B")
+        selected = _fred_selection(store, "older")
+    if reason == "disputed":
+        marker = f"coordination/{FRED_HANDOFF_NAMESPACE}/fred_csv-first/integrated.json"
+        payload = json.loads(store.values[marker].body)
+        payload["manifest_sha256"] = "0" * 64
+        store.store_object(marker, json.dumps(payload).encode())
+    before = store.values.copy()
+    gets = len(store.get_keys)
+    with pytest.raises(FredSelectionError):
+        run(tmp_path, setup, fred_handoff=selected)
+    assert store.values == before
+    assert "indicators.sqlite" not in store.get_keys[gets:]
+
+
+@pytest.mark.parametrize("selection", [("other-group", "a" * 64), ("fred_csv-good", "bad-digest")])
+def test_invalid_fred_selection_stops_before_lease_or_remote_read(tmp_path, setup, selection):
+    store, _, _ = setup
+    before = (list(store.get_keys), list(store.head_keys), list(store.put_keys))
+    with pytest.raises(ValueError, match=r"FRED inbox requires|sha256 must contain"):
+        run(tmp_path, setup, fred_handoff=selection)
+    assert (store.get_keys, store.head_keys, store.put_keys) == before
+
+
+def test_exact_fred_cli_requires_pair_and_uses_documented_mode(
+    tmp_path, setup, monkeypatch, capsys
+):
+    from baibai_jobs.integration import economic_sources
+
+    store, lease, _ = setup
+    stage(tmp_path, store)
+    stage_id, digest = _fred_selection(store, "one")
+    args = [
+        "--directory",
+        str(tmp_path / "cli"),
+        "--db",
+        str(tmp_path / "cli.sqlite"),
+        "--asof",
+        DAY.isoformat(),
+        "--lease-handle",
+        str(lease),
+        "--fred-handoff",
+        stage_id,
+    ]
+    monkeypatch.setattr(economic_sources, "Boto3R2Store", lambda **_: store)
+    before = len(store.get_keys)
+    with pytest.raises(SystemExit) as raised:
+        economic_sources.main(args)
+    assert raised.value.code == 2
+    assert len(store.get_keys) == before
+    capsys.readouterr()
+    assert economic_sources.main([*args, digest]) == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["l1_sealed"]
+    assert len(report["handoffs"]) == 1
 
 
 def test_housing_starts_plan_is_issued_from_unchanged_economic_canonical(
