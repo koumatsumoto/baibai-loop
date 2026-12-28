@@ -1034,7 +1034,15 @@ uv run --offline --no-sync baibai-engine strategy observe-market \
   --db "${LOCAL_INDICATORS_COPY:?}" --asof "${ASOF:?}" --out "$PRIVATE_MARKET_OBSERVATION"
 ```
 
-既刊との比較で実観測の日付・値・比較対象が同じなら更新しない。新しい縮約入力だけを追加する場合、既刊の固定入力・試案・比較結果・レビューの内容をそのまま保持し、`build` に `--market-observation "$PRIVATE_MARKET_OBSERVATION"` を付ける。通常の戦略再発行でも現行の観測入力を引き継ぎ、変更のない表示を更新理由にしない。
+既刊との比較で実観測の日付・値・比較対象が同じなら更新しない。国内景気の観測だけを更新する場合は、受入済み私有正本（配信generationに対応するarchive、receiptの `archive_sha256` と照合済み）が現行のschemaで読めるとき、元のMap・固定入力・試案・比較結果・レビューを保って次のように生成する。
+
+```bash
+uv run --offline --no-sync baibai-engine strategy build \
+  --base-artifact "$PRIVATE_CURRENT_STRATEGY_ARTIFACT" \
+  --market-observation "$PRIVATE_MARKET_OBSERVATION" --out "$PRIVATE_STRATEGY_ARTIFACT"
+```
+
+`--base-artifact` は個別の入力・試案・探索比較・価格観測・レビュー指定と混用しない。schemaの切替やそれらの変更では従来の明示入力を使う。通常の戦略再発行でも現行の観測入力を引き継ぎ、変更のない表示を更新理由にしない。
 
 現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
 
