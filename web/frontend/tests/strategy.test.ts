@@ -502,18 +502,12 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(onePeriodHtml).not.toContain('前年同期比')
   })
 
-  it('keeps the one-time v4 display usable without turning a monthly count into a period', () => {
+  it('refuses the retired v4 wire instead of manufacturing a period', () => {
     const v4Housing = { unit: 'dwellings', latest: point('2029-11-01', 62434), previous_year: point('2028-11-01', 59524), year_on_year_pct: 4.888784355890063 }
     const v4 = { ...synthetic, schema_version: 4, market_observation: { ...market, housing_starts: v4Housing } }
-    const view = parseStrategyView(v4)
-    expect(view.schema_version).toBe(4)
-    expect(view.generation).toBe(synthetic.generation)
-    expect(view.market_observation).toEqual({ ...market, housing_starts: null })
-    const html = render(createElement(StrategyMap, { view }))
-    expect(html).not.toContain('直近3か月・全国新設戸数')
-    expect(html).not.toContain('62,434')
-    expect(html).toContain('住宅価格（全国・名目）')
+    expect(() => parseStrategyView(v4)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: market })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v4, market_observation: null })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, schema_version: 5 })).toThrow('Invalid strategy view')
   })
 

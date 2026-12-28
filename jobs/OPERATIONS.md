@@ -1004,8 +1004,6 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 異なる経済正本の観測値を一つのSHAの下に継ぎ足さない。
 
-住宅着工の単月比較から3か月比較へ切り替える初回だけ、旧schema 4の配信を認証済みWebが読める状態で、受入済みの同じ固定入力・レビューと新しい経済縮約を用意する。新しいWebの配備確認後、旧配信本文SHAを前提にschema 5を同じキーへ公開し、nativeの読戻しと認証済みHTTP本文を照合する。移行中は旧単月値から3か月値を作らず着工欄だけを非表示にする。schema 5の受入後、この一時readerを削除する。再取得・旧書式の恒久的な読取・別キー配信は行わない。
-
 ```bash
 uv run --offline --no-sync baibai-engine strategy observe-market \
   --db "${LOCAL_INDICATORS_COPY:?}" --asof "${ASOF:?}" --out "$PRIVATE_MARKET_OBSERVATION"
