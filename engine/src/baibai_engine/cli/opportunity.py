@@ -53,7 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="JP code or exact US L2 instrument ID; repeat within one fixed generation",
     )
     evidence.add_argument(
-        "--model", help="only this model on the exact subject (no shared context)"
+        "--model",
+        action="append",
+        default=[],
+        help="only the selected models on the exact subject (no shared context); repeat",
     )
     evidence.add_argument(
         "--edinet-cash-flow",
@@ -562,14 +565,22 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         labels = source_label_requests(args.edinet_source_label)
     edinet_options = args.edinet_cash_flow or bool(requests or labels)
     subjects = tuple(args.subject)
-    multiple = len(subjects) > 1
+    requested_models = tuple(args.model)
+    multiple_subjects = len(subjects) > 1
+    multiple_models = len(requested_models) > 1
     if len(set(subjects)) != len(subjects):
         raise ValueError("duplicate evidence subjects")
-    if multiple and edinet_options:
+    if len(set(requested_models)) != len(requested_models):
+        raise ValueError("duplicate evidence models")
+    if multiple_subjects and edinet_options:
         raise ValueError("multiple subjects cannot use optional EDINET source reads")
-    if edinet_options and (args.market != "JP" or args.model not in (None, "company_financials")):
+    if multiple_models and edinet_options:
+        raise ValueError("multiple models cannot use optional EDINET source reads")
+    if edinet_options and (
+        args.market != "JP" or requested_models not in ((), ("company_financials",))
+    ):
         raise ValueError("optional EDINET source reads apply only to Japanese company financials")
-    if args.model is None:
+    if not requested_models:
         # L2 owns sector/market membership. A shared observation is a research
         # input, not evidence that the issuer is exposed or a valuation adjustment.
         scope = read_research_model_inputs(
@@ -589,7 +600,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 ),
             }
 
-        if multiple:
+        if multiple_subjects:
             # Share exact owner rows only once. Use the L2 closure to avoid
             # attributing one requested issuer's industry context to another.
             entries = []
@@ -651,11 +662,14 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             ),
         }
 
-    model_ids = (
-        (args.model, "market_context")
-        if args.market == "JP" and args.model == "company_financials"
-        else (args.model,)
-    )
+    model_ids = requested_models
+    if (
+        args.market == "JP"
+        and "company_financials" in model_ids
+        and "market_context" not in model_ids
+    ):
+        # The issuer market model is also needed for financial evidence notes.
+        model_ids = (*model_ids, "market_context")
     with stream_generation_subjects(
         args.generation_id,
         market=args.market,
@@ -678,48 +692,65 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         evidence = {}
         for subject, models in rows:
             by_model = {item.model_id: item for item in models}
-            model = by_model.get(args.model)
-            if model is None:
-                continue
-            evidence[subject] = {
-                "observation": model.model_dump(mode="json"),
-                **evidence_notes(
-                    metadata, model, issuer_market_context=by_model.get("market_context")
-                ),
-                **(
-                    _edinet_research_evidence(
-                        metadata,
-                        model,
-                        include_cash=args.edinet_cash_flow,
-                        requests=requests,
-                        labels=labels,
-                    )
-                    if edinet_options
-                    else {}
-                ),
-            }
-        if multiple:
-            if not evidence and not any(
-                planned.scope == "stock" and args.model in planned.model_ids
+            for model_id in requested_models:
+                model = by_model.get(model_id)
+                if model is None:
+                    continue
+                evidence[subject, model_id] = {
+                    "observation": model.model_dump(mode="json"),
+                    **evidence_notes(
+                        metadata, model, issuer_market_context=by_model.get("market_context")
+                    ),
+                    **(
+                        _edinet_research_evidence(
+                            metadata,
+                            model,
+                            include_cash=args.edinet_cash_flow,
+                            requests=requests,
+                            labels=labels,
+                        )
+                        if edinet_options
+                        else {}
+                    ),
+                }
+        if multiple_subjects or multiple_models:
+            unobserved = set(requested_models) - {model_id for _, model_id in evidence}
+            if unobserved and not unobserved <= {
+                model_id
                 for planned in metadata.subject_plan.values()
-            ):
+                if planned.scope == "stock"
+                for model_id in planned.model_ids
+            }:
                 raise ValueError("no saved observation or planned stock model in this generation")
+            missing = {"observation": None, "reason": "no_saved_observation"}
+            if multiple_models:
+                return {
+                    **base,
+                    "observations": [
+                        {
+                            "subject": subject,
+                            "models": [
+                                {"model_id": model_id, **evidence.get((subject, model_id), missing)}
+                                for model_id in requested_models
+                            ],
+                        }
+                        for subject in subjects
+                    ],
+                }
             return {
                 **base,
                 "observations": [
                     {
                         "subject": subject,
-                        **evidence.get(
-                            subject,
-                            {"observation": None, "reason": "no_saved_observation"},
-                        ),
+                        **evidence.get((subject, requested_models[0]), missing),
                     }
                     for subject in subjects
                 ],
             }
-        if subjects[0] not in evidence:
+        key = (subjects[0], requested_models[0])
+        if key not in evidence:
             raise ValueError("no saved observation for this subject and model")
-        return {**base, **evidence[subjects[0]]}
+        return {**base, **evidence[key]}
 
 
 def _read_authored_json(path: Path, *, flag: str) -> object:

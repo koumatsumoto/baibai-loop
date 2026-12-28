@@ -654,3 +654,167 @@ def test_full_multi_evidence_restores_each_issuer_and_owned_context_once(
     assert not out.out
     assert "Not a gzipped file" in out.err
     assert runs.read_bytes() == corrupted
+
+
+@pytest.mark.parametrize("market", ["JP", "US"])
+def test_selected_models_share_one_read_without_changing_single_model_results(
+    tmp_path, monkeypatch, capsys, market
+):
+    from baibai_engine.machine_analysis.generation import query
+
+    seed = generation()
+    first, second = ("123A", "5678") if market == "JP" else ("us:provider:A", "us:provider:a")
+    financial = seed.result("company_financials", "1234")
+    shared = seed.result("market_context", "market")
+    assert financial is not None
+    assert shared is not None
+    models = (
+        financial.model_copy(
+            update={
+                "subject": first,
+                "payload": {
+                    "earnings_price": {"price_date": "2026-10-22"},
+                    "expected_price_date": "2026-10-23",
+                    "financial": {"fcf_yield": 0.10, "ocf_yield": 0.20},
+                },
+            }
+        ),
+        financial.model_copy(update={"subject": second}),
+        GeneratedModel(
+            subject=first,
+            model_id="market_context",
+            calculation_revision="v1",
+            payload={
+                "master": {"sector_33": "銀行業", "snapshot_date": "2026-10-24"},
+                "price": {"turnover_window": {"median_yen": 123456}},
+            },
+        ),
+        shared,
+    )
+    fixed = seed.model_copy(
+        update={
+            "market": market,
+            "subject_plan": fixture_plan(models, stocks=(first, second), market=True),
+            "models": models,
+        }
+    )
+    runs = tmp_path / "runs.sqlite"
+    publish_generation(fixed, path=runs)
+    original = runs.read_bytes()
+    args = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        market,
+        "--generation-id",
+        fixed.generation_id,
+    ]
+    subjects = ["--subject", second, "--subject", first]
+    requested = ("market_context", "company_financials", "company_growth")
+    singles = {}
+    for model_id in requested:
+        assert main([*args, *subjects, "--model", model_id]) == 0
+        singles[model_id] = json.loads(capsys.readouterr().out)
+    read = query.stream_generation_subjects
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append((tuple(kwargs["subjects"]), tuple(kwargs["model_ids"])))
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(query, "stream_generation_subjects", counted)
+    monkeypatch.setattr(
+        r2, "Boto3R2Store", lambda **_: pytest.fail("selected-model evidence must remain local")
+    )
+    options = [flag for model_id in requested for flag in ("--model", model_id)]
+    assert main([*args, *subjects, *options]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert calls == [((second, first), requested)]
+    assert [item["subject"] for item in result["observations"]] == [second, first]
+    for index, entry in enumerate(result["observations"]):
+        assert [item["model_id"] for item in entry["models"]] == list(requested)
+        for model in entry["models"]:
+            model_id = model["model_id"]
+            assert {
+                "subject": entry["subject"],
+                **{key: value for key, value in model.items() if key != "model_id"},
+            } == singles[model_id]["observations"][index]
+    assert result["observations"][0]["models"][0] == {
+        "model_id": "market_context",
+        "observation": None,
+        "reason": "no_saved_observation",
+    }
+    assert (
+        result["observations"][1]["models"][0]["observation"]["payload"]["price"][
+            "turnover_window"
+        ]["median_yen"]
+        == 123456
+    )
+    assert all(item["subject"] != "market" for item in result["observations"])
+    common = {k: v for k, v in result.items() if k != "observations"}
+    assert all(
+        {k: v for k, v in single.items() if k != "observations"} == common
+        for single in singles.values()
+    )
+    # A single issuer may request several models; missing planned results keep their cells.
+    assert main([*args, "--subject", first, *options]) == 0
+    one = json.loads(capsys.readouterr().out)
+    assert [item["model_id"] for item in one["observations"][0]["models"]] == list(requested)
+    # Financial notes reuse the issuer market model, without exposing it when not requested.
+    calls.clear()
+    assert main([*args, *subjects, *options[2:]]) == 0
+    implicit_context = json.loads(capsys.readouterr().out)
+    assert implicit_context["observations"] == [
+        {"subject": entry["subject"], "models": entry["models"][1:]}
+        for entry in result["observations"]
+    ]
+    assert calls == [
+        ((second, first), (*requested[1:], "market_context") if market == "JP" else requested[1:])
+    ]
+    calls.clear()
+    for extra, reason in (
+        (
+            ["--model", "company_financials", "--model", "company_financials"],
+            "duplicate evidence models",
+        ),
+        (
+            [*options, "--edinet-cash-flow"],
+            "multiple models cannot use optional EDINET source reads",
+        ),
+        (
+            [
+                *options,
+                "--edinet-source-field",
+                "jppfs_cor:PurchaseOfSoftwareInvCF",
+                "InterimDuration",
+            ],
+            "multiple models cannot use optional EDINET source reads",
+        ),
+        (
+            [*options, "--edinet-source-label", "自己株式", "InterimDuration"],
+            "multiple models cannot use optional EDINET source reads",
+        ),
+    ):
+        assert main([*args, "--subject", first, *extra]) == 1
+        out = capsys.readouterr()
+        assert not out.out
+        assert reason in out.err
+    assert not calls
+    assert main([*args, "--subject", first, *options, "--model", "misspelled"]) == 1
+    out = capsys.readouterr()
+    assert not out.out
+    assert "no saved observation or planned stock model" in out.err
+    assert runs.read_bytes() == original
+    with sqlite3.connect(runs) as db:
+        db.execute(
+            "UPDATE generated_model SET payload_gzip=? WHERE subject=? AND model_id=?",
+            (b"invalid", first, "company_financials"),
+        )
+    corrupted = runs.read_bytes()
+    assert main([*args, *subjects, *options]) == 1
+    out = capsys.readouterr()
+    assert not out.out
+    assert "Not a gzipped file" in out.err
+    assert runs.read_bytes() == corrupted

@@ -281,7 +281,9 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 `--model` は指定した個社モデルだけを返す。同じ市場・世代の複数銘柄を比較する場合は `--model company_financials --subject 1301 --subject 1332` のように銘柄を繰り返し指定し、`observations` で銘柄ごとの観測と注意点を読む。観測なしは `observation: null` で、財務・価格のゼロや選抜からの除外を意味しない。重複した銘柄指定はエラーとし、観測が一件もなく当該モデルの予定も確認できない場合もモデル名の誤記と未収録を区別できないためエラーとする。EDINET補助原本の取得は従来どおり単銘柄で行う。日本株の財務では、CFの注意点を付けるために同じ世代の同じ銘柄の業種も参照する。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
-`--model` なしで同じ市場・世代の `--subject 1301 --subject 1332` を指定すると、全観点の個社・共有観測を一度で読む。共通の `subject_plan` と `models` は重複せず、`subjects` に指定順の銘柄・注意点・その銘柄の `observation_subjects`（L2が決めた個社と関連共有文脈のID）を返す。各銘柄の観測・planはそのIDで絞る。指定銘柄の観測が一件でもなければ全体をエラーとし、部分回答で未生成を補わない。`--edinet-cash-flow`、`--edinet-source-field`、`--edinet-source-label` は単銘柄のまま。
+候補群で財務と売買代金・価格の根拠を同時に比べるときは、同じ命令に `--model company_financials --model market_context --subject 1301 --subject 1332` のように必要な個社モデルだけを繰り返す。一回の固定世代の読取で、`observations[]` に銘柄、各 `models[]` にモデルID・従来の個社観測・注意点を指定順に返す。未保存の個社モデルは `observation: null` とし、共有文脈や他社結果を補わない。調査順を決める材料で、割安認定や未調査の証明ではない。追加のEDINET原本照会は従来の単銘柄・単一財務モデル（または全観点）で行う。
+
+`--model` なしで同じ市場・世代の `--subject 1301 --subject 1332` を指定すると、全観点の個社・共有観測を一度で読む。共通の `subject_plan` と `models` は重複せず、`subjects` に指定順の銘柄・注意点・その銘柄の `observation_subjects`（L2が決めた個社と関連共有文脈のID）を返す。各銘柄の観測・planはそのIDで絞る。指定銘柄の観測が一件でもなければ全体をエラーとし、部分回答で未生成を補わない。
 
 **正式評価に進むときは、**探索用の `--model` の抜粋だけに頼らず、上の `--model` なしの読取で対象銘柄ごとの範囲の `subject_plan` と `models` を照合し、[七観点](../docs/reference/stock-assessment.md#opportunity-report)の個社・共有観測を確認する。別の作業環境へ渡す場合は、同じ固定release・RunsのSHA-256・世代・評価時点と、対象銘柄の七観点に必要な公開情報由来の移送可能な観測・出典を、まとめて一度に渡す（App・台帳・認証情報は含めない）。抜粋にないこと（未移送）、固定世代で対象外又は未生成であること、原典が欠測であることを区別する。抜粋にないだけで未評価とせず、必要なら同じ固定世代の既存観測を補い、後日の値で過去の不足を埋めない。
 
