@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from decimal import DecimalException, localcontext
+from decimal import Decimal, DecimalException, localcontext
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FRACTION",
         help="Maximum price per scenario at an explicit return, excluding distributions",
     )
+    parser.add_argument(
+        "--cash-period-return-fraction",
+        metavar="FRACTION",
+        help="Minimum terminal price to match an explicit cash period return (pretax)",
+    )
     return parser
 
 
@@ -100,6 +105,7 @@ def _opportunity_fees(
     *,
     hypothetical_d0_entry_price: str | None = None,
     target_d0_return_fraction: str | None = None,
+    cash_period_return_fraction: str | None = None,
 ) -> dict[str, object]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -141,12 +147,20 @@ def _opportunity_fees(
     )
     if target is not None and target <= -1:
         raise ValueError("target D0 return fraction must be greater than -1")
+    cash_return = (
+        finite_decimal(cash_period_return_fraction)
+        if cash_period_return_fraction is not None
+        else None
+    )
+    if cash_return is not None and cash_return <= -1:
+        raise ValueError("cash period return fraction must be greater than -1")
     scenarios: list[dict[str, object]] = []
     with localcontext() as arithmetic:
         arithmetic.prec = 50
         entry_factor, sale_factor = proportional_fee_factors(entry, sale)
         outlay = assessment.quote_price * entry_factor
         hypothetical_outlay = hypothetical * entry_factor if hypothetical is not None else None
+        cash_terminal = outlay * (1 + cash_return) if cash_return is not None else None
         for case in assessment.scenarios:
             net_sale = case.terminal_value * sale_factor
             proceeds = net_sale + case.distributions
@@ -162,6 +176,12 @@ def _opportunity_fees(
             if target is not None:
                 # D0 deliberately excludes even an authored conditional distribution.
                 row["target_d0_entry_price_max"] = str(net_sale / (entry_factor * (1 + target)))
+            if cash_terminal is not None:
+                # Same initial outlay and authored distributions, without reinvestment.
+                # No sale proceeds are required if distributions alone cover the cash alternative.
+                row["minimum_terminal_price_to_match_cash"] = str(
+                    max(Decimal(0), (cash_terminal - case.distributions) / sale_factor)
+                )
             scenarios.append(row)
     result: dict[str, object] = {
         **assessment.model_dump(
@@ -190,6 +210,8 @@ def _opportunity_fees(
     if target is not None:
         result["target_d0_return_fraction"] = str(target)
         result["target_d0_distributions_per_share"] = "0"
+    if cash_return is not None:
+        result["cash_period_return_fraction"] = str(cash_return)
     return result
 
 
@@ -214,11 +236,15 @@ def main(argv: list[str] | None = None) -> int:
     fees = args.opportunity_fees
     hypothetical = args.hypothetical_d0_entry_price
     target = args.target_d0_return_fraction
+    cash_return = args.cash_period_return_fraction
     if target is not None and fees is None:
         print("error: --target-d0-return-fraction requires --opportunity-fees", file=sys.stderr)
         return 2
     if hypothetical is not None and fees is None:
         print("error: --hypothetical-d0-entry-price requires --opportunity-fees", file=sys.stderr)
+        return 2
+    if cash_return is not None and fees is None:
+        print("error: --cash-period-return-fraction requires --opportunity-fees", file=sys.stderr)
         return 2
     if sum(path is not None for path in (*paths, fees)) != 1:
         print(
@@ -237,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
                 terminal_sale,
                 hypothetical_d0_entry_price=hypothetical,
                 target_d0_return_fraction=target,
+                cash_period_return_fraction=cash_return,
             )
         else:
             path = next(path for path in paths if path is not None)
