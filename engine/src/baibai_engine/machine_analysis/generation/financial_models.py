@@ -181,6 +181,13 @@ def generate_financial_and_price_models(
                 if pdf_supplement is not None
                 else f"{VALUATION_CALCULATION_REVISION}-observations-v8-reported-flow-periods"
             )
+            + (
+                "-jp-presentation"
+                if pdf_selection is not None
+                and pdf_selection.current is not None
+                and pdf_selection.current.income_presentation is not None
+                else ""
+            )
             + "-accounting-flags-v3"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
@@ -209,7 +216,9 @@ def generate_financial_and_price_models(
                     "earnings_basis": REPORTED_PROFIT_BASIS,
                     "earnings_composition_basis": (
                         "selected_retained_pdf_restated_display_amounts"
-                        if pdf_selection is not None and pdf_selection.current is not None
+                        if pdf_selection is not None
+                        and pdf_selection.current is not None
+                        and not pdf_selection.native_parent_profit_unchanged
                         else "latest_reported_period_amounts_not_restatement_reconciled"
                     ),
                     "expected_price_date": expected_price_date,

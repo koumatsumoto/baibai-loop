@@ -18,10 +18,15 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
 FINANCIAL_SECTOR_INAPPLICABLE = "not_applicable_to_financial_sector"
 COHORT_COMPARISON_REVISION = "company_growth_retrospective_v26"
 COHORT_PDF_COMPARISON_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-interim"
+COHORT_PDF_PRESENTATION_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-presentation"
 
 
 def has_cohort_comparisons(calculation_method: object) -> bool:
-    return calculation_method in (COHORT_COMPARISON_REVISION, COHORT_PDF_COMPARISON_REVISION)
+    return calculation_method in (
+        COHORT_COMPARISON_REVISION,
+        COHORT_PDF_COMPARISON_REVISION,
+        COHORT_PDF_PRESENTATION_REVISION,
+    )
 
 
 type Metric = Literal[

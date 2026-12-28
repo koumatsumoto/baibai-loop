@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
@@ -61,6 +61,14 @@ class RestatedAnnualReference(Contract):
     row: str
 
 
+class IncomePresentation(Contract):
+    """Identified income-statement reclassification, not common economic scope."""
+
+    kind: Literal["rental_income_and_expense_to_operating"]
+    note_page: int
+    note_text: str
+
+
 class PdfStatement(Contract):
     ticker: str
     disclosure_number: str
@@ -83,6 +91,9 @@ class PdfStatement(Contract):
     comparative_end: date | None = None
     comparative_basis_page: int | None = None
     comparative_basis_text: str | None = None
+    income_presentation: IncomePresentation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     pairs: tuple[DisplayPair, ...] = ()
     annual_reference: RestatedAnnualReference | None = None
     reason: str | None = None
@@ -342,24 +353,90 @@ def _number(text: str) -> int:
     return int(text.replace(",", "").replace("△", "-"))
 
 
-def _jp_interim_basis(tail: str, current: str, prior: str, note: str) -> str | None:
-    # Only the headline footnote may attest its restatement. The JPX cover may
-    # interpose a comprehensive-income note and the same two periods' EPS table.
+def _jp_income_tail_prefix(current: str, prior: str, profit: str) -> str:
+    # The JPX cover may interpose the same periods' comprehensive income and EPS.
     current, prior = re.escape(current), re.escape(prior)
     number = r"(?:[△−-]?[0-9][0-9,]*(?:\.[0-9]+)?|[―−-])"
     total = rf"{number}百万円\({number}%\)"
     comprehensive = rf"\(注\)包括利益{current}{total}{prior}{total}"
     eps_cell = r"(?:[△−-]?[0-9][0-9,]*\.[0-9]{2}|[―−-])"
     eps = (
-        "1株当たり中間純利益潜在株式調整後1株当たり中間純利益円銭円銭"
+        f"1株当たり{profit}潜在株式調整後1株当たり{profit}円銭円銭"
         rf"{current}{eps_cell}{eps_cell}{prior}{eps_cell}{eps_cell}"
     )
+    return rf"(?:{comprehensive})?(?:{eps})?"
+
+
+def _jp_interim_basis(tail: str, current: str, prior: str, note: str) -> str | None:
+    # Only the headline footnote may attest its restatement.
     matched = re.fullmatch(
-        rf"(?:{comprehensive})?(?:{eps})?(?P<basis>\(注\){note}しております。)"
+        _jp_income_tail_prefix(current, prior, "中間純利益")
+        + rf"(?P<basis>\(注\){note}しております。)"
         r"(?:また対前年同?中間期増減率は、?記載しておりません。)?",
         _compact(tail),
     )
     return matched["basis"] if matched else None
+
+
+def _jp_presentation_basis(
+    tail: str, current: str, prior: str, *, fiscal_year: str, role: str
+) -> str | None:
+    """This cover must identify the same year's Q1 change, for actual sales/OP."""
+    prefix, separator, notes = _compact(tail).partition("※1")
+    if not separator:
+        return None
+    profit = "中間純利益" if role == "中間期" else "四半期純利益"
+    if not re.fullmatch(_jp_income_tail_prefix(current, prior, profit), prefix):
+        return None
+    kind = "中間" if role == "中間期" else "第1四半期"
+    period = f"{kind}連結" + ("会計期間" if role == "中間期" else "累計期間")
+    comparison = "中間期" if role == "中間期" else "同四半期"
+    detail = "中間" if role == "中間期" else "四半期"
+    marker = "4" if role == "中間期" else "3"
+    declaration = (
+        f"{fiscal_year}第1四半期連結累計期間より表示方法の変更を行なったため、"
+        f"{prior}の売上高及び営業利益については、表示方法の変更を反映させた組替後の数値となっております。"
+        f"これにより、前{period}に係る売上高及び営業利益の対前年{comparison}増減率は記載しておりません。"
+        f"詳細については、「2.{detail}連結財務諸表及び主な注記({marker})"
+        f"{detail}連結財務諸表に関する注記事項(表示方法の変更)」をご参照ください。"
+    )
+    note = notes.split("※2", 1)[0]
+    return note if note == declaration else None
+
+
+def _rental_income_presentation(pages: Sequence[str], *, role: str) -> IncomePresentation | None:
+    # Only this explicitly documented transformation is supported. A generic
+    # presentation-change note or identical policy-change wording cannot bind two periods.
+    period = "中間連結会計期間" if role == "中間期" else "第1四半期連結累計期間"
+    statement = "中間" if role == "中間期" else "四半期"
+    transition = (
+        "従来、一部の連結子会社において、賃貸用不動産の「不動産賃貸料」及び「不動産賃貸費用」を"
+        f"「営業外収益」及び「営業外費用」に計上しておりましたが、当{period}より"
+        "「売上高」及び「売上原価」に計上する方法に変更しております。"
+    )
+    detail = re.compile(
+        re.escape(f"前{period}の{statement}連結損益計算書において、")
+        + r"「営業外収益」の「不動産賃貸料」[0-9,]+百万円を「売上高」に、"
+        r"「営業外費用」の「不動産賃貸費用」[0-9,]+百万円を「売上原価」に組替えております。"
+        r"なお、当該組替えにより、売上総利益及び営業利益は[0-9,]+百万円増加しますが、"
+        + re.escape(f"経常利益及び税金等調整前{statement}純利益に与える影響はありません。")
+    )
+    heading = "(表示方法の変更)(不動産賃貸事業に関する表示方法の変更)"
+    matches = []
+    for number, page in enumerate(pages[1:], 2):
+        text = _compact(page)
+        if text.count(heading) != 1:
+            continue
+        section = text.partition(heading)[2]
+        if section.startswith(transition) and (match := detail.search(section)):
+            matches.append(
+                IncomePresentation(
+                    kind="rental_income_and_expense_to_operating",
+                    note_page=number,
+                    note_text=transition + match[0],
+                )
+            )
+    return matches[0] if len(matches) == 1 else None
 
 
 def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatement:
@@ -379,7 +456,16 @@ def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatemen
     )
     role = "中間期" if interim else "第1四半期"
     profit_label = "親会社株主に帰属する" + ("中間純利益" if interim else "四半期純利益")
-    if interim:
+    boundary = re.search(r"(?m)^\s*\(2\)\s*連結財政状態", first)
+    presentation_cover = (
+        boundary is not None
+        and re.search(
+            r"※1\d{4}年\d+月期第1四半期連結累計期間より表示方法の変更を行なったため、",
+            _compact(first[: boundary.start()]),
+        )
+        is not None
+    )
+    if interim or presentation_cover:
         issuer_header = first.split("(百万円未満切捨て)", 1)[0]
         _require(
             re.findall(r"コ[ \t]*ー[ \t]*ド[ \t]*番[ \t]*号[ \t]*([^\s]+)", issuer_header)
@@ -388,7 +474,6 @@ def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatemen
         )
         # Restrict both the table and its restatement note to reported earnings.
         # A balance/forecast table or note later on the same page is not proof.
-        boundary = re.search(r"(?m)^\s*\(2\)\s*連結財政状態", first)
         _require(boundary is not None, "pdf_headline_columns_unknown")
         assert boundary is not None
         first = first[: boundary.start()]
@@ -402,13 +487,21 @@ def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatemen
     ]
     _require(len(indexed) == 2, "pdf_headline_columns_unknown")
     rows = [tokens for _, tokens in indexed]
-    if interim:
+    if interim or presentation_cover:
+        fiscal_label = interim[1] if interim else rows[0][0].removesuffix(role)
+        if presentation_cover and not interim:
+            _require(
+                _compact(first.splitlines()[0])
+                == fiscal_label + "第1四半期決算短信〔日本基準〕(連結)",
+                "pdf_headline_period_conflict",
+            )
         _require(
-            rows[0][0] == interim[1] + role and indexed[1][0] == indexed[0][0] + 1,
+            rows[0][0] == fiscal_label + role and indexed[1][0] == indexed[0][0] + 1,
             "pdf_headline_period_conflict",
         )
         header_lines = [_compact(line) for line in lines[: indexed[0][0]] if line.strip()]
-        section = f"1.{interim[1]}第2四半期(中間期)の連結業績("
+        period_label = "第2四半期(中間期)" if interim else "第1四半期"
+        section = f"1.{fiscal_label}{period_label}の連結業績("
         starts = [i for i, line in enumerate(header_lines) if line.startswith(section)]
         _require(
             len(starts) == 1
@@ -421,7 +514,12 @@ def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatemen
             + _DATE
             + r"[~〜～]"
             + _DATE
-            + r"\)\(1\)連結経営成績\(累計\)(?:\(%表示は、対前年中間期増減率\))?"
+            + r"\)\(1\)連結経営成績\(累計\)"
+            + (
+                r"(?:\(%表示は、対前年中間期増減率\))?"
+                if interim
+                else r"(?:\(%表示は、対前年同四半期増減率\))?"
+            )
             + "売上高営業利益経常利益"
             + profit_label
             + r"(?:百万円%){4}$",
@@ -463,7 +561,15 @@ def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatemen
         re.escape(rows[1][0])
         + r"の数値は、会計方針の変更に伴い遡及修正が行われたため、遡及後の数値に変更"
     )
-    if interim:
+    income_presentation = None
+    if presentation_cover:
+        tail = "\n".join(first.splitlines()[indexed[1][0] + 1 :])
+        basis_text = _jp_presentation_basis(
+            tail, rows[0][0], rows[1][0], fiscal_year=rows[0][0].removesuffix(role), role=role
+        )
+        income_presentation = _rental_income_presentation(pages, role=role)
+        _require(income_presentation is not None, "pdf_presentation_change_not_explicit")
+    elif interim:
         tail = "\n".join(first.splitlines()[indexed[1][0] + 1 :])
         basis_text = _jp_interim_basis(tail, rows[0][0], rows[1][0], note)
     else:
@@ -518,6 +624,10 @@ def _extract_jp_quarter(base: PdfStatement, pages: Sequence[str]) -> PdfStatemen
             "pairs": pairs,
             "comparative_basis_page": 1,
             "comparative_basis_text": basis_text,
+            "income_presentation": income_presentation,
+            "extractor_revision": REVISION + "-jp-rental-presentation"
+            if income_presentation
+            else REVISION,
         }
     )
 

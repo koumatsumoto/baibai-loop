@@ -183,7 +183,11 @@ def earnings_price(
     profit = sum(part.coefficient * part.amount_yen for part in components) if components else None
     basis = statement_basis(rows[0]) if rows else None
     standard = accounting_standard(rows[0]) if rows else None
-    if pdf_selection is not None and pdf_selection.current is not None:
+    if (
+        pdf_selection is not None
+        and pdf_selection.current is not None
+        and not pdf_selection.native_parent_profit_unchanged
+    ):
         current = pdf_selection.current
         parts = []
         if pdf_selection.status == "available":
@@ -228,7 +232,11 @@ def earnings_price(
         components = tuple(parts)
         profit = pdf_selection.amounts_yen.get("parent_profit")
         basis, standard = current.statement_basis, current.accounting_standard
-    if pdf_selection is not None and pdf_selection.blocks_summary_ttm_fallback:
+    if (
+        pdf_selection is not None
+        and pdf_selection.blocks_summary_ttm_fallback
+        and not pdf_selection.native_parent_profit_unchanged
+    ):
         components, profit = (), None
     actual_rows = _actual_rows(normalized.summaries)
     anchor_period = max(map(accounting_period_identity, actual_rows), default=None)
