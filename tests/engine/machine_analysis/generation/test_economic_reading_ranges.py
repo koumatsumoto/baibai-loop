@@ -149,12 +149,12 @@ def test_native_scope_skips_old_and_future_bodies_and_reduces_projection(tmp_pat
     monkeypatch.setattr(fixed, "read_snapshot_rows", selected_rows)
     monkeypatch.setattr(fixed, "_row", row)
     saved = fixed.EconomicInputSession(store).retain(source, as_of=DAY, evaluation_time=AT)
-    assert saved.descriptor["format"] == "economic-input-v2"
+    assert saved.descriptor["format"] == "economic-input-v3"
     assert [item[1] for item in retained] == ["2026-01-01"]
     assert len(statements) == 1  # The adopted receipt and its check time share one query.
     assert not exact  # Already-selected raw rows are not fetched a second time.
     root = selection(store, saved)
-    assert root["format"] == "economic-selection-v2"
+    assert root["v"] == 3
     assert root["record_ranges"][source_id][1] == DAY.isoformat()
     assert set(root["months"]) == {source_id + "/2026"}
     sizes = []
