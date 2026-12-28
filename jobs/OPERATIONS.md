@@ -827,11 +827,20 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 <a id="edinet-research-facts"></a>
 ### EDINET factsの取得と読取
 
-**公開値の確認**では、[固定したリリースを作業用SQLiteに展開](#local-release-hydrate)し、収録された表だけを読む。事業別の数値は `edinet_segment_facts`、返済期限別の元本は `edinet_debt_schedule` にある。いずれも[任意の補足資料](../docs/reference/model-observations.md#edinet-research-facts)で、未収録・抽出0行・値の欠測をゼロとみなさない。
+**事業別の公開値**は、固定リリースに収録された年次書類を1件指定すると、全Lakeの展開なしに読むことができる。`--release`・`--manifest-sha256` は調査用に取得した同じ固定release、銘柄・書類ID・正確な提出日時は利用可能な年次書類の識別に使う。現在の財務モデルが中間期の場合、直前通期は `financial.cash_bridge_sources.annual` から特定できる場合がある。訂正書類の場合も実際に使う書類を指定し、最新版や中間期のセグメントを推定しない。
+
+```bash
+uv run baibai-jobs snapshots edinet-segments \
+  --mirror "${MIRROR:?作業用mirror}" --bucket baibai-stores \
+  --release "${RELEASE_ID:?}" --manifest-sha256 "${MANIFEST_SHA256:?}" \
+  --ticker "${TICKER:?}" --doc-id "${DOC_ID:?}" --submitted-at "${SUBMITTED_AT:?提出時刻JST}"
+```
+
+対象書類の提出JST月の `edinet.segment_facts` だけを読み、原典の事業名・外部/内部込み売上の区別・利益定義・期間・連単・通貨・locatorを保つ。`value` は通貨の単位額（JPYなら円）である。完全なlocal mirrorを使う場合はbucket不要。未収録・欠測はゼロではなく、地理別や最新四半期の構成を推定しない。[固定リリースを作業用SQLiteに展開](#local-release-hydrate)済みなら、同表 `edinet_segment_facts` と返済期限別元本 `edinet_debt_schedule` を照会できる。いずれも[任意の補足資料](../docs/reference/model-observations.md#edinet-research-facts)である。
 
 銘柄と提出日（JST）で絞り、[訂正・取下げ後も利用できる書類](../engine/src/baibai_engine/data_collection/providers/edinet/annual_filings.py)と `source_doc_id` を照合する。日末の一覧から日中の状態は分からず、対象外でも書類がないとは限らない。比較時は対象期・連結範囲・通貨を揃え、抽出行だけで全債務や資金余命を判断しない。
 
-**年次XBRLの継続取得**は、銘柄を限定せず、対象書類がある状態で初回のL1取得に成功すると始まる。個社の資料を読むだけなら発行体の原本を直接参照する。作業用SQLiteへ保存・投影する `refresh-edinet-facts --ticker` は新規取得と抽出を絞るが、全体の開始日・取得範囲や保存済み年次XBRLの複写範囲は狭めない。
+**年次XBRLの継続取得**は、銘柄を限定せず、対象書類がある状態で初回のL1取得に成功すると始まる。公開済みfactで足りない個社資料は発行体の原本を直接参照する。作業用SQLiteへ保存・投影する `refresh-edinet-facts --ticker` は新規取得と抽出を絞るが、全体の開始日・取得範囲や保存済み年次XBRLの複写範囲は狭めない。
 
 次は隔離環境の例。`--sqlite-path` は作業用SQLiteの指定で、原本と取得範囲はR2に書き込む。コマンドで指定した `R2_STORES_BUCKET` は `.env` より優先され、どちらにも指定がなければ `baibai-stores` が使われる。
 

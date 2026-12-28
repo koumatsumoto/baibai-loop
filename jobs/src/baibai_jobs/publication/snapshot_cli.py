@@ -11,13 +11,22 @@ from pathlib import Path
 import yaml
 from pydantic import JsonValue
 
+from baibai_engine.data_collection.providers.edinet.fields import parse_doc_id
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.models import (
+    filing_identity,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.reader import (
+    read_segment_facts,
+)
+from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.storage.snapshots.inventory import inventory
 from baibai_engine.storage.snapshots.objects import (
     LakeCredentialError,
+    LakeObjectCache,
     LakeObjectError,
     open_lake_source,
 )
-from baibai_engine.storage.snapshots.reader import LakeReadError
+from baibai_engine.storage.snapshots.reader import LakeReadError, resolve_release
 from baibai_jobs.publication._snapshot_target import add_release_target, resolve_release_target
 
 
@@ -49,6 +58,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_release_target(resolve_parser)
     resolve_parser.add_argument("--format", choices=("yaml", "json"), default="yaml")
+    segments = subparsers.add_parser(
+        "edinet-segments",
+        help="read one named annual filing's published segment facts from a fixed release",
+    )
+    segments.set_defaults(handler=_read)
+    segments.add_argument("--mirror", type=Path, required=True)
+    segments.add_argument("--bucket", help="read missing objects from this R2 bucket")
+    segments.add_argument("--release", required=True)
+    segments.add_argument("--manifest-sha256", required=True)
+    segments.add_argument("--ticker", required=True)
+    segments.add_argument("--doc-id", required=True)
+    segments.add_argument("--submitted-at", required=True, help="exact EDINET submission, JST")
+    segments.add_argument("--format", choices=("yaml", "json"), default="json")
     from baibai_jobs.publication.snapshot_write_cli import add_write_commands
 
     add_write_commands(subparsers)
@@ -95,7 +117,21 @@ def _resolved_release(args: argparse.Namespace) -> dict[str, JsonValue]:
 
 def _read(args: argparse.Namespace) -> int:
     try:
-        payload = inventory(args.root) if args.command == "inventory" else _resolved_release(args)
+        if args.command == "inventory":
+            payload = inventory(args.root)
+        elif args.command == "edinet-segments":
+            identity = filing_identity(
+                normalize_ticker(args.ticker), parse_doc_id(args.doc_id), args.submitted_at
+            )
+            with open_lake_source(mirror=args.mirror, bucket=args.bucket) as source:
+                release = resolve_release(
+                    source, args.release, manifest_sha256=args.manifest_sha256
+                )
+                payload = read_segment_facts(
+                    release, LakeObjectCache(root=args.mirror, source=source), identity
+                )
+        else:
+            payload = _resolved_release(args)
         _emit(payload, args.format)
         return 0
     except (LakeCredentialError, LakeObjectError, LakeReadError, OSError, ValueError) as error:
