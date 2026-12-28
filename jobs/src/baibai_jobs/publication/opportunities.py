@@ -1,4 +1,4 @@
-"""Publish one market's reviewed valuations. The serving object is a derivative, never a ledger."""
+"""Publish one market and retain its actually verified editions for research."""
 
 from __future__ import annotations
 
@@ -10,15 +10,18 @@ import sqlite3
 import sys
 from collections.abc import Iterable
 from contextlib import ExitStack
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from baibai_engine.opportunities.model import ReviewedOpportunity
 from baibai_engine.opportunities.public_view import OpportunityView
 from baibai_engine.opportunities.store import accept_revision, read_current
-from baibai_engine.primitives.json import encode_json
+from baibai_engine.primitives.json import encode_json, unique_json_object
 from baibai_engine.storage.filesystem import write_private_bytes_new
 from baibai_engine.storage.objects.json import SavedObject, put_private, read_private
 from baibai_engine.storage.objects.r2 import (
@@ -27,6 +30,8 @@ from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
+    R2Error,
+    R2OperationStopped,
 )
 
 type Market = Literal["JP", "US"]
@@ -238,8 +243,403 @@ def publish_staged(
     return _publish_view(view, serving, before, previous)
 
 
+Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+def _digest(value: object) -> str:
+    return sha256(encode_json(value).encode()).hexdigest()
+
+
+def _clock(value: str) -> datetime:
+    result = datetime.fromisoformat(value)
+    if result.utcoffset() is None:
+        raise ValueError("verified edition requires an actual timezone-aware clock")
+    return result
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class VerificationReceipt(_Record):
+    """The exact successful authenticated verifier receipt, not the publisher's clock."""
+
+    market: Market
+    count: Annotated[int, Field(strict=True, ge=0)]
+    generation: Digest
+    body_sha256: Digest
+    collection_published_at: str
+    verified_at: str
+    expected_ids_sha256: Digest
+    status: Literal["empty"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    assessment_id: Digest | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _scope(self) -> Self:
+        if (
+            _clock(self.verified_at) < _clock(self.collection_published_at)
+            or (self.count == 0) != (self.status == "empty" and self.assessment_id is None)
+            or (self.count > 0 and (self.status is not None or self.assessment_id is None))
+        ):
+            raise ValueError("invalid verified opportunity receipt")
+        return self
+
+
+class EditionMember(_Record):
+    assessment_id: Digest
+    reviewed_row_sha256: Digest
+    origin_body_sha256: Digest
+
+
+def _row_digest(row: ReviewedOpportunity) -> str:
+    return _digest(row.model_dump(mode="json"))
+
+
+class VerifiedEdition(_Record):
+    """Full delivered membership; only the changed signed envelopes occupy this object."""
+
+    schema_version: Literal[1] = 1
+    source_sha256: Digest
+    receipt: VerificationReceipt
+    previous_body_sha256: Digest | None
+    members: tuple[EditionMember, ...]
+    new_envelopes: tuple[ReviewedOpportunity, ...]
+
+    @model_validator(mode="after")
+    def _membership(self) -> Self:
+        receipt = self.receipt
+        ids = tuple(member.assessment_id for member in self.members)
+        own = {
+            member.assessment_id: member.reviewed_row_sha256
+            for member in self.members
+            if member.origin_body_sha256 == receipt.body_sha256
+        }
+        rows = tuple(row.assessment_id for row in self.new_envelopes)
+        if (
+            len(set(ids)) != len(ids)
+            or len(ids) != receipt.count
+            or _digest(sorted(ids)) != receipt.expected_ids_sha256
+            or (receipt.assessment_id is not None and receipt.assessment_id not in ids)
+            or self.previous_body_sha256 == receipt.body_sha256
+            or (self.previous_body_sha256 is None and len(own) != len(ids))
+            or tuple(own) != rows
+            or any(
+                row.assessment.market != receipt.market
+                or row.assessment.current_value_per_share is None
+                or row.review.reviewed_at > _clock(receipt.collection_published_at)
+                or own[row.assessment_id] != _row_digest(row)
+                for row in self.new_envelopes
+            )
+        ):
+            raise ValueError("verified edition membership differs from its receipt or signed rows")
+        return self
+
+
+@dataclass(frozen=True)
+class BoundEdition:
+    source_sha256: str
+    receipt: VerificationReceipt
+    rows: tuple[ReviewedOpportunity, ...]
+
+
+def bind_verified_edition(
+    *,
+    market: Market,
+    source_payload: bytes,
+    source_sha256: str,
+    expected_ids_payload: bytes,
+    verification_payload: bytes,
+) -> BoundEdition:
+    """Reproduce the authenticated wire body from the exact staged signed source."""
+    if sha256(source_payload).hexdigest() != source_sha256:
+        raise ValueError("verified opportunity source SHA differs")
+    rows = _records(SavedObject(source_payload, ""), market)
+    # The stage owner emitted these canonical signed envelopes; do not normalize a
+    # different source into a plausible replacement for its pinned bytes.
+    canonical_source = encode_json(
+        {
+            "schema_version": 1,
+            "market": market,
+            "records": [r.model_dump(mode="json") for r in rows],
+        }
+    ).encode()
+    if source_payload != canonical_source:
+        raise ValueError("verified opportunity source is not the exact staged form")
+    expected = json.loads(expected_ids_payload)
+    if not isinstance(expected, list) or any(not isinstance(item, str) for item in expected):
+        raise ValueError("invalid expected opportunity IDs")
+    receipt_value = json.loads(verification_payload, object_pairs_hook=unique_json_object)
+    receipt = VerificationReceipt.model_validate(receipt_value)
+    if receipt.model_dump(mode="json") != receipt_value or receipt.market != market:
+        raise ValueError("invalid authenticated verification receipt")
+    view = _project(rows, market, published_at=_clock(receipt.collection_published_at))
+    valued = tuple(row for row in rows if row.assessment.current_value_per_share is not None)
+    ids = tuple(row.assessment_id for row in valued)
+    if (
+        len(set(ids)) != len(ids)
+        or sorted(expected) != sorted(ids)
+        or receipt.count != len(ids)
+        or receipt.expected_ids_sha256 != _digest(sorted(ids))
+        or (receipt.assessment_id is not None and receipt.assessment_id not in ids)
+        or receipt.generation != view.generation
+        or receipt.body_sha256 != _digest(view.model_dump(mode="json"))
+    ):
+        raise ValueError(
+            "verified opportunity receipt differs from the pinned source and membership"
+        )
+    return BoundEdition(source_sha256, receipt, valued)
+
+
+def witness_key(market: Market, body_sha256: str) -> str:
+    if (
+        market not in ("JP", "US")
+        or len(body_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in body_sha256)
+    ):
+        raise ValueError("invalid verified opportunity edition identity")
+    return f"opportunities/verified-editions/{market.lower()}/{body_sha256}.json"
+
+
+def _read_payload(store: ObjectStore, key: str) -> bytes | None:
+    if isinstance(store, Boto3R2Store):
+        # This is create-only, not a mutable pointer. One bounded response proves
+        # the stored body's integrity metadata without a second HEAD.
+        result = store.get_checked_object(key, max_bytes=_MAX_BYTES, single_attempt=True)
+        return result[0] if result is not None else None
+    saved = read_private(store, key, max_bytes=_MAX_BYTES)
+    return saved.payload if saved is not None else None
+
+
+def read_verified_edition(
+    store: ObjectStore, market: Market, body_sha256: str
+) -> VerifiedEdition | None:
+    payload = _read_payload(store, witness_key(market, body_sha256))
+    if payload is None:
+        return None
+    edition = VerifiedEdition.model_validate(
+        json.loads(payload, object_pairs_hook=unique_json_object)
+    )
+    if (
+        edition.receipt.market != market
+        or edition.receipt.body_sha256 != body_sha256
+        or _edition_bytes(edition) != payload
+    ):
+        raise LakePublishError("verified opportunity edition identity differs")
+    return edition
+
+
+def _edition_bytes(edition: VerifiedEdition) -> bytes:
+    return encode_json(edition.model_dump(mode="json")).encode()
+
+
+def read_verified_assessments(
+    store: ObjectStore,
+    edition: VerifiedEdition,
+    assessment_ids: frozenset[str] | None = None,
+) -> tuple[ReviewedOpportunity, ...]:
+    """Read each needed origin once, in the actual edition's member order."""
+    if assessment_ids is not None and assessment_ids - {
+        member.assessment_id for member in edition.members
+    }:
+        raise ValueError("assessment is not a member of this verified edition")
+    origins = {
+        edition.receipt.body_sha256: {row.assessment_id: row for row in edition.new_envelopes}
+    }
+    rows = []
+    for member in edition.members:
+        if assessment_ids is not None and member.assessment_id not in assessment_ids:
+            continue
+        origin_id = member.origin_body_sha256
+        if origin_id not in origins:
+            origin = read_verified_edition(store, edition.receipt.market, origin_id)
+            if origin is None or _clock(origin.receipt.verified_at) > _clock(
+                edition.receipt.verified_at
+            ):
+                raise LakePublishError(
+                    "verified assessment origin is absent or later than the edition"
+                )
+            origins[origin_id] = {row.assessment_id: row for row in origin.new_envelopes}
+        row = origins[origin_id].get(member.assessment_id)
+        if row is None or _row_digest(row) != member.reviewed_row_sha256:
+            raise LakePublishError("exact verified assessment envelope is absent")
+        rows.append(row)
+    result = tuple(rows)
+    if assessment_ids is None:
+        # The full delivered cohort can reproduce the same current projection
+        # without requiring another serving read or reconstructing hidden rows.
+        keys = tuple(_instrument(row) for row in result)
+        view = _project(
+            result,
+            edition.receipt.market,
+            published_at=_clock(edition.receipt.collection_published_at),
+        )
+        if (
+            keys != tuple(sorted(set(keys)))
+            or view.generation != edition.receipt.generation
+            or _digest(view.model_dump(mode="json")) != edition.receipt.body_sha256
+        ):
+            raise LakePublishError("verified opportunity cohort differs from its observed body")
+    return result
+
+
+def record_verified_edition(
+    bound: BoundEdition, *, private: ObjectStore, previous_body_sha256: str | None
+) -> VerifiedEdition:
+    """Commit one private witness after verification; current source/serving are untouched."""
+    receipt = bound.receipt
+    hashes = {row.assessment_id: _row_digest(row) for row in bound.rows}
+    existing = read_verified_edition(private, receipt.market, receipt.body_sha256)
+    if existing is not None:
+        # An unchanged edition may be checked again with a different target ID or
+        # observation clock. Retain the original receipt, not the later check.
+        if (
+            existing.source_sha256 != bound.source_sha256
+            or existing.receipt.generation != receipt.generation
+            or existing.receipt.collection_published_at != receipt.collection_published_at
+            or existing.receipt.expected_ids_sha256 != receipt.expected_ids_sha256
+            or tuple(
+                (member.assessment_id, member.reviewed_row_sha256) for member in existing.members
+            )
+            != tuple(hashes.items())
+        ):
+            raise LakePublishError("verified opportunity edition conflicts with saved witness")
+        return existing
+
+    previous: VerifiedEdition | None = None
+    if previous_body_sha256 is not None:
+        if previous_body_sha256 == receipt.body_sha256:
+            raise ValueError("verified opportunity predecessor cannot be the absent edition itself")
+        previous = read_verified_edition(private, receipt.market, previous_body_sha256)
+        if previous is None or _clock(previous.receipt.verified_at) > _clock(receipt.verified_at):
+            raise ValueError("verified opportunity predecessor is unavailable or later")
+    old = {member.assessment_id: member for member in previous.members} if previous else {}
+    members, changed = [], []
+    for row in bound.rows:
+        digest = hashes[row.assessment_id]
+        prior = old.get(row.assessment_id)
+        if prior is not None and prior.reviewed_row_sha256 == digest:
+            members.append(prior)
+        else:
+            members.append(
+                EditionMember(
+                    assessment_id=row.assessment_id,
+                    reviewed_row_sha256=digest,
+                    origin_body_sha256=receipt.body_sha256,
+                )
+            )
+            changed.append(row)
+    result = VerifiedEdition(
+        source_sha256=bound.source_sha256,
+        receipt=receipt,
+        previous_body_sha256=previous_body_sha256,
+        members=tuple(members),
+        new_envelopes=tuple(changed),
+    )
+    key, payload = witness_key(receipt.market, receipt.body_sha256), _edition_bytes(result)
+    if isinstance(private, Boto3R2Store):
+        put_private(
+            private,
+            key,
+            payload,
+            previous_etag=None,
+            max_bytes=_MAX_BYTES,
+            single_attempt=True,
+            verify_by_readback=True,
+        )
+    else:
+        try:
+            put_private(private, key, payload, previous_etag=None, max_bytes=_MAX_BYTES)
+        except LakePublishError as error:
+            if isinstance(error, R2Error) and error.http_status in (403, 429):
+                raise
+            if _read_payload(private, key) != payload:
+                raise
+        else:
+            if _read_payload(private, key) != payload:
+                raise LakePublishError("verified opportunity witness readback differs")
+    return result
+
+
+def build_verification_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="baibai-jobs publish-opportunities record-verification",
+        description="Retain an actually verified edition for future fixed-cohort research.",
+    )
+    parser.add_argument("--market", choices=("JP", "US"), required=True)
+    parser.add_argument("--source-file", type=Path, required=True)
+    parser.add_argument("--source-sha256", required=True)
+    parser.add_argument("--expected-ids-file", type=Path, required=True)
+    parser.add_argument("--verification-receipt", type=Path, required=True)
+    previous = parser.add_mutually_exclusive_group(required=True)
+    previous.add_argument(
+        "--baseline", action="store_true", help="first real verified edition only"
+    )
+    previous.add_argument("--previous-body-sha256", help="last retained same-market verification")
+    return parser
+
+
+def _read_file(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        payload = stream.read(_MAX_BYTES + 1)
+    if not 0 < len(payload) <= _MAX_BYTES:
+        raise ValueError("invalid private verified opportunity input size")
+    return payload
+
+
+def _record_verification_main(argv: list[str]) -> int:
+    args = build_verification_parser().parse_args(argv)
+    try:
+        bound = bind_verified_edition(
+            market=args.market,
+            source_payload=_read_file(args.source_file),
+            source_sha256=args.source_sha256,
+            expected_ids_payload=_read_file(args.expected_ids_file),
+            verification_payload=_read_file(args.verification_receipt),
+        )
+        if _clock(bound.receipt.verified_at) > datetime.now(UTC):
+            raise ValueError("verified opportunity observation is in the future")
+        if args.previous_body_sha256 is not None:
+            witness_key(args.market, args.previous_body_sha256)
+        # This operation must not continue after an explicit rejection or resubmit
+        # an uncertain create. The original local receipt is the resume input.
+        store = Boto3R2Store(
+            bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores",
+            env={**os.environ, "R2_STOP_ON_REJECTION": "1"},
+            verify_put_with_head=False,
+        )
+        try:
+            edition = record_verified_edition(
+                bound, private=store, previous_body_sha256=args.previous_body_sha256
+            )
+        finally:
+            store.close()
+        receipt = edition.receipt
+        print(
+            encode_json(
+                {
+                    "market": receipt.market,
+                    "witness_key": witness_key(receipt.market, receipt.body_sha256),
+                    "witness_sha256": sha256(_edition_bytes(edition)).hexdigest(),
+                    "generation": receipt.generation,
+                    "body_sha256": receipt.body_sha256,
+                    "verified_at": receipt.verified_at,
+                    "count": receipt.count,
+                    "new_envelopes": len(edition.new_envelopes),
+                }
+            )
+        )
+    except (OSError, RuntimeError, ValueError, R2OperationStopped) as error:
+        print(f"opportunity verification witness failed: {type(error).__name__}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="baibai-jobs publish-opportunities", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="baibai-jobs publish-opportunities",
+        description=__doc__,
+        epilog="Use record-verification --help to retain a successful authenticated edition.",
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--store", type=Path, help="local reviewed opportunity database (preview)")
     source.add_argument("--source-sha256", help="publish this exact private source, no local file")
@@ -264,8 +664,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ["record-verification"]:
+        return _record_verification_main(arguments[1:])
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     if args.stage_reviewed and args.store is None:
         parser.error("--stage-reviewed requires --store")
     if args.staged_source_out is not None and not args.stage_reviewed:
