@@ -169,8 +169,39 @@ def test_multiple_subject_evidence_keeps_exact_observation_and_missing_state(
     unavailable = capsys.readouterr()
     assert not unavailable.out
     assert "no saved issuer observation" in unavailable.err
-    assert main([*args, *subjects, *model, "--edinet-cash-flow"]) == 1
-    assert "multiple subjects cannot use optional EDINET source reads" in capsys.readouterr().err
+    if market == "JP":
+        assert main([*args, *subjects, *model, "--edinet-cash-flow"]) == 0
+        cash_rows = json.loads(capsys.readouterr().out)["observations"]
+        assert cash_rows[1] == rows[1]
+        assert all(
+            row["edinet_cash_flow_unavailable"] == "no_eligible_retained_source_pair"
+            for row in (cash_rows[0], cash_rows[2])
+        )
+    else:
+        assert main([*args, *subjects, *model, "--edinet-cash-flow"]) == 1
+        assert "only to Japanese company financials" in capsys.readouterr().err
+    assert main([*args, *subjects, "--edinet-cash-flow"]) == 1
+    assert (
+        "multiple subjects cannot use optional EDINET source reads except"
+        in capsys.readouterr().err
+    )
+    assert (
+        main(
+            [
+                *args,
+                *subjects,
+                *model,
+                "--edinet-source-field",
+                "jppfs_cor:CashAndCashEquivalents",
+                "InterimDuration",
+            ]
+        )
+        == 1
+    )
+    assert (
+        "multiple subjects cannot use optional EDINET source reads except"
+        in capsys.readouterr().err
+    )
     assert main([*args, *model, "--subject", second, "--subject", second.lower()]) == 1
     duplicate = capsys.readouterr()
     assert not duplicate.out
