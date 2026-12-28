@@ -1,4 +1,4 @@
-import type { MarketObservation, MarketPoint, MarketSeries } from '../api/types'
+import type { HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -69,18 +69,22 @@ function Value({ label, series, rate = false, color }: { label: string, series: 
 function Housing({ observation }: { observation: MarketObservation['housing_starts'] }) {
   if (!observation) return null
   const { latest: current, previous_year: previous, year_on_year_pct: yoy } = observation
-  const high = Math.max(1, current.value, previous?.value ?? 0)
+  const high = Math.max(1, current.total_dwellings, previous?.total_dwellings ?? 0)
   return <div className="grid min-w-0 gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-      <div><h3 className="type-heading">住宅着工</h3><span className="type-meta text-muted-foreground">全国・新設戸数</span></div>
-      {yoy !== null && <div className="text-right type-meta text-muted-foreground">前年同月比 <NumericText className="type-heading text-foreground" text={formatPct(yoy, { sign: true })} /></div>}
+      <div><h3 className="type-heading">住宅着工</h3><span className="type-meta text-muted-foreground">直近3か月・全国新設戸数</span></div>
+      {yoy !== null && <div className="text-right type-meta text-muted-foreground">前年同期比 <NumericText className="type-heading text-foreground" text={formatPct(yoy, { sign: true })} /></div>}
     </div>
-    <figure className="grid gap-2" aria-label="住宅着工戸数の前年同月比較">
-      {[previous, current].filter((point): point is MarketPoint => point !== null).map(point => <div key={point.observed_at} className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-2 type-meta">
-        <time dateTime={point.observed_at} className="text-muted-foreground">{monthLabel(point.observed_at)}</time>
-        <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-surface-subtle"><div className={`h-full rounded-full ${point === current ? 'bg-chart-1' : 'bg-muted-foreground'}`} style={{ width: `${100 * point.value / high}%` }} /></div>
-        <span><NumericText className={point === current ? "font-medium text-foreground" : ""} text={formatGroupedDecimal(String(point.value))} /> 戸</span>
-      </div>)}
+    <figure className="grid gap-2" aria-label={previous ? '住宅着工戸数の直近3か月と前年同期比較' : '住宅着工戸数の直近3か月合計'}>
+      {[previous, current].filter((period): period is HousingStartsPeriod => period !== null).map(period => {
+        const start = period.months[0].observed_at
+        const end = period.months[2].observed_at
+        return <div key={start} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-2 type-meta">
+          <span className="text-muted-foreground"><time dateTime={start}>{monthLabel(start)}</time>〜<time dateTime={end}>{start.slice(0, 4) === end.slice(0, 4) ? end.slice(5, 7) : monthLabel(end)}</time></span>
+          <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-surface-subtle"><div className={`h-full rounded-full ${period === current ? 'bg-chart-1' : 'bg-muted-foreground'}`} style={{ width: `${100 * period.total_dwellings / high}%` }} /></div>
+          <span><NumericText className={period === current ? "font-medium text-foreground" : ""} text={formatGroupedDecimal(String(period.total_dwellings))} /> 戸</span>
+        </div>
+      })}
     </figure>
   </div>
 }
@@ -116,10 +120,12 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
   const [consumption, call, jgb] = observation.series
   const hasRates = call.points.length > 0 || jgb.points.length > 0
   const { housing_starts: housing, residential_price: property, new_long_term_loan_rate: loans } = observation
+  const housingReceipt = housing && [...housing.latest.months, ...(housing.previous_year?.months ?? [])]
+    .reduce((latest, point) => Date.parse(point.received_at) > Date.parse(latest) ? point.received_at : latest, housing.latest.months[0].received_at)
   if (!housing && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
     <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
-    <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は新設戸数の原数値・確報で、成約価格や中古住宅の取引量ではありません。</p>
+    <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
     <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
     {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
     {loans && <p>日銀の国内銀行・新規長期貸出約定平均金利は1年以上の円建て新規実行額による加重平均の年率です。書替を含み、企業・家計などが混在します。個社の借換条件、既存借入の適用金利とは異なり、観測済みの月だけを比較します。</p>}
@@ -127,7 +133,7 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
       const point = latest(item)
       return point && <p key={item.series_id}>{sourceLabels[index]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time></p>
     })}
-    {housing && <p>国交省・住宅着工統計（e-Stat）：最新観測の保存受領 <time dateTime={housing.latest.received_at}>{formatJstDateTime(housing.latest.received_at)}</time></p>}
+    {housingReceipt && <p>国交省・住宅着工統計（e-Stat）：表示期間中の最終保存受領 <time dateTime={housingReceipt}>{formatJstDateTime(housingReceipt)}</time></p>}
     {property && <p>BIS・住宅価格指数：最新観測の保存受領 <time dateTime={property.latest.received_at}>{formatJstDateTime(property.latest.received_at)}</time></p>}
     {loans && <p>日銀・新規長期貸出約定平均金利：最新観測の保存受領 <time dateTime={loans.latest.received_at}>{formatJstDateTime(loans.latest.received_at)}</time></p>}
     <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>

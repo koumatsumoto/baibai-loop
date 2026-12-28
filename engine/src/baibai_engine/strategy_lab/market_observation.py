@@ -82,39 +82,56 @@ class MarketSeries(BaseModel):
         return self
 
 
-class HousingStartsComparison(BaseModel):
-    """New housing units, raw nationwide monthly counts from e-Stat final prints."""
+class HousingStartsPeriod(BaseModel):
+    """Three consecutive final monthly counts, retaining each original month and receipt."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    unit: Literal["dwellings"]
-    latest: MarketPoint
-    previous_year: MarketPoint | None
-    year_on_year_pct: float | None
+    months: Annotated[tuple[MarketPoint, ...], Field(min_length=3, max_length=3)]
+    total_dwellings: Annotated[int, Field(ge=0)]
 
     @model_validator(mode="after")
-    def same_month(self) -> Self:
+    def consecutive_months(self) -> Self:
         if any(
             point.observed_at.day != 1 or point.value < 0 or not point.value.is_integer()
-            for point in (self.latest, self.previous_year)
-            if point is not None
+            for point in self.months
         ):
             raise ValueError("housing starts must be monthly dwelling counts")
-        if self.previous_year is not None and self.previous_year.observed_at != add_months_clamped(
-            self.latest.observed_at, -12
+        if tuple(point.observed_at for point in self.months) != tuple(
+            add_months_clamped(self.months[0].observed_at, i) for i in range(3)
         ):
-            raise ValueError("housing starts comparison must use the same month a year earlier")
-        if self.year_on_year_pct != _percent_change(self.latest, self.previous_year):
-            raise ValueError("housing starts year-on-year must follow the same-month counts")
+            raise ValueError("housing starts period requires three consecutive months")
+        if self.total_dwellings != sum(int(point.value) for point in self.months):
+            raise ValueError("housing starts period must sum the retained monthly counts")
         return self
 
 
-def _percent_change(latest: MarketPoint, previous: MarketPoint | None) -> float | None:
-    return (
-        100 * (latest.value / previous.value - 1)
-        if previous is not None and previous.value > 0
-        else None
-    )
+class HousingStartsComparison(BaseModel):
+    """Nationwide raw new dwelling counts over the same three months in each year."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    unit: Literal["dwellings"]
+    latest: HousingStartsPeriod
+    previous_year: HousingStartsPeriod | None
+    year_on_year_pct: float | None
+
+    @model_validator(mode="after")
+    def same_period(self) -> Self:
+        if self.previous_year is not None and self.previous_year.months[0].observed_at != (
+            add_months_clamped(self.latest.months[0].observed_at, -12)
+        ):
+            raise ValueError("housing starts comparison must use the same period a year earlier")
+        if self.year_on_year_pct != _percent_change(
+            self.latest.total_dwellings,
+            self.previous_year.total_dwellings if self.previous_year is not None else None,
+        ):
+            raise ValueError("housing starts year-on-year must follow the same-period totals")
+        return self
+
+
+def _percent_change(latest: float, previous: float | None) -> float | None:
+    return 100 * (latest / previous - 1) if previous is not None and previous > 0 else None
 
 
 class ResidentialPriceComparison(BaseModel):
@@ -138,7 +155,9 @@ class ResidentialPriceComparison(BaseModel):
             ):
                 raise ValueError("residential prices require the same modern quarterly index")
         _require_previous_year(self.latest, self.previous_year)
-        if self.year_on_year_pct != _percent_change(self.latest, self.previous_year):
+        if self.year_on_year_pct != _percent_change(
+            self.latest.value, self.previous_year.value if self.previous_year is not None else None
+        ):
             raise ValueError("residential prices require a same-quarter year-on-year change")
         return self
 
@@ -194,15 +213,24 @@ class MarketObservation(BaseModel):
             raise ValueError("market observations require the three defined series and units")
         if any(point.observed_at > self.as_of for point in self.all_points()):
             raise ValueError("market observation is after its observation cutoff")
+        if self.housing_starts is not None and self.housing_starts.latest.months[
+            -1
+        ].observed_at >= self.as_of.replace(day=1):
+            raise ValueError("housing starts can only compare completed calendar months")
         return self
 
     def all_points(self) -> tuple[MarketPoint, ...]:
+        housing_periods = (
+            (self.housing_starts.latest, self.housing_starts.previous_year)
+            if self.housing_starts is not None
+            else ()
+        )
         return (
             *(point for item in self.series for point in item.points),
+            *(point for period in housing_periods if period is not None for point in period.months),
             *(
                 point
                 for comparison in (
-                    self.housing_starts,
                     self.residential_price,
                     self.new_long_term_loan_rate,
                 )
@@ -211,6 +239,15 @@ class MarketObservation(BaseModel):
                 if point is not None
             ),
         )
+
+
+def _housing_period(points: Sequence[MarketPoint], *, end: date) -> HousingStartsPeriod | None:
+    by_month = {point.observed_at: point for point in points}
+    dates = tuple(add_months_clamped(end, offset) for offset in (-2, -1, 0))
+    if any(day not in by_month for day in dates):
+        return None
+    months = (by_month[dates[0]], by_month[dates[1]], by_month[dates[2]])
+    return HousingStartsPeriod(months=months, total_dwellings=sum(int(p.value) for p in months))
 
 
 def _monthly_tail(rows: Sequence[ObservationRecord], *, first: date) -> tuple[MarketPoint, ...]:
@@ -332,18 +369,28 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 if snapshot.observed_at in values
             )
 
-        housing_rows = housing_points(first, as_of)
+        last_completed_month = add_months_clamped(as_of.replace(day=1), -1)
+        housing_rows = housing_points(add_months_clamped(first, -2), last_completed_month)
         housing = None
-        if housing_rows:
-            latest = housing_rows[-1]
-            previous_month = add_months_clamped(latest.observed_at, -12)
-            previous = housing_points(previous_month, previous_month)
-            housing = HousingStartsComparison(
-                unit="dwellings",
-                latest=latest,
-                previous_year=previous[0] if previous else None,
-                year_on_year_pct=_percent_change(latest, previous[0] if previous else None),
-            )
+        if housing_rows and housing_rows[-1].observed_at >= first:
+            end = housing_rows[-1].observed_at
+            latest = _housing_period(housing_rows, end=end)
+            # Do not silently substitute an older complete window if a month in
+            # the latest window is missing (nor fill a missing month with zero).
+            if latest is not None:
+                previous_end = add_months_clamped(end, -12)
+                previous = _housing_period(
+                    housing_points(add_months_clamped(previous_end, -2), previous_end),
+                    end=previous_end,
+                )
+                housing = HousingStartsComparison(
+                    unit="dwellings",
+                    latest=latest,
+                    previous_year=previous,
+                    year_on_year_pct=_percent_change(
+                        latest.total_dwellings, previous.total_dwellings if previous else None
+                    ),
+                )
         property_pair = _year_pair(
             connection,
             sources[_PROPERTY_SOURCE],
@@ -359,7 +406,9 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 unit="nominal_index_2010_100",
                 latest=property_pair[0],
                 previous_year=property_pair[1],
-                year_on_year_pct=_percent_change(*property_pair),
+                year_on_year_pct=_percent_change(
+                    property_pair[0].value, property_pair[1].value if property_pair[1] else None
+                ),
             )
             if property_pair is not None
             else None

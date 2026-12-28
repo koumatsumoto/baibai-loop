@@ -35,7 +35,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 4, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 5, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -413,7 +413,12 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { series_id: 'jp.policy_rate', unit: 'percent', points: [point('2029-01-30', .727), point('2029-12-23', 1.477)] },
       { series_id: 'jp.10y', unit: 'percent', points: [point('2029-01-30', 2.247), point('2029-12-24', 2.774)] },
     ],
-    housing_starts: { unit: 'dwellings', latest: point('2029-11-01', 62434), previous_year: point('2028-11-01', 59524), year_on_year_pct: 4.888784355890063 },
+    housing_starts: {
+      unit: 'dwellings',
+      latest: { months: [point('2029-09-01', 61826), point('2029-10-01', 64695), point('2029-11-01', 62434)], total_dwellings: 188955 },
+      previous_year: { months: [point('2028-09-01', 63570), point('2028-10-01', 71871), point('2028-11-01', 59524)], total_dwellings: 194965 },
+      year_on_year_pct: -3.0826045700510396,
+    },
     residential_price: { unit: 'nominal_index_2010_100', latest: point('2029-04-01', 149.9458), previous_year: point('2028-04-01', 143.612), year_on_year_pct: 4.4103556805837885 },
     new_long_term_loan_rate: { unit: 'annual_percent', latest: point('2029-10-01', 2.209), previous_year: point('2028-10-01', 1.554), year_on_year_pp: 0.655 },
   } as const
@@ -427,13 +432,19 @@ describe('domestic observations, separate from the stress hypothesis', () => {
         .map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('現行の戦略'))
       expect(html).toContain('住宅着工')
-      expect(html).toContain('62,434')
-      expect(html).toContain('59,524')
+      expect(html).toContain('直近3か月・全国新設戸数')
+      expect(html).toContain('188,955')
+      expect(html).toContain('194,965')
+      expect(html).not.toContain('62,434')
+      expect(html).not.toContain('59,524')
+      expect(html).toMatch(/dateTime="2029-09-01">2029\/09<\/time>〜<time dateTime="2029-11-01">11<\/time>/i)
+      expect(html).toMatch(/dateTime="2028-09-01">2028\/09<\/time>〜<time dateTime="2028-11-01">11<\/time>/i)
       expect(html).toContain('2029-12-23')
       expect(html).toContain('2029-12-24')
       expect(html).toMatch(/1\.<span class="numeric-fraction">5<\/span>%/)
       expect(html).toMatch(/2\.<span class="numeric-fraction">8<\/span>%/)
-      expect(html).toMatch(/\+4\.<span class="numeric-fraction">9<\/span>%/)
+      expect(html).toMatch(/-3\.<span class="numeric-fraction">1<\/span>%/)
+      expect(html).not.toMatch(/\+4\.<span class="numeric-fraction">9<\/span>%/)
       expect(html).toContain('住宅価格（全国・名目）')
       expect(html).toContain('2029年4〜6月')
       expect(html).toMatch(/\+4\.<span class="numeric-fraction">4<\/span>%/)
@@ -444,6 +455,8 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       expect(html.match(/role="img" aria-label="[^"]+の観測推移"/g)).toHaveLength(2)
       expect(hints).toContain('家計調査の消費支出とは異なります')
       expect(hints).toContain('成約価格や中古住宅の取引量ではありません')
+      expect(hints).toContain('最後に観測できた月までの連続3か月と前年同期で合計')
+      expect(hints).toContain('表示期間中の最終保存受領')
       expect(hints).toContain('誘導目標そのものではありません')
       expect(hints).toContain('最新月は途中までの場合があります')
       expect(hints).toContain('全国・名目・非季調（2010年＝100）の四半期値')
@@ -466,6 +479,8 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { ...market, new_long_term_loan_rate: undefined },
       { ...market, residential_price: { ...market.residential_price, unit: 'dwellings' } },
       { ...market, new_long_term_loan_rate: { ...market.new_long_term_loan_rate, unit: 'percent' } },
+      { ...market, housing_starts: { ...market.housing_starts, latest: { months: market.housing_starts.latest.months.slice(1), total_dwellings: 127129 } } },
+      { ...market, housing_starts: { ...market.housing_starts, latest: point('2029-11-01', 188955) } },
     ]) expect(() => parseStrategyView({ ...synthetic, market_observation: changed })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...synthetic, market_observation: undefined })).toThrow('Invalid strategy view')
     const noPrior = {
@@ -480,15 +495,35 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(html).not.toContain('前年同月差')
     expect(html).not.toContain('前年同期比')
     expect(html).not.toContain('短期実効金利と10年国債利回りの観測推移')
+    const noPriorHousing = { ...empty, housing_starts: { ...market.housing_starts, previous_year: null, year_on_year_pct: null } }
+    const onePeriodHtml = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: noPriorHousing }) }))
+    expect(onePeriodHtml).toContain('188,955')
+    expect(onePeriodHtml).not.toContain('194,965')
+    expect(onePeriodHtml).not.toContain('前年同期比')
   })
 
-  it('refuses the retired v3 wire and never manufactures v4 observations', () => {
+  it('keeps the one-time v4 display usable without turning a monthly count into a period', () => {
+    const v4Housing = { unit: 'dwellings', latest: point('2029-11-01', 62434), previous_year: point('2028-11-01', 59524), year_on_year_pct: 4.888784355890063 }
+    const v4 = { ...synthetic, schema_version: 4, market_observation: { ...market, housing_starts: v4Housing } }
+    const view = parseStrategyView(v4)
+    expect(view.schema_version).toBe(4)
+    expect(view.generation).toBe(synthetic.generation)
+    expect(view.market_observation).toEqual({ ...market, housing_starts: null })
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).not.toContain('直近3か月・全国新設戸数')
+    expect(html).not.toContain('62,434')
+    expect(html).toContain('住宅価格（全国・名目）')
+    expect(() => parseStrategyView({ ...v4, market_observation: market })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v4, schema_version: 5 })).toThrow('Invalid strategy view')
+  })
+
+  it('refuses the retired v3 wire instead of manufacturing an observation', () => {
     const { residential_price: _, new_long_term_loan_rate: __, ...previous } = market
     const v3 = { ...synthetic, schema_version: 3, market_observation: previous }
     expect(() => parseStrategyView(v3)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v3, schema_version: 4 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v3, schema_version: 5 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v2 wire instead of manufacturing an observation', () => {

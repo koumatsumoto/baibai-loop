@@ -52,7 +52,7 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert "source_input" not in view.model_json_schema()["properties"]
     assert "discovery_input" not in view.model_json_schema()["properties"]
     assert "price_observation_input" not in view.model_json_schema()["properties"]
-    assert view.schema_version == 4
+    assert view.schema_version == 5
     assert decode_strategy_view(artifact_bytes(view)) == view
 
 
