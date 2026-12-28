@@ -246,7 +246,7 @@ def _acquire(directory, canonical, mode, source, selected=""):
 
 
 def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input(tmp_path, source):
-    assert len(SOURCES) == 11
+    assert len(SOURCES) == 13
     assert {item.provider for item in SOURCES} == {"boj", "boj_timeseries"}
     results = []
     for mode in ("full", "planning"):

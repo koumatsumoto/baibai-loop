@@ -203,6 +203,125 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             assert received_since <= snapshot.fetched_at <= datetime.now(UTC)
 
 
+@pytest.mark.parametrize(
+    ("source_id", "code", "values"),
+    [
+        ("boj-tankan-sme-funding-position", "TK99F0000609GCQ03000", [-14, -23, 11, -1, 8, 8]),
+        ("boj-tankan-sme-lending-attitude", "TK99F0000612GCQ03000", [20, -14, 19, 19, 12, 12]),
+    ],
+)
+def test_sme_credit_judgments_retain_quarterly_originals_as_research(
+    tmp_path, monkeypatch, source_id, code, values
+):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.boj import timeseries
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    source = require_source(source_id)
+    assert (source.provider, source.frequency, source.provider_series_id) == (
+        "boj_timeseries",
+        "quarterly",
+        f"CO:{code}",
+    )
+    assert source.source_url == "https://www.stat-search.boj.or.jp/api/v1/getDataCode"
+    assert selected_sources("boj", source_id) == [source_id]
+    assert source_id in selected_sources("boj")
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Selected published BOJ main table values, last data update 2026-12-15.
+    # API response metadata, receive clocks and second changed/omitted values are synthetic.
+    periods = [198302, 200901, 201904, 202002, 202603, 202604]
+    metadata = {"SERIES_CODE": code, "FREQUENCY": "QUARTERLY", "UNIT": "% points"}
+
+    def response(labels, data):
+        return json.dumps(
+            {
+                "STATUS": 200,
+                "RESULTSET": [{**metadata, "VALUES": {"SURVEY_DATES": labels, "VALUES": data}}],
+            }
+        )
+
+    bodies = iter(
+        [
+            response(periods, values),
+            response([periods[0], periods[-2], periods[-1]], [values[0] + 1, None, values[-1]]),
+        ]
+    )
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return next(bodies)
+
+    first = datetime(2026, 12, 28, 1, tzinfo=UTC)
+    second = first + timedelta(hours=1)
+    clock = first
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.astimezone(tz or UTC)
+
+    monkeypatch.setattr(timeseries, "fetch_text", fetch)
+    monkeypatch.setattr(acquisition, "datetime", Clock)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    args = ["refresh", source_id, "--end", "2026-12-28", "--db", str(database)]
+    assert economic_cli.main([*args, "--start", "1983-06-01"]) == 0
+
+    days = [date(period // 100, (period % 100) * 3, 1) for period in periods]
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, days[0], days[-1], source_id=source_id))
+        assert [s.observed_at for s in snapshots] == days
+        for snapshot, period, value in zip(snapshots, periods, values, strict=True):
+            assert snapshot.records == (
+                {
+                    "response_metadata": {"STATUS": 200},
+                    "series_metadata": metadata,
+                    "values_metadata": {},
+                    "survey_date": period,
+                    "value": value,
+                },
+            )
+            assert snapshot.fetched_at == first
+
+    clock = second
+    assert economic_cli.main([*args, "--recent"]) == 0
+    assert (
+        calls
+        == [(source.source_url, {"format": "json", "lang": "en", "db": "CO", "code": code})] * 2
+    )
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, days[0], days[-1], source_id=source_id))
+        # An old returned period can be revised outside the recent request window;
+        # omitted periods are not empty receipts, explicit null is distinct from zero.
+        assert [s.observed_at for s in snapshots] == days
+        assert [s.records[0]["value"] for s in snapshots] == [
+            values[0] + 1,
+            *values[1:-2],
+            None,
+            values[-1],
+        ]
+        assert (
+            snapshots[0].fetched_at
+            == snapshots[-2].fetched_at
+            == snapshots[-1].fetched_at
+            == second
+        )
+        assert all(s.fetched_at == first for s in snapshots[1:-2])
+        for day, count in ((days[0], 2), (days[1], 1), (days[-1], 2)):
+            assert (
+                conn.execute(
+                    "SELECT COUNT(*) FROM economic_source_records WHERE source_id=? AND observed_at=?",
+                    (source_id, day.isoformat()),
+                ).fetchone()[0]
+                == count
+            )
+
+
 def test_bis_jp_property_price_keeps_full_history_and_revisions_as_research(tmp_path, monkeypatch):
     from baibai_engine.data_collection.catalog import require_source
     from baibai_engine.data_collection.providers import fred
