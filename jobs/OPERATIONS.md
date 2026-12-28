@@ -539,6 +539,19 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.
 
 グループ一覧は `uv run baibai-jobs acquire-economic groups`。手動取得は指定しなければ実行作成日の日本日付が基準。過去の日付を照会できる取得元に限り、必要なら `-f asof=YYYY-MM-DD` を加える。手元の作業用DBで全履歴が必要な場合だけ `uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。
 
+<a id="economic-first-history"></a>
+**新規sourceの初回履歴を手動で採用する場合は、正本を事前にpullしない。** 既存の `stores/market_context/indicators.sqlite` がない隔離checkoutで、`PRIVATE_SOURCE_DB` を同じディレクトリの別名・未作成のファイルに指定し、上記の `refresh` の `--db` に渡す。新規sourceだけを一度取得し、終了0、受領件数・期間が目的に合うことを確認してから次を実行する。失敗時は受領DBを保ち、pushしない。
+
+```bash
+LOCAL_INDICATORS_COPY="$PWD/stores/market_context/indicators.sqlite"
+test ! -e "$LOCAL_INDICATORS_COPY" && test ! -L "$LOCAL_INDICATORS_COPY" &&
+  mv -T -n -- "${PRIVATE_SOURCE_DB:?}" "$LOCAL_INDICATORS_COPY" &&
+  test ! -e "$PRIVATE_SOURCE_DB" &&
+  with_publication_lease jobs/scripts/r2_transfer.sh push-indicators
+```
+
+既存のpushがlease下の現行正本を取得・統合するので、新規sourceだけの作業DBで正本を置換せず、他sourceの受領・確認時計も保つ。pushが失敗しても作業DBを取り直さず、[公開結果と再開手順](#経済単独公開と失敗再開)を確認する。既存sourceで過去の受領を使う確認・回復には通常の `pull-indicators` を使う。
+
 手動FRED取得の採用を共通日次より先に必要とする場合、取得実行の固定受領結果にある `stage_id` と `manifest_sha256` の組を指定する。全経済受領の事前一覧は不要。通常の共有leaseを使い、処理先と出力DBは新しい私有パスにする。
 
 ```bash
@@ -585,9 +598,9 @@ FRB H.8の[非預金金融機関向け銀行貸出残高](https://fred.stlouisfe
 
 BISの[日本の名目住宅価格指数](https://fred.stlouisfed.org/series/QJPN628BIS)（`fred-qjpn628bis`、四半期・季調なし・2010年=100、BIS系列Q:JP:N:628）は既存FRED取得に含める研究用L1。不動産担保や保有資産の価格下落感応を調べる用途で、取引量・新設着工・個社売上・東京都固有の価格ではない。[原系列の定義](https://www.bis.org/pages/statistics/pp-documentation.pdf#page=7)上、2008年第1四半期までは都市部住宅地の地価、同年第2四半期以降は住宅全体の価格指数であり、変更を跨いで同一対象とみなさない。公表・改定に遅れがあり、2026年12月23日更新版でも2026年第2四半期までなので先行指標にはしない。[国交省の月次指数](https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000085.html)とは観測頻度・季調・公表時計が異なる。FREDの全履歴応答を既存の確認・改定の契約で一度受け取り、観測四半期初日の行を初回利用可能時刻とみなさない。出典は国別統計、[BIS住宅価格データベース](https://www.bis.org/statistics/pp.htm)、FREDを明記する。L2・選抜・割安評価へは自動採用しない。
 
-国交省の[住宅着工統計](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103000010000)（`estat-dashboard-housing-starts`、全国・新設総戸数・月次原数値、戸）は既存e-Stat取得に含める研究用L1。取得時の原数値・速報確報区分・実受領時刻を保持する。例えば[2026年11月分](https://www.mlit.go.jp/report/press/joho04_hh_001405.html)は12月25日公表で、観測月末や取得した過去履歴の各月を初回利用可能日としない。前年同月や連続する同期間の戸数を比較し、不動産の成約価格・中古在庫や個社の受注とは区別する。L2の指標registry・選抜・割安評価には追加しない。導入時は過去比較に必要な全履歴を、先に上記の`refresh --all-history`でこのsourceだけ取得し、確認済みの経済正本を基点に既存lease付き`push-indicators`で統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいe-Stat計画入力を発行・読戻してから次の定期取得に進む。初回に直近分と全履歴を二重取得しない。
+国交省の[住宅着工統計](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103000010000)（`estat-dashboard-housing-starts`、全国・新設総戸数・月次原数値、戸）は既存e-Stat取得に含める研究用L1。取得時の原数値・速報確報区分・実受領時刻を保持する。例えば[2026年11月分](https://www.mlit.go.jp/report/press/joho04_hh_001405.html)は12月25日公表で、観測月末や取得した過去履歴の各月を初回利用可能日としない。前年同月や連続する同期間の戸数を比較し、不動産の成約価格・中古在庫や個社の受注とは区別する。L2の指標registry・選抜・割安評価には追加しない。導入時は[新規sourceの初回履歴取得](#economic-first-history)でこのsourceだけを `refresh --all-history` して統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいe-Stat計画入力を発行・読戻してから次の定期取得に進む。初回に直近分と全履歴を二重取得しない。
 
-日銀の[国内銀行・新規長期貸出約定平均金利](https://www.stat-search.boj.or.jp/ssi/mtshtml/ir04_m_1.html)（`boj-new-long-loan-rate`、IR04:DLLR2CIDBNL3、月次・年率%）は借換時の資金調達費用の感応を調べる研究用L1。[統計の定義](https://www.boj.or.jp/statistics/outline/exp/exyaku.htm)に従い、期間1年以上の円建て新規実行額（書替を含む）による加重平均で、企業・家計等が混在する。既存借入の適用金利、個社の借換条件、貸出審査・延滞・私募融資の観測ではない。大型案件で振れ、公表・改定も遅れるため、例えば12月3日更新版の最新観測は10月であり、観測月初を利用可能時刻としない。過去比較に使う初回全履歴は、既存BOJの既定開始年1998年ではなく `uv run baibai-jobs acquire-economic refresh boj-new-long-loan-rate --start 1993-10-01 --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` で明示する。確認済みの経済正本を基点に既存lease付き`push-indicators`で統合し、[通常の経済公開owner](#経済単独公開と失敗再開)から新しいBOJ計画入力を発行・読戻す。初回の直近分との二重取得はしない。L2の指標registry・選抜・割安評価へ自動採用しない。
+日銀の[国内銀行・新規長期貸出約定平均金利](https://www.stat-search.boj.or.jp/ssi/mtshtml/ir04_m_1.html)（`boj-new-long-loan-rate`、IR04:DLLR2CIDBNL3、月次・年率%）は借換時の資金調達費用の感応を調べる研究用L1。[統計の定義](https://www.boj.or.jp/statistics/outline/exp/exyaku.htm)に従い、期間1年以上の円建て新規実行額（書替を含む）による加重平均で、企業・家計等が混在する。既存借入の適用金利、個社の借換条件、貸出審査・延滞・私募融資の観測ではない。大型案件で振れ、公表・改定も遅れるため、例えば12月3日更新版の最新観測は10月であり、観測月初を利用可能時刻としない。[新規sourceの初回全履歴](#economic-first-history)は、既存BOJの既定開始年1998年ではなく `uv run baibai-jobs acquire-economic refresh boj-new-long-loan-rate --start 1993-10-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"` で明示して統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいBOJ計画入力を発行・読戻す。初回の直近分との二重取得はしない。L2の指標registry・選抜・割安評価へ自動採用しない。
 
 <a id="frb-z1-private-credit"></a>
 #### FRB Z.1の私募融資（公表版）
