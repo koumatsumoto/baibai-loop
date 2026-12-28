@@ -23,6 +23,7 @@ from baibai_engine.data_collection.acquisition.refresh import (
     refresh_sources,
 )
 from baibai_engine.data_collection.catalog import load_sources, require_source
+from baibai_engine.data_collection.providers.meti_ita_food_demand import read_saved_activity_series
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.store import (
@@ -78,12 +79,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "read":
             source = require_source(args.source_id)
-            if source.provider != "mlit_existing_housing":
+            if source.provider == "mlit_existing_housing":
+                reader = read_saved_volume_series
+            elif source.provider == "meti_ita_food_demand":
+                reader = read_saved_activity_series
+            else:
                 raise ValueError("no native publication reader for the requested source")
             with closing(open_read_only_connection(args.db)) as connection:
                 validate_current_schema(connection)
                 connection.execute("BEGIN")
-                result = read_saved_volume_series(
+                result = reader(
                     connection,
                     source_id=source.source_id,
                     published_on=args.published_on,
