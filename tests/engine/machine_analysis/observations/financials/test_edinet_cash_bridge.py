@@ -186,6 +186,200 @@ def test_distinct_prior_year_edit_preserves_the_cash_bridge(tmp_path, monkeypatc
     assert result["arithmetic_fcf"] == 115
 
 
+def test_multi_subject_cash_reuses_fixed_metadata_and_preserves_each_issuer(
+    tmp_path, monkeypatch, capsys
+):
+    from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
+
+    # One pair, two annual originals (source-derived amount rows), and a
+    # planned but ungenerated issuer. Dates/identity metadata are fixture clocks.
+    store, lists, native = native_edinet_store(tmp_path, monkeypatch)
+    items = [
+        NativeArchive.from_response(doc, 5, EdinetResponse(AT, body(annual)))
+        for doc, annual in ((FY, True), (H, False))
+    ]
+    pair = CashBridgeSources(
+        annual=Filing(
+            doc_id=FY, sha256=items[0].metadata.sha256, submitted_at=AT - timedelta(days=100)
+        ),
+        interim=Filing(
+            doc_id=H, sha256=items[1].metadata.sha256, submitted_at=AT - timedelta(days=2)
+        ),
+    )
+    models = [
+        GeneratedModel(
+            model_id="company_financials",
+            subject="1234",
+            calculation_revision="test",
+            payload={
+                "financial": {
+                    "cash_bridge_sources": pair.model_dump(mode="json"),
+                    "consolidation_basis": "non_consolidated",
+                }
+            },
+        )
+    ]
+    for ticker, doc, standard in (("8150", "S100YCKF", "Japan GAAP"), ("6803", "S100YG7Z", "IFRS")):
+        start, end = "2025-04-01", "2026-03-31"
+        raw = _quoted_statement_excerpt(
+            doc,
+            identity={
+                "EDINETCode": "E00000",
+                "SecurityCode": ticker + "0",
+                "AccountingStandards": standard,
+                "WhetherConsolidatedFinancialStatementsArePrepared": "true",
+            },
+            periods={"CurrentFiscalYearStartDate": start, "CurrentFiscalYearEndDate": end},
+        )
+        items.append(NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw)))
+        models.append(
+            GeneratedModel(
+                model_id="company_financials",
+                subject=ticker,
+                calculation_revision="test",
+                payload={
+                    "financial": {
+                        "edinet_document_type": "120",
+                        "edinet_source_doc_id": doc,
+                        "edinet_source_submit_datetime": "2026-12-09 12:00",
+                        "edinet_reported_flows": {
+                            "source_doc_id": doc,
+                            "consolidation_basis": "consolidated",
+                            "period_kind": "annual",
+                            "filing_fiscal_period": {"start": start, "end": end},
+                        },
+                    }
+                },
+            )
+        )
+    fixed = native.publish(items)
+    snapshot = retain_edinet_input(store, lists.freeze(False), fixed, selected_at=AT)
+    g = generation()
+    g = g.model_copy(
+        update={
+            "as_of": AT.date(),
+            "evaluation_time": AT,
+            "inputs": {**g.inputs, "edinet": snapshot},
+            "subject_plan": fixture_plan(models, stocks=("3456",)),
+            "models": tuple(models),
+        }
+    )
+    db = tmp_path / "runs.sqlite"
+    publish_generation(g, path=db)
+    opened = []
+
+    def connect(**_):
+        opened.append(True)
+        return store
+
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", connect)
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--runs-path",
+        str(db),
+        "--generation-id",
+        g.generation_id,
+        "--model",
+        "company_financials",
+        "--edinet-cash-flow",
+    ]
+    subjects = ["8150", "3456", "1234", "6803"]
+    batch_args = [*args, *(option for ticker in subjects for option in ("--subject", ticker))]
+
+    def metadata_keys():
+        return [key for key in store.get_keys if key.startswith("fixed-inputs/edinet/")]
+
+    def archive_keys():
+        return [key for key in store.get_keys if key.endswith(".zip")]
+
+    store.get_keys.clear()
+    singles = {}
+    for ticker in ("1234", "6803", "8150"):
+        assert main([*args, "--subject", ticker]) == 0
+        singles[ticker] = json.loads(capsys.readouterr().out)
+    assert len(opened) == 3
+    assert len(metadata_keys()) == 9
+    old_archive_keys = archive_keys()
+    assert len(old_archive_keys) == len(set(old_archive_keys)) == 4
+    assert singles["1234"]["supplemental_edinet_cash_flow"]["arithmetic_fcf"] == 115
+    assert (
+        singles["8150"]["reported_edinet_annual_cash_flow"]["period"][
+            "reported_software_acquisition_facts"
+        ][0]["amount_jpy"]
+        == -247_000_000
+    )
+
+    opened.clear()
+    store.get_keys.clear()
+    assert main(batch_args) == 0
+    batch = json.loads(capsys.readouterr().out)
+    rows = batch.pop("observations")
+    assert [row["subject"] for row in rows] == subjects
+    for row in rows:
+        if row["subject"] == "3456":
+            assert row == {"subject": "3456", "observation": None, "reason": "no_saved_observation"}
+        else:
+            assert {**batch, **{k: v for k, v in row.items() if k != "subject"}} == singles[
+                row["subject"]
+            ]
+    assert len(opened) == 1
+    assert len(metadata_keys()) == 3
+    assert archive_keys() == old_archive_keys
+
+    # An ordinary missing issuer body is local to that issuer, not a new read
+    # of the fixed metadata or an excuse to drop the other local observations.
+    store.delete_object(old_archive_keys[0])
+    store.get_keys.clear()
+    assert main(batch_args) == 0
+    missing = {row["subject"]: row for row in json.loads(capsys.readouterr().out)["observations"]}
+    assert missing["1234"]["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
+    assert (
+        missing["8150"]["reported_edinet_annual_cash_flow"]
+        == singles["8150"]["reported_edinet_annual_cash_flow"]
+    )
+    assert len(metadata_keys()) == 3
+
+    # Explicit owner stop must prevent later issuers' archive IO. A fixed
+    # metadata failure is likewise not retried for every eligible issuer.
+    get, get_meta = store.get_bytes, store.get_bytes_with_metadata
+    for stop_metadata, failure in (
+        (False, R2OperationStopped("fixture authorization stop")),
+        (False, R2Error("fixture authorization rejected", http_status=403)),
+        (False, R2Error("fixture throttle", http_status=429)),
+        (True, LakePublishError("fixture invalid fixed metadata")),
+    ):
+        attempts = []
+
+        def stopped(key, attempts=attempts, failure=failure):
+            attempts.append(key)
+            raise failure
+
+        with monkeypatch.context() as patch:
+            if stop_metadata:
+                patch.setattr(store, "get_bytes_with_metadata", stopped)
+            else:
+                patch.setattr(store, "get_bytes", stopped)
+            store.get_keys.clear()
+            assert main(batch_args) == 0
+            stopped_rows = json.loads(capsys.readouterr().out)["observations"]
+            assert len(attempts) == 1
+            assert all(
+                row["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
+                for row in stopped_rows
+                if row["subject"] != "3456"
+            )
+            assert all(
+                row["observation"] == singles[row["subject"]]["observation"]
+                for row in stopped_rows
+                if row["subject"] != "3456"
+            )
+        assert store.get_bytes == get
+        assert store.get_bytes_with_metadata == get_meta
+
+
 @pytest.mark.parametrize(
     ("standard", "basis"), [("IFRS", "non_consolidated"), ("Japan GAAP", "consolidated")]
 )

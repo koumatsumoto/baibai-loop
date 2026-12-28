@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import sys
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         GeneratedModel,
         GenerationMetadata,
     )
+    from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelInput
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         SourceFieldRequest,
         SourceLabelRequest,
@@ -61,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     evidence.add_argument(
         "--edinet-cash-flow",
         action="store_true",
-        help="also resolve retained Japanese single-company cash-flow sources; optional R2 read",
+        help="also resolve retained Japanese cash-flow sources; optional R2 read",
     )
     evidence.add_argument(
         "--edinet-source-field",
@@ -354,6 +355,46 @@ def _selected_annual_cash_source(financial: object) -> tuple[str, str, str, str,
     return _selected_edinet_source(financial, "120")
 
 
+class _EdinetResearchInput:
+    """Resolve the generation's fixed metadata once, only for eligible subjects."""
+
+    def __init__(self, scope: GenerationMetadata, stack: ExitStack) -> None:
+        self.scope = scope
+        self.stack = stack
+        self.fixed: EdinetModelInput | None = None
+        self.failure: BaseException | None = None
+
+    def read(self) -> EdinetModelInput:
+        from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
+        from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
+        from baibai_engine.storage.objects.r2 import (
+            Boto3R2Store,
+            LakePublishError,
+            R2OperationStopped,
+        )
+
+        if self.failure is not None:
+            raise self.failure
+        if self.fixed is None:
+            try:
+                store = self.stack.enter_context(
+                    closing(
+                        Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
+                    )
+                )
+                self.fixed = read_edinet_input(store, self.scope.inputs["edinet"])
+            except (
+                EDINETProviderError,
+                LakePublishError,
+                OSError,
+                R2OperationStopped,
+                ValueError,
+            ) as exc:
+                self.failure = exc
+                raise
+        return self.fixed
+
+
 def _edinet_research_evidence(
     scope: GenerationMetadata,
     model: GeneratedModel | None,
@@ -361,10 +402,10 @@ def _edinet_research_evidence(
     include_cash: bool,
     requests: tuple[SourceFieldRequest, ...],
     labels: tuple[SourceLabelRequest, ...],
+    shared_input: _EdinetResearchInput | None = None,
 ) -> dict[str, object]:
     from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
     from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
-    from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         CashBridgeSources,
         SelectedEdinetResearchReader,
@@ -373,8 +414,8 @@ def _edinet_research_evidence(
         read_selected_edinet_fields,
     )
     from baibai_engine.storage.objects.r2 import (
-        Boto3R2Store,
         LakePublishError,
+        R2Error,
         R2OperationStopped,
     )
 
@@ -409,10 +450,8 @@ def _edinet_research_evidence(
         try:
             if cash_eligible:
                 reason = "incomparable_or_unproven_periods"
-            with closing(
-                Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
-            ) as store:
-                fixed = read_edinet_input(store, saved)
+            with ExitStack() as stack:
+                fixed = (shared_input or _EdinetResearchInput(scope, stack)).read()
                 if fixed.selected_at <= scope.evaluation_time:
                     reader = SelectedEdinetResearchReader(
                         fixed.archives, selected[0] if selected else None
@@ -503,6 +542,11 @@ def _edinet_research_evidence(
             ValueError,
         ) as exc:
             # Stop the optional R2 read, retaining the issuer and its locally read context.
+            if shared_input is not None and (
+                isinstance(exc, R2OperationStopped)
+                or (isinstance(exc, R2Error) and exc.http_status in (403, 429))
+            ):
+                shared_input.failure = exc
             if cash_eligible:
                 reason = "retained_source_read_failed"
             if selected is not None and source_fields is None:
@@ -572,8 +616,15 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("duplicate evidence subjects")
     if len(set(requested_models)) != len(requested_models):
         raise ValueError("duplicate evidence models")
-    if multiple_subjects and edinet_options:
-        raise ValueError("multiple subjects cannot use optional EDINET source reads")
+    if (
+        multiple_subjects
+        and edinet_options
+        and (requests or labels or requested_models != ("company_financials",))
+    ):
+        raise ValueError(
+            "multiple subjects cannot use optional EDINET source reads except "
+            "--model company_financials --edinet-cash-flow"
+        )
     if multiple_models and edinet_options:
         raise ValueError("multiple models cannot use optional EDINET source reads")
     if edinet_options and (
@@ -670,16 +721,22 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
     ):
         # The issuer market model is also needed for financial evidence notes.
         model_ids = (*model_ids, "market_context")
-    with stream_generation_subjects(
-        args.generation_id,
-        market=args.market,
-        subjects=subjects,
-        model_ids=model_ids,
-        path=args.runs_path,
-    ) as saved:
+    with (
+        stream_generation_subjects(
+            args.generation_id,
+            market=args.market,
+            subjects=subjects,
+            model_ids=model_ids,
+            path=args.runs_path,
+        ) as saved,
+        ExitStack() as stack,
+    ):
         if saved is None:
             raise ValueError("generation not found for the requested market")
         metadata, rows = saved
+        shared_input = (
+            _EdinetResearchInput(metadata, stack) if multiple_subjects and edinet_options else None
+        )
         for subject in subjects:
             metadata.require_stock_target(subject)
         base = {
@@ -708,6 +765,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                             include_cash=args.edinet_cash_flow,
                             requests=requests,
                             labels=labels,
+                            shared_input=shared_input,
                         )
                         if edinet_options
                         else {}
