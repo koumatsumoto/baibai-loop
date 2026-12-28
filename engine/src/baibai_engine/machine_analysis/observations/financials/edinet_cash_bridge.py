@@ -417,6 +417,10 @@ _COMBINED_EQUIPMENT_CONCEPTS = {
 # A named software acquisition is not the total of all intangible acquisitions.
 _SOFTWARE_ACQUISITION_CONCEPT = "jppfs_cor:PurchaseOfSoftwareInvCF"
 
+# This reported noncash operating adjustment is evidence of equity
+# compensation expense, not another cash payment or a measure of dilution.
+_SHARE_BASED_COMPENSATION_CONCEPT = "jppfs_cor:ShareBasedCompensationExpensesOpeCF"
+
 
 # Explicit capital allocation lines from retained type=5 statements. Unlike
 # equipment acquisition, these are distinct investing/financing uses of cash.
@@ -542,6 +546,7 @@ class Period(BaseModel):
     reported_combined_equipment_amounts: dict[str, int]
     reported_software_acquisition_amounts: dict[str, int]
     reported_financing_cash_amounts: dict[str, int]
+    reported_share_based_compensation_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -559,7 +564,7 @@ def _reported_line_details(
     context: str,
     semantics: str,
     *,
-    role: Literal["investing", "financing"],
+    role: Literal["operating", "investing", "financing"],
 ) -> list[dict[str, object]]:
     return [
         {
@@ -584,6 +589,7 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "reported_combined_equipment_amounts",
                 "reported_software_acquisition_amounts",
                 "reported_financing_cash_amounts",
+                "reported_share_based_compensation_amounts",
             },
         ),
         "reported_cash_facts": [
@@ -639,6 +645,18 @@ def _period_payload(period: Period) -> dict[str, object]:
                 )
             }
             if period.reported_financing_cash_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_share_based_compensation_facts": _reported_line_details(
+                    period.reported_share_based_compensation_amounts,
+                    period.context,
+                    "reported_noncash_operating_adjustment_not_cash_outflow_or_ttm",
+                    role="operating",
+                )
+            }
+            if period.reported_share_based_compensation_amounts
             else {}
         ),
         **(
@@ -749,6 +767,11 @@ def _periods(
             reported_financing_cash_amounts=exact_jpy_amounts(
                 rows, financing_cash, context, _integer_amount
             ),
+            reported_share_based_compensation_amounts=exact_jpy_amounts(
+                rows, (_SHARE_BASED_COMPENSATION_CONCEPT,), context, _integer_amount
+            )
+            if standard == "Japan GAAP"
+            else {},
         )
 
     bounds = None
@@ -835,6 +858,7 @@ def _periods(
                         prior.reported_combined_equipment_amounts,
                         prior.reported_software_acquisition_amounts,
                         prior.reported_financing_cash_amounts,
+                        prior.reported_share_based_compensation_amounts,
                     )
                 )
             )
