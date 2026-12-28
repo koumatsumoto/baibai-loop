@@ -2,9 +2,6 @@ import type { StrategyView } from './types'
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { ApiError, UnpublishedViewError } from './client'
 
-// One-time v2 reader while the reviewed v3 wire replaces the current v2. Remove after readback.
-export type StrategyDisplayView = StrategyView | (Omit<StrategyView, "schema_version" | "market_observation"> & { schema_version: 2 })
-
 export type StrategyExperiment = NonNullable<StrategyView['experiment']>
 export type StrategyRow = StrategyExperiment['rows'][number]
 export type StrategyStage = StrategyView['map'][number]
@@ -148,9 +145,9 @@ function marketObservation(value: unknown): boolean {
       && nullable(item.year_on_year_pct, rate => typeof rate === 'number' && Number.isFinite(rate)))
 }
 
-export function parseStrategyView(value: unknown): StrategyDisplayView {
-  if (!record(value) || (value.schema_version !== 3 && value.schema_version !== 2)
-    || (value.schema_version === 3 ? !nullable(value.market_observation, marketObservation) : "market_observation" in value) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
+export function parseStrategyView(value: unknown): StrategyView {
+  if (!record(value) || value.schema_version !== 3
+    || !nullable(value.market_observation, marketObservation) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
     || !nullable(value.price_observation, priceObservation)
@@ -162,7 +159,7 @@ export function parseStrategyView(value: unknown): StrategyDisplayView {
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The
   // browser only checks their shape before displaying the signed-source result.
-  return value as unknown as StrategyDisplayView
+  return value as unknown as StrategyView
 }
 
 export function strategyReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {

@@ -444,13 +444,8 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView({ ...synthetic, market_observation: undefined })).toThrow('Invalid strategy view')
   })
 
-  // Remove with the v2→v3 one-time reader once real v3 readback is accepted.
-  it('keeps the accepted v2 view unchanged during the one-time cutover', () => {
+  it('refuses the retired v2 wire instead of manufacturing an observation', () => {
     const { market_observation: _, ...old } = { ...synthetic, schema_version: 2 }
-    const view = parseStrategyView(old)
-    expect(view).toBe(old)
-    expect(render(createElement(StrategyMap, { view }))).not.toContain('国内景気の観測')
-    expect(render(createElement(StrategyMap, { view }))).toContain('現行の戦略')
-    expect(() => parseStrategyView({ ...old, market_observation: market })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView(old)).toThrow('Invalid strategy view')
   })
 })
