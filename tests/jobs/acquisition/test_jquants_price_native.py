@@ -80,8 +80,11 @@ def test_named_close_observes_one_unadjusted_provider_row(
                 "Code": ticker + "0",
                 "C": close,
                 "Vo": volume,
+                "O": close - 2,
                 "H": close + 10,
                 "L": close - 10,
+                "Va": close * volume + 100,
+                "AdjFactor": 1,
                 "AdjC": close / 2,
                 "AdjH": close / 2 + 5,
                 "AdjL": close / 2 - 5,
@@ -110,6 +113,10 @@ def test_named_close_observes_one_unadjusted_provider_row(
         "volume": volume,
         "session_low_yen": close - 10,
         "session_high_yen": close + 10,
+        "open_yen": close - 2,
+        "turnover_value_yen": close * volume + 100,
+        "adjustment_factor": 1,
+        "provider_adjusted_close_yen": close / 2,
         "price_basis": "unadjusted_daily_close",
         "source": "jquants.daily_bars",
         "received_at_utc": at.isoformat(),
@@ -243,7 +250,16 @@ def test_named_close_reuses_pinned_native_attempt_without_io(
     q = {"date": DAY.strftime("%Y%m%d")}
     if case == "query":
         q["code"] = ticker
-    row = {"Date": day, "Code": ticker + "0", "C": 3200, "Vo": 3600, "AdjC": 1600}
+    row = {
+        "Date": day,
+        "Code": ticker + "0",
+        "C": 3200,
+        "Vo": 3600,
+        "O": 3190,
+        "Va": 11500000,
+        "AdjFactor": 0.5,
+        "AdjC": 800,
+    }
     if case == "wrong-date":
         row["Date"] = "2026-11-01"
     elif case == "midnight-row":
@@ -313,6 +329,10 @@ def test_named_close_reuses_pinned_native_attempt_without_io(
             "session": day,
             "close_yen": 3200,
             "volume": 3600,
+            "open_yen": 3190,
+            "turnover_value_yen": 11500000,
+            "adjustment_factor": 0.5,
+            "provider_adjusted_close_yen": 800,
             "price_basis": "unadjusted_daily_close",
             "source": "jquants.daily_bars",
             "received_at_utc": (final if case == "later-page" else when).isoformat(),
@@ -333,8 +353,11 @@ def test_multiple_named_closes_share_one_verified_attempt(monkeypatch, capsys, t
         "Code": "13010",
         "C": 100,
         "Vo": 200,
+        "O": 101,
         "H": 106,
         "L": 98,
+        "Va": 20100,
+        "AdjFactor": 0.1,
         "AdjC": 50,
         "AdjH": 53,
         "AdjL": 49,
@@ -402,6 +425,10 @@ def test_multiple_named_closes_share_one_verified_attempt(monkeypatch, capsys, t
     assert "session_high_yen" not in items[0]["quote"]
     assert items[1]["quote"]["session_low_yen"] == 98
     assert items[1]["quote"]["session_high_yen"] == 106
+    assert items[1]["quote"]["open_yen"] == 101
+    assert items[1]["quote"]["turnover_value_yen"] == 20100
+    assert items[1]["quote"]["adjustment_factor"] == 0.1
+    assert items[1]["quote"]["provider_adjusted_close_yen"] == 50
     assert items[2:] == [
         {"ticker": "3495", "quote": None, "reason": "no_usable_close_and_volume"},
         {"ticker": "9999", "quote": None, "reason": "no_requested_row"},
@@ -436,6 +463,75 @@ def test_named_close_adds_only_usable_unadjusted_range(fields, expected):
     assert {
         key: value for key, value in quote.items() if key in {"session_low_yen", "session_high_yen"}
     } == expected
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        (
+            {"O": 99.5, "Va": 19_890, "AdjFactor": 0.1, "AdjC": 50.5},
+            {
+                "open_yen": 99.5,
+                "turnover_value_yen": 19_890,
+                "adjustment_factor": 0.1,
+                "provider_adjusted_close_yen": 50.5,
+            },
+        ),
+        ({"AdjFactor": 1, "AdjC": 50}, {"adjustment_factor": 1, "provider_adjusted_close_yen": 50}),
+        ({"AdjFactor": 2}, {"adjustment_factor": 2}),
+        ({"AdjC": 87}, {"provider_adjusted_close_yen": 87}),
+        ({"Va": 19_890.5}, {"turnover_value_yen": 19_890.5}),
+        ({"O": 100, "L": 99, "H": 101}, {"open_yen": 100}),
+        ({"O": 98, "L": 99, "H": 101}, {}),
+        ({"O": 102, "L": 99, "H": 101}, {}),
+        ({"O": 98, "L": 99}, {}),
+        ({"O": 102, "H": 101}, {}),
+        ({"O": 100, "L": None, "H": "101"}, {"open_yen": 100}),
+        ({"AdjO": 50, "AdjVo": 400, "MktCap": 1000000, "AdjustmentFactor": 0.5}, {}),
+        ({}, {}),
+        *[
+            (dict.fromkeys(("O", "Va", "AdjFactor", "AdjC"), value), {})
+            for value in (None, 0, -1, False, True, "101", float("inf"), float("nan"))
+        ],
+    ],
+)
+def test_named_close_adds_only_independently_reported_positive_facts(fields, expected):
+    from baibai_jobs.acquisition.jquants_observe_close import _quote
+
+    quote = _quote("1301", DAY.isoformat(), {"C": 100, "Vo": 200, **fields}, AT, "a" * 64, {})
+    assert quote is not None
+    assert quote["close_yen"] == 100
+    assert quote["volume"] == 200
+    assert quote["price_basis"] == "unadjusted_daily_close"
+    assert {
+        key: value
+        for key, value in quote.items()
+        if key
+        in {"open_yen", "turnover_value_yen", "adjustment_factor", "provider_adjusted_close_yen"}
+    } == expected
+    assert "MktCap" not in quote
+    assert "AdjO" not in quote
+    # A newly contradictory opening cannot erase the old closing evidence or
+    # independently close-consistent range.
+    if fields.get("L") == 99 and fields.get("H") == 101:
+        assert quote["session_low_yen"] == 99
+        assert quote["session_high_yen"] == 101
+
+
+def test_named_close_optional_facts_do_not_substitute_for_a_close_and_volume():
+    from baibai_jobs.acquisition.jquants_observe_close import _quote
+
+    assert (
+        _quote(
+            "1301",
+            DAY.isoformat(),
+            {"C": None, "Vo": None, "O": 100, "Va": 1000, "AdjFactor": 1, "AdjC": 100},
+            AT,
+            "a" * 64,
+            {},
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(

@@ -21,7 +21,10 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     page_records,
 )
 from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
-from baibai_engine.machine_analysis.observations.prices.price_models import jquants_session_range
+from baibai_engine.machine_analysis.observations.prices.price_models import (
+    jquants_positive_number,
+    jquants_session_range,
+)
 from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
 from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -162,6 +165,21 @@ def _quote(
     session_range = (
         {"session_low_yen": bounds[0], "session_high_yen": bounds[1]} if bounds is not None else {}
     )
+    opening = jquants_positive_number(row.get("O"))
+    lower = jquants_positive_number(row.get("L"))
+    upper = jquants_positive_number(row.get("H"))
+    if opening is not None and (
+        (lower is not None and opening < lower) or (upper is not None and opening > upper)
+    ):
+        opening = None
+    # Keep each reported field independent. A daily adjustment factor is not a
+    # cumulative C/AdjC ratio or a share-unit conversion; do not derive either.
+    reported = {
+        "open_yen": opening,
+        "turnover_value_yen": jquants_positive_number(row.get("Va")),
+        "adjustment_factor": jquants_positive_number(row.get("AdjFactor")),
+        "provider_adjusted_close_yen": jquants_positive_number(row.get("AdjC")),
+    }
     return {
         "market": "JP",
         "ticker": ticker,
@@ -170,6 +188,7 @@ def _quote(
         "close_yen": close,
         "volume": volume,
         **session_range,
+        **{key: value for key, value in reported.items() if value is not None},
         "price_basis": "unadjusted_daily_close",
         "source": "jquants.daily_bars",
         "received_at_utc": received_at.isoformat(),
