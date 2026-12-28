@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from baibai_engine.data_collection.catalog import SourceDefinition, load_sources
+from baibai_engine.data_collection.providers.estat.dashboard import source_url_selectors
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -36,11 +37,21 @@ from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.storage.snapshots.sources import sha256_file
 
 _HOUSING_SOURCE = "estat-dashboard-housing-starts"
+_HOUSEHOLD_SOURCE = "estat-dashboard-cti-household-real-2025"
+_HOUSEHOLD_CODE = "0704040300000290000"
+_HOUSEHOLD_NATIVE_IDENTITY = {
+    "@indicator": _HOUSEHOLD_CODE,
+    "@cycle": "1",
+    "@isSeasonal": "2",
+    "@regionCode": "00000",
+}
 _PROPERTY_SOURCE = "fred-qjpn628bis"
 _LOAN_SOURCE = "boj-new-long-loan-rate"
 # BIS changed from urban residential land to residential property in 2008 Q2.
 _PROPERTY_BASIS_START = date(2008, 4, 1)
-type MarketSeriesId = Literal["jp.real_consumption", "jp.policy_rate", "jp.10y"]
+type MarketSeriesId = Literal[
+    "jp.real_consumption", "jp.policy_rate", "jp.10y", "estat-dashboard-cti-household-real-2025"
+]
 type MarketSeriesUnit = Literal["index", "percent"]
 _SERIES: tuple[tuple[MarketSeriesId, MarketSeriesUnit], ...] = (
     ("jp.real_consumption", "index"),
@@ -75,11 +86,66 @@ class MarketSeries(BaseModel):
             raise ValueError("market observations require ordered distinct months")
         if months and months[0] < add_months_clamped(months[-1], -11):
             raise ValueError("market observations span over twelve calendar months")
-        if self.series_id == "jp.real_consumption" and any(
+        if self.series_id in ("jp.real_consumption", _HOUSEHOLD_SOURCE) and any(
             point.observed_at.day != 1 or point.value <= 0 for point in self.points
         ):
             raise ValueError("consumption is a positive monthly index")
         return self
+
+
+class ConsumptionWindowChange(BaseModel):
+    """Change in the same complete three calendar months versus the preceding three."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    period_start: date
+    period_end: date
+    activity_pct: float
+    household_pct: float
+
+
+class HouseholdConsumptionComparison(BaseModel):
+    """Real expenditure per household vs real aggregate activity; raw indices retain their bases."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    household: MarketSeries
+    common_base_month: date
+    recent_change: ConsumptionWindowChange | None
+
+
+def _consumption_comparison(
+    activity: MarketSeries, household: MarketSeries, *, as_of: date
+) -> HouseholdConsumptionComparison | None:
+    if (household.series_id, household.unit) != (_HOUSEHOLD_SOURCE, "index"):
+        raise ValueError("household consumption requires the 2025-base real adjusted index")
+    activity_values = {point.observed_at: point.value for point in activity.points}
+    household_values = {point.observed_at: point.value for point in household.points}
+    common = sorted(activity_values.keys() & household_values.keys())
+    if not common:
+        return None
+    completed = [day for day in common if day < as_of.replace(day=1)]
+    change = None
+    if completed:
+        end = completed[-1]
+        months = tuple(add_months_clamped(end, offset) for offset in range(-5, 1))
+        if all(month in activity_values and month in household_values for month in months):
+            # Comparing adjacent three-month means on each original index's
+            # own base avoids treating the two official index levels as comparable.
+            def rate(values: dict[date, float]) -> float:
+                before = sum(values[day] for day in months[:3])
+                after = sum(values[day] for day in months[3:])
+                return 100 * (after / before - 1)
+
+            change = ConsumptionWindowChange(
+                period_start=months[3],
+                period_end=end,
+                activity_pct=rate(activity_values),
+                household_pct=rate(household_values),
+            )
+    return HouseholdConsumptionComparison(
+        household=household, common_base_month=common[0], recent_change=change
+    )
 
 
 class HousingStartsPeriod(BaseModel):
@@ -203,6 +269,7 @@ class MarketObservation(BaseModel):
     as_of: date
     economic_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
     series: tuple[MarketSeries, ...]
+    household_consumption: HouseholdConsumptionComparison | None
     housing_starts: HousingStartsComparison | None
     residential_price: ResidentialPriceComparison | None
     new_long_term_loan_rate: NewLongTermLoanRateComparison | None
@@ -211,6 +278,12 @@ class MarketObservation(BaseModel):
     def fixed_series(self) -> Self:
         if tuple((item.series_id, item.unit) for item in self.series) != _SERIES:
             raise ValueError("market observations require the three defined series and units")
+        if self.household_consumption is not None and self.household_consumption != (
+            _consumption_comparison(
+                self.series[0], self.household_consumption.household, as_of=self.as_of
+            )
+        ):
+            raise ValueError("consumption comparison differs from shared actual months")
         if any(point.observed_at > self.as_of for point in self.all_points()):
             raise ValueError("market observation is after its observation cutoff")
         if self.housing_starts is not None and self.housing_starts.latest.months[
@@ -227,6 +300,7 @@ class MarketObservation(BaseModel):
         )
         return (
             *(point for item in self.series for point in item.points),
+            *(self.household_consumption.household.points if self.household_consumption else ()),
             *(point for period in housing_periods if period is not None for point in period.months),
             *(
                 point
@@ -239,6 +313,40 @@ class MarketObservation(BaseModel):
                 if point is not None
             ),
         )
+
+
+def _estat_market_points(
+    connection: sqlite3.Connection,
+    source_id: str,
+    start: date,
+    end: date,
+    *,
+    expected_unit: str,
+    label: str,
+    expected_identity: Mapping[str, str] | None = None,
+) -> tuple[MarketPoint, ...]:
+    snapshots = tuple(read_snapshots(connection, start, end, source_id=source_id))
+    records = {snapshot.observed_at: snapshot.records for snapshot in snapshots}
+    for rows in records.values():
+        for row in rows:
+            if row.get("@isProvisional") != "0":
+                continue
+            if row.get("@unit") != expected_unit:
+                raise ValueError(f"{label} unit changed")
+            if expected_identity is not None and any(
+                row.get(key) != value for key, value in expected_identity.items()
+            ):
+                raise ValueError(f"{label} native series identity differs")
+    values = estat_values(records, final_only=True)
+    return tuple(
+        MarketPoint(
+            observed_at=snapshot.observed_at,
+            value=values[snapshot.observed_at],
+            received_at=snapshot.fetched_at,
+        )
+        for snapshot in snapshots
+        if snapshot.observed_at in values
+    )
 
 
 def _housing_period(points: Sequence[MarketPoint], *, end: date) -> HousingStartsPeriod | None:
@@ -315,8 +423,8 @@ def _year_pair(
 def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
     """Reduce the retained, verified economic copy in one read-only transaction.
 
-    The current registered reader supplies rates and consumption. Housing,
-    property prices and new-loan rates are research-only L1; use existing
+    The registered reader supplies rates and aggregate consumption. Household demand,
+    housing, property prices and new-loan rates are research-only L1; use existing
     native interpreters without adding to the L2 registry or daily generation.
     """
     if not path.is_file():
@@ -348,25 +456,43 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 )
             )
 
+        activity = series[0]
+        household_comparison = None
+        if activity.points:
+            household_source = sources[_HOUSEHOLD_SOURCE]
+            if (
+                household_source.provider,
+                household_source.provider_series_id,
+                household_source.frequency,
+            ) != ("estat_dashboard", _HOUSEHOLD_CODE, "monthly") or source_url_selectors(
+                household_source
+            ) != {
+                "Lang": "JP",
+                "IndicatorCode": _HOUSEHOLD_CODE,
+                "Cycle": "1",
+                "IsSeasonalAdjustment": "2",
+                "RegionCode": "00000",
+            }:
+                raise ValueError("household consumption source definition differs")
+            end = activity.points[-1].observed_at
+            household = MarketSeries(
+                series_id=_HOUSEHOLD_SOURCE,
+                unit="index",
+                points=_estat_market_points(
+                    connection,
+                    _HOUSEHOLD_SOURCE,
+                    add_months_clamped(end, -11),
+                    end,
+                    expected_unit="000",
+                    label="household consumption",
+                    expected_identity=_HOUSEHOLD_NATIVE_IDENTITY,
+                ),
+            )
+            household_comparison = _consumption_comparison(activity, household, as_of=as_of)
+
         def housing_points(start: date, end: date) -> tuple[MarketPoint, ...]:
-            snapshots = tuple(read_snapshots(connection, start, end, source_id=_HOUSING_SOURCE))
-            records = {snapshot.observed_at: snapshot.records for snapshot in snapshots}
-            if any(
-                row.get("@unit") != "066"
-                for rows in records.values()
-                for row in rows
-                if row.get("@isProvisional") == "0"
-            ):
-                raise ValueError("housing starts unit changed from dwellings")
-            values = estat_values(records, final_only=True)
-            return tuple(
-                MarketPoint(
-                    observed_at=snapshot.observed_at,
-                    value=values[snapshot.observed_at],
-                    received_at=snapshot.fetched_at,
-                )
-                for snapshot in snapshots
-                if snapshot.observed_at in values
+            return _estat_market_points(
+                connection, _HOUSING_SOURCE, start, end, expected_unit="066", label="housing starts"
             )
 
         last_completed_month = add_months_clamped(as_of.replace(day=1), -1)
@@ -437,6 +563,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         as_of=as_of,
         economic_sha256=sha256_file(path),
         series=tuple(series),
+        household_consumption=household_comparison,
         housing_starts=housing,
         residential_price=residential_price,
         new_long_term_loan_rate=new_long_term_loan_rate,

@@ -35,7 +35,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 5, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 6, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -408,6 +408,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
   const point = (observed_at: string, value: number) => ({ observed_at, value, received_at: received })
   const market = {
     as_of: '2029-12-31', economic_sha256: 'f'.repeat(64),
+    household_consumption: null,
     series: [
       { series_id: 'jp.real_consumption', unit: 'index', points: [point('2029-01-01', 105.5), point('2029-03-01', 106.5)] },
       { series_id: 'jp.policy_rate', unit: 'percent', points: [point('2029-01-30', .727), point('2029-12-23', 1.477)] },
@@ -422,6 +423,56 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     residential_price: { unit: 'nominal_index_2010_100', latest: point('2029-04-01', 149.9458), previous_year: point('2028-04-01', 143.612), year_on_year_pct: 4.4103556805837885 },
     new_long_term_loan_rate: { unit: 'annual_percent', latest: point('2029-10-01', 2.209), previous_year: point('2028-10-01', 1.554), year_on_year_pp: 0.655 },
   } as const
+
+  const activityPoints = [106.58133967231916, 107.64375092781124, 106.53053034521231, 106.87426616717642, 106.28745559551874, 106.21622065715188, 106.52613194219015]
+    .map((value, i) => point(`2029-${String(i + 4).padStart(2, '0')}-01`, value))
+  const householdPoints = [100.0, 100.2, 97.5, 98.0, 97.6, 95.7, 96.3]
+    .map((value, i) => point(`2029-${String(i + 4).padStart(2, '0')}-01`, value))
+  const paired = {
+    ...market,
+    series: [{ ...market.series[0], points: [point('2029-03-01', 105.3542), ...activityPoints] }, ...market.series.slice(1)],
+    household_consumption: {
+      household: { series_id: 'estat-dashboard-cti-household-real-2025', unit: 'index', points: householdPoints },
+      common_base_month: '2029-04-01',
+      recent_change: { period_start: '2029-08-01', period_end: '2029-10-01', activity_pct: -0.6287956327586941, household_pct: -2.0629015894487512 },
+    },
+  }
+
+  it('compares household demand and aggregate activity in the same visual scale and period', () => {
+    const view = parseStrategyView({ ...synthetic, market_observation: paired })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyMap, { view }))
+      const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
+        .map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(html).toContain('実質消費の動向')
+      expect(html).toContain('2029/04</time>＝100（共通起点）')
+      expect(html).toContain('2029/08</time>〜<time dateTime="2029-10-01">10</time> 前3か月比')
+      expect(html).toContain('世帯消費')
+      expect(html).toMatch(/-2\.<span class="numeric-fraction">1<\/span>%/)
+      expect(html).toMatch(/-0\.<span class="numeric-fraction">6<\/span>%/)
+      expect(html.match(/role="img" aria-label="[^"]+の観測推移"/g)).toHaveLength(2)
+      expect(html).toContain('消費活動と世帯消費の共通起点の観測推移')
+      expect(html.match(/2029-04-01：100\.0（原指数/g)).toHaveLength(2)
+      expect(html).not.toContain('2029-03-01：')
+      expect(hints).toContain('総世帯一世帯当たりの実質消費支出・季調値（2025年＝100）')
+      expect(hints).toContain('原指数 106.5')
+      expect(hints).toContain('原指数 96.3')
+      expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: synthetic })))
+    } finally { info.mockRestore() }
+    const missing = { ...paired, household_consumption: { ...paired.household_consumption, household: { ...paired.household_consumption.household,
+      points: householdPoints.filter(item => item.observed_at !== '2029-08-01') }, recent_change: null } }
+    const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: missing }) }))
+    const chart = html.match(/<svg[^>]+aria-label="消費活動と世帯消費の共通起点の観測推移"[^>]*>(.*?)<\/svg>/)?.[1] ?? ''
+    const path = chart.match(/<path d="([^"]+)" class="stroke-chart-3 fill-none"/)?.[1] ?? ''
+    expect(path.match(/M/g)).toHaveLength(2)
+    expect(html).not.toContain('前3か月比')
+    for (const household_consumption of [
+      { ...paired.household_consumption, common_base_month: '2029-03-01' },
+      { ...paired.household_consumption, household: { ...paired.household_consumption.household, unit: 'percent' } },
+      undefined,
+    ]) expect(() => parseStrategyView({ ...synthetic, market_observation: { ...paired, household_consumption } })).toThrow('Invalid strategy view')
+  })
 
   it('renders observed units/dates, not a scenario score, and leaves fixed lab unchanged', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: market })
@@ -502,13 +553,27 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(onePeriodHtml).not.toContain('前年同期比')
   })
 
+  it('temporarily displays actual v5 without manufacturing household comparison', () => {
+    const { household_consumption: _, ...previous } = market
+    const v5 = { ...synthetic, schema_version: 5, market_observation: previous }
+    const view = parseStrategyView(v5)
+    expect(view.schema_version).toBe(5)
+    expect(view.generation).toBe(synthetic.generation)
+    expect(view.market_observation).toEqual(market)
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).toContain('実質消費活動指数')
+    expect(html).not.toContain('共通起点')
+    expect(() => parseStrategyView({ ...v5, market_observation: paired })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v5, schema_version: 6 })).toThrow('Invalid strategy view')
+  })
+
   it('refuses the retired v4 wire instead of manufacturing a period', () => {
     const v4Housing = { unit: 'dwellings', latest: point('2029-11-01', 62434), previous_year: point('2028-11-01', 59524), year_on_year_pct: 4.888784355890063 }
     const v4 = { ...synthetic, schema_version: 4, market_observation: { ...market, housing_starts: v4Housing } }
     expect(() => parseStrategyView(v4)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v4, schema_version: 5 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v4, schema_version: 6 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v3 wire instead of manufacturing an observation', () => {
@@ -517,7 +582,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v3)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v3, schema_version: 5 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v3, schema_version: 6 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v2 wire instead of manufacturing an observation', () => {

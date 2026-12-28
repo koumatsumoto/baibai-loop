@@ -24,6 +24,14 @@ from baibai_engine.strategy_lab.market_observation import (
 
 RECEIVED = datetime(2026, 12, 28, tzinfo=UTC)
 AS_OF = date(2026, 12, 28)
+CTI_NATIVE = {
+    "@indicator": "0704040300000290000",
+    "@cycle": "1",
+    "@isSeasonal": "2",
+    "@regionCode": "00000",
+    "@unit": "000",
+    "@isProvisional": "0",
+}
 
 
 @pytest.fixture
@@ -117,6 +125,7 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     snapshot = read_market_observation(economic_copy, as_of=AS_OF)
     assert economic_copy.read_bytes() == before
     consumption, call, jgb = snapshot.series
+    assert snapshot.household_consumption is None
     assert [point.observed_at for point in consumption.points] == [
         date(2025, 11, 1),
         date(2026, 1, 1),
@@ -186,6 +195,169 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     assert publish_strategy_view(artifact, now=RECEIVED).market_observation == snapshot
     with pytest.raises(ValueError, match="precedes"):
         publish_strategy_view(artifact, now=RECEIVED - timedelta(seconds=1))
+
+
+@pytest.fixture
+def consumer_copy(tmp_path):
+    path = tmp_path / "consumer.sqlite"
+    preamble = [
+        [None] * 4 + ["Real Consumption Activity Index (travel balance adjusted)"],
+        [None] * 4 + ["s.a., CY 2020=100"],
+    ]
+    # Same actual April-October source observations, with fixture receipt clocks.
+    activity = [
+        106.58133967231916,
+        107.64375092781124,
+        106.53053034521231,
+        106.87426616717642,
+        106.28745559551874,
+        106.21622065715188,
+        106.52613194219015,
+    ]
+    household = [100.0, 100.2, 97.5, 98.0, 97.6, 95.7, 96.3]
+    with closing(initialize_database(path)) as conn, conn:
+        for month, value in enumerate(activity, start=4):
+            store_snapshot(
+                conn,
+                source_id="boj-cai",
+                observed_at=date(2026, month, 1),
+                fetched_at=RECEIVED - timedelta(days=2),
+                records=[{"preamble": preamble, "row": [None] * 4 + [value]}],
+            )
+        for month, value in enumerate(household, start=4):
+            store_snapshot(
+                conn,
+                source_id="estat-dashboard-cti-household-real-2025",
+                observed_at=date(2026, month, 1),
+                fetched_at=RECEIVED - timedelta(days=1),
+                records=[{**CTI_NATIVE, "$": str(value)}],
+            )
+        # A CAI-only earlier month and household-only later month cannot be the shared origin/period.
+        store_snapshot(
+            conn,
+            source_id="boj-cai",
+            observed_at=date(2026, 3, 1),
+            fetched_at=RECEIVED - timedelta(days=2),
+            records=[{"preamble": preamble, "row": [None] * 4 + [105.3542]}],
+        )
+        store_snapshot(
+            conn,
+            source_id="estat-dashboard-cti-household-real-2025",
+            observed_at=date(2026, 11, 1),
+            fetched_at=RECEIVED,
+            records=[{**CTI_NATIVE, "$": "97.0"}],
+        )
+    return path
+
+
+def test_consumer_comparison_keeps_raw_bases_and_same_complete_windows(consumer_copy):
+    before = consumer_copy.read_bytes()
+    snapshot = read_market_observation(consumer_copy, as_of=AS_OF)
+    comparison = snapshot.household_consumption
+    assert comparison is not None
+    assert comparison.common_base_month == date(2026, 4, 1)
+    assert comparison.household.series_id == "estat-dashboard-cti-household-real-2025"
+    assert snapshot.series[0].points[0].observed_at == date(2026, 3, 1)
+    assert comparison.household.points[0].value == 100.0
+    assert comparison.household.points[-1].value == 96.3
+    assert comparison.household.points[-1].observed_at == date(2026, 10, 1)
+    assert all(
+        point.received_at == RECEIVED - timedelta(days=1) for point in comparison.household.points
+    )
+    assert all(point in snapshot.all_points() for point in comparison.household.points)
+    change = comparison.recent_change
+    assert change is not None
+    assert (change.period_start, change.period_end) == (date(2026, 8, 1), date(2026, 10, 1))
+    assert change.household_pct == pytest.approx(-2.0629015894487512)
+    assert change.activity_pct == pytest.approx(-0.6287956327586941)
+    assert consumer_copy.read_bytes() == before
+    for field, value in [("common_base_month", date(2026, 5, 1)), ("recent_change", None)]:
+        raw = snapshot.model_dump(mode="python")
+        raw["household_consumption"][field] = value
+        with pytest.raises(ValueError, match="shared actual months"):
+            MarketObservation.model_validate(raw)
+    raw = snapshot.model_dump(mode="python")
+    raw["household_consumption"]["recent_change"]["household_pct"] = change.activity_pct
+    with pytest.raises(ValueError, match="shared actual months"):
+        MarketObservation.model_validate(raw)
+    raw = snapshot.model_dump(mode="python")
+    raw["household_consumption"]["household"]["points"][1]["received_at"] = RECEIVED + timedelta(
+        seconds=1
+    )
+    changed = MarketObservation.model_validate(raw)
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=changed
+    )
+    with pytest.raises(ValueError, match="precedes"):
+        publish_strategy_view(artifact, now=RECEIVED)
+
+
+@pytest.mark.parametrize(("flag", "value"), [("1", "99"), ("0", "-")])
+def test_consumer_comparison_does_not_fill_missing_same_month(consumer_copy, flag, value):
+    from baibai_engine.data_collection.receipts.native_sources.store import open_connection
+
+    with closing(open_connection(consumer_copy)) as conn, conn:
+        store_snapshot(
+            conn,
+            source_id="estat-dashboard-cti-household-real-2025",
+            observed_at=date(2026, 8, 1),
+            fetched_at=RECEIVED,
+            records=[{**CTI_NATIVE, "@isProvisional": flag, "$": value}],
+        )
+    comparison = read_market_observation(consumer_copy, as_of=AS_OF).household_consumption
+    assert comparison is not None
+    assert comparison.recent_change is None
+    assert date(2026, 8, 1) not in [point.observed_at for point in comparison.household.points]
+
+
+def test_consumer_comparison_disallows_mixed_native_units(consumer_copy):
+    from baibai_engine.data_collection.receipts.native_sources.store import open_connection
+
+    with closing(open_connection(consumer_copy)) as conn, conn:
+        store_snapshot(
+            conn,
+            source_id="estat-dashboard-cti-household-real-2025",
+            observed_at=date(2026, 8, 1),
+            fetched_at=RECEIVED,
+            records=[{**CTI_NATIVE, "@unit": "066", "$": "97.6"}],
+        )
+    with pytest.raises(ValueError, match="household consumption unit changed"):
+        read_market_observation(consumer_copy, as_of=AS_OF)
+
+
+@pytest.mark.parametrize(
+    ("attribute", "marker"), [("@isSeasonal", "1"), ("@indicator", "0704040200000290000")]
+)
+def test_consumer_comparison_cannot_mix_raw_or_other_base_rows(
+    consumer_copy, monkeypatch, attribute, marker
+):
+    from dataclasses import replace
+
+    from baibai_engine.data_collection.receipts.native_sources.store import open_connection
+    from baibai_engine.strategy_lab import market_observation
+
+    # The raw October index, 96.1, shares the seasonal index's indicator code and unit.
+    with closing(open_connection(consumer_copy)) as conn, conn:
+        store_snapshot(
+            conn,
+            source_id="estat-dashboard-cti-household-real-2025",
+            observed_at=date(2026, 10, 1),
+            fetched_at=RECEIVED,
+            records=[{**CTI_NATIVE, attribute: marker, "$": "96.1"}],
+        )
+    with pytest.raises(ValueError, match="household consumption native series identity differs"):
+        read_market_observation(consumer_copy, as_of=AS_OF)
+
+    sources = market_observation.load_sources()
+    key = "estat-dashboard-cti-household-real-2025"
+    source = sources[key]
+    sources[key] = replace(
+        source,
+        source_url=source.source_url.replace("IsSeasonalAdjustment=2", "IsSeasonalAdjustment=1"),
+    )
+    monkeypatch.setattr(market_observation, "load_sources", lambda: sources)
+    with pytest.raises(ValueError, match="household consumption source definition differs"):
+        read_market_observation(consumer_copy, as_of=AS_OF)
 
 
 def test_snapshot_rejects_mislabeled_basis_and_wrong_housing_month(economic_copy):

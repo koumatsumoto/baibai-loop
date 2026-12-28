@@ -40,6 +40,16 @@ export interface ComparisonRow {
 
 export type Conclusion = 'supported' | 'undetermined' | 'not_supported'
 
+/**
+ * Change in the same complete three calendar months versus the preceding three.
+ */
+export interface ConsumptionWindowChange {
+  period_start: string
+  period_end: string
+  activity_pct: number
+  household_pct: number
+}
+
 export interface DashboardView {
   generated_at: string
   ledger_exists: boolean
@@ -207,6 +217,15 @@ export interface HoldingView {
 }
 
 /**
+ * Real expenditure per household vs real aggregate activity; raw indices retain their bases.
+ */
+export interface HouseholdConsumptionComparison {
+  household: MarketSeries
+  common_base_month: string
+  recent_change: ConsumptionWindowChange | null
+}
+
+/**
  * Nationwide raw new dwelling counts over the same three months in each year.
  */
 export interface HousingStartsComparison {
@@ -233,6 +252,7 @@ export interface MarketObservation {
   as_of: string
   economic_sha256: string
   series: MarketSeries[]
+  household_consumption: HouseholdConsumptionComparison | null
   housing_starts: HousingStartsComparison | null
   residential_price: ResidentialPriceComparison | null
   new_long_term_loan_rate: NewLongTermLoanRateComparison | null
@@ -256,7 +276,7 @@ export interface MarketSeries {
   points: MarketPoint[]
 }
 
-export type MarketSeriesId = 'jp.real_consumption' | 'jp.policy_rate' | 'jp.10y'
+export type MarketSeriesId = 'jp.real_consumption' | 'jp.policy_rate' | 'jp.10y' | 'estat-dashboard-cti-household-real-2025'
 
 export type MarketSeriesUnit = 'index' | 'percent'
 
@@ -483,7 +503,7 @@ export interface StrategyStage {
  * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 5
+  schema_version: 6
   map_revision: string
   objective: string
   map: StrategyStage[]
