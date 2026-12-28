@@ -105,6 +105,70 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
         )
 
 
+def test_bis_jp_property_price_keeps_full_history_and_revisions_as_research(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers import fred
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+
+    source_id = "fred-qjpn628bis"
+    source = require_source(source_id)
+    assert source.frequency == "quarterly"
+    assert source.provider == "fred_csv"
+    assert source.provider_series_id == "QJPN628BIS"
+    assert source.source_url == "https://fred.stlouisfed.org/graph/fredgraph.csv?id=QJPN628BIS"
+    assert selected_sources("fred_csv", source_id) == [source_id]
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    oldest, revised, latest = date(1955, 1, 1), date(2025, 10, 1), date(2026, 4, 1)
+    # Public FRED table values (April 30 and December 23, 2026); these short
+    # CSV responses and the test receipt clocks are fixtures, not actual downloads.
+    responses = iter(
+        [
+            b"observation_date,QJPN628BIS\n1955-01-01,2.2115\n2025-10-01,144.6454\n",
+            b"observation_date,QJPN628BIS\n1955-01-01,2.2115\n2025-10-01,144.2120\n2026-04-01,149.9458\n",
+        ]
+    )
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return next(responses)
+
+    monkeypatch.setattr(fred, "fetch_bytes", fetch)
+    database = tmp_path / "economic.sqlite"
+    with closing(initialize_database(database)):
+        pass
+    received_since = datetime.now(UTC)
+    for index in range(2):
+        assert (
+            acquire(
+                "fred_csv", source_id, date(2026, 12, 28), tmp_path / f"stage-{index}", database
+            )
+            == 0
+        )
+    assert calls == [(source.source_url, None)] * 2
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, oldest, latest, source_id=source_id))
+        assert [snapshot.observed_at for snapshot in snapshots] == [oldest, revised, latest]
+        assert [snapshot.records[0]["QJPN628BIS"] for snapshot in snapshots] == [
+            "2.2115",
+            "144.2120",
+            "149.9458",
+        ]
+        assert all(
+            received_since <= snapshot.fetched_at <= datetime.now(UTC) for snapshot in snapshots
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM economic_source_records WHERE source_id=? AND observed_at=?",
+                (source_id, revised.isoformat()),
+            ).fetchone()[0]
+            == 2
+        )
+
+
 def test_jp_housing_starts_retains_national_counts_as_research_source(tmp_path, monkeypatch):
     from tests.helpers.provider_fixtures import _dashboard_payload
 

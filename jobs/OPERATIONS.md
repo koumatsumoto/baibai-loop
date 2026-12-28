@@ -569,6 +569,8 @@ current-onlyは実取得日を使い、他handoffの日付は動かさない。�
 
 FRB H.8の[非預金金融機関向け銀行貸出残高](https://fred.stlouisfed.org/series/LNFACBW027SBOG)（`fred-lnfacbw027sbog`、週次・季調済・10億ドル）は既存FRED取得に含める研究用L1。2025年以降の[報告区分変更](https://www.federalreserve.gov/releases/h8/h8notes.htm)を跨ぐ比較に注意する。非銀行全般への銀行貸出であり、私募融資の満期・償還・損失ではない。研究時は固定した経済DBの同source IDから採用済みnative行を読む。L2の指標registry・選抜・割安評価には追加しない。
 
+BISの[日本の名目住宅価格指数](https://fred.stlouisfed.org/series/QJPN628BIS)（`fred-qjpn628bis`、四半期・季調なし・2010年=100、BIS系列Q:JP:N:628）は既存FRED取得に含める研究用L1。不動産担保や保有資産の価格下落感応を調べる用途で、取引量・新設着工・個社売上・東京都固有の価格ではない。[原系列の定義](https://www.bis.org/pages/statistics/pp-documentation.pdf#page=7)上、2008年第1四半期までは都市部住宅地の地価、同年第2四半期以降は住宅全体の価格指数であり、変更を跨いで同一対象とみなさない。公表・改定に遅れがあり、2026年12月23日更新版でも2026年第2四半期までなので先行指標にはしない。[国交省の月次指数](https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000085.html)とは観測頻度・季調・公表時計が異なる。FREDの全履歴応答を既存の確認・改定の契約で一度受け取り、観測四半期初日の行を初回利用可能時刻とみなさない。出典は国別統計、[BIS住宅価格データベース](https://www.bis.org/statistics/pp.htm)、FREDを明記する。L2・選抜・割安評価へは自動採用しない。
+
 国交省の[住宅着工統計](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0802010103000010000)（`estat-dashboard-housing-starts`、全国・新設総戸数・月次原数値、戸）は既存e-Stat取得に含める研究用L1。取得時の原数値・速報確報区分・実受領時刻を保持する。例えば[2026年11月分](https://www.mlit.go.jp/report/press/joho04_hh_001405.html)は12月25日公表で、観測月末や取得した過去履歴の各月を初回利用可能日としない。前年同月や連続する同期間の戸数を比較し、不動産の成約価格・中古在庫や個社の受注とは区別する。L2の指標registry・選抜・割安評価には追加しない。導入時は過去比較に必要な全履歴を、先に上記の`refresh --all-history`でこのsourceだけ取得し、確認済みの経済正本を基点に既存lease付き`push-indicators`で統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいe-Stat計画入力を発行・読戻してから次の定期取得に進む。初回に直近分と全履歴を二重取得しない。
 
 <a id="frb-z1-private-credit"></a>
