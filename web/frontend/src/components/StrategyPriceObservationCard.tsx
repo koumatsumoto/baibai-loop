@@ -55,10 +55,10 @@ export function StrategyPriceObservationCard({ observation, review }: { observat
     ['action_or_unproved_share_unit', '株式単位・権利の変化または未確認'],
     ['conflicting_or_invalid_primary_identity', '銘柄の同一性未確認'],
   ] as const
-  return <SectionCard title="発掘経路のその後の値動き" description="当時の調査分類と、その後に観測できた株価を比較" hint={<div className="grid gap-2">
-    <p>当時公開された分類を固定し、対象期間の初日の寄値から最終日の終値までを、期間終了後に比較しました。原表に株式単位・権利の変化が記録された銘柄や、同じ単位を確認できない銘柄は分布に含めません。</p>
+  return <SectionCard title="発掘経路のその後の値動き" description={<><time dateTime={source.as_of}>{source.as_of}</time>時点の調査分類と公開後の株価を比較</>} hint={<div className="grid gap-2">
+    <p>当時公開された分類を固定し、対象期間の初日の寄値から最終日の終値までを、期間終了後に比較しました。途中に原表で取引なしと確認できた日があっても、この二つの価格と期間を通じた株式単位・権利の同一性が確認できれば含めます。原表の欠落や単位・権利の変化・未確認は分布に含めません。</p>
     <p>配当・売買費用を含まない値動きであり、約定・運用損益・長期の投資成績・分類の因果効果ではありません。観測の有無は流動性など、各群の値動きは業種・企業規模などにも左右されます。</p>
-    <p>分類時点（旧v3） <time dateTime={source.as_of}>{source.as_of}</time>。公開 <time dateTime={source.selection_published_at}>{formatJstDateTime(source.selection_published_at)}</time>、公開確認 <time dateTime={source.first_verified_readback_at}>{formatJstDateTime(source.first_verified_readback_at)}</time>。</p>
+    <p>分類の公開 <time dateTime={source.selection_published_at}>{formatJstDateTime(source.selection_published_at)}</time>、公開確認 <time dateTime={source.first_verified_readback_at}>{formatJstDateTime(source.first_verified_readback_at)}</time>。</p>
     {coverage.unresolved > 0 && <p>価格未観測の理由（重複あり）：{unresolvedReasons.filter(([key]) => coverage.unresolved_reasons[key] > 0).map(([key, label]) => label + ' ' + count(coverage.unresolved_reasons[key]) + '件').join('、')}。</p>}
     {(coverage.old_only_current > 0 || coverage.current_only_excluded > 0) && <p>検証に使った比較時点の銘柄群にない当時の {count(coverage.old_only_current)}件も母集団に残し、比較時点だけの {count(coverage.current_only_excluded)}件は加えていません。</p>}
   </div>} padded>
