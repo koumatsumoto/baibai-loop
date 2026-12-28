@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 30,
+  "schemaVersion": 31,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -251,6 +251,38 @@
         "not_supported"
       ],
       "type": "string"
+    },
+    "ConsumptionWindowChange": {
+      "additionalProperties": false,
+      "description": "Change in the same complete three calendar months versus the preceding three.",
+      "properties": {
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "activity_pct": {
+          "title": "Activity Pct",
+          "type": "number"
+        },
+        "household_pct": {
+          "title": "Household Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "period_start",
+        "period_end",
+        "activity_pct",
+        "household_pct"
+      ],
+      "title": "ConsumptionWindowChange",
+      "type": "object"
     },
     "DashboardView": {
       "properties": {
@@ -1156,6 +1188,37 @@
       "title": "HoldingView",
       "type": "object"
     },
+    "HouseholdConsumptionComparison": {
+      "additionalProperties": false,
+      "description": "Real expenditure per household vs real aggregate activity; raw indices retain their bases.",
+      "properties": {
+        "household": {
+          "$ref": "#/$defs/MarketSeries"
+        },
+        "common_base_month": {
+          "format": "date",
+          "title": "Common Base Month",
+          "type": "string"
+        },
+        "recent_change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConsumptionWindowChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "household",
+        "common_base_month",
+        "recent_change"
+      ],
+      "title": "HouseholdConsumptionComparison",
+      "type": "object"
+    },
     "HousingStartsComparison": {
       "additionalProperties": false,
       "description": "Nationwide raw new dwelling counts over the same three months in each year.",
@@ -1253,6 +1316,16 @@
           "title": "Series",
           "type": "array"
         },
+        "household_consumption": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HouseholdConsumptionComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "housing_starts": {
           "anyOf": [
             {
@@ -1288,6 +1361,7 @@
         "as_of",
         "economic_sha256",
         "series",
+        "household_consumption",
         "housing_starts",
         "residential_price",
         "new_long_term_loan_rate"
@@ -1353,7 +1427,8 @@
       "enum": [
         "jp.real_consumption",
         "jp.policy_rate",
-        "jp.10y"
+        "jp.10y",
+        "estat-dashboard-cti-household-real-2025"
       ],
       "type": "string"
     },
@@ -2513,7 +2588,7 @@
       "description": "The current authenticated view, without the private reduced inputs.",
       "properties": {
         "schema_version": {
-          "const": 5,
+          "const": 6,
           "title": "Schema Version",
           "type": "integer"
         },

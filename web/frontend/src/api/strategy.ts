@@ -2,6 +2,9 @@ import type { StrategyView } from './types'
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { ApiError, UnpublishedViewError } from './client'
 
+// One-time v5 display bridge while the v6 native artifact replaces the same key.
+// Keep the published schema and generation, without creating household observations.
+export type StrategyDisplayView = Omit<StrategyView, 'schema_version'> & { schema_version: 5 | 6 }
 export type StrategyExperiment = NonNullable<StrategyView['experiment']>
 export type StrategyRow = StrategyExperiment['rows'][number]
 export type StrategyStage = StrategyView['map'][number]
@@ -150,21 +153,35 @@ function housingComparison(value: unknown): boolean {
     && nullable(value.year_on_year_pct, rate => typeof rate === 'number' && Number.isFinite(rate))
 }
 
-function marketObservation(value: unknown): boolean {
+function householdComparison(value: unknown, activity: unknown): boolean {
+  if (!record(value) || !record(value.household) || !record(activity)
+    || !isCalendarDay(value.common_base_month) || !Array.isArray(value.household.points)
+    || value.household.points.length > 12 || !Array.isArray(activity.points)) return false
+  const hasBase = (points: unknown[]) => points.some(point => record(point)
+    && point.observed_at === value.common_base_month && typeof point.value === 'number' && point.value > 0)
+  return value.household.series_id === 'estat-dashboard-cti-household-real-2025' && value.household.unit === 'index'
+    && value.household.points.every(marketPoint) && hasBase(value.household.points) && hasBase(activity.points)
+    && nullable(value.recent_change, change => record(change) && isCalendarDay(change.period_start) && isCalendarDay(change.period_end)
+      && ['activity_pct', 'household_pct'].every(key => typeof change[key] === 'number' && Number.isFinite(change[key])))
+}
+
+function marketObservation(value: unknown, previous: boolean): boolean {
   if (!record(value) || !isCalendarDay(value.as_of) || !digest(value.economic_sha256)
     || !Array.isArray(value.series) || value.series.length !== 3) return false
+  const series = value.series
   const expected = [['jp.real_consumption', 'index'], ['jp.policy_rate', 'percent'], ['jp.10y', 'percent']]
-  return value.series.every((series, index) => record(series) && series.series_id === expected[index][0]
+  return series.every((series, index) => record(series) && series.series_id === expected[index][0]
     && series.unit === expected[index][1] && Array.isArray(series.points) && series.points.length <= 12
     && series.points.every(marketPoint))
+    && (previous ? !('household_consumption' in value) : nullable(value.household_consumption, item => householdComparison(item, series[0])))
     && nullable(value.housing_starts, housingComparison)
     && nullable(value.residential_price, item => annualComparison(item, 'nominal_index_2010_100', 'year_on_year_pct'))
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
 }
 
-export function parseStrategyView(value: unknown): StrategyView {
-  if (!record(value) || value.schema_version !== 5
-    || !nullable(value.market_observation, marketObservation) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
+export function parseStrategyView(value: unknown): StrategyDisplayView {
+  if (!record(value) || (value.schema_version !== 5 && value.schema_version !== 6)
+    || !nullable(value.market_observation, item => marketObservation(item, value.schema_version === 5)) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
     || !nullable(value.price_observation, priceObservation)
@@ -176,7 +193,10 @@ export function parseStrategyView(value: unknown): StrategyView {
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The
   // browser only checks their shape before displaying the signed-source result.
-  return value as unknown as StrategyView
+  if (value.schema_version === 5 && record(value.market_observation)) {
+    return { ...value, market_observation: { ...value.market_observation, household_consumption: null } } as unknown as StrategyDisplayView
+  }
+  return value as unknown as StrategyDisplayView
 }
 
 export function strategyReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {

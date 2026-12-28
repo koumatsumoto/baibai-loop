@@ -14,20 +14,26 @@ const quarterLabel = (value: string) => {
 const latest = (series: MarketSeries) => series.points.at(-1)
 const sourceLabels = ['日本銀行・消費活動指数', '日本銀行・無担保コールO/N実効金利', '財務省・10年国債金利']
 
-function LineChart({ series, name, unit }: { series: MarketSeries[], name: string, unit: 'index' | 'percent' }) {
-  const points = series.flatMap(item => item.points)
+function LineChart({ series, name, unit, baseMonth }: { series: MarketSeries[], name: string, unit: 'index' | 'percent', baseMonth?: string }) {
+  // Rebase only the drawing; MarketPoint remains the original published observation.
+  const plotted = series.map(item => {
+    const base = baseMonth ? item.points.find(point => point.observed_at === baseMonth)?.value : 100
+    return { item, points: base && base > 0 ? item.points.filter(point => !baseMonth || point.observed_at >= baseMonth)
+      .map(point => ({ point, value: baseMonth ? 100 * point.value / base : point.value })) : [] }
+  })
+  const points = plotted.flatMap(item => item.points)
   if (!points.length) return null
-  const dates = points.map(point => point.observed_at).sort()
+  const dates = points.map(({ point }) => point.observed_at).sort()
   const end = monthOrdinal(dates.at(-1)!)
-  const first = end - 11
+  const first = baseMonth ? monthOrdinal(baseMonth) : end - 11
   const values = points.map(point => point.value)
   // Same units share one scale. The index's base 100 and rate zero orient the
   // actual movements without magnifying a small change or signalling a verdict.
   const step = unit === 'index' ? 5 : 1
   const low = Math.floor(Math.min(unit === 'index' ? 100 : 0, ...values) / step) * step
   const high = Math.max(low + step, Math.ceil(Math.max(unit === 'index' ? 100 : 0, ...values) / step) * step)
-  const x = (point: MarketPoint) => 42 + 275 * (monthOrdinal(point.observed_at) - first) / 11
-  const y = (point: MarketPoint) => 8 + 64 * (high - point.value) / (high - low)
+  const x = (point: MarketPoint) => 42 + 275 * (monthOrdinal(point.observed_at) - first) / Math.max(1, end - first)
+  const y = (value: number) => 8 + 64 * (high - value) / (high - low)
   const tick = (value: number) => unit === 'percent' ? formatPct(value) : String(value)
   return <figure className="grid min-w-0 gap-1">
     <svg role="img" aria-label={name} viewBox="0 0 329 90" className="block h-auto w-full overflow-visible">
@@ -35,17 +41,17 @@ function LineChart({ series, name, unit }: { series: MarketSeries[], name: strin
         <line x1={42} x2={317} y1={8 + 64 * (high - value) / (high - low)} y2={8 + 64 * (high - value) / (high - low)} className="stroke-border" />
         <text x={36} y={12 + 64 * (high - value) / (high - low)} textAnchor="end" className="type-meta fill-muted-foreground">{tick(value)}</text>
       </g>)}
-      {series.map((item, index) => {
-        const segments = item.points.map((point, position) => {
-          const previous = item.points[position - 1]
+      {plotted.map(({ item, points }, index) => {
+        const segments = points.map(({ point, value }, position) => {
+          const previous = points[position - 1]?.point
           return previous && monthOrdinal(point.observed_at) - monthOrdinal(previous.observed_at) === 1
-            ? `L${x(point)} ${y(point)}` : `M${x(point)} ${y(point)}`
+            ? `L${x(point)} ${y(value)}` : `M${x(point)} ${y(value)}`
         }).join(' ')
         const color = index === 0 ? 'stroke-chart-1' : 'stroke-chart-3'
         return <g key={item.series_id}>
           <path d={segments} className={`${color} fill-none`} strokeWidth={2} strokeLinejoin="round" />
-          {item.points.map(point => <circle key={point.observed_at} cx={x(point)} cy={y(point)} r={2.5} className={`${color} fill-surface`} strokeWidth={1.4}>
-            <title>{`${point.observed_at}：${unit === 'percent' ? formatPct(point.value) : indexNumber.format(point.value)}`}</title>
+          {points.map(({ point, value }) => <circle key={point.observed_at} cx={x(point)} cy={y(value)} r={2.5} className={`${color} fill-surface`} strokeWidth={1.4}>
+            <title>{`${point.observed_at}：${unit === 'percent' ? formatPct(value) : indexNumber.format(value)}${baseMonth ? `（原指数 ${indexNumber.format(point.value)}）` : ''}`}</title>
           </circle>)}
         </g>
       })}
@@ -63,6 +69,27 @@ function Value({ label, series, rate = false, color }: { label: string, series: 
       <NumericText className="type-heading" text={rate ? formatPct(point.value) : indexNumber.format(point.value)} />
       <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{rate ? point.observed_at : monthLabel(point.observed_at)}</time>
     </> : <span className="type-body text-muted-foreground">未観測</span>}
+  </div>
+}
+
+function Consumption({ activity, comparison }: { activity: MarketSeries, comparison: MarketObservation['household_consumption'] }) {
+  if (!comparison) return <div className="grid min-w-0 gap-2 pb-3">
+    <div className="flex items-start justify-between gap-3"><h3 className="type-heading">実質消費活動指数</h3><div className="text-right"><Value label="2020年＝100" series={activity} /></div></div>
+    <LineChart series={[activity]} name="実質消費活動指数の観測推移" unit="index" />
+  </div>
+  const { household, common_base_month: base, recent_change: change } = comparison
+  const legends = [
+    { label: '消費活動', color: 'bg-chart-1', rate: change?.activity_pct },
+    { label: '世帯消費', color: 'bg-chart-3', rate: change?.household_pct },
+  ]
+  return <div className="grid min-w-0 gap-2 pb-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3"><h3 className="type-heading">実質消費の動向</h3><span className="type-meta text-muted-foreground"><time dateTime={base}>{monthLabel(base)}</time>＝100（共通起点）</span></div>
+    {change && <p className="type-meta text-muted-foreground"><time dateTime={change.period_start}>{monthLabel(change.period_start)}</time>〜<time dateTime={change.period_end}>{change.period_start.slice(0, 4) === change.period_end.slice(0, 4) ? change.period_end.slice(5, 7) : monthLabel(change.period_end)}</time> 前3か月比</p>}
+    <div className="grid grid-cols-2 gap-3">{legends.map(item => <div key={item.label} className="grid gap-0.5 min-w-0">
+      <p className="flex items-center gap-1.5 type-meta text-muted-foreground"><span aria-hidden="true" className={`h-0.5 w-4 shrink-0 rounded-full ${item.color}`} />{item.label}</p>
+      {item.rate !== undefined && <NumericText className="type-heading" text={formatPct(item.rate, { sign: true })} />}
+    </div>)}</div>
+    <LineChart series={[activity, household]} name="消費活動と世帯消費の共通起点の観測推移" unit="index" baseMonth={base} />
   </div>
 }
 
@@ -119,30 +146,30 @@ function NewLoanRate({ observation }: { observation: NonNullable<MarketObservati
 export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {
   const [consumption, call, jgb] = observation.series
   const hasRates = call.points.length > 0 || jgb.points.length > 0
-  const { housing_starts: housing, residential_price: property, new_long_term_loan_rate: loans } = observation
+  const { housing_starts: housing, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison } = observation
+  const householdLatest = householdComparison && latest(householdComparison.household)
   const housingReceipt = housing && [...housing.latest.months, ...(housing.previous_year?.months ?? [])]
     .reduce((latest, point) => Date.parse(point.received_at) > Date.parse(latest) ? point.received_at : latest, housing.latest.months[0].received_at)
   if (!housing && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
     <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
+    {householdComparison && <p>世帯消費動向指数（CTIミクロ）は総世帯一世帯当たりの実質消費支出・季調値（2025年＝100）です。世帯数の変化を含む総消費や供給側の消費活動指数とは異なります。図は最初の共通観測月を100とした変化で、異なる原指数の水準は比較しません。最新の共通終了月までの連続3か月平均と、その直前3か月平均を比較し、欠測は補いません。</p>}
     <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
     {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
     {loans && <p>日銀の国内銀行・新規長期貸出約定平均金利は1年以上の円建て新規実行額による加重平均の年率です。書替を含み、企業・家計などが混在します。個社の借換条件、既存借入の適用金利とは異なり、観測済みの月だけを比較します。</p>}
     {observation.series.map((item, index) => {
       const point = latest(item)
-      return point && <p key={item.series_id}>{sourceLabels[index]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time></p>
+      return point && <p key={item.series_id}>{sourceLabels[index]}：{index === 0 && householdComparison && <>原指数 {indexNumber.format(point.value)}（<time dateTime={point.observed_at}>{monthLabel(point.observed_at)}</time>）、</>}最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time></p>
     })}
+    {householdLatest && <p>総務省・CTIミクロ（e-Stat）：原指数 {indexNumber.format(householdLatest.value)}（<time dateTime={householdLatest.observed_at}>{monthLabel(householdLatest.observed_at)}</time>）、比較範囲の最新観測の保存受領 <time dateTime={householdLatest.received_at}>{formatJstDateTime(householdLatest.received_at)}</time></p>}
     {housingReceipt && <p>国交省・住宅着工統計（e-Stat）：表示期間中の最終保存受領 <time dateTime={housingReceipt}>{formatJstDateTime(housingReceipt)}</time></p>}
     {property && <p>BIS・住宅価格指数：最新観測の保存受領 <time dateTime={property.latest.received_at}>{formatJstDateTime(property.latest.received_at)}</time></p>}
     {loans && <p>日銀・新規長期貸出約定平均金利：最新観測の保存受領 <time dateTime={loans.latest.received_at}>{formatJstDateTime(loans.latest.received_at)}</time></p>}
     <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4 divide-y">
-      {consumption.points.length > 0 && <div className="grid min-w-0 gap-2 pb-3">
-        <div className="flex items-start justify-between gap-3"><h3 className="type-heading">実質消費活動指数</h3><div className="text-right"><Value label="2020年＝100" series={consumption} /></div></div>
-        <LineChart series={[consumption]} name="実質消費活動指数の観測推移" unit="index" />
-      </div>}
+      {consumption.points.length > 0 && <Consumption activity={consumption} comparison={householdComparison} />}
       {(housing || property) && <div className="grid min-w-0 gap-3 pb-3"><Housing observation={housing} />{property && <ResidentialPrice observation={property} />}</div>}
       {(hasRates || loans) && <div className="grid min-w-0 gap-2">
         <h3 className="type-heading">金利</h3>
