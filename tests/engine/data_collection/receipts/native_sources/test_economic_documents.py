@@ -187,3 +187,48 @@ def test_latest_invalid_document_metadata_does_not_fall_back_to_prior_receipt(
         )
         with pytest.raises(ValueError, match=match):
             list(reader(conn, old.source_id))
+
+
+def test_explicit_request_cutoff_keeps_actual_earlier_receipt_and_default_latest_unchanged(
+    tmp_path,
+):
+    old = document()
+    updated = replace(old, fetched_at=old.fetched_at + timedelta(days=1), payload=b"revised")
+    other_request = document(request_key="2026-09-01", payload=b"other edition")
+    other_source = document(source_id="other-source")
+    with closing(initialize_database(tmp_path / "indicators.sqlite")) as conn, conn:
+        for item in (other_request, old, updated, other_source):
+            store_document(conn, item)
+        assert list(read_documents(conn, old.source_id)) == [updated, other_request]
+        assert list(
+            read_documents(conn, old.source_id, request_key=old.request_key, cutoff=old.fetched_at)
+        ) == [old]
+        assert list(
+            read_documents(
+                conn, old.source_id, request_key=old.request_key, cutoff=updated.fetched_at
+            )
+        ) == [updated]
+        assert not list(
+            read_documents(
+                conn,
+                old.source_id,
+                request_key=old.request_key,
+                cutoff=old.fetched_at - timedelta(microseconds=1),
+            )
+        )
+        assert not list(
+            read_documents(
+                conn, old.source_id, request_key="unavailable", cutoff=updated.fetched_at
+            )
+        )
+        with pytest.raises(ValueError, match="timezone-aware receipt cutoff"):
+            list(
+                read_documents(
+                    conn,
+                    old.source_id,
+                    request_key=old.request_key,
+                    cutoff=old.fetched_at.replace(tzinfo=None),
+                )
+            )
+        with pytest.raises(ValueError, match="exact source request"):
+            list(read_documents(conn, old.source_id, cutoff=old.fetched_at))

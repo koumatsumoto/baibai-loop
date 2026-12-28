@@ -59,6 +59,18 @@ def test_derived_source_is_rejected(tmp_path):
         load_sources(path)
 
 
+def test_acquisition_mode_defaults_daily_and_rejects_unknown_value(tmp_path):
+    path = tmp_path / "sources.yaml"
+    base = "sources:\n  local:\n    provider: boj\n    source_url: local\n    frequency: monthly\n"
+    path.write_text(base)
+    assert load_sources(path)["local"].acquisition == "daily"
+    path.write_text(base + "    acquisition: on_demand\n")
+    assert load_sources(path)["local"].acquisition == "on_demand"
+    path.write_text(base + "    acquisition: whenever\n")
+    with pytest.raises(ValueError, match="invalid acquisition mode"):
+        load_sources(path)
+
+
 def test_mof_acquisition_preserves_table_without_a_requested_l2_column():
     from datetime import date
 

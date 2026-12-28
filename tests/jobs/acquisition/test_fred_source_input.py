@@ -11,6 +11,7 @@ import pytest
 import requests
 from tests.helpers.r2_store import MemoryR2Store
 
+import baibai_engine.data_collection.acquisition.policy as policy
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_engine.data_collection.providers.fred as fred
 import baibai_engine.data_collection.receipts.native_sources.store as native_store
@@ -88,7 +89,7 @@ def harness(monkeypatch):
     for module in (acquisition, native_store, handoff, inputs, fred):
         monkeypatch.setattr(module, "datetime", Clock)
     monkeypatch.setattr(acquisition, "load_sources", lambda: {SOURCE.source_id: SOURCE})
-    monkeypatch.setattr(inputs, "load_economic_sources", lambda: {SOURCE.source_id: SOURCE})
+    monkeypatch.setattr(policy, "load_sources", lambda: {SOURCE.source_id: SOURCE})
     monkeypatch.setattr(handoff, "load_economic_sources", lambda: {SOURCE.source_id: SOURCE})
     monkeypatch.setattr(fred, "fetch_bytes", fetch)
     monkeypatch.setattr(

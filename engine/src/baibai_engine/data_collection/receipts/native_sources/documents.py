@@ -76,8 +76,31 @@ def store_document(connection: sqlite3.Connection, document: SourceDocument) -> 
     return True
 
 
-def read_documents(connection: sqlite3.Connection, source_id: str) -> Iterator[SourceDocument]:
-    """Read the latest received body of each request, not a prior usable extraction."""
+def read_documents(
+    connection: sqlite3.Connection,
+    source_id: str,
+    *,
+    request_key: str | None = None,
+    cutoff: datetime | None = None,
+) -> Iterator[SourceDocument]:
+    """Read latest bodies, or one explicitly named request at its receipt cutoff."""
+    if request_key is None and cutoff is None:
+        rows = read_document_rows(connection, source_id)
+    else:
+        if not request_key or cutoff is None or cutoff.utcoffset() is None:
+            raise ValueError(
+                "an exact source request and timezone-aware receipt cutoff are required"
+            )
+        rows = iter(
+            connection.execute(
+                "SELECT source_id, request_key, fetched_at, source_url, "
+                "content_type, payload, metadata "
+                "FROM economic_source_documents WHERE source_id=? "
+                "AND request_key=? AND fetched_at<=? "
+                "ORDER BY fetched_at DESC LIMIT 1",
+                (source_id, request_key, cutoff.astimezone(UTC).isoformat(timespec="microseconds")),
+            )
+        )
     for (
         stored_source,
         key,
@@ -86,7 +109,7 @@ def read_documents(connection: sqlite3.Connection, source_id: str) -> Iterator[S
         content_type,
         payload,
         raw_metadata,
-    ) in read_document_rows(connection, source_id):
+    ) in rows:
         yield SourceDocument(
             source_id=stored_source,
             request_key=key,

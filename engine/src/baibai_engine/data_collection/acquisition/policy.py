@@ -46,9 +46,25 @@ def source_policy(source: SourceDefinition) -> RefreshPolicy:
     )
 
 
+def _daily_sources() -> tuple[SourceDefinition, ...]:
+    return tuple(source for source in load_sources().values() if source.acquisition == "daily")
+
+
 def acquisition_groups() -> tuple[str, ...]:
+    return tuple(sorted({source_policy(source).acquisition_group for source in _daily_sources()}))
+
+
+def acquisition_group_sources(group: str) -> tuple[SourceDefinition, ...]:
+    """Only ordinary scheduled-group sources; named on-demand refresh is independent."""
     return tuple(
-        sorted({source_policy(source).acquisition_group for source in load_sources().values()})
+        sorted(
+            (
+                source
+                for source in _daily_sources()
+                if source_policy(source).acquisition_group == group
+            ),
+            key=lambda source: source.source_id,
+        )
     )
 
 
@@ -62,7 +78,7 @@ def recent_start(source: SourceDefinition, end: date) -> date:
 
 def retains_all_returned_periods(source: SourceDefinition) -> bool:
     """A single request retains every returned period; date-gap retries cannot select others."""
-    return source.provider in {"fred_csv", "tsr_bankruptcies"} or (
+    return source.provider in {"fred_csv", "tsr_bankruptcies", "mlit_existing_housing"} or (
         source.provider == "boj_timeseries" and source.frequency == "quarterly"
     )
 
