@@ -33,6 +33,11 @@ sources:
     provider: boj
     provider_series_id: ''
     source_url: https://www.boj.or.jp/statistics/boj/other/mb/mblong.xlsx
+  boj-new-long-loan-rate:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: IR04:DLLR2CIDBNL3
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
   boj-reri:
     frequency: monthly
     provider: boj
