@@ -886,7 +886,10 @@ def test_lake_domain_is_exposed_by_the_root_cli() -> None:
     [
         (
             "dispatch",
-            "{inventory,resolve,hydrate,hydrate-for-daily,hydrate-portfolio,dehydrate,gc}",
+            (
+                "{inventory,resolve,edinet-segments,hydrate,hydrate-for-daily,hydrate-portfolio,"
+                "dehydrate,gc}"
+            ),
         ),
         ("write", "{hydrate,hydrate-for-daily,hydrate-portfolio,dehydrate,gc}"),
     ],
@@ -915,7 +918,12 @@ def test_snapshot_cli_lists_current_commands_and_rejects_unknown_before_io(
         assert commands in capsys.readouterr().out
         assert main(["--help"]) == 0
     else:
-        for arguments in ([], ["inventory"], ["resolve", "--mirror", str(tmp_path)]):
+        for arguments in (
+            [],
+            ["inventory"],
+            ["resolve", "--mirror", str(tmp_path)],
+            ["edinet-segments"],
+        ):
             with pytest.raises(SystemExit) as raised:
                 main(arguments)
             assert raised.value.code == 2
@@ -926,6 +934,10 @@ def test_snapshot_cli_lists_current_commands_and_rejects_unknown_before_io(
     help_output = capsys.readouterr()
     assert commands in help_output.out
     assert not help_output.err
+    if entrypoint == "dispatch":
+        with pytest.raises(SystemExit) as raised:
+            main(["edinet-segments", "--mirror", str(tmp_path)])
+        assert raised.value.code == 2
     with pytest.raises(SystemExit) as raised:
         main(["unknown-command", "--mirror", str(tmp_path / "mirror")])
     assert raised.value.code == 2
