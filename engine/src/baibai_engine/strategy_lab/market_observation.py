@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -14,6 +14,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from baibai_engine.data_collection.catalog import SourceDefinition, load_sources
 from baibai_engine.data_collection.providers.estat.dashboard import source_url_selectors
+from baibai_engine.data_collection.providers.mlit_existing_housing import (
+    read_latest_saved_volume_series,
+)
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -34,9 +37,19 @@ from baibai_engine.machine_analysis.observations.economic_indicators.reader impo
 )
 from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.json import unique_json_object
+from baibai_engine.primitives.time import JST
 from baibai_engine.storage.snapshots.sources import sha256_file
 
 _HOUSING_SOURCE = "estat-dashboard-housing-starts"
+_EXISTING_HOUSING_SOURCE = "mlit-existing-housing-volume"
+type ExistingHousingSeriesId = Literal[
+    "national_total", "national_condominium_ge30", "south_kanto_condominium_ge30"
+]
+_EXISTING_HOUSING_SERIES: tuple[ExistingHousingSeriesId, ...] = (
+    "national_total",
+    "national_condominium_ge30",
+    "south_kanto_condominium_ge30",
+)
 _HOUSEHOLD_SOURCE = "estat-dashboard-cti-household-real-2025"
 _HOUSEHOLD_CODE = "0704040300000290000"
 _HOUSEHOLD_NATIVE_IDENTITY = {
@@ -196,6 +209,141 @@ class HousingStartsComparison(BaseModel):
         return self
 
 
+type ExistingHousingVolumePeriod = Annotated[
+    tuple[MarketPoint, ...], Field(min_length=3, max_length=3)
+]
+
+
+class ExistingHousingVolumeSeries(BaseModel):
+    """One index's same-edition three-month mean compared with a year earlier."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    series_id: ExistingHousingSeriesId
+    latest: ExistingHousingVolumePeriod | None
+    previous_year: ExistingHousingVolumePeriod | None
+    year_on_year_pct: float | None
+
+
+class ExistingHousingVolumeComparison(BaseModel):
+    """One retained MLIT workbook edition, never prices or newly constructed dwellings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_id: Literal["mlit-existing-housing-volume"]
+    unit: Literal["index_2010_average_100_seasonally_adjusted"]
+    published_on: date
+    received_at: AwareDatetime
+    source_url: Annotated[
+        str, Field(pattern=r"^https://www\.mlit\.go\.jp/totikensangyo/content/\d+\.xlsx$")
+    ]
+    body_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    landing_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    latest_month: date
+    series: tuple[ExistingHousingVolumeSeries, ...]
+
+    @model_validator(mode="after")
+    def same_edition_and_periods(self) -> Self:
+        if (
+            self.latest_month.day != 1
+            or self.latest_month >= self.published_on.replace(day=1)
+            or self.published_on > self.received_at.astimezone(JST).date()
+            or tuple(item.series_id for item in self.series) != _EXISTING_HOUSING_SERIES
+        ):
+            raise ValueError("existing housing volume requires one dated edition and three series")
+        for item in self.series:
+            for period, end in (
+                (item.latest, self.latest_month),
+                (item.previous_year, add_months_clamped(self.latest_month, -12)),
+            ):
+                if period is not None and (
+                    tuple(point.observed_at for point in period) != _three_months(end)
+                    or any(
+                        point.value < 0 or point.received_at != self.received_at for point in period
+                    )
+                ):
+                    raise ValueError("existing housing volume months differ from their edition")
+            if item.year_on_year_pct != _existing_housing_change(item.latest, item.previous_year):
+                raise ValueError("existing housing volume requires same-period index means")
+        return self
+
+    def all_points(self) -> tuple[MarketPoint, ...]:
+        return tuple(
+            point
+            for item in self.series
+            for period in (item.latest, item.previous_year)
+            if period is not None
+            for point in period
+        )
+
+
+def _three_months(end: date) -> tuple[date, ...]:
+    return tuple(add_months_clamped(end, offset) for offset in (-2, -1, 0))
+
+
+def _existing_housing_change(
+    latest: ExistingHousingVolumePeriod | None, previous: ExistingHousingVolumePeriod | None
+) -> float | None:
+    if latest is None or previous is None:
+        return None
+    # Both period means divide by three; the ratio uses the unrounded native values.
+    return _percent_change(
+        sum(point.value for point in latest), sum(point.value for point in previous)
+    )
+
+
+def _existing_housing_comparison(document: Mapping[str, object]) -> ExistingHousingVolumeComparison:
+    """Reduce the existing exact workbook reader's output, not a second XLSX parser."""
+    latest_month = date.fromisoformat(str(document["latest_month"]))
+    prior_month = add_months_clamped(latest_month, -12)
+    months = {*_three_months(latest_month), *_three_months(prior_month)}
+    by_series: dict[str, dict[date, MarketPoint]] = {}
+    rows = document["points"]
+    if not isinstance(rows, list):
+        raise ValueError("existing housing volume receipt has no monthly points")
+    for row in rows:
+        day = date.fromisoformat(row["observed_month"])
+        if day in months and row["index"] is not None:
+            by_series.setdefault(row["series_id"], {})[day] = MarketPoint.model_validate(
+                {"observed_at": day, "value": row["index"], "received_at": document["received_at"]}
+            )
+
+    def period(points: Mapping[date, MarketPoint], end: date) -> ExistingHousingVolumePeriod | None:
+        days = _three_months(end)
+        return tuple(points[day] for day in days) if all(day in points for day in days) else None
+
+    series = []
+    for series_id in _EXISTING_HOUSING_SERIES:
+        available = by_series.get(series_id, {})
+        latest, previous = period(available, latest_month), period(available, prior_month)
+        series.append(
+            ExistingHousingVolumeSeries(
+                series_id=series_id,
+                latest=latest,
+                previous_year=previous,
+                year_on_year_pct=_existing_housing_change(latest, previous),
+            )
+        )
+    return ExistingHousingVolumeComparison.model_validate(
+        {
+            **{
+                key: document[key]
+                for key in (
+                    "source_id",
+                    "unit",
+                    "published_on",
+                    "received_at",
+                    "source_url",
+                    "body_sha256",
+                    "landing_sha256",
+                    "latest_month",
+                )
+            },
+            "series": series,
+        }
+    )
+
+
 def _percent_change(latest: float, previous: float | None) -> float | None:
     return 100 * (latest / previous - 1) if previous is not None and previous > 0 else None
 
@@ -271,6 +419,7 @@ class MarketObservation(BaseModel):
     series: tuple[MarketSeries, ...]
     household_consumption: HouseholdConsumptionComparison | None
     housing_starts: HousingStartsComparison | None
+    existing_housing_volume: ExistingHousingVolumeComparison | None
     residential_price: ResidentialPriceComparison | None
     new_long_term_loan_rate: NewLongTermLoanRateComparison | None
 
@@ -290,6 +439,11 @@ class MarketObservation(BaseModel):
             -1
         ].observed_at >= self.as_of.replace(day=1):
             raise ValueError("housing starts can only compare completed calendar months")
+        if (
+            self.existing_housing_volume is not None
+            and self.existing_housing_volume.received_at.astimezone(JST).date() > self.as_of
+        ):
+            raise ValueError("existing housing volume receipt is after its observation date")
         return self
 
     def all_points(self) -> tuple[MarketPoint, ...]:
@@ -302,6 +456,7 @@ class MarketObservation(BaseModel):
             *(point for item in self.series for point in item.points),
             *(self.household_consumption.household.points if self.household_consumption else ()),
             *(point for period in housing_periods if period is not None for point in period.months),
+            *(self.existing_housing_volume.all_points() if self.existing_housing_volume else ()),
             *(
                 point
                 for comparison in (
@@ -517,6 +672,12 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                         latest.total_dwellings, previous.total_dwellings if previous else None
                     ),
                 )
+        volume = read_latest_saved_volume_series(
+            connection,
+            source_id=_EXISTING_HOUSING_SOURCE,
+            cutoff=datetime.combine(as_of, time.max, JST),
+        )
+        existing_housing = _existing_housing_comparison(volume) if volume is not None else None
         property_pair = _year_pair(
             connection,
             sources[_PROPERTY_SOURCE],
@@ -565,6 +726,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         series=tuple(series),
         household_consumption=household_comparison,
         housing_starts=housing,
+        existing_housing_volume=existing_housing,
         residential_price=residential_price,
         new_long_term_loan_rate=new_long_term_loan_rate,
     )

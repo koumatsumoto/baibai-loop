@@ -56,7 +56,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 31
+    assert schema["schemaVersion"] == 32
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
     assert set(definitions["StrategyView"]["properties"]) == {
@@ -80,9 +80,12 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     assert "HistoricalPriceInput" not in definitions
     assert "price_observation" in definitions["StrategyView"]["required"]
     assert "market_observation" in definitions["StrategyView"]["required"]
-    assert {"residential_price", "new_long_term_loan_rate", "household_consumption"} <= set(
-        definitions["MarketObservation"]["required"]
-    )
+    assert {
+        "residential_price",
+        "new_long_term_loan_rate",
+        "household_consumption",
+        "existing_housing_volume",
+    } <= set(definitions["MarketObservation"]["required"])
     assert set(definitions["HouseholdConsumptionComparison"]["required"]) == {
         "household",
         "common_base_month",
@@ -91,5 +94,22 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     assert set(definitions["HousingStartsPeriod"]["required"]) == {"months", "total_dwellings"}
     assert definitions["HousingStartsPeriod"]["properties"]["months"]["minItems"] == 3
     assert definitions["HousingStartsPeriod"]["properties"]["months"]["maxItems"] == 3
+    assert set(definitions["ExistingHousingVolumeComparison"]["required"]) == {
+        "source_id",
+        "unit",
+        "published_on",
+        "received_at",
+        "source_url",
+        "body_sha256",
+        "landing_sha256",
+        "latest_month",
+        "series",
+    }
+    assert set(definitions["ExistingHousingVolumeSeries"]["required"]) == {
+        "series_id",
+        "latest",
+        "previous_year",
+        "year_on_year_pct",
+    }
     assert "price_observation" in definitions["StrategyReviews"]["required"]
     assert "AssessmentRoleBinding" not in definitions

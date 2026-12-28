@@ -116,6 +116,23 @@ function Housing({ observation }: { observation: MarketObservation['housing_star
   </div>
 }
 
+function ExistingHousingVolume({ observation }: { observation: NonNullable<MarketObservation['existing_housing_volume']> }) {
+  const national = observation.series[0]
+  const points = national.latest
+  if (!points) return null
+  const start = points[0].observed_at
+  const end = points[2].observed_at
+  return <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+    <div className="grid gap-0.5">
+      <h3 className="type-heading">既存住宅取引量（全国）</h3>
+      <span className="type-meta text-muted-foreground"><time dateTime={start}>{monthLabel(start)}</time>〜<time dateTime={end}>{start.slice(0, 4) === end.slice(0, 4) ? end.slice(5, 7) : monthLabel(end)}</time></span>
+    </div>
+    <div className="text-right type-meta text-muted-foreground">前年同期比 {national.year_on_year_pct === null
+      ? <span>未確認</span>
+      : <NumericText className="type-heading text-foreground" text={formatPct(national.year_on_year_pct, { sign: true })} />}</div>
+  </div>
+}
+
 function ResidentialPrice({ observation }: { observation: NonNullable<MarketObservation['residential_price']> }) {
   const { latest: point, year_on_year_pct: yoy } = observation
   return <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -146,14 +163,21 @@ function NewLoanRate({ observation }: { observation: NonNullable<MarketObservati
 export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {
   const [consumption, call, jgb] = observation.series
   const hasRates = call.points.length > 0 || jgb.points.length > 0
-  const { housing_starts: housing, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison } = observation
+  const { housing_starts: housing, existing_housing_volume: existingVolume, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison } = observation
   const householdLatest = householdComparison && latest(householdComparison.household)
+  const existingVolumeVisible = existingVolume?.series[0].latest != null
+  const nationalCondo = existingVolume?.series[1].year_on_year_pct ?? null
+  const southKantoCondo = existingVolume?.series[2].year_on_year_pct ?? null
   const housingReceipt = housing && [...housing.latest.months, ...(housing.previous_year?.months ?? [])]
     .reduce((latest, point) => Date.parse(point.received_at) > Date.parse(latest) ? point.received_at : latest, housing.latest.months[0].received_at)
-  if (!housing && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
+  if (!housing && !existingVolumeVisible && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
     <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
+    {existingVolume && <>
+      <p>国交省の既存住宅販売量指数は、個人の取得登記に基づく既存住宅取引量の季調指数（2010年平均＝100）です。同じ公表版の最新連続3か月平均を前年同期平均と比べます。標本件数・取引価格・前期比ではなく、欠測は補いません。</p>
+      {(nationalCondo !== null || southKantoCondo !== null) && <p>同期間の30㎡以上のマンションの前年同期比：{nationalCondo !== null && <>全国 <NumericText text={formatPct(nationalCondo, { sign: true })} /></>}{nationalCondo !== null && southKantoCondo !== null && '、'}{southKantoCondo !== null && <>南関東圏 <NumericText text={formatPct(southKantoCondo, { sign: true })} /></>}。</p>}
+    </>}
     {householdComparison && <p>世帯消費動向指数（CTIミクロ）は総世帯一世帯当たりの実質消費支出・季調値（2025年＝100）です。世帯数の変化を含む総消費や供給側の消費活動指数とは異なります。図は最初の共通観測月を100とした変化で、異なる原指数の水準は比較しません。最新の共通終了月までの連続3か月平均と、その直前3か月平均を比較し、欠測は補いません。</p>}
     <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
     {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
@@ -164,13 +188,14 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
     })}
     {householdLatest && <p>総務省・CTIミクロ（e-Stat）：原指数 {indexNumber.format(householdLatest.value)}（<time dateTime={householdLatest.observed_at}>{monthLabel(householdLatest.observed_at)}</time>）、比較範囲の最新観測の保存受領 <time dateTime={householdLatest.received_at}>{formatJstDateTime(householdLatest.received_at)}</time></p>}
     {housingReceipt && <p>国交省・住宅着工統計（e-Stat）：表示期間中の最終保存受領 <time dateTime={housingReceipt}>{formatJstDateTime(housingReceipt)}</time></p>}
+    {existingVolume && <p>国交省・既存住宅販売量指数：公表 <time dateTime={existingVolume.published_on}>{existingVolume.published_on}</time>、保存受領 <time dateTime={existingVolume.received_at}>{formatJstDateTime(existingVolume.received_at)}</time>。</p>}
     {property && <p>BIS・住宅価格指数：最新観測の保存受領 <time dateTime={property.latest.received_at}>{formatJstDateTime(property.latest.received_at)}</time></p>}
     {loans && <p>日銀・新規長期貸出約定平均金利：最新観測の保存受領 <time dateTime={loans.latest.received_at}>{formatJstDateTime(loans.latest.received_at)}</time></p>}
     <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4 divide-y">
       {consumption.points.length > 0 && <Consumption activity={consumption} comparison={householdComparison} />}
-      {(housing || property) && <div className="grid min-w-0 gap-3 pb-3"><Housing observation={housing} />{property && <ResidentialPrice observation={property} />}</div>}
+      {(housing || existingVolumeVisible || property) && <div className="grid min-w-0 gap-3 pb-3"><Housing observation={housing} />{existingVolume && <ExistingHousingVolume observation={existingVolume} />}{property && <ResidentialPrice observation={property} />}</div>}
       {(hasRates || loans) && <div className="grid min-w-0 gap-2">
         <h3 className="type-heading">金利</h3>
         {hasRates && <>

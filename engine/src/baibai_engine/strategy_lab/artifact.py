@@ -74,7 +74,7 @@ class _StrategyContent(BaseModel):
         extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
     )
 
-    schema_version: Literal[6]
+    schema_version: Literal[7]
     map_revision: str
     objective: str
     map: tuple[StrategyStage, ...]
@@ -187,10 +187,13 @@ class StrategyView(_StrategyContent):
 
     @model_validator(mode="after")
     def _validate_publication_time(self) -> Self:
-        if self.market_observation is not None and any(
-            point.received_at > self.published_at for point in self.market_observation.all_points()
-        ):
-            raise ValueError("strategy publication precedes its economic observation receipts")
+        if self.market_observation is not None:
+            volume = self.market_observation.existing_housing_volume
+            if any(
+                point.received_at > self.published_at
+                for point in self.market_observation.all_points()
+            ) or (volume is not None and volume.received_at > self.published_at):
+                raise ValueError("strategy publication precedes its economic observation receipts")
         if any(
             result is not None and review is None
             for result, review in (
@@ -242,7 +245,7 @@ def build_strategy_artifact(
         else StrategyReviews(policy=None, discovery=None, price_observation=None)
     )
     content = {
-        "schema_version": 6,
+        "schema_version": 7,
         "map_revision": strategy_map.revision,
         "objective": strategy_map.objective,
         "map": [stage.model_dump(mode="json") for stage in strategy_map.stages],
