@@ -38,6 +38,9 @@ _WC_EFFECT_KEYS = (
 _AFTER_CAPEX_EXCLUDING_THREE_WC = (
     "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
 )
+_AFTER_PPE_EXCLUDING_THREE_WC = (
+    "operating_cash_flow_after_ppe_excluding_receivables_inventory_payables_effect"
+)
 _WC_TIMING_NOTE = (
     "売上債権（契約資産との合算開示を含む）・棚卸資産・仕入債務の3項目の報告済み増減額を除いた感応度も示す。"
     "その他の運転資金・税・一時要因は未調整であり、継続的な現金創出額の推定ではない。"
@@ -204,7 +207,10 @@ def _reported_lease_adjustment(
 
 
 def _reported_three_wc_timing_sensitivity(
-    amounts: dict[str, JsonValue], after_capex: float
+    amounts: dict[str, JsonValue],
+    after_capex: float,
+    *,
+    subtotal_key: str = _AFTER_CAPEX_EXCLUDING_THREE_WC,
 ) -> dict[str, float | int]:
     # Only same-filing known signed cash effects. Do not infer missing rows or
     # call this a full working-capital normalization. A release and a drain
@@ -220,7 +226,7 @@ def _reported_three_wc_timing_sensitivity(
         return {}
     return {
         "reported_receivables_inventory_payables_cash_effect": combined,
-        _AFTER_CAPEX_EXCLUDING_THREE_WC: adjusted,
+        subtotal_key: adjusted,
     }
 
 
@@ -370,6 +376,18 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                 "借入金・社債の元本は含めない。"
                 "維持投資額の推定・年率換算・FCF・分配余力ではない。"
             )
+        # The timing difference is still observable on the PPE-only subtotal.
+        # Keep missing intangible acquisition and any reported lease separate.
+        timing = _reported_three_wc_timing_sensitivity(
+            amounts, ocf - ppe, subtotal_key=_AFTER_PPE_EXCLUDING_THREE_WC
+        )
+        if timing:
+            result.update(timing)
+            result["interpretation"] = (
+                cast(str, result["interpretation"])
+                + ("無形固定資産の取得額は不明で未控除。" if not lease else "")
+                + _WC_TIMING_NOTE
+            )
     return {"reported_cash_after_ppe": result}
 
 
@@ -407,6 +425,7 @@ def reported_cash_flow_notes(
                         _AFTER_PPE_AND_INTANGIBLE,
                         _AFTER_REPORTED_LEASE,
                         _AFTER_CAPEX_EXCLUDING_THREE_WC,
+                        _AFTER_PPE_EXCLUDING_THREE_WC,
                     )
                     if any(key in note for note in cash_notes.values())
                 ]

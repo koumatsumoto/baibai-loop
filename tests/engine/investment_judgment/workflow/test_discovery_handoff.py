@@ -502,7 +502,6 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
         ("zero", 100, 40, 10, (0, 0, 0), (0, 50)),
         ("invalid", 100, 40, 10, (False, 2, -5), None),
         ("invalid_string", 100, 40, 10, ("1", 2, -5), None),
-        ("unknown_intangible", 100, 40, None, (10, 0, -5), None),
     ],
 )
 def test_named_cash_views_report_symmetric_three_line_timing_sensitivity(
@@ -542,14 +541,119 @@ def test_named_cash_views_report_symmetric_three_line_timing_sensitivity(
             assert note["operating_cash_flow_after_ppe_and_intangible"] == ocf - ppe - intangible
             assert "契約資産との合算開示を含む" in note["interpretation"]
             assert "継続的な現金創出額の推定ではない" in note["interpretation"]
+        assert (
+            "operating_cash_flow_after_ppe_excluding_receivables_inventory_payables_effect"
+            not in note
+        )
+
+
+@pytest.mark.parametrize(
+    ("doc_id", "ocf", "ppe", "effects", "lease", "expected"),
+    [
+        # Fixed 12/27 issuer-model observations, not annualized or full FCF.
+        # 9767: S100ZGQS; 7079: S100ZHAS; 550A: S100ZF0H; 7217: S100ZGM2.
+        (
+            "S100ZGQS",
+            344_481_000,
+            128_256_000,
+            (287_274_000, -9_729_000, -190_507_000),
+            -12_353_000,
+            (87_038_000, 129_187_000),
+        ),
+        (
+            "S100ZHAS",
+            673_754_000,
+            1_074_000,
+            (202_210_000, -4_093_000, -11_868_000),
+            -12_399_000,
+            (186_249_000, 486_431_000),
+        ),
+        (
+            "S100ZF0H",
+            201_124_000,
+            4_539_000,
+            (152_692_000, -1_805_000, -6_022_000),
+            None,
+            (144_865_000, 51_720_000),
+        ),
+        (
+            "S100ZGM2",
+            629_454_000,
+            227_677_000,
+            (-36_320_000, -91_324_000, 138_543_000),
+            None,
+            (10_899_000, 390_878_000),
+        ),
+        ("zero", 100, 40, (0, 0, 0), 0, (0, 60)),
+        ("negative_effects", 10, 40, (-10, -20, 5), -5, (-25, -5)),
+        ("missing_receivables", 100, 40, (None, 0, -5), -5, None),
+        ("missing_inventory", 100, 40, (10, None, -5), None, None),
+        ("missing_payables", 100, 40, (10, 0, None), None, None),
+        ("invalid", 100, 40, (False, 2, -5), None, None),
+        ("invalid_string", 100, 40, ("1", 2, -5), None, None),
+    ],
+)
+def test_ppe_only_cash_views_show_partial_three_line_timing_sensitivity(
+    tmp_path, capsys, doc_id, ocf, ppe, effects, lease, expected
+):
+    amounts = {
+        "operating_cash_flow": ocf,
+        "capex_ppe_reported": ppe,
+        "capex_intangible_reported": None,
+        "capex": None,
+        "free_cash_flow": None,
+        "ocf_receivables_cash_effect": effects[0],
+        "ocf_inventories_cash_effect": effects[1],
+        "ocf_payables_cash_effect": effects[2],
+        "financing_lease_repayments_cash_effect": lease,
+    }
+    financial = {
+        "financial": {
+            "edinet_reported_flows": {
+                "source_doc_id": doc_id,
+                "amount_unit": "JPY",
+                "period_kind": "interim",
+                "consolidation_basis": (
+                    "non_consolidated" if doc_id in ("S100ZHAS", "S100ZF0H") else "consolidated"
+                ),
+                "amounts": amounts,
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    effect_key = "reported_receivables_inventory_payables_cash_effect"
+    subtotal_key = "operating_cash_flow_after_ppe_excluding_receivables_inventory_payables_effect"
+    for view in [evidence, *packets]:
+        note = view["reported_cash_after_ppe"]
+        assert note["source_doc_id"] == doc_id
+        assert note["operating_cash_flow_after_ppe"] == ocf - ppe
+        assert "capex_intangible_reported" not in note
+        assert "operating_cash_flow_after_ppe_and_intangible" not in note
+        assert (
+            "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+            not in note
+        )
+        if lease is None:
+            assert "operating_cash_flow_after_ppe_and_lease_repayments" not in note
+        else:
+            assert note["operating_cash_flow_after_ppe_and_lease_repayments"] == ocf - ppe + lease
+        if expected is None:
+            assert effect_key not in note
+            assert subtotal_key not in note
+        else:
+            assert note[effect_key] == expected[0]
+            assert note[subtotal_key] == expected[1]
+            assert "無形固定資産の取得額は不明で未控除" in note["interpretation"]
+            assert "継続的な現金創出額の推定ではない" in note["interpretation"]
 
 
 @pytest.mark.parametrize(
     ("sector", "reason"), [("銀行業", "bank_funding_flows"), (None, "business_model_unverified")]
 )
 @pytest.mark.parametrize("missing_receivables", [False, True])
+@pytest.mark.parametrize("intangible", [None, 10])
 def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
-    tmp_path, capsys, sector, reason, missing_receivables
+    tmp_path, capsys, sector, reason, missing_receivables, intangible
 ):
     financial = {
         "financial": {
@@ -561,7 +665,7 @@ def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
                 "amounts": {
                     "operating_cash_flow": 100,
                     "capex_ppe_reported": 40,
-                    "capex_intangible_reported": 10,
+                    "capex_intangible_reported": intangible,
                     "ocf_receivables_cash_effect": None if missing_receivables else 10,
                     "ocf_inventories_cash_effect": 0,
                     "ocf_payables_cash_effect": -5,
@@ -570,7 +674,11 @@ def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
         }
     }
     evidence, packets = _read_named_cash_views(tmp_path, capsys, financial, sector=sector)
-    key = "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+    key = (
+        "operating_cash_flow_after_ppe_excluding_receivables_inventory_payables_effect"
+        if intangible is None
+        else "operating_cash_flow_after_ppe_and_intangible_excluding_receivables_inventory_payables_effect"
+    )
     for view in [evidence, *packets]:
         warning = view["cash_flow_warning"]
         assert warning["reason"] == reason
