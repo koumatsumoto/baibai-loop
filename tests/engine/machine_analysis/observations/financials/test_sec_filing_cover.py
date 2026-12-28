@@ -745,5 +745,17 @@ def test_active_dtd_malformed_xhtml_and_size_are_not_admitted(monkeypatch):
         _observe(replace(incomplete, body=cut, body_sha256=sha256(cut).hexdigest()))
         == "unusable_filing_original"
     )
-    monkeypatch.setattr(sec_filing_cover, "_MAX_BYTES", 1)
-    assert _observe(_capture()) == "unusable_filing_original"
+    original = _capture()
+    monkeypatch.setattr(sec_filing_cover, "SEC_ORIGINAL_MAX_BYTES", len(original.body))
+    assert isinstance(_observe(original), SecCoverSecurity)
+    monkeypatch.setattr(sec_filing_cover, "SEC_ORIGINAL_MAX_BYTES", len(original.body) - 1)
+    assert _observe(original) == "unusable_filing_original"
+
+
+def test_large_complete_primary_preserves_visible_cover_identity():
+    original = _capture()
+    body = original.body.replace(b"</body>", b"<!--" + b"x" * (16 * 1024 * 1024) + b"--></body>")
+    assert 16 * 1024 * 1024 < len(body) <= sec_filing_cover.SEC_ORIGINAL_MAX_BYTES
+    observed = _observe(replace(original, body=body, body_sha256=sha256(body).hexdigest()))
+    assert isinstance(observed, SecCoverSecurity)
+    assert (observed.symbol, observed.common_stock) == ("ABC.A", True)

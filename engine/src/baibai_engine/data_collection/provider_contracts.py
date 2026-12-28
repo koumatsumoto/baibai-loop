@@ -1,9 +1,13 @@
-"""Economic source acquisition capabilities and publication-date metadata."""
+"""Source acquisition capabilities and original-data contracts."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+
+# Complete, unencoded original size shared by SEC capture, storage and readers.
+# This is our finite buffer limit, not a statement of SEC coverage.
+SEC_ORIGINAL_MAX_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

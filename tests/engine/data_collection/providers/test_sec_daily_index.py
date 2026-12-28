@@ -197,7 +197,7 @@ def test_declared_source_may_be_octet_stream_and_old_company_names_may_be_latin1
 
 
 def test_unbounded_or_unreceived_bytes_are_not_a_complete_empty_index(monkeypatch):
-    monkeypatch.setattr(sec_edgar, "_MAX_BODY_BYTES", 24)
+    monkeypatch.setattr(sec_edgar, "SEC_ORIGINAL_MAX_BYTES", 24)
     receipt = _capture(_body(_QUARTER))
     assert receipt.transfer_failure == "body_limit"
     assert read_sec_daily_index(receipt, cutoff=_TIME) == "unusable_receipt"

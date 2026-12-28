@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.json import read_private
 from baibai_engine.storage.objects.r2 import (
@@ -31,7 +32,6 @@ SEC_INTAKE_CURRENT_KEY = _PREFIX + "current.json.zst"
 SEC_ORIGINAL_OBJECT_PREFIX = _PREFIX + "objects/"
 _MAX_CURRENT_BYTES = 16 * 1024 * 1024
 _MAX_EXPANDED_BYTES = 64 * 1024 * 1024
-_MAX_ORIGINAL_BYTES = 64 * 1024 * 1024
 _DIGEST = r"^[0-9a-f]{64}$"
 _NY = ZoneInfo("America/New_York")
 _REPRESENTATION_HEADERS = {
@@ -59,7 +59,7 @@ class SecRawReceipt(_Record):
     received_at: AwareDatetime
     status_code: Literal[200]
     body_sha256: _Sha256
-    size: Annotated[int, Field(gt=0, le=_MAX_ORIGINAL_BYTES)]
+    size: Annotated[int, Field(gt=0, le=SEC_ORIGINAL_MAX_BYTES)]
     attempt_id: UUID | None = None
     receipt_id: str | None = None
     headers: tuple[tuple[str, str], ...] = ()
@@ -187,10 +187,10 @@ def read_sec_original(
     store: VerifiedObjectMetadataReader, *, body_sha256: str, size: int | None = None
 ) -> bytes:
     """Reopen a fixed original even after the current checkpoint has advanced."""
-    if size is not None and (type(size) is not int or not 0 < size <= _MAX_ORIGINAL_BYTES):
+    if size is not None and (type(size) is not int or not 0 < size <= SEC_ORIGINAL_MAX_BYTES):
         raise ValueError("invalid SEC original size")
     found = store.get_verified_object(
-        _body_key(body_sha256), sha256=body_sha256, max_bytes=size or _MAX_ORIGINAL_BYTES
+        _body_key(body_sha256), sha256=body_sha256, max_bytes=size or SEC_ORIGINAL_MAX_BYTES
     )
     if found is None or (size is not None and len(found[0]) != size):
         raise LakePublishError("SEC original is missing or has the wrong size")

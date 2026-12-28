@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 from xml.etree import ElementTree as ET  # nosec B405
 
+from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
@@ -29,7 +30,6 @@ _XBRL = "{http://www.xbrl.org/2003/instance}"
 _XHTML = "{http://www.w3.org/1999/xhtml}"
 _NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 _CIK_SCHEME = "http://www.sec.gov/CIK"
-_MAX_BYTES = 16 * 1024 * 1024
 _DEI = re.compile(r"https?://xbrl\.sec\.gov/dei/[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?")
 _INERT_HTML_DOCTYPE = re.compile(r"<!DOCTYPE\s+html\s*>", re.IGNORECASE)
 _DECLARATION = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
@@ -268,7 +268,7 @@ def _read_filing_cover(
         or capture.status_code != 200
         or capture.complete is not True
         or capture.redirected is not False
-        or not (0 < len(capture.body) <= _MAX_BYTES)
+        or not (0 < len(capture.body) <= SEC_ORIGINAL_MAX_BYTES)
         or sha256(capture.body).hexdigest() != capture.body_sha256
     ):
         return "unusable_filing_original"
