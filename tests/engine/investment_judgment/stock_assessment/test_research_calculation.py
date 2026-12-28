@@ -247,6 +247,8 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
         hypothetical,
         "--target-d0-return-fraction",
         "0.1",
+        "--cash-period-return-fraction",
+        "0.01",
     ]
     assert workspace_cli.main([*command, *opts]) == 0
     draft_result = json.loads(capsys.readouterr().out)
@@ -294,6 +296,85 @@ def test_opportunity_fees_use_the_authored_quote_and_case_distribution(
     missing = tmp_path / "private-filename.json"
     assert workspace_cli.main(["calculate", "--opportunity-fees", str(missing), "30", "30"]) == 2
     assert capsys.readouterr() == ("", "error: could not read assessment JSON\n")
+
+
+@pytest.mark.parametrize(
+    ("ticker", "price", "terminal", "distribution", "cash_return", "minimum"),
+    [
+        # The December 28 reviewed 6061/9709 scenario coordinates, not new valuations.
+        ("6061", "2172", "2391.09", "13", "0", "2172.03209629"),
+        ("9709", "1225", "1301.76", "33", "0", "1199.27281846"),
+        # Synthetic boundaries: positive cash return without distributions, and distributions
+        # alone exceeding a negative cash-period return comparator.
+        ("1234", "100", "110", "0", "0.02", "102.61384152"),
+        ("1234", "100", "0", "95", "-0.1", "0"),
+    ],
+)
+def test_opportunity_minimum_terminal_price_to_match_cash(
+    tmp_path, capsys, ticker, price, terminal, distribution, cash_return, minimum
+):
+    path = tmp_path / "cash-comparison.json"
+    path.write_text(
+        json.dumps(
+            {
+                "market": "JP",
+                "currency": "JPY",
+                "ticker": ticker,
+                "share_class": "ordinary",
+                "quote_date": "2026-12-28",
+                "as_of": "2026-12-28",
+                "horizon_end": "2027-12-31",
+                "quote_price": price,
+                "author": "author",
+                "conclusion": "undetermined",
+                "rationale": "test case",
+                "countercase": "test case",
+                "revisit_when": "next filing",
+                "evidence": [{"label": "fixture"}],
+                "scenarios": [
+                    {"label": "center", "terminal_value": terminal, "distributions": distribution},
+                    {"label": "flat", "terminal_value": price, "distributions": distribution},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    original = path.read_bytes()
+    command = ["calculate", "--opportunity-fees", str(path), "30", "30"]
+    assert workspace_cli.main(command) == 0
+    original_stdout = capsys.readouterr().out
+    assert workspace_cli.main([*command, "--cash-period-return-fraction", cash_return]) == 0
+    comparison = json.loads(capsys.readouterr().out)
+    assert comparison.pop("cash_period_return_fraction") == cash_return
+    cash_terminal = Decimal(price) * Decimal("1.003") * (1 + Decimal(cash_return))
+    for row in comparison["scenarios"]:
+        threshold = Decimal(row.pop("minimum_terminal_price_to_match_cash"))
+        assert threshold.quantize(Decimal("0.00000001")) == Decimal(minimum)
+        received = threshold * Decimal("0.997") + Decimal(distribution)
+        if threshold:
+            assert abs(received - cash_terminal) < Decimal("1e-22")
+        else:
+            assert received >= cash_terminal
+    assert json.dumps(comparison, ensure_ascii=False, indent=2) + "\n" == original_stdout
+    assert path.read_bytes() == original
+    for invalid in ("-1", "NaN", "Infinity"):
+        assert workspace_cli.main([*command, "--cash-period-return-fraction", invalid]) == 2
+        error = capsys.readouterr()
+        assert not error.out
+        assert error.err.startswith("error: ")
+
+
+def test_cash_period_return_requires_opportunity_fees(tmp_path, capsys):
+    assert (
+        workspace_cli.main(
+            ["calculate", str(tmp_path / "not-read"), "--cash-period-return-fraction", "0"]
+        )
+        == 2
+    )
+    assert capsys.readouterr() == (
+        "",
+        "error: --cash-period-return-fraction requires --opportunity-fees\n",
+    )
 
 
 def test_target_return_requires_opportunity_fees(tmp_path, capsys):
