@@ -617,6 +617,23 @@ uv run baibai-jobs acquire-economic refresh \
   --all-history --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"
 ```
 
+国交省の[既存住宅販売量指数](https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000210.html)（`mlit-existing-housing-volume`）は明示取得専用の研究L1。着工戸数・住宅価格・企業の売上ではなく、個人が購入した既存住宅の所有権移転登記から作る2010年平均100の季節調整指数で、原サンプル件数とは分ける。2023年4月以降は月次公表。全国総合・全国マンション30㎡以上・南関東圏マンション30㎡以上の公表月次値だけを `read_volume_series` で原本から照会する。最新ページの公表日・対象月とExcelリンクを確認し、同リンクのXLSX全文、実受領時刻、取得元URL、ページ本文SHAを既存の経済document receiptに残す。改版は同じ公表日でも原本を保持し、過去の取得不能版・欠測・年次を補わない。照会時は受領時刻が調査締切以前であること、原本の対象月が同じであることを確認する。出典は国土交通省「既存住宅販売量指数」、[利用条件](https://www.mlit.go.jp/link.html)。
+
+カタログの `acquisition: on_demand` は日次グループ/次回取得入力に加えず、指定したsourceだけを手動取得する。必要な新公表版を確認した場合に限り、既存の[隔離DBとcanonical統合](#economic-first-history)で次を実行する。最新版より古い公表日を指定しても旧版の復元はしない。L2・選抜・評価・Webには自動採用しない。
+
+```bash
+uv run baibai-jobs acquire-economic refresh mlit-existing-housing-volume \
+  --all-history --end "${ASOF:?}" --db "${PRIVATE_SOURCE_DB:?}"
+```
+
+取得済みの固定経済DBからは、原本の公表日（JST）とUTCオフセット付きの受領締切を指定する。指定版の締切以前に実際に取得した最後の原本だけを、同じ3系列の値・原サンプル件数・セル位置・原本URL/SHA・受領時計と一緒にJSONで返す。原本がない、締切より後の受領しかない、指定版の原本が不正の場合も別版で補わない。通信、DB更新、L2登録はしない。
+
+```bash
+uv run --offline --no-sync baibai-jobs acquire-economic read mlit-existing-housing-volume \
+  --published-on "${MLIT_PUBLICATION_DATE:?}" --cutoff "${CUTOFF:?}" \
+  --db "${FIXED_INDICATORS_DB:?}"
+```
+
 日銀の[国内銀行・新規長期貸出約定平均金利](https://www.stat-search.boj.or.jp/ssi/mtshtml/ir04_m_1.html)（`boj-new-long-loan-rate`、IR04:DLLR2CIDBNL3、月次・年率%）は借換時の資金調達費用の感応を調べる研究用L1。[統計の定義](https://www.boj.or.jp/statistics/outline/exp/exyaku.htm)に従い、期間1年以上の円建て新規実行額（書替を含む）による加重平均で、企業・家計等が混在する。既存借入の適用金利、個社の借換条件、貸出審査・延滞・私募融資の観測ではない。大型案件で振れ、公表・改定も遅れるため、例えば12月3日更新版の最新観測は10月であり、観測月初を利用可能時刻としない。[新規sourceの初回全履歴](#economic-first-history)は、既存BOJの既定開始年1998年ではなく `uv run baibai-jobs acquire-economic refresh boj-new-long-loan-rate --start 1993-10-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"` で明示して統合する。[通常の経済公開owner](#経済単独公開と失敗再開)から新しいBOJ計画入力を発行・読戻す。初回の直近分との二重取得はしない。L2の指標registry・選抜・割安評価へ自動採用しない。
 
 日銀短観の中小企業・全産業・実績の[資金繰り判断DI](https://www.stat-search.boj.or.jp/ssi/mtshtml/co_q_7_en.html)（`boj-tankan-sme-funding-position`、CO:TK99F0000609GCQ03000）と[金融機関の貸出態度判断DI](https://www.stat-search.boj.or.jp/ssi/mtshtml/co_q_8.html)（`boj-tankan-sme-lending-attitude`、CO:TK99F0000612GCQ03000）を既存BOJ取得に含める研究用L1。ともに四半期・%ポイント。[定義](https://www.boj.or.jp/statistics/outline/exp/tk/extkre.htm)上、企業の資金繰り（「楽である」−「苦しい」）と企業からみた貸出態度（「緩い」−「厳しい」）の回答社数構成比の差であり、銀行の審査通過率、金利の水準、個社の現金や借入残高ではない。中小企業区分は2004年3月に常用雇用者数から資本金（2千万円以上1億円未満）へ変更されたため、それ以前と同一の母集団とはみなさない。例えば2020年6月は資金繰り−1・貸出態度+19、[2026年12月14日公表](https://www.boj.or.jp/statistics/tk/yoshi/tk2612.htm)は+8・+12。金利上昇と貸出制約・資金繰り悪化を分けて評価するための観測で、L2の指標registry・選抜・割安評価へ自動採用しない。

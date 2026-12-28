@@ -448,6 +448,11 @@ sources:
     provider: jquants_flows
     provider_series_id: ''
     source_url: https://jpx-jquants.com/ja/spec/eq-investor-types
+  mlit-existing-housing-volume:
+    provider: mlit_existing_housing
+    source_url: https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000210.html
+    frequency: monthly
+    acquisition: on_demand
   mof-jgbcm-all:
     frequency: daily
     provider: mof_jgb

@@ -7,23 +7,31 @@ import json
 import sqlite3
 import sys
 from collections.abc import Sequence
+from contextlib import closing
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from baibai_engine.cli.environment import load_project_env
-from baibai_engine.data_collection.acquisition.policy import acquisition_groups, source_policy
+from baibai_engine.data_collection.acquisition.policy import (
+    acquisition_group_sources,
+    acquisition_groups,
+)
 from baibai_engine.data_collection.acquisition.refresh import (
     SourceRefreshFailure,
     SourceRefreshSuccess,
     refresh_sources,
 )
-from baibai_engine.data_collection.catalog import load_sources
+from baibai_engine.data_collection.catalog import load_sources, require_source
+from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.store import (
     DEFAULT_DB_PATH,
     EconomicSchemaError,
+    open_read_only_connection,
+    validate_current_schema,
 )
+from baibai_engine.data_collection.transport.context import IndicatorsProviderError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,6 +40,13 @@ def build_parser() -> argparse.ArgumentParser:
     listing = commands.add_parser("list", help="list registered external economic sources")
     listing.add_argument("--format", choices=("text", "json"), default="text")
     commands.add_parser("groups", help="list shared provider/rate acquisition groups as JSON")
+    reading = commands.add_parser(
+        "read", help="read a named retained source publication without acquisition"
+    )
+    reading.add_argument("source_id")
+    reading.add_argument("--published-on", required=True, type=date.fromisoformat)
+    reading.add_argument("--cutoff", required=True, type=datetime.fromisoformat)
+    reading.add_argument("--db", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
     refresh.add_argument("--group", choices=acquisition_groups())
@@ -61,14 +76,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"{source.source_id}\t{source.provider}\t{source.frequency}\t{source.source_url}"
                     )
             return 0
+        if args.command == "read":
+            source = require_source(args.source_id)
+            if source.provider != "mlit_existing_housing":
+                raise ValueError("no native publication reader for the requested source")
+            with closing(open_read_only_connection(args.db)) as connection:
+                validate_current_schema(connection)
+                connection.execute("BEGIN")
+                result = read_saved_volume_series(
+                    connection,
+                    source_id=source.source_id,
+                    published_on=args.published_on,
+                    cutoff=args.cutoff,
+                )
+            print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+            return 0
         load_project_env()
         source_ids = args.source_ids
         if args.group:
-            members = [
-                source.source_id
-                for source in load_sources().values()
-                if source_policy(source).acquisition_group == args.group
-            ]
+            members = [source.source_id for source in acquisition_group_sources(args.group)]
             if any(source_id not in members for source_id in source_ids):
                 raise ValueError("selected source does not belong to the acquisition group")
             source_ids = source_ids or members
@@ -84,7 +110,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 end=args.end,
                 recent=args.recent,
             )
-    except (OSError, sqlite3.Error, ValueError, EconomicSchemaError) as error:
+    except (
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        EconomicSchemaError,
+        IndicatorsProviderError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     failures = []

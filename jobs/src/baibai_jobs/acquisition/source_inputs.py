@@ -11,11 +11,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from baibai_engine.data_collection.acquisition.policy import (
+    acquisition_group_sources,
+    retains_all_returned_periods,
+)
+from baibai_engine.data_collection.acquisition.policy import (
     acquisition_groups as economic_acquisition_groups,
 )
-from baibai_engine.data_collection.acquisition.policy import retains_all_returned_periods
 from baibai_engine.data_collection.acquisition.policy import source_policy as economic_source_policy
-from baibai_engine.data_collection.catalog import load_sources as load_economic_sources
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_pmi_input,
 )
@@ -122,11 +124,9 @@ def publish_input(
         else:
             source_ids = sorted(
                 source.source_id
-                for source in load_economic_sources().values()
-                if economic_source_policy(source).acquisition_group
-                == group.removeprefix("economic-")
+                for source in acquisition_group_sources(group.removeprefix("economic-"))
                 # Neither a complete archive nor a current page needs old seed rows.
-                and not retains_all_returned_periods(source)
+                if not retains_all_returned_periods(source)
                 and not economic_source_policy(source).current_only
             )
             if group == "economic-spglobal_pmi":

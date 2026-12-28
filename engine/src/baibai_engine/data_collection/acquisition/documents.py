@@ -5,6 +5,7 @@ from datetime import date
 
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.providers.matsui.margin import MatsuiMarginSource
+from baibai_engine.data_collection.providers.mlit_existing_housing import MlitExistingHousingSource
 from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSource
 from baibai_engine.data_collection.providers.tsr.bankruptcies import TsrBankruptciesSource
 from baibai_engine.data_collection.receipts.native_sources.documents import (
@@ -34,6 +35,10 @@ def fetch_source_documents(
     elif source.provider == "tsr_bankruptcies":
         yield TsrBankruptciesSource().fetch_document(
             source, session=context.session, context=context
+        )
+    elif source.provider == "mlit_existing_housing":
+        yield MlitExistingHousingSource().fetch_document(
+            source, end=end, session=context.session, context=context
         )
     elif source.provider == "matsui_margin":
         # This is a current page, never a day-by-day history traversal.

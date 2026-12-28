@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from baibai_engine.primitives.yaml import strict_safe_load
 
-DOCUMENT_PROVIDERS = frozenset({"spglobal_pmi", "tsr_bankruptcies", "matsui_margin"})
+DOCUMENT_PROVIDERS = frozenset(
+    {"spglobal_pmi", "tsr_bankruptcies", "matsui_margin", "mlit_existing_housing"}
+)
 
 SOURCE_CATALOG = Path(__file__).with_suffix(".yaml")
 
@@ -19,6 +22,7 @@ class SourceDefinition:
     source_url: str
     frequency: str
     provider_series_id: str = ""
+    acquisition: Literal["daily", "on_demand"] = "daily"
 
 
 def load_sources(path: Path = SOURCE_CATALOG) -> dict[str, SourceDefinition]:
@@ -39,6 +43,9 @@ def load_sources(path: Path = SOURCE_CATALOG) -> dict[str, SourceDefinition]:
         code = entry.get("provider_series_id", "")
         if not isinstance(code, str):
             raise ValueError(f"economic source {source_id} has an invalid provider series code")
+        acquisition = entry.get("acquisition", "daily")
+        if acquisition not in ("daily", "on_demand"):
+            raise ValueError(f"economic source {source_id} has an invalid acquisition mode")
         if fields["provider"] == "derived":
             raise ValueError("a derived calculation is not an external collection source")
         result[source_id] = SourceDefinition(
@@ -47,6 +54,7 @@ def load_sources(path: Path = SOURCE_CATALOG) -> dict[str, SourceDefinition]:
             source_url=fields["source_url"],
             frequency=fields["frequency"],
             provider_series_id=code,
+            acquisition=acquisition,
         )
     return result
 

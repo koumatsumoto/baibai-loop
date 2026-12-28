@@ -14,12 +14,14 @@ from zoneinfo import ZoneInfo
 
 from baibai_engine.cli.environment import load_project_env
 from baibai_engine.data_collection.acquisition.policy import (
+    acquisition_group_sources,
+)
+from baibai_engine.data_collection.acquisition.policy import (
     acquisition_groups as economic_acquisition_groups,
 )
 from baibai_engine.data_collection.acquisition.policy import (
     explicit_recovery_ranges as economic_explicit_recovery_ranges,
 )
-from baibai_engine.data_collection.acquisition.policy import source_policy as economic_source_policy
 from baibai_engine.data_collection.acquisition.refresh import (
     SourceRefreshFailure as EconomicSourceRefreshFailure,
 )
@@ -60,11 +62,7 @@ from baibai_jobs.schedule import acquisition_target_date
 
 
 def selected_sources(group: str, source_id: str = "") -> list[str]:
-    members = sorted(
-        source.source_id
-        for source in load_economic_sources().values()
-        if economic_source_policy(source).acquisition_group == group
-    )
+    members = [source.source_id for source in acquisition_group_sources(group)]
     if not members or (source_id and source_id not in members):
         raise ValueError("source must belong to the selected acquisition group")
     return [source_id] if source_id else members
