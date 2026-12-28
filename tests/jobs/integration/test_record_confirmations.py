@@ -322,13 +322,13 @@ def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(tmp_
     accept = publication.accept_rechecks
     merge = publication.merge_confirmations
 
-    def accept_with_competing_writer(*args):
+    def accept_with_competing_writer(*args, **kwargs):
         with (
             closing(sqlite3.connect(local, timeout=0)) as writer,
             pytest.raises(sqlite3.OperationalError, match="locked"),
         ):
             writer.execute("BEGIN IMMEDIATE")
-        return accept(*args)
+        return accept(*args, **kwargs)
 
     def fail_final_state(connection, *args, **kwargs):
         merge(connection, *args, **kwargs)

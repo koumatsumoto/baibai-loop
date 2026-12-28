@@ -1,5 +1,6 @@
 """Scoped native receipts keep their actual clock without a full-source proof."""
 
+import shutil
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from tests.helpers.provider_fixtures import _FakeResponse
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
+    confirm_snapshot,
     validate_collection_confirmations,
 )
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
@@ -17,6 +19,7 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import (
     accept_rechecks,
     export_receipts,
 )
+from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_unchanged
 from baibai_engine.data_collection.receipts.native_sources.records import (
     read_snapshots,
     store_snapshot,
@@ -160,6 +163,92 @@ def test_legacy_exact_replay_does_not_rewind_confirmation_or_lose_raw(tmp_path):
             "SELECT 1 FROM economic_source_records WHERE fetched_at=?",
             ((STAMP + timedelta(hours=2)).isoformat(timespec="microseconds"),),
         ).fetchone()
+
+
+def test_full_copy_reconcile_does_not_materialize_confirmation_for_untouched_receipts(tmp_path):
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    untouched_empty = DAY - timedelta(days=1)
+    receive(canonical, "A", 0)
+    receive(canonical, None, 0, day=untouched_empty)
+    shutil.copyfile(canonical, local)
+    receive(local, "new", 1, source_id="nikkei-per")
+    reconcile_stores(canonical, local)
+
+    # A full local copy is not a recheck of its existing canonical dates.
+    assert current(local) == current(canonical)
+    assert current(local, day=untouched_empty) == current(canonical, day=untouched_empty)
+    assert current(local)[1] is None
+    assert current(local, day=untouched_empty)[1] is None
+    new = current(local, source_id="nikkei-per")
+    assert new[0].records[0]["weighted_text"] == "new"
+    assert new[1][0] == new[1][1] == (STAMP + timedelta(hours=1)).isoformat(timespec="microseconds")
+    assert verify_stores(canonical, local) is None
+
+    # A later full-copy publication must still carry a real explicit recheck.
+    shutil.copyfile(local, canonical)
+    with closing(initialize_database(local)) as connection, connection:
+        assert not confirm_snapshot(
+            connection,
+            source_id=SOURCE,
+            observed_at=DAY,
+            fetched_at=STAMP + timedelta(hours=2),
+            records=[{"weighted_text": "A", "index_based_text": "2.80"}],
+        )
+    reconcile_stores(canonical, local)
+    row, state = current(local)
+    assert row.fetched_at == STAMP
+    assert state == (
+        (STAMP + timedelta(hours=2)).isoformat(timespec="microseconds"),
+        STAMP.isoformat(timespec="microseconds"),
+    )
+    assert current(local, day=untouched_empty)[1] is None
+
+
+def test_full_copy_reconcile_accepts_changed_receipt_and_rejects_conflicting_identity(tmp_path):
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, "A", 0)
+    shutil.copyfile(canonical, local)
+    receive(local, "B", 1)
+    receive(local, "A", 2)
+    reconcile_stores(canonical, local)
+    row, state = current(local)
+    assert row.records[0]["weighted_text"] == "A"
+    assert row.fetched_at == STAMP + timedelta(hours=2)
+    assert state[0] == state[1] == row.fetched_at.isoformat(timespec="microseconds")
+
+    conflict = tmp_path / "conflict"
+    receive(conflict, "different", 0)
+    before = conflict.read_bytes()
+    with pytest.raises(MergeError, match="conflicting economic receipt identity"):
+        reconcile_stores(canonical, conflict)
+    assert conflict.read_bytes() == before
+
+
+def test_full_copy_reconcile_keeps_newer_same_payload_as_actual_confirmation(tmp_path):
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, "A", 0)
+    shutil.copyfile(canonical, local)
+    token = retain_unchanged.set(True)
+    try:
+        receive(local, "A", 1)
+    finally:
+        retain_unchanged.reset(token)
+    reconcile_stores(canonical, local)
+    row, state = current(local)
+    assert row.fetched_at == STAMP
+    assert state == (
+        (STAMP + timedelta(hours=1)).isoformat(timespec="microseconds"),
+        STAMP.isoformat(timespec="microseconds"),
+    )
+
+
+def test_partial_handoff_keeps_existing_confirmation_convention(tmp_path):
+    canonical, raw = tmp_path / "canonical", tmp_path / "raw"
+    receive(canonical, "A", 0)
+    receive(raw, "A", 0)
+    assert current(canonical)[1] is None
+    assert not apply(raw, canonical, tmp_path / "accepted")["late_recovery_required"]
+    assert current(canonical)[1] == (STAMP.isoformat(timespec="microseconds"),) * 2
 
 
 @pytest.mark.parametrize("damage", ["missing", "digest", "clock"])

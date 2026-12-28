@@ -181,7 +181,7 @@ def reconcile_stores(
                         source_ids=sorted(other_sources),
                         since=datetime.min.replace(tzinfo=UTC),
                     )
-                result = accept_rechecks(received, candidate, accepted)
+                result = accept_rechecks(received, candidate, accepted, full_store_copy=True)
                 late = result["late_recovery_required"]
                 assert isinstance(late, list)
                 unresolved = []
