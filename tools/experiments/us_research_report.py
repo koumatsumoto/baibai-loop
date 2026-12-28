@@ -20,8 +20,10 @@ from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 from httpx2 import HTTPTransport
+from tools.experiments.sec_filing_fact_fragments import read_fact_fragments
 from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_capture
 
+from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_auctions import (
     NasdaqOfficialCloseQuery,
@@ -39,6 +41,7 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     read_fixed_alpaca_sip_day,
 )
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
+from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research import (
     CloseProof,
@@ -98,6 +101,69 @@ def _transfer_time(stamp: object) -> datetime:
     ):
         raise ValueError("receipt requires an exact transfer time")
     return datetime.fromisoformat(stamp)
+
+
+def _local_filing_facts(
+    path: Path,
+    *,
+    concepts: tuple[str, ...],
+    period_start: date | None,
+    period_end: date,
+    checked_at: datetime,
+) -> dict[str, object]:
+    # A local packet previously written by sec-filing. Recheck its exact body;
+    # this read cannot establish a new source receipt or consult the provider.
+    if path.stat().st_size > 6 * SEC_ORIGINAL_MAX_BYTES + 16384:
+        raise ValueError("local SEC filing packet exceeds its size bound")
+    packet = _read(path)
+    expected = {
+        "issuer_cik",
+        "accession",
+        "period_end",
+        "source_url",
+        "accepted_at",
+        "received_at",
+        "body_sha256",
+        "original_html",
+    }
+    if (
+        not isinstance(packet, dict)
+        or set(packet) != expected
+        or any(not isinstance(value, str) for value in packet.values())
+    ):
+        raise ValueError("invalid local SEC filing packet")
+    accepted, received = (
+        _transfer_time(packet["accepted_at"]),
+        _transfer_time(packet["received_at"]),
+    )
+    query = SecFilingDocumentQuery(
+        packet["issuer_cik"], packet["accession"], packet["source_url"].rsplit("/", 1)[-1]
+    )
+    body = packet["original_html"].encode("utf-8")
+    if (
+        query.issuer_cik != packet["issuer_cik"]
+        or query.url != packet["source_url"]
+        or date.fromisoformat(packet["period_end"]).isoformat() != packet["period_end"]
+        or not accepted <= received <= checked_at
+        or sha256(body).hexdigest() != packet["body_sha256"]
+    ):
+        raise ValueError("local SEC filing identity or original mismatch")
+    return {
+        "source": {key: value for key, value in packet.items() if key != "original_html"},
+        "selection": {
+            "qnames": concepts,
+            "period_start": period_start,
+            "period_end": period_end,
+            "period_kind": "instant" if period_start is None else "duration",
+        },
+        "reported_fragments": read_fact_fragments(
+            body,
+            issuer_cik=query.issuer_cik,
+            concepts=concepts,
+            period_start=period_start,
+            period_end=period_end,
+        ),
+    }
 
 
 def _sip_proof(draft: ReportDraft, paths: list[Path] | None) -> SipCloseProof | None:
@@ -390,6 +456,14 @@ def build_parser() -> _Parser:
         required=True,
         help="new private JSON with the original HTML and citation",
     )
+    fragments = commands.add_parser(
+        "sec-filing-facts", help="read literal iXBRL facts from a previously saved private filing"
+    )
+    fragments.add_argument("--filing", required=True, type=Path)
+    fragments.add_argument("--concept", required=True, action="append")
+    fragments.add_argument("--period-end", required=True, type=date.fromisoformat)
+    fragments.add_argument("--period-start", type=date.fromisoformat)
+    fragments.add_argument("--output", required=True, type=Path)
     peer_guidance = "同業比較の手順: docs/reference/stock-assessment.md#peer-valuation"
     draft_digest_command = commands.add_parser("draft-digest", epilog=peer_guidance)
     draft_digest_command.add_argument("draft", type=Path)
@@ -551,6 +625,18 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             )
             stage = "retained SEC output"
             write_private_bytes_new(args.output, (filing_json + "\n").encode())
+        elif args.command == "sec-filing-facts":
+            stage = "local SEC filing facts"
+            if os.path.lexists(args.output):
+                raise FileExistsError("use a new private output")
+            found = _local_filing_facts(
+                args.filing,
+                concepts=tuple(args.concept),
+                period_start=args.period_start,
+                period_end=args.period_end,
+                checked_at=checked_time(),
+            )
+            write_private_bytes_new(args.output, (canonical_json(found) + "\n").encode())
         elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
             # 暦の入力不備を、保存した日足の読取障害と取り違えないようにする。
