@@ -2,20 +2,46 @@
 
 import socket
 import stat
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import pytest
 from tests.engine.strategy_lab.test_artifact import review_for
 from tests.engine.strategy_lab.test_discovery_method import example
 from tests.engine.strategy_lab.test_discovery_method import fixed as method_fixed
+from tests.engine.strategy_lab.test_historical_price import _input
 from tests.engine.strategy_lab.test_source import sample
 
 from baibai_engine.cli.strategy import main
 from baibai_engine.primitives.json import encode_json
-from baibai_engine.strategy_lab.artifact import StrategyReviews, decode_artifact
+from baibai_engine.strategy_lab.artifact import (
+    StrategyReviews,
+    artifact_bytes,
+    build_strategy_artifact,
+    decode_artifact,
+    publish_strategy_view,
+)
 from baibai_engine.strategy_lab.comparison import StrategyPolicy, StrategyProposal, compare_strategy
-from baibai_engine.strategy_lab.definition import initial_research_proposal
+from baibai_engine.strategy_lab.definition import (
+    StrategyMap,
+    current_strategy_map,
+    initial_research_proposal,
+)
 from baibai_engine.strategy_lab.discovery_method import compare_discovery_method
-from baibai_engine.strategy_lab.source import StrategyBindingPlan, read_strategy_input
+from baibai_engine.strategy_lab.historical_price import (
+    HistoricalPriceInput,
+    observe_historical_prices,
+)
+from baibai_engine.strategy_lab.market_observation import (
+    MarketObservation,
+    MarketPoint,
+    MarketSeries,
+)
+from baibai_engine.strategy_lab.source import (
+    StrategyBindingPlan,
+    bind_strategy_input,
+    read_strategy_input,
+)
 
 
 def test_private_bind_and_build_is_repeatable_and_never_reads_network(
@@ -121,13 +147,6 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
     assert reviewed.discovery_comparison == combined.discovery_comparison
     assert reviewed.generation != combined.generation
 
-    from tests.engine.strategy_lab.test_historical_price import _input
-
-    from baibai_engine.strategy_lab.historical_price import (
-        HistoricalPriceInput,
-        observe_historical_prices,
-    )
-
     observation = HistoricalPriceInput.model_validate(_input())
     observation_result = observe_historical_prices(observation)
     observation_path, all_reviews_path, full_out = (
@@ -224,6 +243,182 @@ def test_private_bind_and_build_is_repeatable_and_never_reads_network(
         == 2
     )
     assert not rejected_path.exists()
+    assert capsys.readouterr().out == ""
+
+
+def _market_observation(value, digest):
+    return MarketObservation(
+        as_of=date(2026, 1, 3),
+        economic_sha256=digest * 64,
+        series=(
+            MarketSeries(
+                series_id="jp.real_consumption",
+                unit="index",
+                points=(
+                    MarketPoint(
+                        observed_at=date(2026, 1, 1),
+                        value=value,
+                        received_at=datetime(2026, 1, 2, tzinfo=UTC),
+                    ),
+                ),
+            ),
+            MarketSeries(series_id="jp.policy_rate", unit="percent", points=()),
+            MarketSeries(series_id="jp.10y", unit="percent", points=()),
+        ),
+        household_consumption=None,
+        housing_starts=None,
+        existing_housing_volume=None,
+        residential_price=None,
+        new_long_term_loan_rate=None,
+    )
+
+
+def test_base_artifact_updates_only_observation_and_matches_explicit_build(tmp_path, monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("offline strategy preparation accessed the network")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
+    reviewed, serving, receipt, scope, bindings = sample()
+    fixed = bind_strategy_input(
+        reviewed, serving, receipt=receipt, scope=scope, role_bindings=bindings
+    )
+    proposal = initial_research_proposal().model_copy(
+        update={"change_reason": "Synthetic alternative"}
+    )
+    result = compare_strategy(fixed.subjects, proposal, fixed.scope)
+    discovery = method_fixed(case=example())
+    historical = HistoricalPriceInput.model_validate(_input())
+    reviews = StrategyReviews(
+        policy=review_for(result),
+        discovery=review_for(compare_discovery_method(discovery)),
+        price_observation=review_for(observe_historical_prices(historical)),
+    )
+    old_market, new_market = _market_observation(100, "a"), _market_observation(101, "b")
+
+    def write(name, value):
+        path = tmp_path / name
+        path.write_text(encode_json(value.model_dump(mode="json")))
+        return str(path)
+
+    old_market_path = write("old-market", old_market)
+    new_market_path = write("new-market", new_market)
+    explicit = [
+        "build",
+        "--input",
+        write("fixed", fixed),
+        "--proposal",
+        write("proposal", proposal),
+        "--discovery-input",
+        write("discovery", discovery),
+        "--price-observation-input",
+        write("historical", historical),
+        "--reviews",
+        write("reviews", reviews),
+    ]
+    base_path, explicit_out, reentry_out, same_out = (
+        tmp_path / name for name in ("base", "explicit-new", "reentry-new", "reentry-same")
+    )
+    assert main([*explicit, "--market-observation", old_market_path, "--out", str(base_path)]) == 0
+    base_bytes = base_path.read_bytes()
+    base = decode_artifact(base_bytes)
+    assert (
+        main([*explicit, "--market-observation", new_market_path, "--out", str(explicit_out)]) == 0
+    )
+    reentry = ["build", "--base-artifact", str(base_path), "--market-observation"]
+    assert main([*reentry, new_market_path, "--out", str(reentry_out)]) == 0
+    assert reentry_out.read_bytes() == explicit_out.read_bytes()
+    updated = decode_artifact(reentry_out.read_bytes())
+    unchanged = {"generation", "market_observation"}
+    assert updated.model_dump(exclude=unchanged) == base.model_dump(exclude=unchanged)
+    assert updated.market_observation == new_market
+    assert updated.generation != base.generation
+    assert stat.S_IMODE(reentry_out.stat().st_mode) == 0o600
+    assert main([*reentry, old_market_path, "--out", str(same_out)]) == 0
+    assert same_out.read_bytes() == base_bytes
+    assert base_path.read_bytes() == base_bytes
+
+
+def test_base_artifact_does_not_replace_map_with_current_map(tmp_path):
+    current = current_strategy_map()
+    retained_map = StrategyMap(
+        revision="retained-synthetic-map",
+        objective="Retained synthetic intent",
+        stages=current.stages,
+    )
+    base = build_strategy_artifact(retained_map, None, None)
+    market = _market_observation(100, "a")
+    before, observation, output = (tmp_path / name for name in ("base", "market", "output"))
+    before.write_bytes(artifact_bytes(base))
+    observation.write_text(encode_json(market.model_dump(mode="json")))
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(before),
+                "--market-observation",
+                str(observation),
+                "--out",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    expected = build_strategy_artifact(retained_map, None, None, market_observation=market)
+    assert output.read_bytes() == artifact_bytes(expected)
+
+
+def test_base_artifact_rejects_mixed_inputs_old_schema_and_serving_view(tmp_path, capsys):
+    base = build_strategy_artifact(current_strategy_map(), None, None)
+    before, market, old, serving, rejected = (
+        tmp_path / name for name in ("base", "market", "old-schema", "serving", "rejected")
+    )
+    before.write_bytes(artifact_bytes(base))
+    market.write_text(encode_json(_market_observation(100, "a").model_dump(mode="json")))
+    old.write_text(encode_json({**base.model_dump(mode="json"), "schema_version": 6}))
+    serving.write_bytes(
+        artifact_bytes(publish_strategy_view(base, now=datetime(2026, 1, 3, tzinfo=UTC)))
+    )
+    root = ["build", "--base-artifact", str(before), "--out", str(rejected)]
+    with pytest.raises(SystemExit) as error:
+        main([*root, "--input", "unread", "--market-observation", str(market)])
+    assert error.value.code == 2
+    assert main(root) == 2
+    for flag in ("--proposal", "--discovery-input", "--price-observation-input", "--reviews"):
+        assert main([*root, "--market-observation", str(market), flag, "unread"]) == 2
+    for wrong in (old, serving):
+        assert (
+            main(
+                [
+                    "build",
+                    "--base-artifact",
+                    str(wrong),
+                    "--market-observation",
+                    str(market),
+                    "--out",
+                    str(rejected),
+                ]
+            )
+            == 2
+        )
+    # The existing private output policy also prevents replacing the base file.
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(before),
+                "--market-observation",
+                str(market),
+                "--out",
+                str(before),
+            ]
+        )
+        == 2
+    )
+    assert not rejected.exists()
+    assert before.read_bytes() == artifact_bytes(base)
     assert capsys.readouterr().out == ""
 
 

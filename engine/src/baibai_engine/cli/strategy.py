@@ -12,7 +12,11 @@ from pathlib import Path
 from baibai_engine.primitives.json import encode_json, unique_json_object
 from baibai_engine.storage.filesystem import write_private_bytes_new
 from baibai_engine.strategy_lab.comparison import StrategyProposal, compare_strategy
-from baibai_engine.strategy_lab.definition import current_strategy_map, initial_research_proposal
+from baibai_engine.strategy_lab.definition import (
+    StrategyMap,
+    current_strategy_map,
+    initial_research_proposal,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,7 +41,13 @@ def build_parser() -> argparse.ArgumentParser:
     build = commands.add_parser(
         "build", help="compare a proposed rule and create a private artifact"
     )
-    build.add_argument("--input", required=True, type=Path, help="validated private StrategyInput")
+    base = build.add_mutually_exclusive_group(required=True)
+    base.add_argument("--input", type=Path, help="validated private StrategyInput")
+    base.add_argument(
+        "--base-artifact",
+        type=Path,
+        help="current-schema private StrategyArtifact; update only its market observation",
+    )
     build.add_argument("--proposal", type=Path, help="explicit finite StrategyProposal JSON")
     build.add_argument(
         "--discovery-input", type=Path, help="fixed private DiscoveryMethodInput JSON"
@@ -89,42 +99,67 @@ def _build(args: argparse.Namespace) -> None:
         StrategyReviews,
         artifact_bytes,
         build_strategy_artifact,
+        decode_artifact,
     )
     from baibai_engine.strategy_lab.discovery_method import DiscoveryMethodInput
     from baibai_engine.strategy_lab.historical_price import read_historical_price_input
     from baibai_engine.strategy_lab.market_observation import read_market_observation_input
     from baibai_engine.strategy_lab.source import read_strategy_input
 
-    fixed = read_strategy_input(args.input)
-    proposal = (
-        initial_research_proposal()
-        if args.proposal is None
-        else StrategyProposal.model_validate(
-            json.loads(args.proposal.read_bytes(), object_pairs_hook=unique_json_object)
+    reviews: StrategyReviews | None
+    if args.base_artifact is not None:
+        if args.market_observation is None or any(
+            value is not None
+            for value in (
+                args.proposal,
+                args.discovery_input,
+                args.price_observation_input,
+                args.reviews,
+            )
+        ):
+            raise ValueError("a base artifact can only replace its market observation")
+        base = decode_artifact(args.base_artifact.read_bytes())
+        strategy_map = StrategyMap(
+            revision=base.map_revision, objective=base.objective, stages=base.map
         )
-    )
-    result = compare_strategy(fixed.subjects, proposal, fixed.scope)
-    discovery = (
-        DiscoveryMethodInput.model_validate(
-            json.loads(args.discovery_input.read_bytes(), object_pairs_hook=unique_json_object)
+        fixed, result = base.source_input, base.experiment
+        discovery, observation, reviews = (
+            base.discovery_input,
+            base.price_observation_input,
+            base.reviews,
         )
-        if args.discovery_input is not None
-        else None
-    )
-    observation = (
-        read_historical_price_input(args.price_observation_input)
-        if args.price_observation_input is not None
-        else None
-    )
-    reviews = (
-        StrategyReviews.model_validate(
-            json.loads(args.reviews.read_bytes(), object_pairs_hook=unique_json_object)
+    else:
+        strategy_map = current_strategy_map()
+        fixed = read_strategy_input(args.input)
+        proposal = (
+            initial_research_proposal()
+            if args.proposal is None
+            else StrategyProposal.model_validate(
+                json.loads(args.proposal.read_bytes(), object_pairs_hook=unique_json_object)
+            )
         )
-        if args.reviews is not None
-        else None
-    )
+        result = compare_strategy(fixed.subjects, proposal, fixed.scope)
+        discovery = (
+            DiscoveryMethodInput.model_validate(
+                json.loads(args.discovery_input.read_bytes(), object_pairs_hook=unique_json_object)
+            )
+            if args.discovery_input is not None
+            else None
+        )
+        observation = (
+            read_historical_price_input(args.price_observation_input)
+            if args.price_observation_input is not None
+            else None
+        )
+        reviews = (
+            StrategyReviews.model_validate(
+                json.loads(args.reviews.read_bytes(), object_pairs_hook=unique_json_object)
+            )
+            if args.reviews is not None
+            else None
+        )
     artifact = build_strategy_artifact(
-        current_strategy_map(),
+        strategy_map,
         result,
         fixed,
         discovery_input=discovery,
