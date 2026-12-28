@@ -34,7 +34,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.storage.objects.r2 import LakeCASConflict, R2Error
 from baibai_jobs.integration import us_market_daily, us_sec_source
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, USSecIdentityTarget
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_source import (
     USSecDailySource,
@@ -1309,10 +1309,10 @@ def test_named_research_repairs_latest_before_cursor_once_without_replacing_othe
     wire.rows[_ACC_A] = ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm")
     future = f"{_CIK}-26-000099"
     wire.rows[future] = ("10-Q", "2027-01-30T16:00:00Z", "2026-12-31", "future.htm")
-    named = replace(target, research_listing=("XNAS", "GOOG"))
+    named = USSecIdentityTarget(target.listing)
     start = len(wire.starts)
     result = wire.source.advance_periodic_filings(
-        named, deadline=target.price_close_at, max_filings=1
+        named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
     )
     assert result.research_latest == "ready"
     assert result.outcomes == {(_CIK, _ACC_A): "ready"}
@@ -1331,7 +1331,7 @@ def test_named_research_repairs_latest_before_cursor_once_without_replacing_othe
     start = len(wire.starts)
     count = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
     repeat = wire.source.advance_periodic_filings(
-        named, deadline=target.price_close_at, max_filings=1
+        named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
     )
     assert repeat.research_latest == "already_saved"
     assert wire.starts[start:] == [_SUBMISSIONS]
@@ -1348,11 +1348,41 @@ def test_named_research_requires_current_listing_and_one_slot(target):
         (("XNAS", "GOOG"), 0, "budget_exhausted"),
     ]:
         result = wire.source.advance_periodic_filings(
-            replace(target, research_listing=key), deadline=target.price_close_at, max_filings=limit
+            USSecIdentityTarget(target.listing),
+            deadline=target.price_close_at,
+            max_filings=limit,
+            research_listing=key,
         )
         assert result.research_latest == status
         assert result.checkpoint == before
     assert len(wire.starts) == start
+
+
+def test_named_research_does_not_use_identity_from_replaced_listing(target):
+    store = _Store()
+    wire = _native(store, target)
+    before = read_sec_intake_current(store)
+    start = len(wire.starts)
+    writes = list(store.put_keys)
+    rows = tuple(
+        replace(row, instrument_id="us:alpaca:replacement") if row.key == ("XNAS", "GOOG") else row
+        for row in target.listing.slice.rows
+    )
+    changed = replace(target.listing, slice=replace(target.listing.slice, rows=rows))
+    named = USSecIdentityTarget(changed)
+    # The ordinary prior-directory observation contract remains independent of
+    # the current listing. Named acquisition instead needs its exact identity.
+    assert named.current_identity(before.checkpoint, cutoff=target.price_close_at) is not None
+    result = wire.source.advance_periodic_filings(
+        named,
+        deadline=target.price_close_at,
+        max_filings=1,
+        research_listing=("XNAS", "GOOG"),
+    )
+    assert result.research_latest == "listing_unavailable"
+    assert result.checkpoint == before
+    assert len(wire.starts) == start
+    assert store.put_keys == writes
 
 
 def test_named_research_rejects_an_ambiguous_listing_without_a_provider_request(
@@ -1364,9 +1394,10 @@ def test_named_research_rejects_an_ambiguous_listing_without_a_provider_request(
     start = len(wire.starts)
     before = read_sec_intake_current(store)
     result = wire.source.advance_periodic_filings(
-        replace(target, research_listing=("XNAS", "GOOG")),
+        USSecIdentityTarget(target.listing),
         deadline=target.price_close_at,
         max_filings=1,
+        research_listing=("XNAS", "GOOG"),
     )
     assert result.research_latest == "listing_unavailable"
     assert result.checkpoint == before
@@ -1478,9 +1509,9 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
         )
         assert regular.checkpoint == original_checkpoint
         assert len(wire.starts) == started
-        named = replace(target, research_listing=("XNAS", "GOOG"))
+        named = USSecIdentityTarget(target.listing)
         repaired = wire.source.advance_periodic_filings(
-            named, deadline=target.price_close_at, max_filings=1
+            named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
         )
         if mode == "saved_no_exact":
             assert repaired.research_latest == "already_saved"
@@ -1498,7 +1529,7 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
         assert ready.year_end_release is not None
         started = len(wire.starts)
         repeat = wire.source.advance_periodic_filings(
-            named, deadline=target.price_close_at, max_filings=1
+            named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
         )
         assert repeat.research_latest == "already_saved"
         assert repeat.checkpoint == repaired.checkpoint

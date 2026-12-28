@@ -16,7 +16,7 @@ on:
           - acquire
           - prepare-saved
       research_request:
-        description: "Optional private research request SHA-256: refresh one issuer’s latest SEC filing"
+        description: "Optional private research request SHA-256: acquire only one issuer’s latest SEC filing"
         required: false
         type: string
 
@@ -59,15 +59,23 @@ jobs:
         run: bash jobs/scripts/original-run-clock.sh
       - name: Collect US market inputs
         id: us-market-inputs
-        if: ${{ github.event_name == 'schedule' || inputs.scope == 'acquire' }}
+        if: ${{ github.event_name == 'schedule' || (inputs.scope == 'acquire' && inputs.research_request == '') }}
         env:
-          SEC_RESEARCH_REQUEST: ${{ inputs.research_request }}
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: bash jobs/scripts/acquire-us-market-inputs.sh
+      - name: Collect one requested SEC filing
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'acquire' && inputs.research_request != '' }}
+        env:
+          SEC_RESEARCH_REQUEST: ${{ inputs.research_request }}
+          RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: bash jobs/scripts/acquire-us-market-inputs.sh
       - name: Prepare US finance from saved inputs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'prepare-saved' }}

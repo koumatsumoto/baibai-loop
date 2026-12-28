@@ -413,6 +413,7 @@ def _admits(
     event,
     ref,
     scope="",
+    research_request="",
     repository="koumatsumoto/baibai-loop",
 ):
     # These routing guards only use string equality, AND, OR and parentheses.
@@ -423,12 +424,14 @@ def _admits(
         "ref": ref,
         "event_name": event,
         "scope": scope,
+        "research_request": research_request,
     }
     for field in (
         "github.repository",
         "github.ref",
         "github.event_name",
         "inputs.scope",
+        "inputs.research_request",
     ):
         name = field.split(".")[1]
         predicate = predicate.replace(field, f"(:{name} COLLATE NOCASE)")
@@ -490,9 +493,31 @@ def test_only_standalone_us_recovery_accepts_a_private_research_reference(us_wor
     )
     job = us_workflow["jobs"]["acquire"]
     step = next(step for step in job["steps"] if step.get("id") == "us-market-inputs")
-    assert step["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
+    assert "SEC_RESEARCH_REQUEST" not in step["env"]
+    named = next(
+        step for step in job["steps"] if step.get("name") == "Collect one requested SEC filing"
+    )
+    assert named["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
     saved = next(step for step in job["steps"] if "--scope prepare-saved" in step.get("run", ""))
     assert saved["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
+    for event, scope, digest, selected in (
+        ("schedule", "", "", step),
+        ("workflow_dispatch", "acquire", "", step),
+        ("workflow_dispatch", "acquire", "digest", named),
+        ("workflow_dispatch", "prepare-saved", "", saved),
+        ("workflow_dispatch", "prepare-saved", "digest", saved),  # CLI rejects before opening I/O.
+    ):
+        assert [
+            candidate
+            for candidate in (step, named, saved)
+            if _admits(
+                candidate["if"],
+                event=event,
+                ref="refs/heads/main",
+                scope=scope,
+                research_request=digest,
+            )
+        ] == [selected]
     assert "SEC_RESEARCH_REQUEST" not in str(workflow)
     assert "research_request" not in workflow["on"]["workflow_dispatch"]["inputs"]
     assert set(us_workflow["jobs"]) == {"acquire"}
@@ -529,7 +554,7 @@ def test_only_us_input_steps_receive_their_required_secrets(workflow, us_workflo
     for step in job["steps"]:
         if step.get("id") == "us-market-inputs":
             expected = acquisition_secrets
-        elif step in saved_steps:
+        elif step in saved_steps or step.get("name") == "Collect one requested SEC filing":
             expected = r2_secrets
         else:
             assert "secrets." not in str(step)
