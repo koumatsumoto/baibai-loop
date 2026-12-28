@@ -56,7 +56,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 28
+    assert schema["schemaVersion"] == 29
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
     assert set(definitions["StrategyView"]["properties"]) == {
@@ -80,5 +80,8 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     assert "HistoricalPriceInput" not in definitions
     assert "price_observation" in definitions["StrategyView"]["required"]
     assert "market_observation" in definitions["StrategyView"]["required"]
+    assert {"residential_price", "new_long_term_loan_rate"} <= set(
+        definitions["MarketObservation"]["required"]
+    )
     assert "price_observation" in definitions["StrategyReviews"]["required"]
     assert "AssessmentRoleBinding" not in definitions

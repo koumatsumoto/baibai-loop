@@ -34,9 +34,12 @@ def read_native_series(
     end: date,
     vintage_cutoff: date | None = None,
     mof_month_end: bool = False,
+    expected_boj_unit: str | None = None,
 ) -> tuple[ObservationRecord, ...]:
     if mof_month_end and series.provider != "mof_jgb":
         raise ValueError("MOF month-end selection requires a MOF JGB series")
+    if expected_boj_unit is not None and series.provider != "boj_timeseries":
+        raise ValueError("BOJ native unit requires a BOJ time series")
     if series.provider in {"estat", "estat_dashboard"}:
         return read_estat_series(connection, series, start=start, end=end)
     if series.provider == "jquants_flows":
@@ -58,6 +61,12 @@ def read_native_series(
     )
     for snapshot in read_snapshots(connection, start, end, source_id=series.source_id):
         records = snapshot.records
+        if expected_boj_unit is not None and any(
+            not isinstance(metadata := row.get("series_metadata"), Mapping)
+            or metadata.get("UNIT") != expected_boj_unit
+            for row in records
+        ):
+            raise ValueError(f"BOJ native unit differs for {series.series_id}")
         # An explicit missing cell in a dated MOF row is not an undated print gap.
         # Keep the closing row's date even when that maturity has no usable value.
         if mof_month_end and records:

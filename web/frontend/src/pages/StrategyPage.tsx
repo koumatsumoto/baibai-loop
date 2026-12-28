@@ -4,8 +4,8 @@ import { Link, useLocation } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
 import { OPPORTUNITY_CONCLUSIONS } from '../api/opportunities'
-import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage } from '../api/strategy'
-import type { StrategyView, TrialReview } from '../api/types'
+import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage, type StrategyDisplayView } from '../api/strategy'
+import type { TrialReview } from '../api/types'
 import { LoadingIndicator } from '../components/LoadingIndicator'
 import { NumericText } from '../components/NumericText'
 import { PageShell } from '../components/PageShell'
@@ -27,7 +27,7 @@ const LAB_PATH = `${STRATEGY_PATH}?view=lab`
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
-  | { status: 'loaded', view: StrategyView }
+  | { status: 'loaded', view: StrategyDisplayView }
 
 // Presentation groups the actual strategy's ordered decisions. Their financial
 // content remains in the versioned strategy map, not in the frontend.
@@ -72,7 +72,7 @@ function StageNode({ item }: { item: StrategyStage }) {
   </article>
 }
 
-export function StrategyMap({ view }: { view: StrategyView }) {
+export function StrategyMap({ view }: { view: StrategyDisplayView }) {
   const byId = new Map(view.map.map(stage => [stage.id, stage]))
   const reviewedTopics = [
     ...(view.discovery_comparison !== null ? ['発掘方法'] : []),
@@ -155,7 +155,7 @@ function TradeoffExample({ title, item, market }: { title: string; item: Strateg
   </Link>
 }
 
-function ComparisonSummary({ view, experiment, review }: { view: StrategyView; experiment: StrategyExperiment; review: TrialReview }) {
+function ComparisonSummary({ view, experiment, review }: { view: StrategyDisplayView; experiment: StrategyExperiment; review: TrialReview }) {
   const { counts, coverage, source, cost, reference } = experiment
   const paired = coverage.paired_decidable
   const before = counts.both + counts.baseline_only
@@ -243,7 +243,7 @@ function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
   </SectionCard>
 }
 
-export function StrategyLab({ view }: { view: StrategyView }) {
+export function StrategyLab({ view }: { view: StrategyDisplayView }) {
   const experiment = view.experiment
   const discovery = view.discovery_comparison
   const observation = view.price_observation

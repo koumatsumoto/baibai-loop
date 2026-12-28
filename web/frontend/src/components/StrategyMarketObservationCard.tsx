@@ -7,6 +7,10 @@ const indexNumber = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, m
 const monthOrdinal = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7)) - 1
 const monthFromOrdinal = (value: number) => String(Math.floor(value / 12)) + "/" + String(value % 12 + 1).padStart(2, "0")
 const monthLabel = (value: string) => value.slice(0, 7).replace('-', '/')
+const quarterLabel = (value: string) => {
+  const month = Number(value.slice(5, 7))
+  return `${value.slice(0, 4)}年${month}〜${month + 2}月`
+}
 const latest = (series: MarketSeries) => series.points.at(-1)
 const sourceLabels = ['日本銀行・消費活動指数', '日本銀行・無担保コールO/N実効金利', '財務省・10年国債金利']
 
@@ -81,18 +85,51 @@ function Housing({ observation }: { observation: MarketObservation['housing_star
   </div>
 }
 
+function ResidentialPrice({ observation }: { observation: NonNullable<MarketObservation['residential_price']> }) {
+  const { latest: point, year_on_year_pct: yoy } = observation
+  return <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+    <div className="grid gap-0.5">
+      <h3 className="type-heading">住宅価格（全国・名目）</h3>
+      <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{quarterLabel(point.observed_at)}</time>
+    </div>
+    <div className="text-right type-meta text-muted-foreground">
+      {yoy === null ? '指数' : '前年同期比'} <NumericText className="type-heading text-foreground" text={yoy === null ? indexNumber.format(point.value) : formatPct(yoy, { sign: true })} />
+    </div>
+  </div>
+}
+
+function NewLoanRate({ observation }: { observation: NonNullable<MarketObservation['new_long_term_loan_rate']> }) {
+  const { latest: point, year_on_year_pp: difference } = observation
+  return <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+    <div className="grid gap-0.5">
+      <h3 className="type-heading">国内銀行の新規長期貸出</h3>
+      <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{monthLabel(point.observed_at)}</time>
+    </div>
+    <div className="text-right">
+      <NumericText className="type-heading" text={formatPct(point.value)} />
+      {difference !== null && <p className="type-meta text-muted-foreground">前年同月差 <NumericText text={formatPct(difference, { sign: true }).replace('%', '')} />ポイント</p>}
+    </div>
+  </div>
+}
+
 export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {
   const [consumption, call, jgb] = observation.series
-  if (!observation.housing_starts && observation.series.every(item => item.points.length === 0)) return null
+  const hasRates = call.points.length > 0 || jgb.points.length > 0
+  const { housing_starts: housing, residential_price: property, new_long_term_loan_rate: loans } = observation
+  if (!housing && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
     <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は新設戸数の原数値・確報で、成約価格や中古住宅の取引量ではありません。</p>
-    <p>金利は月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
+    <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
+    {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
+    {loans && <p>日銀の国内銀行・新規長期貸出約定平均金利は1年以上の円建て新規実行額による加重平均の年率です。書替を含み、企業・家計などが混在します。個社の借換条件、既存借入の適用金利とは異なり、観測済みの月だけを比較します。</p>}
     {observation.series.map((item, index) => {
       const point = latest(item)
       return point && <p key={item.series_id}>{sourceLabels[index]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time></p>
     })}
-    {observation.housing_starts && <p>国交省・住宅着工統計（e-Stat）：最新観測の保存受領 <time dateTime={observation.housing_starts.latest.received_at}>{formatJstDateTime(observation.housing_starts.latest.received_at)}</time></p>}
+    {housing && <p>国交省・住宅着工統計（e-Stat）：最新観測の保存受領 <time dateTime={housing.latest.received_at}>{formatJstDateTime(housing.latest.received_at)}</time></p>}
+    {property && <p>BIS・住宅価格指数：最新観測の保存受領 <time dateTime={property.latest.received_at}>{formatJstDateTime(property.latest.received_at)}</time></p>}
+    {loans && <p>日銀・新規長期貸出約定平均金利：最新観測の保存受領 <time dateTime={loans.latest.received_at}>{formatJstDateTime(loans.latest.received_at)}</time></p>}
     <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4 divide-y">
@@ -100,11 +137,14 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
         <div className="flex items-start justify-between gap-3"><h3 className="type-heading">実質消費活動指数</h3><div className="text-right"><Value label="2020年＝100" series={consumption} /></div></div>
         <LineChart series={[consumption]} name="実質消費活動指数の観測推移" unit="index" />
       </div>}
-      {observation.housing_starts && <div className="pb-3"><Housing observation={observation.housing_starts} /></div>}
-      {(call.points.length > 0 || jgb.points.length > 0) && <div className="grid min-w-0 gap-2">
+      {(housing || property) && <div className="grid min-w-0 gap-3 pb-3"><Housing observation={housing} />{property && <ResidentialPrice observation={property} />}</div>}
+      {(hasRates || loans) && <div className="grid min-w-0 gap-2">
         <h3 className="type-heading">金利</h3>
-        <div className="grid grid-cols-2 gap-3"><Value label="無担保コールO/N" series={call} rate color="bg-chart-1" /><Value label="10年国債利回り" series={jgb} rate color="bg-chart-3" /></div>
-        <LineChart series={[call, jgb]} name="短期実効金利と10年国債利回りの観測推移" unit="percent" />
+        {hasRates && <>
+          <div className="grid grid-cols-2 gap-3"><Value label="無担保コールO/N" series={call} rate color="bg-chart-1" /><Value label="10年国債利回り" series={jgb} rate color="bg-chart-3" /></div>
+          <LineChart series={[call, jgb]} name="短期実効金利と10年国債利回りの観測推移" unit="percent" />
+        </>}
+        {loans && <NewLoanRate observation={loans} />}
       </div>}
     </div>
   </SectionCard>
