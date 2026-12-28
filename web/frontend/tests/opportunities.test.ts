@@ -1036,6 +1036,28 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/期待収益率|勝率|NaN|Infinity/)
   })
 
+  it('uses the same market range scale after searching, including the excluded extremes', () => {
+    const entries = [
+      { ...item, assessment_id: 'smaller', ticker: 'AAA', company_name: '検索対象' },
+      { ...item, assessment_id: 'larger', ticker: 'BBB' },
+    ].map((entry, index) => ({
+      ...entry, scenarios: [-(index + 1) * 20, (index + 1) * 20].map(percent => ({
+        ...item.scenarios[0], terminal_value: String(100 + percent), profit_per_share: String(percent),
+        return_fraction: String(percent / 100), price_return_fraction: String(percent / 100),
+      })),
+    }))
+    const render = (search: string) => renderToStaticMarkup(createElement(MemoryRouter, {
+      initialEntries: ['/opportunities/us' + search],
+    }, createElement(OpportunityList, { items: entries, selected: null })))
+    const line = (html: string) => [...html.matchAll(/<line [^>]*x1="([^"]+)" x2="([^"]+)"/g)].map(match => match.slice(1))
+    const complete = render('')
+    const filtered = render('?q=aaa')
+    expect(line(complete)).toEqual([['25', '75'], ['0', '100']])
+    expect(line(filtered)).toEqual([['25', '75']])
+    expect(filtered).toContain('href="/opportunities/us?q=aaa&amp;assessment=smaller"')
+    expect(filtered).not.toContain('id="candidate-larger"')
+  })
+
   it('keeps issuer facts and values visible but leaves the prose in the report', () => {
     const render = (entry: OpportunityItem) => renderToStaticMarkup(createElement(MemoryRouter, {
       initialEntries: ['/opportunities/us'],

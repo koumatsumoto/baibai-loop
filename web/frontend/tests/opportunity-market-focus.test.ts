@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ComponentProps, type MouseEvent } from 'react'
+import { createElement, Fragment, type ChangeEvent, type ComponentProps, type MouseEvent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -13,6 +13,10 @@ import { OpportunityPage } from '../src/pages/OpportunityPage'
 type Effect = { run: () => unknown; deps?: readonly unknown[] }
 const fixture = vi.hoisted(() => ({
   links: new Map<string, (event: MouseEvent<HTMLAnchorElement>) => void>(),
+  editQuery: null as null | ((value: string) => void),
+  inputDraft: null as null | { routeKey: string; value: string },
+  deferQuery: false,
+  pendingQuery: null as null | (() => void),
   selection: null as { current: string | null } | null,
   selectionRefNext: false,
   effects: [] as Effect[],
@@ -46,6 +50,14 @@ vi.mock('react', async original => {
         const pair = react.useState(fixture.listMount ?? initial)
         fixture.listMount = pair[0]
         return pair
+      }
+      if (typeof initial === 'object' && initial !== null && 'routeKey' in initial && 'value' in initial) {
+        const pair = react.useState(fixture.inputDraft ?? initial as NonNullable<typeof fixture.inputDraft>)
+        fixture.inputDraft = pair[0]
+        return [pair[0], (value: NonNullable<typeof fixture.inputDraft>) => {
+          fixture.inputDraft = value
+          pair[1](value)
+        }]
       }
       return react.useState(
         typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
@@ -84,6 +96,18 @@ vi.mock('react/jsx-dev-runtime', async original => {
     return runtime.jsxDEV(...args)
   } }
 })
+vi.mock('../src/components/ui/input', async original => {
+  const real = await original<typeof import('../src/components/ui/input')>()
+  return {
+    ...real,
+    Input: (props: ComponentProps<typeof real.Input>) => {
+      if (props['aria-label'] === '銘柄コード・企業名で検索') {
+        fixture.editQuery = value => props.onChange?.({ currentTarget: { value } } as ChangeEvent<HTMLInputElement>)
+      }
+      return createElement(real.Input, props)
+    },
+  }
+})
 vi.mock('react-router', async original => {
   const router = await original<typeof import('react-router')>()
   // The real helper delegates to useNavigate, which requires a client layout
@@ -100,6 +124,15 @@ vi.mock('react-router', async original => {
       return router.useOutletContext()
     },
     useLinkClickHandler: dispatch,
+    useSearchParams: (initial?: Parameters<typeof router.useSearchParams>[0]): ReturnType<typeof router.useSearchParams> => {
+      const [params] = router.useSearchParams(initial)
+      return [params, (next, options) => {
+        const resolved = typeof next === 'function' ? next(params) : next
+        const navigate = () => { void fixture.router!.navigate({ search: router.createSearchParams(resolved).toString() }, options) }
+        if (fixture.deferQuery) fixture.pendingQuery = navigate
+        else navigate()
+      }]
+    },
     Link: (props: ComponentProps<typeof router.Link>) => {
       const isPrimaryAssessment = Array.isArray(props.children) && props.children.includes('調査')
       const replace = isPrimaryAssessment && props.to === router.createPath(fixture.router!.state.location) ? true : undefined
@@ -125,6 +158,7 @@ vi.mock('react-router', async original => {
 function mount(router: ReturnType<typeof createMemoryRouter>, runFocus = true) {
   fixture.router = router
   fixture.links.clear()
+  fixture.editQuery = null
   fixture.effects.length = 0
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(RouterProvider, { router })))
   const path = router.state.location.pathname
@@ -138,6 +172,7 @@ function mount(router: ReturnType<typeof createMemoryRouter>, runFocus = true) {
 }
 function makeRouter(path: string, withPrimaryTab = false) {
   fixture.listMount = null
+  fixture.inputDraft = null
   fixture.widthSubscription = null
   fixture.widthListeners.clear()
   const page = createElement(OpportunityPage)
@@ -156,6 +191,8 @@ beforeEach(() => {
   fixture.fragmentFocus.mockClear()
   fixture.fragmentScroll.mockClear()
   fixture.selection = null
+  fixture.deferQuery = false
+  fixture.pendingQuery = null
   fixture.selectionRefNext = false
   fixture.status = 'unpublished'
   fixture.view = null
@@ -395,4 +432,117 @@ it('retains normal narrow list visits, shows the list on return from a cold deta
     expect(cold.state.location.hash).toBe('#sources')
     expect(mount(cold)).toContain('id="candidate-current"')
   } finally { cold.dispose() }
+})
+
+it('finds the exact holding security without guessing a similar report and retains its search on detail return', async () => {
+  const same = { ...report, assessment_id: 'newest', as_of: '2026-12-22', company_name: 'ＷＤＢココ株式会社' }
+  const older = { ...report, company_name: same.company_name }
+  const unrelated = { ...report, assessment_id: 'other', ticker: '5079', company_name: '5078より別の会社' }
+  fixture.view = { ...reportView, items: [older, unrelated, same] }
+  fixture.wide = false
+  const router = makeRouter('/opportunities/jp?ticker=5078')
+  try {
+    const list = mount(router)
+    expect(list).toContain('公開レポート · 2/3件')
+    expect(list).toContain('value="5078"')
+    expect(list).not.toContain('id="candidate-other"')
+    expect(list.indexOf('id="candidate-newest"')).toBeLessThan(list.indexOf('id="candidate-current"'))
+    expect(click('?assessment=newest', 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?ticker=5078&assessment=newest'))
+    const detail = mount(router)
+    expect(detail).toContain('の評価詳細')
+    expect(detail).toContain('class="hidden min-w-0 md:block"')
+    expect(click('detail-return', 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?ticker=5078'))
+    expect(mount(router)).toContain('公開レポート · 2/3件')
+    await router.navigate(-1)
+    expect(mount(router)).toContain('の評価詳細')
+    expect(router.state.location.search).toBe('?ticker=5078&assessment=newest')
+  } finally { router.dispose() }
+})
+
+it('keeps empty exact-code results honest, edits Unicode search locally and resets it on market change', async () => {
+  fixture.view = { ...reportView, items: [
+    { ...report, company_name: 'ＷＤＢココ株式会社' },
+    { ...report, assessment_id: 'other', ticker: '5079', company_name: '別会社（5077）' },
+  ] }
+  const router = makeRouter('/opportunities/jp?ticker=5077')
+  try {
+    const empty = mount(router)
+    expect(empty).toContain('公開レポート · 0/2件')
+    expect(empty).toContain('該当する公開レポートはありません。')
+    expect(empty).not.toContain('id="candidate-')
+    const readDeps = fixture.effects.find(effect => effect.deps?.length === 4)?.deps
+    expect(readDeps).toBeDefined()
+    fixture.editQuery!('wdb')
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?q=wdb'))
+    const result = mount(router)
+    expect(result).toContain('公開レポート · 1/2件')
+    expect(result).toContain('id="candidate-current"')
+    expect(result).not.toContain('id="candidate-other"')
+    expect(fixture.effects.find(effect => effect.deps?.length === 4)?.deps).toEqual(readDeps)
+    expect(router.state.historyAction).toBe('REPLACE')
+    fixture.editQuery!('５０７')
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('q')).toBe('５０７'))
+    expect(mount(router)).toContain('公開レポート · 2件')
+    fixture.editQuery!('')
+    await vi.waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(mount(router)).toContain('公開レポート · 2件')
+    fixture.editQuery!('ココ')
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('q')).toBe('ココ'))
+    expect(mount(router)).toContain('id="candidate-current"')
+    expect(click('/opportunities/us', 0)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/opportunities/us'))
+    expect(router.state.location.search).toBe('')
+  } finally { router.dispose() }
+})
+
+it('filtering the wide list does not refocus a separately selected report or alter its deep link', async () => {
+  fixture.view = reportView
+  fixture.wide = true
+  const router = makeRouter('/opportunities/jp?assessment=current')
+  try {
+    expect(mount(router)).toContain('の評価詳細')
+    fixture.detailFocus.mockClear()
+    fixture.detailScroll.mockClear()
+    fixture.panelTop = 32
+    fixture.editQuery!('5079')
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?assessment=current&q=5079'))
+    const wide = mount(router)
+    expect(wide).toContain('id="candidate-next"')
+    expect(wide).not.toContain('id="candidate-current"')
+    expect(wide).toContain('の評価詳細')
+    expect(fixture.detailFocus).not.toHaveBeenCalled()
+    expect(fixture.detailScroll).not.toHaveBeenCalled()
+    expect(click('?assessment=next', 0)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?q=5079&assessment=next'))
+    expect(mount(router)).toContain('id="candidate-next"')
+  } finally { router.dispose() }
+})
+
+it('preserves urgent IME input until the URL transition resolves and restores external history queries', async () => {
+  fixture.view = { ...reportView, items: [
+    { ...report, company_name: 'ＷＤＢココ株式会社' },
+    { ...report, assessment_id: 'other', ticker: '5079' },
+  ] }
+  fixture.deferQuery = true
+  const router = makeRouter('/opportunities/jp?ticker=5078')
+  try {
+    expect(mount(router)).toContain('value="5078"')
+    fixture.editQuery!('Ｗ')
+    expect(router.state.location.search).toBe('?ticker=5078')
+    expect(mount(router)).toContain('value="Ｗ"')
+    fixture.editQuery!('ＷＤＢ')
+    expect(mount(router)).toContain('value="ＷＤＢ"')
+    fixture.pendingQuery!()
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('q')).toBe('ＷＤＢ'))
+    const settled = mount(router)
+    expect(settled).toContain('value="ＷＤＢ"')
+    expect(settled).toContain('id="candidate-current"')
+    expect(settled).not.toContain('id="candidate-other"')
+    await router.navigate('/opportunities/jp?ticker=5079')
+    expect(mount(router)).toContain('value="5079"')
+    await router.navigate(-1)
+    expect(mount(router)).toContain('value="ＷＤＢ"')
+  } finally { router.dispose() }
 })
