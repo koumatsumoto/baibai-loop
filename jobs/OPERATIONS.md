@@ -380,11 +380,22 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref m
 **配信を確認する。** 起動応答で返った実行URLを、起動に指定した市場・`SOURCE_SHA` と一緒に控えてその実行だけを確認し、応答が不明でも依頼を再送しない。成功した `Publish the reviewed market and verify the serving readback` ステップが標準出力に返す生成IDを `VIEW_GENERATION` に使う（入力 `SOURCE_SHA256` ではない）。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](scripts/verify-opportunity-release.mjs)を実行する。同じ `SOURCE_SHA` で配信前に控えた `EXPECTED_IDS_FILE` をそのまま使う。
 
 ```bash
-node jobs/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID" \
-  --expected-ids-file "$EXPECTED_IDS_FILE"
+(umask 077; set -o noclobber; node jobs/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID" \
+  --expected-ids-file "$EXPECTED_IDS_FILE" > "${VERIFICATION_RECEIPT:?}")
 ```
 
-CLIは認証済みAPIの本文から `generation` を再計算し、指定の評価IDが含まれることと、全評価IDが期待集合と一致することを確かめる。ファイル指定を省くと指定IDの存在のみを確かめる。公開時刻は `generation` の計算に含まれず、公開中の `generation` と同じなら配信ファイルを書き換えないため、再実行しても公開時刻は変わらない。成功時の受領記録には配信本文の `collection_published_at` とAPI全照合後の実確認時刻 `verified_at`、期待集合を指定した場合はその整列済みJSON配列の `expected_ids_sha256` が含まれる。後から評価と価格推移を比較できるよう、同じ固定正本・期待ID集合とともにこの受領記録を保持し、同じ版の再確認で先の記録を置き換えない。そのIDを含む版を確認できた実時刻より後の立会を価格比較の対象とする。新たに確認したIDは直前の確認済み期待集合との差で区別し、初回公開時刻が不明な旧評価は不明のままにする。評価日・査読日・市場単位の公開時刻を各評価の初回公開や約定時刻に置換せず、既刊をこの記録のために再発行しない。
+CLIは認証済みAPIの本文から `generation` を再計算し、指定の評価IDが含まれることと、全評価IDが期待集合と一致することを確かめる。ファイル指定を省くと指定IDの存在のみを確かめる。公開時刻は `generation` の計算に含まれず、公開中の `generation` と同じなら配信ファイルを書き換えないため、再実行しても公開時刻は変わらない。成功時の受領記録には配信本文の `collection_published_at` とAPI全照合後の実確認時刻 `verified_at`、期待集合を指定した場合はその整列済みJSON配列の `expected_ids_sha256` が含まれる。
+
+**配信受入を完了する。** 実際の評価の有用性を後から比較するため、上の全件照合が成功したら通常の配信受入の一部として必ず同じ認証済み受領・固定正本・期待ID集合を [配信検証の記録](src/baibai_jobs/publication/opportunities.py) に渡す。受領は成功した検証CLIの標準出力をそのまま保存したものを使い、手で作成・時刻修正しない。最初の実配信受入では末尾の `--previous-body-sha256 ...` の代わりに `--baseline` を一度だけ使い、以後は同市場の直前の保存済み記録が返した `body_sha256` を使う。既刊をこのためだけに再配信しない。
+
+```bash
+uv run --offline --no-sync baibai-jobs publish-opportunities --record-verification \
+  --market "$MARKET" --source-file "$PINNED_SOURCE_FILE" --source-sha256 "$SOURCE_SHA" \
+  --expected-ids-file "$EXPECTED_IDS_FILE" --verification-receipt "$VERIFICATION_RECEIPT" \
+  --previous-body-sha256 "${PREVIOUS_VERIFIED_BODY_SHA:?}"
+```
+
+入力から同じ配信本文・評価ID集合を再構成して照合し、非公開の `opportunities/verified-editions/<market>/<body_sha256>.json` に一件だけ記録する。全表示対象（価値0を含む）の署名済み原稿を、その版の実確認時点で比較できるよう初回のみ全件保持する。次回以降は同じ評価IDでも査読が異なれば原稿全体のハッシュで区別し、変更分だけ保持する。変更のない原稿は元記録を直接参照する。表示対象外の原稿は含めず、元の固定正本全体を復元できるとはみなさない。記録を繰り返しても同じ配信本文の先の確認時刻は置き換えない。成功時の `witness_sha256` と `body_sha256` を受入結果に控える。価格比較には確認できた実時刻より後の立会を使い、過去の初回公開時刻、約定、将来の成績を推定しない。原稿公開やAPI確認が成功して記録だけ失敗した場合は「配信確認済み・記録未完了」と区別し、配信はやり直さず、同じ固定正本・期待ID・元の成功受領で記録だけ再開する。先行記録を確認できない間は元の私有入力を保持し、過去の確認時計を現在値から補わない。
 
 **公開受入**：固定した正本の算出済み評価が0件の場合だけ、上のコマンドの `"$ASSESSMENT_ID"` を `--empty` に替え、空のJSON配列 `[]` を渡す。未公開（404）や読取失敗は公開済み0件と区別する。空の配信や合成例は実銘柄の受入には使えない。
 

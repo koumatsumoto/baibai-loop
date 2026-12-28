@@ -584,6 +584,21 @@ def test_documented_commands_reach_delegated_leaf_options(
         assert expected_error in errors[0]
 
 
+def test_documented_verified_opportunity_witness_uses_the_owner_parser(tmp_path: Path) -> None:
+    command = (
+        "uv run --offline --no-sync baibai-jobs publish-opportunities --record-verification "
+        "--market JP --source-file <SOURCE> --source-sha256 <SHA> "
+        "--expected-ids-file <IDS> --verification-receipt <RECEIPT> "
+        "--previous-body-sha256 <PREVIOUS>"
+    )
+    _skill(tmp_path, f"```bash\n{command}\n```\n")
+    assert check_documented_commands.check(tmp_path) == []
+    _skill(tmp_path, f"```bash\n{command} --typo\n```\n")
+    errors = check_documented_commands.check(tmp_path)
+    assert len(errors) == 1
+    assert "has unknown options --typo" in errors[0]
+
+
 @pytest.mark.parametrize(
     ("command", "valid"),
     [
