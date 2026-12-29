@@ -592,3 +592,41 @@ def test_primary_current_quarter_keeps_its_comparison_when_the_release_would_dis
     )
     fixed = replace(issuer, periodic=primary_quarter)
     assert with_reported_year_end_quarter(fixed, annual, release, cutoff=_CUTOFF) == fixed
+
+
+@pytest.mark.parametrize(
+    ("sales", "income", "applicable", "expected"),
+    [
+        # ATYR FY2026 Q3 (10-Q 0001339970-26-000081): actual reported columns, fixture clocks.
+        ((190_000, 0), (-26_745_000, -18_792_000), True, "not_selected"),
+        # RLYB Q3 (10-Q 0001628280-26-067422) is the same failure with another standard tag.
+        ((212_000, 0), (-6_925_000, -3_423_000), True, "not_selected"),
+        ((190_000, -1), (-26_745_000, -18_792_000), True, "not_selected"),
+        ((190_000, None), (-26_745_000, -18_792_000), True, "input_unresolved"),
+        ((190_000, 0), (-26_745_000, -18_792_000), None, "input_unresolved"),
+        ((190_000, 0), (-26_745_000, None), True, "input_unresolved"),
+        ((190_000, 0), (-26_745_000, 1), True, "not_selected"),
+        ((0, 190_000), (-26_745_000, -18_792_000), True, "input_unresolved"),
+        ((190_000, 190_000), (-26_745_000, 0), True, "research_candidate"),
+    ],
+)
+def test_us_current_nonpositive_revenue_distinguishes_unavailable_margin_from_missing_fact(
+    sales, income, applicable, expected
+):
+    values = _inputs(_issuer(sales=sales, income=income))
+    values.update(operating_margin_applicable=applicable, capitalization=None, annual=None)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == expected
+    assert result.admits_research == (expected == "research_candidate")
+    assert result.operating_recovery is None
+
+
+def test_nonpositive_current_revenue_does_not_rule_out_an_independent_profit_growth_route():
+    values = _inputs(_issuer(sales=(-20, 0), income=(-7, 50)))
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.matched_paths == ("profit_growth",)
+    assert result.operating_recovery is None
+    values["annual"] = None
+    unresolved = evaluate_us_financial_discovery("GOOGL", **values)
+    assert unresolved.growth.state == "input_unresolved"
+    assert unresolved.growth.missing == ("annual_quarter_basis", "positive_annual_operating_profit")

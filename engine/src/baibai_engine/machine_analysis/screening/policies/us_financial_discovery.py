@@ -186,8 +186,16 @@ def evaluate_us_financial_discovery(
         else None
     )
     margin_change = comparable_margin_change if operating_margin_applicable else None
+    # 当期売上の実額が0以下なら、利益率は定義できない。原額を取り直す欠測とは別。
+    margin_inapplicable = operating_margin_applicable is False or (
+        operating_margin_applicable is True
+        and current_aligned
+        and current_sales is not None
+        and current_sales <= 0
+        and operating_current is not None
+    )
     margin_check: GrowthCheck = (
-        "not_applicable" if operating_margin_applicable is False else _positive(margin_change)
+        "not_applicable" if margin_inapplicable else _positive(margin_change)
     )
     # Current margin needs this quarter's amounts, not a usable prior-year comparison.
     current_margin_observed = (
@@ -210,7 +218,7 @@ def evaluate_us_financial_discovery(
             "quarter_operating_profit_observed": _available(operating_current),
             "quarter_operating_margin_observed": (
                 "not_applicable"
-                if operating_margin_applicable is False
+                if margin_inapplicable
                 else "met"
                 if current_margin_observed
                 else "missing"
