@@ -23,14 +23,16 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
 )
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    CurrentRakutenScope,
+    RakutenBrokerRow,
+    active_us_listing_ids,
+    active_us_listing_sha256,
+)
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
+    RakutenOrdinaryRow,
     parse_rakuten_ordinary_snapshot,
     rakuten_listing_key,
-)
-from baibai_jobs.integration.listing_master_current import (
-    RakutenListingBinding,
-    apply_listing_market_update,
-    prepare_rakuten_scope_update,
 )
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
@@ -78,21 +80,13 @@ def _store():
     return store
 
 
-def _attach(store, *, catalog=None, venue_counts=None, restrictions=None, clock=_MON_CLOCK):
+def _attach(store, *, catalog=None, restrictions=None, clock=_MON_CLOCK):
     catalog = catalog or (
         "ticker,exchange\nBRK B,NYSE\n"
         + "".join(f"{symbol},NASDAQ\n" for symbol in _ESTABLISHED[1:])
         + "IPO,NASDAQ\nREUSE,NASDAQ\nWMT,NASDAQ\nSTOP,NASDAQ\nFUND,NASDAQ\n"
         "BAD P,NYSE\nMISSING,NASDAQ\nBOTH,NASDAQ\nBRK A,NYSE American\n"
     )
-    if venue_counts is None:
-        venue_counts = {
-            "NASDAQ": 2 * MAX_SYMBOLS + 8,
-            "NYSE": 2,
-            "NYSE American": 1,
-            "NYSE Arca": 0,
-            "Cboe": 0,
-        }
     restrictions = restrictions or (
         "ticker,exchange,restriction\nSELL,NASDAQ,sell_only\nSTOP,NASDAQ,buy_suspended\n"
     )
@@ -107,25 +101,40 @@ def _attach(store, *, catalog=None, venue_counts=None, restrictions=None, clock=
         exclusions_reported_count=len(restrictions.splitlines()) - 1,
     )
     current = read_current_listing_master(store)["US"]
-    ids = {
-        row.key: row.instrument_id
-        for row in current.slice.rows
-        if row.instrument_id is not None and row.listing_state == "listed"
+    # Fixture of an already-bound legacy packet. No obsolete writer or new private master.
+    ids = active_us_listing_ids(current)
+    states = {
+        "buyable": "catalog_target",
+        "sell_only": "sell_only",
+        "buy_suspended": "buy_suspended",
     }
-    bindings = (
-        RakutenListingBinding(key, ids[key], row)
-        for row in (*snapshot.rows, *snapshot.restriction_only)
-        if (key := rakuten_listing_key(row.ticker, row.exchange)) in ids
+    rows = tuple(
+        sorted(
+            (
+                RakutenBrokerRow(
+                    key,
+                    ids[key],
+                    row.ticker,
+                    states[
+                        row.buy_status if isinstance(row, RakutenOrdinaryRow) else row.restriction
+                    ],
+                )
+                for row in (*snapshot.rows, *snapshot.restriction_only)
+                if (key := rakuten_listing_key(row.ticker, row.exchange)) in ids
+            ),
+            key=lambda row: row.listing_key,
+        )
     )
-    prepare = prepare_rakuten_scope_update(
-        snapshot=snapshot,
-        catalog_venue_counts=venue_counts,
-        bindings=bindings,
-        expected_session=_MON,
-        cutoff=_CUTOFF,
+    scope = CurrentRakutenScope(
+        _MON,
+        clock + timedelta(minutes=1),
+        clock + timedelta(minutes=2),
+        snapshot.reported_count,
+        len(restrictions.splitlines()) - 1,
+        active_us_listing_sha256(ids),
+        rows,
     )
-    assert apply_listing_market_update(store, "US", prepare) == "updated"
-    return read_current_listing_master(store)["US"]
+    return replace(current, rakuten=scope)
 
 
 def _plan(current, *, price_session=_FRI, cutoff=_CUTOFF, adjustment="raw"):
@@ -183,7 +192,6 @@ def test_absent_stale_wrong_identity_or_only_restricted_scope_is_not_an_empty_su
     current = _attach(
         store,
         catalog="ticker,exchange\nSELL,NASDAQ\n",
-        venue_counts={"NASDAQ": 1, "NYSE": 0, "NYSE American": 0, "NYSE Arca": 0, "Cboe": 0},
         restrictions="ticker,exchange,restriction\nSELL,NASDAQ,sell_only\n",
     )
     assert _plan(current) is None
