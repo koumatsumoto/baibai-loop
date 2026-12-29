@@ -172,6 +172,7 @@ def _planning_copy(canonical, target, case):
                     (item.source_id, "economic_" + item.source_id.replace("-", "_") + "_input_days")
                     for item in load_sources().values()
                     if source_policy(item).acquisition_group == group.removeprefix("economic-")
+                    and item.acquisition == "daily"
                 ]
                 if source.startswith(("yahoo-", "multpl-", "cftc-", "nikkei-", "estat-", "boj-"))
                 else [(source, table)]

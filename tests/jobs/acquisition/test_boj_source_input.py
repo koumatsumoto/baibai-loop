@@ -16,11 +16,13 @@ from tests.helpers.native_handoff import (
     recovery_plans,
 )
 from tests.helpers.provider_fixtures import _boj_workbook_bytes, _FakeResponse
+from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.acquisition.policy import (
+    acquisition_group_sources,
     recent_start,
     source_policy,
 )
@@ -39,7 +41,11 @@ from baibai_engine.data_collection.receipts.native_sources.records import (
 from baibai_engine.data_collection.transport.context import FetchContext
 
 SOURCES = sorted(
-    (item for item in load_sources().values() if source_policy(item).acquisition_group == "boj"),
+    (
+        item
+        for item in load_sources().values()
+        if source_policy(item).acquisition_group == "boj" and item.acquisition == "daily"
+    ),
     key=lambda item: item.source_id,
 )
 GROUP = "economic-boj"
@@ -51,6 +57,7 @@ DAILY = "boj-timeseries-strdclucon"
 QUARTERLY = "boj-tankan-lmfg"
 OMITTED_QUARTERLY = "boj-tankan-lnonmfg"
 FAILED = "boj-cai"
+STOCK_LOAN_RATES = {"boj-stock-short-loan-rate", "boj-stock-long-loan-rate"}
 
 
 def _periods(item):
@@ -243,6 +250,64 @@ def _acquire(directory, canonical, mode, source, selected=""):
             "SELECT 1 FROM sqlite_master WHERE name LIKE 'economic_boj_%_input_days'"
         ).fetchone()
     return raw, status, json.loads((packet / "result.json").read_text())
+
+
+def test_daily_boj_plan_excludes_retained_on_demand_stock_loan_rates(tmp_path):
+    registered = {
+        item.source_id
+        for item in load_sources().values()
+        if source_policy(item).acquisition_group == "boj"
+    }
+    daily = {item.source_id for item in SOURCES}
+    assert registered - daily >= STOCK_LOAN_RATES
+    assert {item.source_id for item in acquisition_group_sources("boj")} == daily
+
+    canonical = tmp_path / "canonical.sqlite"
+    _seed(canonical)
+    observed = date(2026, 10, 1)
+    with closing(store.open_connection(canonical)) as connection, connection:
+        for source_id in STOCK_LOAN_RATES:
+            confirm_snapshot(
+                connection,
+                source_id=source_id,
+                observed_at=observed,
+                fetched_at=WHEN,
+                records=[{"value": 20}],
+            )
+            store.record_source_run(
+                connection,
+                source_id=source_id,
+                start=observed,
+                end=DAY,
+                started_at=WHEN,
+                status="ok",
+                record_count=1,
+            )
+
+    before = canonical.read_bytes()
+    original = receipt_state(canonical)
+    remote = MemoryR2Store()
+    inputs.publish_input(
+        remote,
+        economic=canonical,
+        identity="fixed",
+        asof=DAY,
+        generations={"economic_etag": "fixed-seed"},
+        group=GROUP,
+    )
+    database = tmp_path / "input.sqlite"
+    inputs.load_input(remote, GROUP, database, tmp_path / "loaded")
+    current = receipt_state(database)
+    assert not current["economic_source_records"]
+    assert not current["economic_source_documents"]
+    for table in ("economic_source_runs", *store.CONFIRMATION_TABLES):
+        filtered = [
+            row
+            for row in original[table]
+            if row[1 if table == "economic_source_runs" else 0] in daily
+        ]
+        assert current[table] == filtered
+    assert canonical.read_bytes() == before
 
 
 def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input(tmp_path, source):
