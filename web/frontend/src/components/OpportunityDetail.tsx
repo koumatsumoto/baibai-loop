@@ -130,7 +130,9 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             <InfoHint label="割安評価">
               <p>{OPPORTUNITY_QUOTE_BASIS}</p>
               {item.quote_date !== item.as_of && <p className="mt-2">基準価格の日付：<time dateTime={item.quote_date}>{item.quote_date}</time></p>}
-              {comparisonPrice != null && <p className="mt-2">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</p>}
+              {comparisonPrice != null
+                ? <p className="mt-2">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</p>
+                : item.current_value_per_share != null && <p className="mt-2">推定価値は当時の評価の記載額です。分配の比較条件は未確認です。</p>}
             </InfoHint>
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 [&_dt]:type-meta [&_dd]:font-semibold">
@@ -143,16 +145,18 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
                 )}
               </dd>
             </div>
+            {(comparisonPrice != null || item.current_value_per_share != null) && (
+              <div>
+                <dt>{comparisonPrice == null ? '推定1株価値' : '推定1株価値（配当抜き）'}</dt>
+                <dd>{item.current_value_per_share == null
+                  ? <span className="type-meta font-normal text-muted-foreground">未算出</span>
+                  : <NumericText text={formatEstimatedAmount(item.current_value_per_share, currency)} />}</dd>
+              </div>
+            )}
             {comparisonPrice == null ? (
               <div><dt>割安度</dt><dd className="type-meta font-normal text-muted-foreground">比較未確認</dd></div>
             ) : (
               <>
-                <div>
-                  <dt>推定1株価値（配当抜き）</dt>
-                  <dd>{item.current_value_per_share == null
-                    ? <span className="type-meta font-normal text-muted-foreground">未算出</span>
-                    : <NumericText text={formatEstimatedAmount(item.current_value_per_share, currency)} />}</dd>
-                </div>
                 {item.value_discount != null && <div><dt>{discountLabel}（価値比）</dt><dd><NumericText text={formatComparisonFraction(item.value_discount)} /></dd></div>}
                 {item.value_upside != null && <div><dt>推定価値との差（比較価格比）</dt><dd><NumericText text={formatComparisonFraction(item.value_upside)} /></dd></div>}
               </>

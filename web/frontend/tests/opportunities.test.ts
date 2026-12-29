@@ -447,6 +447,32 @@ describe('published opportunities', () => {
     expect(legacy.hint).not.toContain('推定1株価値−比較価格')
   })
 
+  it('shows the original estimated value when only the comparison basis is unavailable', () => {
+    // Retained TAP case: the source estimate and scenario outcomes exist, but
+    // no comparison-share-price basis is known. No ratio can be inferred.
+    const report: OpportunityItem = {
+      ...item, market: 'US', currency: 'USD', ticker: 'TAP', share_class: 'B',
+      quote_price: '37.76', current_value_per_share: '35.58',
+      comparison_quote_price: null, value_discount: null, value_upside: null,
+    }
+    const { items } = parseOpportunityView({ ...frame, items: [report] }, 'us')
+    const { html, hint } = renderDetailWithHint(items[0], '割安評価')
+    expect(html).toContain('37.76 USD')
+    expect(html).toContain('推定1株価値</dt><dd>35.58 USD</dd>')
+    expect(html).toContain('比較未確認')
+    expect(html).not.toMatch(/推定1株価値（配当抜き）|割安度（価値比）|推定価値との差|配当控除後価格/)
+    expect(hint).toContain('分配の比較条件は未確認')
+    expect(renderListWithHint(items).html).toContain('比較未確認')
+
+    // Zero is itself an estimate. The absence of an estimate is not zero.
+    const zero = renderDetailWithHint({ ...report, current_value_per_share: '0' }, '割安評価').html
+    expect(zero).toContain('推定1株価値</dt><dd>0 USD</dd>')
+    const unavailable = renderDetailWithHint({ ...report, current_value_per_share: null }, '割安評価')
+    expect(unavailable.html).not.toContain('推定1株価値')
+    expect(unavailable.html).toContain('比較未確認')
+    expect(unavailable.hint).not.toContain('推定価値は当時の評価の記載額')
+  })
+
   it('identifies the historical price used in a signed report without substituting a newer close', () => {
     // 6915: the 12/22 quote was 3,250; the later 12/25 close (3,355) would reverse
     // the 3,352.93 terminal-value scenario. The signed report must preserve its result.
