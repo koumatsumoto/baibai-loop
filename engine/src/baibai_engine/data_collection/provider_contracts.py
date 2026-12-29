@@ -9,6 +9,10 @@ from datetime import date
 # This is our finite buffer limit, not a statement of SEC coverage.
 SEC_ORIGINAL_MAX_BYTES = 64 * 1024 * 1024
 
+# Shared finite bounds for expanded statistical XLSX originals and visited cells.
+MAX_WORKBOOK_XML_BYTES = 64 * 1024 * 1024
+MAX_WORKBOOK_CELLS = 100_000
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProviderSpec:

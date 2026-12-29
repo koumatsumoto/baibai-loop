@@ -98,11 +98,6 @@ class _Tree(HTMLParser):
 def parse_html(text: str) -> Node:
     parser = _Tree()
     parser.feed(text)
-    # Flush trailing text buffered around an unterminated character reference
-    # (e.g. an XML-decoded RSS headline ending in "Q&A)").
+    # Flush trailing text buffered around an unterminated character reference.
     parser.close()
     return parser.root
-
-
-def plain_text(text: str) -> str:
-    return parse_html(text).text().strip()

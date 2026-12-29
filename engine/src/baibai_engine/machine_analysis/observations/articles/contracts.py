@@ -1,10 +1,7 @@
-"""Persistence seam for native article projection and semantic extraction owners.
+"""Wire contracts for retained native article projections and semantic extractions.
 
-The model worker owns semantic claim schemas/parsers. This module only fixes
-storage identity and text coordinates. save_projection(conn, run, observations)
-and save_artifact(conn, artifact) in store.py append without implicit selection.
-read_observations/read_artifacts accept explicit IDs; selection policy and input
-manifests belong to the consuming owner. All calls use caller-owned transactions.
+The fixed evidence reader uses these models to verify stored identities and text
+coordinates. No current writer, extraction, or re-projection is provided.
 
 An observation's article_id is provider-local identity, not an inferred event.
 observation_id hashes all fields (including receipt and parser revision). The

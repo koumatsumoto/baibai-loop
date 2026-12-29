@@ -1,19 +1,17 @@
-"""Small article handoff contract shared by every article provider.
+"""Wire contract for retained article evidence.
 
 A receipt identifies one actual GET, including unsuccessful/304 responses. A 200
 owns bytes, even if equal to earlier bytes; a 304 names a retained concrete 200
 for the identical source/request/representation. Receipt IDs and clocks survive
 stage replay. Article identity and semantic event identity are separate.
 
-Writers use retain_receipt(conn, receipt, body=...) in store.py, readers use
-read_receipt(conn, receipt_id, receipt_sha256=...) and read_body(conn, BodyRef).
-These functions never commit the caller's transaction or fetch the live Web.
+Readers use read_receipt(conn, receipt_id, receipt_sha256=...) and
+read_body(conn, BodyRef). No live acquisition or re-projection is provided.
 """
 
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -21,7 +19,20 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from baibai_engine.primitives.json import canonical_json
 
 type RssIndexRevision = Literal["rss-native-v1"]
-RSS_NATIVE_V1: RssIndexRevision = "rss-native-v1"
+# IDs only: fixed historical handoff lookup and daily exclusion, not fetch configuration.
+ARTICLE_SOURCE_IDS = (
+    "bbc_news",
+    "fed_news",
+    "ecb_news",
+    "nhk_news",
+    "tsr_data",
+    "tsr_flash",
+    "minkabu_news",
+    "rakuten_news",
+    "toushiru",
+    "boj_news",
+    "mof_news",
+)
 
 
 def digest_json(value: object) -> str:
@@ -106,9 +117,3 @@ class ArticleEvidenceRef(ArticleValue):
         if self.artifact_id is not None and self.observation_id is None:
             raise ValueError("exact artifact requires its exact observation")
         return self
-
-
-def utc_day(value: datetime) -> str:
-    from datetime import UTC
-
-    return value.astimezone(UTC).date().isoformat()

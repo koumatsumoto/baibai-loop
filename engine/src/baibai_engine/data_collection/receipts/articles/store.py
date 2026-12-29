@@ -1,4 +1,4 @@
-"""Append-only L1 writes and exact local reads, within caller transactions."""
+"""Exact read-only access to retained article L1 originals."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from pathlib import Path
 from baibai_engine.data_collection.receipts.articles.contracts import (
     ArticleReceipt,
     BodyRef,
-    utc_day,
 )
 from baibai_engine.data_collection.receipts.articles.storage_contracts import ARTICLE_RECEIPTS_DDL
 from baibai_engine.storage.sqlite.read import connect_read_only as connect_sqlite_read_only
@@ -50,51 +49,6 @@ def connect_read_only(path: Path) -> sqlite3.Connection:
     except BaseException:
         conn.close()
         raise
-
-
-def retain_receipt(
-    conn: sqlite3.Connection, receipt: ArticleReceipt, *, body: bytes | None = None
-) -> None:
-    ref = receipt.body_ref
-    if receipt.status == "ok":
-        if receipt.http_status != 200 or body is None or ref is None:
-            raise ArticleStoreError("200 receipt requires its original body")
-        if ref.receipt_id != receipt.receipt_id or hashlib.sha256(body).hexdigest() != ref.sha256:
-            raise ArticleStoreError("200 body identity mismatch")
-    elif receipt.status == "not_modified":
-        if receipt.http_status != 304 or body is not None or ref is None:
-            raise ArticleStoreError("304 requires an exact prior 200 reference and no body")
-        baseline = read_receipt(conn, ref.receipt_id)
-        if (
-            baseline.status != "ok"
-            or baseline.body_ref != ref
-            or baseline.received_at > receipt.received_at
-            or (baseline.source, baseline.requested_url, baseline.representation)
-            != (receipt.source, receipt.requested_url, receipt.representation)
-        ):
-            raise ArticleStoreError("304 baseline is not the same request/representation")
-        _read_original_body(conn, baseline, ref)
-    elif body is not None or ref is not None:
-        raise ArticleStoreError("unsuccessful receipt cannot supply a successful body reference")
-    encoded = gzip.compress(body, mtime=0) if body is not None else None
-    row = (
-        receipt.receipt_id,
-        receipt.source,
-        utc_day(receipt.received_at),
-        receipt.sha256,
-        receipt.model_dump_json(),
-        encoded,
-    )
-    previous = conn.execute(
-        "SELECT receipt_id,source,received_on,receipt_sha256,receipt_json,body_gzip "
-        "FROM article_source_receipts WHERE receipt_id=?",
-        (receipt.receipt_id,),
-    ).fetchone()
-    if previous is not None:
-        if tuple(previous) != row:
-            raise ArticleStoreError("receipt ID already carries different content")
-        return
-    conn.execute("INSERT INTO article_source_receipts VALUES (?,?,?,?,?,?)", row)
 
 
 def read_receipt(

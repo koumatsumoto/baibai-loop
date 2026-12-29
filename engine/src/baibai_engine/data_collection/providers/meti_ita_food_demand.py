@@ -18,12 +18,12 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
 from baibai_engine.data_collection.catalog import SourceDefinition
-from baibai_engine.data_collection.provider_contracts import ProviderSpec
-from baibai_engine.data_collection.providers.articles.html import Node, parse_html
-from baibai_engine.data_collection.providers.articles.workbook import (
+from baibai_engine.data_collection.provider_contracts import (
     MAX_WORKBOOK_CELLS,
     MAX_WORKBOOK_XML_BYTES,
+    ProviderSpec,
 )
+from baibai_engine.data_collection.providers.html import Node, parse_html
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     read_documents,

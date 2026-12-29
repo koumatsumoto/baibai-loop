@@ -6,12 +6,9 @@ from contextlib import closing
 from datetime import timedelta
 
 import pytest
-from tests.helpers.article_evidence import SLOT, make_packet, receipt
+from tests.helpers.article_evidence import SLOT, make_packet, receipt, seed_receipt
 from tests.helpers.r2_store import MemoryR2Store
 
-from baibai_engine.data_collection.receipts.articles.store import (
-    retain_receipt,
-)
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.acquisition.article_evidence import export_evidence
 from baibai_jobs.acquisition.economic_staging import save_handoff
@@ -26,7 +23,7 @@ def test_private_exact_export_keeps_original(tmp_path, conditional, packet_schem
     body = "<html>合成記事</html>".encode("cp932")
     original = receipt(body=body).model_copy(update={"encoding": "cp932"})
     with closing(open_connection(packet / "receipts.sqlite")) as conn, conn:
-        retain_receipt(conn, original, body=body)
+        seed_receipt(conn, original, body=body)
         if conditional:
             original = original.model_copy(
                 update={
@@ -37,7 +34,7 @@ def test_private_exact_export_keeps_original(tmp_path, conditional, packet_schem
                     "received_at": original.received_at + timedelta(minutes=1),
                 }
             )
-            retain_receipt(conn, original)
+            seed_receipt(conn, original)
         conn.execute(f"PRAGMA user_version={packet_schema}")
     report = {
         "source": original.source,
