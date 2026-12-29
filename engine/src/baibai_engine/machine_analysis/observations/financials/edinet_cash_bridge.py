@@ -415,8 +415,9 @@ _SHARE_BASED_COMPENSATION_CONCEPTS = {
 
 
 # Explicit capital allocation lines from retained type=5 statements. Unlike
-# equipment acquisition, these are distinct investing/financing uses of cash.
-# Keep reported amounts per period only; do not infer recurring or total uses.
+# equipment acquisition, these are distinct investing/financing cash flows.
+# Keep each reported amount per period; do not infer refinancing, recurring
+# or total uses, or treat a short-term net change as gross repayments.
 _CAPITAL_ALLOCATION_CONCEPTS = {
     "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS": (
         "IFRS",
@@ -432,6 +433,21 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "financing",
     ),
     "jppfs_cor:RedemptionOfBondsFinCF": ("Japan GAAP", "bond_redemption", "financing"),
+    "jppfs_cor:ProceedsFromLongTermLoansPayableFinCF": (
+        "Japan GAAP",
+        "long_term_loan_proceeds",
+        "financing",
+    ),
+    "jppfs_cor:RepaymentOfLongTermLoansPayableFinCF": (
+        "Japan GAAP",
+        "long_term_loan_repayment",
+        "financing",
+    ),
+    "jppfs_cor:IncreaseDecreaseInShortTermLoansPayableFinCF": (
+        "Japan GAAP",
+        "short_term_loan_net_change",
+        "financing",
+    ),
 }
 
 
