@@ -210,11 +210,13 @@ def test_named_research_retains_shared_market_semantics_without_unrelated_compan
         "flags": ["source_unreadable"],
         "notes": ["synthetic CPI source unreadable"],
     }
+    vintage = {"vintage_selection": "latest_stored_history", "vintage_cutoff": None}
     shared_market = {
         "market": {"benchmark_ticker": "1321", "points": [point]},
         "reading": {
             "read_semantics": semantics,
-            "series": [{**row, "read_semantics": semantics} for row in (ranked, unreadable)],
+            "read_semantics_inheritance": "Synthetic series inherit common read semantics.",
+            "series": [{**row, "read_semantics": vintage} for row in (ranked, unreadable)],
         },
     }
     generation = seed_economic_generation(runs, shared_market=shared_market)
@@ -246,8 +248,8 @@ def test_named_research_retains_shared_market_semantics_without_unrelated_compan
     assert reading["read_semantics"]["point_in_time_guaranteed"] is False
     assert reading["read_semantics"]["known_at_applied"] is False
     assert reading["series"] == [
-        {**ranked, "read_semantics": {}},
-        {**unreadable, "read_semantics": {}},
+        {**ranked, "read_semantics": vintage},
+        {**unreadable, "read_semantics": vintage},
     ]
     assert runs.read_bytes() == before
     assert not app.exists()

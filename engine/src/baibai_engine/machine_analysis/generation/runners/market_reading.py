@@ -95,13 +95,15 @@ def store_snapshot_payload(snapshot: ReadingSnapshot) -> dict[str, object]:
         ),
     }
     payload["read_semantics"] = semantics
+    payload["read_semantics_inheritance"] = (
+        "Each series inherits the reading's read_semantics; its read_semantics keys override."
+    )
     providers = {item.series_id: item.provider for item in load_definitions().series}
     publication_providers = point_in_time_providers()
     rows = cast(list[dict[str, object]], payload["series"])
     for row in rows:
         publication = providers[str(row["series_id"])] in publication_providers
         row["read_semantics"] = {
-            **semantics,
             "vintage_selection": "publication_vintage_cutoff"
             if publication
             else "latest_stored_history",

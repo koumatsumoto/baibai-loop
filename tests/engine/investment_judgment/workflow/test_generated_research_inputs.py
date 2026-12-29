@@ -471,124 +471,76 @@ def test_shared_trend_payload_and_source_revision_reach_selection_unchanged(
     assert read_generation(old.generation_id, path=runs).model_dump_json() == old_decoded
 
 
-def test_market_display_semantics_compaction_is_lossless_and_detached():
+@pytest.mark.parametrize("shape", ["canonical", "expanded", "partial"])
+def test_market_display_preserves_saved_semantics_and_current_reference(shape):
     from copy import deepcopy
 
     from baibai_engine.investment_judgment.workflow.generated_inputs import _project_market_context
     from baibai_engine.primitives.json import canonical_json
 
-    common = {"mode": "saved", "known_at_applied": False, "limitation": "Synthetic common caveat"}
-    original = {
-        "reading": {
-            "read_semantics": common,
-            "series": [
-                {
-                    "series_id": "a",
-                    "latest_value": 0,
-                    "flags": [],
-                    "notes": ["keep"],
-                    "read_semantics": {
-                        **common,
-                        "vintage_selection": "latest",
-                        "vintage_cutoff": None,
-                    },
-                },
-                {
-                    "series_id": "b",
-                    "latest_value": None,
-                    "flags": ["missing"],
-                    "read_semantics": {
-                        **common,
-                        "known_at_applied": True,
-                        "vintage_cutoff": "2026-11-02",
-                    },
-                },
-                {
-                    "series_id": "c",
-                    "latest_value": -1.13,
-                    "read_semantics": {**common, "known_at_applied": 0},
-                },
-            ],
-        }
+    common = {
+        "mode": "recomputed_from_current_store",
+        "point_in_time_guaranteed": False,
+        "known_at_applied": False,
+        "limitation": "Synthetic common caveat",
     }
+    rows = [
+        {
+            "series_id": "a",
+            "latest_value": 0,
+            "flags": [],
+            "notes": ["keep"],
+            "read_semantics": {
+                "vintage_selection": "latest_stored_history",
+                "vintage_cutoff": None,
+            },
+        },
+        {
+            "series_id": "b",
+            "latest_value": None,
+            "flags": ["missing"],
+            "read_semantics": {
+                "vintage_selection": "publication_vintage_cutoff",
+                "vintage_cutoff": "2026-11-02",
+            },
+        },
+    ]
+    reading = {"read_semantics": common, "series": rows}
+    if shape == "canonical":
+        reading["read_semantics_inheritance"] = (
+            "Each series inherits the reading's read_semantics; its read_semantics keys override."
+        )
+    else:
+        for row in rows:
+            row["read_semantics"] = {**common, **row["read_semantics"]}
+        # Historical input may even contain an override. Preserve its original type.
+        rows[1]["read_semantics"]["known_at_applied"] = 0
+        if shape == "partial":
+            del rows[1]["read_semantics"]
+    original = {"reading": reading}
     before = deepcopy(original)
     projected = _project_market_context(original, generation_id="fixed", subject="market")
-    assert original == before
-    assert projected["generation_model_ref"] == {
-        "generation_id": "fixed",
-        "subject": "market",
-        "model_id": "market_context",
-    }
-    assert "inherits" in projected["reading"]["read_semantics_inheritance"]
-    for old, new in zip(original["reading"]["series"], projected["reading"]["series"], strict=True):
-        reconstructed = {
-            **new,
-            "read_semantics": {**projected["reading"]["read_semantics"], **new["read_semantics"]},
+    if shape == "canonical":
+        assert projected.pop("generation_model_ref") == {
+            "generation_id": "fixed",
+            "subject": "market",
+            "model_id": "market_context",
         }
-        assert canonical_json(reconstructed) == canonical_json(old)
+        effective = {
+            **projected["reading"]["read_semantics"],
+            **projected["reading"]["series"][0]["read_semantics"],
+        }
+        assert effective == {
+            **common,
+            "vintage_selection": "latest_stored_history",
+            "vintage_cutoff": None,
+        }
+    else:
+        assert "generation_model_ref" not in projected
+        assert "read_semantics_inheritance" not in projected["reading"]
+    assert canonical_json(projected) == canonical_json(before)
     projected["reading"]["series"][0]["notes"].append("changed")
-    assert original == before
-
-
-def test_market_display_serializes_common_semantics_once_per_projection(monkeypatch):
-    from baibai_engine.investment_judgment.workflow import generated_inputs
-
-    serialize = generated_inputs.canonical_json
-    calls = []
-
-    def counted(value):
-        calls.append(value)
-        return serialize(value)
-
-    monkeypatch.setattr(generated_inputs, "canonical_json", counted)
-    for mode in ("saved", "other_saved_slice"):
-        calls.clear()
-        common = {"mode": mode, "known_at_applied": False}
-        original = {
-            "reading": {
-                "read_semantics": common,
-                "series": [
-                    {"read_semantics": {**common, "vintage_cutoff": None}} for _ in range(4)
-                ],
-            }
-        }
-        result = generated_inputs._project_market_context(
-            original, generation_id="fixed", subject="market"
-        )
-        assert result["reading"]["read_semantics"] == common
-        assert all(
-            row["read_semantics"] == {"vintage_cutoff": None} for row in result["reading"]["series"]
-        )
-        # One encoding per common value and per corresponding row value, not
-        # another copy of every common value for every series.
-        assert len(calls) == len(common) * (1 + len(original["reading"]["series"]))
-
-
-def test_market_display_checks_all_rows_before_encoding_common_semantics(monkeypatch):
-    from baibai_engine.investment_judgment.workflow import generated_inputs
-
-    def unexpected(value):
-        raise AssertionError("partial saved rows must remain untouched")
-
-    monkeypatch.setattr(generated_inputs, "canonical_json", unexpected)
-    original = {
-        "reading": {
-            "read_semantics": {"known_at_applied": False},
-            "series": [{"read_semantics": {"known_at_applied": False}}, {}],
-        }
-    }
-    assert (
-        generated_inputs._project_market_context(original, generation_id="fixed", subject="market")
-        == original
-    )
-
-
-@pytest.mark.parametrize("row", [{"series_id": "a"}, {"read_semantics": {}}, None])
-def test_market_display_does_not_invent_metadata_for_partial_rows(row):
-    from baibai_engine.investment_judgment.workflow.generated_inputs import _project_market_context
-
-    original = {"reading": {"read_semantics": {"known_at_applied": False}, "series": [row]}}
-    assert _project_market_context(original, generation_id="fixed", subject="market") == original
+    assert canonical_json(original) == canonical_json(before)
 
 
 def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path):
@@ -604,11 +556,15 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
     market = {
         "reading": {
             "read_semantics": common,
+            "read_semantics_inheritance": "Synthetic series inherit common read semantics.",
             "series": [
                 {
                     "series_id": "synthetic",
                     "latest_value": 0,
-                    "read_semantics": {**common, "vintage_cutoff": None},
+                    "read_semantics": {
+                        "vintage_selection": "latest_stored_history",
+                        "vintage_cutoff": None,
+                    },
                 }
             ],
         }
@@ -669,7 +625,7 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
         "subject": "market",
         "model_id": "market_context",
     }
-    assert projected["reading"]["series"][0]["read_semantics"] == {"vintage_cutoff": None}
+    assert projected["reading"] == market["reading"]
     assert saved.result("market_context", "market").payload == market
     assert saved.model_dump_json() == before
 

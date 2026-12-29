@@ -24,7 +24,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
     ENTITY_SCALE_MISMATCH,
 )
-from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
@@ -575,39 +574,21 @@ def evidence_notes(
 def _project_market_context(
     source: dict[str, JsonValue], *, generation_id: str, subject: str
 ) -> dict[str, JsonValue]:
-    """Share repeated reading semantics only in the L3 display; saved input stays exact."""
+    """Keep the original reading and reference the exact current generated model."""
     payload = deepcopy(source)
     reading = payload.get("reading")
-    if not isinstance(reading, dict):
-        return payload
-    common, rows = reading.get("read_semantics"), reading.get("series")
-    if not isinstance(common, dict) or not common or not isinstance(rows, list) or not rows:
-        return payload
-    # Do not invent inherited keys for an older or partial model. Every row must
-    # already carry every common key, including explicit false/null values.
-    semantics = []
-    for row in rows:
-        if not isinstance(row, dict):
-            return payload
-        own = row.get("read_semantics")
-        if not isinstance(own, dict) or not common.keys() <= own.keys():
-            return payload
-        semantics.append((row, own))
-    common_json = {key: canonical_json(value) for key, value in common.items()}
-    for row, own in semantics:
-        row["read_semantics"] = {
-            key: value
-            for key, value in own.items()
-            if key not in common or canonical_json(value) != common_json[key]
+    if (
+        isinstance(reading, dict)
+        and isinstance(reading.get("read_semantics_inheritance"), str)
+        and reading["read_semantics_inheritance"]
+        and isinstance(reading.get("series"), list)
+        and reading["series"]
+    ):
+        payload["generation_model_ref"] = {
+            "generation_id": generation_id,
+            "subject": subject,
+            "model_id": "market_context",
         }
-    reading["read_semantics_inheritance"] = (
-        "Each series inherits reading.read_semantics; its read_semantics keys override."
-    )
-    payload["generation_model_ref"] = {
-        "generation_id": generation_id,
-        "subject": subject,
-        "model_id": "market_context",
-    }
     return payload
 
 
