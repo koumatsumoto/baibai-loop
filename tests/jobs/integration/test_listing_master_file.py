@@ -10,14 +10,10 @@ from tests.jobs.integration.test_listing_master_current import (
     _JP,
     _US,
     _refresh,
+    _Store,
     read_current_listing_master,
 )
-from tests.jobs.integration.test_listing_master_rakuten import (
-    _attach,
-    _snapshot,
-    _Store,
-    _store,
-)
+from tests.jobs.integration.test_listing_master_rakuten import _fixed_packet
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
@@ -36,8 +32,9 @@ from baibai_jobs.integration.listing_master_current import (
 
 
 def _mixed() -> _Store:
-    store = _store()
-    assert _attach(store, _snapshot()) == "updated"
+    store = _Store()
+    _, body = _fixed_packet()
+    store.store_object(LISTING_MASTER_CURRENT_KEY, body)
     return store
 
 
@@ -59,7 +56,7 @@ def test_checked_r2_and_local_current_file_use_the_same_types_and_exact_bytes(
     assert decode_current_listing_master(body) == checked
     assert encode_current_listing_master({"US": checked["US"], "JP": checked["JP"]}) == body
     assert target.read_bytes() == body
-    assert len(store.put_keys) == 3
+    assert not store.put_keys
 
 
 def test_single_market_section_never_invents_the_other_market(tmp_path: Path) -> None:
