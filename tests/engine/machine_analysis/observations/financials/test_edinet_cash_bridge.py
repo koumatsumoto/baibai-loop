@@ -2939,6 +2939,56 @@ def _working_capital_fact(concept, context, amount):
     return {"source_concept": concept, "source_context": context, "amount_jpy": amount}
 
 
+@pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
+def test_jgaap_bonus_provision_preserves_signed_three_period_evidence(tmp_path, monkeypatch, basis):
+    # KSK 9687 FY and H1 EDINET PDFs (S100YIFE p59, S100ZD89 p17)
+    # report +1,030m, -796m and -210m. The archives/identities below are fixtures,
+    # not original type=5 CSVs. QName: FSA 2026 AccountList, 一般商工業 row 1674.
+    bonus = "jppfs_cor:IncreaseDecreaseInProvisionForBonusesOpeCF"
+    aggregate = "jppfs_cor:IncreaseDecreaseInProvisionOpeCF"
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_suffix = "" if suffix else "_NonConsolidatedMember"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis=basis,
+        annual_case={"cash_facts": {"CurrentYearDuration": [(bonus, "JPY", "1030000000")]}},
+        cash_facts={
+            "InterimDuration": [(bonus, "JPY", "-796000000"), (aggregate, "JPY", "-999")],
+            "Prior1InterimDuration": [(bonus, "JPY", "-210000000")],
+        },
+        extra_rows=[
+            (bonus, "InterimDuration" + other_suffix, "JPY", "999"),
+            (bonus, "InterimInstant" + suffix, "JPY", "888"),
+            (bonus, "InterimDuration_SegmentMember" + suffix, "JPY", "777"),
+        ],
+    )
+    sources = select()["1234"]
+    result = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    assert result is not None
+    previous_concepts = tuple(
+        tag for tag in owner.reported_jgaap_working_capital_concepts() if tag != bonus
+    )
+    with monkeypatch.context() as old:
+        old.setattr(owner, "reported_jgaap_working_capital_concepts", lambda: previous_concepts)
+        baseline = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    for period, context, amount in (
+        ("annual", "CurrentYearDuration", 1_030_000_000),
+        ("interim", "InterimDuration", -796_000_000),
+        ("comparative_interim", "Prior1InterimDuration", -210_000_000),
+    ):
+        item = result["periods"][period]
+        assert item.pop("reported_working_capital_facts") == [
+            _working_capital_fact(bonus, context + suffix, amount)
+        ]
+        assert item.pop("working_capital_read_semantics") == (
+            "reported_lines_not_additive_or_normalized"
+        )
+    assert result == baseline
+    assert result["arithmetic_fcf"] == 115
+
+
 def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monkeypatch):
     # Exact WC excerpts from both original type=5 documents. The identity and
     # dates are also retained in their same-document cash_bridge excerpts.
