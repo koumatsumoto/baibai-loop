@@ -623,3 +623,168 @@ def test_rejects_mixed_subjects_duplicate_growth_models_and_misattributed_payloa
     data["company_growth"]["ticker"] = "9999"
     with pytest.raises(ValueError, match="different subject"):
         evaluate(data)
+
+
+_SCOPE_CASES = (
+    # ジンジブ: 初年度の中間連結、前年は単体。開示の千円表示によるfixture。
+    # https://www2.jpx.co.jp/disc/142A0/140120261113577944.pdf
+    # https://www2.jpx.co.jp/disc/142A0/140120260812518093.pdf
+    # https://f.irbank.net/pdf/20251114/140120251114503260.pdf#page=9
+    # https://tdnet-pdf.kabutan.jp/20250812/140120250812539054.pdf#page=8
+    (
+        "142A",
+        "サービス業",
+        3,
+        (
+            (2026, "1Q", "2025-08-12", "20250812539054", 635_282, -43_015, 319_374),
+            (2026, "2Q", "2025-11-14", "20251114503260", 1_438_277, 80_147, None),
+            (2026, "FY", "2026-05-15", "20260515538385", 2_687_952, 166_010, None),
+            (2027, "1Q", "2026-08-12", "20260812518093", 991_553, 48_512, 588_278),
+            (2027, "2Q", "2026-11-13", "20261113577944", 1_986_633, 144_910, 786_481),
+        ),
+    ),
+    # ダイブ: 2026/11/12 初の連結四半期。前年は単体 (FYは短信の百万円表示)。
+    # https://www2.jpx.co.jp/disc/151A0/140120261112575298.pdf
+    (
+        "151A",
+        "サービス業",
+        6,
+        (
+            (2026, "1Q", "2025-10-30", "20251030583448", 4_062_297, 418_688, None),
+            (2026, "FY", "2026-08-13", "20260810517389", 15_325_000, 819_000, None),
+            (2027, "1Q", "2026-11-12", "20261112575298", 4_473_438, 420_617, 3_042_458),
+        ),
+    ),
+    # タウンズ: 2026/11/12 初の連結四半期。前年は単体 (FYは短信の百万円表示)。
+    # https://www2.jpx.co.jp/disc/197A0/140120261112575940.pdf
+    (
+        "197A",
+        "医薬品",
+        6,
+        (
+            (2026, "1Q", "2025-11-14", "20251114503021", 2_368_410, 547_522, None),
+            (2026, "FY", "2026-08-13", "20260813519300", 14_369_000, 4_200_000, None),
+            (2027, "1Q", "2026-11-12", "20261112575940", 3_621_804, 925_826, 18_207_910),
+        ),
+    ),
+)
+
+
+def _scope_change_fixture(case, *, control="as_reported"):
+    ticker, sector, fiscal_month, filings = case
+    fiscal_day = 31 if fiscal_month == 3 else 30
+    docs = []
+    for fy, period, disclosed_at, disclosure, sales, profit, equity in filings:
+        start = date(fy - 1, fiscal_month + 1, 1)
+        end = date(fy, fiscal_month, fiscal_day)
+        if period == "1Q":
+            end = date(fy - 1, fiscal_month + 3, 30)
+        elif period == "2Q":
+            end = date(fy - 1, fiscal_month + 6, 30)
+        basis = "Consolidated" if fy == 2027 else "NonConsolidated"
+        standard = "JP"
+        if control == "comparable":
+            basis = "Consolidated"
+        elif control == "unknown_prior_scope" and fy == 2026:
+            basis = "Unknown"
+        elif control == "different_standard" and fy == 2026:
+            standard = "IFRS"
+        elif control == "prior_profit_missing" and fy == 2026 and period != "FY":
+            profit = None
+        docs.append(
+            JQuantsFinancialSummary(
+                ticker=ticker,
+                disclosed_at=date.fromisoformat(disclosed_at),
+                disclosure_number=disclosure,
+                document_type=f"{period}FinancialStatements_{basis}_{standard}",
+                fiscal_period=period,
+                fiscal_year_end=date(fy, fiscal_month, fiscal_day),
+                period_start=start,
+                period_end=end,
+                sales=sales * 1000,
+                operating_profit=profit * 1000 if profit is not None else None,
+                equity=equity * 1000 if equity is not None else None,
+            )
+        )
+    return generate_company_growth(
+        docs,
+        ticker=ticker,
+        sector=sector,
+        as_of=date(2026, 12, 28),
+        input_release=InputRelease(release_id="fixture", manifest_sha256="a" * 64),
+    ).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("case", _SCOPE_CASES, ids=["142A", "151A", "197A"])
+def test_observed_quarters_with_changed_statement_scope_explain_growth_gap(case):
+    ticker = case[0]
+    growth = _scope_change_fixture(case)
+    before = deepcopy(growth)
+    result, reader = read_growth_discovery(ticker, growth, as_of=date(2026, 12, 28))
+    quarter = reader.observation(reader.latest_period, "quarter")
+    assert quarter is not None
+    assert quarter.statement_basis == "consolidated"
+    for metric in ("sales", "operating_profit", "operating_margin"):
+        (comparison,) = reader.year_over_year(quarter, metric)
+        assert comparison.reason == "statement_basis_incomparable"
+        assert comparison.from_value is not None
+        assert comparison.to_value == quarter.metrics[metric].value
+        assert comparison.difference is None
+    assert result.state == "input_unresolved"
+    assert result.matched_paths == ()
+    assert "quarter_statement_basis_incomparable" in result.missing
+    assert "quarter_sales_increase" not in result.missing
+    assert "quarter_operating_profit_increase" not in result.missing
+    assert "quarter_operating_margin_increase" not in result.missing
+    assert "positive_annual_operating_profit" in result.missing
+    assert growth == before
+
+
+@pytest.mark.parametrize(
+    "control",
+    ["unknown_prior_scope", "different_standard", "prior_profit_missing", "comparable"],
+)
+def test_statement_scope_reason_requires_known_native_comparison_operands(control):
+    case = _SCOPE_CASES[-1]
+    growth = _scope_change_fixture(case, control=control)
+    result, _ = read_growth_discovery(case[0], growth, as_of=date(2026, 12, 28))
+    if control == "comparable":
+        assert result.state == "research_candidate"
+        assert result.matched_paths
+        assert not result.missing
+    elif control == "prior_profit_missing":
+        assert result.state == "input_unresolved"
+        assert "quarter_statement_basis_incomparable" in result.missing
+        assert "quarter_operating_profit_increase" in result.missing
+        assert "quarter_operating_margin_increase" in result.missing
+        assert "quarter_sales_increase" not in result.missing
+    else:
+        assert result.state == "input_unresolved"
+        assert "quarter_statement_basis_incomparable" not in result.missing
+        assert "quarter_sales_increase" in result.missing
+        assert "quarter_operating_profit_increase" in result.missing
+        assert "quarter_operating_margin_increase" in result.missing
+
+
+@pytest.mark.parametrize("control", ["changed_saved_value", "no_prior", "no_documents"])
+def test_statement_scope_reason_does_not_replace_an_unproved_operand(control):
+    case = _SCOPE_CASES[-1]
+    growth = _scope_change_fixture(case)
+    prior = next(
+        state
+        for state in growth["periods"]
+        if state["fiscal_period"] == "1Q" and state["fiscal_year_end"] == "2026-06-30"
+    )
+    if control == "no_prior":
+        growth["periods"].remove(prior)
+    elif control == "no_documents":
+        quarter = next(item for item in prior["observations"] if item["measurement"] == "quarter")
+        quarter["metrics"]["operating_profit"]["documents"] = []
+    else:
+        for item in growth["changes"]:
+            if item["measurement"] == "quarter" and item["metric"] == "operating_profit":
+                item["from_value"] = 0.0
+    result, _ = read_growth_discovery(case[0], growth, as_of=date(2026, 12, 28))
+    assert result.state == "input_unresolved"
+    assert "quarter_operating_profit_increase" in result.missing
+    assert ("quarter_statement_basis_incomparable" in result.missing) == (control != "no_prior")
