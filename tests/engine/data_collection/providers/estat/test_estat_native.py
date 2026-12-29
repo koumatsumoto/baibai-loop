@@ -145,6 +145,80 @@ class NativeParserTests(TestCase):
             {},
         )
 
+    def test_estat_quarterly_cells_keep_period_dates_and_native_values(self) -> None:
+        # Synthetic dimensions, with the time codes from e-Stat's published format.
+        source = _source("estat", "test-series?cdTab=amount&cdCat01=repair", frequency="quarterly")
+        cells = [
+            {"@time": "2025001012", "$": "5"},
+            {"@time": "2026000103", "$": "1"},
+            {"@time": "2026000406", "$": "2"},
+            {"@time": "2026000709", "$": "3"},
+            {"@time": "2026001012", "$": "***", "@annotation": "not available"},
+            {"@time": "2026000000", "$": "10"},
+            {"@time": "2026010000", "$": "3"},
+            {"@time": "2026120000", "$": "7"},
+        ]
+        rows = [{"@tab": "amount", "@cat01": "repair", "@unit": "億円", **cell} for cell in cells]
+        text = _estat_payload(rows)
+
+        self.assertEqual(
+            parse_estat_json(source, text, start=date(2026, 1, 1), end=date(2026, 12, 31)),
+            {date(2026, month, 1): [rows[index]] for index, month in enumerate((1, 4, 7, 10), 1)},
+        )
+        self.assertEqual(
+            parse_estat_json(source, text, start=date(2026, 4, 2), end=date(2026, 9, 30)),
+            {date(2026, 7, 1): [rows[3]]},
+        )
+        self.assertEqual(
+            parse_estat_json(source, text, start=date(2027, 1, 1), end=date(2027, 12, 31)),
+            {},
+        )
+
+    def test_estat_quarterly_refuses_noncalendar_or_ambiguous_periods(self) -> None:
+        source = _source("estat", "test-series", frequency="quarterly")
+        for time in (
+            "2026000404",
+            "2026000400",
+            "2026000507",
+            "2026000412",
+            "2026000012",
+            "2026100709",
+        ):
+            with (
+                self.subTest(time=time),
+                self.assertRaisesRegex(IndicatorsProviderError, "not a calendar quarter"),
+            ):
+                parse_estat_json(
+                    source,
+                    _estat_payload({"@time": time, "$": "1"}),
+                    start=date(2026, 1, 1),
+                    end=date(2026, 12, 31),
+                )
+
+        with self.assertRaisesRegex(IndicatorsProviderError, "contains no quarterly cells"):
+            parse_estat_json(
+                source,
+                _estat_payload({"@time": "2026100000", "$": "1"}),
+                start=date(2026, 1, 1),
+                end=date(2026, 12, 31),
+            )
+
+    def test_estat_quarterly_still_requires_exact_dimension_and_complete_response(self) -> None:
+        source = _source("estat", "test-series?cdCat01=repair", frequency="quarterly")
+        row = {"@cat01": "repair", "@time": "2026000709", "$": "1"}
+        for response, reason in (
+            (
+                _estat_payload([row, {"@cat01": "other", "@time": "2025001012", "$": "2"}]),
+                "outside the requested narrowing",
+            ),
+            (_estat_payload(row, next_key=100001), "one page of a longer result"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(IndicatorsProviderError, reason),
+            ):
+                parse_estat_json(source, response, start=date(2026, 1, 1), end=date(2026, 12, 31))
+
     def test_estat_dashboard_fetch_always_opens_the_request_at_the_history_floor(self) -> None:
         """ "No data" is the same answer as "unknown IndicatorCode" on this API.
 

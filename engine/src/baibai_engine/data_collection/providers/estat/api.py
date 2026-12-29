@@ -21,10 +21,10 @@ from baibai_engine.data_collection.transport.context import (
 from baibai_engine.primitives.json import unique_json_object
 
 # Time codes are the year, the period kind, and the first and last month of the
-# period. "00" is the monthly kind; a year total is either the calendar-year kind
-# or the monthly kind with no month named.
+# period. "00" identifies a calendar month or quarter; year and half-year totals
+# carry no month.
 _ESTAT_TIME_CODE_RE = re.compile(r"(?P<year>\d{4})(?P<kind>\d{2})(?P<first>\d{2})(?P<last>\d{2})")
-_ESTAT_MONTHLY_KIND = "00"
+_ESTAT_CALENDAR_KIND = "00"
 _ESTAT_NO_MONTH = "00"
 
 # Every returned cell echoes the dimension codes it belongs to, so the narrowing
@@ -112,23 +112,24 @@ def parse_estat_json(
     _, narrowing = _split_stats_data_id(series.provider_series_id)
     expectations = _narrowing_row_expectations(narrowing)
     by_date: dict[date, list[dict[str, object]]] = defaultdict(list)
-    has_monthly_cells = False
+    has_period_cells = False
     for entry in _extract_value_entries(payload):
         if not isinstance(entry, dict):
             raise IndicatorsProviderError("e-Stat VALUE entry is not an object")
         row = cast(Mapping[str, object], entry)
         _require_narrowed_cell(row, expectations=expectations, series=series)
-        observed_at = _parse_estat_month(row.get("@time"), series=series)
+        observed_at = _parse_estat_period(row.get("@time"), series=series)
         if observed_at is None:
             continue
-        has_monthly_cells = True
+        has_period_cells = True
         if start <= observed_at <= end:
             by_date[observed_at].append(dict(row))
-    # A full response can leave the selected window empty. An answer with no
-    # monthly cells cannot establish that the monthly series was received at all.
-    if not has_monthly_cells:
+    # A full response can leave the selected window empty. An answer without
+    # cells of the requested frequency cannot establish that the series was received.
+    if not has_period_cells:
+        period = "quarterly" if series.frequency == "quarterly" else "monthly"
         raise IndicatorsProviderError(
-            f"e-Stat response contains no monthly cells for {series.source_id}"
+            f"e-Stat response contains no {period} cells for {series.source_id}"
         )
     return dict(by_date)
 
@@ -203,14 +204,12 @@ def _require_mapping(node: object, label: str) -> Mapping[str, object]:
     return cast(Mapping[str, object], node)
 
 
-def _parse_estat_month(raw: object, *, series: SourceDefinition) -> date | None:
-    """The month an e-Stat cell belongs to, or None when the cell is an aggregate.
+def _parse_estat_period(raw: object, *, series: SourceDefinition) -> date | None:
+    """Anchor a requested calendar month or quarter, skipping aggregate cells.
 
-    A time code is the year, a two-digit period kind, and the first and last month
-    of the period ("2026000101" is January 2026). Calendar-year and fiscal-year
-    totals share the table with the months and carry no month, so they are
-    skipped. Everything else is refused, because a month read as an aggregate
-    disappears from the series without a trace.
+    The time code carries the year, two-digit kind, and first and last month.
+    For example, "2026000101" is January 2026, and "2026000709" is July-September
+    2026. Quarters are accepted only for an explicitly quarterly request.
     """
 
     if not isinstance(raw, str):
@@ -220,7 +219,26 @@ def _parse_estat_month(raw: object, *, series: SourceDefinition) -> date | None:
         raise IndicatorsProviderError(
             f"e-Stat gave {series.source_id} a time code it cannot place (time={raw!r})"
         )
-    if match["kind"] != _ESTAT_MONTHLY_KIND or match["first"] == _ESTAT_NO_MONTH:
+    if series.frequency == "quarterly":
+        # The published calendar/fiscal-year and half-year aggregate kinds have
+        # no month named. Fiscal-period cells must not become calendar quarters.
+        if (
+            match["kind"] in {"00", "01", "02", "10", "11", "12"}
+            and match["first"] == match["last"] == _ESTAT_NO_MONTH
+        ):
+            return None
+        month = int(match["first"])
+        if (
+            match["kind"] != _ESTAT_CALENDAR_KIND
+            or month not in {1, 4, 7, 10}
+            or match["last"] != f"{month + 2:02d}"
+        ):
+            raise IndicatorsProviderError(
+                f"e-Stat gave {series.source_id} a cell that is not a calendar quarter "
+                f"(time={raw!r})"
+            )
+        return date(int(match["year"]), month, 1)
+    if match["kind"] != _ESTAT_CALENDAR_KIND or match["first"] == _ESTAT_NO_MONTH:
         return None
     month = int(match["first"])
     # The publisher does not always fill the closing month in, so an open close
