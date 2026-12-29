@@ -14,6 +14,7 @@ from tests.helpers.alpaca_assets import SHORT_SESSION as _FRI
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.us_daily_capture import collect_fixture_us_daily_prices
 from tests.jobs.integration.test_us_daily_prices import (
     _CALENDAR_ROWS,
     _calendar,
@@ -33,7 +34,6 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
 )
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
 from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
-from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 
 _KEY = f"{PREFIX}{_FRI}.json"
 _ATTEMPT = UUID(int=1)
@@ -59,7 +59,7 @@ def _collect(*, failure=None, missing="", cutoff=None, scope=None, price=10.5):
             rows[0] = {**rows[0], "c": price}
         return _response(body, arrived=cutoff)
 
-    result = collect_current_us_daily_prices(
+    result = collect_fixture_us_daily_prices(
         scope,
         _calendar(arrived=cutoff, rows=_CALENDAR_ROWS[:1], end=_FRI),
         attempt_id=_ATTEMPT,

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import ByteStream, ConnectError, MockTransport, Response
+from tests.helpers.us_daily_capture import collect_fixture_us_daily_prices
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
@@ -23,10 +24,7 @@ from baibai_jobs.integration.us_daily_handoff import (
     paced_sip_bar_reader,
     receive_us_daily_calendar,
 )
-from baibai_jobs.integration.us_daily_prices import (
-    collect_current_us_daily_prices,
-    latest_closed_us_session,
-)
+from baibai_jobs.integration.us_daily_prices import latest_closed_us_session
 
 _FRI = date(2026, 11, 27)
 _MON = date(2026, 11, 30)
@@ -118,14 +116,13 @@ def _run(reply, *, observed=_SHORT_CLOSE - timedelta(minutes=1), now=_MONDAY_SLO
             wait=wait,
             monotonic_clock=lambda: elapsed,
         )
-        result = collect_current_us_daily_prices(
+        result = collect_fixture_us_daily_prices(
             _fixed_pin(observed=observed),
             calendar,
             attempt_id=_ATTEMPT,
             clock=lambda: now,
             transport=paced,
             expected_price_session=_FRI,
-            closed_session_pin=True,
             wait_and_retry=should_retry,
         )
     return calendar, result, requests, sleeps

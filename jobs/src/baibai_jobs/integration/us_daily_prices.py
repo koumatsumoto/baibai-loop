@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import datetime
 from hashlib import sha256
 from typing import NamedTuple
 from uuid import UUID
@@ -28,14 +28,10 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     AlpacaSIPDailyCoverage,
     inspect_alpaca_sip_daily_batch,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    CurrentListingMarket,
-)
 from baibai_engine.storage.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import (
     USDailyPricePlan,
     USPriceTarget,
-    plan_current_us_daily_prices,
 )
 
 _NY = ZoneInfo("America/New_York")
@@ -139,62 +135,6 @@ def latest_closed_us_session(
         (day for day in calendar.sessions if day.close_at <= closed_by),
         key=lambda day: day.trading_date,
         default=None,
-    )
-
-
-def collect_current_us_daily_prices(
-    current: CurrentListingMarket | None,
-    calendar: AlpacaCalendarReading,
-    *,
-    attempt_id: UUID,
-    clock: Callable[[], datetime],
-    transport: Callable[[str], BarsResponse],
-    expected_price_session: date | None = None,
-    session_cutoff: datetime | None = None,
-    close_as_of: datetime | None = None,
-    request_end_at: datetime | None = None,
-    closed_session_pin: bool = False,
-    wait_and_retry: Callable[[BarsCapture], bool] | None = None,
-) -> USDailyPriceCollection | None:
-    """Collect SIP raw USD observations after the latest confirmed NY regular close.
-
-    Supply a complete authorized calendar covering the selection clock's NY date
-    and an already closed session, plus one pinned listing scope. Without an
-    explicit close clock, use the receipt cutoff. The caller owns any L1 handoff.
-    None means the scope was not ready; no fallback is attempted.
-    """
-    cutoff = clock()
-    if session_cutoff is not None and (
-        cutoff.utcoffset() is None or session_cutoff.utcoffset() is None or session_cutoff > cutoff
-    ):
-        raise ValueError("US price session cutoff cannot follow receipt acquisition")
-    session = latest_closed_us_session(
-        calendar, cutoff=session_cutoff or cutoff, close_as_of=close_as_of
-    )
-    if session is None or (
-        expected_price_session is not None and session.trading_date != expected_price_session
-    ):
-        return None
-    plan = plan_current_us_daily_prices(
-        current,
-        today_open=calendar.is_open(cutoff.astimezone(_NY).date()) is True,
-        price_session=session.trading_date,
-        price_close_at=session.close_at,
-        cutoff=cutoff,
-        adjustment="raw",
-        closed_session_pin=closed_session_pin,
-    )
-    if plan is None:
-        return None
-    return collect_planned_us_daily_prices(
-        plan,
-        request_end_at=request_end_at,
-        closed_at=session.close_at,
-        cutoff=cutoff,
-        attempt_id=attempt_id,
-        clock=clock,
-        transport=transport,
-        wait_and_retry=wait_and_retry,
     )
 
 

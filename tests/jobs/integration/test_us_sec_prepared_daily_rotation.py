@@ -16,6 +16,7 @@ from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.helpers.model_generation import publish_machine_generation
 from tests.helpers.r2_store import seed_machine_current
+from tests.helpers.us_daily_capture import collect_fixture_us_daily_prices
 from tests.jobs.integration import test_current_jp_generation_master as jp
 from tests.jobs.integration.test_current_jp_generation_master import cli_case as cli_case
 from tests.jobs.integration.test_current_jp_generation_master import run_inputs as run_inputs
@@ -51,7 +52,6 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration import models as integration
 from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
-from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
     PreparedUSFinancialPin,
@@ -111,7 +111,7 @@ def _admit_daily_split(store, session, *, listing_bytes=None):
             ).encode(),
         )
 
-    raw_receipts = collect_current_us_daily_prices(
+    raw_receipts = collect_fixture_us_daily_prices(
         listing,
         _calendars(
             start=session, end=cutoff.astimezone(_NY).date(), cutoff=cutoff, open_days=tuple(_OPEN)
@@ -120,7 +120,6 @@ def _admit_daily_split(store, session, *, listing_bytes=None):
         clock=lambda: cutoff,
         transport=raw_reply,
         expected_price_session=session,
-        closed_session_pin=True,
     )
     assert raw_receipts is not None
     raw = save_alpaca_sip_day(store, prepare_alpaca_sip_day(raw_receipts))

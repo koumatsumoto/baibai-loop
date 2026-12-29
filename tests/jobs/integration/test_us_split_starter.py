@@ -11,6 +11,7 @@ from httpx2 import MockTransport
 from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.alpaca_assets import receipt as _receipt
+from tests.helpers.us_daily_capture import collect_fixture_us_daily_prices
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_technical_handoff import (
     _AUTH,
@@ -36,7 +37,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     encode_current_listing_master,
 )
 from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
-from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_split_starter import (
     acquire_us_split_starter,
     admit_us_split_starter,
@@ -71,14 +71,13 @@ def _raw(pin, *, zero_volume=None, missing=None, previous_session=None):
 
     listing = decode_current_listing_master(pin)["US"]
     after = _CLOSE + timedelta(minutes=10)
-    capture = collect_current_us_daily_prices(
+    capture = collect_fixture_us_daily_prices(
         listing,
         _calendars(start=previous_session or _FRI, end=_FRI, cutoff=after)[0],
         attempt_id=UUID(int=1),
         clock=lambda: after,
         transport=read,
         expected_price_session=_FRI,
-        closed_session_pin=True,
     )
     assert capture is not None
     saved = save_alpaca_sip_day(_Store(), prepare_alpaca_sip_day(capture))

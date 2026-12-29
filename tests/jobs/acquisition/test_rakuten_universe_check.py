@@ -3,12 +3,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx2 import MockTransport, Request, Response
-from tests.jobs.integration.test_us_daily_handoff import _SATURDAY_SLOT, _whole
-from tests.jobs.integration.test_us_daily_prices import _CALENDAR_ROWS, _payload
+from tests.jobs.integration.test_us_daily_handoff import _SATURDAY_SLOT
 from tests.jobs.integration.test_us_listing_refresh import _NASDAQ, _NYSE
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
@@ -230,7 +228,7 @@ def test_old_two_venue_counts_cannot_create_a_five_venue_pin(
     assert not output.exists()
 
 
-def test_operator_assembles_a_master_the_raw_sip_entrypoint_reads(
+def test_operator_assembles_a_private_master_for_fixed_comparison_not_live_sip(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = datetime(2026, 11, 27, 19, tzinfo=UTC)
@@ -263,20 +261,18 @@ def test_operator_assembles_a_master_the_raw_sip_entrypoint_reads(
     for env in ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY"):
         monkeypatch.setenv(env, "test-only")
     monkeypatch.setattr(us_daily_handoff, "_now", lambda: _SATURDAY_SLOT)
-    calls: list[Request] = []
+    fixed = plan_current_us_daily_prices(
+        current,
+        today_open=False,
+        price_session=date(2026, 11, 27),
+        cutoff=_SATURDAY_SLOT,
+        adjustment="raw",
+    )
+    assert fixed is not None
+    assert [target.listing_key for target in fixed.targets] == [("XNYS", "BRK.B")]
 
     def get(request: Request) -> Response:
-        calls.append(request)
-        url = urlsplit(str(request.url))
-        params = parse_qs(url.query)
-        if url.path == "/v2/calendar":
-            assert params["end"] == ["2026-11-28"]
-            return _whole(request, _CALENDAR_ROWS[:1])
-        assert url.path == "/v2/stocks/bars"
-        assert params["symbols"] == ["BRK.B"]
-        assert params["start"] == params["end"] == ["2026-11-27"]
-        assert (params["feed"], params["adjustment"]) == (["sip"], ["raw"])
-        return _whole(request, _payload(("BRK.B",)))
+        pytest.fail("a legacy private comparison must not invoke live SIP or calendar")
 
     monkeypatch.setattr(us_daily_handoff, "HTTPTransport", lambda **_: MockTransport(get))
     assert (
@@ -293,11 +289,12 @@ def test_operator_assembles_a_master_the_raw_sip_entrypoint_reads(
                 str(tmp_path / "sip"),
             ]
         )
-        == 0
+        == 1
     )
-    assert len(calls) == 2
     result = json.loads(capsys.readouterr().out)
-    assert result["expected"] == result["received"] == 1
+    assert result == {"source": "alpaca-us-daily", "status": "scope_unavailable"}
+    assert not (tmp_path / "sip").exists()
+    assert output.read_bytes() == before
 
 
 @pytest.mark.parametrize(

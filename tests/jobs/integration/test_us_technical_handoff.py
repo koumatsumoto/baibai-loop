@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from itertools import pairwise
@@ -16,7 +15,6 @@ from httpx2 import ByteStream, MockTransport, Response
 from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.alpaca_assets import receipt as _receipt
-from tests.helpers.us_research_admission import make_current_us
 from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS, _FRI, _MON, _listing
 from tools.experiments.us_technical_check import check_packet
 from tools.experiments.us_technical_check import main as check
@@ -27,11 +25,10 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
     prepare_alpaca_research_inventory,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    active_us_listing_sha256,
     decode_current_listing_master,
     encode_current_listing_master,
 )
-from baibai_jobs.integration import source_handoff, us_technical_handoff
+from baibai_jobs.integration import source_handoff, us_daily_handoff, us_technical_handoff
 from baibai_jobs.integration.us_technical_handoff import (
     TECHNICAL_CALENDAR_CHUNKS,
     TECHNICAL_PAGE_LIMIT,
@@ -39,35 +36,19 @@ from baibai_jobs.integration.us_technical_handoff import (
 )
 
 _NY = ZoneInfo("America/New_York")
-_CASH_SCOPE_START = _DAYS[-19]
 _AUTH = ("fixture-paper-id", "fixture-paper-secret")
 _DAILY_OPEN = (*_DAYS, _MON)
 
 
 def _mixed_listing(*, listing_day=_MON):
-    current = decode_current_listing_master(_listing(day=listing_day, second=True))["US"]
-    extra = make_current_us(
-        venue="XNAS",
-        ticker="EXT",
-        day=listing_day,
-        identity_since=_CASH_SCOPE_START,
-        instrument_id="id-newer",
-    )
-    rows = (*current.slice.rows, *extra.slice.rows)
-    ids = {row.key: row.instrument_id for row in rows if row.instrument_id is not None}
-    assert current.rakuten is not None
-    assert extra.rakuten is not None
-    current = replace(
-        current,
-        slice=replace(current.slice, rows=rows),
-        received_count=len(rows),
-        rakuten=replace(
-            current.rakuten,
-            catalog_count=len(rows),
-            active_listing_sha256=active_us_listing_sha256(ids),
-            rows=(*current.rakuten.rows, *extra.rakuten.rows),
-        ),
-    )
+    current = prepare_alpaca_research_inventory(
+        _receipt(
+            _asset(1, "BRK.B", "NYSE"),
+            _asset(2, "GOOGL"),
+            _asset(3, "EXT"),
+            received_at=datetime.combine(listing_day, time(9), tzinfo=_NY),
+        )
+    ).current
     return encode_current_listing_master({"US": current})
 
 
@@ -130,7 +111,7 @@ def _provider(
         bars_requests.append((symbols, start, end, first))
         if failure == "bars_denied":
             return _body(request, {}, status=403)
-        if failure == "later_group_rate_limited" and symbols == ("EXT",):
+        if failure == "later_group_rate_limited" and symbols == ("GOOGL",):
             return _body(request, {}, status=429)
         expected = [
             (symbol, day)
@@ -175,6 +156,8 @@ def run(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("APCA_API_SECRET_KEY", _AUTH[1])
     monkeypatch.setenv("APCA_API_BASE_URL", "https://not-a-service.invalid")
     monkeypatch.setenv("HTTPS_PROXY", "https://not-a-proxy.invalid")
+    # Small batches exercise later-group failures without a large synthetic roster.
+    monkeypatch.setattr(us_technical_handoff, "MAX_SYMBOLS", 2)
     listing = tmp_path / "pin.json"
     listing.write_bytes(_mixed_listing())
     directory = tmp_path / "receipt"
@@ -243,11 +226,11 @@ def test_real_private_acquire_then_offline_check_with_calendar_chunks_and_exact_
         for (newer_start, _), (_, older_end) in pairwise(calendars)
     )
     assert bars == [
-        (("BRK.B", "GOOGL"), _DAYS[0], _FRI, True),
-        (("BRK.B", "GOOGL"), _DAYS[0], _FRI, False),
-        (("EXT",), _CASH_SCOPE_START, _FRI, True),
+        (("BRK.B", "EXT"), _DAYS[0], _FRI, True),
+        (("BRK.B", "EXT"), _DAYS[0], _FRI, False),
+        (("GOOGL",), _DAYS[0], _FRI, True),
     ]
-    assert [rows for _, rows in parts] == [TECHNICAL_PAGE_LIMIT, 6, 19]
+    assert [rows for _, rows in parts] == [TECHNICAL_PAGE_LIMIT, 6, len(_DAYS)]
     assert json.loads(output.out) == {
         "asof": _FRI.isoformat(),
         "batches": 2,
@@ -265,7 +248,7 @@ def test_real_private_acquire_then_offline_check_with_calendar_chunks_and_exact_
     assert json.loads(capsys.readouterr().out) == {
         "listing_session": _MON.isoformat(),
         "models": 3,
-        "technical_discovery": {"matched": 2, "not_matched": 0, "unavailable": 1},
+        "technical_discovery": {"matched": 3, "not_matched": 0, "unavailable": 0},
         "price_session": _FRI.isoformat(),
         "status": "admitted",
     }
@@ -476,8 +459,8 @@ def test_full_split_admits_observed_peer_not_old_or_absent_prices(run, capsys):
     assert result is not None
     assert [model.payload["ticker"] for model in result.models] == ["GOOGL"]
     assert {(target.listing_key, target.instrument_id) for target in result.missing_current} == {
-        (("XNYS", "BRK.B"), "id-B"),
-        (("XNAS", "EXT"), "id-newer"),
+        (("XNYS", "BRK.B"), f"us:alpaca:{UUID(int=1)}"),
+        (("XNAS", "EXT"), f"us:alpaca:{UUID(int=3)}"),
     }
     assert check(["--packet", str(packet), "--current-listing-master", str(listing)]) == 0
     report = json.loads(capsys.readouterr().out)
@@ -624,9 +607,9 @@ def test_trial_without_current_price_still_has_no_packet(run):
 def test_later_group_rate_limit_does_not_publish_earlier_completed_group(run):
     status, output, directory, listing, _, bars, _ = run(failure="later_group_rate_limited")
     assert [(symbols, first_page) for symbols, _, _, first_page in bars] == [
-        (("BRK.B", "GOOGL"), True),
-        (("BRK.B", "GOOGL"), False),
-        (("EXT",), True),
+        (("BRK.B", "EXT"), True),
+        (("BRK.B", "EXT"), False),
+        (("GOOGL",), True),
     ]
     assert status == 1
     assert json.loads(output.out)["status"] == "incomplete"
@@ -719,3 +702,32 @@ def test_weekend_receives_previous_confirmed_short_session_without_a_weekend_bar
     assert calendars[0][1] == saturday
     assert all(end == _FRI for _, _, end, _ in bars)
     assert check(["--packet", str(directory), "--current-listing-master", str(listing)]) == 0
+
+
+@pytest.mark.parametrize(
+    ("acquire", "source"),
+    [
+        (us_daily_handoff.acquire_us_daily, "alpaca-us-daily"),
+        (acquire_us_technical, "alpaca-us-technical"),
+    ],
+)
+def test_old_broker_pin_is_only_for_saved_evidence_not_new_acquisition(tmp_path, acquire, source):
+    listing, directory = tmp_path / "pin.json", tmp_path / "receipt"
+    old = _listing(second=True)
+    listing.write_bytes(old)
+
+    def unexpected(request):
+        pytest.fail("a legacy private pin must not request even the live calendar")
+
+    with MockTransport(unexpected) as transport:
+        result = acquire(
+            listing_master=listing,
+            directory=directory,
+            expected_session=_FRI,
+            credentials=us_technical_handoff.AlpacaCredentials(*_AUTH),
+            transport=transport,
+            clock=lambda: _CUTOFF,
+        )
+    assert result == {"source": source, "status": "scope_unavailable"}
+    assert not directory.exists()
+    assert listing.read_bytes() == old
