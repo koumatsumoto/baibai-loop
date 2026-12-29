@@ -22,7 +22,12 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalQuarterInput,
     SecIssuerFinancialObservations,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_operands import (
+    SecParentEquity,
+    observe_sec_quarter_inputs,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
     select_sec_fiscal_periods,
@@ -748,3 +753,244 @@ def test_operating_interest_revenue_also_uses_only_reported_complete_annual_colu
     assert (rows["revenue"].current.amount, rows["revenue"].prior.amount) == (400, 350)
     assert rows["revenue"].current.fact_paths == ("/facts/us-gaap/Revenues/units/USD/0",)
     assert rows["operating_income"].prior.amount == -5
+
+
+@pytest.fixture
+def sunb_revenue_columns():
+    # SUNB 2026-10-31 10-Q, SEC 0001628280-26-077924, income statement
+    # and Note 4. Entity-wide iXBRL c-23/c-24 and c-1/c-25, USD scale 6.
+    # These are original filing values reconstructed into a minimal CompanyFacts
+    # fixture, not a retained SEC CompanyFacts capture or a new model deployment.
+    cik, accession = "0002083785", "0001628280-26-077924"
+    current = SecReportedDuration(date(2026, 8, 1), date(2026, 10, 31))
+    prior = SecReportedDuration(date(2025, 8, 1), date(2025, 10, 31))
+    ytd = SecReportedDuration(date(2026, 5, 1), current.end)
+    prior_ytd = SecReportedDuration(date(2025, 5, 1), prior.end)
+    accepted = datetime.fromisoformat("2026-12-08T21:07:02Z")
+    cutoff = accepted + timedelta(days=1)
+    filing = SecFilingWitness(
+        cik, accession, "10-Q", "fixture:filing", accepted, None, None, cutoff
+    )
+    index = SecPublicFilingObservation(
+        cik, accession, cutoff, "fixture:index", sec_filing_index_url(cik, accession), current.end
+    )
+    facts = {
+        name: [
+            _fact(period, value * 1_000_000, accn=accession, fp="Q2")
+            for period, value in zip((current, prior, ytd, prior_ytd), amounts, strict=True)
+        ]
+        for name, amounts in {
+            _REVENUE: (3341, 2962, 6456, 5763),
+            _OTHER_REVENUE: (754, 637, 1455, 1248),
+            "OperatingLeaseLeaseIncome": (2587, 2325, 5001, 4515),
+            "CostOfRevenue": (1919, 1757, 3785, 3435),
+            "GrossProfit": (1422, 1205, 2671, 2328),
+            _INCOME: (788, 683, 1479, 1279),
+        }.items()
+    }
+    facts[_CFO] = [
+        _fact(ytd, 1_896_000_000, accn=accession, fp="Q2"),
+        _fact(prior_ytd, 1_865_000_000, accn=accession, fp="Q2"),
+    ]
+    facts["StockholdersEquity"] = [
+        {"accn": accession, "form": "10-Q", "end": current.end.isoformat(), "val": 7_833_000_000}
+    ]
+
+    def packet():
+        capture = replace(_capture(facts, cik=int(cik)), received_at=cutoff)
+        return SecFiscalQuarterInput(
+            capture, filing, "Q2", current, prior, ytd.start, prior_ytd.start, index
+        )
+
+    return facts, packet, cutoff
+
+
+def _sunb_discovery(packet, cutoff):
+    rows = packet.observe(issuer_cik=packet.filing.issuer_cik, cutoff=cutoff)
+    operands, margin = observe_sec_quarter_inputs(
+        packet,
+        None,
+        expected_cik=packet.filing.issuer_cik,
+        cutoff=cutoff,
+        operating_margin_applicable=None,
+    )
+    eq = operands.equity
+    assert isinstance(eq, SecParentEquity)
+    # TTM operand is the held 12/24 fixed model's reported derived amount, not
+    # reconstructed by the synthetic current-filing capture.
+    annual = USTTMOperatingIncome(
+        packet.filing.issuer_cik,
+        SecReportedDuration(date(2025, 11, 1), packet.report_end),
+        Decimal(2_381_000_000),
+    )
+    result = evaluate_us_financial_discovery(
+        "SUNB",
+        issuer=SecIssuerFinancialObservations(
+            packet.filing.issuer_cik,
+            ("SUNB",),
+            packet.report_end,
+            packet.filing.accession,
+            rows,
+        ),
+        common_stock=True,
+        operating_margin_applicable=margin,
+        equity=USQuarterEndEquity(eq.issuer_cik, eq.accession, eq.period_end, eq.amount_usd),
+        annual=annual,
+        capitalization=None,
+        price_close_at=datetime.fromisoformat("2026-12-24T18:00:00Z"),
+    )
+    return rows, margin, result
+
+
+def test_reported_sunb_total_revenue_requires_lease_and_gross_profit_evidence(sunb_revenue_columns):
+    facts, packet, cutoff = sunb_revenue_columns
+    q = packet()
+    rows, margin, result = _sunb_discovery(q, cutoff)
+    by_metric = _by_metric(rows)
+    revenue = by_metric["revenue"]
+    for i, (observed, expected) in enumerate(
+        zip((revenue.current, revenue.prior), (3_341_000_000, 2_962_000_000), strict=True)
+    ):
+        assert isinstance(observed, SecIssuerUsdObservation)
+        assert (observed.amount, observed.concept, observed.unit, observed.scope) == (
+            expected,
+            "us-gaap:Revenues",
+            "USD",
+            "filing_entity",
+        )
+        assert observed.fact_paths == (f"/facts/us-gaap/Revenues/units/USD/{i}",)
+        assert observed.filing == q.filing
+        assert observed.publicly_observed_by == q.publicly_observed_by
+        assert observed.companyfacts_body_sha256 == q.capture.body_sha256
+    assert sec_reported_change(revenue)[0] == 379_000_000
+    assert by_metric["operating_income"].current.amount == 788_000_000
+    assert by_metric["operating_cash_flow"].current.amount == 1_896_000_000
+    assert margin is True
+    assert result.growth.state == "research_candidate"
+    assert result.growth.matched_paths == ("profit_growth", "operating_recovery")
+    assert result.operating_recovery is None
+
+    # The same capture still has two different tags when no comparative proof is requested.
+    raw = observe_sec_revenue(
+        q.capture,
+        q.filing,
+        expected_cik=q.filing.issuer_cik,
+        period_start=q.current_quarter.start,
+        period_end=q.current_quarter.end,
+        cutoff=cutoff,
+        publicly_observed_by=q.publicly_observed_by,
+    )
+    assert isinstance(raw, SecRevenueAmbiguity)
+    assert raw.reason == "conflicting_amounts"
+    for known in (True, False):
+        _, applicable = observe_sec_quarter_inputs(
+            q,
+            None,
+            expected_cik=q.filing.issuer_cik,
+            cutoff=cutoff,
+            operating_margin_applicable=known,
+        )
+        assert applicable is known
+
+    del facts["OperatingLeaseLeaseIncome"]
+    _, unresolved_margin, unresolved = _sunb_discovery(packet(), cutoff)
+    assert unresolved_margin is None
+    assert unresolved.growth.state == "input_unresolved"
+    assert not unresolved.growth.matched_paths
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_current_lease",
+        "missing_prior_lease",
+        "wrong_lease_accession",
+        "wrong_lease_duration",
+        "wrong_lease_currency",
+        "wrong_lease_form",
+        "conflicting_lease",
+        "wrong_lease_identity",
+        "negative_lease",
+        "zero_lease",
+        "lease_subtotal_other_concept",
+        "zero_contract",
+        "negative_contract",
+        "missing_prior_contract",
+        "equal_prior_revenue",
+        "conflicting_total",
+        "wrong_gross",
+        "missing_gross",
+        "missing_operating",
+        "missing_cost",
+        "negative_cost",
+        "different_second_cost",
+        "different_tax_basis",
+    ],
+)
+def test_lease_revenue_proof_rejects_incomplete_or_conflicting_columns(sunb_revenue_columns, case):
+    facts, packet, cutoff = sunb_revenue_columns
+    lease = facts["OperatingLeaseLeaseIncome"]
+    cost = facts["CostOfRevenue"]
+    if case == "missing_current_lease":
+        del lease[0]
+    elif case == "missing_prior_lease":
+        del lease[1]
+    elif case == "wrong_lease_accession":
+        lease[1]["accn"] = _OTHER
+    elif case == "wrong_lease_duration":
+        lease[1]["start"] = "2025-05-01"
+        del lease[3]
+    elif case == "wrong_lease_currency":
+        facts["OperatingLeaseLeaseIncome"] = {"USD": [lease[0]], "EUR": [lease[1]]}
+    elif case == "wrong_lease_form":
+        lease[1]["form"] = "10-K"
+    elif case == "conflicting_lease":
+        lease.append({**lease[0], "val": 1})
+    elif case == "wrong_lease_identity":
+        lease[1]["val"] += 1
+    elif case == "negative_lease":
+        lease[0]["val"] = -1
+        facts[_OTHER_REVENUE][0]["val"] = facts[_REVENUE][0]["val"] + 1
+    elif case == "zero_lease":
+        lease[1]["val"] = 0
+    elif case == "lease_subtotal_other_concept":
+        facts["LeaseIncome"] = facts.pop("OperatingLeaseLeaseIncome")
+    elif case == "zero_contract":
+        facts[_OTHER_REVENUE][0]["val"] = 0
+        lease[0]["val"] = facts[_REVENUE][0]["val"]
+    elif case == "negative_contract":
+        facts[_OTHER_REVENUE][0]["val"] = -1
+        lease[0]["val"] = facts[_REVENUE][0]["val"] + 1
+    elif case == "missing_prior_contract":
+        del facts[_OTHER_REVENUE][1]
+    elif case == "equal_prior_revenue":
+        facts[_OTHER_REVENUE][1]["val"] = facts[_REVENUE][1]["val"]
+    elif case == "conflicting_total":
+        facts[_REVENUE].append({**facts[_REVENUE][0], "val": 1})
+    elif case == "wrong_gross":
+        facts["GrossProfit"][1]["val"] += 1
+    elif case == "missing_gross":
+        del facts["GrossProfit"][1]
+    elif case == "missing_operating":
+        del facts[_INCOME][0]
+    elif case == "missing_cost":
+        del cost[0]
+    elif case == "negative_cost":
+        cost[0]["val"] = -1
+        facts["GrossProfit"][0]["val"] = facts[_REVENUE][0]["val"] + 1
+    elif case == "different_second_cost":
+        facts["CostOfGoodsAndServicesSold"] = [dict(row) for row in cost]
+        facts["CostOfGoodsAndServicesSold"][1]["val"] += 1
+    elif case == "different_tax_basis":
+        facts["RevenueFromContractWithCustomerIncludingAssessedTax"] = [
+            {**facts[_OTHER_REVENUE][1], "val": facts[_OTHER_REVENUE][1]["val"] + 1}
+        ]
+    rows, margin, result = _sunb_discovery(packet(), cutoff)
+    revenue = _by_metric(rows)["revenue"]
+    assert not isinstance(revenue.current, SecIssuerUsdObservation) or not isinstance(
+        revenue.prior, SecIssuerUsdObservation
+    )
+    assert sec_reported_change(revenue)[0] is None
+    assert margin is None
+    assert result.growth.state == "input_unresolved"
+    assert not result.growth.matched_paths
