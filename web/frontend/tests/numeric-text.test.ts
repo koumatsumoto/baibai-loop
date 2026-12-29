@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 
-import { NumericText } from '../src/components/NumericText'
+import { NumericText, SvgNumericContent } from '../src/components/NumericText'
 import {
   formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatHoldingPnlPct,
   formatLocalAmount, formatPct, formatProbability, formatUnitPriceYen, formatYen,
@@ -26,6 +26,10 @@ it.each([
   const html = renderToStaticMarkup(createElement(NumericText, { text, className: 'text-right' }))
   expect(html).toBe(`<span class="type-numeric text-right">${prefix}<span class="numeric-fraction">${fraction}</span>${suffix}</span>`)
   expect(html.replace(/<[^>]+>/g, '')).toBe(text)
+  const svg = renderToStaticMarkup(createElement('svg', null,
+    createElement('text', null, createElement(SvgNumericContent, { text }))))
+  expect(svg).toBe(`<svg><text>${prefix}<tspan class="numeric-fraction">${fraction}</tspan>${suffix}</text></svg>`)
+  expect(svg.replace(/<[^>]+>/g, '')).toBe(text)
 })
 
 it.each([
@@ -33,6 +37,9 @@ it.each([
 ])('does not split an integer, absence, identifier, date, label, or composite value (%s)', text => {
   const html = renderToStaticMarkup(createElement(NumericText, { text }))
   expect(html).toBe(`<span class="type-numeric">${text}</span>`)
+  const svg = renderToStaticMarkup(createElement('svg', null,
+    createElement('text', null, createElement(SvgNumericContent, { text }))))
+  expect(svg).toBe(`<svg><text>${text}</text></svg>`)
 })
 
 it('owns a single fractional size while leaving the font stack and baseline available to the caller', () => {

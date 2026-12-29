@@ -1,6 +1,7 @@
 import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
-import { NumericText } from './NumericText'
+import { cn } from '../lib/utils'
+import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
 
 const indexNumber = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -39,7 +40,7 @@ function LineChart({ series, name, unit, baseMonth }: { series: MarketSeries[], 
     <svg role="img" aria-label={name} viewBox="0 0 329 90" className="block h-auto w-full overflow-visible">
       {[low, high].map(value => <g key={value}>
         <line x1={42} x2={317} y1={8 + 64 * (high - value) / (high - low)} y2={8 + 64 * (high - value) / (high - low)} className="stroke-border" />
-        <text x={36} y={12 + 64 * (high - value) / (high - low)} textAnchor="end" className="type-meta fill-muted-foreground">{tick(value)}</text>
+        <text x={36} y={12 + 64 * (high - value) / (high - low)} textAnchor="end" className={cn('type-meta fill-muted-foreground', unit === 'percent' && 'type-numeric')}><SvgNumericContent text={tick(value)} /></text>
       </g>)}
       {plotted.map(({ item, points }, index) => {
         const segments = points.map(({ point, value }, position) => {

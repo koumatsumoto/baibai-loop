@@ -231,7 +231,7 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
 }
 
 function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
-  return <SectionCard title="銘柄別の比較" hint="比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
+  return <SectionCard title="銘柄別の比較（配当抜き）" hint="条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
     <div className="divide-y">
       {STRATEGY_GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
         <details key={group.id} className="type-body">
