@@ -3966,3 +3966,263 @@ def test_ifrs_share_compensation_is_evidence_per_period_not_cash_bridge(tmp_path
         assert result == pair()
     assert result["arithmetic_fcf"] == 115
     assert all(fact["source_concept"] != _IFRS_SBC for fact in result["reported_cash_ttm_evidence"])
+
+
+_LOAN_PROCEEDS = "jppfs_cor:ProceedsFromLongTermLoansPayableFinCF"
+_LOAN_REPAYMENT = "jppfs_cor:RepaymentOfLongTermLoansPayableFinCF"
+_SHORT_TERM_NET = "jppfs_cor:IncreaseDecreaseInShortTermLoansPayableFinCF"
+_LOAN_KINDS = {
+    _LOAN_PROCEEDS: "long_term_loan_proceeds",
+    _LOAN_REPAYMENT: "long_term_loan_repayment",
+    _SHORT_TERM_NET: "short_term_loan_net_change",
+}
+
+
+@pytest.mark.parametrize(
+    (
+        "ticker",
+        "issuer",
+        "annual_doc",
+        "interim_doc",
+        "dates",
+        "annual_values",
+        "prior_annual_values",
+        "interim_values",
+        "prior_values",
+    ),
+    [
+        pytest.param(
+            "7877",
+            "E02441",
+            "S100YJVJ",
+            "S100ZGS7",
+            (
+                "2024-04-01",
+                "2025-03-31",
+                "2025-04-01",
+                "2026-03-31",
+                "2026-04-01",
+                "2026-09-30",
+                "2025-09-30",
+            ),
+            (260_000_000, -325_716_000, -40_000_000),
+            (340_000_000, -432_689_000, 105_000_000),
+            (100_000_000, -129_555_000, -110_000_000),
+            (100_000_000, -111_436_000, -135_000_000),
+            id="eidaikako-repayment-with-new-borrowing",
+        ),
+        pytest.param(
+            "7614",
+            "E03317",
+            "S100Y11L",
+            "S100Z1QF",
+            (
+                "2024-02-01",
+                "2025-01-31",
+                "2025-02-01",
+                "2026-01-31",
+                "2026-02-01",
+                "2026-07-31",
+                "2025-07-31",
+            ),
+            (500_000_000, -192_278_000, None),
+            (None, -763_222_000, None),
+            (None, -95_044_000, None),
+            (500_000_000, -95_894_000, None),
+            id="om2-repayment-without-assumed-proceeds",
+        ),
+    ],
+)
+def test_reported_loan_movements_are_separate_from_cash_bridge(
+    tmp_path,
+    monkeypatch,
+    ticker,
+    issuer,
+    annual_doc,
+    interim_doc,
+    dates,
+    annual_values,
+    prior_annual_values,
+    interim_values,
+    prior_values,
+):
+    # Reconstructed tests, not native type=5 receipts: financial-statement
+    # amounts and periods (JPY converted from thousands) from statutory reports
+    # 7877 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YJVJ.pdf#page=46
+    #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZGS7.pdf#page=13
+    # 7614 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Y11L.pdf#page=44
+    #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z1QF.pdf#page=13
+    # Concepts from the official 2026 FSA account list, general-industry rows
+    # 2035, 2036, 2046: https://www.fsa.go.jp/search/20251111/1f_AccountList.xlsx
+    # The generated CSV, receipt/filing clocks and other amounts are test inputs.
+    # Not evidence of the actual XBRL tag, raw sign, or production admission.
+    prior_start, prior_end, start, end, next_start, interim_end, prior_interim_end = dates
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+
+    def rows(context, values):
+        return [
+            (concept, context, "JPY", str(value))
+            for concept, value in zip(_LOAN_KINDS, values, strict=True)
+            if value is not None
+        ]
+
+    originals = []
+    for annual, doc in ((True, annual_doc), (False, interim_doc)):
+        deis = {
+            "EDINETCode": issuer,
+            "SecurityCode": ticker + "0",
+            "CurrentFiscalYearStartDate": start if annual else next_start,
+        }
+        if annual:
+            deis.update(
+                CurrentFiscalYearEndDate=end,
+                PreviousFiscalYearStartDate=prior_start,
+                PreviousFiscalYearEndDate=prior_end,
+            )
+            extra = rows("CurrentYearDuration", annual_values) + rows(
+                "Prior1YearDuration", prior_annual_values
+            )
+        else:
+            deis.update(
+                CurrentPeriodEndDate=interim_end,
+                PreviousFiscalYearStartDate=start,
+                ComparativePeriodEndDate=prior_interim_end,
+            )
+            extra = rows("InterimDuration", interim_values) + rows(
+                "Prior1InterimDuration", prior_values
+            )
+        originals.append(
+            NativeArchive.from_response(
+                doc,
+                5,
+                EdinetResponse(
+                    AT,
+                    body(
+                        annual,
+                        standard="Japan GAAP",
+                        basis="consolidated",
+                        deis=deis,
+                        extra_rows=extra,
+                    ),
+                ),
+            )
+        )
+    archives = native.publish(originals)
+    sources = CashBridgeSources(
+        annual=Filing(
+            doc_id=annual_doc,
+            sha256=originals[0].metadata.sha256,
+            submitted_at=datetime(2026, 7, 1, tzinfo=UTC),
+        ),
+        interim=Filing(
+            doc_id=interim_doc,
+            sha256=originals[1].metadata.sha256,
+            submitted_at=datetime(2026, 12, 5, tzinfo=UTC),
+        ),
+    )
+
+    def pair():
+        return read_cash_bridge(ticker, sources, archives, basis="consolidated", cutoff=AT)
+
+    def annual():
+        return owner.read_annual_cash_research(
+            ticker,
+            archives,
+            doc_id=annual_doc,
+            submitted_at=sources.annual.submitted_at,
+            expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
+            basis="consolidated",
+            cutoff=AT,
+        )
+
+    def facts(context, values):
+        return sorted(
+            [
+                _allocation_fact(concept, context, value, _LOAN_KINDS[concept], "financing")
+                for concept, value in zip(_LOAN_KINDS, values, strict=True)
+                if value is not None
+            ],
+            key=lambda fact: fact["source_concept"],
+        )
+
+    result = pair()
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    for period, context, values in (
+        ("annual", "CurrentYearDuration", annual_values),
+        ("interim", "InterimDuration", interim_values),
+        ("comparative_interim", "Prior1InterimDuration", prior_values),
+    ):
+        assert result["periods"][period].pop(key) == facts(context, values)
+    single = annual()
+    assert single is not None
+    assert single["period"].pop(key) == facts("CurrentYearDuration", annual_values)
+    comparative = single.pop("comparative_annual")
+    assert comparative[key] == facts("Prior1YearDuration", prior_annual_values)
+    assert all(value is None for value in comparative["amounts"].values())
+    with monkeypatch.context() as baseline:
+        for concept in _LOAN_KINDS:
+            baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == pair()
+        assert single == annual()
+    assert result["arithmetic_fcf"] == 115
+    assert all(
+        fact["source_concept"] not in _LOAN_KINDS for fact in result["reported_cash_ttm_evidence"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis", "entries", "expected"),
+    [
+        ("Japan GAAP", "consolidated", [("JPY", "0")], 0),
+        ("Japan GAAP", "consolidated", [("JPY", "-")], 0),
+        ("Japan GAAP", "consolidated", [("JPY", "－")], None),
+        ("Japan GAAP", "consolidated", [("JPY", "-20"), ("JPY", "-20")], -20),
+        ("Japan GAAP", "consolidated", [("JPY", "-20"), ("JPY", "-21")], None),
+        ("Japan GAAP", "consolidated", [("JPY", "-20"), ("USD", "-20")], None),
+        ("Japan GAAP", "non_consolidated", [("JPY", "20")], 20),
+        ("IFRS", "consolidated", [("JPY", "-20")], None),
+    ],
+)
+def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
+    tmp_path,
+    monkeypatch,
+    standard,
+    basis,
+    entries,
+    expected,
+):
+    context = "InterimDuration" + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
+    other = (
+        "InterimDuration"
+        if basis == "non_consolidated"
+        else "InterimDuration_NonConsolidatedMember"
+    )
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        extra_rows=[
+            *[(_LOAN_REPAYMENT, context, unit, value) for unit, value in entries],
+            (_LOAN_REPAYMENT, other, "JPY", "-999"),
+            (_LOAN_REPAYMENT, "CurrentYearDuration", "JPY", "-999"),
+            (_LOAN_PROCEEDS, context, "JPY", "30"),
+            (_SHORT_TERM_NET, context, "JPY", "-10"),
+            ("jppfs_cor:RepaymentsOfLongTermLoansPayableFinCF", context, "JPY", "-999"),
+            ("issuer_cor:RepaymentOfLongTermLoansPayableFinCF", context, "JPY", "-999"),
+            ("jppfs_cor:NetIncreaseDecreaseInShortTermLoansPayableFinCF", context, "JPY", "-999"),
+            ("jppfs_cor:IncreaseInShortTermLoansPayableFinCF", context, "JPY", "11550"),
+            ("jppfs_cor:DecreaseInShortTermLoansPayableFinCF", context, "JPY", "-11550"),
+            ("jppfs_cor:RepaymentsOfLoansPayableFinCF", context, "JPY", "-999"),
+            ("jppfs_cor:ProceedsFromLoansPayableFinCF", context, "JPY", "999"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+    assert result is not None
+    facts = result["periods"]["interim"].get("reported_capital_allocation_facts", [])
+    expected_values = {} if standard == "IFRS" else {_LOAN_PROCEEDS: 30, _SHORT_TERM_NET: -10}
+    if expected is not None:
+        expected_values[_LOAN_REPAYMENT] = expected
+    assert {fact["source_concept"]: fact["amount_jpy"] for fact in facts} == expected_values
+    assert result["arithmetic_fcf"] == 115
