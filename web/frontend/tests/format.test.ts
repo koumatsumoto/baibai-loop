@@ -22,8 +22,8 @@ describe('formatJstDateTime', () => {
     expect(formatJstDateTime('2026-07-19T03:00:00Z')).toBe('2026-07-19 12:00')
   })
 
-  it('reads an offset-less stamp as JST rather than the viewer timezone', () => {
-    expect(formatJstDateTime('2026-07-19T12:00:00')).toBe('2026-07-19 12:00')
+  it.each(['2026-07-19T12:00:00', '2026-07-19T12:00:00+0900', '2026-02-30'])('does not manufacture a time for an invalid wire value (%s)', value => {
+    expect(formatJstDateTime(value)).toBe(EMPTY)
   })
 
   it('does not invent an execution time for a date-only record', () => {

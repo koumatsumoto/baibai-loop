@@ -24,7 +24,7 @@ import { Alert } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
+import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen } from '../lib/format'
 import { EXECUTION_HISTORY_PATH } from '../lib/nav'
 import { ALLOCATION_LABELS, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -286,7 +286,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   reservations: ReservationView[]; generatedAt: string
 }) {
   // 期限ちょうどから結果の報告が必要。判定に使えるのは端末の現在時刻ではなく集計時刻。
-  const generatedTime = toInstant(generatedAt).getTime()
+  const generatedTime = Date.parse(generatedAt)
   return <SectionCard hint={HINT.reservations} meta={<Badge variant="secondary">{reservations.length} 件</Badge>} title="注文状況">
     <Table>
       <TableHeader className="bg-muted/60 type-body"><TableRow className="hover:bg-transparent">
@@ -312,7 +312,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
         <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="type-body font-medium" value={reservation.reserved_yen} />}</TableCell>
         <TableCell className="pr-5 text-right type-meta sm:pr-6">
           {reservation.expiry_label ?? '未指定'}
-          {reservation.expires_at !== null && toInstant(reservation.expires_at).getTime() <= generatedTime && (
+          {reservation.expires_at !== null && Date.parse(reservation.expires_at) <= generatedTime && (
             <span className="mt-1 block whitespace-normal type-meta text-muted-foreground">期限経過・結果未確認</span>
           )}
         </TableCell>

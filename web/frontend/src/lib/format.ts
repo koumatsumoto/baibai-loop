@@ -28,13 +28,6 @@ export function isZonedTimestamp(value: unknown): value is string {
     && /^T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value.slice(10)) && Number.isFinite(Date.parse(value))
 }
 
-// 比較に必要な場合だけ暦日を日本時間の午前0時とする。
-export function toInstant(value: string): Date {
-  if (DATE_ONLY.test(value)) return new Date(`${value}T00:00:00+09:00`)
-  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value)
-  return new Date(hasZone ? value : `${value}+09:00`)
-}
-
 const jstClock = new Intl.DateTimeFormat('en-US', {
   timeZone: JST,
   hourCycle: 'h23',
@@ -47,8 +40,9 @@ const jstClock = new Intl.DateTimeFormat('en-US', {
 
 /** 日付は市場の暦日をそのまま示し、時刻だけを日本時間に直す。 */
 export function formatJstDateTime(value: string): string {
-  if (DATE_ONLY.test(value)) return value
-  const parts = jstClock.formatToParts(toInstant(value))
+  if (isCalendarDay(value)) return value
+  if (!isZonedTimestamp(value)) return EMPTY
+  const parts = jstClock.formatToParts(new Date(value))
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
 }
