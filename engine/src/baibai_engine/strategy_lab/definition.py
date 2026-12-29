@@ -49,7 +49,7 @@ class StrategyMap(BaseModel):
 
 def current_strategy_map() -> StrategyMap:
     return StrategyMap(
-        revision="baibai-strategy-map-v10",
+        revision="baibai-strategy-map-v11",
         objective=(
             "年単位で企業価値の成長と持続する現金収入を得ることを目指す。"
             "景気悪化でも事業が利益を生み続けるかを考え、価値に対して安い価格で買う。"
@@ -114,6 +114,7 @@ def current_strategy_map() -> StrategyMap:
                     (
                         "顧客が選ぶ理由や競合との差が継続売上・受注・価格転嫁に表れるか、会社の説明と実績を照合する。"
                         "外部評価も原典で確かめ、7観点の強弱と根拠の確かさは分ける。"
+                        "特別注意銘柄の指定は財務情報や内部管理の信頼性を確かめる材料とし、指定だけで通常の調査経路や売買判断を変えない。"
                     ),
                     (
                         "利益と実際の入出金を照合し、運転資金・一時要因・必要投資・税・利息を分ける。"
