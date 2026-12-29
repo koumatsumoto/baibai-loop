@@ -436,12 +436,20 @@ describe('dashboard wire and execution history', () => {
     expect(fetchJson).toHaveBeenCalledTimes(2)
   })
 
-  it.each(['network', 'malformed', 'unpublished'] as const)('retains the previous snapshot and its dates on a failed %s refresh, then recovers', async kind => {
-    const previous = { ...validDashboard, executions: [buy] }
+  it.each(['network', 'malformed', 'malformed deadline', 'unpublished'] as const)('retains the previous snapshot and its dates on a failed %s refresh, then recovers', async kind => {
+    const previous = {
+      ...validDashboard, executions: [buy],
+      reservations: kind === 'malformed deadline' ? [{
+        ...pendingBuy, expires_at: '2026-10-17T15:30:00+09:00', expiry_label: '2026-10-17',
+      }] : validDashboard.reservations,
+    }
     vi.mocked(fetchJson).mockResolvedValueOnce(previous)
     await renderAfterReads(ExecutionHistoryPage)
     const previousDateCalls = hooks.setDisplayed.mock.calls.length
     if (kind === 'malformed') vi.mocked(fetchJson).mockResolvedValueOnce({ holdings: null })
+    else if (kind === 'malformed deadline') vi.mocked(fetchJson).mockResolvedValueOnce({
+      ...previous, reservations: [{ ...pendingBuy, expires_at: '2026-10-16', expiry_label: '2026-10-16' }],
+    })
     else vi.mocked(fetchJson).mockRejectedValueOnce(kind === 'network' ? new ApiError(503, 'fixture private error') : new UnpublishedViewError(404, 'fixture'))
     hooks.refresh!()
     await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
@@ -456,6 +464,10 @@ describe('dashboard wire and execution history', () => {
     expect(summary).toContain('更新できません。前回の表示です。')
     expect(summary).toContain('8929')
     expect(summary).not.toContain('資産・保有・未約定注文を読み込めません')
+    if (kind === 'malformed deadline') {
+      expect(summary).toContain('2026-10-17')
+      expect(summary).not.toContain('期限経過・結果未確認')
+    }
     vi.mocked(fetchJson).mockResolvedValueOnce(previous)
     hooks.refresh!()
     await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
@@ -537,7 +549,14 @@ describe('dashboard wire and execution history', () => {
   it.each([
     ['ledger_exists', undefined], ['ledger_exists', 'false'],
     ['generated_at', undefined], ['generated_at', null], ['generated_at', '0'],
-    ['ledger_as_of', undefined], ['valuation_as_of', undefined],
+    ['generated_at', '2026-10-16'], ['generated_at', '2026-10-16T09:00:00'],
+    ['generated_at', '2026-02-31T09:00:00+09:00'],
+    ['ledger_as_of', undefined], ['ledger_as_of', '2026-10-16'], ['ledger_as_of', '2026-10-16T09:00:00'],
+    ['valuation_as_of', undefined], ['valuation_as_of', '2026-10-16T00:00:00+09:00'], ['valuation_as_of', '2026-02-31'],
+    ['holdings', [{ ...validDashboard.holdings[0], market_price_as_of: '2026-10-16T00:00:00+09:00' }]],
+    ['holdings', [{ ...validDashboard.holdings[0], market_price_as_of: '2026-02-31' }]],
+    ['reservations', [{ ...pendingBuy, expires_at: '2026-10-16' }]],
+    ['reservations', [{ ...pendingBuy, expires_at: '2026-10-16T15:30:00' }]],
     ['available_cash_yen', undefined], ['cash_pct', '0'], ['valuation_error', undefined],
     ['holdings', [{ ...validDashboard.holdings[0], market_price_yen: '' }]],
     ['reservations', [{ ...pendingBuy, remaining_quantity: undefined }]],
