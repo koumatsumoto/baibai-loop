@@ -19,9 +19,9 @@ def financial_screening_lane(
     technical_match: bool,
     financial_path_match: bool,
     financial_input_review: bool = False,
-    nonpublic_related: bool = False,
+    conditional_event: bool = False,
 ) -> ScreeningLane:
-    if nonpublic_related:
+    if conditional_event:
         return "conditional_event_research"
     if growth_state == "research_candidate":
         return "growth_research"

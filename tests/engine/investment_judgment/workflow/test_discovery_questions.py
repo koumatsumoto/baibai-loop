@@ -637,7 +637,8 @@ def test_cli_implicit_discovery_stops_at_newest_old_index(
     assert not app.exists()
 
 
-def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_path, capsys):
+@pytest.mark.parametrize("kind", ["nonpublic_event", "listing_exit_designation"])
+def test_cli_event_separates_normal_questions_and_keeps_universe(tmp_path, capsys, kind):
     runs = tmp_path / "runs"
     gen, source, _ = seed_archived_context(runs)
     event = {
@@ -651,6 +652,12 @@ def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_p
         "reason_bundle_id": "reason",
         "reason_resource_name": "reason:2345",
     }
+    if kind == "listing_exit_designation":
+        event = {
+            "flag": "整理銘柄",
+            "observed_on": "2026-01-05",
+            "observed_at": "2026-01-05T10:00:00+00:00",
+        }
     rows = tuple(
         observation(
             ticker,
@@ -659,7 +666,7 @@ def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_p
             matched_paths={"financial": [], "growth": ["profit_growth"]},
             price=1240,
             price_ready=True,
-            **({"nonpublic_event": event} if ticker == "2345" else {}),
+            **({kind: event} if ticker == "2345" else {}),
         )
         for ticker in source.universe_tickers
     )
@@ -691,7 +698,7 @@ def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_p
 
     events = cli("--discovery-question", "conditional_event")
     assert [r["ticker"] for r in events["rows"]] == ["2345"]
-    assert events["rows"][0]["observations"]["nonpublic_event"] == event
+    assert events["rows"][0]["observations"][kind] == event
     usual = cli("--discovery-question", "earning_power")
     assert [r["ticker"] for r in usual["rows"]] == [
         t for t in source.universe_tickers if t != "2345"
@@ -699,11 +706,17 @@ def test_cli_nonpublic_event_separates_normal_questions_and_keeps_universe(tmp_p
     universe = cli("--discovery-question", "universe")
     assert [r["ticker"] for r in universe["rows"]] == list(source.universe_tickers)
     details = cli("--compare-ticker", "2345")
-    assert details["rows"][0]["nonpublic_event"] == event
-    assert "非該当を証明せず" in details["basis"]
+    assert details["rows"][0][kind] == event
+    if kind == "nonpublic_event":
+        assert "非該当を証明せず" in details["basis"]
+    else:
+        assert "整理銘柄" in details["basis"]
+        assert "listing_exit_designation_scope" in events["coverage"]
+        assert "nonpublic_event" not in details["rows"][0]
 
 
-def test_cli_listed_successor_question_overlaps_ordinary_paths(tmp_path, capsys):
+@pytest.mark.parametrize("with_exit", [False, True])
+def test_cli_listed_successor_question_overlaps_ordinary_paths(tmp_path, capsys, with_exit):
     runs = tmp_path / "runs"
     gen, source, _ = seed_archived_context(runs)
     affected = {"1234", "2345"}
@@ -722,6 +735,17 @@ def test_cli_listed_successor_question_overlaps_ordinary_paths(tmp_path, capsys)
             **(
                 {"listed_successor_plan": listed_successor_plan(ticker)}
                 if ticker in affected
+                else {}
+            ),
+            **(
+                {
+                    "listing_exit_designation": {
+                        "flag": "整理銘柄",
+                        "observed_on": "2026-01-05",
+                        "observed_at": "2026-01-05T10:00:00+00:00",
+                    }
+                }
+                if with_exit and ticker == "1234"
                 else {}
             ),
         )
@@ -761,7 +785,11 @@ def test_cli_listed_successor_question_overlaps_ordinary_paths(tmp_path, capsys)
     )
     for question in ("earning_power", "reported_cash_generation", "universe"):
         normal = cli("--discovery-question", question)
-        assert [r["ticker"] for r in normal["rows"]] == list(source.universe_tickers)
+        assert [r["ticker"] for r in normal["rows"]] == [
+            t
+            for t in source.universe_tickers
+            if not (with_exit and question != "universe" and t == "1234")
+        ]
     details = cli("--compare-ticker", "1234", "--compare-ticker", "2345")
     assert "予定条件" in details["basis"]
     assert [r["ticker"] for r in details["rows"]] == ["1234", "2345"]

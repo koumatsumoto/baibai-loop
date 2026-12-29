@@ -32,10 +32,14 @@ _CAPITAL_EVENT_SCOPE = (
 )
 
 _NONPUBLIC_SCOPE = (
-    "保存した非公開化関連の指定理由だけを通常探索と分ける。未観測は非該当を証明せず、"
+    "保存した非公開化関連の指定理由を通常探索と分ける。未観測は非該当を証明せず、"
     "公開買付けの開始・成立・決済は別の一次根拠で確認する。"
 )
 
+_LISTING_EXIT_SCOPE = (
+    "整理銘柄は東証の保存一覧時点の上場廃止局面。未観測は非該当を示さず、一覧からの消滅も決済を示さない。"
+    "廃止・最終売買日、受取額や承継条件は一次資料で確かめる。"
+)
 _SUCCESSOR_PLAN_SCOPE = (
     "後継上場株への株式移転は保存原本時点の予定条件。未観測の変更・中止を否定せず、成立・承認・旧株数変更を示さない。"
     "通常の事業観測は残し、評価期限を跨ぐ場合は後継株の取り分と不成立時の旧株を別に比較する。"
@@ -70,8 +74,8 @@ DISCOVERY_QUESTIONS = {
         "記録は上場状態・TOB・分配の確定ではない。新取得者が対象外の可能性もある。",
     ),
     "conditional_event": _Question(
-        "非公開化関連の指定理由、または後継上場株への予定移転について、成立時と不成立時の一株価値はどう違うか。",
-        "指定・契約の開示は成立でも決済でもない。非公開化は現金等の受取条件を、"
+        "非公開化関連・整理指定・後継上場株への予定移転について、取引できる期間と一株の取り分はどう変わるか。",
+        "一覧・契約だけで受取額や決済を決めず、非公開化は現金等の受取条件を、"
         "株式移転は受け取る後継株の価値と比率を確かめる。通常の継続事業の割安評価とは分ける。",
     ),
     "input_gap": _Question(
@@ -204,6 +208,8 @@ def discovery_context(
             basis += _CAPITAL_EVENT_SCOPE
         if any(row.get("nonpublic_event") is not None for row in rows):
             basis += _NONPUBLIC_SCOPE
+        if any(row.get("listing_exit_designation") is not None for row in rows):
+            basis += _LISTING_EXIT_SCOPE
         if any(row.get("listed_successor_plan") is not None for row in rows):
             basis += _SUCCESSOR_PLAN_SCOPE
         return {
@@ -233,8 +239,8 @@ def discovery_context(
 
 def _members(row: DiscoveryRow) -> set[str]:
     # Preserve the whole universe and explicit comparisons. A source-backed
-    # nonpublic event is a separate question, not a normal continuing-hold thesis.
-    if row.get("nonpublic_event") is not None:
+    # nonpublic event or listing exit is a separate question, not a continuing-hold thesis.
+    if row.get("nonpublic_event") is not None or row.get("listing_exit_designation") is not None:
         return {"universe", "conditional_event"}
     routes = row["matched_paths"]
     financial, growth = set(routes["financial"]), set(routes["growth"])
@@ -302,6 +308,11 @@ def _explore(
         "outside_saved_lanes": counts["outside_display"],
         "capital_event_scope": _CAPITAL_EVENT_SCOPE,
         "nonpublic_event_scope": _NONPUBLIC_SCOPE,
+        **(
+            {"listing_exit_designation_scope": _LISTING_EXIT_SCOPE}
+            if any(row.get("listing_exit_designation") is not None for row in rows)
+            else {}
+        ),
         **(
             {"listed_successor_plan_scope": _SUCCESSOR_PLAN_SCOPE}
             if any(row.get("listed_successor_plan") is not None for row in rows)

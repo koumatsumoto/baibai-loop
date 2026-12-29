@@ -238,6 +238,11 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
             "relative": {"relative_20d": -0.1},
             "price_path_relative": {"comparisons": []},
             "listed_successor_plan": {"conditions": ["shareholder_approval"]},
+            "listing_exit_designation": {
+                "flag": "整理銘柄",
+                "observed_on": "2026-01-05",
+                "observed_at": "2026-01-05T10:00:00+00:00",
+            },
         },
     )
     shared = fixed.result("market_context", "market")
@@ -283,7 +288,10 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
         "payload_fields": ["price", "relative", "price_path_relative"],
         "perspective": "technical_analysis",
     }
-    assert roles["issuer_event_observation"]["payload_fields"] == ["listed_successor_plan"]
+    assert roles["issuer_event_observation"]["payload_fields"] == [
+        "listing_exit_designation",
+        "listed_successor_plan",
+    ]
     assert roles["shared_context_read"] == "stock_and_shared"
     assert roles["shared_observations"] == [
         {"subject": "market", "scope": "market", "model_id": "market_context"},

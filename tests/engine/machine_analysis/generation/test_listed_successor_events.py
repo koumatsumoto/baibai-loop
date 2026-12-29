@@ -174,7 +174,7 @@ def test_sealed_generation_attaches_only_positive_listed_successor_context(tmp_p
     assert model.inputs["market"] == baseline.inputs["market"]
     assert model.inputs["market_snapshot"] != baseline.inputs["market_snapshot"]
     assert model.result("market_context", "1234").calculation_revision == (
-        "shared-market-context-v23-listed-successor-plan"
+        "shared-market-context-v24-listing-exit-designation"
     )
     for ticker in tickers:
         old = baseline.result("market_context", ticker).payload
