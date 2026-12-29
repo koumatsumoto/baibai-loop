@@ -602,6 +602,8 @@ current-onlyは実取得日を使い、他handoffの日付は動かさない。�
 
 FRB H.8の[非預金金融機関向け銀行貸出残高](https://fred.stlouisfed.org/series/LNFACBW027SBOG)（`fred-lnfacbw027sbog`、週次・季調済・10億ドル）は既存FRED取得に含める研究用L1。2025年以降の[報告区分変更](https://www.federalreserve.gov/releases/h8/h8notes.htm)を跨ぐ比較に注意する。非銀行全般への銀行貸出であり、私募融資の満期・償還・損失ではない。研究時は固定した経済DBの同source IDから採用済みnative行を読む。L2の指標registry・選抜・割安評価には追加しない。
 
+FRBの[米国商業銀行・商業用不動産貸出の延滞率](https://fred.stlouisfed.org/series/DRCRELEXFACBS)（`fred-drcrelexfacbs`、四半期末残高比・季調済%）は明示取得専用の研究L1。[定義と集計方法](https://www.federalreserve.gov/releases/chargeoff/about.htm)上、米国内店舗の農地を除く商業用不動産貸出（建設・土地開発、集合住宅、非農業・非住宅不動産）の30日以上延滞している利息計上中の貸出または利息非計上貸出の残高比である。オフィス専用・全借り手・私募融資の延滞や実現損失ではなく、分母や償却・集計範囲変更でも動く。貸出態度調査や信用スプレッドとは別の実績の観測で、公表にも遅れがある。[公表表](https://www.federalreserve.gov/releases/chargeoff/delallsa.htm)の2026年第3四半期は1.48%（第2四半期1.52%、前年同期1.57%）。借換・信用損失の感応は個社の実残高と契約・引当等で確認し、この比率を個社に直代入しない。[初回履歴](#economic-first-history)は `refresh fred-drcrelexfacbs --start 1991-01-01 --end ...` で新規隔離DBに一度だけ実行する。[FRED表](https://fred.stlouisfed.org/data/DRCRELEXFACBS)の原座標は暦四半期初日だが期末の観測であり、初回利用可能日や保存受領時刻ではない。既存の全CSV応答・訂正・欠測・確認時計の保持契約を使い、次の公表版・訂正時に必要な場合のみ名指し取得する。通常FRED計画・L2・選抜・割安評価には自動採用しない。
+
 BISの[日本の名目住宅価格指数](https://fred.stlouisfed.org/series/QJPN628BIS)（`fred-qjpn628bis`、四半期・季調なし・2010年=100、BIS系列Q:JP:N:628）は既存FRED取得に含める研究用L1。不動産担保や保有資産の価格下落感応を調べる用途で、取引量・新設着工・個社売上・東京都固有の価格ではない。[原系列の定義](https://www.bis.org/pages/statistics/pp-documentation.pdf#page=7)上、2008年第1四半期までは都市部住宅地の地価、同年第2四半期以降は住宅全体の価格指数であり、変更を跨いで同一対象とみなさない。公表・改定に遅れがあり、2026年12月23日更新版でも2026年第2四半期までなので先行指標にはしない。[国交省の月次指数](https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000085.html)とは観測頻度・季調・公表時計が異なる。FREDの全履歴応答を既存の確認・改定の契約で一度受け取り、観測四半期初日の行を初回利用可能時刻とみなさない。出典は国別統計、[BIS住宅価格データベース](https://www.bis.org/statistics/pp.htm)、FREDを明記する。L2・選抜・割安評価へは自動採用しない。
 
 総務省の[世帯消費動向指数（CTIミクロ、総世帯・実質）](https://dashboard.e-stat.go.jp/timeSeriesResult?indicatorCode=0704040300000290000)（`estat-dashboard-cti-household-real-2025`、全国・月次・季調値・2025年=100）も研究用L1。家計調査、家計消費状況調査、家計消費単身モニター調査の合成による一世帯平均の実質支出で、単身世帯も含む。供給側の日銀消費活動指数、世帯数変動を含む総消費動向指数、名目小売売上とは区別する。[2026年10月分（12月8日公表）](https://www.e-stat.go.jp/stat-search/file-download?fileKind=2&statInfId=000040543058#page=1)では季調済実質96.3（前月比+0.6%）、前年比−0.8%は原数値の比較であり、この系列から転記しない。季調値は毎年1月分公表時に遡及改定されるため、更新後は同じ2025年基準全期間を明示的に取得する。2015・2020年基準とは提供コードが異なり、旧基準を接続しない。観測月初は保存受領時刻や初回公表日ではない。L2の指標registry・選抜・割安評価には追加しない。
@@ -768,11 +770,11 @@ uv run baibai-jobs external-assessment collect --source monex --tickers 7203 443
 
 `collect` が非0でも `status: captured` なら受領済みのcaptureは保存されている。これは診断資料であり、公開原本・型付き観測への採用ではない。
 
-本番で通常のMonex取得を起動する場合だけ、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"` を使う。上の2銘柄や手元のcaptureを指定する操作ではない。
+通常は下記の同じcycleを使う。別の全銘柄計画を明示してMonexを取得する場合は、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"` の `batch_id` に別labelを指定する。上の2銘柄や手元のcaptureを指定する操作ではない。
 
 19:13 JSTの定期枠が未起動・未完で、現在の同じcycle（日付Dの19:13〜翌19:13未満）を前倒しする必要がある場合は、同sourceの待機・実行がないことを確認して `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=all -f "batch_id=${ASOF:?現在cycleの日付をYYYY-MM-DDで指定}" -f manual_current_cycle=true` を使う。片方だけならsourceを指定する。別labelを作らず自然枠と同じsource別固定planを初期化または再開する。元のdispatch時刻とqueue後の現在cycleが指定日と一致しない場合は取得・手渡しを開始しない。過去の固定planの再開は従来の正確なsource plan IDを指定する。
 
-新規取得はその時点で利用できる日本株の取扱銘柄一覧で照会先だけを決める。中断した取得は、同じ照会で未試行だった対象と使用する抽出方式だけを引き継ぐ。過去の一覧や取引暦の復元は行わない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存失敗pairの再取得は別labelとする。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
+新規取得はその時点で利用できる日本株の取扱銘柄一覧で照会先だけを決める。中断した取得は、同じ照会で未試行だった対象と使用する抽出方式だけを引き継ぐ。過去の一覧や取引暦の復元は行わない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存済みの失敗pairは同じplanでは再取得しない。別labelで新規planを作ると失敗分だけでなくその時点の現行一覧全体を対象とするため、通常は次のcycleで扱う。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
 
 [外部評価summary](src/baibai_jobs/acquisition/external_assessments/cohorts.py)のstate_counts/reason_countsと取得ログのfailed_http_status_countsは保存状態の集計。failed_http_status_countsは非200で失敗したpairだけの内訳で、正常欠測やHTTP 200の解析失敗を含まない。provider_requestsは今回の呼出し、http_requests/response_content_bytesは再開前を含む[cohortの記録](src/baibai_jobs/acquisition/external_assessments/daily.py)であり、本文の新規保存数とは分けて読む。
 
