@@ -3976,6 +3976,13 @@ _LOAN_KINDS = {
     _LOAN_REPAYMENT: "long_term_loan_repayment",
     _SHORT_TERM_NET: "short_term_loan_net_change",
 }
+_JGAAP_ADDITIONAL_ALLOCATION_KINDS = {
+    "jppfs_cor:NetIncreaseDecreaseInShortTermLoansPayableFinCF": "short_term_loan_net_change",
+    "jppfs_cor:RepaymentsOfInstallmentPayablesFinCF": "installment_payable_repayment",
+    "jppfs_cor:PaymentsForInstallmentPayablesPropertyAndEquipmentFinCF": (
+        "equipment_installment_payable_repayment"
+    ),
+}
 
 
 @pytest.mark.parametrize(
@@ -3985,6 +3992,7 @@ _LOAN_KINDS = {
         "annual_doc",
         "interim_doc",
         "dates",
+        "kinds",
         "annual_values",
         "prior_annual_values",
         "interim_values",
@@ -4005,6 +4013,7 @@ _LOAN_KINDS = {
                 "2026-09-30",
                 "2025-09-30",
             ),
+            _LOAN_KINDS,
             (260_000_000, -325_716_000, -40_000_000),
             (340_000_000, -432_689_000, 105_000_000),
             (100_000_000, -129_555_000, -110_000_000),
@@ -4025,15 +4034,79 @@ _LOAN_KINDS = {
                 "2026-07-31",
                 "2025-07-31",
             ),
+            _LOAN_KINDS,
             (500_000_000, -192_278_000, None),
             (None, -763_222_000, None),
             (None, -95_044_000, None),
             (500_000_000, -95_894_000, None),
             id="om2-repayment-without-assumed-proceeds",
         ),
+        pytest.param(
+            "1966",
+            "E00209",
+            "S100YGU2",
+            "S100ZGUZ",
+            (
+                "2024-04-01",
+                "2025-03-31",
+                "2025-04-01",
+                "2026-03-31",
+                "2026-04-01",
+                "2026-09-30",
+                "2025-09-30",
+            ),
+            _JGAAP_ADDITIONAL_ALLOCATION_KINDS,
+            (2_700_000_000, None, None),
+            (500_000_000, None, None),
+            (-1_300_000_000, None, None),
+            (-700_000_000, None, None),
+            id="takada-explicit-net-change",
+        ),
+        pytest.param(
+            "9220",
+            "E37523",
+            "S100YK1M",
+            "S100ZH91",
+            (
+                "2024-04-01",
+                "2025-03-31",
+                "2025-04-01",
+                "2026-03-31",
+                "2026-04-01",
+                "2026-09-30",
+                "2025-09-30",
+            ),
+            _JGAAP_ADDITIONAL_ALLOCATION_KINDS,
+            (None, -257_755_000, None),
+            (None, -210_365_000, None),
+            (None, -149_026_000, None),
+            (None, -123_399_000, None),
+            id="fb-care-installment-payable",
+        ),
+        pytest.param(
+            "8125",
+            "E02618",
+            "S100Y60M",
+            "S100Z7JM",
+            (
+                "2024-03-01",
+                "2025-02-28",
+                "2025-03-01",
+                "2026-02-28",
+                "2026-03-01",
+                "2026-08-31",
+                "2025-08-31",
+            ),
+            _JGAAP_ADDITIONAL_ALLOCATION_KINDS,
+            (-50_000_000, None, -6_455_000_000),
+            (-445_000_000, None, -5_775_000_000),
+            (-40_000_000, None, -3_501_000_000),
+            (-58_000_000, None, -3_542_000_000),
+            id="wakita-equipment-installment-payable",
+        ),
     ],
 )
-def test_reported_loan_movements_are_separate_from_cash_bridge(
+def test_reported_financing_movements_are_separate_from_cash_bridge(
     tmp_path,
     monkeypatch,
     ticker,
@@ -4041,19 +4114,29 @@ def test_reported_loan_movements_are_separate_from_cash_bridge(
     annual_doc,
     interim_doc,
     dates,
+    kinds,
     annual_values,
     prior_annual_values,
     interim_values,
     prior_values,
 ):
     # Reconstructed tests, not native type=5 receipts: financial-statement
-    # amounts and periods (JPY converted from thousands) from statutory reports
+    # amounts and periods (JPY converted from thousands or millions) from statutory reports
     # 7877 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YJVJ.pdf#page=46
     #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZGS7.pdf#page=13
     # 7614 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Y11L.pdf#page=44
     #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z1QF.pdf#page=13
+    # 1966 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YGU2.pdf#page=59
+    #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZGUZ.pdf#page=17
+    # 9220 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YK1M.pdf#page=71
+    #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZH91.pdf#page=13
+    # 8125 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Y60M.pdf#page=64
+    #      https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7JM.pdf#page=14
+    # The equipment-financed acquisition is non-cash (8125 annual page 76);
+    # repayments must not be counted as purchases or assumed to equal them.
     # Concepts from the official 2026 FSA account list, general-industry rows
-    # 2035, 2036, 2046: https://www.fsa.go.jp/search/20251111/1f_AccountList.xlsx
+    # 2035, 2036, 2045, 2046, 2075, 2076:
+    # https://www.fsa.go.jp/search/20251111/1f_AccountList.xlsx
     # The generated CSV, receipt/filing clocks and other amounts are test inputs.
     # Not evidence of the actual XBRL tag, raw sign, or production admission.
     prior_start, prior_end, start, end, next_start, interim_end, prior_interim_end = dates
@@ -4062,7 +4145,7 @@ def test_reported_loan_movements_are_separate_from_cash_bridge(
     def rows(context, values):
         return [
             (concept, context, "JPY", str(value))
-            for concept, value in zip(_LOAN_KINDS, values, strict=True)
+            for concept, value in zip(kinds, values, strict=True)
             if value is not None
         ]
 
@@ -4138,8 +4221,8 @@ def test_reported_loan_movements_are_separate_from_cash_bridge(
     def facts(context, values):
         return sorted(
             [
-                _allocation_fact(concept, context, value, _LOAN_KINDS[concept], "financing")
-                for concept, value in zip(_LOAN_KINDS, values, strict=True)
+                _allocation_fact(concept, context, value, kinds[concept], "financing")
+                for concept, value in zip(kinds, values, strict=True)
                 if value is not None
             ],
             key=lambda fact: fact["source_concept"],
@@ -4161,14 +4244,12 @@ def test_reported_loan_movements_are_separate_from_cash_bridge(
     assert comparative[key] == facts("Prior1YearDuration", prior_annual_values)
     assert all(value is None for value in comparative["amounts"].values())
     with monkeypatch.context() as baseline:
-        for concept in _LOAN_KINDS:
+        for concept in kinds:
             baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
         assert result == pair()
         assert single == annual()
     assert result["arithmetic_fcf"] == 115
-    assert all(
-        fact["source_concept"] not in _LOAN_KINDS for fact in result["reported_cash_ttm_evidence"]
-    )
+    assert all(fact["source_concept"] not in kinds for fact in result["reported_cash_ttm_evidence"])
 
 
 _IFRS_LOAN_PROCEEDS = "jpigp_cor:ProceedsFromLongTermBorrowingsFinCFIFRS"
@@ -4398,6 +4479,8 @@ def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
     )
     kinds = _all_loan_kinds(concept_standard)
     proceeds, repayment, net, short_proceeds, short_repayment = kinds
+    extra_kinds = _JGAAP_ADDITIONAL_ALLOCATION_KINDS if concept_standard == "Japan GAAP" else {}
+    all_kinds = {**kinds, **extra_kinds}
     context = "InterimDuration" + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
     other = (
         "InterimDuration"
@@ -4421,7 +4504,21 @@ def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
             (short_proceeds, context, "JPY", "300"),
             ("jppfs_cor:RepaymentsOfLongTermLoansPayableFinCF", context, "JPY", "-999"),
             ("issuer_cor:RepaymentOfLongTermLoansPayableFinCF", context, "JPY", "-999"),
-            ("jppfs_cor:NetIncreaseDecreaseInShortTermLoansPayableFinCF", context, "JPY", "-999"),
+            *[
+                (concept, context, unit, value)
+                for concept in extra_kinds
+                for unit, value in entries
+            ],
+            *[(concept, other, "JPY", "-999") for concept in extra_kinds],
+            *[(concept, "CurrentYearDuration", "JPY", "-999") for concept in extra_kinds],
+            ("issuer_cor:RepaymentsOfInstallmentPayablesFinCF", context, "JPY", "-999"),
+            (
+                "jpigp_cor:PaymentsForInstallmentPayablesPropertyAndEquipmentFinCF",
+                context,
+                "JPY",
+                "-999",
+            ),
+            ("jppfs_cor:RepaymentOfInstallmentPayablesFinCF", context, "JPY", "-999"),
             ("jppfs_cor:RepaymentsOfLoansPayableFinCF", context, "JPY", "-999"),
             ("jppfs_cor:ProceedsFromLoansPayableFinCF", context, "JPY", "999"),
             (
@@ -4451,15 +4548,18 @@ def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
     if same_standard and expected is not None:
         expected_values[repayment] = expected
         expected_values[short_repayment] = expected
+        expected_values.update(dict.fromkeys(extra_kinds, expected))
     assert {fact["source_concept"]: fact["amount_jpy"] for fact in facts} == expected_values
     assert {fact["source_concept"]: fact["kind"] for fact in facts} == {
-        concept: kinds[concept] for concept in expected_values
+        concept: all_kinds[concept] for concept in expected_values
     }
     assert result["arithmetic_fcf"] == 115
-    assert all(fact["source_concept"] not in kinds for fact in result["reported_cash_ttm_evidence"])
+    assert all(
+        fact["source_concept"] not in all_kinds for fact in result["reported_cash_ttm_evidence"]
+    )
     result["periods"]["interim"].pop("reported_capital_allocation_facts", None)
     with monkeypatch.context() as baseline:
-        for concept in kinds:
+        for concept in all_kinds:
             baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
         assert result == read_cash_bridge(
             "1234", select()["1234"], archives, basis=basis, cutoff=AT

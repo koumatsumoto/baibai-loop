@@ -448,6 +448,21 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "short_term_loan_net_change",
         "financing",
     ),
+    "jppfs_cor:NetIncreaseDecreaseInShortTermLoansPayableFinCF": (
+        "Japan GAAP",
+        "short_term_loan_net_change",
+        "financing",
+    ),
+    "jppfs_cor:RepaymentsOfInstallmentPayablesFinCF": (
+        "Japan GAAP",
+        "installment_payable_repayment",
+        "financing",
+    ),
+    "jppfs_cor:PaymentsForInstallmentPayablesPropertyAndEquipmentFinCF": (
+        "Japan GAAP",
+        "equipment_installment_payable_repayment",
+        "financing",
+    ),
     "jpigp_cor:ProceedsFromLongTermBorrowingsFinCFIFRS": (
         "IFRS",
         "long_term_loan_proceeds",
