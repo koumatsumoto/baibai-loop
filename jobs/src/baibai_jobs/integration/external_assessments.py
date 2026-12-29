@@ -81,6 +81,7 @@ from baibai_jobs.acquisition.receipts import ReceiptStore
 from baibai_jobs.integration.external_assessment_ready import (
     acknowledged_bundles,
     acknowledgement_key,
+    load_pending_ready,
     load_ready,
     read_acknowledgement,
 )
@@ -282,17 +283,16 @@ def _merge_ready_plans(
         retained_digests: dict[str, str] = {}
         bundle_receipts: dict[str, dict[str, str]] = {}
         try:
-            item = load_ready(store, reference)
-            if read_terminal(store, item.plan) is not None or (
-                item.cumulative and read_acknowledgement(store, item, reference) is not None
-            ):
+            pending = load_pending_ready(store, reference)
+            if pending is None:
                 continue
+            item, acknowledged = pending
             added, digests, own = _import_confirmed_originals(
                 store,
                 item.plan,
                 item.stages,
                 retained=(retained_months, retained_digests),
-                acknowledged=acknowledged_bundles(store, item.plan) if item.cumulative else None,
+                acknowledged=acknowledged,
                 reuse_ack_for_missing=item.confirmed_partial and item.plan.sources == ("monex",),
                 bundle_receipts=bundle_receipts,
                 intake=intake,
