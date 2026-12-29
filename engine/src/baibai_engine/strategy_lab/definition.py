@@ -49,7 +49,7 @@ class StrategyMap(BaseModel):
 
 def current_strategy_map() -> StrategyMap:
     return StrategyMap(
-        revision="baibai-strategy-map-v9",
+        revision="baibai-strategy-map-v10",
         objective=(
             "年単位で企業価値の成長と持続する現金収入を得ることを目指す。"
             "景気悪化でも事業が利益を生み続けるかを考え、価値に対して安い価格で買う。"
@@ -82,7 +82,7 @@ def current_strategy_map() -> StrategyMap:
                 label="銘柄発見",
                 summary=(
                     "成長条件や財務の別の根拠から調査先を拾う。"
-                    "資料不足は確認し、非公開化関連は別枠で調べる。"
+                    "資料不足は確認し、非公開化関連・整理銘柄は別枠で調べる。"
                     "候補外も必要に応じて調べる。"
                 ),
                 status="implemented",
@@ -101,7 +101,7 @@ def current_strategy_map() -> StrategyMap:
                     "年次の現金創出：実際の事業現金と設備支出から、利益指標だけでは拾えない企業も調べる。",
                     (
                         "資本の変化・企業再編：分割・併合は株式単位、増資・買戻しは一株の権利と資金への影響を確かめる。"
-                        "非公開化・株式移転は買付価格・交換比率と成立条件を通常の事業価値と分けて調べる。"
+                        "非公開化・整理指定・株式移転は、最終売買日や買付価格・交換比率、成立・受取条件を通常の事業価値と分けて確かめる。"
                     ),
                 ),
             ),
