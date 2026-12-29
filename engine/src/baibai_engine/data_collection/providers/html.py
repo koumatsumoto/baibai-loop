@@ -64,6 +64,9 @@ class Node:
                 pending.append(child)
         return "".join(parts)
 
+    def has_class(self, name: str) -> bool:
+        return name in self.attrs.get("class", "").split()
+
 
 class _Tree(HTMLParser):
     def __init__(self) -> None:
