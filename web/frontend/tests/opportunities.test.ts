@@ -1068,7 +1068,7 @@ describe('published opportunities', () => {
 
   it('uses the same market range scale after searching, including the excluded extremes', () => {
     const entries = [
-      { ...item, assessment_id: 'smaller', ticker: 'AAA', company_name: '検索対象' },
+      { ...item, assessment_id: 'smaller', ticker: 'AAA', company_name: '検索対象', conclusion: 'supported' as const },
       { ...item, assessment_id: 'larger', ticker: 'BBB' },
     ].map((entry, index) => ({
       ...entry, scenarios: [-(index + 1) * 20, (index + 1) * 20].map(percent => ({
@@ -1086,6 +1086,14 @@ describe('published opportunities', () => {
     expect(line(filtered)).toEqual([['25', '75']])
     expect(filtered).toContain('href="/opportunities/us?q=aaa&amp;assessment=smaller"')
     expect(filtered).not.toContain('id="candidate-larger"')
+    const supportedOnly = render('?conclusion=supported')
+    expect(line(supportedOnly)).toEqual([['25', '75']])
+    expect(supportedOnly).toContain('href="/opportunities/us?conclusion=supported&amp;assessment=smaller"')
+    expect(supportedOnly).not.toContain('id="candidate-larger"')
+    const searched = render('?q=aaa&conclusion=supported')
+    expect(searched).toContain('href="/opportunities/us?q=aaa&amp;conclusion=supported&amp;assessment=smaller"')
+    expect(line(searched)).toEqual([['25', '75']])
+    expect(render('?conclusion=unknown')).toContain('id="candidate-larger"')
   })
 
   it('keeps issuer facts and values visible but leaves the prose in the report', () => {

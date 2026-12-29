@@ -14,7 +14,8 @@ type Effect = { run: () => unknown; deps?: readonly unknown[] }
 const fixture = vi.hoisted(() => ({
   links: new Map<string, (event: MouseEvent<HTMLAnchorElement>) => void>(),
   editQuery: null as null | ((value: string) => void),
-  inputDraft: null as null | { routeKey: string; value: string },
+  toggleSupported: null as null | (() => void),
+  inputDraft: null as null | { routeKey: string; value: string; exactTicker: boolean; supportedOnly: boolean },
   deferQuery: false,
   pendingQuery: null as null | (() => void),
   selection: null as { current: string | null } | null,
@@ -108,6 +109,18 @@ vi.mock('../src/components/ui/input', async original => {
     },
   }
 })
+vi.mock('../src/components/ui/button', async original => {
+  const real = await original<typeof import('../src/components/ui/button')>()
+  return {
+    ...real,
+    Button: (props: ComponentProps<typeof real.Button>) => {
+      if (props['aria-pressed'] !== undefined) {
+        fixture.toggleSupported = () => props.onClick?.({} as MouseEvent<HTMLButtonElement>)
+      }
+      return createElement(real.Button, props)
+    },
+  }
+})
 vi.mock('react-router', async original => {
   const router = await original<typeof import('react-router')>()
   // The real helper delegates to useNavigate, which requires a client layout
@@ -159,6 +172,7 @@ function mount(router: ReturnType<typeof createMemoryRouter>, runFocus = true) {
   fixture.router = router
   fixture.links.clear()
   fixture.editQuery = null
+  fixture.toggleSupported = null
   fixture.effects.length = 0
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(RouterProvider, { router })))
   const path = router.state.location.pathname
@@ -512,7 +526,7 @@ it('keeps empty exact-code results honest, edits Unicode search locally and rese
 })
 
 it('filtering the wide list does not refocus a separately selected report or alter its deep link', async () => {
-  fixture.view = reportView
+  fixture.view = { ...reportView, items: reportView.items.map(item => item.assessment_id === 'next' ? { ...item, conclusion: 'supported' } : item) }
   fixture.wide = true
   const router = makeRouter('/opportunities/jp?assessment=current')
   try {
@@ -528,8 +542,15 @@ it('filtering the wide list does not refocus a separately selected report or alt
     expect(wide).toContain('の評価詳細')
     expect(fixture.detailFocus).not.toHaveBeenCalled()
     expect(fixture.detailScroll).not.toHaveBeenCalled()
+    fixture.toggleSupported!()
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('conclusion')).toBe('supported'))
+    const supportedOnly = mount(router)
+    expect(supportedOnly).toContain('id="candidate-next"')
+    expect(supportedOnly).toContain('5078、普通株の評価詳細')
+    expect(fixture.detailFocus).not.toHaveBeenCalled()
+    expect(fixture.detailScroll).not.toHaveBeenCalled()
     expect(click('?assessment=next', 0)).toBe(true)
-    await vi.waitFor(() => expect(router.state.location.search).toBe('?q=5079&assessment=next'))
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?q=5079&conclusion=supported&assessment=next'))
     expect(mount(router)).toContain('id="candidate-next"')
   } finally { router.dispose() }
 })
@@ -558,5 +579,86 @@ it('preserves urgent IME input until the URL transition resolves and restores ex
     expect(mount(router)).toContain('value="5079"')
     await router.navigate(-1)
     expect(mount(router)).toContain('value="ＷＤＢ"')
+  } finally { router.dispose() }
+})
+
+it('filters by reviewed support without promoting numerical discounts, preserves search and exact report navigation', async () => {
+  const supported = { ...report, assessment_id: 'support', company_name: '調査会社', conclusion: 'supported' as const }
+  const held = { ...report, assessment_id: 'held', ticker: '5078', company_name: '調査会社', conclusion: 'undetermined' as const, value_discount: '0.9' }
+  const rejected = { ...report, assessment_id: 'rejected', ticker: '5079', company_name: '調査先別会社', conclusion: 'not_supported' as const, value_discount: '0.99' }
+  fixture.view = { ...reportView, items: [held, rejected, supported] }
+  fixture.wide = false
+  const router = makeRouter('/opportunities/jp?q=会社')
+  try {
+    expect(mount(router)).toContain('公開レポート · 3件')
+    expect(mount(router)).toContain('aria-pressed="false"')
+    fixture.toggleSupported!()
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('conclusion')).toBe('supported'))
+    expect(new URLSearchParams(router.state.location.search).get('q')).toBe('会社')
+    const filtered = mount(router)
+    expect(filtered).toContain('aria-pressed="true"')
+    expect(filtered).toContain('公開レポート · 1/3件')
+    expect(filtered).toContain('id="candidate-support"')
+    expect(filtered).not.toMatch(/id="candidate-(held|rejected)"/)
+    const readDeps = fixture.effects.find(effect => effect.deps?.length === 4)?.deps
+    expect(click('?assessment=support', 1)).toBe(true)
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('assessment')).toBe('support'))
+    expect(mount(router)).toContain('の評価詳細')
+    expect(click('detail-return', 1)).toBe(true)
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('assessment')).toBeNull())
+    expect(mount(router)).toContain('aria-pressed="true"')
+    await router.navigate(-1)
+    expect(mount(router)).toContain('の評価詳細')
+    expect(fixture.effects.find(effect => effect.deps?.length === 4)?.deps).toEqual(readDeps)
+    // A holding/execution link asks about this security, not only the already supported records.
+    await router.navigate('/opportunities/jp?ticker=5078')
+    const exact = mount(router)
+    expect(exact).toContain('aria-pressed="false"')
+    expect(exact).toContain('公開レポート · 2/3件')
+    expect(exact).toContain('id="candidate-held"')
+    expect(exact).toContain('id="candidate-support"')
+    expect(exact).not.toContain('id="candidate-rejected"')
+    fixture.toggleSupported!()
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('conclusion')).toBe('supported'))
+    expect(new URLSearchParams(router.state.location.search).get('ticker')).toBe('5078')
+    expect(mount(router)).not.toContain('id="candidate-held"')
+    fixture.toggleSupported!()
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?ticker=5078'))
+    expect(mount(router)).toContain('id="candidate-held"')
+    fixture.editQuery!('5079')
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?q=5079'))
+    mount(router)
+    fixture.toggleSupported!()
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('conclusion')).toBe('supported'))
+    expect(mount(router)).toContain('該当する公開レポートはありません。')
+    expect(click('/opportunities/us', 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/opportunities/us'))
+    expect(router.state.location.search).toBe('')
+    await router.navigate(-1)
+    expect(mount(router)).toContain('aria-pressed="true"')
+    expect(new URLSearchParams(router.state.location.search).get('q')).toBe('5079')
+  } finally { router.dispose() }
+})
+
+it('keeps pending text and decision filter edits together before the URL transition settles', async () => {
+  fixture.view = { ...reportView, items: [{ ...report, conclusion: 'supported', company_name: 'ＷＤＢココ株式会社' }] }
+  fixture.deferQuery = true
+  const router = makeRouter('/opportunities/jp?ticker=5078')
+  try {
+    mount(router)
+    fixture.editQuery!('Ｗ')
+    expect(mount(router)).toContain('value="Ｗ"')
+    fixture.toggleSupported!()
+    expect(router.state.location.search).toBe('?ticker=5078')
+    expect(mount(router)).toContain('aria-pressed="true"')
+    fixture.editQuery!('ＷＤＢ')
+    expect(mount(router)).toContain('value="ＷＤＢ"')
+    fixture.pendingQuery!()
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('q')).toBe('ＷＤＢ'))
+    const settled = mount(router)
+    expect(new URLSearchParams(router.state.location.search).get('conclusion')).toBe('supported')
+    expect(new URLSearchParams(router.state.location.search).has('ticker')).toBe(false)
+    expect(settled).toContain('aria-pressed="true"')
+    expect(settled).toContain('id="candidate-current"')
   } finally { router.dispose() }
 })
