@@ -258,15 +258,15 @@ describe('strategy publication display', () => {
       const card = html.slice(html.indexOf('発掘方法の比較'),html.indexOf('買付条件の比較'))
       const hints = info.mock.calls.filter(([props]) => props.label === '発掘方法の比較').map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(card).toContain('年次の営業CFから設備取得を引いた額も探索に使う')
-      expect(card).toMatch(/今回の判断<\/p>[\s\S]*試験の発掘方法は調査に残す。[\s\S]*以前の指標で見えない根拠を調べられる例。[\s\S]*同じ日本株 /)
+      expect(card).toMatch(/今回の判断<\/p>[\s\S]*試験の発掘方法は調査に残す。[\s\S]*以前の指標で見えない根拠を調べられる例。[\s\S]*年次CF比較を追加/)
       expect(card).toContain('同じ日本株 ')
       expect(card).toContain('120')
-      expect(card).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*従来の財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>3<\/span>/)
-      expect(card).toMatch(/主な調査経路の変更<\/dt>[\s\S]*?別の財務調査 2件・資料確認 1件<\/span><\/dd>/)
+      expect(card).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>17<\/span>.*件[\s\S]*うち従来の財務経路なし<\/dt>[\s\S]*>5<\/span>.*件[\s\S]*そのうち主な調査経路変更<\/dt>[\s\S]*>3<\/span>/)
+      expect(card).toMatch(/そのうち主な調査経路変更<\/dt>[\s\S]*?別の財務調査 2件・資料確認 1件<\/span><\/dd>/)
       expect(hints).not.toContain('資料の確認')
       expect(hints).toContain('通常の探索 ')
       expect(hints).toContain('非公開化関連の別枠との重複 ')
-      expect(hints).toContain('買付件数や投資成績ではありません。')
+      expect(hints).toContain('追加した銘柄のうち従来の財務経路がなかったもの、その中で主な調査経路が変わったものを数えます。買付件数や投資成績ではありません。')
       expect(card).toContain('個社の研究例（正式評価ではない）')
       expect(card).toContain('研究用の会社 · 123A')
       expect(card).toContain('従来：有力な仮説なし')
@@ -279,7 +279,9 @@ describe('strategy publication display', () => {
       expect(card).toContain('width:25%')
       expect(card).toContain(discovery.research_case.interpretation.research_conclusion)
       expect(card).toMatch(/この企業で確かめること<\/p>[\s\S]*来期の回収を確認する。[\s\S]*<details class="type-body"><summary[^>]*>調整の根拠<\/summary>[\s\S]*運転資金の調整例。/)
-      expect(card).toMatch(/次に確かめること<\/h3>[\s\S]*追加した調査の原典を次回確認する。[\s\S]*同じ日本株 /)
+      expect(card).toMatch(/同じ日本株 [\s\S]*調査の比較<\/p>[\s\S]*今回の判断<\/p>/)
+      expect(card).toMatch(/次に確かめること<\/h3>[\s\S]*追加した調査の原典を次回確認する。[\s\S]*年次CF比較を追加/)
+      expect(card.split('同じ日本株 ')).toHaveLength(2)
       expect(card).toContain('href="https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ABCD.pdf"')
       expect(card).not.toMatch(/勝率|利益確率|購入する|採用する|href="\/opportunities|opportunity-discovery-v[34]/)
       expect(card).not.toContain(discovery.input_sha256)
@@ -290,7 +292,7 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
-  it('keeps the three discovery measures distinct, explaining the change beside its count', () => {
+  it('keeps the three nested discovery measures distinct, explaining the change beside its count', () => {
     const comparison = {
       ...discovery, research_case: null,
       source: { ...discovery.source, population_count: 3690 },
@@ -300,7 +302,7 @@ describe('strategy publication display', () => {
     const base = { ...synthetic, experiment: null, source_receipt: null, input_seed_sha256: null,
       reviews: { policy: null, discovery: discoveryReview, price_observation: null } }
     const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: comparison }) }))
-    expect(html).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>289<\/span>[\s\S]*従来の財務経路なし<\/dt>[\s\S]*>11<\/span>[\s\S]*主な調査経路の変更<\/dt>[\s\S]*>6<\/span>[\s\S]*別の財務調査 4件・資料確認 2件<\/span><\/dd>/)
+    expect(html).toMatch(/年次CF比較を追加<\/dt>[\s\S]*>289<\/span>[\s\S]*うち従来の財務経路なし<\/dt>[\s\S]*>11<\/span>[\s\S]*そのうち主な調査経路変更<\/dt>[\s\S]*>6<\/span>[\s\S]*別の財務調査 4件・資料確認 2件<\/span><\/dd>/)
     expect(html).not.toMatch(/買付推奨|投資成績|研究用の会社/)
     const zero = { ...comparison, counts: { ...comparison.counts, lane_changed: 0, changed_to_research: 0, changed_to_input_review: 0 } }
     const zeroHtml = render(createElement(StrategyLab, { view: parseStrategyView({ ...base, discovery_comparison: zero }) }))
