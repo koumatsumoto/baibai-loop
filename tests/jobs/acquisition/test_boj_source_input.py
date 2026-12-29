@@ -57,7 +57,12 @@ DAILY = "boj-timeseries-strdclucon"
 QUARTERLY = "boj-tankan-lmfg"
 OMITTED_QUARTERLY = "boj-tankan-lnonmfg"
 FAILED = "boj-cai"
-STOCK_LOAN_RATES = {"boj-stock-short-loan-rate", "boj-stock-long-loan-rate"}
+RESEARCH_SOURCES = {
+    "boj-stock-short-loan-rate",
+    "boj-stock-long-loan-rate",
+    "boj-building-service-private-price",
+    "boj-building-service-public-price",
+}
 
 
 def _periods(item):
@@ -252,21 +257,21 @@ def _acquire(directory, canonical, mode, source, selected=""):
     return raw, status, json.loads((packet / "result.json").read_text())
 
 
-def test_daily_boj_plan_excludes_retained_on_demand_stock_loan_rates(tmp_path):
+def test_daily_boj_plan_excludes_retained_on_demand_research_sources(tmp_path):
     registered = {
         item.source_id
         for item in load_sources().values()
         if source_policy(item).acquisition_group == "boj"
     }
     daily = {item.source_id for item in SOURCES}
-    assert registered - daily >= STOCK_LOAN_RATES
+    assert registered - daily >= RESEARCH_SOURCES
     assert {item.source_id for item in acquisition_group_sources("boj")} == daily
 
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical)
     observed = date(2026, 10, 1)
     with closing(store.open_connection(canonical)) as connection, connection:
-        for source_id in STOCK_LOAN_RATES:
+        for source_id in RESEARCH_SOURCES:
             confirm_snapshot(
                 connection,
                 source_id=source_id,

@@ -8,6 +8,18 @@ sources:
     provider: boj_timeseries
     provider_series_id: MD13:FAAPOBAL1@
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+  boj-building-service-private-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_52S2550001
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-building-service-public-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_52S2550002
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-cai:
     frequency: monthly
     provider: boj
