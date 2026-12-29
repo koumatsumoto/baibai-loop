@@ -416,6 +416,8 @@ class FullDayObjectStore(ObjectStore, Protocol):
 
 
 MAX_PACK_BYTES = 16 * 1024 * 1024
+# A v1 writer bounds uncompressed JSON; incompressible gzip has a little overhead.
+MAX_COMPRESSED_PACK_BYTES = MAX_PACK_BYTES + 128 * 1024
 
 
 class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:

@@ -16,9 +16,9 @@ from tests.helpers.lake_release import market_store
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
+from baibai_engine.data_collection.providers.jquants.full_day_native import MAX_PACK_BYTES
 from baibai_engine.data_collection.providers.jquants.price_native import (
     HEAD_KEY,
-    MAX_PACK_BYTES,
     PREFIX,
     PriceAttempt,
     PriceL1,
