@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v10"
+    assert current.revision == "baibai-strategy-map-v11"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -102,6 +102,9 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "継続売上",
             "受注",
             "価格転嫁",
+            "特別注意銘柄の指定",
+            "財務情報や内部管理の信頼性",
+            "指定だけで通常の調査経路や売買判断を変えない",
             "運転資金",
             "一時要因",
             "必要投資",
