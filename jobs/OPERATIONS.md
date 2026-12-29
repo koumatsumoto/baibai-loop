@@ -719,7 +719,7 @@ L1の範囲読取は指定した保持済みDBの現行読取規則（採用記�
 
 TSRデータインサイト・日銀新着の定期収集と、その他の媒体を含む手動一括取得は終了した。[必要時の企業調査](../docs/reference/stock-assessment.md#recent-news-research)で発表元の一覧から原文を読み、判断に使った出典を残す。[経済原本](#economic-acquisition)（日銀の経済数値を含む）と[数値の外部評価](#external-assessment-acquisition)は同じ入口で継続する。
 
-日次は現行Marketから始める。旧releaseの記事本文・観測・抽出・投影は復元・再発行せず、移行・削除もしない。必要な出典だけを次の手順で読む。
+日次は現行Marketから始める。旧releaseの記事本文・観測・抽出・投影は復元・再発行せず、移行・削除もしない。`baibai-engine articles` は固定releaseの `list`・`get`・`exact-evidence` だけを提供し、原本の新規保存・抽出の書込み・再投影は行わない。必要な出典だけを次の手順で読む。
 
 Lakeに記録した出典は指定の固定releaseで同じID・hashを照合する。stageだけが分かる場合は、元のstage ID・manifest SHA・receipt ID・receipt SHAを指定する。固定パケットのDBを読み取り専用で開き、指定した受領の本文を私有ディレクトリに出す。304の原本は同じ内容の別受領ではなく、その304が指定する元200。
 
