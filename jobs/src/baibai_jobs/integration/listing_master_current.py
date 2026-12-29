@@ -5,42 +5,28 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Protocol
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
-    ListingKey,
     ListingMarket,
     ObservedListing,
     refresh_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
-    RAKUTEN_SCOPE_ZONE,
     CurrentListingMarket,
-    CurrentRakutenScope,
     NasdaqDirectoryVersion,
-    RakutenBrokerRow,
-    RakutenBrokerState,
-    active_us_listing_ids,
-    active_us_listing_sha256,
     check_listing_envelope,
     checked_nasdaq_directory_versions,
     decode_current_listing_market,
     decode_current_listing_master,
     encode_current_listing_master,
-)
-from baibai_engine.machine_analysis.observations.stocks.us_universe import (
-    RakutenOrdinaryRow,
-    RakutenOrdinarySnapshot,
-    RakutenRestrictionRow,
-    rakuten_listing_key,
-    reconcile_rakuten_catalog_venues,
 )
 from baibai_engine.storage.filesystem import fsync_directory, write_bytes_atomic
 from baibai_engine.storage.objects.json import put_private
@@ -61,22 +47,6 @@ type ListingMarketUpdate = Callable[[CurrentListingMarket | None], CurrentListin
 
 class ListingPinUnavailable(ValueError):
     """The checked current listing is absent or cannot be decoded."""
-
-
-@dataclass(frozen=True, slots=True)
-class RakutenListingBinding:
-    """A verified broker join to the exact current exchange instrument."""
-
-    listing_key: ListingKey
-    instrument_id: str
-    observation: RakutenOrdinaryRow | RakutenRestrictionRow
-
-
-_RAKUTEN_STATES: dict[str, RakutenBrokerState] = {
-    "buyable": "catalog_target",
-    "sell_only": "sell_only",
-    "buy_suspended": "buy_suspended",
-}
 
 
 class ListingMasterStore(ObjectStore, CheckedObjectMetadataReader, Protocol):
@@ -288,128 +258,6 @@ def apply_listing_market_update(
         else:
             return "updated"
     raise AssertionError("conditional update exited without an outcome")
-
-
-def _current_us_slice(
-    current: CurrentListingMarket | None, *, expected_session: date, cutoff: datetime
-) -> bool:
-    return (
-        current is not None
-        and current.slice.market == "US"
-        and current.slice.session == expected_session
-        and cutoff.astimezone(RAKUTEN_SCOPE_ZONE).date() == expected_session
-        and current.received_at <= cutoff
-    )
-
-
-def _bound_rakuten_rows(
-    snapshot: RakutenOrdinarySnapshot,
-    *,
-    bindings: Iterable[RakutenListingBinding],
-) -> tuple[RakutenBrokerRow, ...]:
-    available: set[RakutenOrdinaryRow | RakutenRestrictionRow] = {
-        *snapshot.rows,
-        *snapshot.restriction_only,
-    }
-    rows: list[RakutenBrokerRow] = []
-    for binding in bindings:
-        native = binding.observation
-        if native not in available or not binding.instrument_id:
-            raise ValueError("binding does not identify a unique normalized Rakuten observation")
-        if rakuten_listing_key(native.ticker, native.exchange) != binding.listing_key:
-            raise ValueError("binding does not match the exact Rakuten listing identity")
-        available.remove(native)
-        state = native.buy_status if isinstance(native, RakutenOrdinaryRow) else native.restriction
-        if state not in _RAKUTEN_STATES:
-            raise ValueError("unknown buyability cannot create a broker state")
-        rows.append(
-            RakutenBrokerRow(
-                binding.listing_key,
-                binding.instrument_id,
-                native.ticker,
-                _RAKUTEN_STATES[state],
-            )
-        )
-    return tuple(sorted(rows, key=lambda row: row.listing_key))
-
-
-def prepare_rakuten_scope_update(
-    *,
-    snapshot: RakutenOrdinarySnapshot | None,
-    catalog_venue_counts: Mapping[str, int],
-    bindings: Iterable[RakutenListingBinding],
-    expected_session: date,
-    cutoff: datetime,
-) -> ListingMarketUpdate:
-    """Admit the counted broker facts for an exact listing-master section."""
-    if cutoff.utcoffset() is None:
-        raise ValueError("Rakuten cutoff requires a timezone")
-    if (
-        snapshot is None
-        or snapshot.catalog_mode != "cash_ordinary_tradable"
-        or snapshot.exclusions_received_at is None
-        or snapshot.exclusions_reported_count is None
-    ):
-        raise ValueError("a complete Rakuten catalog and restrictions capture are required")
-    if snapshot.effective_session != expected_session:
-        raise ValueError("Rakuten capture has a different NY session")
-    if missing := reconcile_rakuten_catalog_venues(snapshot, catalog_venue_counts):
-        raise ValueError(f"missing Rakuten catalog venue totals: {', '.join(sorted(missing))}")
-    catalog_at, exclusions_at = snapshot.catalog_received_at, snapshot.exclusions_received_at
-    catalog_count, exclusions_count = snapshot.reported_count, snapshot.exclusions_reported_count
-    if any(clock.utcoffset() is None or clock > cutoff for clock in (catalog_at, exclusions_at)):
-        raise ValueError("Rakuten receipt is unzoned or after the cutoff")
-    bound = _bound_rakuten_rows(snapshot, bindings=bindings)
-    native_rows: tuple[RakutenOrdinaryRow | RakutenRestrictionRow, ...] = (
-        *snapshot.rows,
-        *snapshot.restriction_only,
-    )
-    captured_keys = {
-        key
-        for row in native_rows
-        if (key := rakuten_listing_key(row.ticker, row.exchange)) is not None
-    }
-    bound_keys = {row.listing_key for row in bound}
-    negatives = {
-        (row.listing_key, row.instrument_id, row.state)
-        for row in bound
-        if row.state != "catalog_target"
-    }
-
-    def prepare(current: CurrentListingMarket | None) -> CurrentListingMarket | None:
-        if current is None or not _current_us_slice(
-            current, expected_session=expected_session, cutoff=cutoff
-        ):
-            return None
-        active = active_us_listing_ids(current)
-        if any(active.get(row.listing_key) != row.instrument_id for row in bound):
-            return None
-        if active.keys() & captured_keys != bound_keys:
-            raise ValueError("Rakuten bindings must cover all active matched observations")
-        scope = CurrentRakutenScope(
-            expected_session,
-            catalog_at,
-            exclusions_at,
-            catalog_count,
-            exclusions_count,
-            active_us_listing_sha256(active),
-            bound,
-        )
-        previous = current.rakuten
-        if previous is not None and previous.effective_session == expected_session:
-            if any(new < old for new, old in zip(scope.clocks, previous.clocks, strict=True)):
-                return None
-            if scope.clocks == previous.clocks and scope != previous:
-                raise ValueError("different broker states claim the same Rakuten receipt pair")
-            if scope.exclusions_received_at == previous.exclusions_received_at and any(
-                (row.listing_key, row.instrument_id, row.state) not in negatives
-                for row in previous.rows
-                if row.state != "catalog_target"
-            ):
-                return None  # A newer catalog alone cannot clear a known restriction.
-        return replace(current, rakuten=scope)
-
-    return prepare
 
 
 def build_parser() -> argparse.ArgumentParser:
