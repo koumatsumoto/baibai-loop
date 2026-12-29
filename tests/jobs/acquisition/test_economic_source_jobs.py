@@ -105,7 +105,26 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
         )
 
 
-def test_us_cre_delinquency_is_named_quarterly_research_source(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("source_id", "series_id", "frequency", "cells"),
+    [
+        (
+            "fred-drcrelexfacbs",
+            "DRCRELEXFACBS",
+            "quarterly",
+            [("1991-01-01", "11.99"), ("2026-04-01", "."), ("2026-07-01", "1.48")],
+        ),
+        (
+            "fred-hpiponm226s",
+            "HPIPONM226S",
+            "monthly",
+            [("1991-01-01", "100"), ("2026-08-01", "."), ("2026-09-01", "444.44")],
+        ),
+    ],
+)
+def test_fred_named_research_sources_retain_all_periods(
+    tmp_path, monkeypatch, source_id, series_id, frequency, cells
+):
     from baibai_engine.data_collection.catalog import require_source
     from baibai_engine.data_collection.providers import fred
     from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
@@ -113,27 +132,30 @@ def test_us_cre_delinquency_is_named_quarterly_research_source(tmp_path, monkeyp
     )
     from baibai_jobs.acquisition import economic_cli
 
-    source_id = "fred-drcrelexfacbs"
     source = require_source(source_id)
     assert (source.provider, source.frequency, source.acquisition) == (
         "fred_csv",
-        "quarterly",
+        frequency,
         "on_demand",
     )
-    assert source.provider_series_id == "DRCRELEXFACBS"
-    assert source.source_url == "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRCRELEXFACBS"
+    assert source.provider_series_id == series_id
+    assert source.source_url == f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
     assert source_id not in selected_sources("fred_csv")
     with pytest.raises(ValueError, match="selected acquisition group"):
         selected_sources("fred_csv", source_id)
     assert all(series.source_id != source_id for series in load_definitions().series)
 
-    # Public FRED table anchors and first/latest values, with a synthetic
-    # missing marker. This is not the full provider response or its clock.
+    # Public FRED table anchors and first/latest values from observed editions,
+    # with a synthetic missing marker. The HPI fixture uses the November FRED
+    # edition, not the separately released December FHFA revision.
     calls = []
 
     def fetch(_session, url, **kwargs):
         calls.append((url, kwargs["params"]))
-        return b"observation_date,DRCRELEXFACBS\n1991-01-01,11.99\n2026-04-01,.\n2026-07-01,1.48\n"
+        return (
+            f"observation_date,{series_id}\n"
+            + "".join(f"{day},{amount}\n" for day, amount in cells)
+        ).encode()
 
     monkeypatch.setattr(fred, "fetch_bytes", fetch)
     monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
@@ -159,15 +181,11 @@ def test_us_cre_delinquency_is_named_quarterly_research_source(tmp_path, monkeyp
         snapshots = tuple(
             read_snapshots(conn, date(1991, 1, 1), date(2026, 12, 29), source_id=source_id)
         )
-        assert [snapshot.observed_at for snapshot in snapshots] == [
-            date(1991, 1, 1),
-            date(2026, 4, 1),
-            date(2026, 7, 1),
+        assert [snapshot.observed_at.isoformat() for snapshot in snapshots] == [
+            day for day, _ in cells
         ]
-        assert [snapshot.records[0]["DRCRELEXFACBS"] for snapshot in snapshots] == [
-            "11.99",
-            ".",
-            "1.48",
+        assert [snapshot.records[0][series_id] for snapshot in snapshots] == [
+            amount for _, amount in cells
         ]
         assert all(
             received_since <= snapshot.fetched_at <= datetime.now(UTC) for snapshot in snapshots
