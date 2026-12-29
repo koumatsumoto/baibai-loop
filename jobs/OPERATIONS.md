@@ -86,7 +86,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 
 ### 起動先と公開の排他
 
-呼出専用の `cloud-economic-source-current.yml` は手動起動先ではない。経済取得が書くのはgroupと実行attemptに固有のprivate受領で、正本へ反映するのは共有leaseを取得した日次だけ。
+呼出専用の `cloud-economic-source-current.yml` は手動起動先ではない。経済取得workflowが書くのはgroupと実行attemptに固有のprivate受領で、正本への反映は共有lease下の[共通日次](#daily)または[経済単独公開](#経済単独公開と失敗再開)（[新規sourceの初回履歴](#economic-first-history)を含む）だけ。
 
 | 同じrun・attemptで確認する到達点 | 成功してもまだ保証しないこと |
 | --- | --- |
