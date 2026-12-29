@@ -144,7 +144,7 @@ function CriteriaComparison({ experiment }: { experiment: StrategyExperiment }) 
 }
 
 function reportHref(item: StrategyRow, market: StrategyExperiment['source']['market']) {
-  return `/opportunities/${market.toLowerCase()}?${new URLSearchParams({ assessment: item.assessment_id })}`
+  return `/opportunities/${market.toLowerCase()}?${new URLSearchParams({ ticker: item.ticker, assessment: item.assessment_id })}`
 }
 
 function TradeoffExample({ title, item, market }: { title: string; item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
@@ -231,7 +231,7 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
 }
 
 function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
-  return <SectionCard title="銘柄別の比較" hint="固定時の元レポートへのリンクです。再評価で元レポートが現行一覧にない場合は表示できません。" padded>
+  return <SectionCard title="銘柄別の比較" hint="比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
     <div className="divide-y">
       {STRATEGY_GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
         <details key={group.id} className="type-body">
