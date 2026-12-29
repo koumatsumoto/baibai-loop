@@ -672,6 +672,7 @@ def project_generated_inputs(
 ) -> dict[str, JsonValue]:
     """モデル固有の意味を維持し、未生成と生成内の欠測を区別して提示する。"""
     from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
+    from baibai_engine.machine_analysis.models.external_assessment.models import ExternalAssessment
 
     securities: dict[str, object] = {}
     shared_subjects: dict[str, object] = {}
@@ -698,7 +699,8 @@ def project_generated_inputs(
                     model.payload, generation_id=saved.generation_id, subject=model.subject
                 )
             elif scope == "stock" and model.model_id == "external_assessment":
-                payload = deepcopy({k: v for k, v in model.payload.items() if k != "tradingview"})
+                ExternalAssessment.model_validate(model.payload)
+                payload = deepcopy(model.payload)
             else:
                 payload = deepcopy(model.payload)
             models[model.model_id] = payload

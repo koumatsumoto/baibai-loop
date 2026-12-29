@@ -9,9 +9,15 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
     ModelGeneration,
 )
+from baibai_engine.machine_analysis.generation.runners.external_assessment import (
+    generate_external_assessment,
+)
 from baibai_engine.machine_analysis.models.company_growth.models import (
     COHORT_COMPARISON_REVISION,
     CompanyGrowth,
+)
+from baibai_engine.machine_analysis.observations.external_assessments.history import (
+    ObservationHistory,
 )
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from tests.helpers.model_generation import (
@@ -22,6 +28,10 @@ from tests.helpers.model_generation import (
 
 
 def seed_generation(path, *, now, as_of, with_price_path=False):
+    evaluated_at = now - timedelta(minutes=1)
+    external = generate_external_assessment(
+        ObservationHistory(ticker="1234", cutoff=evaluated_at), evaluated_at=evaluated_at
+    )
     payloads = {
         "company_financials": {"earnings_price": {"earnings_yield": 0.12}, "financial": None},
         "technical_analysis": {"price_momentum": {"value": None, "reason": "missing_endpoint"}},
@@ -32,7 +42,7 @@ def seed_generation(path, *, now, as_of, with_price_path=False):
             requested_start=None,
             requested_end=as_of,
         ).model_dump(mode="json"),
-        "external_assessment": {"forecast": None, "reason": "not_covered"},
+        "external_assessment": external.model_dump(mode="json"),
         "market_context": {"price": {"avg_turnover_20d_oku": 1.25}},
     }
     if with_price_path:
@@ -43,7 +53,12 @@ def seed_generation(path, *, now, as_of, with_price_path=False):
         payloads["market_context"]["price_path_relative"] = {"comparisons": {}}
     models = [
         GeneratedModel(
-            model_id=name, subject="1234", calculation_revision="synthetic-v1", payload=payload
+            model_id=name,
+            subject="1234",
+            calculation_revision=external.method_version
+            if name == "external_assessment"
+            else "synthetic-v1",
+            payload=payload,
         )
         for name, payload in payloads.items()
     ]
@@ -60,7 +75,7 @@ def seed_generation(path, *, now, as_of, with_price_path=False):
         subject_plan=fixture_plan(models),
         generation_id="fixed-synthetic",
         as_of=as_of,
-        evaluation_time=now - timedelta(minutes=1),
+        evaluation_time=evaluated_at,
         inputs={
             "market": InputSnapshot(kind="lake_release", reference="synthetic", sha256="a" * 64)
         },

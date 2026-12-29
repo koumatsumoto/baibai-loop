@@ -77,6 +77,8 @@ def seed_economic_generation(path, *, shared_market=None):
                         for year in range(2005, 2025)
                     ),
                 ).model_dump(mode="json")
+            elif model.model_id == "external_assessment":
+                payload = {**payload, "ticker": ticker}
             models.append(
                 GeneratedModel(
                     model_id=model.model_id,
@@ -167,6 +169,7 @@ def test_generation_only_context_cli_keeps_complete_growth_and_all_detail_models
     for ticker in ("1234", "9999"):
         detail = result["model_inputs"]["securities"][ticker]
         models = detail["models"]
+        assert models["external_assessment"]["ticker"] == ticker
         assert models["stress_probe"] == generation.result("stress_probe", ticker).payload
         assert models["catalyst_probe"] == generation.result("catalyst_probe", ticker).payload
         growth = models["company_growth"]
