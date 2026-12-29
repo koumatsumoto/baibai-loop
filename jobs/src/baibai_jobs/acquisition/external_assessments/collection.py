@@ -151,7 +151,7 @@ def collect(
     deadline = time.monotonic() + time_limit_seconds
     last_request_finished: float | None = None
 
-    def receive(url: str) -> tuple[str, datetime, str | None]:
+    def receive(url: str) -> tuple[str, datetime]:
         nonlocal used, last_request_finished
         if used >= request_budget:
             raise _RequestLimit
@@ -181,7 +181,6 @@ def collect(
                 attempt_id=active_attempt_id,
                 source=active[0],
                 ticker=active[1],
-                role="page",
                 on_received_html=on_received_html,
             )
         finally:
@@ -195,12 +194,12 @@ def collect(
                     active_attempt_id = str(uuid.uuid4())
                     started_requests = used
                     try:
-                        if source == "monex":
-                            url = monex.public_url(ticker)
-                            html, received, _ = receive(url)
-                        else:
-                            url = kabumap.public_url(ticker)
-                            html, received, _ = receive(url)
+                        url = (
+                            monex.public_url(ticker)
+                            if source == "monex"
+                            else kabumap.public_url(ticker)
+                        )
+                        html, received = receive(url)
                         # Projection failure must still return the received originals
                         # to the caller. Transport and receipt/storage failures stay outside.
                         try:
