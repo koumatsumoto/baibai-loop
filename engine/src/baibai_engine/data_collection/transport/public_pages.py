@@ -18,7 +18,6 @@ import requests
 
 from baibai_engine.data_collection.receipts.public_pages.models import (
     EquityWebSourceResponse,
-    Role,
     Source,
 )
 from baibai_engine.data_collection.receipts.public_pages.receipts import validate_response
@@ -120,10 +119,8 @@ def receive_html(
     attempt_id: str,
     source: Source,
     ticker: str,
-    role: Role,
-    parent_receipt_id: str | None = None,
     on_received_html: Callable[[EquityWebSourceResponse], None] | None = None,
-) -> tuple[str, datetime, str | None]:
+) -> tuple[str, datetime]:
     # Redirects would add unbudgeted requests and can redirect to login pages.
     with session.get(url, timeout=timeout, allow_redirects=False, stream=True) as response:
         if response.status_code != 200:
@@ -150,19 +147,17 @@ def receive_html(
         charset = re.search(r"charset\s*=\s*['\"]?([\w-]+)", content_type, re.I)
         meta = re.search(rb"charset\s*=\s*['\"]?([\w-]+)", body[:4096], re.I)
         encoding = charset[1] if charset else meta[1].decode("ascii") if meta else "utf-8"
-        receipt_id = None
         if on_received_html is not None:
             prepared = cast("requests.PreparedRequest | None", response.request)
             if prepared is not None and "Authorization" in prepared.headers:
                 raise RuntimeError("raw_capture_requires_anonymous_response")
-            receipt_id = str(uuid.uuid4())
             original = EquityWebSourceResponse(
-                receipt_id=receipt_id,
+                receipt_id=str(uuid.uuid4()),
                 attempt_id=attempt_id,
                 source=source,
                 requested_ticker=ticker,
-                role=role,
-                parent_receipt_id=parent_receipt_id,
+                role="page",
+                parent_receipt_id=None,
                 requested_url=url,
                 received_at_utc=received,
                 selected_encoding=encoding,
@@ -171,7 +166,7 @@ def receive_html(
             validate_response(original)
             on_received_html(original)
         try:
-            return body.decode(encoding), received, receipt_id
+            return body.decode(encoding), received
         except (LookupError, UnicodeDecodeError):
             raise ResponseEncodingError("response_encoding") from None
 
