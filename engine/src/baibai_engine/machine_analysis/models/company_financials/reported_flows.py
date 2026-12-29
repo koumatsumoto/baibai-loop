@@ -23,6 +23,8 @@ def financial_observation_payload(
         result.pop("earnings_forecast_ranges")
     if snapshot.capital_basis_source is None:
         result.pop("capital_basis_source")
+    if snapshot.same_state_equity_source is None:
+        result.pop("same_state_equity_source")
     result["edinet_reported_flows"] = _reported_flows(edinet)
     result["edinet_reported_balances"] = _reported_balances(snapshot, edinet)
     if snapshot.ttm_quality_fcf_yield != TTMQuality.EXACT:

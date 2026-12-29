@@ -81,6 +81,8 @@ class FinancialSnapshot:
     total_assets: float | None = None
     # 同じ実績開示の総資産と自己資本比率から得た額。PBRが採用する簿価とは限らない。
     same_state_equity_yen: float | None = None
+    # PBRがこの観測を採らなかった場合も、その出典・期末は採用簿価と別に残す。
+    same_state_equity_source: dict[str, object] | None = None
     # PBRが実際に採った分母と元開示。EDINET残高のscopeや現在の純資産とは別に読む。
     book_equity: dict[str, object] | None = None
     # 基準日の株式単位にそろえた直近終値。倍率に使う価格で、発注・約定価格ではない。

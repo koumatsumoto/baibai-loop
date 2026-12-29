@@ -374,15 +374,18 @@ def test_optional_edinet_observations_reach_valuation_without_changing_y_growth_
     assert "er_annual" not in financial
     assert "holder_capital_evidence" not in present[0].payload
     assert present[0].calculation_revision.endswith(
-        "observations-v8-reported-flow-periods-accounting-flags-v3-cf-details-v2-book-source-v2-balance-context-v4-cfo-source-v1-capital-actions-v4-completed-issue-delta-issuer-capital-sources-v2"
+        "observations-v8-reported-flow-periods-accounting-flags-v3-cf-details-v2-book-source-v3-balance-context-v4-cfo-source-v1-capital-actions-v4-completed-issue-delta-issuer-capital-sources-v2"
     )
     with pytest.raises(ValueError, match="different ticker"):
         generate(**arguments, edinet=replace(record, ticker="1002"))
 
 
-def test_selected_book_survives_generation_serialization_and_l3_projection():
+@pytest.mark.parametrize("ratio", [0.6, 0.8])
+def test_selected_book_survives_generation_serialization_and_l3_projection(ratio):
     models = generate(
-        documents=(replace(document(), total_assets=4000.0, equity_to_asset_ratio=0.6, bps=30.0),),
+        documents=(
+            replace(document(), total_assets=4000.0, equity_to_asset_ratio=ratio, bps=30.0),
+        ),
         bars=(PriceBar(ASOF, 10.0, None),),
     )
     generation = ModelGeneration(
@@ -399,17 +402,29 @@ def test_selected_book_survives_generation_serialization_and_l3_projection():
         models=models,
     )
     saved = ModelGeneration.model_validate_json(generation.model_dump_json())
-    book = saved.result("company_financials", "1001").payload["financial"]["book_equity"]
+    financial = saved.result("company_financials", "1001").payload["financial"]
+    book = financial["book_equity"]
     assert book["amount_yen"] == 2400.0
     assert book["measurement_date"] == "2026-03-31"
     assert book["disclosed_at"] == "2026-05-15"
     assert book["disclosure_number"] == "synthetic-annual"
     selected = ModelInputSlice(**saved.model_dump(), subjects=("1001",))
     projected = project_generated_inputs(selected)
-    assert (
-        projected["securities"]["1001"]["models"]["company_financials"]["financial"]["book_equity"]
-        == book
-    )
+    displayed = projected["securities"]["1001"]["models"]["company_financials"]["financial"]
+    assert displayed["book_equity"] == book
+    if ratio == 0.6:
+        assert "same_state_equity_source" not in financial
+        assert "same_state_equity_source" not in displayed
+    else:
+        assert financial["same_state_equity_yen"] == 3200.0
+        source = financial["same_state_equity_source"]
+        assert source["disclosure_number"] == "synthetic-annual"
+        assert source["measurement_date"] == "2026-03-31"
+        assert source["operands"] == {
+            "total_assets_yen": 4000.0,
+            "equity_to_asset_ratio": 0.8,
+        }
+        assert displayed["same_state_equity_source"] == source
 
 
 def assert_unclassified_financial_facts(projected, raw):
