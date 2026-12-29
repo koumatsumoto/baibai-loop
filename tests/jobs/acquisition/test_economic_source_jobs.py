@@ -203,7 +203,52 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             assert received_since <= snapshot.fetched_at <= datetime.now(UTC)
 
 
-def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("database_code", "start", "periods", "unit", "last_update", "sources"),
+    [
+        pytest.param(
+            "IR04",
+            date(1993, 10, 1),
+            [199310, 202510, 202609, 202610, 202611, 202612],
+            "Percent per annum",
+            20261203,
+            {
+                "boj-stock-short-loan-rate": (
+                    "DLLR2CIDBST2",
+                    [4.175, 0.941, 1.622, 1.666, None, None],
+                ),
+                "boj-stock-long-loan-rate": (
+                    "DLLR2CIDBST3",
+                    [5.091, 1.100, 1.482, 1.512, None, None],
+                ),
+            },
+            id="outstanding-loan-rates",
+        ),
+        pytest.param(
+            "PR02",
+            date(2020, 1, 1),
+            [202511, 202603, 202604, 202611, 202612],
+            "2020=100",
+            20261224,
+            {
+                "boj-building-service-private-price": (
+                    "PRCS20_52S2550001",
+                    [108.1, 108.6, 109.1, 109.3, None],
+                ),
+                "boj-building-service-public-price": (
+                    "PRCS20_52S2550002",
+                    [134.2, 134.2, 145.4, 146.4, None],
+                ),
+            },
+            id="building-service-prices",
+        ),
+    ],
+)
+def test_jp_boj_research_series_are_named_on_demand_sources(
+    tmp_path, monkeypatch, capsys, database_code, start, periods, unit, last_update, sources
+):
+    from tests.helpers.native_handoff import accept_and_merge, receipt_state
+
     from baibai_engine.data_collection.catalog import require_source
     from baibai_engine.data_collection.providers.boj import timeseries
     from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
@@ -211,12 +256,8 @@ def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
     )
     from baibai_jobs.acquisition import economic_cli
 
-    sources = {
-        "boj-stock-short-loan-rate": ("DLLR2CIDBST2", [4.175, 0.941, 1.622, 1.666, None, None]),
-        "boj-stock-long-loan-rate": ("DLLR2CIDBST3", [5.091, 1.100, 1.482, 1.512, None, None]),
-    }
-    # Selected values in the December 3 publication; API envelopes are synthetic.
-    periods = [199310, 202510, 202609, 202610, 202611, 202612]
+    # Selected published values; metadata and response envelopes are synthetic,
+    # not a reconstructed full official history.
     definitions = load_definitions().series
     metadata = {}
     response_by_code = {}
@@ -225,17 +266,19 @@ def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
         assert (source.provider, source.frequency, source.provider_series_id) == (
             "boj_timeseries",
             "monthly",
-            f"IR04:{code}",
+            f"{database_code}:{code}",
         )
         assert source.source_url == "https://www.stat-search.boj.or.jp/api/v1/getDataCode"
         assert source.acquisition == "on_demand"
         assert source_id not in selected_sources("boj")
+        with pytest.raises(ValueError, match="selected acquisition group"):
+            selected_sources("boj", source_id)
         assert all(series.source_id != source_id for series in definitions)
         metadata[code] = {
             "SERIES_CODE": code,
             "FREQUENCY": "MONTHLY",
-            "UNIT": "Percent per annum",
-            "LAST_UPDATE": 20261203,
+            "UNIT": unit,
+            "LAST_UPDATE": last_update,
         }
         response_by_code[code] = json.dumps(
             {
@@ -262,7 +305,7 @@ def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
                 "refresh",
                 *sources,
                 "--start",
-                "1993-10-01",
+                start.isoformat(),
                 "--end",
                 "2026-12-29",
                 "--db",
@@ -277,9 +320,9 @@ def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
             {
                 "format": "json",
                 "lang": "en",
-                "db": "IR04",
+                "db": database_code,
                 "code": code,
-                "startDate": "199310",
+                "startDate": start.strftime("%Y%m"),
                 "endDate": "202612",
             },
         )
@@ -289,9 +332,7 @@ def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
         for source_id, (code, values) in sources.items():
             snapshots = tuple(
                 snapshot
-                for snapshot in read_snapshots(
-                    conn, date(1993, 10, 1), date(2026, 12, 29), source_id=source_id
-                )
+                for snapshot in read_snapshots(conn, start, date(2026, 12, 29), source_id=source_id)
                 if snapshot.records
             )
             assert [snapshot.observed_at for snapshot in snapshots] == [
@@ -308,6 +349,54 @@ def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
                     },
                 )
                 assert received_since <= snapshot.fetched_at <= datetime.now(UTC)
+
+    canonical = tmp_path / "canonical.sqlite"
+    snapshot_old = "boj-cgpi"
+    # Seed a different existing BOJ source; its receipt must survive the merge.
+    with closing(initialize_database(canonical)) as conn, conn:
+        store_snapshot(
+            conn, source_id=snapshot_old, observed_at=DAY, fetched_at=WHEN, records=[{"value": 1}]
+        )
+    original = receipt_state(canonical)
+    accept_and_merge(database, canonical, tmp_path / "accepted.sqlite")
+    merged = receipt_state(canonical)
+    for table, rows in original.items():
+        source_index = 1 if table == "economic_source_runs" else 0
+        assert [row for row in merged[table] if row[source_index] == snapshot_old] == rows
+        assert {row[source_index] for row in merged[table]} <= set(sources) | {snapshot_old}
+    accept_and_merge(database, canonical, tmp_path / "replayed.sqlite")
+    assert receipt_state(canonical) == merged
+    before = canonical.read_bytes()
+    capsys.readouterr()
+    for source_id in sources:
+        assert (
+            economic_cli.main(
+                [
+                    "read",
+                    source_id,
+                    "--start",
+                    "2026-12-01",
+                    "--end",
+                    "2026-12-02",
+                    "--db",
+                    str(canonical),
+                ]
+            )
+            == 0
+        )
+        readback = json.loads(capsys.readouterr().out)
+        assert readback["scope"] == "current_retained_native_records"
+        assert readback["source_id"] == source_id
+        first, second = readback["days"]
+        assert first["observed_at"] == "2026-12-01"
+        assert first["records"][0]["value"] is None
+        assert first["records"][0]["series_metadata"]["UNIT"] == unit
+        assert second["observed_at"] == "2026-12-02"
+        assert second["records"] == []
+        assert received_since <= datetime.fromisoformat(first["fetched_at"]) <= datetime.now(UTC)
+        assert first["checked_at"] == first["fetched_at"]
+    assert canonical.read_bytes() == before
+    assert len(calls) == len(sources)
 
 
 @pytest.mark.parametrize(
