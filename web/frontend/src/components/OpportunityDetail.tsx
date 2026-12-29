@@ -1,5 +1,5 @@
 import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_DISCOUNT_EXPLANATION, OPPORTUNITY_INVESTOR_COST_BASIS, OPPORTUNITY_QUOTE_BASIS, OPPORTUNITY_RETURN_BASIS, PROBABILITY_KINDS, opportunityComparison, publicOpportunityEvidence } from '../api/opportunities'
-import type { OpportunityItem } from '../api/types'
+import type { OpportunityItem, OpportunityScenario } from '../api/types'
 import { formatComparisonFraction, formatEstimatedAmount, formatModeledProfit, formatPriceProfit, formatLocalAmount, formatProbability } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { InfoHint } from './InfoHint'
@@ -13,9 +13,29 @@ import { CardDisclosureSummary } from './ui/card'
 
 const EVIDENCE_LINK_CLASS = 'type-body underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
+function priceScenarioGroups(scenarios: OpportunityScenario[]): OpportunityScenario[][] {
+  // Only share a bar for exactly the same price-only result. Preserve all distinct
+  // condition labels; different economic assumptions can produce the same price.
+  const key = (scenario: OpportunityScenario) => JSON.stringify([scenario.terminal_value, scenario.price_return_fraction])
+  const byResult = new Map<string, OpportunityScenario[]>()
+  for (const scenario of scenarios) {
+    const group = byResult.get(key(scenario)) ?? []
+    group.push(scenario)
+    byResult.set(key(scenario), group)
+  }
+  return scenarios.flatMap(scenario => {
+    const group = byResult.get(key(scenario))!
+    const distinctLabels = new Set(group.map(entry => entry.label.trim())).size === group.length
+    const distinctDistributions = new Set(group.map(entry => Number(entry.distributions))).size === group.length
+    if (group.length === 1 || !distinctLabels || !distinctDistributions) return [[scenario]]
+    return group[0] === scenario ? [group] : []
+  })
+}
+
 function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const { scenarios, currency } = item
   const unweighted = scenarios.every(s => s.probability == null)
+  const groups = unweighted ? priceScenarioGroups(scenarios) : scenarios.map(scenario => [scenario])
   const hasDistributions = scenarios.some(s => Number(s.distributions) > 0)
   const returnLabel = '累計価格収益率（配当抜き）'
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
@@ -27,21 +47,26 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
           <h3 className="type-heading">{unweighted ? '条件別の1株価格損益（確率未設定）' : 'シナリオ別の1株価格損益'}</h3>
           <p className="type-meta text-muted-foreground">{returnLabel}</p>
         </div>
-        <InfoHint label="1株価格損益">基準価格から期間末価値までの値動き。{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。{hasDistributions && ' 分配を含む損益は下の試算の内訳に示します。'}</InfoHint>
+        <InfoHint label="1株価格損益">基準価格から期間末価値までの値動き。{returnLabel}：{OPPORTUNITY_RETURN_BASIS}。目盛りは銘柄別で中央<NumericText text="0.0%" />です。{hasDistributions && ' 分配を含む損益は下の試算の内訳に示します。'}{groups.some(group => group.length > 1) && ' 価格損益が同じで分配額が異なる条件は棒を1本にまとめます。条件が同じとは限りません。'}</InfoHint>
       </figcaption>
       <ul className="grid gap-2 type-body">
-        {scenarios.map((s, index) => (
-          <li className="grid min-w-0 gap-1" key={`${index}:${s.label}`}>
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span>{s.label}</span>
-                {s.probability != null && <span className="type-meta whitespace-nowrap text-muted-foreground">発生確率 <NumericText text={formatProbability(s.probability)} /></span>}
-              </span>
-              <span className="ms-auto font-semibold"><NumericText text={formatPriceProfit(s.terminal_value, item.quote_price, currency)} />（<NumericText text={formatComparisonFraction(s.price_return_fraction)} />）</span>
-            </div>
-            <OpportunityBar fraction={Number(s.price_return_fraction) / scale} kind="return" />
-          </li>
-        ))}
+        {groups.map((group, index) => {
+          const [s] = group
+          return (
+            <li className="grid min-w-0 gap-1" key={`${index}:${s.label}`}>
+              <div className="flex flex-wrap items-baseline gap-x-3">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  {group.length > 1
+                    ? <span role="list" aria-label="同じ価格試算の条件" className="grid min-w-0 gap-0.5">{group.map(scenario => <span role="listitem" key={scenario.label}>{scenario.label}</span>)}</span>
+                    : <span>{s.label}</span>}
+                  {s.probability != null && <span className="type-meta whitespace-nowrap text-muted-foreground">発生確率 <NumericText text={formatProbability(s.probability)} /></span>}
+                </span>
+                <span className="ms-auto font-semibold"><NumericText text={formatPriceProfit(s.terminal_value, item.quote_price, currency)} />（<NumericText text={formatComparisonFraction(s.price_return_fraction)} />）</span>
+              </div>
+              <OpportunityBar fraction={Number(s.price_return_fraction) / scale} kind="return" />
+            </li>
+          )
+        })}
       </ul>
     </figure>
   )

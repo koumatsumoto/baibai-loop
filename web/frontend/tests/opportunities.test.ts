@@ -891,6 +891,46 @@ describe('published opportunities', () => {
     expect(render({ ...report, probability_basis: '条件別の仮定。' })).toContain('試算の内訳（1株・分配込み）・確率の根拠</summary>')
   })
 
+  it('shares one price-only bar for distinct unweighted distribution cases and retains every detail', () => {
+    const normal = { terminal_value: '110', price_return_fraction: '0.1' }
+    const scenarios = [
+      { ...normal, label: '通常・配当受取なし', distributions: '0', profit_per_share: '10', return_fraction: '0.1' },
+      { label: '弱需要', terminal_value: '80', price_return_fraction: '-0.2', distributions: '0', profit_per_share: '-20', return_fraction: '-0.2' },
+      { ...normal, label: '通常・予想配当5', distributions: '5', profit_per_share: '15', return_fraction: '0.15' },
+      { ...normal, label: '通常・特別配当8', distributions: '8', profit_per_share: '18', return_fraction: '0.18' },
+    ]
+    const report = { ...item, scenarios }
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: report }))
+    const chart = html.split('</figure>')[0]
+    expect(chart.match(/fill-profit/g)).toHaveLength(1)
+    expect(chart.match(/fill-loss/g)).toHaveLength(1)
+    expect(chart.match(/10 USD（10\.0%）/g)).toHaveLength(1)
+    for (const scenario of scenarios) expect(chart).toContain(scenario.label)
+    expect(chart).toContain('role="list" aria-label="同じ価格試算の条件"')
+    expect(chart.match(/role="listitem"/g)).toHaveLength(3)
+    const details = html.match(/<details class="type-body">[\s\S]*?<\/details>/)?.[0] ?? ''
+    expect([...details.matchAll(/<h4 class="font-medium">([^<]+)<\/h4>/g)].map(([, label]) => label)).toEqual(scenarios.map(s => s.label))
+    expect(details).toContain('分配込みの損益 15 USD（15.0%）')
+    expect(details).toContain('分配込みの損益 18 USD（18.0%）')
+    expect(renderDetailWithHint(report, '1株価格損益').hint).toContain('条件が同じとは限りません。')
+  })
+
+  it('does not share price bars if probabilities, labels, or price-only values distinguish the scenarios', () => {
+    const first = { label: '通常', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1', price_return_fraction: '0.1' }
+    const second = { ...first, label: '配当受領', distributions: '5', profit_per_share: '15', return_fraction: '0.15' }
+    const chart = (scenarios: OpportunityItem['scenarios']) => renderToStaticMarkup(createElement(OpportunityDetail, {
+      item: { ...item, scenarios },
+    })).split('</figure>')[0]
+    for (const cases of [
+      [{ ...first, probability: '0.5' }, { ...second, probability: '0.5' }],
+      [first, { ...second, label: first.label }],
+      [first, { ...second, price_return_fraction: '0.10001' }],
+      [first, { ...second, terminal_value: '110.001' }],
+      [first, { ...first, label: '別の事業条件', distributions: '0.0' }],
+    ]) expect(chart(cases).match(/fill-profit/g)).toHaveLength(2)
+    expect(chart([{ ...first, probability: '0.5' }, { ...second, probability: '0.5' }]).match(/発生確率/g)).toHaveLength(2)
+  })
+
   it.each([['JP', 'JPY'], ['US', 'USD']] as const)('compares %s conditional returns around zero without implying probabilities', (market, currency) => {
     const render = (profits: number[]) => renderToStaticMarkup(createElement(OpportunityDetail, { item: {
       ...item, market, currency, scenarios: profits.map(profit => ({
