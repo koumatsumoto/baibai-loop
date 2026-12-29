@@ -154,7 +154,8 @@ describe('strategy publication display', () => {
       expect(html).toContain('両想定を確認 2/3件（未確認 1件はグラフに含めない）')
       expect(html).toContain('ケースの対応付け未確認')
       expect(html).toContain('変更案 不明')
-      expect(html).toContain('href="/opportunities/jp?assessment=' + first.assessment_id + '"')
+      // Both the representative example and its comparison row keep the frozen report and issuer.
+      expect(html.split('href="/opportunities/jp?ticker=TEST1&amp;assessment=' + first.assessment_id + '"')).toHaveLength(3)
       expect(html).toContain('TEST1 · 元の評価：割安の根拠あり')
       expect(html).toContain('TEST2 · 元の評価：割安の根拠あり')
       expect(html).toContain('TEST3 · 元の評価：割安の判断は保留')

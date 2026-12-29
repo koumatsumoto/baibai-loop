@@ -434,6 +434,20 @@ it('retains normal narrow list visits, shows the list on return from a cold deta
   } finally { cold.dispose() }
 })
 
+it('keeps a retired lab assessment unavailable without showing unrelated companies or selecting a replacement', () => {
+  fixture.view = { ...reportView, items: [report, { ...report, ticker: '5079', company_name: '別会社5078', assessment_id: 'other' }] }
+  const router = makeRouter('/opportunities/jp?ticker=5078&assessment=retired')
+  try {
+    const html = mount(router)
+    expect(html).toContain('この評価は現在公開されていません。')
+    expect(html).toContain('公開レポート · 1/2件')
+    expect(html).toContain('id="candidate-current"')
+    expect(html).not.toContain('id="candidate-other"')
+    expect(html).not.toContain('の評価詳細')
+    expect(router.state.location.search).toBe('?ticker=5078&assessment=retired')
+  } finally { router.dispose() }
+})
+
 it('finds the exact holding security without guessing a similar report and retains its search on detail return', async () => {
   const same = { ...report, assessment_id: 'newest', as_of: '2026-12-22', company_name: 'ＷＤＢココ株式会社' }
   const older = { ...report, company_name: same.company_name }
