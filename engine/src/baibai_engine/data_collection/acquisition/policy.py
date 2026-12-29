@@ -78,9 +78,12 @@ def recent_start(source: SourceDefinition, end: date) -> date:
 
 def retains_all_returned_periods(source: SourceDefinition) -> bool:
     """A single request retains every returned period; date-gap retries cannot select others."""
-    return source.provider in {"fred_csv", "tsr_bankruptcies", "mlit_existing_housing"} or (
-        source.provider == "boj_timeseries" and source.frequency == "quarterly"
-    )
+    return source.provider in {
+        "fred_csv",
+        "tsr_bankruptcies",
+        "mlit_existing_housing",
+        "meti_ita_food_demand",
+    } or (source.provider == "boj_timeseries" and source.frequency == "quarterly")
 
 
 def recovery_ranges(

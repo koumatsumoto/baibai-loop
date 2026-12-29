@@ -9,7 +9,13 @@ from typing import Literal
 from baibai_engine.primitives.yaml import strict_safe_load
 
 DOCUMENT_PROVIDERS = frozenset(
-    {"spglobal_pmi", "tsr_bankruptcies", "matsui_margin", "mlit_existing_housing"}
+    {
+        "spglobal_pmi",
+        "tsr_bankruptcies",
+        "matsui_margin",
+        "mlit_existing_housing",
+        "meti_ita_food_demand",
+    }
 )
 
 SOURCE_CATALOG = Path(__file__).with_suffix(".yaml")
