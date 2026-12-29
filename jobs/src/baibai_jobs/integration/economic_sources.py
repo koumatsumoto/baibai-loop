@@ -87,6 +87,12 @@ def _selected_handoffs(
     return entries[:1]
 
 
+def _validate_canonical_file(path: Path) -> None:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        validate_current_schema(conn)
+        validate_collection_confirmations(conn)
+
+
 def _read(store: PinnedDownloadStore, path: Path) -> RemoteObject:
     before = store.head(KEY)
     if before is None:
@@ -95,9 +101,7 @@ def _read(store: PinnedDownloadStore, path: Path) -> RemoteObject:
     after = store.head(KEY)
     if after is None or after.etag != before.etag or path.stat().st_size != before.size:
         raise LakePublishError("economic canonical changed during download")
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-        validate_current_schema(conn)
-        validate_collection_confirmations(conn)
+    _validate_canonical_file(path)
     return after
 
 
@@ -109,6 +113,7 @@ def _publish_current(
     expected: str,
     before_put: Callable[[], None],
 ) -> RemoteObject:
+    _validate_canonical_file(path)
     digest, content_md5, _ = upload_checksums(path)
     before_put()
     with suppress(LakePublishError):
@@ -183,7 +188,12 @@ def integrate(
                     raise ValueError("invalid economic source SQLite receipt") from error
                 accepted = packet / "accepted.sqlite"
                 result = accept_rechecks(packet / "receipts.sqlite", canonical, accepted)
-                merge_stores(accepted, canonical, validation_seconds=validation_seconds)
+                merge_stores(
+                    accepted,
+                    canonical,
+                    validation_seconds=validation_seconds,
+                    verified_untouched_sources=True,
+                )
                 applied = True
                 failed = bool(result["late_recovery_required"])
                 source_report = json.loads((packet / "result.json").read_text())
