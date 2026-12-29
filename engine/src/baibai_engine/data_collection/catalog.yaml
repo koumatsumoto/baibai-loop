@@ -318,6 +318,12 @@ sources:
     provider: fred_csv
     provider_series_id: DJIA
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DJIA
+  fred-drcrelexfacbs:
+    frequency: quarterly
+    provider: fred_csv
+    provider_series_id: DRCRELEXFACBS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRCRELEXFACBS
+    acquisition: on_demand
   fred-drtscilm:
     frequency: quarterly
     provider: fred_csv
