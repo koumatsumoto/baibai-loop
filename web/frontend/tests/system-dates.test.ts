@@ -13,7 +13,7 @@ const pricedHolding = {
   unrealized_pnl_yen: 20_000, unrealized_pnl_pct: 20,
 } satisfies DashboardView['holdings'][number]
 const dashboard = {
-  generated_at: '2026-12-11T15:44:00Z', ledger_as_of: '2026-12-02T00:00:00+09:00',
+  generated_at: '2026-12-11T15:44:00.123456Z', ledger_as_of: '2026-12-02T00:00:00+09:00',
   ledger_exists: true, ledger_error: null, valuation_error: null, holding_quantity_unresolved: false,
   valuation_as_of: '2026-12-10', holdings: [pricedHolding], reservations: [], warnings: [], executions: [],
   total_capital_yen: 120_000, holdings_market_value_yen: 120_000, available_cash_yen: 0, reserved_cash_yen: 0,
@@ -165,6 +165,19 @@ it('does not show dashboard dates from an HTTP 200 body the assets page cannot r
   })
   const info = render().replace(/<[^>]*>/g, '')
   expect(info).toContain('資産データ生成取得できません台帳最終記録取得できません保有株の価格基準取得できません')
+})
+
+it.each([
+  { ...dashboard, generated_at: '2026-12-11' },
+  { ...dashboard, ledger_as_of: '2026-12-02T00:00:00' },
+  { ...dashboard, valuation_as_of: '2026-12-10T00:00:00+09:00' },
+])('rejects the same mismatched portfolio clock types in the settings read', async malformed => {
+  const { dates, update } = start(Response.json(malformed), Response.json(jp), Response.json(us))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates).toMatchObject({
+    generated: 'error', ledger: 'error', valuation: 'error',
+    JP: { dateTime: jp.published_at }, US: { dateTime: us.published_at },
+  })
 })
 
 it.each([

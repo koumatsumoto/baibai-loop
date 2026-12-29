@@ -1,4 +1,4 @@
-import { toInstant } from '../lib/format'
+import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import type { DashboardView } from './types'
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -7,10 +7,6 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function recordRows<T>(rows: T[], readable: (row: T) => boolean): boolean {
   return Array.isArray(rows) && rows.every(row => record(row) && readable(row))
-}
-
-function displayDate(value: unknown): boolean {
-  return typeof value === 'string' && Number.isFinite(toInstant(value).getTime())
 }
 
 function displayPrice(value: unknown): boolean {
@@ -27,8 +23,9 @@ function numberOrNull(value: unknown): value is number | null {
 
 // The portfolio fields are required. Execution history is validated separately.
 export function readableDashboard(view: DashboardView): boolean {
-  return record(view) && displayDate(view.generated_at)
-    && [view.ledger_as_of, view.valuation_as_of].every(value => value === null || displayDate(value))
+  return record(view) && isZonedTimestamp(view.generated_at)
+    && (view.ledger_as_of === null || isZonedTimestamp(view.ledger_as_of))
+    && (view.valuation_as_of === null || isCalendarDay(view.valuation_as_of))
     && textOrNull(view.ledger_error) && textOrNull(view.valuation_error)
     && typeof view.ledger_exists === 'boolean' && typeof view.holding_quantity_unresolved === 'boolean'
     && [view.total_capital_yen, view.holdings_market_value_yen, view.available_cash_yen, view.reserved_cash_yen,
@@ -37,14 +34,14 @@ export function readableDashboard(view: DashboardView): boolean {
     && recordRows(view.holdings, row => typeof row.ticker === 'string' && typeof row.sector === 'string'
       && textOrNull(row.company_name) && Number.isInteger(row.quantity) && Number.isFinite(row.deployed_cost_yen)
       && (row.market_price_yen === null || displayPrice(row.market_price_yen))
-      && (row.market_price_as_of === null || displayDate(row.market_price_as_of))
+      && (row.market_price_as_of === null || isCalendarDay(row.market_price_as_of))
       && [row.market_value_yen, row.unrealized_pnl_yen, row.unrealized_pnl_pct].every(numberOrNull))
     && recordRows(view.reservations, row => typeof row.reservation_id === 'string'
       && typeof row.ticker === 'string' && typeof row.sector === 'string' && textOrNull(row.company_name)
       && (row.side === 'buy' || row.side === 'sell')
       && Number.isInteger(row.remaining_quantity) && displayPrice(row.price_guard_yen)
       && textOrNull(row.expiry_label) && textOrNull(row.route_label)
-      && Number.isFinite(row.reserved_yen) && (row.expires_at === null || displayDate(row.expires_at)))
+      && Number.isFinite(row.reserved_yen) && (row.expires_at === null || isZonedTimestamp(row.expires_at)))
     && recordRows(view.warnings, row => typeof row.code === 'string' && typeof row.scope === 'string'
       && typeof row.key === 'string' && typeof row.overridden === 'boolean'
       && Number.isFinite(row.actual_pct) && Number.isFinite(row.warning_pct))
