@@ -1,6 +1,6 @@
 import { createElement, type ComponentProps, type MouseEvent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
@@ -11,6 +11,7 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import * as infoHint from '../src/components/InfoHint'
 import { DashboardPage } from '../src/pages/DashboardPage'
 import { ExecutionHistoryPage } from '../src/pages/ExecutionHistoryPage'
+import { shouldStartAtTop } from '../src/lib/nav'
 
 const hooks = vi.hoisted(() => ({
   setDisplayed: vi.fn(),
@@ -724,7 +725,8 @@ describe('dashboard wire and execution history', () => {
     expect(html).not.toMatch(/合成保有|注文状況/)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
     const list = html.match(/<ol class="divide-y">([\s\S]*?)<\/ol>/)?.[1] ?? ''
-    expect(list).not.toMatch(/<button\b|<a\b/)
+    expect(list).not.toMatch(/<button\b/)
+    expect(list.match(/<a\b/g)).toHaveLength(3)
     expect(html.match(/data-slot="card"/g)).toHaveLength(1)
     expect(html).not.toContain('売却損益は税・手数料前。税務上の損益とは別')
     expect(html.match(/aria-label="売却損益の説明"/g)).toHaveLength(1)
@@ -737,7 +739,9 @@ describe('dashboard wire and execution history', () => {
       expect(rawRows[i].match(/<div\b/g)).toHaveLength(i === 0 ? 5 : 4)
     }
     const [identity, price, quantity, gain, date] = rows[0].map(([, value]) => value)
-    expect(identity).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-profit\b[^"]*">売却<\/span><span[^>]*>2331</)
+    expect(identity).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-profit\b[^"]*">売却<\/span><a[^>]*aria-label="2331 の調査レポートを探す"[^>]*href="\/opportunities\/jp\?ticker=2331"[^>]*><span[^>]*>2331<\/span><\/a>$/)
+    expect(identity).toContain('min-h-11')
+    expect(identity).toContain('focus-visible:outline-ring')
     expect(identity).not.toContain('<svg')
     expect(renderedText(price)).toBe('1,234.56789123円')
     expect(price).toMatch(/>1,234\.<span class="numeric-fraction">56789123<\/span>円<\/span>$/)
@@ -745,7 +749,8 @@ describe('dashboard wire and execution history', () => {
     expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥14,321<\/span>/)
     expect(date).toMatch(/<time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
     for (const row of rows.slice(1)) {
-      expect(row[0][1]).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">買付<\/span><span[^>]*>合成銘柄<\/span><span[^>]*>2331</)
+      expect(row[0][1]).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">買付<\/span><a[^>]*aria-label="2331 の調査レポートを探す"[^>]*href="\/opportunities\/jp\?ticker=2331"[^>]*><span[^>]*>合成銘柄<\/span><span[^>]*>2331<\/span><\/a>$/)
+      expect(row.slice(1).every(([, value]) => !value.includes('<a'))).toBe(true)
       expect(row[0][1]).not.toMatch(/<svg|text-(profit|loss)|買う|売る/)
       expect(renderedText(row[1][1])).toBe('1,150.125円')
       expect(row[2][1]).toBe('100')
@@ -766,6 +771,34 @@ describe('dashboard wire and execution history', () => {
     expect(renderedText(list)).not.toMatch(/[0-9]株/)
     expect(list.match(/md:col-span-2/g)).toHaveLength(2)
     expect(list).toMatch(/<div[^>]*md:col-span-2[^>]*><dt[^>]*>約定日<\/dt>/)
+  })
+
+  it('lets an exited security open exact-code research and preserves the execution history on return', async () => {
+    const html = await loadWire({ ...validDashboard, holdings: [], reservations: [], executions: [
+      { ...sale, ticker: '130A', company_name: '合成売却済み企業' },
+    ] }, ExecutionHistoryPage)
+    const row = executionRows(html)[0]
+    const identity = row[0][1]
+    const href = identity.match(/href="([^"]+)"/)?.[1]
+    expect(href).toBe('/opportunities/jp?ticker=130A')
+    expect(identity).toContain('130A の調査レポートを探す')
+    expect(identity).toContain('合成売却済み企業')
+    expect(identity).toContain('min-h-11')
+    expect(row.slice(1).every(([, value]) => !value.includes('<a'))).toBe(true)
+    expect(html).toContain('買付明細')
+    const previous = '/portfolio/executions'
+    const router = createMemoryRouter([
+      { path: previous, element: null },
+      { path: '/opportunities/:market', element: null },
+    ], { initialEntries: [previous] })
+    try {
+      await router.navigate(href!)
+      expect(router.state.location.search).toBe('?ticker=130A')
+      expect(shouldStartAtTop(previous, router.state.location, router.state.historyAction)).toBe(true)
+      await router.navigate(-1)
+      expect(router.state.location.pathname).toBe(previous)
+      expect(shouldStartAtTop('/opportunities/jp', router.state.location, router.state.historyAction)).toBe(false)
+    } finally { router.dispose() }
   })
 
   it('reserves the history title row while loading without the sale information button', () => {
