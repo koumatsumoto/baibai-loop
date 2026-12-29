@@ -514,6 +514,101 @@ def test_jp_renovation_orders_are_named_quarterly_research_sources(tmp_path, mon
 
 
 @pytest.mark.parametrize(
+    ("source_id", "item", "amount"),
+    [
+        ("estat-mortgage-household-debt-payments", "210", "10"),
+        ("estat-mortgage-household-disposable-income", "233", "20"),
+    ],
+)
+def test_jp_mortgage_household_amounts_are_named_monthly_research_sources(
+    tmp_path, monkeypatch, source_id, item, amount
+):
+    from tests.helpers.provider_fixtures import _estat_payload
+
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.estat import api
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    source = require_source(source_id)
+    assert (source.provider, source.frequency, source.acquisition) == (
+        "estat",
+        "monthly",
+        "on_demand",
+    )
+    source_url = "https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData"
+    assert source.source_url == source_url
+    assert source.provider_series_id == (
+        f"0002070016?cdCat01={item}&cdCat02=04&cdCat03=02&cdArea=00000&cdTab=01"
+    )
+    assert source_id not in selected_sources("estat")
+    with pytest.raises(ValueError, match="selected acquisition group"):
+        selected_sources("estat", source_id)
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Table 009 dimensions are verified metadata. All amounts and missingness
+    # here are synthetic, not recovered historical household-survey observations.
+    cell = {
+        "@tab": "01",
+        "@cat01": item,
+        "@cat02": "04",
+        "@cat03": "02",
+        "@area": "00000",
+        "@unit": "円",
+    }
+    rows = [
+        {**cell, "@time": "2018001212", "$": "1"},
+        {**cell, "@time": "2019000101", "$": amount},
+        {**cell, "@time": "2019000202", "$": "***"},
+    ]
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return _estat_payload(rows)
+
+    monkeypatch.setenv("ESTAT_APP_ID", "fixture-only")
+    monkeypatch.setattr(api, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    start, end = date(2019, 1, 1), date(2019, 2, 2)
+    window = ["--start", start.isoformat(), "--end", end.isoformat()]
+    received_since = datetime.now(UTC)
+    assert economic_cli.main(["refresh", source_id, *window, "--db", str(database)]) == 0
+    assert calls == [
+        (
+            source_url,
+            {
+                "appId": "fixture-only",
+                "statsDataId": "0002070016",
+                "metaGetFlg": "N",
+                "cntGetFlg": "N",
+                "cdCat01": item,
+                "cdCat02": "04",
+                "cdCat03": "02",
+                "cdArea": "00000",
+                "cdTab": "01",
+            },
+        )
+    ]
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, start, end, source_id=source_id))
+        nonempty = [snapshot for snapshot in snapshots if snapshot.records]
+        assert [snapshot.observed_at for snapshot in nonempty] == [start, date(2019, 2, 1)]
+        assert [snapshot.records for snapshot in nonempty] == [(rows[1],), (rows[2],)]
+        assert len(snapshots) == (end - start).days + 1
+        assert snapshots[-1].records == ()
+        assert all(
+            received_since <= snapshot.fetched_at <= datetime.now(UTC) for snapshot in nonempty
+        )
+        assert not tuple(
+            read_snapshots(conn, date(2018, 12, 1), date(2018, 12, 31), source_id=source_id)
+        )
+
+
+@pytest.mark.parametrize(
     ("source_id", "code", "values"),
     [
         ("boj-tankan-sme-funding-position", "TK99F0000609GCQ03000", [-14, -23, 11, -1, 8, 8]),

@@ -192,6 +192,18 @@ sources:
     provider: estat
     provider_series_id: 0003355222?cdCat01=160&cdCat02=100&cdTab=100
     source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+  estat-mortgage-household-debt-payments:
+    frequency: monthly
+    provider: estat
+    provider_series_id: 0002070016?cdCat01=210&cdCat02=04&cdCat03=02&cdArea=00000&cdTab=01
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
+  estat-mortgage-household-disposable-income:
+    frequency: monthly
+    provider: estat
+    provider_series_id: 0002070016?cdCat01=233&cdCat02=04&cdCat03=02&cdArea=00000&cdTab=01
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
   estat-renovation-orders-housing-association-remodeling:
     frequency: quarterly
     provider: estat
