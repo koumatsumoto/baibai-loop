@@ -49,6 +49,11 @@ class TaxSensitivity(_Terms):
     cash_positive_return_rate_fraction: Probability | None = None
 
 
+class HypotheticalReplacementPrices(_Terms):
+    holding_sell_now_price: Positive
+    replacement_buy_price: Positive
+
+
 class CapitalReplacementInput(_Terms):
     holding_reviewed: Text
     replacement_reviewed: Text
@@ -63,6 +68,7 @@ class CapitalReplacementInput(_Terms):
     scenario_pairs: Annotated[tuple[ScenarioPair, ...], Field(min_length=1)]
     cash_period_return_fraction: CashPeriodReturn = Decimal(0)
     tax_sensitivity: TaxSensitivity | None = None
+    hypothetical_prices: HypotheticalReplacementPrices | None = None
 
 
 class HoldingDistribution(_Terms):
@@ -155,21 +161,22 @@ def _cash_return_after_tax(rate: Decimal, tax: TaxSensitivity | None) -> Decimal
 
 def _comparison(
     terms: CapitalReplacementInput,
-    holding: ReviewedOpportunity,
-    replacement: ReviewedOpportunity,
     pairs: list[tuple[ScenarioPair, Scenario, Scenario]],
     tax: TaxSensitivity | None,
+    *,
+    holding_price: Decimal,
+    replacement_price: Decimal,
 ) -> dict[str, object]:
     entry, current_exit = proportional_fee_factors(terms.replacement_buy_bps, terms.sell_now_bps)
     _, terminal_exit = proportional_fee_factors(Decimal(0), terms.terminal_sale_bps)
     holding_count = terms.holding_quantity
     replacement_count = terms.replacement_quantity
-    replacement_outlay = replacement.assessment.quote_price * replacement_count * entry
+    replacement_outlay = replacement_price * replacement_count * entry
     gain_rate = tax.gain_rate_fraction if tax else Decimal(0)
     distribution_rate = tax.distribution_rate_fraction if tax else Decimal(0)
     cash = _holding_sale(
         terms.holding_quantity,
-        holding.assessment.quote_price,
+        holding_price,
         current_exit,
         terms.additional_cash,
         tax,
@@ -225,6 +232,34 @@ def _comparison(
         "replacement_cash_shortfall": str(-remainder) if not affordable else None,
         "cases": rows,
     }
+
+
+def _replacement_results(
+    terms: CapitalReplacementInput,
+    pairs: list[tuple[ScenarioPair, Scenario, Scenario]],
+    holding_price: Decimal,
+    replacement_price: Decimal,
+) -> dict[str, object]:
+    result: dict[str, object] = {
+        "pretax": _comparison(
+            terms, pairs, None, holding_price=holding_price, replacement_price=replacement_price
+        ),
+    }
+    if terms.tax_sensitivity is not None:
+        result["tax_sensitivity"] = {
+            "basis": "hypothetical_positive_gain_distributions_and_cash_return_no_loss_offsets"
+            if terms.cash_period_return_fraction > 0
+            else "hypothetical_positive_gain_and_distributions_no_loss_offsets",
+            "assumptions": terms.tax_sensitivity.model_dump(mode="json"),
+            **_comparison(
+                terms,
+                pairs,
+                terms.tax_sensitivity,
+                holding_price=holding_price,
+                replacement_price=replacement_price,
+            ),
+        }
+    return result
 
 
 def calculate_capital_replacement(
@@ -290,17 +325,25 @@ def calculate_capital_replacement(
             "holding": _source(holding),
             "replacement": _source(replacement),
             "assumptions": terms.model_dump(
-                mode="json", exclude={"holding_reviewed", "replacement_reviewed", "tax_sensitivity"}
+                mode="json",
+                exclude={
+                    "holding_reviewed",
+                    "replacement_reviewed",
+                    "tax_sensitivity",
+                    "hypothetical_prices",
+                },
             ),
-            "pretax": _comparison(terms, holding, replacement, pairs, None),
+            **_replacement_results(terms, pairs, old.quote_price, new.quote_price),
         }
-        if terms.tax_sensitivity is not None:
-            result["tax_sensitivity"] = {
-                "basis": "hypothetical_positive_gain_distributions_and_cash_return_no_loss_offsets"
-                if terms.cash_period_return_fraction > 0
-                else "hypothetical_positive_gain_and_distributions_no_loss_offsets",
-                "assumptions": terms.tax_sensitivity.model_dump(mode="json"),
-                **_comparison(terms, holding, replacement, pairs, terms.tax_sensitivity),
+        if (prices := terms.hypothetical_prices) is not None:
+            # Change both entry/exit assumptions, never the signed cases or original quotes.
+            result["hypothetical_prices"] = {
+                "holding_sell_now_price_per_share": str(prices.holding_sell_now_price),
+                "replacement_buy_price_per_share": str(prices.replacement_buy_price),
+                "price_basis": "explicit_hypothetical_prices_same_reviewed_cases",
+                **_replacement_results(
+                    terms, pairs, prices.holding_sell_now_price, prices.replacement_buy_price
+                ),
             }
     return result
 
