@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import uuid
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -20,7 +21,7 @@ from tests.helpers.external_assessment_publication import (
     pair_responses,
     prepare_plan,
 )
-from tests.helpers.external_assessment_responses import response
+from tests.helpers.external_assessment_responses import response, seed_original_row
 from tests.helpers.master_calendar_native import seed_calendar
 from tests.helpers.model_generation import publish_machine_generation
 from tests.helpers.native_margin_sources import seed_short_reports
@@ -37,7 +38,6 @@ from baibai_engine.data_collection.receipts.public_pages.contract import (
 from baibai_engine.data_collection.receipts.public_pages.receipt_set import FixedReceiptReader
 from baibai_engine.data_collection.receipts.public_pages.receipts import (
     EquityWebReceiptError,
-    insert_response,
     response_digest,
 )
 from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts import (
@@ -806,7 +806,8 @@ def test_real_multi_plan_receipt_intake_retains_exact_originals_and_streams_new_
         assert source.read((bad[0].receipt_id, failed[0].receipt_id)) == (*bad, *failed)
 
 
-def test_receipt_intake_rolls_back_conflicting_bundle_and_retains_prior_bundle(native):
+@pytest.mark.parametrize("fault", ["wrong-ticker", "wrong-attempt"])
+def test_receipt_intake_rolls_back_conflicting_bundle_and_retains_prior_bundle(native, fault):
     f = native
     clock = datetime(2026, 10, 31, 23, 59, tzinfo=UTC)
     page = response("rakuten", "7203", b"new page", received_at_utc=clock)
@@ -819,7 +820,11 @@ def test_receipt_intake_rolls_back_conflicting_bundle_and_retains_prior_bundle(n
         parent_receipt_id=page.receipt_id,
         received_at_utc=clock + timedelta(minutes=2),
     )
-    invalid = replace(child, requested_ticker="9999")
+    invalid = (
+        replace(child, requested_ticker="9999")
+        if fault == "wrong-ticker"
+        else replace(child, attempt_id=str(uuid.uuid4()))
+    )
     independent = response("monex", "6758", b"bundle must roll back", received_at_utc=clock)
     with closing(open_connection(f["hot"])) as connection, lake_session() as session:
         reader = FixedReceiptReader(
@@ -1634,7 +1639,7 @@ def test_native_compact_omits_only_cold_originals_not_other_sqlite_counts(
             # raw table with untracked data. Compact transfer must reject it.
             conn.executescript(EQUITY_WEB_SOURCE_RESPONSES_DDL)
             if fault == "raw-rows":
-                insert_response(conn, response("monex", "1234", b"unpublished test original"))
+                seed_original_row(conn, response("monex", "1234", b"unpublished test original"))
         elif fault == "header-count":
             conn.execute("DELETE FROM equity_web_receipt_headers WHERE role='iframe'")
         elif fault == "ordinary-count":

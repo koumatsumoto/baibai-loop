@@ -74,17 +74,6 @@ def test_rakuten_page_iframe_lineage_and_incomplete_attempts(tmp_path):
         )
         assert [item.role for item in read_responses(conn, [iframe, page])] == ["iframe", "page"]
         assert read_responses(conn, [iframe])[0].parent_receipt_id == page
-        with pytest.raises(EquityWebReceiptError, match="parent"):
-            _retain(conn, source="rakuten", role="iframe", parent_receipt_id=page)
-        with pytest.raises(EquityWebReceiptError, match="parent"):
-            _retain(
-                conn,
-                attempt_id=attempt,
-                source="rakuten",
-                requested_ticker="9709",
-                role="iframe",
-                parent_receipt_id=page,
-            )
         with pytest.raises(EquityWebReceiptError, match="only a Rakuten iframe"):
             _retain(conn, source="monex", role="iframe", parent_receipt_id=page)
         incomplete = str(uuid.uuid4())
