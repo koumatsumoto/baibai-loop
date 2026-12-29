@@ -87,6 +87,7 @@ function reportListSearch(params: URLSearchParams): string {
   const query = params.get('q')
   if (ticker !== null) result.set('ticker', ticker)
   else if (query?.trim()) result.set('q', query)
+  if (params.get('conclusion') === 'supported') result.set('conclusion', 'supported')
   return result.toString()
 }
 
@@ -98,6 +99,7 @@ function candidateList(items: OpportunityItem[], search: string) {
   const filter = new URLSearchParams(search)
   const ticker = filter.get('ticker')
   const query = normalizedSearch(filter.get('q') ?? '')
+  const supportedOnly = filter.get('conclusion') === 'supported'
   const byTicker = new Map<string, OpportunityItem[]>()
   // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
   let scale = 0
@@ -112,10 +114,12 @@ function candidateList(items: OpportunityItem[], search: string) {
       scale = Math.max(scale, Math.abs(Number(range.low.price_return_fraction)), Math.abs(Number(range.high.price_return_fraction)))
     }
   }
-  const choices = rows.filter(({ item }) => ticker !== null
+  const choices = rows.filter(({ item }) => (
+    !supportedOnly || item.conclusion === 'supported'
+  ) && (ticker !== null
     ? normalizedSearch(item.ticker) === normalizedSearch(ticker)
     : normalizedSearch(item.ticker).includes(query) || normalizedSearch(item.company_name ?? '').includes(query)
-  ).map(({ item, range }) => {
+  )).map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
     const { Icon, color, label } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
@@ -198,15 +202,30 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   const location = useLocation()
   const navigation = useNavigationType()
   const search = reportListSearch(params)
-  const query = params.get('ticker') ?? params.get('q') ?? ''
-  // BrowserRouter applies URL updates in a transition. Keep input/IME edits
-  // urgent, but restore the URL value on genuine navigation (including Back).
-  const [input, setInput] = useState({ routeKey: location.key, value: query })
+  const ticker = params.get('ticker')
+  const restored = {
+    routeKey: location.key,
+    value: ticker ?? params.get('q') ?? '',
+    exactTicker: ticker !== null,
+    supportedOnly: params.get('conclusion') === 'supported',
+  }
+  // BrowserRouter applies URL updates in a transition. Keep both edits urgent
+  // so toggling the filter while typing cannot discard either edit.
+  const [input, setInput] = useState(restored)
   if (input.routeKey !== location.key) {
-    setInput({
-      routeKey: location.key,
-      value: navigation === 'REPLACE' && location.state?.opportunitySearchEdit === true ? input.value : query,
-    })
+    setInput(navigation === 'REPLACE' && location.state?.opportunitySearchEdit === true
+      ? { ...input, routeKey: location.key } : restored)
+  }
+  function editList(value: string, exactTicker: boolean, supportedOnly: boolean) {
+    setInput({ routeKey: location.key, value, exactTicker, supportedOnly })
+    const next = new URLSearchParams(params)
+    next.delete('ticker')
+    next.delete('q')
+    next.delete('conclusion')
+    if (exactTicker) next.set('ticker', value)
+    else if (value.trim()) next.set('q', value)
+    if (supportedOnly) next.set('conclusion', 'supported')
+    setParams(next, { replace: true, state: { opportunitySearchEdit: true } })
   }
   const { choices, scale } = useMemo(() => candidateList(items, search), [items, search])
   const shown = choices.length === items.length ? `${items.length}件` : `${choices.length}/${items.length}件`
@@ -235,24 +254,27 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
       ) : undefined}
       hintLabel="レポート一覧"
     >
-      <div className="relative border-b px-3 py-2 sm:px-5">
-        <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-6 size-4 -translate-y-1/2 text-muted-foreground sm:left-8" />
-        <Input
-          aria-label="銘柄コード・企業名で検索"
-          className="h-11 pl-9 type-body"
-          placeholder="銘柄コード・企業名で検索"
-          type="search"
-          value={input.value}
-          onChange={event => {
-            const value = event.currentTarget.value
-            setInput({ routeKey: location.key, value })
-            const next = new URLSearchParams(params)
-            next.delete('ticker')
-            if (value.trim()) next.set('q', value)
-            else next.delete('q')
-            setParams(next, { replace: true, state: { opportunitySearchEdit: true } })
-          }}
-        />
+      <div className="flex items-center gap-2 border-b px-3 py-2 sm:px-5">
+        <div className="relative min-w-0 flex-1">
+          <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="銘柄コード・企業名で検索"
+            className="h-11 pl-9 type-body"
+            placeholder="銘柄コード・企業名で検索"
+            type="search"
+            value={input.value}
+            onChange={event => editList(event.currentTarget.value, false, input.supportedOnly)}
+          />
+        </div>
+        <Button
+          aria-pressed={input.supportedOnly}
+          className="h-11 type-body"
+          onClick={() => editList(input.value, input.exactTicker, !input.supportedOnly)}
+          type="button"
+          variant={input.supportedOnly ? 'default' : 'outline'}
+        >
+          <CircleCheck aria-hidden="true" />支持のみ
+        </Button>
       </div>
       {choices.length === 0 && <p className="px-5 py-6 text-center type-body text-muted-foreground" role="status">該当する公開レポートはありません。</p>}
       <ul className="divide-y [&>li]:relative">
