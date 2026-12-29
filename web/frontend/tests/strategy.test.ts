@@ -106,6 +106,29 @@ function render(node: ReturnType<typeof createElement>) {
 }
 
 describe('strategy publication display', () => {
+  it('keeps original dividend conditions distinct from the stock-by-stock price-only returns', () => {
+    const experiment = {
+      ...synthetic.experiment,
+      rows: [{ ...first, usual_label: '通常例（予想配当受領）', recession_label: '弱気例（予想配当受領）' }, dropped, unknown],
+    }
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment }) }))
+      const start = html.indexOf('銘柄別の比較（配当抜き）')
+      expect(start).toBeGreaterThan(-1)
+      const detail = html.slice(start)
+      const visible = detail.replace(/<[^>]*>/g, '')
+      expect(visible).toContain('14.3%通常例（予想配当受領）')
+      expect(visible).toContain('-2.6%弱気例（予想配当受領）')
+      expect(visible).toContain('ケースの対応付け未確認')
+      expect(detail).toContain('/opportunities/jp?ticker=TEST1&amp;assessment=' + first.assessment_id)
+      const hints = info.mock.calls.filter(([props]) => props.label === '銘柄別の比較（配当抜き）')
+        .map(([props]) => renderToStaticMarkup(createElement('div', null, props.children))).join('')
+      expect(hints).toContain('条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。')
+      expect(hints).toContain('同じ銘柄コードの公開レポートだけを一覧に示します。')
+    } finally { info.mockRestore() }
+  })
+
   it('draws grouped business decisions, source details and no implementation-status markers', () => {
     const html = render(createElement(StrategyMap, { view: parseStrategyView(synthetic) }))
     expect(html).toContain('現行の戦略')
@@ -566,6 +589,14 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       expect(html).toMatch(/dateTime="2028-09-01">2028\/09<\/time>〜<time dateTime="2028-11-01">11<\/time>/i)
       expect(html).toContain('2029-12-23')
       expect(html).toContain('2029-12-24')
+      const rateAxes = html.split('aria-label="短期実効金利と10年国債利回りの観測推移"')[1]?.split('</svg>')[0] ?? ''
+      expect(rateAxes).toContain('>0.<tspan class="numeric-fraction">0</tspan>%</text>')
+      expect(rateAxes).toContain('>3.<tspan class="numeric-fraction">0</tspan>%</text>')
+      expect(rateAxes).toContain('type-numeric')
+      expect(rateAxes).toContain('>2029/12</text>')
+      const indexAxes = html.split('aria-label="実質消費活動指数の観測推移"')[1]?.split('</svg>')[0] ?? ''
+      expect(indexAxes).toContain('>100</text>')
+      expect(indexAxes).not.toContain('numeric-fraction')
       expect(html).toMatch(/1\.<span class="numeric-fraction">5<\/span>%/)
       expect(html).toMatch(/2\.<span class="numeric-fraction">8<\/span>%/)
       expect(html).toMatch(/-3\.<span class="numeric-fraction">1<\/span>%/)

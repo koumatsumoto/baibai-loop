@@ -1,17 +1,16 @@
 import { useId } from 'react'
 
 import type { StrategyExperiment, StrategyRow } from '../api/strategy'
-import { formatComparisonFraction, formatPct, formattedDecimalParts } from '../lib/format'
+import { formatComparisonFraction, formatPct } from '../lib/format'
 import { STRATEGY_GROUPS, strategyScatterData } from '../lib/strategy-presentation'
+import { SvgNumericContent } from './NumericText'
 
 // A square, zero-centered common scale lets the two return axes be compared.
 // Coordinates are presentation only; the engine owns every condition verdict.
 const PLOT = { left: 53, top: 24, size: 254, width: 337, height: 324 } as const
 
 function AxisRate({ value, x, y, anchor }: { value: number; x: number; y: number; anchor: 'middle' | 'end' }) {
-  const text = formatPct(value * 100)
-  const parts = formattedDecimalParts(text)
-  return <text x={x} y={y} textAnchor={anchor} className="type-meta fill-muted-foreground">{parts ? <>{parts[1]}<tspan className="numeric-fraction">{parts[2]}</tspan>{parts[3]}</> : text}</text>
+  return <text x={x} y={y} textAnchor={anchor} className="type-meta fill-muted-foreground"><SvgNumericContent text={formatPct(value * 100)} /></text>
 }
 
 function Point({ row, x, y }: { row: StrategyRow; x: number; y: number }) {
