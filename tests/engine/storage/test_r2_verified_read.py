@@ -282,3 +282,16 @@ def test_fixed_worker_scope_is_denied_by_strict_or_serial_use():
         ) as allowed,
     ):
         assert not allowed
+
+
+def test_read_ahead_does_not_change_an_explicit_request_scope():
+    store = make_store()
+    assert store.allows_read_ahead
+    with store.serial_requests(min_interval_seconds=0.1):
+        assert not store.allows_read_ahead
+    assert store.allows_read_ahead
+    with store.fixed_get_worker_scope(lambda: pytest.fail("no requests")) as allowed:
+        assert allowed
+        assert not store.allows_read_ahead
+    assert store.allows_read_ahead
+    assert not make_store(R2_STOP_ON_REJECTION="1").allows_read_ahead

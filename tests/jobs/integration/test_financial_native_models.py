@@ -13,7 +13,7 @@ from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing
 from tests.helpers.model_generation import materialize_generation
 from tests.helpers.price_native import seed_prices
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import MemoryR2Store, expect_parallel_reads
 
 import baibai_engine.machine_analysis.generation.inputs as generation
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
@@ -753,3 +753,162 @@ def test_financial_hot_and_cold_reuse_only_bounded_verified_adopted_pages(tmp_pa
         for doc in result.documents
     }
     assert all(store.values[key].body == body for key, body in original.items())
+
+
+def _separate_financial_packs(tmp_path):
+    from baibai_engine.data_collection.providers.jquants.financial_native import PREFIX
+
+    store = MemoryR2Store()
+    owner = FinancialL1(store, tmp_path / "native")
+    owner.initialize()
+    stamp = AT + timedelta(days=8)
+
+    def day_attempt(index, name, *, value=1, at=stamp):
+        day = DAY + timedelta(days=index)
+        rows = (
+            []
+            if value is None
+            else [{"Code": "13010", "DiscDate": str(day), "DiscNo": name, "Sales": value}]
+        )
+        body = json.dumps({"data": rows}).encode()
+        return FinancialAttempt(
+            name,
+            day,
+            at,
+            (JQuantsPage("financial_summaries", {"date": str(day)}, at, body),),
+        )
+
+    owner.commit([day_attempt(0, "first"), day_attempt(1, "empty", value=None)])
+    owner.commit([day_attempt(2, "third")])
+    owner.commit([day_attempt(4, "fifth", value="不明")])
+    owner.commit([day_attempt(5, "sixth")])
+    owner.commit([day_attempt(6, "seventh")])
+    # A later failed retry still needs its exact failure pack. A held same-clock
+    # conflict retains its reason but its body is not read by the projection.
+    owner.commit([FinancialAttempt("failed", DAY, stamp + timedelta(hours=1), (), "failed")])
+    owner.commit([day_attempt(4, "held", value=999)])
+    fixed = owner.fixed()
+    receipts = fixed.value()["receipts"]
+    expected = [
+        PREFIX + "packs/" + receipts[key]["pack"] + ".json.gz"
+        for key in ("first", "failed", "third", "fifth", "sixth", "seventh")
+    ]
+    assert len(set(expected)) == 6
+    assert receipts["empty"]["pack"] == receipts["first"]["pack"]
+    assert PREFIX + "packs/" + receipts["held"]["pack"] + ".json.gz" not in expected
+    return store, fixed, DAY + timedelta(days=6), stamp + timedelta(hours=2), expected
+
+
+def test_financial_model_prefetch_reuses_exact_pack_membership_and_order(tmp_path, monkeypatch):
+    import hashlib
+
+    import baibai_jobs.integration.financial_native as job
+    from baibai_engine.data_collection.providers.jquants.full_day_native import MAX_PACK_BYTES
+
+    store, fixed, end, evaluated, expected = _separate_financial_packs(tmp_path)
+    # The serial branch uses the unchanged native decoder and fixed descriptor.
+    baseline = model_input(store, fixed, as_of=end, evaluated_at=evaluated)
+    assert baseline.identity.descriptor["summary"]["failed_days"] == 1
+    assert baseline.identity.descriptor["summary"]["held_days"] == 1
+    assert baseline.identity.descriptor["summary"]["unavailable_days"] == 1
+    assert baseline.identity.descriptor["summary"]["normal_empty_days"] == 1
+    store.get_keys.clear()
+    store.put_keys.clear()
+    raw = {key: hashlib.sha256(value.body).hexdigest() for key, value in store.values.items()}
+    calls = []
+    get = store.get_bytes_with_metadata
+
+    def bounded(key, *, sha256, max_bytes):
+        assert key.endswith(sha256 + ".json.gz")
+        assert max_bytes == MAX_PACK_BYTES + 128 * 1024
+        calls.append(key)
+        result = get(key)
+        assert result is not None
+        return result[0]
+
+    # The test store opts into the same bounded-read path as the production normal adapter.
+    monkeypatch.setattr(job, "Boto3R2Store", MemoryR2Store)
+    monkeypatch.setattr(store, "allows_read_ahead", True, raising=False)
+    monkeypatch.setattr(store, "get_verified_bytes", bounded, raising=False)
+    with expect_parallel_reads(store, "get_verified_bytes", max_workers=2):
+        current = model_input(store, fixed, as_of=end, evaluated_at=evaluated)
+    assert Counter(calls) == Counter(expected)
+    assert current.identity.model_dump_json() == baseline.identity.model_dump_json()
+    assert current.documents == baseline.documents
+    assert store.put_keys == []
+    assert {
+        key: hashlib.sha256(value.body).hexdigest() for key, value in store.values.items()
+    } == raw
+
+
+@pytest.mark.parametrize("failure_index", [0, 1])
+@pytest.mark.parametrize("fault", ["missing", "corrupt", "refused"])
+def test_financial_prefetch_failure_does_not_retain_descriptor(
+    tmp_path, monkeypatch, failure_index, fault
+):
+    import baibai_jobs.integration.financial_native as job
+    from baibai_engine.storage.objects.r2 import LakePublishError, R2Error
+
+    store, fixed, end, evaluated, expected = _separate_financial_packs(tmp_path)
+    store.put_keys.clear()
+    calls = []
+    get = store.get_bytes_with_metadata
+    original = {key: value.body for key, value in store.values.items()}
+
+    def bounded(key, *, sha256, max_bytes):
+        calls.append(key)
+        if key == expected[failure_index]:
+            if fault == "missing":
+                return None
+            if fault == "corrupt":
+                return b"bad"
+            raise R2Error("refused")
+        return get(key)[0]
+
+    monkeypatch.setattr(job, "Boto3R2Store", MemoryR2Store)
+    monkeypatch.setattr(store, "allows_read_ahead", True, raising=False)
+    monkeypatch.setattr(store, "get_verified_bytes", bounded, raising=False)
+    error = R2Error if fault == "refused" else LakePublishError
+    with pytest.raises(error):
+        model_input(store, fixed, as_of=end, evaluated_at=evaluated)
+    assert expected[failure_index] in calls
+    assert set(calls) <= set(expected[: failure_index + 2])
+    assert len(calls) == len(set(calls))
+    assert not store.put_keys
+    assert {key: value.body for key, value in store.values.items()} == original
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_financial_ordered_store_does_not_admit_a_second_pack(tmp_path, monkeypatch, strict):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from botocore.exceptions import ClientError
+
+    from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
+
+    _, fixed, end, evaluated, expected = _separate_financial_packs(tmp_path)
+    store = Boto3R2Store(
+        bucket="fixture",
+        env={
+            "R2_ACCOUNT_ID": "a" * 32,
+            "R2_ACCESS_KEY_ID": "fake",
+            "R2_SECRET_ACCESS_KEY": "fake",
+            **({"R2_STOP_ON_REJECTION": "1"} if strict else {}),
+        },
+    )
+    calls = []
+    status = 403 if strict else 429
+
+    def reject(**kwargs):
+        calls.append(kwargs["Key"])
+        raise ClientError(
+            {"Error": {"Code": str(status)}, "ResponseMetadata": {"HTTPStatusCode": status}},
+            "GetObject",
+        )
+
+    monkeypatch.setattr(store, "_client", lambda *_, **__: SimpleNamespace(get_object=reject))
+    serial = nullcontext() if strict else store.serial_requests(min_interval_seconds=0.1)
+    with pytest.raises(R2OperationStopped if strict else R2Error), serial:
+        model_input(store, fixed, as_of=end, evaluated_at=evaluated)
+    assert calls == [expected[0]]

@@ -7,8 +7,9 @@ import hashlib
 import json
 import os
 import sys
+import time
 from collections.abc import Iterator, Sequence
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -19,9 +20,12 @@ from baibai_engine.data_collection.providers.jquants.contracts import RetainedRe
 from baibai_engine.data_collection.providers.jquants.financial_native import (
     FinancialL1,
     FixedFinancialL1,
+    financial_pack_read_order,
+    prefetch_financial_packs,
     read_financial_requests,
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    ReadFixedPack,
     require_visible_full_day_scopes,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
@@ -72,12 +76,18 @@ def _project_days(
     receipts: dict[str, Any],
     days: Sequence[date],
     evaluated_at: datetime | None = None,
+    read_pack: ReadFixedPack | None = None,
 ) -> dict[date, FinancialDay]:
     prepared = PreparedDayRows("financial_summaries", normalize_financial_summaries)
 
     def requests() -> Iterator[RetainedRequest]:
         for item in read_financial_requests(
-            store, scopes=scopes, receipts=receipts, days=days, consume=prepared.consume
+            store,
+            scopes=scopes,
+            receipts=receipts,
+            days=days,
+            consume=prepared.consume,
+            read_pack=read_pack,
         ):
             if (
                 evaluated_at is not None
@@ -121,14 +131,24 @@ def model_input(
         "scopes": scopes,
         "receipts": {identity: head["receipts"][identity] for identity in sorted(identities)},
     }
-    with report_financial_r2_failure("source_packs"):
+    digests = financial_pack_read_order(scopes=scopes, receipts=selected["receipts"], days=days)
+    read_ahead = isinstance(store, Boto3R2Store) and store.allows_read_ahead
+    # Financial histories remain in memory during projection. Keep a smaller
+    # lookahead than the day-batched price writer and retain ordinary serial mode.
+    reads = (
+        prefetch_financial_packs(store, digests=digests, width=2) if read_ahead else nullcontext()
+    )
+    started = time.perf_counter()
+    with report_financial_r2_failure("source_packs"), reads as read_pack:
         results = _project_days(
             store,
             scopes=scopes,
             receipts=selected["receipts"],
             days=days,
             evaluated_at=evaluated_at,
+            read_pack=read_pack,
         )
+    pack_seconds = time.perf_counter() - started
     unresolved = [
         day
         for day, item in results.items()
@@ -182,8 +202,18 @@ def model_input(
         for item in results.values()
         for ticker, disclosed_at, number, payload in item.rows
     )
+    started = time.perf_counter()
     with report_financial_r2_failure("retained_descriptor"):
         descriptor = retain_financial_input(store, selected)
+    with suppress(OSError):
+        print(
+            "native financial: "
+            f"fixed_packs={len(digests)} read_ahead={read_ahead} "
+            f"source_packs_elapsed_seconds={pack_seconds:.3f} "
+            f"retained_descriptor_elapsed_seconds={time.perf_counter() - started:.3f}",
+            file=sys.stderr,
+            flush=True,
+        )
     payload = json.dumps(
         descriptor, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode()

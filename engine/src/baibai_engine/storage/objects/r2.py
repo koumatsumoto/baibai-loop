@@ -334,6 +334,15 @@ class Boto3R2Store:
         self._fixed_worker_admit: Callable[[], None] | None = None
         self._fixed_worker_rejection: int | None = None
 
+    @property
+    def allows_read_ahead(self) -> bool:
+        """For an exclusive owner, allow bounded reads without changing request policy."""
+        return (
+            not self._stop_on_rejection
+            and self._serial is None
+            and self._fixed_worker_admit is None
+        )
+
     @contextmanager
     def fixed_get_worker_scope(self, admit: Callable[[], None]) -> Iterator[bool]:
         """Opt an exclusive owner into fixed reads and join every worker before leaving."""

@@ -14,7 +14,7 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     RetainedRequest,
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
-    MAX_PACK_BYTES,
+    MAX_COMPRESSED_PACK_BYTES,
     FixedFullDayL1,
     FullDayAttempt,
     FullDayContract,
@@ -33,8 +33,6 @@ from baibai_engine.storage.objects.r2 import ObjectStore
 PREFIX = "l1/jquants/daily-bars/v1/"
 HEAD_KEY = PREFIX + "head.json"
 FORMAT = "jquants-price-native-v1"
-# A v1 writer bounds uncompressed JSON; incompressible gzip has a little overhead.
-_MAX_COMPRESSED_PACK_BYTES = MAX_PACK_BYTES + 128 * 1024
 _CONTRACT = FullDayContract("daily_bars", PREFIX, FORMAT, response_day_key="Date")
 PriceObjectStore = FullDayObjectStore
 
@@ -124,7 +122,7 @@ def prefetch_price_packs(
         _CONTRACT,
         digests=price_pack_read_order(scopes=scopes, receipts=receipts, batches=batches),
         width=width,
-        max_bytes=_MAX_COMPRESSED_PACK_BYTES,
+        max_bytes=MAX_COMPRESSED_PACK_BYTES,
     )
 
 
