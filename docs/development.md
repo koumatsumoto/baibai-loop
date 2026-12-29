@@ -57,7 +57,7 @@ git check-ignore -- .env &&
 
 固定した全体点検の30観点は、実利用経路でも補足確認する。①探索入口と選抜、②原典・銘柄・時点・単位、③L1→L2と七モデル、④L2→L3と条件別の価値・反証、⑤査読結果の公開と認証表示、⑥正本・責務・移行、⑦日次実行・失敗復旧と性能、⑧最終版の試験・実経路について、同じ実行結果・反例の根拠を関係する観点から参照する。実際の採用・未確認・再開条件は進行Issueに一度記し、旧固定台帳の確認条件・確認数は維持する。現行受入や将来の運用成果を旧台帳の完了としない。重複取得や新しい監査用DBは設けない。
 
-毎時の確認では、上の周をやり直さず、六担当の実際の稼働、前回からの差、手順が実装と合うか、阻害された担当が今進められることを確認する。証拠の変わらない調査を繰り返さず、変化なしはそのまま伝える。依頼期間の終わりには、完了と残件の違い・再開条件を示す。確認時刻を待つために着手や統合を遅らせない。
+毎時の確認では、上の周をやり直さず、六担当の実際の稼働、前回からの差、手順が実装と合うか、阻害された担当が今進められることを確認する。証拠の変わらない調査を繰り返さず、変化なしはそのまま伝える。依頼期間の終わりには、完了と残件の違い・再開条件を示す。確認時刻や他の本番writerの終了を待たず、独立作業はクラウドで実装・査読し、許可済みの経路でdraft PRと通常CIまで進める。現行mainのSHAを固定する実行中のmain統合や同一writerへの書込みは、該当実行の終了・解放後に現行mainと差分を照合して進める。
 
 ## 変更を検証する
 
@@ -77,6 +77,7 @@ uv run lint-imports
 | Web配信ビュー・schemaVersion | [公開と私有入力の境界](../tests/web/test_serving_contract.py) |
 | 受領の読戻しとseal | [JPX原本・投影のseal](../tests/jobs/publication/test_jpx_verification.py) |
 | Lakeの差分再利用・公開 | [旧object再利用と別datasetの通常出力を一つの新sealでrelease作成・stage・読戻し](../tests/jobs/publication/test_public_page_day_objects.py) |
+| 経済source登録・日次/名指し区分 | [経済取得入口](../tests/jobs/acquisition/test_economic_source_jobs.py)と、対象providerの固定計画入力→取得→受領の比較（[BOJ例](../tests/jobs/acquisition/test_boj_source_input.py)）。同providerの名指しsource追加時は、通常計画に混ざらないことも確かめる。 |
 | [経済指標の読取](../jobs/OPERATIONS.md#指標観測とregistryの修正) | [公表日で選ぶ系列と後日改定を含む系列の違い](../tests/engine/machine_analysis/observations/economic_indicators/test_indicator_owner_read.py) |
 | 探索の問いとページ送り | [入力不足・分類・固定した個社比較](../tests/engine/investment_judgment/workflow/test_discovery_questions.py) |
 | 日米の評価を記録・表示する境界 | [同じ本文の独立査読・保存と市場別読戻し](../tests/integration/test_opportunity_system.py) |

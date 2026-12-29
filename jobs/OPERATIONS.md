@@ -691,9 +691,12 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 | 確認するもの | コマンド |
 | --- | --- |
 | L1の取得元（`source_id`） | `uv run baibai-jobs acquire-economic list` |
+| L1の保存済み原数値・原レコード | `uv run --offline --no-sync baibai-jobs acquire-economic read boj-new-long-loan-rate --start 2025-10-01 --end 2026-10-31 --db "${LOCAL_INDICATORS_COPY:?}"` |
 | L2の経済系列（`series_id`、派生系列を含む） | `uv run baibai-engine market-context indicators list` |
 | [指定日を基準に再計算した経済指標](../docs/reference/model-observations.md#reading) | `uv run baibai-engine market-context reading --asof "${ASOF:?}" ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 | 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
+
+L1の範囲読取は指定した保持済みDBの現行読取規則（採用記録があればその原本、なければ保存済み最新受領）で観測日順に返す。読めたことは本番採用の証明ではない。正本または原本を保持するcopyを指定し、値を含まない取得計画seedの収録日を原数値とみなさない。各 `days[]` の保存受領 `fetched_at` と別確認 `checked_at`、未加工の `records` を保持する。行がない日、保存された空レコード（周期外の空日を含む）、原本の明示nullは別で、いずれも0に置き換えない。取得・公表日時が異なる点を同一公表版や過去時点の利用可能値とみなさない。[文書型の固定公表版読取](#economic-acquisition)（`--published-on` と `--cutoff`）と範囲読取は併用しない。
 
 原本の整合確認はL2の算式やL3の判断の検証ではない。
 

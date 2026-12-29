@@ -22,10 +22,14 @@ from baibai_engine.data_collection.acquisition.refresh import (
     SourceRefreshSuccess,
     refresh_sources,
 )
-from baibai_engine.data_collection.catalog import load_sources, require_source
+from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources, require_source
 from baibai_engine.data_collection.providers.meti_ita_food_demand import read_saved_activity_series
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
+from baibai_engine.data_collection.receipts.native_sources.records import (
+    decode_records,
+    read_snapshot_rows,
+)
 from baibai_engine.data_collection.receipts.native_sources.store import (
     DEFAULT_DB_PATH,
     EconomicSchemaError,
@@ -42,11 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--format", choices=("text", "json"), default="text")
     commands.add_parser("groups", help="list shared provider/rate acquisition groups as JSON")
     reading = commands.add_parser(
-        "read", help="read a named retained source publication without acquisition"
+        "read", help="read retained source observations or a fixed publication without acquisition"
     )
     reading.add_argument("source_id")
-    reading.add_argument("--published-on", required=True, type=date.fromisoformat)
-    reading.add_argument("--cutoff", required=True, type=datetime.fromisoformat)
+    reading.add_argument("--published-on", type=date.fromisoformat)
+    reading.add_argument("--cutoff", type=datetime.fromisoformat)
+    reading.add_argument("--start", type=date.fromisoformat)
+    reading.add_argument("--end", type=date.fromisoformat)
     reading.add_argument("--db", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
@@ -58,6 +64,56 @@ def build_parser() -> argparse.ArgumentParser:
     refresh.add_argument("--end", type=date.fromisoformat, required=True)
     refresh.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     return parser
+
+
+def _read_retained(args: argparse.Namespace) -> dict[str, object]:
+    """Read the effective records in this copy, not a publication history."""
+    source = require_source(args.source_id)
+    if args.start is not None or args.end is not None:
+        if args.published_on is not None or args.cutoff is not None:
+            raise ValueError("do not combine observation range and publication date/cutoff")
+        if args.start is None or args.end is None or args.end < args.start:
+            raise ValueError("read requires an ordered --start and --end range")
+        if source.provider in DOCUMENT_PROVIDERS:
+            raise ValueError("document sources require a fixed publication reader")
+        with closing(open_read_only_connection(args.db)) as connection:
+            validate_current_schema(connection)
+            connection.execute("BEGIN")
+            days = [
+                {
+                    "observed_at": observed,
+                    "fetched_at": fetched,
+                    "checked_at": checked,
+                    "records": decode_records(payload),
+                }
+                for _, observed, fetched, _, payload, checked in read_snapshot_rows(
+                    connection, args.start, args.end, source_id=source.source_id
+                )
+            ]
+        return {
+            "source_id": source.source_id,
+            "start": args.start.isoformat(),
+            "end": args.end.isoformat(),
+            "scope": "current_retained_native_records",
+            "days": days,
+        }
+    if args.published_on is None or args.cutoff is None:
+        raise ValueError("read requires either --start/--end or --published-on/--cutoff")
+    if source.provider == "mlit_existing_housing":
+        reader = read_saved_volume_series
+    elif source.provider == "meti_ita_food_demand":
+        reader = read_saved_activity_series
+    else:
+        raise ValueError("no native publication reader for the requested source")
+    with closing(open_read_only_connection(args.db)) as connection:
+        validate_current_schema(connection)
+        connection.execute("BEGIN")
+        return reader(
+            connection,
+            source_id=source.source_id,
+            published_on=args.published_on,
+            cutoff=args.cutoff,
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -78,23 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
             return 0
         if args.command == "read":
-            source = require_source(args.source_id)
-            if source.provider == "mlit_existing_housing":
-                reader = read_saved_volume_series
-            elif source.provider == "meti_ita_food_demand":
-                reader = read_saved_activity_series
-            else:
-                raise ValueError("no native publication reader for the requested source")
-            with closing(open_read_only_connection(args.db)) as connection:
-                validate_current_schema(connection)
-                connection.execute("BEGIN")
-                result = reader(
-                    connection,
-                    source_id=source.source_id,
-                    published_on=args.published_on,
-                    cutoff=args.cutoff,
-                )
-            print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+            print(json.dumps(_read_retained(args), ensure_ascii=False, allow_nan=False))
             return 0
         load_project_env()
         source_ids = args.source_ids
