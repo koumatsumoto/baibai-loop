@@ -43,6 +43,18 @@ sources:
     provider: boj
     provider_series_id: ''
     source_url: https://www.boj.or.jp/research/research_data/reri/rs_reri.xlsx
+  boj-stock-long-loan-rate:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: IR04:DLLR2CIDBST3
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-stock-short-loan-rate:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: IR04:DLLR2CIDBST2
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-tankan-lmfg:
     frequency: quarterly
     provider: boj_timeseries

@@ -203,6 +203,113 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             assert received_since <= snapshot.fetched_at <= datetime.now(UTC)
 
 
+def test_jp_stock_loan_rates_are_named_on_demand_sources(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.boj import timeseries
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    sources = {
+        "boj-stock-short-loan-rate": ("DLLR2CIDBST2", [4.175, 0.941, 1.622, 1.666, None, None]),
+        "boj-stock-long-loan-rate": ("DLLR2CIDBST3", [5.091, 1.100, 1.482, 1.512, None, None]),
+    }
+    # Selected values in the December 3 publication; API envelopes are synthetic.
+    periods = [199310, 202510, 202609, 202610, 202611, 202612]
+    definitions = load_definitions().series
+    metadata = {}
+    response_by_code = {}
+    for source_id, (code, values) in sources.items():
+        source = require_source(source_id)
+        assert (source.provider, source.frequency, source.provider_series_id) == (
+            "boj_timeseries",
+            "monthly",
+            f"IR04:{code}",
+        )
+        assert source.source_url == "https://www.stat-search.boj.or.jp/api/v1/getDataCode"
+        assert source.acquisition == "on_demand"
+        assert source_id not in selected_sources("boj")
+        assert all(series.source_id != source_id for series in definitions)
+        metadata[code] = {
+            "SERIES_CODE": code,
+            "FREQUENCY": "MONTHLY",
+            "UNIT": "Percent per annum",
+            "LAST_UPDATE": 20261203,
+        }
+        response_by_code[code] = json.dumps(
+            {
+                "STATUS": 200,
+                "RESULTSET": [
+                    {**metadata[code], "VALUES": {"SURVEY_DATES": periods, "VALUES": values}}
+                ],
+            }
+        )
+
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return response_by_code[kwargs["params"]["code"]]
+
+    monkeypatch.setattr(timeseries, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    received_since = datetime.now(UTC)
+    assert (
+        economic_cli.main(
+            [
+                "refresh",
+                *sources,
+                "--start",
+                "1993-10-01",
+                "--end",
+                "2026-12-29",
+                "--db",
+                str(database),
+            ]
+        )
+        == 0
+    )
+    assert calls == [
+        (
+            require_source(source_id).source_url,
+            {
+                "format": "json",
+                "lang": "en",
+                "db": "IR04",
+                "code": code,
+                "startDate": "199310",
+                "endDate": "202612",
+            },
+        )
+        for source_id, (code, _) in sources.items()
+    ]
+    with closing(open_read_only_connection(database)) as conn:
+        for source_id, (code, values) in sources.items():
+            snapshots = tuple(
+                snapshot
+                for snapshot in read_snapshots(
+                    conn, date(1993, 10, 1), date(2026, 12, 29), source_id=source_id
+                )
+                if snapshot.records
+            )
+            assert [snapshot.observed_at for snapshot in snapshots] == [
+                date(period // 100, period % 100, 1) for period in periods
+            ]
+            for snapshot, period, value in zip(snapshots, periods, values, strict=True):
+                assert snapshot.records == (
+                    {
+                        "response_metadata": {"STATUS": 200},
+                        "series_metadata": metadata[code],
+                        "values_metadata": {},
+                        "survey_date": period,
+                        "value": value,
+                    },
+                )
+                assert received_since <= snapshot.fetched_at <= datetime.now(UTC)
+
+
 @pytest.mark.parametrize(
     ("source_id", "code", "values"),
     [
