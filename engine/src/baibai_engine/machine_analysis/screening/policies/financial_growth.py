@@ -9,6 +9,9 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from baibai_engine.machine_analysis.models.company_growth.calculations import (
+    native_comparison_priors,
+)
 from baibai_engine.machine_analysis.models.company_growth.models import (
     FINANCIAL_SECTOR_INAPPLICABLE,
     Metric,
@@ -140,7 +143,64 @@ def read_growth_discovery(
         missing = set(result.missing) - quarter_gaps
         missing.add("quarter_accounting_standard_incomparable")
         result = GrowthDiscovery(result.state, result.matched_paths, tuple(sorted(missing)))
+    if result.state == "input_unresolved":
+        # 同一会計基準の単体・連結は、実額がそろっても比較できない。
+        # 金額欠測を同じ理由で隠さず、確認済みの各比較だけをまとめる。
+        gaps: tuple[tuple[str, Metric, dict[str, JsonValue]], ...] = (
+            ("quarter_sales_increase", "sales", sales),
+            ("quarter_operating_profit_increase", "operating_profit", profit),
+            ("quarter_operating_margin_increase", "operating_margin", margin),
+        )
+        incomparable = {
+            name
+            for name, metric, saved in gaps
+            if name in result.missing and _known_statement_basis_gap(reader, quarter, metric, saved)
+        }
+        if incomparable:
+            missing = (set(result.missing) - incomparable) | {
+                "quarter_statement_basis_incomparable"
+            }
+            result = GrowthDiscovery(result.state, result.matched_paths, tuple(sorted(missing)))
     return result, reader
+
+
+def _known_statement_basis_gap(
+    reader: CompanyGrowthReader,
+    observation: Observation | None,
+    metric: Metric,
+    saved: dict[str, JsonValue],
+) -> bool:
+    if (
+        reader.model is None
+        or not reader.cohort_bound
+        or observation is None
+        or saved.get("reason") != "statement_basis_incomparable"
+    ):
+        return False
+    comparisons = reader.year_over_year(observation, metric)
+    if len(comparisons) != 1 or comparisons[0].source_sha256 is not None:
+        return False
+    priors = native_comparison_priors(reader.model.periods, comparisons[0])
+    if len(priors) != 1:
+        return False
+    (prior,) = priors
+    if (
+        {prior.statement_basis, observation.statement_basis} != {"consolidated", "nonconsolidated"}
+        or observation.accounting_standard is None
+        or prior.accounting_standard != observation.accounting_standard
+    ):
+        return False
+    before, after = prior.metrics.get(metric), observation.metrics.get(metric)
+    return (
+        before is not None
+        and after is not None
+        and bool(before.documents)
+        and bool(after.documents)
+        and before.value is not None
+        and after.value is not None
+        and before.value == saved.get("from_value")
+        and after.value == saved.get("to_value")
+    )
 
 
 def growth_discovery_from_checks(checks: Mapping[str, GrowthCheck]) -> GrowthDiscovery:
