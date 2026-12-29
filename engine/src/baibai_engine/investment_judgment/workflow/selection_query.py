@@ -18,7 +18,7 @@ from baibai_engine.investment_judgment.workflow.selection import (
     validate_japanese_research_codes,
 )
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, ModelInputSlice
-from baibai_engine.primitives.stocks import normalize_ticker, sector_33_peer_key
+from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.paths import database_path
 from baibai_engine.storage.sqlite.application.read import connect_read_only
@@ -303,20 +303,6 @@ def _validate_model_cutoff(models: ModelInputSlice, as_of: date, known_at: datet
         raise ValueError("chosen generation is after the research cutoff")
 
 
-def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
-    master = payload.get("master")
-    sector = master.get("sector_33") if isinstance(master, dict) else None
-    relative = payload.get("relative")
-    if sector_33_peer_key(sector) is not None or not isinstance(relative, dict):
-        return False
-    if not isinstance(relative.get("sector"), dict):
-        return False
-    # 旧保存に架空の「その他同業」があっても、比較未成立を相対騰落にしない。
-    relative["sector"] = None
-    relative["sector_unavailable_reason"] = "unclassified_sector"
-    return True
-
-
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import (
         project_generated_inputs,
@@ -339,17 +325,4 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             values = model.payload.get("financial")
             if isinstance(values, dict):
                 security.update(reported_cash_flow_notes(models, model, values))
-        if model.model_id == "market_context" and model.subject in detail_targets:
-            group = (
-                "securities"
-                if models.subject_plan[model.subject].scope == "stock"
-                else "shared_subjects"
-            )
-            payload = model_inputs[group][model.subject]["models"][model.model_id]
-            if _withhold_unclassified_sector_peer(payload):
-                payload["generation_model_ref"] = {
-                    "generation_id": models.generation_id,
-                    "subject": model.subject,
-                    "model_id": model.model_id,
-                }
     return model_inputs

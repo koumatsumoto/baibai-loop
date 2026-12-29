@@ -1,4 +1,4 @@
-"""現在の候補照会で、保存された未分類群を同業の価格根拠にしない。"""
+"""現在の候補照会では、生成時に確定した同業観測をそのまま読む。"""
 
 import json
 from datetime import datetime
@@ -24,7 +24,7 @@ _AT = datetime.fromisoformat("2026-10-23T18:00:00+09:00")
 
 
 def _market(ticker, sector):
-    # 同じ端点の比較でも、業種そのものが未分類なら同業の根拠ではない。
+    # 未分類なら生成時に同業観測がない。
     endpoints = {
         "comparison_start_date": "2026-09-28",
         "comparison_end_date": "2026-10-23",
@@ -49,13 +49,15 @@ def _market(ticker, sector):
                     "peer_count": 1,
                     "peer_median_return_20d": 0.45,
                     "relative_return_20d": -0.63,
-                },
+                }
+                if sector == "その他製品"
+                else None,
             },
         },
     )
 
 
-def test_public_next_page_detail_withholds_only_unclassified_peer(tmp_path, monkeypatch, capsys):
+def test_next_page_preserves_current_sector_observation(tmp_path, monkeypatch, capsys):
     runs, app = tmp_path / "runs", tmp_path / "app"
     stocks = tuple(str(t) for t in range(1001, 1027))
     unclassified, classified = _market("1025", "その他"), _market("1026", "その他製品")
@@ -111,19 +113,9 @@ def test_public_next_page_detail_withholds_only_unclassified_peer(tmp_path, monk
     assert views["screening_selection_id"] == first["screening_selection_id"] == identity
     securities = views["model_inputs"]["securities"]
     raw, known = (securities[t]["models"]["market_context"] for t in ("1025", "1026"))
-    assert raw["master"] == unclassified.payload["master"]
-    assert raw["price"] == unclassified.payload["price"]
-    assert raw["price_path_relative"] == unclassified.payload["price_path_relative"]
-    assert raw["relative"] == {
-        **unclassified.payload["relative"],
-        "sector": None,
-        "sector_unavailable_reason": "unclassified_sector",
-    }
-    assert raw["generation_model_ref"] == {
-        "generation_id": saved.generation_id,
-        "subject": "1025",
-        "model_id": "market_context",
-    }
+    assert raw == unclassified.payload
+    assert raw["relative"]["sector"] is None
+    assert "generation_model_ref" not in raw
     assert known == classified.payload
     exact = read_research_model_inputs(saved.generation_id, targets=("1025",), path=runs)
     assert exact.result("market_context", "1025").payload == unclassified.payload
