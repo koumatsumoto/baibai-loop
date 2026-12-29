@@ -4171,27 +4171,233 @@ def test_reported_loan_movements_are_separate_from_cash_bridge(
     )
 
 
+_IFRS_LOAN_PROCEEDS = "jpigp_cor:ProceedsFromLongTermBorrowingsFinCFIFRS"
+_IFRS_LOAN_REPAYMENT = "jpigp_cor:RepaymentsOfLongTermBorrowingsFinCFIFRS"
+_IFRS_SHORT_TERM_NET = "jpigp_cor:NetIncreaseDecreaseInShortTermBorrowingsFinCFIFRS"
+_IFRS_LOAN_KINDS = {
+    _IFRS_LOAN_PROCEEDS: "long_term_loan_proceeds",
+    _IFRS_LOAN_REPAYMENT: "long_term_loan_repayment",
+    _IFRS_SHORT_TERM_NET: "short_term_loan_net_change",
+}
+_JGAAP_GROSS_LOAN_KINDS = {
+    "jppfs_cor:IncreaseInShortTermLoansPayableFinCF": "short_term_loan_proceeds",
+    "jppfs_cor:DecreaseInShortTermLoansPayableFinCF": "short_term_loan_repayment",
+}
+_IFRS_GROSS_LOAN_KINDS = {
+    "jpigp_cor:ProceedsFromShortTermBorrowingsFinCFIFRS": "short_term_loan_proceeds",
+    "jpigp_cor:RepaymentsOfShortTermBorrowingsFinCFIFRS": "short_term_loan_repayment",
+}
+
+
+def _all_loan_kinds(standard):
+    return (
+        {**_LOAN_KINDS, **_JGAAP_GROSS_LOAN_KINDS}
+        if standard == "Japan GAAP"
+        else {**_IFRS_LOAN_KINDS, **_IFRS_GROSS_LOAN_KINDS}
+    )
+
+
 @pytest.mark.parametrize(
-    ("standard", "basis", "entries", "expected"),
+    ("ticker", "issuer", "doc", "standard", "submitted_on", "dates", "current", "prior"),
     [
-        ("Japan GAAP", "consolidated", [("JPY", "0")], 0),
-        ("Japan GAAP", "consolidated", [("JPY", "-")], 0),
-        ("Japan GAAP", "consolidated", [("JPY", "－")], None),
-        ("Japan GAAP", "consolidated", [("JPY", "-20"), ("JPY", "-20")], -20),
-        ("Japan GAAP", "consolidated", [("JPY", "-20"), ("JPY", "-21")], None),
-        ("Japan GAAP", "consolidated", [("JPY", "-20"), ("USD", "-20")], None),
-        ("Japan GAAP", "non_consolidated", [("JPY", "20")], 20),
-        ("IFRS", "consolidated", [("JPY", "-20")], None),
+        pytest.param(
+            "428A",
+            "E40917",
+            "S100ZJKM",
+            "IFRS",
+            "2026-11-24",
+            ("2024-09-01", "2025-08-31", "2025-09-01", "2026-08-31"),
+            (765_604_000, -678_538_000, -200_000_000, None, None),
+            (530_854_000, -556_039_000, 340_000_000, None, None),
+            id="cypress-net-short-term",
+        ),
+        pytest.param(
+            "7372",
+            "E36629",
+            "S100ZP2E",
+            "IFRS",
+            "2026-12-18",
+            ("2024-10-01", "2025-09-30", "2025-10-01", "2026-09-30"),
+            (1_377_146_000, -1_118_516_000, None, None, None),
+            (150_000_000, -475_596_000, None, None, None),
+            id="decollte-same-scope-legal-annual-only",
+        ),
+        pytest.param(
+            "2917",
+            "E00495",
+            "S100ZOFE",
+            "Japan GAAP",
+            "2026-12-17",
+            ("2024-10-01", "2025-09-30", "2025-10-01", "2026-09-30"),
+            (3_760_000_000, -2_957_996_000, None, 21_400_000_000, -25_400_000_000),
+            (1_800_000_000, -39_996_000, None, 28_800_000_000, -23_300_000_000),
+            id="omoriya-gross-not-net",
+        ),
+        pytest.param(
+            "5713",
+            "E00023",
+            "S100YJ6N",
+            "IFRS",
+            "2026-06-24",
+            ("2024-04-01", "2025-03-31", "2025-04-01", "2026-03-31"),
+            (30_409_000_000, -73_397_000_000, None, 607_746_000_000, -546_749_000_000),
+            (29_935_000_000, -57_453_000_000, None, 385_965_000_000, -366_796_000_000),
+            id="smm-gross-not-net",
+        ),
+    ],
+)
+def test_reported_annual_loan_movements_use_only_selected_filing(
+    tmp_path,
+    monkeypatch,
+    ticker,
+    issuer,
+    doc,
+    standard,
+    submitted_on,
+    dates,
+    current,
+    prior,
+):
+    # Reconstructed amount/period fixtures, not actual type=5 receipts:
+    # 428A https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZJKM.pdf#page=72
+    #      https://www2.jpx.co.jp/disc/428A0/140120261007547344.pdf#page=11
+    # 7372 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZP2E.pdf#page=62
+    #      The earlier TDnet presentation differed: short proceeds 300m,
+    #      short repayments -150m, long repayment -1268.516m. Never use it
+    #      to fill the selected legal original, even though net funding
+    #      258.630m and total financing cash agree.
+    #      https://www2.jpx.co.jp/disc/73720/140120261111574180.pdf#page=12
+    # 2917 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZOFE.pdf#page=42
+    #      https://www2.jpx.co.jp/disc/29170/140120261112577012.pdf#page=13
+    # 5713 https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YJ6N.pdf#page=103
+    #      https://www.smm.co.jp/ir/library/quarterly/pdf/2025/no101_yuho.pdf#page=106
+    # Standard concepts from https://www.fsa.go.jp/search/20251111/1g_IFRS_ElementList.xlsx
+    # rows 427-429, 432, 433, and JGAAP 2033-2036, 2046 from
+    # https://www.fsa.go.jp/search/20251111/1f_AccountList.xlsx.
+    # The native tag/raw sign, receipt clocks and admission of these generated
+    # CSVs are not established.
+    prior_start, prior_end, start, end = dates
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    cutoff = datetime(2026, 12, 29, tzinfo=UTC)
+    submitted = datetime.fromisoformat(submitted_on).replace(tzinfo=UTC)
+    kinds = _all_loan_kinds(standard)
+    deis = {
+        "EDINETCode": issuer,
+        "SecurityCode": ticker + "0",
+        "CurrentFiscalYearStartDate": start,
+        "CurrentFiscalYearEndDate": end,
+        "PreviousFiscalYearStartDate": prior_start,
+        "PreviousFiscalYearEndDate": prior_end,
+    }
+
+    def rows(context, values):
+        return [
+            (concept, context, "JPY", str(value))
+            for concept, value in zip(kinds, values, strict=True)
+            if value is not None
+        ]
+
+    original = NativeArchive.from_response(
+        doc,
+        5,
+        EdinetResponse(
+            cutoff,
+            body(
+                True,
+                standard=standard,
+                basis="consolidated",
+                deis=deis,
+                extra_rows=rows("CurrentYearDuration", current) + rows("Prior1YearDuration", prior),
+            ),
+        ),
+    )
+    # Another fixture document uses different amount rows in the same period.
+    # It is a negative control, NOT a claim that the TDnet release is type=5.
+    other_doc = NativeArchive.from_response(
+        "S100OLD1",
+        5,
+        EdinetResponse(
+            cutoff,
+            body(
+                True,
+                standard=standard,
+                basis="consolidated",
+                deis=deis,
+                extra_rows=rows(
+                    "CurrentYearDuration",
+                    (1_377_146_000, -1_268_516_000, None, 300_000_000, -150_000_000),
+                ),
+            ),
+        ),
+    )
+    archives = native.publish([original, other_doc])
+
+    def read():
+        return owner.read_annual_cash_research(
+            ticker,
+            archives,
+            doc_id=doc,
+            submitted_at=submitted,
+            expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
+            basis="consolidated",
+            cutoff=cutoff,
+        )
+
+    def facts(context, values):
+        return sorted(
+            [
+                _allocation_fact(concept, context, value, kinds[concept], "financing")
+                for concept, value in zip(kinds, values, strict=True)
+                if value is not None
+            ],
+            key=lambda fact: fact["source_concept"],
+        )
+
+    result = read()
+    assert result is not None
+    assert result["source"]["doc_id"] == doc
+    assert result["source"]["sha256"] == original.metadata.sha256
+    key = "reported_capital_allocation_facts"
+    assert result["period"].pop(key) == facts("CurrentYearDuration", current)
+    comparative = result.pop("comparative_annual")
+    assert comparative[key] == facts("Prior1YearDuration", prior)
+    assert all(value is None for value in comparative["amounts"].values())
+    with monkeypatch.context() as baseline:
+        for concept in kinds:
+            baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read()
+
+
+@pytest.mark.parametrize("concept_standard", ["Japan GAAP", "IFRS"])
+@pytest.mark.parametrize("same_standard", [True, False])
+@pytest.mark.parametrize(
+    ("basis", "entries", "expected"),
+    [
+        ("consolidated", [("JPY", "0")], 0),
+        ("consolidated", [("JPY", "-")], 0),
+        ("consolidated", [("JPY", "－")], None),
+        ("consolidated", [("JPY", "-20"), ("JPY", "-20")], -20),
+        ("consolidated", [("JPY", "-20"), ("JPY", "-21")], None),
+        ("consolidated", [("JPY", "-20"), ("USD", "-20")], None),
+        ("non_consolidated", [("JPY", "20")], 20),
     ],
 )
 def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
     tmp_path,
     monkeypatch,
-    standard,
+    concept_standard,
+    same_standard,
     basis,
     entries,
     expected,
 ):
+    standard = (
+        concept_standard
+        if same_standard
+        else ("IFRS" if concept_standard == "Japan GAAP" else "Japan GAAP")
+    )
+    kinds = _all_loan_kinds(concept_standard)
+    proceeds, repayment, net, short_proceeds, short_repayment = kinds
     context = "InterimDuration" + ("_NonConsolidatedMember" if basis == "non_consolidated" else "")
     other = (
         "InterimDuration"
@@ -4204,25 +4410,57 @@ def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
         standard=standard,
         basis=basis,
         extra_rows=[
-            *[(_LOAN_REPAYMENT, context, unit, value) for unit, value in entries],
-            (_LOAN_REPAYMENT, other, "JPY", "-999"),
-            (_LOAN_REPAYMENT, "CurrentYearDuration", "JPY", "-999"),
-            (_LOAN_PROCEEDS, context, "JPY", "30"),
-            (_SHORT_TERM_NET, context, "JPY", "-10"),
+            *[(repayment, context, unit, value) for unit, value in entries],
+            *[(short_repayment, context, unit, value) for unit, value in entries],
+            (repayment, other, "JPY", "-999"),
+            (repayment, "CurrentYearDuration", "JPY", "-999"),
+            (short_repayment, other, "JPY", "-999"),
+            (short_repayment, "CurrentYearDuration", "JPY", "-999"),
+            (proceeds, context, "JPY", "30"),
+            (net, context, "JPY", "-10"),
+            (short_proceeds, context, "JPY", "300"),
             ("jppfs_cor:RepaymentsOfLongTermLoansPayableFinCF", context, "JPY", "-999"),
             ("issuer_cor:RepaymentOfLongTermLoansPayableFinCF", context, "JPY", "-999"),
             ("jppfs_cor:NetIncreaseDecreaseInShortTermLoansPayableFinCF", context, "JPY", "-999"),
-            ("jppfs_cor:IncreaseInShortTermLoansPayableFinCF", context, "JPY", "11550"),
-            ("jppfs_cor:DecreaseInShortTermLoansPayableFinCF", context, "JPY", "-11550"),
             ("jppfs_cor:RepaymentsOfLoansPayableFinCF", context, "JPY", "-999"),
             ("jppfs_cor:ProceedsFromLoansPayableFinCF", context, "JPY", "999"),
+            (
+                "jpigp_cor:ProceedsFromIssuanceOfBondsAndLongTermBorrowingsFinCFIFRS",
+                context,
+                "JPY",
+                "999",
+            ),
+            (
+                "jpigp_cor:RedemptionOfBondsAndRepaymentsOfLongTermBorrowingsFinCFIFRS",
+                context,
+                "JPY",
+                "-999",
+            ),
+            ("jpigp_cor:RepaymentOfLongTermBorrowingsFinCFIFRS", context, "JPY", "-999"),
+            ("issuer_cor:RepaymentsOfLongTermBorrowingsFinCFIFRS", context, "JPY", "-999"),
+            ("issuer_cor:RepaymentsOfShortTermBorrowingsFinCFIFRS", context, "JPY", "-999"),
+            ("jpigp_cor:RepaymentOfShortTermBorrowingsFinCFIFRS", context, "JPY", "-999"),
         ],
     )
     result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
     assert result is not None
     facts = result["periods"]["interim"].get("reported_capital_allocation_facts", [])
-    expected_values = {} if standard == "IFRS" else {_LOAN_PROCEEDS: 30, _SHORT_TERM_NET: -10}
-    if expected is not None:
-        expected_values[_LOAN_REPAYMENT] = expected
+    # Reported gross and net rows may occur together (e.g. grouped by term).
+    # No inferred net, total gross, overlap or refinancing from these amounts.
+    expected_values = {proceeds: 30, net: -10, short_proceeds: 300} if same_standard else {}
+    if same_standard and expected is not None:
+        expected_values[repayment] = expected
+        expected_values[short_repayment] = expected
     assert {fact["source_concept"]: fact["amount_jpy"] for fact in facts} == expected_values
+    assert {fact["source_concept"]: fact["kind"] for fact in facts} == {
+        concept: kinds[concept] for concept in expected_values
+    }
     assert result["arithmetic_fcf"] == 115
+    assert all(fact["source_concept"] not in kinds for fact in result["reported_cash_ttm_evidence"])
+    result["periods"]["interim"].pop("reported_capital_allocation_facts", None)
+    with monkeypatch.context() as baseline:
+        for concept in kinds:
+            baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read_cash_bridge(
+            "1234", select()["1234"], archives, basis=basis, cutoff=AT
+        )

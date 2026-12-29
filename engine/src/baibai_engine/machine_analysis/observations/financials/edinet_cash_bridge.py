@@ -417,7 +417,7 @@ _SHARE_BASED_COMPENSATION_CONCEPTS = {
 # Explicit capital allocation lines from retained type=5 statements. Unlike
 # equipment acquisition, these are distinct investing/financing cash flows.
 # Keep each reported amount per period; do not infer refinancing, recurring
-# or total uses, or treat a short-term net change as gross repayments.
+# or total uses, or infer overlap between a short-term net change and gross lines.
 _CAPITAL_ALLOCATION_CONCEPTS = {
     "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS": (
         "IFRS",
@@ -446,6 +446,41 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
     "jppfs_cor:IncreaseDecreaseInShortTermLoansPayableFinCF": (
         "Japan GAAP",
         "short_term_loan_net_change",
+        "financing",
+    ),
+    "jpigp_cor:ProceedsFromLongTermBorrowingsFinCFIFRS": (
+        "IFRS",
+        "long_term_loan_proceeds",
+        "financing",
+    ),
+    "jpigp_cor:RepaymentsOfLongTermBorrowingsFinCFIFRS": (
+        "IFRS",
+        "long_term_loan_repayment",
+        "financing",
+    ),
+    "jpigp_cor:NetIncreaseDecreaseInShortTermBorrowingsFinCFIFRS": (
+        "IFRS",
+        "short_term_loan_net_change",
+        "financing",
+    ),
+    "jppfs_cor:IncreaseInShortTermLoansPayableFinCF": (
+        "Japan GAAP",
+        "short_term_loan_proceeds",
+        "financing",
+    ),
+    "jppfs_cor:DecreaseInShortTermLoansPayableFinCF": (
+        "Japan GAAP",
+        "short_term_loan_repayment",
+        "financing",
+    ),
+    "jpigp_cor:ProceedsFromShortTermBorrowingsFinCFIFRS": (
+        "IFRS",
+        "short_term_loan_proceeds",
+        "financing",
+    ),
+    "jpigp_cor:RepaymentsOfShortTermBorrowingsFinCFIFRS": (
+        "IFRS",
+        "short_term_loan_repayment",
         "financing",
     ),
 }
