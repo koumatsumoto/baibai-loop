@@ -1698,11 +1698,12 @@ def test_financing_reported_sign_zero_and_exact_fact_conflict(
 
 _SBC = "jppfs_cor:ShareBasedCompensationExpensesOpeCF"
 _SBC_LABEL = "株式報酬費用、営業活動によるキャッシュ・フロー"
+_IFRS_SBC = "jpigp_cor:ShareBasedPaymentExpensesOpeCFIFRS"
 
 
-def _sbc_fact(context, amount):
+def _sbc_fact(context, amount, *, concept=_SBC):
     return {
-        "source_concept": _SBC,
+        "source_concept": concept,
         "source_context": context,
         "amount_jpy": amount,
         "role": "operating",
@@ -1985,7 +1986,7 @@ def test_shinobu_reported_share_compensation_keeps_each_period_without_changing_
     assert (prior["start"], prior["end"]) == ("2024-04-01", "2025-03-31")
     assert all(value is None for value in prior["amounts"].values())
     with monkeypatch.context() as baseline:
-        baseline.setattr(owner, "_SHARE_BASED_COMPENSATION_CONCEPT", "jppfs_cor:Absent")
+        baseline.setitem(owner._SHARE_BASED_COMPENSATION_CONCEPTS, "Japan GAAP", "jppfs_cor:Absent")
         assert result == pair()
         assert annual_result == annual()
     assert result["arithmetic_fcf"] == 115
@@ -1993,19 +1994,26 @@ def test_shinobu_reported_share_compensation_keeps_each_period_without_changing_
 
 
 @pytest.mark.parametrize(
-    ("standard", "basis", "cells", "expected"),
+    ("standard", "basis", "concept", "cells", "expected"),
     [
-        ("Japan GAAP", "consolidated", [("JPY", "0")], 0),
-        ("Japan GAAP", "non_consolidated", [("JPY", "-3"), ("JPY", "-3")], -3),
-        ("Japan GAAP", "consolidated", [("JPY", "7"), ("JPY", "8")], None),
-        ("Japan GAAP", "consolidated", [("JPY", "7"), ("USD", "7")], None),
-        ("Japan GAAP", "consolidated", [("JPY", "－")], None),
-        ("Japan GAAP", "consolidated", [], None),
-        ("IFRS", "consolidated", [("JPY", "7")], None),
+        ("Japan GAAP", "consolidated", _SBC, [("JPY", "0")], 0),
+        ("Japan GAAP", "non_consolidated", _SBC, [("JPY", "-3"), ("JPY", "-3")], -3),
+        ("Japan GAAP", "consolidated", _SBC, [("JPY", "7"), ("JPY", "8")], None),
+        ("Japan GAAP", "consolidated", _SBC, [("JPY", "7"), ("USD", "7")], None),
+        ("Japan GAAP", "consolidated", _SBC, [("JPY", "－")], None),
+        ("Japan GAAP", "consolidated", _SBC, [], None),
+        ("IFRS", "consolidated", _SBC, [("JPY", "7")], None),
+        ("Japan GAAP", "consolidated", _IFRS_SBC, [("JPY", "7")], None),
+        ("IFRS", "consolidated", _IFRS_SBC, [("JPY", "0")], 0),
+        ("IFRS", "non_consolidated", _IFRS_SBC, [("JPY", "-3"), ("JPY", "-3")], -3),
+        ("IFRS", "consolidated", _IFRS_SBC, [("JPY", "7"), ("JPY", "8")], None),
+        ("IFRS", "consolidated", _IFRS_SBC, [("JPY", "7"), ("USD", "7")], None),
+        ("IFRS", "consolidated", _IFRS_SBC, [("JPY", "－")], None),
+        ("IFRS", "consolidated", _IFRS_SBC, [], None),
     ],
 )
 def test_share_compensation_requires_exact_reported_context_not_cfo(
-    standard, basis, cells, expected
+    standard, basis, concept, cells, expected
 ):
     suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
     context = "InterimDuration" + suffix
@@ -2016,9 +2024,13 @@ def test_share_compensation_requires_exact_reported_context_not_cfo(
         standard=standard,
         basis=basis,
         extra_rows=[
-            *[(_SBC, context, unit, amount) for unit, amount in cells],
-            (_SBC, "InterimDuration" + other_scope, "JPY", "99"),
-            (_SBC, "InterimInstant" + suffix, "JPY", "99"),
+            *[(concept, context, unit, amount) for unit, amount in cells],
+            (concept, "InterimDuration" + other_scope, "JPY", "99"),
+            (concept, "InterimInstant" + suffix, "JPY", "99"),
+            ("jpigp_cor:ShareBasedPaymentTransactionsSSIFRS", context, "JPY", "99"),
+            ("jpigp_cor:ShareBasedPaymentExpensesOpeCFIFRS", "InterimInstant", "JPY", "99"),
+            ("issuer:ShareBasedPaymentExpensesOpeCFIFRS", context, "JPY", "99"),
+            ("ifrs-full:AdjustmentsForSharebasedPayments", context, "JPY", "99"),
             ("issuer:ShareBasedCompensationExpensesOpeCF", context, "JPY", "99"),
             ("jppfs_cor:ShareBasedCompensationExpenses", context, "JPY", "99"),
             (cfo, context, "JPY", "99"),  # conflicting current CFO does not erase the fact
@@ -2039,7 +2051,7 @@ def test_share_compensation_requires_exact_reported_context_not_cfo(
     if expected is None:
         assert key not in current
     else:
-        assert current[key] == [_sbc_fact(context, expected)]
+        assert current[key] == [_sbc_fact(context, expected, concept=concept)]
     assert key not in prior
 
 
@@ -3862,3 +3874,95 @@ def test_selected_source_cli_rejects_blank_label_before_read(tmp_path, monkeypat
     result = capsys.readouterr()
     assert not result.out
     assert "EDINET source label" in result.err
+
+
+def test_globe_ifrs_cash_compensation_is_separate_from_equity_transactions(tmp_path, monkeypatch):
+    # Reconstructed fixture: values/periods are from the statutory IFRS CF on p67
+    # https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YYQX.pdf#page=67
+    # The standard concept is from the FSA 2026 IFRS taxonomy element list:
+    # https://www.fsa.go.jp/search/20251111/1g_IFRS_ElementList.xlsx
+    # The actual type=5 original is not used here; source CSV shape, core cash
+    # values and receipt clock are fixtures, not a claim about the actual tag.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    raw = body(
+        True,
+        standard="IFRS",
+        basis="consolidated",
+        deis={
+            "EDINETCode": "E40147",
+            "SecurityCode": "277A0",
+            "CurrentFiscalYearStartDate": "2025-06-01",
+            "CurrentFiscalYearEndDate": "2026-05-31",
+            "PreviousFiscalYearStartDate": "2024-06-01",
+            "PreviousFiscalYearEndDate": "2025-05-31",
+        },
+        extra_rows=[
+            (_IFRS_SBC, "CurrentYearDuration", "JPY", "241744000"),
+            (_IFRS_SBC, "Prior1YearDuration", "JPY", "82862000"),
+            (
+                "jpigp_cor:ShareBasedPaymentTransactionsSSIFRS",
+                "CurrentYearDuration",
+                "JPY",
+                "241744000",
+            ),
+        ],
+    )
+    item = NativeArchive.from_response("S100YYQX", 5, EdinetResponse(AT, raw))
+    archives = native.publish((item,))
+
+    def annual():
+        return owner.read_annual_cash_research(
+            "277A",
+            archives,
+            doc_id="S100YYQX",
+            submitted_at=datetime(2026, 8, 26, 6, tzinfo=UTC),
+            expected_period=(date(2025, 6, 1), date(2026, 5, 31)),
+            basis="consolidated",
+            cutoff=AT,
+        )
+
+    result = annual()
+    assert result is not None
+    key = "reported_share_based_compensation_facts"
+    assert result["period"].pop(key) == [
+        _sbc_fact("CurrentYearDuration", 241_744_000, concept=_IFRS_SBC)
+    ]
+    prior = result.pop("comparative_annual")
+    assert prior[key] == [_sbc_fact("Prior1YearDuration", 82_862_000, concept=_IFRS_SBC)]
+    assert all(value is None for value in prior["amounts"].values())
+    # Only reported SBC adds a comparative row in this reduced fixture. The
+    # existing current cash amounts and all other fields remain unchanged.
+    with monkeypatch.context() as baseline:
+        baseline.setitem(owner._SHARE_BASED_COMPENSATION_CONCEPTS, "IFRS", "jpigp_cor:Absent")
+        assert result == annual()
+
+
+def test_ifrs_share_compensation_is_evidence_per_period_not_cash_bridge(tmp_path, monkeypatch):
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        basis="consolidated",
+        annual_case={"extra_rows": [(_IFRS_SBC, "CurrentYearDuration", "JPY", "100")]},
+        extra_rows=[
+            (_IFRS_SBC, "InterimDuration", "JPY", "60"),
+            (_IFRS_SBC, "Prior1InterimDuration", "JPY", "25"),
+        ],
+    )
+
+    def pair():
+        return read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+
+    result = pair()
+    assert result is not None
+    key = "reported_share_based_compensation_facts"
+    for period, context, amount in (
+        ("annual", "CurrentYearDuration", 100),
+        ("interim", "InterimDuration", 60),
+        ("comparative_interim", "Prior1InterimDuration", 25),
+    ):
+        assert result["periods"][period].pop(key) == [_sbc_fact(context, amount, concept=_IFRS_SBC)]
+    with monkeypatch.context() as baseline:
+        baseline.setitem(owner._SHARE_BASED_COMPENSATION_CONCEPTS, "IFRS", "jpigp_cor:Absent")
+        assert result == pair()
+    assert result["arithmetic_fcf"] == 115
+    assert all(fact["source_concept"] != _IFRS_SBC for fact in result["reported_cash_ttm_evidence"])

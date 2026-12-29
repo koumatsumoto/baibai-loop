@@ -408,7 +408,10 @@ _SOFTWARE_ACQUISITION_CONCEPT = "jppfs_cor:PurchaseOfSoftwareInvCF"
 
 # This reported noncash operating adjustment is evidence of equity
 # compensation expense, not another cash payment or a measure of dilution.
-_SHARE_BASED_COMPENSATION_CONCEPT = "jppfs_cor:ShareBasedCompensationExpensesOpeCF"
+_SHARE_BASED_COMPENSATION_CONCEPTS = {
+    "Japan GAAP": "jppfs_cor:ShareBasedCompensationExpensesOpeCF",
+    "IFRS": "jpigp_cor:ShareBasedPaymentExpensesOpeCFIFRS",
+}
 
 
 # Explicit capital allocation lines from retained type=5 statements. Unlike
@@ -758,10 +761,8 @@ def _periods(
                 rows, financing_cash, context, _integer_amount
             ),
             reported_share_based_compensation_amounts=exact_jpy_amounts(
-                rows, (_SHARE_BASED_COMPENSATION_CONCEPT,), context, _integer_amount
-            )
-            if standard == "Japan GAAP"
-            else {},
+                rows, (_SHARE_BASED_COMPENSATION_CONCEPTS[standard],), context, _integer_amount
+            ),
         )
 
     bounds = None
