@@ -265,6 +265,17 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
             **{row["key"]: 1 for row in ready_values[1]["stages"]},
         }
     )
+    # The completed set with more than one ready/ACK still follows the history proof.
+    prepared = prepare_plan(store, plan, cumulative=True)
+    store.get_keys.clear()
+    puts = list(store.put_keys)
+    assert save_ready(store, prepared) == second
+    confirmed_keys = {row["key"] for row in ready_values[1]["stages"]}
+    assert Counter(key for key in store.get_keys if key in confirmed_keys) == Counter(
+        dict.fromkeys(confirmed_keys, 1)
+    )
+    assert store.put_keys == puts
+
     # Sharing a stage is not proof of another acknowledgement's distinct raw scope.
     later_ack = max(acknowledgement_keys)
     invalid = json.loads(store.values[later_ack].body)
@@ -279,6 +290,96 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     store.store_object(shared, b"{}")
     with pytest.raises(LakePublishError, match="fixed private JSON failed integrity"):
         acknowledged_bundles(store, plan)
+
+
+def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(publication):
+    store, plan = make_partial(publication)
+    _, _, handle, database, mirror, directory = publication
+    source, ticker = plan.cohorts[1].pairs[0]
+    responses = pair_responses(source, ticker, received_at_utc=RECEIVED, value="--")
+    _stage(
+        store,
+        plan,
+        1,
+        [(source, ticker, "observed", responses[0].attempt_id, decode_attempt(responses), 200)],
+        responses,
+    )
+    reference = save_ready(store, prepare_plan(store, plan, cumulative=True))
+    state, handoff = apply_native(store, [reference], database=database, mirror=mirror)
+    publish_native(
+        store=store,
+        database=database,
+        mirror=mirror,
+        handle=handle,
+        handoff=handoff,
+        directory=directory,
+    )
+    (result,) = verify_and_seal(
+        store, state, handle=handle, directory=directory / "complete", receipt_set=handoff
+    )
+    assert result["state_counts"] == {
+        "success": 1,
+        "normal_null": 1,
+        "failure": 0,
+        "unattempted": 0,
+    }
+    assert staging.read_terminal(store, plan) is None
+    checked = CheckedMemoryR2Store()
+    checked.values.update(store.values)
+    prepared = prepare_plan(checked, plan, cumulative=True)
+    assert Counter(checked.get_keys) == Counter(staging.stage_key(plan, i) for i in (0, 1))
+    checked.get_keys.clear()
+    checked.head_keys.clear()
+    ack_key = acknowledgement_key(plan, reference)
+    assert save_ready(checked, prepared) == reference
+    assert checked.get_keys == [reference["key"], ack_key]
+    assert not checked.head_keys
+    assert not checked.put_keys
+
+    # An incomplete map must verify the old confirmed stages and missing raw bundle.
+    ack_body = checked.values[ack_key].body
+    incomplete = json.loads(ack_body)
+    missing_bundle = next(iter(incomplete["bundle_receipts"]))
+    del incomplete["bundle_receipts"][missing_bundle]
+    checked.store_object(ack_key, json.dumps(incomplete).encode())
+    checked.get_keys.clear()
+    assert save_ready(checked, prepared) == reference
+    confirmed_keys = {
+        row["key"] for row in json.loads(checked.values[reference["key"]].body)["stages"]
+    }
+    assert len(confirmed_keys) == 2
+    assert Counter(key for key in checked.get_keys if key in confirmed_keys) == Counter(
+        dict.fromkeys(confirmed_keys, 1)
+    )
+    assert missing_bundle in checked.get_keys
+    assert not checked.put_keys
+
+    # The exact ACK still fails closed on changed binding and unrelated receipt scope.
+    bad = json.loads(ack_body)
+    bad["readback"] = "unverified"
+    checked.store_object(ack_key, json.dumps(bad).encode())
+    with pytest.raises(ValueError, match="acknowledgement binding changed"):
+        save_ready(checked, prepared)
+    bad = json.loads(ack_body)
+    bad["bundle_receipts"]["unrelated"] = {"receipt": "digest"}
+    checked.store_object(ack_key, json.dumps(bad).encode())
+    with pytest.raises(ValueError, match="acknowledgement raw scope changed"):
+        save_ready(checked, prepared)
+    assert not checked.put_keys
+
+    # A numerically equal JSON value is not the original explicit Boolean.
+    bad_ready = json.loads(checked.values[reference["key"]].body)
+    bad_ready["confirmed_partial"] = 0
+    payload = json.dumps(bad_ready, sort_keys=True).encode()
+    checked.store_object(reference["key"], payload)
+    changed_reference = {"key": reference["key"], "sha256": hashlib.sha256(payload).hexdigest()}
+    bad = json.loads(ack_body)
+    bad["reference"] = changed_reference
+    del checked.values[ack_key]
+    checked.store_object(acknowledgement_key(plan, changed_reference), json.dumps(bad).encode())
+    with pytest.raises(ValueError, match="external ready identity has different stage content"):
+        save_ready(checked, prepared)
+    assert not checked.put_keys
 
 
 def test_late_subset_never_replaces_superset(publication):
