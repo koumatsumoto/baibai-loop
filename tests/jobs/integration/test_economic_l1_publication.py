@@ -4,6 +4,7 @@ import os
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from botocore.exceptions import ReadTimeoutError
@@ -706,9 +707,9 @@ def test_handoff_validation_timer_counts_only_entered_checks_including_failure(
     validate = confirmations.validate_collection_confirmations
     checks = []
 
-    def fail_first(conn):
-        validate(conn)
-        checks.append(None)
+    def fail_first(conn, *, source_ids=None):
+        validate(conn, source_ids=source_ids)
+        checks.append(source_ids)
         if len(checks) == 1:
             raise ValueError("private validation error")
 
@@ -729,9 +730,114 @@ def test_handoff_validation_timer_counts_only_entered_checks_including_failure(
         "checks=2 elapsed_seconds=3.750\n"
     )
     assert [r["applied"] for r in report["handoffs"]] == [False, False, True]
+    assert checks == [frozenset({SOURCE})] * 2
     assert report["handoffs"][1]["result"] == {"reason": "MergeError"}
     assert json.loads(captured.out)["handoffs"] == report["handoffs"]
     assert json.loads((tmp_path / "plan/applied.json").read_bytes()) == report
+
+
+def _seed_other_confirmed_source(tmp_path, store):
+    path = tmp_path / "initial.sqlite"
+    with closing(initialize_database(path)) as connection, connection:
+        confirm_source_response(
+            connection,
+            source_id="fred-unrate",
+            fetched_at=AT,
+            records_by_day={DAY: [{"value": 3}]},
+        )
+    store.store_object("indicators.sqlite", path.read_bytes())
+
+
+def test_private_integration_validates_each_changed_source_and_full_ends(
+    tmp_path, setup, monkeypatch
+):
+    from baibai_engine.data_collection.receipts.native_sources import confirmations
+    from baibai_jobs.integration import economic_sources
+
+    store, _, _ = setup
+    _seed_other_confirmed_source(tmp_path, store)
+    stage(tmp_path, store, name="first")
+    directory = tmp_path / "scoped"
+    directory.mkdir()
+    other = "mof-jgbcm-all"
+    with closing(initialize_database(directory / "receipts.sqlite")) as conn, conn:
+        confirmations.confirm_snapshot(
+            conn, source_id=other, observed_at=DAY, fetched_at=AT, records=[{"value": 1}]
+        )
+    (directory / "result.json").write_text(
+        json.dumps(
+            {
+                "group": "mof_jgb",
+                "sources": [{"source_id": other, "status": "ok"}],
+                "started_at": AT.isoformat(),
+                "asof": DAY.isoformat(),
+            }
+        )
+    )
+    save_test_handoff(store, "mof_jgb-scoped", directory, "mof_jgb")
+    validate = confirmations.validate_collection_confirmations
+    calls = []
+
+    def observe(connection, *, source_ids=None):
+        path = connection.execute("PRAGMA database_list").fetchone()[2]
+        calls.append((Path(path).name, source_ids))
+        if source_ids is None:
+            validate(connection)
+        else:
+            validate(connection, source_ids=source_ids)
+
+    monkeypatch.setattr(confirmations, "validate_collection_confirmations", observe)
+    monkeypatch.setattr(economic_sources, "validate_collection_confirmations", observe)
+    report = run(tmp_path, setup)
+    assert all(row["applied"] and not row["failed"] for row in report["handoffs"])
+    assert [name for name, sources in calls if sources is None] == [
+        "base.sqlite",
+        "candidate.sqlite",
+        "readback.sqlite",
+    ]
+    assert {sources for name, sources in calls if name == "canonical.sqlite"} == {
+        frozenset({SOURCE}),
+        frozenset({other}),
+    }
+
+
+@pytest.mark.parametrize("where", ["base", "candidate"])
+def test_invalid_untouched_source_cannot_be_published(tmp_path, setup, monkeypatch, where):
+    from baibai_jobs.integration import economic_sources
+
+    store, _, _ = setup
+    _seed_other_confirmed_source(tmp_path, store)
+    stage(tmp_path, store, name="first")
+
+    def corrupt(path):
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute(
+                "UPDATE economic_source_collection_confirmations SET content_sha256=? "
+                "WHERE source_id='fred-unrate'",
+                ("0" * 64,),
+            )
+
+    if where == "base":
+        path = tmp_path / "initial.sqlite"
+        corrupt(path)
+        store.store_object("indicators.sqlite", path.read_bytes())
+    else:
+        snapshot = economic_sources.create_snapshot
+
+        def corrupt_candidate(source, target):
+            result = snapshot(source, target)
+            if target.name == "candidate.sqlite":
+                corrupt(target)
+            return result
+
+        monkeypatch.setattr(economic_sources, "create_snapshot", corrupt_candidate)
+
+    before = store.values.copy()
+    writes = list(store.put_keys)
+    with pytest.raises(ValueError, match="differs from its period set"):
+        run(tmp_path, setup)
+    assert store.values == before
+    assert store.put_keys == writes
 
 
 def test_candidate_lease_expires_during_checksum_before_any_put(tmp_path, setup, monkeypatch):

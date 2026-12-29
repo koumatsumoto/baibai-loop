@@ -176,18 +176,19 @@ def merge_confirmations(
     collections: Iterable[tuple[str, ...]],
     *,
     validation_seconds: list[float] | None = None,
+    source_ids: frozenset[str] | None = None,
 ) -> None:
-    """Merge and validate the full store inside the caller's transaction."""
+    """Merge and validate the caller's required source scope inside its transaction."""
     if not connection.in_transaction:
         raise ValueError("merging complete source confirmations requires a transaction")
-    # The final joins verify every retained and incoming anchor, including scoped days.
+    # The final joins verify the required sources' retained and incoming anchors.
     for row in records:
         _merge_confirmation(connection, row, verify_saved_digest=False)
     for row in collections:
         _merge_collection_confirmation(connection, row, verify_saved_digest=False)
     started = perf_counter() if validation_seconds is not None else 0.0
     try:
-        validate_collection_confirmations(connection)
+        validate_collection_confirmations(connection, source_ids=source_ids)
     finally:
         if validation_seconds is not None:
             validation_seconds.append(perf_counter() - started)
@@ -249,22 +250,30 @@ def confirm_source_response(
     )
 
 
-def validate_collection_confirmations(connection: sqlite3.Connection) -> None:
+def validate_collection_confirmations(
+    connection: sqlite3.Connection, *, source_ids: frozenset[str] | None = None
+) -> None:
+    """Verify all confirmations, or the exact source IDs touched in a verified store."""
     scoped = scoped_record_sources()
+    selection = (json.dumps(sorted(source_ids)) if source_ids is not None else None,)
     for source, checked, adopted, digest, payload in connection.execute(
         "SELECT c.source_id,c.checked_at,c.adopted_fetched_at,c.content_sha256,r.payload "
         "FROM economic_source_record_confirmations c "
         "LEFT JOIN economic_source_records r ON r.source_id=c.source_id "
         "AND r.observed_at=c.observed_at AND r.fetched_at=c.adopted_fetched_at "
-        "WHERE NOT EXISTS (SELECT 1 FROM economic_source_collection_confirmations complete "
-        "WHERE complete.source_id=c.source_id)"
+        "WHERE (?1 IS NULL OR c.source_id IN (SELECT value FROM json_each(?1))) "
+        "AND NOT EXISTS (SELECT 1 FROM economic_source_collection_confirmations complete "
+        "WHERE complete.source_id=c.source_id)",
+        selection,
     ):
         if source not in scoped:
             raise ValueError("period confirmation requires an explicit complete source recheck")
         if checked < adopted or payload is None or hashlib.sha256(payload).hexdigest() != digest:
             raise ValueError("scoped confirmation lost its period anchor")
     for source_id, checked, digest in connection.execute(
-        "SELECT * FROM economic_source_collection_confirmations"
+        "SELECT * FROM economic_source_collection_confirmations "
+        "WHERE ?1 IS NULL OR source_id IN (SELECT value FROM json_each(?1))",
+        selection,
     ):
         if collection_digest(connection, source_id, checked) != digest:
             raise ValueError("complete source confirmation differs from its period set")

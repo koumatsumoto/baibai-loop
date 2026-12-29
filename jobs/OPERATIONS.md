@@ -459,7 +459,7 @@ JPXのsealはapplyで固定したbundle原本と、決算予定の全体/規制�
 
 ### 経済単独公開と失敗再開
 
-[共通日次の経済統合](src/baibai_jobs/integration/economic_sources.py)で、**今回のモデルが読む正本**と**次回の取得に使う入力**を分けて確認する。正本は `indicators.sqlite`。変更時は条件付きPUT後に全文を読み戻し、不変なら同じETagで検証したコピーを使う。`l1_published` は正本の確認までで、受領確定（`l1_sealed`）や全系列の取得を意味しない。
+[共通日次の経済統合](src/baibai_jobs/integration/economic_sources.py)で、**今回のモデルが読む正本**と**次回の取得に使う入力**を分けて確認する。正本は `indicators.sqlite`。最初の完全検証済み正本の作業コピーに、各受領が触れる系列の原本確認を同じtransactionで行う。更新候補はPUT前に全系列を確認し、条件付きPUT後に全文を読み戻して再確認する。不変なら同じETagで検証したコピーを使う。`l1_published` は正本の確認までで、受領確定（`l1_sealed`）や全系列の取得を意味しない。
 
 | 同じ実行での結果 | 再開する箇所 |
 | --- | --- |

@@ -56,20 +56,26 @@ def current(path):
         }
 
 
-def test_merge_checks_incoming_and_retained_period_sets_once_before_commit(tmp_path, mocker):
+@pytest.mark.parametrize("verified", [False, True])
+def test_merge_checks_required_period_sets_once_before_commit(tmp_path, mocker, verified):
     from baibai_engine.data_collection.receipts.native_sources import confirmations
 
     canonical, local = tmp_path / "canonical", tmp_path / "local"
     receive(canonical, {DAY: "C"}, 1, source_id="fred-other")
     receive(local, {DAY: "A", NEW: "B"}, 2)
+    with closing(initialize_database(canonical)) as connection:
+        validate_collection_confirmations(connection)
     digest = mocker.spy(confirmations, "collection_digest")
 
-    publication.merge_stores(local, canonical)
+    publication.merge_stores(local, canonical, verified_untouched_sources=verified)
 
-    assert sorted(call.args[1] for call in digest.call_args_list) == ["fred-other", SOURCE]
+    assert sorted(call.args[1] for call in digest.call_args_list) == (
+        [SOURCE] if verified else ["fred-other", SOURCE]
+    )
 
 
-def test_bad_incoming_period_set_rolls_back_merge(tmp_path):
+@pytest.mark.parametrize("verified", [False, True])
+def test_bad_incoming_period_set_rolls_back_merge(tmp_path, verified):
     canonical, local = tmp_path / "canonical", tmp_path / "local"
     receive(canonical, {DAY: "A"}, 1)
     receive(local, {DAY: "A", NEW: "B"}, 2)
@@ -80,8 +86,76 @@ def test_bad_incoming_period_set_rolls_back_merge(tmp_path):
     before = canonical.read_bytes()
 
     with pytest.raises(MergeError, match="differs from its period set"):
-        publication.merge_stores(local, canonical)
+        publication.merge_stores(local, canonical, verified_untouched_sources=verified)
 
+    assert canonical.read_bytes() == before
+
+
+def test_verified_merge_checks_raw_only_changes_to_a_complete_source(tmp_path):
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, {DAY: "A"}, 1)
+    with closing(initialize_database(canonical)) as connection:
+        validate_collection_confirmations(connection)
+    with closing(initialize_database(local)) as connection, connection:
+        store_snapshot(
+            connection,
+            source_id=SOURCE,
+            observed_at=NEW,
+            fetched_at=STAMP + timedelta(hours=2),
+            records=[{"value": "B"}],
+        )
+    before = canonical.read_bytes()
+    with pytest.raises(MergeError, match="missing a known native period"):
+        publication.merge_stores(local, canonical, verified_untouched_sources=True)
+    assert canonical.read_bytes() == before
+
+
+@pytest.mark.parametrize("table", ["record", "collection"])
+def test_verified_merge_checks_confirmation_only_sources(tmp_path, table):
+    from baibai_engine.data_collection.receipts.native_sources.confirmations import (
+        confirm_snapshot,
+    )
+
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, {DAY: "A"}, 1)
+    with closing(initialize_database(canonical)) as connection:
+        validate_collection_confirmations(connection)
+    with closing(initialize_database(local)) as connection, connection:
+        if table == "record":
+            confirm_snapshot(
+                connection,
+                source_id="nikkei-pbr",
+                observed_at=DAY,
+                fetched_at=STAMP,
+                records=[{"value": 1}],
+            )
+        else:
+            confirm_source_response(
+                connection,
+                source_id="fred-other",
+                fetched_at=STAMP,
+                records_by_day={DAY: [{"value": 1}]},
+            )
+            connection.execute("DELETE FROM economic_source_record_confirmations")
+        connection.execute("DELETE FROM economic_source_records")
+    before = canonical.read_bytes()
+    with pytest.raises(MergeError, match=r"anchor|no native periods"):
+        publication.merge_stores(local, canonical, verified_untouched_sources=True)
+    assert canonical.read_bytes() == before
+
+
+def test_unverified_merge_rejects_corrupt_untouched_source(tmp_path):
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, {DAY: "A"}, 1, source_id="fred-other")
+    receive(local, {DAY: "B"}, 2)
+    with closing(initialize_database(canonical)) as conn, conn:
+        conn.execute(
+            "UPDATE economic_source_collection_confirmations SET content_sha256=?",
+            ("0" * 64,),
+        )
+    before = canonical.read_bytes()
+    with pytest.raises(MergeError, match="differs from its period set"):
+        publication.merge_stores(local, canonical)
     assert canonical.read_bytes() == before
 
 

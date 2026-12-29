@@ -86,7 +86,10 @@ def verify_stores(source: Path, target: Path) -> None:
 
 
 def _merge_confirmations(
-    connection: sqlite3.Connection, validation_seconds: list[float] | None = None
+    connection: sqlite3.Connection,
+    validation_seconds: list[float] | None = None,
+    *,
+    source_ids: frozenset[str] | None = None,
 ) -> None:
     with closing(connection.cursor()) as records, closing(connection.cursor()) as collections:
         records.execute("SELECT * FROM source.economic_source_record_confirmations")
@@ -96,12 +99,22 @@ def _merge_confirmations(
             map(tuple, records),
             map(tuple, collections),
             validation_seconds=validation_seconds,
+            source_ids=source_ids,
         )
 
 
 def merge_stores(
-    source: Path, target: Path, *, validation_seconds: list[float] | None = None
+    source: Path,
+    target: Path,
+    *,
+    validation_seconds: list[float] | None = None,
+    verified_untouched_sources: bool = False,
 ) -> MergeReport:
+    """Merge receipts; ordinary callers verify the entire target.
+
+    Only the private integration copy of an already verified canonical can use
+    changed-source validation; its owner also checks the whole frozen result before PUT.
+    """
     for path in (source, target):
         if not path.is_file():
             raise MergeError(f"economic source store does not exist: {path}")
@@ -117,8 +130,22 @@ def merge_stores(
                 connection.execute("BEGIN IMMEDIATE")
                 try:
                     tables = merge_fact_tables(connection, ECONOMIC_RECEIPT_KEYS)
+                    source_ids = None
+                    if verified_untouched_sources:
+                        # Records alone can change a complete period set even
+                        # when a handoff supplies no confirmation rows.
+                        source_ids = frozenset(
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT source_id FROM source.economic_source_records "
+                                "UNION SELECT source_id "
+                                "FROM source.economic_source_record_confirmations "
+                                "UNION SELECT source_id "
+                                "FROM source.economic_source_collection_confirmations"
+                            )
+                        )
                     try:
-                        _merge_confirmations(connection, validation_seconds)
+                        _merge_confirmations(connection, validation_seconds, source_ids=source_ids)
                     except ValueError as error:
                         raise MergeError(str(error)) from error
                     connection.commit()
