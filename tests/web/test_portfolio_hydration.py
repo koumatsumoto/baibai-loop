@@ -50,10 +50,14 @@ def portfolio_lake(tmp_path, monkeypatch, request):
         case.market,
         [
             ("1234", "2026-10-15", 1100, 0.5 if missing == "share_basis" else 1.0),
-            ("1234", "2026-10-16", None if missing == "quote" else 1100, 1.0),
+            ("1234", "2026-10-16", None if missing in {"no_trade", "mixed_price"} else 1100, 1.0),
         ],
     )
     with closing(sqlite3.connect(case.market)) as connection, connection:
+        if missing == "mixed_price":
+            connection.execute(
+                "UPDATE jquants_daily_bars SET volume=1 WHERE traded_at='2026-10-16'"
+            )
         connection.execute(
             """INSERT INTO jquants_short_sale_reports(
                  disclosed_at, source_ordinal, calculated_at, ticker, short_seller_name,
@@ -122,7 +126,9 @@ def _fill(command, mirror, path):
     return main([command, "--mirror", str(mirror), "--store", str(path)])
 
 
-@pytest.mark.parametrize("portfolio_lake", ["none", "quote", "share_basis"], indirect=True)
+@pytest.mark.parametrize(
+    "portfolio_lake", ["none", "no_trade", "mixed_price", "share_basis"], indirect=True
+)
 def test_scoped_and_full_hydration_produce_identical_serving_views(
     portfolio_lake, tmp_path, monkeypatch, capsys
 ):
@@ -164,7 +170,12 @@ def test_scoped_and_full_hydration_produce_identical_serving_views(
     current = json.loads(views[1]["portfolio-dashboard.json"])
     assert current["holdings"][0]["company_name"] == "合成企業"
     assert current["holdings"][0]["quantity"] == 100
-    assert current["holdings"][0]["market_value_yen"] == (110000 if missing == "none" else None)
+    expected_date = {"none": "2026-10-16", "no_trade": "2026-10-15"}.get(missing)
+    assert current["holdings"][0]["market_value_yen"] == (
+        110000 if expected_date is not None else None
+    )
+    assert current["holdings"][0]["market_price_as_of"] == expected_date
+    assert current["valuation_as_of"] == expected_date
     assert current["executions"]
     assert case.app.read_bytes() == app_before
 

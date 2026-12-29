@@ -749,13 +749,12 @@ def test_native_close_reaches_discovery_and_saved_opportunity_evidence(
         if ticker in discovery_closes:
             assert row["price"] == discovery_closes[ticker]
 
-    # The portfolio can retain Friday's close when Monday has no row for 1302,
-    # but 1303's explicit no-trade row still leaves it without a close.
+    # A missing row (1302) or confirmed no-trade (1303) supplies no new price.
+    # The portfolio retains Friday's actual closes; discovery above needs Monday's own close.
     observed = read_unadjusted_closes(sqlite_path=path, tickers=tickers, at=cutoff)
     portfolio_closes = {ticker: (friday, close) for ticker, close in friday_closes.items()}
     if use_monday:
         portfolio_closes["1301"] = (monday, 105.0)
-        del portfolio_closes["1303"]
     assert {
         ticker: (quote.price_as_of, quote.close_yen) for ticker, quote in observed.items()
     } == portfolio_closes

@@ -1,6 +1,6 @@
 """保有資産の評価に使う終値・株数の基準・取引日を読む。
 
-市場共通の確定済み時点までのうち、銘柄ごとの最新保存行から未調整終値を読む。
+市場共通の確定済み時点までのうち、無約定日を除く銘柄ごとの最新保存行から未調整終値を読む。
 価格や株数を期間内で比較できるかは、終値の取得とは別に判定する。
 """
 
@@ -60,11 +60,13 @@ def read_unadjusted_closes(
     at: datetime,
     connection: sqlite3.Connection | None = None,
 ) -> dict[str, UnadjustedCloseObservation]:
-    """Read each ticker's latest stored row under one confirmed market cutoff.
+    """Read each ticker's latest stored row other than a no-trade observation.
 
-    Missing, adjusted-only or invalid closes are absent, including a close
-    contradicted by observed high/low or zero raw Vo/Va. Do not skip an invalid
-    latest row to find an older price. A supplied connection belongs to the caller.
+    All six raw price/activity fields being NULL means no executions and supplies
+    no new price. Any other latest row still has to provide an unadjusted close
+    consistent with its bounds and activity; malformed rows are not skipped.
+    The holding reader separately checks share units and quote age. A supplied
+    connection belongs to the caller.
     """
     if not tickers:
         return {}
@@ -94,7 +96,10 @@ def read_unadjusted_closes(
                 "JOIN jquants_daily_bars bar ON bar.ticker = requested.ticker "
                 "AND bar.traded_at = ("
                 "SELECT MAX(previous.traded_at) FROM jquants_daily_bars previous "
-                "WHERE previous.ticker = requested.ticker AND previous.traded_at <= ?)",
+                "WHERE previous.ticker = requested.ticker AND previous.traded_at <= ? "
+                "AND NOT (previous.open IS NULL AND previous.high IS NULL "
+                "AND previous.low IS NULL AND previous.close IS NULL "
+                "AND previous.volume IS NULL AND previous.turnover_value IS NULL))",
                 (*batch, price_through),
             )
             for ticker, traded_at, close, high, low, volume, turnover in rows:
