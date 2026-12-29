@@ -395,6 +395,8 @@ describe('strategy publication display', () => {
       expect(card).toContain('2031-01-06 寄')
       expect(card).toContain('2031-01-10 終値')
       expect(card).toContain('5取引日')
+      expect(card.indexOf('2031-01-06 寄')).toBeLessThan(card.indexOf('今回の判断'))
+      expect(card.indexOf('株価の変化率（配当・売買費用を含まない）。')).toBeLessThan(card.indexOf('中央50%の範囲'))
       expect(card).toContain('/12件')
       expect(card).toContain('価格未観測 4件')
       expect(card).toContain('66.<span class="numeric-fraction">7</span>%')
