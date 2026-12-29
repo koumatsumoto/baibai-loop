@@ -377,6 +377,8 @@ def reported_jgaap_working_capital_concepts() -> tuple[str, ...]:
         *(tag for field in _JGAAP_WORKING_CAPITAL_FIELDS for tag in _TAGS[field]),
         _COMBINED_RECEIVABLES_TAG,
         *_JGAAP_REPORTED_CASH_DETAIL_TAGS.values(),
+        # Timing evidence only; never fold a general provision line into bonus provision.
+        "jppfs_cor:IncreaseDecreaseInProvisionForBonusesOpeCF",
     )
 
 
