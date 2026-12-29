@@ -101,6 +101,20 @@ def test_workbook_wrong_series_axis_or_basis_is_not_admitted(alteration):
         provider.read_activity_series(workbook_bytes(alteration), latest_month=LATEST)
 
 
+@pytest.mark.parametrize(
+    ("limit", "reason"),
+    [
+        ("MAX_WORKBOOK_XML_BYTES", "expanded METI ITA workbook"),
+        ("MAX_WORKBOOK_CELLS", "existing cell limit"),
+    ],
+)
+def test_workbook_shared_limits_remain_enforced(monkeypatch, limit, reason):
+    monkeypatch.setattr(provider, limit, 1)
+    with pytest.raises(IndicatorsProviderError) as error:
+        provider.read_activity_series(workbook_bytes(), latest_month=LATEST)
+    assert reason in str(error.value.__cause__)
+
+
 def test_named_native_owner_and_read_no_daily_group_or_source_mutation(
     tmp_path, monkeypatch, capsys
 ):

@@ -17,9 +17,8 @@ from zoneinfo import ZoneInfo
 import openpyxl
 
 from baibai_engine.data_collection.catalog import SourceDefinition
-from baibai_engine.data_collection.provider_contracts import ProviderSpec
-from baibai_engine.data_collection.providers.articles.html import Node, parse_html
-from baibai_engine.data_collection.providers.articles.workbook import MAX_WORKBOOK_XML_BYTES
+from baibai_engine.data_collection.provider_contracts import MAX_WORKBOOK_XML_BYTES, ProviderSpec
+from baibai_engine.data_collection.providers.html import Node, parse_html
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     read_documents,

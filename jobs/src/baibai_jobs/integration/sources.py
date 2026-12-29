@@ -17,11 +17,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from baibai_engine.data_collection.providers.articles.contracts import (
-    SOURCES as _RETIRED_ARTICLE_SOURCES,
-)
 from baibai_engine.data_collection.providers.jpx.receipt_store import (
     validate_receipts as validate_jpx_receipts,
+)
+from baibai_engine.data_collection.receipts.articles.contracts import (
+    ARTICLE_SOURCE_IDS as _RETIRED_ARTICLE_SOURCES,
 )
 from baibai_engine.data_collection.receipts.public_pages.receipt_set import (
     FixedReceiptReader,

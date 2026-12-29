@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from tests.helpers.archived_trend import SURVEY, saved_artifact
+from tests.helpers.article_evidence import seed_artifact, seed_observation, seed_receipt
 from tests.helpers.jquants_receipts import receive
 from tests.helpers.lake_fixture_publication import (
     seed_lake_release_fixture,
@@ -26,10 +27,7 @@ from baibai_engine.data_collection.receipts.articles.contracts import (
     ArticleReceipt,
     BodyRef,
 )
-from baibai_engine.data_collection.receipts.articles.store import retain_receipt
-from baibai_engine.machine_analysis.observations.articles.projection import project_receipt
 from baibai_engine.machine_analysis.observations.articles.reader import FixedArticleReader
-from baibai_engine.machine_analysis.observations.articles.store import save_artifact
 from baibai_engine.machine_analysis.observations.trends.validation import decode_artifact
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import dehydrate_market_store
@@ -89,12 +87,17 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(
         body_ref=body_ref,
     )
     with closing(sqlite3.connect(market)) as connection, connection:
-        retain_receipt(connection, receipt, body=body)
-        _, (observation,) = project_receipt(
-            connection, receipt.receipt_id, kind="document", generated_at=AT
+        seed_receipt(connection, receipt, body=body)
+        observation = seed_observation(
+            connection,
+            receipt,
+            title="合成・医薬品調査",
+            text=f"合成・医薬品調査\n{SURVEY}",
+            content_scope="partial_text",
+            missing_parts=("images_tables_attachments_or_other_pages",),
         )
         artifact = saved_artifact(receipt, observation)
-        save_artifact(connection, artifact)
+        seed_artifact(connection, artifact)
     export = export_market_fixture(
         sqlite_path=market,
         mirror_root=mirror,

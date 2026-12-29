@@ -4,12 +4,11 @@ import hashlib
 import json
 from contextlib import closing
 
-from tests.helpers.article_evidence import SLOT, make_packet
+from tests.helpers.article_evidence import SLOT, make_packet, seed_receipt
 from tests.helpers.edinet_native import empty_edinet_input
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.receipts.articles.contracts import ArticleReceipt, BodyRef
-from baibai_engine.data_collection.receipts.articles.store import retain_receipt
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs import cli
 from baibai_jobs.acquisition import article_evidence
@@ -31,7 +30,7 @@ def test_daily_plan_does_not_list_or_read_retained_article_stages(tmp_path, monk
         body_ref=BodyRef(receipt_id="exact-original", sha256=hashlib.sha256(body).hexdigest()),
     )
     with closing(open_connection(packet / "receipts.sqlite")) as connection, connection:
-        retain_receipt(connection, original, body=body)
+        seed_receipt(connection, original, body=body)
     report_path = packet / "result.json"
     old_report = json.loads(report_path.read_text())
     old_report.update(

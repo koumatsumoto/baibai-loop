@@ -18,7 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from baibai_engine.data_collection.providers.articles.contracts import SOURCES as ARTICLE_SOURCES
+from baibai_engine.data_collection.receipts.articles.contracts import ARTICLE_SOURCE_IDS
 from baibai_engine.data_collection.receipts.articles.store import (
     connect_read_only,
     read_receipt,
@@ -34,7 +34,7 @@ from baibai_jobs.acquisition.receipts import download_fixed
 def exact_entry(
     store: ObjectStore, *, source: str, stage_id: str, manifest_sha256: str
 ) -> dict[str, Any]:
-    if source not in ARTICLE_SOURCES or re.fullmatch(r"[0-9a-f]{64}", manifest_sha256) is None:
+    if source not in ARTICLE_SOURCE_IDS or re.fullmatch(r"[0-9a-f]{64}", manifest_sha256) is None:
         raise ValueError("article evidence requires an article source and exact manifest digest")
     key = stage_prefix(stage_id, namespace=ARTICLE_HANDOFF_NAMESPACE) + "/handoff.json"
     saved = read_private(store, key)
@@ -108,7 +108,7 @@ def export_evidence(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs article-evidence", description=__doc__)
-    parser.add_argument("--source", choices=ARTICLE_SOURCES, required=True)
+    parser.add_argument("--source", choices=ARTICLE_SOURCE_IDS, required=True)
     parser.add_argument("--stage-id", required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--directory", type=Path, required=True)
