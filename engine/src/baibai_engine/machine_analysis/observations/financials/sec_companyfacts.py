@@ -651,14 +651,36 @@ def _reported_gross_profit_sales(
                 _observe(source, period, (_TAX_INCLUSIVE_REVENUE,)) for period in periods
             )
         if isinstance(current, SecRevenueAmbiguity) and isinstance(prior, SecRevenueAmbiguity):
-            for column in (current, prior):
-                if (
-                    tuple(fact.concept for fact in column.candidates) != _REVENUE_CONCEPTS
-                    or column.reason == "conflicting_amounts"
-                ):
-                    return None
-            # Cite the actual Revenues facts, never the other tag's paths. This pair
-            # is usable only if cost + gross independently confirms both columns below.
+            columns = (current, prior)
+            if any(
+                tuple(fact.concept for fact in column.candidates) != _REVENUE_CONCEPTS
+                for column in columns
+            ):
+                return None
+            if any(column.reason == "conflicting_amounts" for column in columns):
+                # SUNB 2026 Q2: Topic 606 is a subset of total revenues, not
+                # an alternative sales amount. Both declared operating-lease
+                # components must independently explain the entire difference.
+                with localcontext(prec=34) as context:
+                    context.traps[Inexact] = True
+                    for column, period in zip(columns, periods, strict=True):
+                        total, contract = column.candidates
+                        lease = _read_amount(source, period, "us-gaap:OperatingLeaseLeaseIncome")
+                        tax_inclusive = _read_amount(source, period, _TAX_INCLUSIVE_REVENUE)
+                        if (
+                            column.reason != "conflicting_amounts"
+                            or contract.amount <= 0
+                            or isinstance(lease, str)
+                            or lease[0] <= 0
+                            or context.add(contract.amount, lease[0]) != total.amount
+                            or (
+                                not isinstance(tax_inclusive, str)
+                                and tax_inclusive[0] != contract.amount
+                            )
+                        ):
+                            return None
+            # Cite the actual Revenues facts, never the other tag's paths. Both
+            # forms still require cost + gross to confirm both columns below.
             current, prior = current.candidates[0], prior.candidates[0]
         if (
             not isinstance(current, SecIssuerUsdObservation)
@@ -755,6 +777,7 @@ def _read_amount(
         "us-gaap:CostOfGoodsAndServicesSold",
         "us-gaap:GrossProfit",
         "us-gaap:InterestIncomeOperating",
+        "us-gaap:OperatingLeaseLeaseIncome",
         "us-gaap:CostsAndExpenses",
     ],
 ) -> tuple[Decimal, tuple[str, ...]] | _MissingAmount:
