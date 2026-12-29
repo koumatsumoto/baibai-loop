@@ -452,23 +452,24 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     ],
   }
 
-  it('adds only a compact existing-home volume row, keeping national, regional and period meanings separate', () => {
+  it('compares the three existing-home volume series for one period, apart from prices and starts', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: { ...paired, existing_housing_volume: volume } })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
       const html = render(createElement(StrategyMap, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
-      expect(html.indexOf('住宅着工')).toBeLessThan(html.indexOf('既存住宅取引量（全国）'))
-      expect(html.indexOf('既存住宅取引量（全国）')).toBeLessThan(html.indexOf('住宅価格（全国・名目）'))
-      expect(html).toMatch(/既存住宅取引量（全国）<\/h3>[\s\S]*?2029\/07<\/time>〜<time dateTime="2029-09-01">09<\/time>[\s\S]*?前年同期比 <span[^>]*>-0\.<span class="numeric-fraction">7<\/span>%/)
-      expect(html).not.toContain('南関東圏')
-      expect(html).not.toContain('30㎡以上のマンション')
+      expect(html.indexOf('住宅着工')).toBeLessThan(html.indexOf('既存住宅取引量'))
+      expect(html.indexOf('既存住宅取引量')).toBeLessThan(html.indexOf('住宅価格（全国・名目）'))
+      expect(html).toMatch(/既存住宅取引量<\/h3>[\s\S]*?2029\/07<\/time>〜<time dateTime="2029-09-01">09<\/time>[\s\S]*?前年同期比/)
+      expect(html).toMatch(/全国・全体<\/dt>[\s\S]*?-0\.<span class="numeric-fraction">7<\/span>%<\/span><\/dd>/)
+      expect(html).toMatch(/全国・マンション（30㎡以上）<\/dt>[\s\S]*?-3\.<span class="numeric-fraction">4<\/span>%<\/span><\/dd>/)
+      expect(html).toMatch(/南関東圏・マンション（30㎡以上）<\/dt>[\s\S]*?-6\.<span class="numeric-fraction">4<\/span>%<\/span><\/dd>/)
       expect(html.match(/role="img" aria-label="[^"]+の観測推移"/g)).toHaveLength(2)
       expect(hints).toContain('季調指数（2010年平均＝100）')
       expect(hints).toContain('同じ公表版の最新連続3か月平均を前年同期平均と比べます')
       expect(hints).toContain('標本件数・取引価格・前期比ではなく')
-      expect(hints).toMatch(/全国 <span[^>]*>-3\.<span class="numeric-fraction">4<\/span>%[\s\S]*?南関東圏 <span[^>]*>-6\.<span class="numeric-fraction">4<\/span>%/)
+      expect(hints).not.toMatch(/-3\.<span class="numeric-fraction">4<\/span>%|-6\.<span class="numeric-fraction">4<\/span>%/)
       expect(hints).toContain('公表 <time dateTime="2029-12-25">2029-12-25</time>')
       expect(hints).toContain(received)
       expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, market_observation: paired }) })))
@@ -480,22 +481,27 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const withVolume = (existing_housing_volume: unknown) => ({ ...synthetic, market_observation: { ...market, existing_housing_volume } })
     const incomplete = changed([{ ...volume.series[0], previous_year: null, year_on_year_pct: null }, ...volume.series.slice(1)])
     const html = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(incomplete)) }))
-    expect(html).toMatch(/既存住宅取引量（全国）[\s\S]*?前年同期比 <span>未確認<\/span>/)
+    expect(html).toMatch(/全国・全体<\/dt><dd[^>]*><span>未確認<\/span><\/dd>/)
+    expect(html).toMatch(/南関東圏・マンション（30㎡以上）<\/dt>[\s\S]*?-6\.<span class="numeric-fraction">4<\/span>%/)
     const missing = changed([{ ...volume.series[0], latest: null, year_on_year_pct: null }, ...volume.series.slice(1)])
-    expect(render(createElement(StrategyMap, { view: parseStrategyView(withVolume(missing)) }))).not.toContain('既存住宅取引量（全国）')
-    for (const [missingIndex, availableLabel, missingLabel] of [[1, '南関東圏', '全国'], [2, '全国', '南関東圏']] as const) {
-      const partial = changed(volume.series.map((item, index) => index === missingIndex
-        ? { ...item, previous_year: null, year_on_year_pct: null } : item))
-      const info = vi.spyOn(infoHint, 'InfoHint')
-      try {
-        render(createElement(StrategyMap, { view: parseStrategyView(withVolume(partial)) }))
-        const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
-          .map(([props]) => render(createElement('div', null, props.children))).join('')
-        const regional = hints.match(/同期間の30㎡以上のマンションの前年同期比：[\s\S]*?<\/p>/)?.[0] ?? ''
-        expect(regional).toContain(`${availableLabel} <span`)
-        expect(regional).not.toContain(`${missingLabel} <span`)
-      } finally { info.mockRestore() }
-    }
+    const regionalOnly = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(missing)) }))
+    expect(regionalOnly).toContain('既存住宅取引量')
+    expect(regionalOnly).not.toContain('全国・全体')
+    expect(regionalOnly).toMatch(/既存住宅取引量<\/h3>[\s\S]*?2029\/07<\/time>〜<time dateTime="2029-09-01">09<\/time>/)
+    expect(regionalOnly).toContain('全国・マンション（30㎡以上）')
+    expect(regionalOnly).toContain('南関東圏・マンション（30㎡以上）')
+    const allMissing = changed(volume.series.map(item => ({ ...item, latest: null, year_on_year_pct: null })))
+    expect(render(createElement(StrategyMap, { view: parseStrategyView(withVolume(allMissing)) }))).not.toContain('既存住宅取引量')
+    const regionalUnknown = changed(volume.series.map((item, index) => index === 2
+      ? { ...item, previous_year: null, year_on_year_pct: null } : item))
+    const partialHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(regionalUnknown)) }))
+    expect(partialHtml).toMatch(/南関東圏・マンション（30㎡以上）<\/dt><dd[^>]*><span>未確認<\/span><\/dd>/)
+    const mixed = changed(volume.series.map((item, index) => index === 0
+      ? { ...item, latest: item.previous_year.map(point => ({ ...point, observed_at: point.observed_at.replace('2028', '2029') })), year_on_year_pct: 0 }
+      : index === 1 ? { ...item, latest: volumePoints(2029, [101, 101, 101]), year_on_year_pct: 1 } : item))
+    const mixedHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(mixed)) }))
+    expect(mixedHtml).toMatch(/全国・全体<\/dt>[\s\S]*?>0\.<span class="numeric-fraction">0<\/span>%/)
+    expect(mixedHtml).toMatch(/全国・マンション（30㎡以上）<\/dt>[\s\S]*?\+1\.<span class="numeric-fraction">0<\/span>%/)
     for (const invalid of [
       undefined, { ...volume, unit: 'dwellings' }, { ...volume, source_id: 'other' }, { ...volume, latest_month: '2029-10-01' },
       changed([...volume.series].reverse()),

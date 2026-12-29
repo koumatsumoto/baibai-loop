@@ -1,4 +1,4 @@
-import type { HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries } from '../api/types'
+import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -116,20 +116,31 @@ function Housing({ observation }: { observation: MarketObservation['housing_star
   </div>
 }
 
+const HOUSING_VOLUME_LABELS = {
+  national_total: '全国・全体',
+  national_condominium_ge30: '全国・マンション（30㎡以上）',
+  south_kanto_condominium_ge30: '南関東圏・マンション（30㎡以上）',
+} as const satisfies Record<ExistingHousingSeriesId, string>
+
 function ExistingHousingVolume({ observation }: { observation: NonNullable<MarketObservation['existing_housing_volume']> }) {
-  const national = observation.series[0]
-  const points = national.latest
+  const points = observation.series.find(item => item.latest !== null)?.latest
   if (!points) return null
   const start = points[0].observed_at
   const end = points[2].observed_at
-  return <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-    <div className="grid gap-0.5">
-      <h3 className="type-heading">既存住宅取引量（全国）</h3>
-      <span className="type-meta text-muted-foreground"><time dateTime={start}>{monthLabel(start)}</time>〜<time dateTime={end}>{start.slice(0, 4) === end.slice(0, 4) ? end.slice(5, 7) : monthLabel(end)}</time></span>
+  return <div className="grid min-w-0 gap-2">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <div className="grid gap-0.5">
+        <h3 className="type-heading">既存住宅取引量</h3>
+        <span className="type-meta text-muted-foreground"><time dateTime={start}>{monthLabel(start)}</time>〜<time dateTime={end}>{start.slice(0, 4) === end.slice(0, 4) ? end.slice(5, 7) : monthLabel(end)}</time></span>
+      </div>
+      <span className="type-meta text-muted-foreground">前年同期比</span>
     </div>
-    <div className="text-right type-meta text-muted-foreground">前年同期比 {national.year_on_year_pct === null
-      ? <span>未確認</span>
-      : <NumericText className="type-heading text-foreground" text={formatPct(national.year_on_year_pct, { sign: true })} />}</div>
+    <dl className="grid gap-1">
+      {observation.series.filter(item => item.latest !== null).map(item => <div key={item.series_id} className="flex min-w-0 items-baseline justify-between gap-x-3 type-meta">
+        <dt className="min-w-0 text-muted-foreground">{HOUSING_VOLUME_LABELS[item.series_id]}</dt>
+        <dd className="shrink-0 text-right">{item.year_on_year_pct === null ? <span>未確認</span> : <NumericText className="type-heading text-foreground" text={formatPct(item.year_on_year_pct, { sign: true })} />}</dd>
+      </div>)}
+    </dl>
   </div>
 }
 
@@ -165,19 +176,14 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
   const hasRates = call.points.length > 0 || jgb.points.length > 0
   const { housing_starts: housing, existing_housing_volume: existingVolume, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison } = observation
   const householdLatest = householdComparison && latest(householdComparison.household)
-  const existingVolumeVisible = existingVolume?.series[0].latest != null
-  const nationalCondo = existingVolume?.series[1].year_on_year_pct ?? null
-  const southKantoCondo = existingVolume?.series[2].year_on_year_pct ?? null
+  const existingVolumeVisible = existingVolume?.series.some(item => item.latest !== null) ?? false
   const housingReceipt = housing && [...housing.latest.months, ...(housing.previous_year?.months ?? [])]
     .reduce((latest, point) => Date.parse(point.received_at) > Date.parse(latest) ? point.received_at : latest, housing.latest.months[0].received_at)
   if (!housing && !existingVolumeVisible && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
     <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
-    {existingVolume && <>
-      <p>国交省の既存住宅販売量指数は、個人の取得登記に基づく既存住宅取引量の季調指数（2010年平均＝100）です。同じ公表版の最新連続3か月平均を前年同期平均と比べます。標本件数・取引価格・前期比ではなく、欠測は補いません。</p>
-      {(nationalCondo !== null || southKantoCondo !== null) && <p>同期間の30㎡以上のマンションの前年同期比：{nationalCondo !== null && <>全国 <NumericText text={formatPct(nationalCondo, { sign: true })} /></>}{nationalCondo !== null && southKantoCondo !== null && '、'}{southKantoCondo !== null && <>南関東圏 <NumericText text={formatPct(southKantoCondo, { sign: true })} /></>}。</p>}
-    </>}
+    {existingVolume && <p>国交省の既存住宅販売量指数は、個人の取得登記に基づく既存住宅取引量の季調指数（2010年平均＝100）です。同じ公表版の最新連続3か月平均を前年同期平均と比べます。標本件数・取引価格・前期比ではなく、欠測は補いません。</p>}
     {householdComparison && <p>世帯消費動向指数（CTIミクロ）は総世帯一世帯当たりの実質消費支出・季調値（2025年＝100）です。世帯数の変化を含む総消費や供給側の消費活動指数とは異なります。図は最初の共通観測月を100とした変化で、異なる原指数の水準は比較しません。最新の共通終了月までの連続3か月平均と、その直前3か月平均を比較し、欠測は補いません。</p>}
     <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
     {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
