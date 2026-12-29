@@ -297,6 +297,8 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 QName不明の原表科目は、同じ個社読取に `--edinet-source-label '自己株式の取得' InterimDuration --edinet-source-label '自己株式の取得' Prior1InterimDuration` のように原報告ラベルの文字列と正確なcontextを指定し、`reported_edinet_source_fields.label_matches` の実QName・値・単位・連単を確認する。文字列はliteral部分一致だけで、同名の全行を残す。空一致は原本にその条件の行を確認できなかった意味で、ゼロ・同義科目・標準QNameの証明ではない。同じ固定原本でexact fieldやCF補足と併用しても一回の読取・解析だけであり、別原本の探索はしない。
 
+前払い等の三期間比較で直前通期原値も必要な場合は、`--edinet-cash-flow --edinet-source-prior-annual` と既存のfield/label指定を併用し、`CurrentYearDuration`（単体は対応するNonConsolidatedMember context）と当期・比較中間のcontextを明示する。現在の選択原本は従来のキーに、同じ成立済みCF bridgeの直前通期原本の照合済み原セルは別の `reported_edinet_prior_annual_source_fields` に同じ照会条件で返す。未収録 `rows: []` と原本/期間の未確認（nullと理由）は分け、dash/重複/符号を変更せず、最大二つの固定原本を各1回だけ読取・解析する。CF bridge不成立時や現在の原本が通期だけの場合に別年度を探索せず、追加原本取得・再選抜・TTM算定や重複控除はしない。
+
 日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`open_yen`・`session_low_yen`・`session_high_yen` は同じ日足の無調整始値・安値・高値、`volume` は株数、`turnover_value_yen` は実報告の円売買代金。安値・高値は一組で終値と整合する場合だけ示し、始値や範囲の欠測・不整合は補完しない。終値が成立しても日中の価格域は不明の場合がある。指値との比較はその日の実価格域との照合であり、過去の到達率を求めるなら同一株式単位・権利・立会の複数原表が必要。将来の到達確率・この数量の約定を保証しない。`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。固定releaseの部分復元等で、非空の当日受領記録があっても日足行が全部ない場合は、`retained_jp_price_rows_unavailable` が返る（銘柄の終値なしとは別）。照合済みの日足を持つ作業コピーか、下記の取得済み原本を使う。
 
 ```bash

@@ -127,6 +127,7 @@ def saved(
     basis="non_consolidated",
     annual_case=None,
     receipt_at=AT,
+    annual_receipt_at=None,
     receipt_time_known=True,
     **case,
 ):
@@ -136,7 +137,13 @@ def saved(
         (FY, body(True, standard=standard, basis=basis, **(annual_case or {}))),
         (H, body(False, standard=standard, basis=basis, **case)),
     ):
-        item = NativeArchive.from_response(doc, 5, EdinetResponse(receipt_at, raw))
+        item = NativeArchive.from_response(
+            doc,
+            5,
+            EdinetResponse(
+                annual_receipt_at if doc == FY and annual_receipt_at else receipt_at, raw
+            ),
+        )
         if not receipt_time_known:
             item = NativeArchive(item.metadata.model_copy(update={"received_at_utc": None}), raw)
         archives.append(item)
@@ -2408,6 +2415,17 @@ def test_annual_only_research_reads_selected_retained_type5_original(
     assert len(reads) == 1
     assert len(decodes) == 1
     assert reads[0].endswith(original.metadata.sha256 + ".zip")
+    reads.clear()
+    decodes.clear()
+    assert main([*args, *field_args, "--edinet-cash-flow", "--edinet-source-prior-annual"]) == 0
+    no_pair = json.loads(capsys.readouterr().out)
+    assert no_pair.pop("reported_edinet_source_fields") == field_result
+    assert no_pair.pop("reported_edinet_prior_annual_source_fields") is None
+    assert no_pair.pop("edinet_prior_annual_source_fields_unavailable") == (
+        "no_eligible_retained_source_pair"
+    )
+    assert no_pair == combined
+    assert len(reads) == len(decodes) == 1
     if ticker == "3439":
         assert annual["period"]["reported_financing_cash_facts"] == [
             _financing_fact(_FINANCE_LEASE, "CurrentYearDuration", -35_976_000)
@@ -3073,6 +3091,10 @@ def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monke
     assert result["operating_cash_flow"] == 1_861_967_000
     assert result["arithmetic_fcf"] == 1_104_008_000
     assert "reported_working_capital_ttm_evidence" not in result
+    # The prior FY opening unearned-revenue balance is not part of the
+    # bridge's cash-balance facts or the selected H1's comparison balance.
+    # It is needed to compare the actual liability stock with the CF movement.
+    unearned_balance = "jppfs_cor:UnearnedRevenue"
     raw = owner.read_selected_edinet_fields(
         "8769",
         owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
@@ -3082,11 +3104,51 @@ def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monke
         expected_period=(date.fromisoformat("2026-04-01"), date.fromisoformat("2027-03-31")),
         basis="consolidated",
         cutoff=AT,
-        requests=((_JP_UNEARNED, "InterimDuration"), (_JP_UNEARNED, "Prior1InterimDuration")),
+        requests=(
+            (_JP_UNEARNED, "InterimDuration"),
+            (_JP_UNEARNED, "Prior1InterimDuration"),
+            (unearned_balance, "Prior1YearInstant"),
+            (unearned_balance, "InterimInstant"),
+        ),
         pinned_source=sources.interim,
     )
     assert raw is not None
-    assert [v["rows"][0]["raw_value"] for v in raw["fields"]] == ["832034000", "826523000"]
+    assert [v["rows"][0]["raw_value"] for v in raw["fields"]] == [
+        "832034000",
+        "826523000",
+        "882451000",
+        "1714485000",
+    ]
+    paired = dict(
+        owner.read_edinet_pair_research(
+            "8769",
+            sources,
+            archives,
+            basis="consolidated",
+            cutoff=AT,
+            prior_annual_requests=(
+                (_JP_UNEARNED, "CurrentYearDuration"),
+                (unearned_balance, "Prior1YearInstant"),
+                (unearned_balance, "CurrentYearInstant"),
+            ),
+        )
+    )
+    assert paired["cash_flow"] == read()
+    annual = paired["prior_annual_source_fields"]
+    assert annual["source"]["doc_id"] == sources.annual.doc_id
+    assert annual["source"]["sha256"] == sources.annual.sha256
+    assert [field["rows"][0]["raw_value"] for field in annual["fields"]] == [
+        "28458000",
+        "853992000",
+        "882451000",
+    ]
+    assert [field["rows"][0]["unit_id"] for field in annual["fields"]] == ["JPY"] * 3
+    assert annual["fields"][1]["source_context"] == "Prior1YearInstant"
+    assert raw["fields"][2]["source_context"] == "Prior1YearInstant"
+    # Same relative context string, but different fiscal documents: previous
+    # FY opening (853.992m) is not the selected H1 opening (882.451m).
+    assert annual["filing_fiscal_period"]["end"] == "2026-03-31"
+    assert raw["filing_fiscal_period"]["end"] == "2027-03-31"
     assert (
         read_cash_bridge(
             "8769", sources, archives, basis="consolidated", cutoff=AT - timedelta(microseconds=1)
@@ -3514,6 +3576,13 @@ def test_post_period_note_scope_and_cash_arithmetic_are_independent(tmp_path, mo
         "pair_missing",
         "period_mismatch",
         "bad_pair_sha",
+        "bad_annual_sha",
+        "wrong_annual_issuer",
+        "annual_amendment",
+        "annual_wrong_type",
+        "annual_wrong_period",
+        "annual_early_receipt",
+        "annual_missing_body",
         "missing_body",
         "decode_failure",
         "wrong_model_doc",
@@ -3537,6 +3606,23 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         basis="consolidated",
         deis={"CurrentFiscalYearEndDate": "2027-04-30", "TypeOfCurrentPeriod": "HY"},
         item_labels={concept: label, extension: label + "・個別開示"},
+        annual_receipt_at=datetime(2026, 6, 30, tzinfo=UTC)
+        if case == "annual_early_receipt"
+        else None,
+        annual_case={
+            "deis": {
+                "wrong_annual_issuer": {"EDINETCode": "E9999"},
+                "annual_amendment": {"AmendmentFlag": "true"},
+                "annual_wrong_type": {"TypeOfCurrentPeriod": "HY"},
+                "annual_wrong_period": {"CurrentFiscalYearStartDate": "2025-05-02"},
+            }.get(case, {}),
+            "item_labels": {concept: label, extension: label + "・個別開示"},
+            "extra_rows": [
+                (concept, "CurrentYearDuration", "JPY", "-29"),
+                (concept, "CurrentYearDuration", "JPY", "－"),
+                (extension, "CurrentYearDuration", "JPY", "-41"),
+            ],
+        },
         extra_rows=[
             *((concept, "InterimDuration", unit, value) for unit, value in raw_cells),
             (concept, "Prior1InterimDuration", "JPY", "-17"),
@@ -3549,6 +3635,10 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
     if case == "bad_pair_sha":
         pair = pair.model_copy(
             update={"interim": pair.interim.model_copy(update={"sha256": "f" * 64})}
+        )
+    elif case == "bad_annual_sha":
+        pair = pair.model_copy(
+            update={"annual": pair.annual.model_copy(update={"sha256": "f" * 64})}
         )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
     selected_doc = H if case != "wrong_model_doc" else FY
@@ -3611,6 +3701,8 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
     monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
     if case == "missing_body":
         store.delete_object(_body_key(real_pair.interim.sha256))
+    elif case == "annual_missing_body":
+        store.delete_object(_body_key(real_pair.annual.sha256))
     args = [
         "opportunity",
         "evidence",
@@ -3645,7 +3737,17 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
     assert main([*args, "--edinet-cash-flow", *raw_args, *label_args]) == 0
     combined = json.loads(capsys.readouterr().out)
     fields = combined.pop("reported_edinet_source_fields")
-    if case in {"exact", "pair_missing"}:
+    if case in {
+        "exact",
+        "pair_missing",
+        "bad_annual_sha",
+        "wrong_annual_issuer",
+        "annual_amendment",
+        "annual_wrong_type",
+        "annual_wrong_period",
+        "annual_early_receipt",
+        "annual_missing_body",
+    }:
         assert fields["fields"] == [
             {
                 "source_concept": concept,
@@ -3688,7 +3790,10 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         assert fields["reported_current_period_end"] == "2026-10-31"
         assert fields["filing_fiscal_period"]["end"] == "2027-04-30"
         assert fields["source"]["sha256"] == real_pair.interim.sha256
-        assert len(reads) == len(decodes) == (1 if case == "pair_missing" else 2)
+        assert len(reads) == (1 if case in {"pair_missing", "bad_annual_sha"} else 2)
+        assert len(decodes) == (
+            1 if case in {"pair_missing", "bad_annual_sha", "annual_missing_body"} else 2
+        )
     else:
         assert fields is None
         assert combined.pop("edinet_source_fields_unavailable") in {
@@ -3700,6 +3805,245 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         assert len(decodes) == original_decodes
     assert len(reads) == len(set(reads))
     assert combined == cash_only
+
+    # The same requests may explicitly include the fixed preceding annual.
+    # It is not inferred from current fiscal metadata and must not add reads.
+    combined_reads, combined_decodes = list(reads), len(decodes)
+    reads.clear()
+    decodes.clear()
+    assert (
+        main(
+            [
+                *args,
+                "--edinet-cash-flow",
+                *raw_args,
+                *label_args,
+                "--edinet-source-prior-annual",
+                "--edinet-source-label",
+                label,
+                "CurrentYearDuration",
+            ]
+        )
+        == 0
+    )
+    paired = json.loads(capsys.readouterr().out)
+    annual = paired.pop("reported_edinet_prior_annual_source_fields")
+    current = paired.pop("reported_edinet_source_fields")
+    if current is not None:
+        assert current["label_matches"].pop() == {
+            "source_label_contains": label,
+            "source_context": "CurrentYearDuration",
+            "rows": [],
+        }
+    else:
+        assert paired.pop("edinet_source_fields_unavailable")
+    assert current == fields
+    assert reads == combined_reads
+    assert len(decodes) == combined_decodes
+    if case == "exact":
+        assert annual["source"]["sha256"] == real_pair.annual.sha256
+        assert annual["source"]["doc_id"] == real_pair.annual.doc_id
+        assert annual["filing_fiscal_period"] == {"start": "2025-05-01", "end": "2026-04-30"}
+        assert annual["source_selection_at"] == current["source_selection_at"]
+        assert annual["fields"][0]["rows"] == annual["fields"][1]["rows"] == []
+        assert annual["fields"][2]["rows"] == [
+            {"raw_value": "-29", "unit_id": "JPY", "item_label": label},
+            {"raw_value": "－", "unit_id": "JPY", "item_label": label},
+        ]
+        assert annual["label_matches"][0]["rows"] == []
+        assert annual["label_matches"][1]["rows"] == [
+            *({"source_concept": concept, **row} for row in annual["fields"][2]["rows"]),
+            {
+                "source_concept": extension,
+                "raw_value": "-41",
+                "unit_id": "JPY",
+                "item_label": label + "・個別開示",
+            },
+        ]
+        # Both full-issuer and single-model evidence expose the same raw sources.
+        reads.clear()
+        decodes.clear()
+        index = args.index("--model")
+        assert (
+            main(
+                [
+                    *args[:index],
+                    *args[index + 2 :],
+                    "--edinet-cash-flow",
+                    *raw_args,
+                    *label_args,
+                    "--edinet-source-prior-annual",
+                    "--edinet-source-label",
+                    label,
+                    "CurrentYearDuration",
+                ]
+            )
+            == 0
+        )
+        full = json.loads(capsys.readouterr().out)
+        assert full["reported_edinet_prior_annual_source_fields"] == annual
+        full_current = full["reported_edinet_source_fields"]
+        full_current["label_matches"].pop()
+        assert full_current == fields
+        assert full["supplemental_edinet_cash_flow"] == cash_only["supplemental_edinet_cash_flow"]
+        assert full["models"] == [cash_only["observation"]]
+        assert reads == combined_reads
+        assert len(decodes) == combined_decodes
+    else:
+        assert annual is None
+        reason = paired.pop("edinet_prior_annual_source_fields_unavailable")
+        if case == "pair_missing":
+            assert reason == "no_eligible_retained_source_pair"
+        elif case in {"annual_amendment", "annual_wrong_type", "annual_early_receipt"}:
+            assert reason == "unproven_prior_annual_source_scope"
+            assert cash_only["supplemental_edinet_cash_flow"] is not None
+        elif case == "annual_missing_body":
+            assert reason == "retained_source_read_failed"
+        elif case in {"bad_annual_sha", "wrong_annual_issuer", "annual_wrong_period"}:
+            assert reason == "incomparable_or_unproven_periods"
+        else:
+            assert reason
+    assert paired == cash_only
+
+
+@pytest.mark.parametrize(
+    ("ticker", "annual_doc", "interim_doc", "concept", "label", "annual", "interim", "prior"),
+    [
+        (
+            "8218",
+            "S100YJBF",
+            "S100ZHHO",
+            "DecreaseIncreaseInPrepaidExpensesOpeCF",
+            "前払費用の増減額（△は増加）",
+            311_000_000,
+            -1_190_000_000,
+            -1_007_000_000,
+        ),
+        (
+            "3173",
+            "S100YCYQ",
+            "S100ZGHL",
+            "DecreaseIncreaseInAdvancePaymentsOpeCF",
+            "前渡金の増減額（△は増加）",
+            None,
+            -1_059_000_000,
+            -515_000_000,
+        ),
+    ],
+)
+def test_prior_annual_raw_fields_preserve_disclosure_amount_or_absence(
+    tmp_path, monkeypatch, ticker, annual_doc, interim_doc, concept, label, annual, interim, prior
+):
+    # Reconstructed public statement rows, not actual retained type-5 originals:
+    # 8218 FY/H1 S100YJBF p80, S100ZHHO p17; 3173 FY/H1 S100YCYQ p65,
+    # S100ZGHL p13 (FY only has Other, not a separate advance-payment line).
+    # FSA 2026 JGAAP taxonomy lists these two standard financing-independent
+    # cash-flow concepts. Actual archive tags/clock, issuer code and other
+    # synthetic cash values are not asserted to match the public filing.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    qname = "jppfs_cor:" + concept
+    docs = (
+        (
+            annual_doc,
+            True,
+            {
+                "CurrentFiscalYearStartDate": "2025-04-01",
+                "CurrentFiscalYearEndDate": "2026-03-31",
+                "TypeOfCurrentPeriod": "FY",
+            },
+            [] if annual is None else [(qname, "CurrentYearDuration", "JPY", str(annual))],
+            "2026-07-01T15:00:00+09:00",
+        ),
+        (
+            interim_doc,
+            False,
+            {
+                "CurrentFiscalYearStartDate": "2026-04-01",
+                "CurrentFiscalYearEndDate": "2027-03-31",
+                "CurrentPeriodEndDate": "2026-09-30",
+                "PreviousFiscalYearStartDate": "2025-04-01",
+                "ComparativePeriodEndDate": "2025-09-30",
+                "TypeOfCurrentPeriod": "HY",
+            },
+            [
+                (qname, "InterimDuration", "JPY", str(interim)),
+                (qname, "Prior1InterimDuration", "JPY", str(prior)),
+            ],
+            "2026-12-05T15:00:00+09:00",
+        ),
+    )
+    originals, sources = [], []
+    for doc, is_annual, periods, rows, submitted in docs:
+        raw = body(
+            is_annual,
+            standard="Japan GAAP",
+            basis="consolidated",
+            deis={"SecurityCode": ticker + "0", **periods},
+            extra_rows=rows,
+            item_labels={qname: label},
+        )
+        item = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+        originals.append(item)
+        sources.append(
+            Filing(
+                doc_id=doc,
+                sha256=item.metadata.sha256,
+                submitted_at=datetime.fromisoformat(submitted),
+            )
+        )
+    archives = native.publish(originals)
+    pair = CashBridgeSources(annual=sources[0], interim=sources[1])
+    reader = owner.SelectedEdinetResearchReader(archives, interim_doc)
+    requests = tuple(
+        (qname, context)
+        for context in ("CurrentYearDuration", "InterimDuration", "Prior1InterimDuration")
+    )
+    current = owner.read_selected_edinet_fields(
+        ticker,
+        reader,
+        doc_id=interim_doc,
+        document_type="160",
+        submitted_at=pair.interim.submitted_at,
+        expected_period=(date(2026, 4, 1), date(2027, 3, 31)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=requests,
+        pinned_source=pair.interim,
+    )
+    assert current is not None
+    assert [f["rows"] for f in current["fields"]] == [
+        [],
+        [{"raw_value": str(interim), "unit_id": "JPY", "item_label": label}],
+        [{"raw_value": str(prior), "unit_id": "JPY", "item_label": label}],
+    ]
+    paired = dict(
+        owner.read_edinet_pair_research(
+            ticker,
+            pair,
+            archives,
+            basis="consolidated",
+            cutoff=AT,
+            reader=reader,
+            prior_annual_requests=requests,
+            prior_annual_labels=((label, "CurrentYearDuration"),),
+        )
+    )
+    prior_fields = paired.pop("prior_annual_source_fields")
+    expected = (
+        []
+        if annual is None
+        else [{"raw_value": str(annual), "unit_id": "JPY", "item_label": label}]
+    )
+    assert prior_fields["source"]["doc_id"] == annual_doc
+    assert [field["rows"] for field in prior_fields["fields"]] == [expected, [], []]
+    assert prior_fields["label_matches"][0]["rows"] == [
+        {"source_concept": qname, **row} for row in expected
+    ]
+    assert paired["cash_flow"] == read_cash_bridge(
+        ticker, pair, archives, basis="consolidated", cutoff=AT
+    )
+    assert paired["cash_flow"]["arithmetic_fcf"] == 115
+    assert "reported_working_capital_facts" not in paired["cash_flow"]["periods"]["annual"]
 
 
 @pytest.mark.parametrize(
@@ -3818,6 +4162,13 @@ def test_selected_field_reader_rejects_unproven_source_without_fallback(
     [
         ("--edinet-source-field", _SOFTWARE, "InterimDuration"),
         ("--edinet-source-label", "自己株式", "InterimDuration"),
+        (
+            "--edinet-source-prior-annual",
+            "--edinet-cash-flow",
+            "--edinet-source-field",
+            _SOFTWARE,
+            "CurrentYearDuration",
+        ),
     ],
 )
 def test_selected_source_cli_rejects_wrong_market_subject_or_model_before_read(
@@ -3844,6 +4195,45 @@ def test_selected_source_cli_rejects_wrong_market_subject_or_model_before_read(
         args.extend(["--subject", subject])
     assert main(args) == 1
     assert "optional EDINET source reads" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        (),
+        ("--edinet-cash-flow",),
+        ("--edinet-source-field", _SOFTWARE, "CurrentYearDuration"),
+    ],
+)
+def test_prior_annual_requires_existing_cash_and_raw_requests(tmp_path, monkeypatch, capsys, extra):
+    def forbidden_open(**_):
+        pytest.fail("invalid optional source request must not open storage")
+
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", forbidden_open)
+    assert (
+        main(
+            [
+                "opportunity",
+                "evidence",
+                "--market",
+                "JP",
+                "--subject",
+                "1234",
+                "--model",
+                "company_financials",
+                "--generation-id",
+                "unneeded",
+                "--runs-path",
+                str(tmp_path / "missing.sqlite"),
+                "--edinet-source-prior-annual",
+                *extra,
+            ]
+        )
+        == 1
+    )
+    error = capsys.readouterr()
+    assert not error.out
+    assert "--edinet-source-prior-annual requires" in error.err
 
 
 def test_selected_source_cli_rejects_blank_label_before_read(tmp_path, monkeypatch, capsys):

@@ -1085,9 +1085,17 @@ def read_edinet_pair_research(
     basis: str,
     cutoff: datetime,
     reader: SelectedEdinetResearchReader | None = None,
+    prior_annual_requests: tuple[SourceFieldRequest, ...] = (),
+    prior_annual_labels: tuple[SourceLabelRequest, ...] = (),
 ) -> Iterator[
     tuple[
-        Literal["ordinary_share_bounds", "post_period_events_note", "cash_flow"], dict[str, object]
+        Literal[
+            "ordinary_share_bounds",
+            "post_period_events_note",
+            "cash_flow",
+            "prior_annual_source_fields",
+        ],
+        dict[str, object],
     ]
 ]:
     """Read each retained original once; a current stock fact is not a TTM operand.
@@ -1166,8 +1174,15 @@ def read_edinet_pair_research(
         or verified(sources.annual) is None
     ):
         return
+    # Cache the preceding annual's decoded cells only when raw fields were
+    # requested, reusing the same selected-source reader and fixed archive.
+    annual_reader = (
+        SelectedEdinetResearchReader(archives, sources.annual.doc_id)
+        if prior_annual_requests or prior_annual_labels
+        else reader
+    )
     a = _periods(
-        reader.read(sources.annual.doc_id),
+        annual_reader.read(sources.annual.doc_id),
         ticker,
         sources.annual,
         annual=True,
@@ -1245,3 +1260,19 @@ def read_edinet_pair_research(
             ],
         },
     )
+    if prior_annual_requests or prior_annual_labels:
+        fields = read_selected_edinet_fields(
+            ticker,
+            annual_reader,
+            doc_id=sources.annual.doc_id,
+            document_type="120",
+            submitted_at=sources.annual.submitted_at,
+            expected_period=(fy.start, fy.end),
+            basis=basis,
+            cutoff=cutoff,
+            requests=prior_annual_requests,
+            pinned_source=sources.annual,
+            labels=prior_annual_labels,
+        )
+        if fields is not None:
+            yield "prior_annual_source_fields", fields
