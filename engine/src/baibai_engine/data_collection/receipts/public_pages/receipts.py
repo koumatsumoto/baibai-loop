@@ -118,37 +118,6 @@ def snapshot_response_row(response: EquityWebSourceResponse) -> tuple[object, ..
     )
 
 
-def insert_response(conn: sqlite3.Connection, response: EquityWebSourceResponse) -> None:
-    """Insert one validated original into the caller's open transaction."""
-    if response.parent_receipt_id is not None:
-        parent = conn.execute(
-            "SELECT attempt_id, source, requested_ticker, role "
-            "FROM equity_web_source_responses WHERE receipt_id=?",
-            (response.parent_receipt_id,),
-        ).fetchone()
-        if parent != (
-            response.attempt_id,
-            response.source,
-            response.requested_ticker,
-            "page",
-        ):
-            raise EquityWebReceiptError("iframe parent must be the same attempt's page")
-    existing = conn.execute(
-        "SELECT source, requested_ticker FROM equity_web_source_responses "
-        "WHERE attempt_id=? LIMIT 1",
-        (response.attempt_id,),
-    ).fetchone()
-    if existing is not None and existing != (response.source, response.requested_ticker):
-        raise EquityWebReceiptError("attempt already belongs to another source or ticker")
-    conn.execute(
-        "INSERT INTO equity_web_source_responses("
-        "receipt_id, attempt_id, source, requested_ticker, role, parent_receipt_id, "
-        "requested_url, received_at_utc, received_on, selected_encoding, body_gzip) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        snapshot_response_row(response),
-    )
-
-
 def read_responses(
     conn: sqlite3.Connection, receipt_ids: Sequence[str]
 ) -> tuple[EquityWebSourceResponse, ...]:

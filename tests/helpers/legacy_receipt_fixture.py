@@ -14,14 +14,11 @@ from baibai_engine.data_collection.receipts.public_pages.contract import (
     EQUITY_WEB_RECEIPT_HEADERS_DDL,
     EQUITY_WEB_SOURCE_RESPONSES_DDL,
 )
-from baibai_engine.data_collection.receipts.public_pages.receipts import (
-    insert_response,
-    validate_response,
-)
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.sqlite.source_cache import schema
 from baibai_jobs.publication import policy, snapshot_release
 from baibai_jobs.publication.datasets import LAKE_DATASETS
+from tests.helpers.external_assessment_responses import seed_original_row
 
 LEGACY_CATALOG = {
     name: dataset for name, dataset in LAKE_DATASETS.items() if name != "equity_web.receipt_headers"
@@ -58,6 +55,5 @@ def seed_legacy_responses(path, responses) -> int:
             raise ValueError("historical receipt fixture requires v58")
         conn.execute("PRAGMA foreign_keys=ON")
         for response in sorted(responses, key=lambda item: item.role == "iframe"):
-            validate_response(response)
-            insert_response(conn, response)
+            seed_original_row(conn, response)
     return len(responses)

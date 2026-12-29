@@ -11,7 +11,7 @@ from baibai_engine.data_collection.receipts.public_pages.models import (
     Source,
 )
 from baibai_engine.data_collection.receipts.public_pages.receipts import (
-    insert_response,
+    snapshot_response_row,
     validate_response,
 )
 
@@ -42,9 +42,17 @@ def response(
     )
 
 
+def seed_original_row(conn, original):
+    """Seed a finite physical fixture, not the retired SQLite intake owner."""
+    validate_response(original)
+    conn.execute(
+        "INSERT INTO equity_web_source_responses VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        snapshot_response_row(original),
+    )
+
+
 def seed_response(conn, **fields):
     original = EquityWebSourceResponse(receipt_id=str(uuid.uuid4()), **fields)
-    validate_response(original)
     with conn:
-        insert_response(conn, original)
+        seed_original_row(conn, original)
     return original.receipt_id
