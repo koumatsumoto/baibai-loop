@@ -75,7 +75,7 @@ class OneFactorAlternative(_Record):
 
 
 class CashRecoverySensitivity(_Record):
-    """Temporary lower cash on the base owner's cash basis, not a recovery forecast."""
+    """Flat depressed cash, then restored annual cash followed by mature growth."""
 
     depressed_annual_owner_cash: _Nonnegative
     depressed_cash_assumption: NonEmptyStr
@@ -134,10 +134,8 @@ class OwnerCashSensitivityInput(_Record):
         if len({case.label for case in self.alternatives}) != len(self.alternatives):
             raise ValueError("alternative labels must be unique")
         if recovery := self.cash_recovery:
-            if self.terms.perpetual_growth_fraction != 0:
-                raise ValueError(
-                    "cash recovery sensitivity requires explicit zero perpetual growth"
-                )
+            if self.terms.perpetual_growth_fraction < 0:
+                raise ValueError("cash recovery sensitivity requires nonnegative mature growth")
             if recovery.depressed_annual_owner_cash >= self.terms.next_annual_owner_cash:
                 raise ValueError("depressed cash must be lower than recovered base cash")
             if len(set(recovery.depressed_years)) != len(recovery.depressed_years):
@@ -341,7 +339,11 @@ def _cash_recovery(
     rate = terms.terminal_required_return_fraction
     capital = terms.terminal_net_capital
     shares = inputs.terminal_original_share_equivalent_count
-    normal = terms.next_annual_owner_cash / rate + capital
+    growth = terms.perpetual_growth_fraction
+    spread = rate - growth if growth else rate
+    # Restore C in the first year after the flat low-cash period, then grow at g.
+    # No catch-up for growth foregone during the depression.
+    normal = terms.next_annual_owner_cash / spread + capital
     permanent = recovery.depressed_annual_owner_cash / rate + capital
     discount = inputs.equity_discount
     discount_factor = (1 + discount.annual_fraction) ** years if discount is not None else None

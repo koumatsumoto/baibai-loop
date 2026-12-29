@@ -397,6 +397,93 @@ def test_recovery_duration_limit_exact_endpoints_and_adjacent_years(price, state
     )
 
 
+def test_recovery_starts_mature_growth_after_flat_depressed_years_without_catchup():
+    inputs = _recovery_inputs("4")
+    inputs["terms"]["perpetual_growth_fraction"] = ".2"
+    result = _calculate(inputs)
+    recovery = result["cash_recovery"]
+    assert _d(recovery["immediate_recovery"], "terminal_value_per_original_share") == Decimal(
+        "12.5"
+    )
+    assert _d(recovery["permanent_depressed_cash"], "terminal_value_per_original_share") == 2
+    assert [
+        _d(case, "terminal_value_per_original_share")
+        for case in recovery["finite_depressed_cash_cases"]
+    ] == [Decimal("7.25"), Decimal("4.625"), Decimal("3.3125"), Decimal("2.65625")]
+    assert recovery["target_d0_return_duration_limit"]["maximum_complete_depressed_years"] == 2
+    assert (
+        recovery["immediate_recovery"]["terminal_value_per_original_share"]
+        == result["base"]["terminal_value_per_original_share"]
+    )
+
+
+def test_3916_temporary_depression_with_mature_growth_changes_hurdle(tmp_path, capsys):
+    # Fixed 12/28 JPX regular close; Q1 ordinary shares plus completed RS disposal.
+    # The FY owner cash after reinvestment and the surplus and rates are assumptions,
+    # not a new report or an actual future outcome.
+    inputs = _recovery_inputs(
+        price="1221", capital="2500000000", depressed_cash="2000000000", trial_years=(1, 2, 3)
+    )
+    inputs.update(
+        ticker="3916",
+        quote_date="2026-12-28",
+        as_of="2026-12-29",
+        terminal_original_share_equivalent_count="29500691",
+        buy_fee_bps="30",
+        sell_fee_bps="30",
+        target_period_d0_return_fraction=".00595",
+        equity_discount={"annual_fraction": ".08", "basis": "separate current-price sensitivity"},
+        conditional_distribution={
+            "amount_per_original_share": "21",
+            "eligibility_basis": "conditional June 2027 entitlement; not included in K",
+        },
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash="2350000000",
+        terminal_required_return_fraction=".085",
+        perpetual_growth_fraction=".02",
+        cash_basis="FY2025/26 statutory owner cash after investment and working capital adjustment",
+        growth_basis="hypothetical maturity growth after the low years, no catch-up",
+    )
+    source = tmp_path / "research.json"
+    content = json.dumps(inputs)
+    source.write_text(content, encoding="utf-8")
+    assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(source)]) == 0
+    assert source.read_text(encoding="utf-8") == content
+    result = json.loads(capsys.readouterr().out)
+    recovery = result["cash_recovery"]
+    with localcontext() as ctx:
+        ctx.prec = 50
+        r, g = Decimal(".085"), Decimal(".02")
+        c, low, k = map(Decimal, ("2350000000", "2000000000", "2500000000"))
+        n, p = Decimal("29500691"), Decimal("1221")
+        buy, sell = Decimal("1.003"), Decimal(".997")
+        for years, case in enumerate(recovery["finite_depressed_cash_cases"], start=1):
+            # Direct discounted annual cash sum; no geometric interpolation oracle,
+            # no additional capital and no compounding during low years.
+            terminal = (
+                k
+                + sum(low / (1 + r) ** year for year in range(1, years + 1))
+                + c / (r - g) / (1 + r) ** years
+            ) / n
+            assert _d(case, "terminal_value_per_original_share").quantize(
+                Decimal(".000001")
+            ) == terminal.quantize(Decimal(".000001"))
+            assert _d(case, "d0_return_fraction_after_fees").quantize(Decimal(".000001")) == (
+                terminal * sell / (p * buy) - 1
+            ).quantize(Decimal(".000001"))
+            assert _d(case, "conditional_distribution_return_fraction_after_fees").quantize(
+                Decimal(".000001")
+            ) == ((terminal * sell + 21) / (p * buy) - 1).quantize(Decimal(".000001"))
+    cases = recovery["finite_depressed_cash_cases"]
+    assert _d(cases[1], "d0_return_fraction_after_fees") > Decimal(".00595")
+    assert _d(cases[2], "d0_return_fraction_after_fees") < Decimal(".00595")
+    assert recovery["target_d0_return_duration_limit"]["maximum_complete_depressed_years"] == 2
+    assert recovery["current_price_parity_d0_duration_limit"]["state"] == (
+        "even_immediate_recovery_misses_hurdle"
+    )
+
+
 def test_recovery_keeps_negative_one_time_capital_and_zero_residual_distinct():
     recovery = _calculate(_recovery_inputs("1", "-3"))["cash_recovery"]
     assert _d(recovery["finite_depressed_cash_cases"][1], "terminal_value_per_original_share") == 1
@@ -567,10 +654,10 @@ def test_recovery_only_accepts_lower_cash_in_the_existing_basis_and_full_years(f
         _calculate(inputs)
 
 
-def test_recovery_requires_zero_perpetual_growth_and_omitting_it_preserves_wire():
+def test_recovery_rejects_negative_mature_growth_and_omitting_it_preserves_wire():
     inputs = _recovery_inputs()
-    inputs["terms"]["perpetual_growth_fraction"] = ".01"
-    with pytest.raises(ValidationError, match="requires explicit zero perpetual growth"):
+    inputs["terms"]["perpetual_growth_fraction"] = "-.01"
+    with pytest.raises(ValidationError, match="requires nonnegative mature growth"):
         _calculate(inputs)
     del inputs["cash_recovery"]
     assert "cash_recovery" not in OwnerCashSensitivityInput.model_validate(inputs).model_dump(
