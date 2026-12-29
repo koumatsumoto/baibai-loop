@@ -11,7 +11,9 @@ import pytest
 from baibai_engine.cli.assessment_calculation import main
 from baibai_engine.investment_judgment.stock_assessment.capital_replacement import (
     CapitalReplacementInput,
+    HoldingCashInput,
     calculate_capital_replacement,
+    calculate_holding_cash,
 )
 from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
 
@@ -513,4 +515,197 @@ def test_cli_uses_exact_reviewed_inputs_without_rewriting_them(tmp_path, capsys)
     invalid["assessment"]["quote_price"] = "1"
     paths[1].write_text(json.dumps(invalid), encoding="utf-8")
     assert main(["--capital-replacement", str(input_path)]) == 2
+    assert "exact reviewed" in capsys.readouterr().err
+
+
+def _hold_terms(**overrides):
+    payload = {
+        "holding_reviewed": "old.json",
+        "comparison_known_at": "2026-12-27T09:00:00Z",
+        "holding_quantity": 100,
+        "additional_cash": "100000",
+        "sell_now_bps": "30",
+        "terminal_sale_bps": "30",
+    }
+    payload.update(overrides)
+    return HoldingCashInput.model_validate(payload)
+
+
+@pytest.mark.parametrize("rate", ["0", ".02", "-.05"])
+def test_one_holding_matches_both_cash_branches_of_replacement(rate):
+    old, new = _pair()
+    tax = {
+        "holding_acquisition_basis_per_share": "1500",
+        "gain_rate_fraction": ".2",
+        "distribution_rate_fraction": ".25",
+        "cash_positive_return_rate_fraction": ".1",
+    }
+    common = dict(
+        cash_period_return_fraction=rate,
+        sell_now_bps="20",
+        terminal_sale_bps="30",
+        tax_sensitivity=tax,
+    )
+    result = calculate_holding_cash(
+        _hold_terms(
+            **common,
+            conditional_distributions=[
+                {
+                    "holding_label": "Old ongoing",
+                    "holding_per_share": "40",
+                    "eligibility_basis": "Only if received by the horizon",
+                }
+            ],
+        ),
+        old,
+    )
+    both = calculate_capital_replacement(_terms(**common), old, new)
+    assert result["holding"] == both["holding"]
+    assert result["cash_return_period_days"] == both["cash_return_period_days"]
+    assert "replacement" not in result
+    for branch in ("pretax", "tax_sensitivity"):
+        single, paired = result[branch], both[branch]
+        for key in (
+            "cash_period_return_fraction",
+            "cash_if_sold_now",
+            "cash_terminal_value",
+            "holding_additional_cash_terminal_value",
+        ):
+            assert single[key] == paired[key]
+        for left, right in zip(single["cases"], paired["cases"], strict=True):
+            assert left["holding_label"] == right["holding_label"]
+            assert ("conditional_distributions" in left) == ("conditional_distributions" in right)
+            for kind in ("d0", "conditional_distributions"):
+                if kind in left:
+                    assert left[kind] == {
+                        key: value
+                        for key, value in right[kind].items()
+                        if key.startswith("holding_")
+                    }
+
+
+def test_original_7614_9414_cases_require_no_matched_replacement():
+    # Published case values, synthetic review identities. Different quote dates
+    # cannot be paired, but each original assessment supports a separate comparison.
+    old = _reviewed(
+        "7614",
+        "1540",
+        [("Weak", "1145.54", "36"), ("Center", "1712.16", "36")],
+        quote_date="2026-12-17",
+        as_of="2026-12-17",
+        horizon_end="2027-06-30",
+    )
+    new = _reviewed(
+        "9414",
+        "983",
+        [("Weak", "901.84", "0"), ("Reference", "1001.66", "0")],
+        quote_date="2026-12-22",
+        as_of="2026-12-23",
+        horizon_end="2027-06-30",
+    )
+    with pytest.raises(ValueError, match="matching market"):
+        calculate_capital_replacement(_terms(), old, new)
+    for original, expected in (
+        (old, ["-39788.276", "16703.738"]),
+        (new, ["-8385.6673", "1566.3867"]),
+    ):
+        result = calculate_holding_cash(
+            _hold_terms(additional_cash="0", cash_period_return_fraction=".003"), original
+        )
+        assert len(result["pretax"]["cases"]) == 2
+        for row, value in zip(result["pretax"]["cases"], expected, strict=True):
+            assert Decimal(row["d0"]["holding_difference_vs_cash"]) == Decimal(value)
+            assert "conditional_distributions" not in row
+
+
+def test_holding_cash_no_sunk_cost_or_assumed_dividend_and_cash_hurdle():
+    # Illustrative entry proximity, not a revised official quote or decision.
+    old = _reviewed("1111", "999", [("Reference", "1001.66", "20")])
+    base = _hold_terms(additional_cash="0")
+    no_interest = calculate_holding_cash(base, old)["pretax"]["cases"][0]["d0"]
+    assert Decimal(no_interest["holding_difference_vs_cash"]) == Decimal("265.202")
+    terms = _hold_terms(
+        additional_cash="0",
+        cash_period_return_fraction=".003",
+        conditional_distributions=[
+            {
+                "holding_label": "Reference",
+                "holding_per_share": "20",
+                "eligibility_basis": "Only if held through record and paid by horizon",
+            }
+        ],
+    )
+    row = calculate_holding_cash(terms, old)["pretax"]["cases"][0]
+    assert Decimal(row["d0"]["holding_difference_vs_cash"]) == Decimal("-33.5989")
+    assert Decimal(row["conditional_distributions"]["holding_difference_vs_cash"]) == Decimal(
+        "1966.4011"
+    )
+
+
+@pytest.mark.parametrize(
+    ("labels", "amount", "error"),
+    [
+        (["Unknown"], "0", "exactly one"),
+        (["Old ongoing", "Old ongoing"], "40", "must be unique"),
+        (["Old ongoing"], "41", "cannot exceed"),
+    ],
+)
+def test_conditional_holding_cash_distributions_are_explicit_and_bounded(labels, amount, error):
+    old, _ = _pair()
+    terms = _hold_terms(
+        conditional_distributions=[
+            {
+                "holding_label": label,
+                "holding_per_share": amount,
+                "eligibility_basis": "Conditional",
+            }
+            for label in labels
+        ]
+    )
+    with pytest.raises(ValueError, match=error):
+        calculate_holding_cash(terms, old)
+
+
+def test_holding_cash_rejects_missing_scenarios_and_future_knowledge_and_missing_cash_tax():
+    old, _ = _pair()
+    no_cases = _reviewed("3333", "100", [])
+    with pytest.raises(ValueError, match="at least one original scenario"):
+        calculate_holding_cash(_hold_terms(), no_cases)
+    with pytest.raises(ValueError, match="comparison cutoff"):
+        calculate_holding_cash(_hold_terms(comparison_known_at="2026-12-27T08:32:59Z"), old)
+    with pytest.raises(ValueError, match="precede the assessment horizon"):
+        calculate_holding_cash(_hold_terms(comparison_known_at="2027-12-31T00:00:00Z"), old)
+    with pytest.raises(ValueError, match="explicit cash tax sensitivity rate"):
+        calculate_holding_cash(
+            _hold_terms(
+                cash_period_return_fraction=".02",
+                tax_sensitivity={
+                    "holding_acquisition_basis_per_share": "1500",
+                    "gain_rate_fraction": ".2",
+                    "distribution_rate_fraction": ".25",
+                },
+            ),
+            old,
+        )
+    with pytest.raises(ValueError, match="replacement"):
+        _hold_terms(replacement_reviewed="should-not-read.json")
+
+
+def test_holding_cash_cli_reads_one_exact_reviewed_file(tmp_path, capsys):
+    old, _ = _pair()
+    reviewed_path = tmp_path / "old.json"
+    reviewed_path.write_text(old.model_dump_json(), encoding="utf-8")
+    params = tmp_path / "input.json"
+    terms = _hold_terms(cash_period_return_fraction=".003")
+    params.write_text(terms.model_dump_json(), encoding="utf-8")
+    original = [reviewed_path.read_bytes(), params.read_bytes()]
+    assert main(["--holding-cash", str(params)]) == 0
+    assert json.loads(capsys.readouterr().out) == calculate_holding_cash(terms, old)
+    assert original == [reviewed_path.read_bytes(), params.read_bytes()]
+    assert main(["--holding-cash", str(params), "--capital-replacement", "unused.json"]) == 2
+    assert "exactly one" in capsys.readouterr().err
+    tampered = deepcopy(old.model_dump(mode="json"))
+    tampered["assessment"]["quote_price"] = "1"
+    reviewed_path.write_text(json.dumps(tampered), encoding="utf-8")
+    assert main(["--holding-cash", str(params)]) == 2
     assert "exact reviewed" in capsys.readouterr().err

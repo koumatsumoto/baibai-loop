@@ -17,7 +17,9 @@ from baibai_engine.investment_judgment.stock_assessment.calculation import (
 )
 from baibai_engine.investment_judgment.stock_assessment.capital_replacement import (
     CapitalReplacementInput,
+    HoldingCashInput,
     calculate_capital_replacement,
+    calculate_holding_cash,
 )
 from baibai_engine.investment_judgment.stock_assessment.cash_share_cb import (
     CashShareCBInput,
@@ -68,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--owner-cash-stress-comparison",
         type=Path,
         help="Compare common owner-cash stresses on reference cases (JPY/USD, YAML/JSON)",
+    )
+    parser.add_argument(
+        "--holding-cash",
+        type=Path,
+        help="Read-only comparison of one reviewed holding and cash (YAML/JSON)",
     )
     parser.add_argument(
         "--capital-replacement",
@@ -231,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         args.earnings_sensitivity,
         args.owner_cash_sensitivity,
         args.owner_cash_stress_comparison,
+        args.holding_cash,
         args.capital_replacement,
     )
     fees = args.opportunity_fees
@@ -250,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "error: supply exactly one of inputs, --cash-share-cb, --earnings-sensitivity "
             "or --owner-cash-sensitivity or --owner-cash-stress-comparison "
-            "or --capital-replacement or --opportunity-fees",
+            "or --holding-cash or --capital-replacement or --opportunity-fees",
             file=sys.stderr,
         )
         return 2
@@ -272,6 +280,10 @@ def main(argv: list[str] | None = None) -> int:
                 result = calculate_earnings_sensitivity(
                     EarningsSensitivityInput.model_validate(raw)
                 )
+            elif args.holding_cash is not None:
+                hold_terms = HoldingCashInput.model_validate(raw)
+                holding = _read_reviewed(path.parent / hold_terms.holding_reviewed)
+                result = calculate_holding_cash(hold_terms, holding)
             elif args.capital_replacement is not None:
                 terms = CapitalReplacementInput.model_validate(raw)
                 holding = _read_reviewed(path.parent / terms.holding_reviewed)
