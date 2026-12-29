@@ -5,6 +5,7 @@ import { formatGroupedDecimal } from '../lib/format'
 import { pnlTone, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { cn } from '../lib/utils'
 import { NumericText } from './NumericText'
+import { PortfolioResearchLink } from './PortfolioSecurityIdentity'
 import { PctBadge } from './PctBadge'
 import { YenAmount } from './YenAmount'
 import { Badge } from './ui/badge'
@@ -37,8 +38,10 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                     <dt className="sr-only">銘柄</dt>
                     <dd className="grid min-w-0 justify-items-start gap-1">
                       <Badge className={pnlTone(buy ? null : item.gross_pnl_yen)} variant="outline">{TRADE_SIDE_LABELS[item.side]}</Badge>
-                      <span className="type-heading text-foreground">{item.company_name || item.ticker}</span>
-                      {item.company_name && <span className="type-meta type-numeric text-muted-foreground">{item.ticker}</span>}
+                      <PortfolioResearchLink ticker={item.ticker} className="gap-1">
+                        <span className="type-heading text-foreground underline decoration-muted-foreground underline-offset-2">{item.company_name || item.ticker}</span>
+                        {item.company_name && <span className="type-meta type-numeric text-muted-foreground">{item.ticker}</span>}
+                      </PortfolioResearchLink>
                     </dd>
                   </div>
                   <ExecutionMetric label={`${TRADE_SIDE_LABELS[item.side]}単価`}><NumericText className="font-medium" text={`${formatGroupedDecimal(item.price_yen)}円`} /></ExecutionMetric>
