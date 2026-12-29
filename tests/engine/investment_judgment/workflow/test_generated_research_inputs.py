@@ -625,7 +625,9 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
             model_id=model.model_id,
             subject=ticker,
             calculation_revision=model.calculation_revision,
-            payload=model.payload,
+            payload={**model.payload, "ticker": ticker}
+            if model.model_id == "external_assessment"
+            else model.payload,
         )
         for ticker in additional_tickers
         for model in saved.models
@@ -770,6 +772,96 @@ def test_native_descriptor_is_compact_in_research_and_refers_to_exact_generation
         exact = exact[part]
     assert exact == descriptor
     assert hashlib.sha256(canonical_json(exact).encode()).hexdigest() == entry["sha256"]
+
+
+@pytest.mark.parametrize("day_pair", [False, True])
+def test_current_external_assessment_projection_preserves_raw_and_rejects_retired_shape(
+    tmp_path, day_pair
+):
+    from pydantic import ValidationError
+    from tests.helpers.external_assessment_observations import valuation
+    from tests.helpers.model_generation import generation
+
+    from baibai_engine.machine_analysis.generation.runners.external_assessment import (
+        generate_external_assessment,
+    )
+    from baibai_engine.machine_analysis.observations.external_assessments.history import (
+        ModelValuationHistory,
+        MonexGenerationWindow,
+        ObservationHistory,
+        QuantsScoreHistory,
+    )
+    from baibai_engine.machine_analysis.observations.external_assessments.models import (
+        QuantsScoreObservation,
+    )
+
+    fixed = generation()
+    price = valuation(consensus_target=1200.125)
+    quants = QuantsScoreObservation(
+        ticker="1234",
+        fetched_at_utc=price.fetched_at_utc,
+        score_as_of_date=price.snapshot_date,
+        source_url="https://example.invalid/kabumap",
+        parser_version="synthetic-1",
+        growth_score=0,
+    )
+    external = generate_external_assessment(
+        ObservationHistory(
+            ticker="1234",
+            cutoff=fixed.evaluation_time,
+            monex_generation_window=MonexGenerationWindow(
+                as_of=fixed.as_of, received_through=fixed.evaluation_time
+            )
+            if day_pair
+            else None,
+            model_valuations=(ModelValuationHistory(latest=price),),
+            quants_scores=(QuantsScoreHistory(latest=quants),),
+        ),
+        evaluated_at=fixed.evaluation_time,
+    )
+    assert external.method_version == (
+        "same-series-v12-monex-asof-pair" if day_pair else "same-series-v12"
+    )
+    source = GeneratedModel(
+        model_id="external_assessment",
+        subject="1234",
+        calculation_revision=external.method_version,
+        payload=external.model_dump(mode="json"),
+    )
+    fixed = fixed.model_copy(update={"models": (*fixed.models, source)})
+    runs = tmp_path / "runs"
+    publish_generation(fixed, path=runs)
+    saved = read_model_inputs(fixed.generation_id, subjects=("1234",), path=runs)
+    before = saved.model_dump_json()
+    projected = project_generated_inputs(saved)["securities"]["1234"]["models"][
+        "external_assessment"
+    ]
+    assert projected == source.payload
+    assert "tradingview" not in projected
+    projected["model_valuations"][0]["inputs"]["latest"]["consensus_target"] = 999
+    assert saved.model_dump_json() == before
+
+    for changes, reason in (
+        ({"tradingview": {"price": 100}}, "Extra inputs"),
+        ({"method_version": "same-series-v11"}, "unsupported external assessment method_version"),
+    ):
+        retired = source.model_copy(update={"payload": {**source.payload, **changes}})
+        old = saved.model_copy(
+            update={
+                "models": tuple(
+                    retired if model.model_id == "external_assessment" else model
+                    for model in saved.models
+                )
+            }
+        )
+        raw = old.model_dump_json()
+        with pytest.raises(ValidationError, match=reason):
+            project_generated_inputs(old)
+        assert old.model_dump_json() == raw
+    assert (
+        read_model_inputs(fixed.generation_id, subjects=("1234",), path=runs).model_dump_json()
+        == before
+    )
 
 
 def test_market_display_keeps_retained_tradingview_evidence():
