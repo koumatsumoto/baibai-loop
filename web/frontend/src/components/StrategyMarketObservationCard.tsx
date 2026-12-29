@@ -1,4 +1,4 @@
-import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries } from '../api/types'
+import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries, RenovationOrdersSeriesId } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
 import { cn } from '../lib/utils'
 import { NumericText, SvgNumericContent } from './NumericText'
@@ -145,6 +145,34 @@ function ExistingHousingVolume({ observation }: { observation: NonNullable<Marke
   </div>
 }
 
+const RENOVATION_LABELS = {
+  'estat-renovation-orders-housing-association-remodeling': '住宅・管理組合：改装・改修',
+  'estat-renovation-orders-housing-association-repair': '住宅・管理組合：維持・修理',
+  'estat-renovation-orders-nonhousing-private-remodeling': '非住宅・民間企業等：改装・改修',
+  'estat-renovation-orders-nonhousing-private-repair': '非住宅・民間企業等：維持・修理',
+} as const satisfies Record<RenovationOrdersSeriesId, string>
+
+function RenovationOrders({ observation }: { observation: NonNullable<MarketObservation['renovation_orders']> }) {
+  return <div className="grid min-w-0 gap-2">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <div className="grid gap-0.5">
+        <h3 className="type-heading">リフォーム・修繕受注額</h3>
+        <time className="type-meta text-muted-foreground" dateTime={observation.latest_quarter}>{quarterLabel(observation.latest_quarter)}</time>
+      </div>
+      <span className="type-meta text-muted-foreground">前年同期比</span>
+    </div>
+    <dl className="grid gap-2">
+      {observation.series.map(item => <div key={item.series_id} className="flex min-w-0 items-baseline justify-between gap-x-2 type-meta">
+        <dt className="min-w-0 text-muted-foreground">{RENOVATION_LABELS[item.series_id]}</dt>
+        {item.latest ? <dd className="flex shrink-0 items-baseline gap-2 text-right">
+          <span className="text-muted-foreground"><NumericText text={formatGroupedDecimal(String(item.latest.value))} />億円</span>
+          <span className="min-w-[4.5rem]">{item.year_on_year_pct === null ? '未確認' : <NumericText className="type-heading text-foreground" text={formatPct(item.year_on_year_pct, { sign: true })} />}</span>
+        </dd> : <dd className="shrink-0 text-muted-foreground">未観測</dd>}
+      </div>)}
+    </dl>
+  </div>
+}
+
 function ResidentialPrice({ observation }: { observation: NonNullable<MarketObservation['residential_price']> }) {
   const { latest: point, year_on_year_pct: yoy } = observation
   return <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -175,16 +203,20 @@ function NewLoanRate({ observation }: { observation: NonNullable<MarketObservati
 export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {
   const [consumption, call, jgb] = observation.series
   const hasRates = call.points.length > 0 || jgb.points.length > 0
-  const { housing_starts: housing, existing_housing_volume: existingVolume, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison } = observation
+  const { housing_starts: housing, existing_housing_volume: existingVolume, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison, renovation_orders: renovation } = observation
   const householdLatest = householdComparison && latest(householdComparison.household)
   const existingVolumeVisible = existingVolume?.series.some(item => item.latest !== null) ?? false
   const housingReceipt = housing && [...housing.latest.months, ...(housing.previous_year?.months ?? [])]
     .reduce((latest, point) => Date.parse(point.received_at) > Date.parse(latest) ? point.received_at : latest, housing.latest.months[0].received_at)
-  if (!housing && !existingVolumeVisible && !property && !loans && observation.series.every(item => item.points.length === 0)) return null
+  const renovationReceipt = renovation?.series.flatMap(item => [item.latest, item.previous_year])
+    .flatMap(point => point ? [point.received_at] : [])
+    .reduce((latest, receipt) => Date.parse(receipt) > Date.parse(latest) ? receipt : latest)
+  if (!housing && !existingVolumeVisible && !property && !loans && !renovation && observation.series.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" hint={<div className="grid gap-2">
     <p>現在保存している原典の観測値です。2027年の景気想定とは別で、将来の予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
     {existingVolume && <p>国交省の既存住宅販売量指数は、個人の取得登記に基づく既存住宅取引量の季調指数（2010年平均＝100）です。同じ公表版の最新連続3か月平均を前年同期平均と比べます。標本件数・取引価格・前期比ではなく、欠測は補いません。</p>}
+    {renovation && <p>国交省・建築物リフォーム・リニューアル調査（e-Stat）の工事種類・発注者別の全国・名目・非季調の受注額です。同じ四半期の原数値（億円）を比較し、公表増減率と丸めにより異なる場合があります。標本調査の受注額で、完成工事高や企業の売上・長期傾向を示すものではありません。</p>}
     {householdComparison && <p>世帯消費動向指数（CTIミクロ）は総世帯一世帯当たりの実質消費支出・季調値（2025年＝100）です。世帯数の変化を含む総消費や供給側の消費活動指数とは異なります。図は最初の共通観測月を100とした変化で、異なる原指数の水準は比較しません。最新の共通終了月までの連続3か月平均と、その直前3か月平均を比較し、欠測は補いません。</p>}
     <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
     {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
@@ -196,13 +228,14 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
     {householdLatest && <p>総務省・CTIミクロ（e-Stat）：原指数 {indexNumber.format(householdLatest.value)}（<time dateTime={householdLatest.observed_at}>{monthLabel(householdLatest.observed_at)}</time>）、比較範囲の最新観測の保存受領 <time dateTime={householdLatest.received_at}>{formatJstDateTime(householdLatest.received_at)}</time></p>}
     {housingReceipt && <p>国交省・住宅着工統計（e-Stat）：表示期間中の最終保存受領 <time dateTime={housingReceipt}>{formatJstDateTime(housingReceipt)}</time></p>}
     {existingVolume && <p>国交省・既存住宅販売量指数：公表 <time dateTime={existingVolume.published_on}>{existingVolume.published_on}</time>、保存受領 <time dateTime={existingVolume.received_at}>{formatJstDateTime(existingVolume.received_at)}</time>。</p>}
+    {renovationReceipt && <p>国交省・建築物リフォーム・リニューアル調査：表示期間中の最終保存受領 <time dateTime={renovationReceipt}>{formatJstDateTime(renovationReceipt)}</time></p>}
     {property && <p>BIS・住宅価格指数：最新観測の保存受領 <time dateTime={property.latest.received_at}>{formatJstDateTime(property.latest.received_at)}</time></p>}
     {loans && <p>日銀・新規長期貸出約定平均金利：最新観測の保存受領 <time dateTime={loans.latest.received_at}>{formatJstDateTime(loans.latest.received_at)}</time></p>}
     <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4 divide-y">
       {consumption.points.length > 0 && <Consumption activity={consumption} comparison={householdComparison} />}
-      {(housing || existingVolumeVisible || property) && <div className="grid min-w-0 gap-3 pb-3"><Housing observation={housing} />{existingVolume && <ExistingHousingVolume observation={existingVolume} />}{property && <ResidentialPrice observation={property} />}</div>}
+      {(housing || existingVolumeVisible || property || renovation) && <div className="grid min-w-0 gap-3 pb-3"><Housing observation={housing} />{existingVolume && <ExistingHousingVolume observation={existingVolume} />}{property && <ResidentialPrice observation={property} />}{renovation && <RenovationOrders observation={renovation} />}</div>}
       {(hasRates || loans) && <div className="grid min-w-0 gap-2">
         <h3 className="type-heading">金利</h3>
         {hasRates && <>
