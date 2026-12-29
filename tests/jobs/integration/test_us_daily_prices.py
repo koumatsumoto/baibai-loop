@@ -6,20 +6,30 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
-from tests.jobs.integration.test_us_daily_plan import _CUTOFF, _FRI, _MON, _attach, _store
+from tests.helpers.us_daily_capture import collect_fixture_us_daily_prices
+from tests.helpers.us_research_admission import observe_alpaca_us
+from tests.jobs.integration.test_us_daily_plan import _CUTOFF, _ESTABLISHED, _FRI, _MON
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS, BarsResponse
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarResponse,
     read_paper_us_calendar,
 )
-from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 
 _ATTEMPT = UUID("10000000-0000-0000-0000-000000000001")
 _CALENDAR_ROWS = (
     {"date": _FRI.isoformat(), "open": "09:30", "close": "13:00"},
     {"date": _MON.isoformat(), "open": "09:30", "close": "16:00"},
 )
+
+
+def _current_alpaca_roster():
+    assets = tuple(
+        (("XNYS" if symbol == "BRK.B" else "XNAS", symbol), number)
+        for number, symbol in enumerate(_ESTABLISHED, start=1)
+    )
+    prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
+    return observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
 
 
 def _calendar(*, arrived=_CUTOFF, rows=_CALENDAR_ROWS, start=_FRI, end=_MON, status=200):
@@ -43,7 +53,7 @@ def _response(body, *, status=200, arrived=_CUTOFF):
 
 def _run(current, transport, *, begun=_CUTOFF, calendar=None):
     clock = iter([begun, *([begun + timedelta(minutes=1)] * 3)])
-    return collect_current_us_daily_prices(
+    return collect_fixture_us_daily_prices(
         current,
         _calendar() if calendar is None else calendar,
         attempt_id=_ATTEMPT,
@@ -53,7 +63,7 @@ def _run(current, transport, *, begun=_CUTOFF, calendar=None):
 
 
 def test_collects_whole_current_universe_through_exact_sip_batches_and_last_page():
-    current = _attach(_store())
+    current = _current_alpaca_roster()
     requests = []
 
     def get(url):
@@ -101,12 +111,12 @@ def test_same_ny_day_is_selected_only_after_its_regular_close():
         assert query["start"] == query["end"] == [_MON.isoformat()]
         return _response(_payload(query["symbols"][0].split(","), day=_MON), arrived=clock)
 
-    result = _run(_attach(_store()), get, begun=clock)
+    result = _run(_current_alpaca_roster(), get, begun=clock)
     assert result is not None
     assert result.fully_observed
     assert result.plan.price_session == _MON
-    assert ("XNAS", "WMT") in {target.listing_key for target, _ in result.observations}
-    assert len(result.observations) == 2 * MAX_SYMBOLS + 5
+    assert tuple(target.listing_key[1] for target, _ in result.observations) == _ESTABLISHED
+    assert len(result.observations) == 2 * MAX_SYMBOLS + 2
 
 
 @pytest.mark.parametrize(
@@ -121,12 +131,14 @@ def test_same_ny_day_is_selected_only_after_its_regular_close():
 )
 def test_no_requests_when_calendar_is_closed_not_yet_known_or_has_no_closed_session(calendar):
     assert (
-        _run(_attach(_store()), lambda _: pytest.fail("unexpected SIP GET"), calendar=calendar)
+        _run(
+            _current_alpaca_roster(), lambda _: pytest.fail("unexpected SIP GET"), calendar=calendar
+        )
         is None
     )
 
 
-def test_no_requests_when_complete_broker_scope_is_not_pinned():
+def test_no_requests_when_current_alpaca_scope_is_not_pinned():
     assert _run(None, lambda _: pytest.fail("unexpected SIP GET")) is None
 
 
@@ -138,7 +150,7 @@ def test_global_entitlement_or_quota_failure_does_not_repeat_for_remaining_batch
         calls.append(url)
         return _response({}, status=status)
 
-    result = _run(_attach(_store()), get)
+    result = _run(_current_alpaca_roster(), get)
     assert result is not None
     assert not result.fully_observed
     assert len(calls) == 1
@@ -164,7 +176,7 @@ def test_complete_missing_and_failed_chain_and_valid_other_batch_remain_distinct
             return _response({}, status=503)
         return _response(_payload(symbols))
 
-    result = _run(_attach(_store()), get)
+    result = _run(_current_alpaca_roster(), get)
     assert result is not None
     assert not result.fully_observed
     first, second, last = [item.coverage for item in result.receipts]
@@ -187,7 +199,7 @@ def test_receipts_outside_the_actual_run_are_unverified_not_available(offset):
         symbols = parse_qs(urlsplit(url).query)["symbols"][0].split(",")
         return _response(_payload(symbols), arrived=_CUTOFF + offset)
 
-    result = _run(_attach(_store()), get)
+    result = _run(_current_alpaca_roster(), get)
     assert result is not None
     assert not result.fully_observed
     assert not result.observations

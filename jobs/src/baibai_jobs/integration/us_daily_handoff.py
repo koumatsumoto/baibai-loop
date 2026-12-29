@@ -30,7 +30,6 @@ from baibai_engine.data_collection.transport.http import (
     wait_for_read_retry,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    ALPACA_ASSETS_SOURCE,
     LISTING_MASTER_MAX_BYTES,
     decode_current_listing_market,
 )
@@ -42,7 +41,6 @@ from baibai_jobs.integration.us_daily_plan import (
 )
 from baibai_jobs.integration.us_daily_prices import (
     USDailyPriceCollection,
-    collect_current_us_daily_prices,
     collect_planned_us_daily_prices,
     latest_closed_us_session,
 )
@@ -370,44 +368,28 @@ def acquire_us_daily(
         credentials=credentials, transport=transport, clock=clock, on_receipt=remember
     )
 
-    if current.source == ALPACA_ASSETS_SOURCE:
-        plan = plan_alpaca_current_roster_prices(
-            current, price_session=session.trading_date, closed_at=session.close_at, cutoff=cutoff
+    plan = plan_alpaca_current_roster_prices(
+        current, price_session=session.trading_date, closed_at=session.close_at, cutoff=cutoff
+    )
+    if plan is None:
+        return {"source": _SOURCE, "status": "session_or_scope_unavailable"}
+    collection = collect_planned_us_daily_prices(
+        plan,
+        request_end_at=request_end_at,
+        closed_at=session.close_at,
+        cutoff=cutoff,
+        attempt_id=uuid4(),
+        clock=clock,
+        transport=read_bar_page,
+        wait_and_retry=wait_and_retry,
+    )
+    if current.slice.session < cutoff.astimezone(_NY).date():
+        _LOG.warning(
+            "US SIP handoff uses listing master %s (received %s) for price session %s",
+            current.slice.session,
+            current.received_at.isoformat(),
+            session.trading_date,
         )
-        if plan is None:
-            return {"source": _SOURCE, "status": "session_or_scope_unavailable"}
-        collection = collect_planned_us_daily_prices(
-            plan,
-            request_end_at=request_end_at,
-            closed_at=session.close_at,
-            cutoff=cutoff,
-            attempt_id=uuid4(),
-            clock=clock,
-            transport=read_bar_page,
-            wait_and_retry=wait_and_retry,
-        )
-        if current.slice.session < cutoff.astimezone(_NY).date():
-            _LOG.warning(
-                "US SIP handoff uses listing master %s (received %s) for price session %s",
-                current.slice.session,
-                current.received_at.isoformat(),
-                session.trading_date,
-            )
-    else:
-        candidate = collect_current_us_daily_prices(
-            current,
-            calendar,
-            attempt_id=uuid4(),
-            clock=clock,
-            transport=read_bar_page,
-            wait_and_retry=wait_and_retry,
-            expected_price_session=session.trading_date,
-            session_cutoff=cutoff,
-            request_end_at=request_end_at,
-        )
-        if candidate is None:
-            return {"source": _SOURCE, "status": "session_or_scope_unavailable"}
-        collection = candidate
     return _save(
         directory,
         collection,

@@ -83,10 +83,8 @@ class USDailyPricePlan:
 
 
 def has_us_price_scope(current: CurrentListingMarket | None) -> bool:
-    """Choose a recognized pin before calendar lookup, not price or order eligibility."""
-    return current is not None and (
-        current.source == ALPACA_ASSETS_SOURCE or current.rakuten is not None
-    )
+    """New acquisitions use only the current Alpaca roster, not an old broker pin."""
+    return current is not None and current.source == ALPACA_ASSETS_SOURCE
 
 
 def plan_current_us_daily_prices(
@@ -99,7 +97,7 @@ def plan_current_us_daily_prices(
     price_close_at: datetime | None = None,
     closed_session_pin: bool = False,
 ) -> USDailyPricePlan | None:
-    """Use literal Alpaca targets or independently qualified broker symbols."""
+    """Reproduce a fixed price plan, including an already-saved older broker packet."""
     if closed_session_pin and (current is None or current.source != ALPACA_ASSETS_SOURCE):
         return None
     if current is not None and current.source == ALPACA_ASSETS_SOURCE:

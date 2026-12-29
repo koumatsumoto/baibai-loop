@@ -10,16 +10,17 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx2 import ByteStream, MockTransport, Request, Response
-from tests.helpers.us_research_admission import make_current_us, observe_alpaca_us
+from tests.helpers.us_research_admission import observe_alpaca_us
 from tests.jobs.integration.test_us_daily_plan import (
     _CUTOFF,
-    _ESTABLISHED,
     _FRI,
     _MON,
-    _attach,
-    _store,
 )
-from tests.jobs.integration.test_us_daily_prices import _CALENDAR_ROWS, _payload
+from tests.jobs.integration.test_us_daily_prices import (
+    _CALENDAR_ROWS,
+    _current_alpaca_roster,
+    _payload,
+)
 from tests.tools.test_us_research_report import _draft, _write
 from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_capture
 from tools.experiments.us_research_report import _calendar_proof, _daily_close_proof
@@ -81,7 +82,7 @@ def invoke(tmp_path, monkeypatch, capsys, sip_waits):
     monkeypatch.setenv("APCA_API_BASE_URL", "https://not-the-owner.invalid")
     monkeypatch.setenv("HTTPS_PROXY", "https://untrusted-proxy.invalid")
     pinned = tmp_path / "current.json"
-    pinned.write_bytes(encode_current_listing_master({"US": _attach(_store())}))
+    pinned.write_bytes(encode_current_listing_master({"US": _current_alpaca_roster()}))
     directory = tmp_path / "acquire-output"
     monkeypatch.setattr(us_daily_handoff, "_now", lambda: _CUTOFF)
 
@@ -128,15 +129,6 @@ def invoke(tmp_path, monkeypatch, capsys, sip_waits):
         return result, output, calls, directory, pinned
 
     return run
-
-
-def _current_alpaca_roster():
-    assets = tuple(
-        (("XNYS" if symbol == "BRK.B" else "XNAS", symbol), number)
-        for number, symbol in enumerate(_ESTABLISHED, start=1)
-    )
-    prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
-    return observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
 
 
 def _calendar_only(request):
@@ -311,11 +303,7 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
     )
 
 
-@pytest.mark.parametrize("alpaca_roster", [True, False])
-def test_daily_handoff_restarts_throttled_page_and_keeps_subsequent_batches(
-    invoke, sip_waits, alpaca_roster
-):
-    current = _current_alpaca_roster() if alpaca_roster else None
+def test_daily_handoff_restarts_throttled_page_and_keeps_subsequent_batches(invoke, sip_waits):
     first = True
 
     def receive(request):
@@ -332,7 +320,7 @@ def test_daily_handoff_restarts_throttled_page_and_keeps_subsequent_batches(
             return _whole(request, {}, status=429, fields={"Retry-After": "2"})
         return _whole(request, _payload(symbols))
 
-    code, output, calls, directory, _ = invoke(receive, current=current)
+    code, output, calls, directory, _ = invoke(receive)
     assert code == 0
     assert json.loads(output.out)["received"] == 42
     assert len(calls) == 6
@@ -515,19 +503,20 @@ def _research_roundtrip(
 
 
 @pytest.mark.parametrize(
-    ("clock", "master_day", "admitted"),
+    ("clock", "master_day"),
     [
-        (_SATURDAY_SLOT, _FRI, True),  # Saturday after a shortened Friday.
-        (_SATURDAY_SLOT, _FRI - timedelta(days=2), False),
-        (_CUTOFF, _FRI, False),  # Open Monday before the close needs Monday's universe.
+        (_SATURDAY_SLOT, _FRI),  # Saturday after a shortened Friday.
+        (_SATURDAY_SLOT, _FRI - timedelta(days=2)),
+        (_CUTOFF, _FRI),  # Monday before the close still refers to Friday.
     ],
 )
-def test_raw_daily_uses_the_calendar_to_select_the_listing_session(
-    invoke, monkeypatch, clock, master_day, admitted
+def test_raw_daily_uses_the_closed_calendar_session_independent_of_the_roster_date(
+    invoke, monkeypatch, clock, master_day
 ):
     monkeypatch.setattr(us_daily_handoff, "_now", lambda: clock)
-    current = make_current_us(
-        venue="XNYS", ticker="BRK.B", day=master_day, identity_since=master_day
+    current = observe_alpaca_us(
+        ((("XNYS", "BRK.B"), 1),),
+        at=datetime.combine(master_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=14),
     )
 
     def receive(request):
@@ -537,7 +526,6 @@ def test_raw_daily_uses_the_calendar_to_select_the_listing_session(
             return _whole(
                 request, [row for row in _CALENDAR_ROWS if row["date"] <= query["end"][0]]
             )
-        assert admitted
         assert (query["start"], query["end"], query["adjustment"], query["symbols"]) == (
             [_FRI.isoformat()],
             [_FRI.isoformat()],
@@ -547,14 +535,10 @@ def test_raw_daily_uses_the_calendar_to_select_the_listing_session(
         return _whole(request, _payload(["BRK.B"]))
 
     code, output, calls, directory, _ = invoke(receive, current=current)
-    assert len(calls) == 1 + int(admitted)  # The calendar, then (only for an exact scope) SIP.
-    if not admitted:
-        assert code == 1
-        assert not directory.exists()
-        return
+    assert len(calls) == 2  # Confirm the closed calendar session, then literal SIP.
     assert code == 0
     result = json.loads(output.out)
-    assert (result["asof"], result["listing_session"]) == (_FRI.isoformat(), _FRI.isoformat())
+    assert (result["asof"], result["listing_session"]) == (_FRI.isoformat(), master_day.isoformat())
     assert result["status"] == "complete"
     assert result["received"] == result["expected"] == 1
     calendar = _calendar_proof(directory / "calendar.json")
