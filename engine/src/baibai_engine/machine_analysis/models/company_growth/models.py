@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, FiniteFloat, field_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     AccountingPeriodKey,
@@ -139,18 +139,6 @@ class InputRelease(Contract):
     receipt_cutoff: None = None
 
 
-class ArchivedContext(Contract):
-    status: Literal["not_provided"] = "not_provided"
-    reason: str
-
-
-# A supplied historical note must still be an object; a missing field has no assertion.
-type RecordedContext = Annotated[
-    ArchivedContext | None,
-    BeforeValidator(ArchivedContext.model_validate),
-]
-
-
 class Coverage(Contract):
     status: Literal["unverified"] = "unverified"
     reason: str = "store_local_acquisition_coverage_is_not_bound_to_fixed_release"
@@ -202,8 +190,6 @@ class CompanyGrowth(Contract):
         default=None, exclude_if=lambda value: value is None
     )
     pdf_input_reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    per: RecordedContext = Field(default=None, exclude_if=lambda value: value is None)
-    peer: RecordedContext = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("calculation_method")
     @classmethod
