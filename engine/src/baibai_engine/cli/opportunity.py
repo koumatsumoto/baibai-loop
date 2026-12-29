@@ -82,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="find actual reported labels containing this literal text in an exact context "
         "of the selected retained JP EDINET source",
     )
+    evidence.add_argument(
+        "--edinet-source-prior-annual",
+        action="store_true",
+        help="also look up the requested exact fields/labels in the preceding annual source "
+        "of the same proven retained cash-flow bridge",
+    )
     jp_close = commands.add_parser(
         "retained-jp-close",
         help="read one unadjusted J-Quants close and session prices from a fixed Market store",
@@ -402,6 +408,7 @@ def _edinet_research_evidence(
     include_cash: bool,
     requests: tuple[SourceFieldRequest, ...],
     labels: tuple[SourceLabelRequest, ...],
+    include_prior_annual: bool = False,
     shared_input: _EdinetResearchInput | None = None,
 ) -> dict[str, object]:
     from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
@@ -445,6 +452,7 @@ def _edinet_research_evidence(
         else None
     )
     source_fields = None
+    prior_annual_source_fields = None
     field_reason = (
         "unproven_selected_source_scope" if selected is not None else "no_selected_retained_source"
     )
@@ -556,6 +564,12 @@ def _edinet_research_evidence(
                             basis=basis,
                             cutoff=scope.evaluation_time,
                             reader=reader,
+                            prior_annual_requests=requests
+                            if include_prior_annual and source_fields is not None
+                            else (),
+                            prior_annual_labels=labels
+                            if include_prior_annual and source_fields is not None
+                            else (),
                         ):
                             if kind == "cash_flow":
                                 result = value
@@ -563,6 +577,9 @@ def _edinet_research_evidence(
                                 bounds = value
                             elif kind == "post_period_events_note":
                                 post_period_events_note = value
+                            elif kind == "prior_annual_source_fields":
+                                value["source_selection_at"] = fixed.selected_at.isoformat()
+                                prior_annual_source_fields = value
         except (
             EDINETProviderError,
             LakePublishError,
@@ -617,6 +634,18 @@ def _edinet_research_evidence(
         out["reported_edinet_source_fields"] = source_fields
         if source_fields is None:
             out["edinet_source_fields_unavailable"] = field_reason
+    if include_prior_annual:
+        out["reported_edinet_prior_annual_source_fields"] = prior_annual_source_fields
+        if prior_annual_source_fields is None:
+            out["edinet_prior_annual_source_fields_unavailable"] = (
+                "no_eligible_retained_source_pair"
+                if not pair_eligible
+                else field_reason
+                if source_fields is None
+                else "unproven_prior_annual_source_scope"
+                if result is not None
+                else reason
+            )
     return out
 
 
@@ -641,6 +670,11 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
 
         requests = source_field_requests(args.edinet_source_field)
         labels = source_label_requests(args.edinet_source_label)
+    if args.edinet_source_prior_annual and not (args.edinet_cash_flow and (requests or labels)):
+        raise ValueError(
+            "--edinet-source-prior-annual requires --edinet-cash-flow "
+            "and an exact source field or label"
+        )
     edinet_options = args.edinet_cash_flow or bool(requests or labels)
     subjects = tuple(args.subject)
     requested_models = tuple(args.model)
@@ -730,6 +764,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                     include_cash=args.edinet_cash_flow,
                     requests=requests,
                     labels=labels,
+                    include_prior_annual=args.edinet_source_prior_annual,
                 )
                 if edinet_options
                 else {}
@@ -799,6 +834,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                             include_cash=args.edinet_cash_flow,
                             requests=requests,
                             labels=labels,
+                            include_prior_annual=args.edinet_source_prior_annual,
                             shared_input=shared_input,
                         )
                         if edinet_options
