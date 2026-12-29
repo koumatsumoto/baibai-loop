@@ -17,7 +17,7 @@ def build_current_listings(*, snapshot=ASOF, count=2500):
     from baibai_engine.machine_analysis.observations.stocks.jquants_listing import (
         normalize_jp_listings,
     )
-    from baibai_jobs.integration.listing_master_current import refresh_current_listing_master
+    from baibai_jobs.integration.listing_master_current import refresh_current_jp_listing_master
 
     day = snapshot.isoformat()
     markets = ("PRIME", "standard", "growth", "プライム", "スタンダード", "グロース")
@@ -59,11 +59,9 @@ def build_current_listings(*, snapshot=ASOF, count=2500):
         session=snapshot,
     )
     store = CheckedMemoryR2Store()
-    refresh_current_listing_master(
+    refresh_current_jp_listing_master(
         store,
-        market="JP",
         session=capture.session,
-        source="jquants-equities-master",
         received_at=capture.received_at,
         observations=capture.observations,
         complete=True,

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from hashlib import sha256
 
 from tests.jobs.integration.test_listing_master_current import (
     _AT,
@@ -18,7 +19,9 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     refresh_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    CurrentListingMarket,
     CurrentRakutenScope,
+    NasdaqDirectoryVersion,
     RakutenBrokerRow,
     active_us_listing_ids,
     active_us_listing_sha256,
@@ -34,12 +37,33 @@ _EXCLUSIONS_AT = _AT + timedelta(minutes=10)
 _CUTOFF = _AT + timedelta(minutes=45)
 
 
+def legacy_us_listing(observations, *, day=_DAY, received=_AT, previous=None):
+    """Build a synthetic, already-retained Nasdaq packet for historical decoding only."""
+    native_minute = f"{day:%m%d%Y}{received:%H:%M}"
+    digest = sha256(native_minute.encode()).hexdigest()
+    return CurrentListingMarket(
+        refresh_listing_slice(
+            previous.slice if previous is not None else None,
+            market="US",
+            session=day,
+            observations=observations,
+            complete=True,
+        ),
+        "nasdaq-trader",
+        received,
+        len(observations),
+        (
+            NasdaqDirectoryVersion("nasdaqlisted.txt", native_minute, digest),
+            NasdaqDirectoryVersion("otherlisted.txt", native_minute, digest),
+        ),
+    )
+
+
 def _fixed_packet():
     store = _Store()
     assert _refresh(store, "JP", (_JP,)) == "updated"
-    assert _refresh(store, "US", (_US, _BW, _CLASS)) == "updated"
     markets = read_current_listing_master(store)
-    old = markets["US"]
+    old = legacy_us_listing((_US, _BW, _CLASS))
     ids = active_us_listing_ids(old)
     rows = (
         RakutenBrokerRow(_US.key, ids[_US.key], "AAA", "buy_suspended"),

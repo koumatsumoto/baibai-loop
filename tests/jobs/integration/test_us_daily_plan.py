@@ -9,10 +9,10 @@ from tests.helpers.alpaca_assets import SHORT_CLOSE as _ALPACA_CLOSE
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.jobs.integration.test_listing_master_current import (
-    _refresh,
     _Store,
     read_current_listing_master,
 )
+from tests.jobs.integration.test_listing_master_rakuten import legacy_us_listing
 from tests.jobs.integration.test_us_technical_input import _CUTOFF as _TECHNICAL_CUTOFF
 from tests.jobs.integration.test_us_technical_input import _DAYS, _calendars
 
@@ -28,12 +28,14 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     RakutenBrokerRow,
     active_us_listing_ids,
     active_us_listing_sha256,
+    encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RakutenOrdinaryRow,
     parse_rakuten_ordinary_snapshot,
     rakuten_listing_key,
 )
+from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
     plan_current_us_daily_prices,
@@ -68,7 +70,7 @@ def _store():
         _listing("FUND", kind="fund"),
         _listing("BAD P", "XNYS"),
     )
-    assert _refresh(store, "US", before, day=_FRI, received=_FRI_CLOCK) == "updated"
+    previous = legacy_us_listing(before, day=_FRI, received=_FRI_CLOCK)
     after = (
         *(row for row in before if row.key not in (("XNYS", "WMT"), ("XNAS", "REUSE"))),
         _listing("IPO"),
@@ -76,7 +78,8 @@ def _store():
         replace(_listing("REUSE"), security_name="Different issue after symbol reuse"),
         _listing("BOTH", "XNYS"),
     )
-    assert _refresh(store, "US", after, day=_MON, received=_MON_CLOCK) == "updated"
+    retained = legacy_us_listing(after, day=_MON, received=_MON_CLOCK, previous=previous)
+    store.store_object(LISTING_MASTER_CURRENT_KEY, encode_current_listing_master({"US": retained}))
     return store
 
 

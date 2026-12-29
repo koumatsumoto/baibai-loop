@@ -9,7 +9,13 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.screening_sqlite import make_master_records
-from tests.jobs.integration.test_listing_master_current import read_current_listing_master
+from tests.jobs.integration.test_listing_master_current import (
+    _US,
+    read_current_listing_master,
+)
+from tests.jobs.integration.test_listing_master_current import (
+    _refresh as _refresh_listing_fixture,
+)
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     CalendarAttempt,
@@ -22,19 +28,9 @@ from baibai_engine.data_collection.providers.jquants.master_native import (
     inspect_master_days,
 )
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_engine.machine_analysis.observations.stocks.listing_master import (
-    ObservedListing,
-)
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    NASDAQ_DIRECTORY_SOURCE,
-)
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.integration.jp_listing_refresh import refresh_current_jp_listings
-from baibai_jobs.integration.listing_master_current import (
-    LISTING_MASTER_CURRENT_KEY,
-    NasdaqDirectoryVersion,
-    refresh_current_listing_master,
-)
+from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 
 _DAY = date(2026, 11, 27)
 _PREV = date(2026, 11, 26)
@@ -116,20 +112,9 @@ def test_open_cash_session_writes_only_one_current_file_from_exact_native_pages(
     # Identical next receipt may confirm the head, but cannot rewrite original clock.
     assert master.commit([_master("equal", at=_AT - timedelta(hours=1))])["equal"] == ["equal"]
     us_session = date(2026, 11, 25)
-    native_stamp = f"{us_session:%m%d%Y}08:47"
     assert (
-        refresh_current_listing_master(
-            store,
-            market="US",
-            session=us_session,
-            source=NASDAQ_DIRECTORY_SOURCE,
-            received_at=_AT - timedelta(days=2),
-            observations=(ObservedListing(("XNAS", "AAA"), "US Name", None),),
-            complete=True,
-            nasdaq_directories=(
-                NasdaqDirectoryVersion("nasdaqlisted.txt", native_stamp, "a" * 64),
-                NasdaqDirectoryVersion("otherlisted.txt", native_stamp, "b" * 64),
-            ),
+        _refresh_listing_fixture(
+            store, "US", (_US,), day=us_session, received=_AT - timedelta(days=2)
         )
         == "updated"
     )

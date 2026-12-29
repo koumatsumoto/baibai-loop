@@ -20,7 +20,7 @@ from baibai_engine.primitives.time import JST
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
     ListingUpdateStatus,
-    refresh_current_listing_master,
+    refresh_current_jp_listing_master,
 )
 
 type JPListingRefreshStatus = ListingUpdateStatus | Literal["closed"]
@@ -47,11 +47,9 @@ def refresh_current_jp_listings(
 
     request, received_at = _exact_master_request(master, session=session, evaluated_at=evaluated_at)
     capture = normalize_jp_listings(request.pages, session=session)
-    return refresh_current_listing_master(
+    return refresh_current_jp_listing_master(
         store,
-        market="JP",
         session=capture.session,
-        source="jquants-equities-master",
         received_at=received_at,
         observations=capture.observations,
         complete=True,

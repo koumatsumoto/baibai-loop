@@ -1,20 +1,22 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.alpaca_assets import asset, receipt
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    prepare_alpaca_research_inventory,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMarket,
     ObservedListing,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
-    NasdaqDirectoryVersion,
     decode_current_listing_master,
 )
 from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
@@ -23,15 +25,15 @@ from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     ListingUpdateStatus,
     read_current_listing_master_bytes,
-    refresh_current_listing_master,
+    refresh_current_jp_listing_master,
 )
+from baibai_jobs.integration.us_market_daily import _refresh_current_master
 
 _JP = ObservedListing(("XTKS", "72030"), "合成自動車", "domestic_share")
 _US = ObservedListing(("XNAS", "AAA"), "Synthetic USD Class A", "not_flagged_fund")
 _FUND = ObservedListing(("XNYS", "FUND"), "Synthetic listed fund", "fund")
 _DAY = date(2026, 11, 27)
 _AT = datetime(2026, 11, 27, 23, tzinfo=UTC)
-_ORIGIN = {"JP": "jquants-jpx", "US": "nasdaq-trader"}
 
 
 class _Store(CheckedMemoryR2Store):
@@ -65,24 +67,23 @@ def _refresh(
     received: datetime = _AT,
     complete: bool = True,
 ) -> ListingUpdateStatus:
-    versions = None
-    if market == "US":
-        native_minute = f"{day:%m%d%Y}{received:%H:%M}"
-        digest = hashlib.sha256(native_minute.encode()).hexdigest()
-        versions = (
-            NasdaqDirectoryVersion("nasdaqlisted.txt", native_minute, digest),
-            NasdaqDirectoryVersion("otherlisted.txt", native_minute, digest),
+    if market == "JP":
+        return refresh_current_jp_listing_master(
+            store,
+            session=day,
+            received_at=received,
+            observations=observations,
+            complete=complete,
         )
-    return refresh_current_listing_master(
-        store,
-        market=market,
-        session=day,
-        source=_ORIGIN[market],
-        received_at=received,
-        observations=observations,
-        complete=complete,
-        nasdaq_directories=versions,
-    )
+    assert complete
+    exchanges = {"XNAS": "NASDAQ", "XNYS": "NYSE"}
+    assets = [
+        asset(index, item.key[1], exchanges[item.key[0]], name=item.security_name)
+        for index, item in enumerate(sorted(observations, key=lambda row: row.key), 1)
+    ]
+    inventory = prepare_alpaca_research_inventory(receipt(*assets, received_at=received))
+    assert inventory.current.slice.session == day
+    return _refresh_current_master(store, inventory)["status"]
 
 
 def test_bootstraps_and_reads_one_file_including_listings_not_in_screening():
@@ -97,11 +98,11 @@ def test_bootstraps_and_reads_one_file_including_listings_not_in_screening():
     assert state["US"] == us
     assert state["JP"].slice.rows[0].key == _JP.key
     assert state["JP"].received_at < state["US"].received_at
-    assert (state["JP"].source, us.source) == ("jquants-jpx", "nasdaq-trader")
+    assert (state["JP"].source, us.source) == ("jquants-equities-master", "alpaca-assets")
     assert us.received_count == 2
     assert {row.key: (row.listing_state, row.issue_type) for row in us.slice.rows} == {
-        _US.key: ("listed", "not_flagged_fund"),
-        _FUND.key: ("listed", "fund"),
+        _US.key: ("listed", None),
+        _FUND.key: ("listed", None),
     }
     assert set(store.values) == {LISTING_MASTER_CURRENT_KEY}
     assert not store.delete_keys
@@ -109,18 +110,19 @@ def test_bootstraps_and_reads_one_file_including_listings_not_in_screening():
 
 def test_stale_and_exact_same_input_never_rewrite_the_file():
     store = _Store()
-    assert _refresh(store, "US", (_US, _FUND)) == "updated"
+    another = ObservedListing(("XTKS", "73330"), "別の合成銘柄", "common_stock")
+    assert _refresh(store, "JP", (_JP, another)) == "updated"
     body = store.values[LISTING_MASTER_CURRENT_KEY].body
-    assert _refresh(store, "US", (_FUND, _US)) == "unchanged"
+    assert _refresh(store, "JP", (another, _JP)) == "unchanged"
     assert (
         _refresh(
-            store, "US", (_US,), received=_AT + timedelta(hours=1), day=_DAY - timedelta(days=1)
+            store, "JP", (_JP,), received=_AT + timedelta(hours=1), day=_DAY - timedelta(days=1)
         )
         == "stale"
     )
-    assert _refresh(store, "US", (_US,), received=_AT - timedelta(minutes=1)) == "stale"
+    assert _refresh(store, "JP", (_JP,), received=_AT - timedelta(minutes=1)) == "stale"
     with pytest.raises(ValueError, match="same market receipt"):
-        _refresh(store, "US", (_US,))
+        _refresh(store, "JP", (_JP,))
 
     assert store.values[LISTING_MASTER_CURRENT_KEY].body == body
     assert store.put_keys == [LISTING_MASTER_CURRENT_KEY]
@@ -149,7 +151,7 @@ def test_partial_market_update_preserves_both_clocks_but_does_not_block_other_ma
     persisted = json.loads(store.values[LISTING_MASTER_CURRENT_KEY].body)
     fields = {"slice", "source", "received_at", "received_count"}
     assert set(persisted["JP"]) == fields
-    assert set(persisted["US"]) == fields | {"nasdaq_directories"}
+    assert set(persisted["US"]) == fields | {"alpaca_assets_sha256", "alpaca"}
     assert "changes" not in persisted["US"]["slice"]
 
 
@@ -157,7 +159,12 @@ def test_partial_market_update_preserves_both_clocks_but_does_not_block_other_ma
 def test_cas_retries_both_old_etag_and_first_create_without_losing_other_market(already_exists):
     store = _Store()
     if already_exists:
-        assert _refresh(store, "US", (_US,)) == "updated"
+        assert (
+            _refresh(
+                store, "US", (_US,), day=_DAY - timedelta(days=1), received=_AT - timedelta(days=1)
+            )
+            == "updated"
+        )
 
     def competing_jp_update() -> None:
         assert _refresh(store, "JP", (_JP,)) == "updated"
@@ -174,24 +181,29 @@ def test_cas_retries_both_old_etag_and_first_create_without_losing_other_market(
     assert set(store.values) == {LISTING_MASTER_CURRENT_KEY}
 
 
-def test_same_market_cas_retry_reconciles_with_the_newly_committed_identity():
+def test_same_market_cas_retry_uses_the_latest_jp_capture():
     store = _Store()
-    result = read_current_listing_master(store)
-    assert "US" not in result
+    assert read_current_listing_master(store) == {}
+    previous_only = ObservedListing(("XTKS", "73330"), "前日だけの銘柄", "common_stock")
 
-    def competing_older_us_update() -> None:
+    def competing_older_jp_update() -> None:
         assert (
             _refresh(
-                store, "US", (_US,), day=_DAY - timedelta(days=1), received=_AT - timedelta(days=1)
+                store,
+                "JP",
+                (_JP, previous_only),
+                day=_DAY - timedelta(days=1),
+                received=_AT - timedelta(days=1),
             )
             == "updated"
         )
 
-    store.before_put = competing_older_us_update
-    assert _refresh(store, "US", (_US,)) == "updated"
-    winner = read_current_listing_master(store)["US"]
+    store.before_put = competing_older_jp_update
+    assert _refresh(store, "JP", (_JP,)) == "updated"
+    winner = read_current_listing_master(store)["JP"]
     assert winner.slice.session == _DAY
-    assert winner.slice.rows[0].identity_since == _DAY - timedelta(days=1)
+    assert winner.received_at == _AT
+    assert {row.key for row in winner.slice.rows} == {_JP.key}
 
 
 def test_shared_object_handles_two_full_sized_master_slices_not_marker_sized():
