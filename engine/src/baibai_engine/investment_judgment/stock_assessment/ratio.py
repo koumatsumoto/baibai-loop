@@ -42,8 +42,7 @@ def ratio_value_from_facts(
     input_fact_ids: tuple[str, str],
     unit: str,
     facts: Mapping[str, ObservedFact],
-    as_of: date | None = None,
-    check_share_facts: bool = True,
+    as_of: date,
 ) -> tuple[Decimal | None, list[str]]:
     errors: list[str] = []
     inputs = [facts.get(fact_id) for fact_id in input_fact_ids]
@@ -54,17 +53,13 @@ def ratio_value_from_facts(
     units: list[str] = []
     for item in inputs:
         assert item is not None
-        if as_of is not None and item.as_of > as_of:
+        if item.as_of > as_of:
             errors.append(f"metric {metric_id} predates input fact {item.fact_id}")
         if isinstance(item.value, bool | str):
             errors.append(f"metric {metric_id} input facts must be numeric")
             break
         value = Decimal(str(item.value))
-        if (
-            check_share_facts
-            and item.fact_kind == "shares_outstanding"
-            and (item.unit != "shares" or value < 0)
-        ):
+        if item.fact_kind == "shares_outstanding" and (item.unit != "shares" or value < 0):
             errors.append(
                 f"metric {metric_id} shares_outstanding input {item.fact_id} "
                 "must be non-negative and measured in shares"
