@@ -6,7 +6,7 @@ export const RESEARCH_LANE_LABELS = {
   conditional_event_research: '企業再編などを調査',
   growth_research: '成長を調査',
   input_review: '資料を確認',
-  no_current_hypothesis: '有力な仮説なし',
+  no_current_hypothesis: '主な発掘経路なし',
 } as const satisfies Record<ResearchLane, string>
 
 // These are condition-comparison outcomes, not monetary profit/loss colors.
