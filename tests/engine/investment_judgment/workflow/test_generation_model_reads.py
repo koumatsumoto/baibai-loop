@@ -28,12 +28,16 @@ def _saved_generation(runs):
     market = {
         "reading": {
             "read_semantics": semantics,
+            "read_semantics_inheritance": "Synthetic series inherit common read semantics.",
             "series": [
                 {
                     "series_id": "synthetic",
                     "observed_at": "2026-10-31",
                     "latest_value": 0,
-                    "read_semantics": {**semantics, "vintage_cutoff": None},
+                    "read_semantics": {
+                        "vintage_selection": "latest_stored_history",
+                        "vintage_cutoff": None,
+                    },
                 }
             ],
         }
@@ -118,7 +122,13 @@ def test_selection_context_references_read_the_same_fixed_models(tmp_path, scope
         **reading["read_semantics"],
         **reading["series"][0]["read_semantics"],
     }
-    assert reconstructed == exact.payload["reading"]["series"][0]["read_semantics"]
+    assert reading == exact.payload["reading"]
+    assert reconstructed == {
+        "known_at_applied": False,
+        "point_in_time_guaranteed": False,
+        "vintage_selection": "latest_stored_history",
+        "vintage_cutoff": None,
+    }
     assert projected["reading"]["series"][0]["observed_at"] == "2026-10-31"
     growth = inputs["securities"]["1234"]["models"]["company_growth"]
     assert "full_result_ref" not in growth

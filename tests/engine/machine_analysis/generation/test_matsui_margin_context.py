@@ -250,8 +250,9 @@ def test_latest_per_request_then_per_observation_and_weekend_freshness(tmp_path,
     assert row["staleness_days"] == 2
     assert row["observed_at"] == DAY.isoformat()
     assert row["flags"] == ["year_inferred"]
-    assert row["read_semantics"]["known_at_applied"] is False
-    assert row["read_semantics"]["point_in_time_guaranteed"] is False
+    assert payload["read_semantics"]["known_at_applied"] is False
+    assert payload["read_semantics"]["point_in_time_guaranteed"] is False
+    assert set(row["read_semantics"]) == {"vintage_selection", "vintage_cutoff"}
     assert list(values[0].quality_flags) == ["year_inferred"]
     assert row["notes"] == [f"Series definition: {series.notes}", *values[0].notes]
     assert values[0].vintage_at.isoformat() == row["vintage_at"]

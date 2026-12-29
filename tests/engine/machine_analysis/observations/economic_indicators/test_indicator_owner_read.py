@@ -278,8 +278,15 @@ def test_reading_snapshot_clamps_only_provider_declared_point_in_time_vintages(
     assert readings["jp.nikkei225"]["latest_value"] == 120.0
 
     semantics = payload["read_semantics"]
+    assert set(semantics) == {"mode", "point_in_time_guaranteed", "known_at_applied", "limitation"}
+    assert semantics["mode"] == "recomputed_from_current_store"
     assert semantics["point_in_time_guaranteed"] is False
     assert semantics["known_at_applied"] is False
+    assert "inherits" in payload["read_semantics_inheritance"]
+    assert all(
+        set(row["read_semantics"]) == {"vintage_selection", "vintage_cutoff"}
+        for row in readings.values()
+    )
     assert (
         readings["jp.foreign_flows"]["read_semantics"]["vintage_selection"]
         == "publication_vintage_cutoff"
@@ -302,6 +309,7 @@ def test_reading_snapshot_clamps_only_provider_declared_point_in_time_vintages(
             read_store_snapshot(con, asof=date(2024, 8, 31), rules_path=DEFAULT_RULES_PATH)
         )
     assert "read_semantics" not in pure
+    assert "read_semantics_inheritance" not in pure
     for pure_row in pure["series"]:
         assert "read_semantics" not in pure_row
         enriched = {
