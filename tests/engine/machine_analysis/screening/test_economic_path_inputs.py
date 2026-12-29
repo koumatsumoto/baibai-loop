@@ -1259,3 +1259,32 @@ def test_listed_successor_plan_uses_source_cutoff_not_planned_effectiveness():
         {"conditions": ["shareholder_approval"] * 2},
     ):
         assert selected({**evidence, **changed}) is None
+
+
+def test_special_caution_is_financial_research_evidence_not_a_route_or_score():
+    from baibai_engine.investment_judgment.workflow.discovery import _members
+
+    data = payloads()
+    before = project(data)
+    assertion = {
+        "flag": "特別注意銘柄",
+        "observed_on": "2026-01-05",
+        "observed_at": "2026-01-05T10:00:00+00:00",
+    }
+    data["market_context"]["special_caution_designation"] = assertion
+    new = project(data)
+    assert new == {**before, "special_caution_designation": assertion}
+    assert _members(new) == _members(before)
+    selection = evaluate_discovery_rows(metadata(), tickers=("1234",), rows={"1234": new})
+    codec = TypeAdapter(ScreeningSelection)
+    assert codec.validate_python(codec.dump_python(selection, mode="json")) == selection
+    for altered in (
+        {"flag": "整理銘柄"},
+        {"flag": "監理銘柄（確認中）"},
+        {"observed_on": "2026-01-06"},
+        {"observed_at": "2026-01-05T13:00:00+00:00"},
+        {"observed_at": "2026-01-05T10:00:00"},
+        {"fraud": True},
+    ):
+        data["market_context"]["special_caution_designation"] = {**assertion, **altered}
+        assert project(data) == before

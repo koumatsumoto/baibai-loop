@@ -238,6 +238,11 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
             "relative": {"relative_20d": -0.1},
             "price_path_relative": {"comparisons": []},
             "listed_successor_plan": {"conditions": ["shareholder_approval"]},
+            "special_caution_designation": {
+                "flag": "特別注意銘柄",
+                "observed_on": "2026-01-05",
+                "observed_at": "2026-01-05T10:00:00+00:00",
+            },
             "listing_exit_designation": {
                 "flag": "整理銘柄",
                 "observed_on": "2026-01-05",
@@ -292,6 +297,9 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
         "listing_exit_designation",
         "listed_successor_plan",
     ]
+    assert roles["issuer_financial_reliability_observation"]["payload_fields"] == [
+        "special_caution_designation"
+    ]
     assert roles["shared_context_read"] == "stock_and_shared"
     assert roles["shared_observations"] == [
         {"subject": "market", "scope": "market", "model_id": "market_context"},
@@ -304,6 +312,16 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
         **roles,
         "shared_context_read": "stock_only",
         "shared_observations": [],
+    }
+    assert "issuer_financial_reliability_observation" not in full
+    assert main([*args, "--model", "company_financials"]) == 0
+    financial = json.loads(capsys.readouterr().out)
+    assert financial["observation"] == fixed.result("company_financials", "1234").model_dump(
+        mode="json"
+    )
+    assert financial["issuer_financial_reliability_observation"] == {
+        **roles["issuer_financial_reliability_observation"],
+        "observation": stock.payload["special_caution_designation"],
     }
     assert runs.read_bytes() == original
 
