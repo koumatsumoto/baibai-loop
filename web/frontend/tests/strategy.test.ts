@@ -161,14 +161,17 @@ describe('strategy publication display', () => {
       expect(html).toContain('下振れ確認の例（試案）')
       expect(html).toContain('利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。')
       expect(hints).toContain(synthetic.experiment.change_reason)
-      expect(html).toMatch(/今回の判断<\/p>[\s\S]*検証用の条件はまだ採用しない。[\s\S]*単一条件では比較の幅が狭くなる例。[\s\S]*試案で外れる1件のうち、元の評価で「割安の根拠あり」だったのは1件です。[\s\S]*比較可能な銘柄の条件適合数/)
-      expect(html).toMatch(/次に確かめること<\/h3>[\s\S]*異なる想定の根拠を次の資料で確かめる。[\s\S]*比較可能な銘柄の条件適合数/)
+      expect(html).toMatch(/今回の判断<\/p>[\s\S]*検証用の条件はまだ採用しない。[\s\S]*単一条件では比較の幅が狭くなる例。[\s\S]*試案で外れる1件のうち、元の評価で「割安の根拠あり」だったのは1件です。[\s\S]*条件適合数（両案の適否判定/)
+      expect(html).toMatch(/次に確かめること<\/h3>[\s\S]*異なる想定の根拠を次の資料で確かめる。[\s\S]*条件適合数（両案の適否判定/)
       expect(html.split(policyReview.next_action)).toHaveLength(2)
       expect(html).not.toContain(policyReview.comparison_sha256)
-      expect(html).toContain('比較可能な銘柄の適合数：2件から1件')
-      expect(html).toContain('条件適合数（2/3件）')
+      expect(html).toContain('両案の適否を判定できた銘柄の適合数：2件から1件')
+      expect(html).toContain('条件適合数（両案の適否判定 2/3件）')
       expect(hints).toContain('既刊の正式評価（参照のみ）：支持 ')
       expect(html).toContain('固定時の公開一覧3件中')
+      expect(html.indexOf('固定時の公開一覧3件中')).toBeLessThan(html.indexOf('今回の判断'))
+      expect(html.indexOf('期末 <time dateTime="2030-12-31">2030-12-31</time>')).toBeLessThan(html.indexOf('今回の判断'))
+      expect(html.split('固定時の公開一覧3件中')).toHaveLength(2)
       expect(html).toContain('将来の運用実績は未検証です。')
       expect(html).toContain('変更で外れた · 1件')
       expect(html).toContain('変更後も適合する例')
@@ -194,6 +197,31 @@ describe('strategy publication display', () => {
       expect(html).not.toMatch(/data-strategy-point="unknown"|勝率|利益確率|注文する|採用する|仮基準 B0|変更案 B1/)
       expect(html).not.toContain(synthetic.experiment.input_sha256)
       expect(html).not.toContain(synthetic.experiment.source.collection_sha256)
+    } finally { info.mockRestore() }
+  })
+
+  it('distinguishes decidable policy outcomes from rows with both scenario values', () => {
+    // A below-usual-threshold row can be not meet in both policies without a bound recession case.
+    const knownIneligible: StrategyRow = { ...unknown, usual_terminal_value: '107', usual_return: '0.06359',
+      baseline_status: 'not_meet', proposal_status: 'not_meet', cohort: 'neither' }
+    const experiment = {
+      ...synthetic.experiment,
+      rows: [first, dropped, knownIneligible],
+      counts: { ...synthetic.experiment.counts, neither: 1, unknown: 0 },
+      coverage: { ...synthetic.experiment.coverage, paired_decidable: 3 },
+    }
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment }) }))
+      const hints = info.mock.calls.filter(([props]) => props.label === '買付条件の比較')
+        .map(([props]) => renderToStaticMarkup(createElement('div', null, props.children))).join('')
+      expect(html).toContain('条件適合数（両案の適否判定 3/3件）')
+      expect(html).toContain('両案の適否を判定できた銘柄の適合数：2件から1件')
+      expect(html).toContain('両想定を確認 2/3件（未確認 1件はグラフに含めない）')
+      expect(html).toContain('ケースの対応付け未確認')
+      expect(html).toContain('変更案 非適合')
+      expect(html.match(/data-strategy-point=/g)).toHaveLength(2)
+      expect(hints).toContain('通常想定が条件を満たさなければ、景気悪化想定が未確認でも非適合と判定します。')
     } finally { info.mockRestore() }
   })
 
