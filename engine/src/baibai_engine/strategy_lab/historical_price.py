@@ -8,7 +8,7 @@ selects today's stocks nor recreates the archived discovery policy.
 import json
 from collections import Counter
 from datetime import date, datetime, time
-from decimal import ROUND_HALF_EVEN, Decimal, localcontext
+from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
@@ -27,6 +27,7 @@ from pydantic import (
 from baibai_engine.opportunities.model import Positive, Text
 from baibai_engine.primitives.json import canonical_json, unique_json_object
 from baibai_engine.primitives.time import JST
+from baibai_engine.strategy_lab.comparison import StrategyCost, display_return, net_price_return
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Ticker = Annotated[str, Field(pattern=r"^[A-Z0-9]{4}$")]
@@ -301,15 +302,25 @@ class HistoricalPriceObservation(_Record):
         return self
 
 
+def _nearest_rank(count: int, numerator: int, denominator: int) -> int:
+    return (count * numerator + denominator - 1) // denominator
+
+
+def _value_at_rank(values: list[Fraction], rank: int) -> Decimal | None:
+    return display_return(values[rank - 1]) if 1 <= rank <= len(values) else None
+
+
 def _empirical_quantile(values: list[Fraction], quartile: int) -> Decimal | None:
-    if not values:
-        return None
     # Nearest empirical rank ceil(n * p), with exact ordering before display.
-    value = values[(len(values) * quartile + 3) // 4 - 1]
-    with localcontext() as context:
-        context.prec = 50
-        context.rounding = ROUND_HALF_EVEN
-        return Decimal(value.numerator) / Decimal(value.denominator)
+    return _value_at_rank(values, _nearest_rank(len(values), quartile, 4))
+
+
+def _observed_changes(rows: tuple[HistoricalPriceRow, ...], cost: StrategyCost) -> list[Fraction]:
+    return sorted(
+        net_price_return(row.first_open, row.last_close, cost)
+        for row in rows
+        if row.first_open is not None and row.last_close is not None
+    )
 
 
 def observe_historical_prices(fixed: HistoricalPriceInput) -> HistoricalPriceObservation:
@@ -317,13 +328,10 @@ def observe_historical_prices(fixed: HistoricalPriceInput) -> HistoricalPriceObs
 
     reasons: Counter[UnresolvedPriceReason] = Counter()
     groups = []
+    cost = StrategyCost(buy_fraction=Decimal(0), sell_fraction=Decimal(0))
     for lane in _LANES:
         members = tuple(row for row in fixed.rows if row.lane == lane)
-        changes = sorted(
-            Fraction(row.last_close) / Fraction(row.first_open) - 1
-            for row in members
-            if row.first_open is not None and row.last_close is not None
-        )
+        changes = _observed_changes(members, cost)
         for row in members:
             reasons.update({reason for item in row.unresolved for reason in item.reasons})
         groups.append(
@@ -361,6 +369,67 @@ def observe_historical_prices(fixed: HistoricalPriceInput) -> HistoricalPriceObs
         ),
         input_sha256=_digest(fixed.model_dump(mode="json")),
     )
+
+
+def _cost_summary(rows: tuple[HistoricalPriceRow, ...], cost: StrategyCost) -> dict[str, object]:
+    changes = _observed_changes(rows, cost)
+    observed, population = len(changes), len(rows)
+    missing = population - observed
+    positive = sum(value > 0 for value in changes)
+
+    def interval(numerator: int, denominator: int) -> dict[str, str | None]:
+        def at(rank: int) -> str | None:
+            value = _value_at_rank(changes, rank)
+            return format(value, "f") if value is not None else None
+
+        # Place all unobserved members below or above the observed order. A
+        # rank that lands entirely among missing members has no observed bound.
+        full_rank = _nearest_rank(population, numerator, denominator)
+        return {
+            "observed": at(_nearest_rank(observed, numerator, denominator)),
+            "population_lower": at(full_rank - missing),
+            "population_upper": at(full_rank),
+        }
+
+    return {
+        "population": population,
+        "observed": observed,
+        "unresolved": missing,
+        "positive_observed": positive,
+        "zero_observed": sum(value == 0 for value in changes),
+        "possible_positive_population_count": [positive, positive + missing],
+        "p10": interval(1, 10),
+        "median": interval(1, 2),
+    }
+
+
+def historical_price_cost_sensitivity(
+    fixed: HistoricalPriceInput, cost: StrategyCost
+) -> dict[str, object]:
+    """Describe fee and downside sensitivity on the same historical population.
+
+    Complements are unmatched, not a causal control or a portfolio. Keep all
+    original members and never assign a price outcome to the unobserved.
+    """
+    return {
+        "scope": "descriptive_unmatched_cohort_cost_sensitivity_not_trading_performance",
+        "source": fixed.source.model_dump(mode="json"),
+        "input_sha256": _digest(fixed.model_dump(mode="json")),
+        "cost": cost.model_dump(mode="json"),
+        "all_lanes": _cost_summary(fixed.rows, cost),
+        "groups": [
+            {
+                "lane": lane,
+                "members": _cost_summary(
+                    tuple(row for row in fixed.rows if row.lane == lane), cost
+                ),
+                "other_lanes": _cost_summary(
+                    tuple(row for row in fixed.rows if row.lane != lane), cost
+                ),
+            }
+            for lane in _LANES
+        ],
+    }
 
 
 def read_historical_price_input(path: Path) -> HistoricalPriceInput:
