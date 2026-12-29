@@ -88,6 +88,25 @@ def _reported_source(
     }
 
 
+def _book_source(
+    row: JQuantsFinancialSummary,
+    *,
+    method: Literal["assets_times_equity_ratio", "bps_times_reported_period_shares"],
+    operands: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "method": method,
+        "measurement_date": row.period_end,
+        "statement_basis": statement_basis(row),
+        "accounting_standard": accounting_standard(row),
+        "disclosure_number": row.disclosure_number,
+        "disclosed_at": row.disclosed_at,
+        "disclosed_time": row.disclosed_time,
+        "document_type": row.document_type,
+        "operands": operands,
+    }
+
+
 def _forecast_eps_on_price_basis(
     forecast: JQuantsFinancialSummary | None,
     adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
@@ -305,15 +324,24 @@ def build_financial_snapshot(
     # 同じ開示の総資産と自己資本比率の積は、PBRに採用しないときも観測値として残す。
     common_equity_row = _latest_complete_row(summaries, ("total_assets", "equity_to_asset_ratio"))
     same_state_equity_yen = None
+    same_state_equity_source = None
     if common_equity_row is not None:
         assert common_equity_row.total_assets is not None
         assert common_equity_row.equity_to_asset_ratio is not None
         same_state_equity_yen = (
             common_equity_row.total_assets * common_equity_row.equity_to_asset_ratio
         )
+        same_state_equity_source = _book_source(
+            common_equity_row,
+            method="assets_times_equity_ratio",
+            operands={
+                "total_assets_yen": common_equity_row.total_assets,
+                "equity_to_asset_ratio": common_equity_row.equity_to_asset_ratio,
+            },
+        )
     # BPSの開示があれば、それより古い比率や普通株との整合を確かめられない比率に戻さない。
     equity_yen = None
-    operands: dict[str, object]
+    book_source = None
     if common_equity_row is not None and (
         bps_row is None
         or (
@@ -322,12 +350,8 @@ def build_financial_snapshot(
         )
     ):
         equity_yen = same_state_equity_yen
-        source = common_equity_row
-        method = "assets_times_equity_ratio"
-        operands = {
-            "total_assets_yen": source.total_assets,
-            "equity_to_asset_ratio": source.equity_to_asset_ratio,
-        }
+        book_source = same_state_equity_source
+        same_state_equity_source = None
     elif (
         bps_row is not None
         and bps_row.bps is not None
@@ -338,28 +362,21 @@ def build_financial_snapshot(
         )
     ):
         equity_yen = bps_row.bps * bps_period_shares
-        source = bps_row
-        method = "bps_times_reported_period_shares"
-        operands = {
-            "bps_yen": source.bps,
-            "shares_ex_treasury": bps_period_shares,
-            "share_measurement_date": source.period_end,
-            "share_unit_basis_as_of": asof_date,
-        }
-    book_equity: dict[str, object] | None = None
-    if equity_yen is not None:
-        book_equity = {
-            "amount_yen": equity_yen,
-            "method": method,
-            "measurement_date": source.period_end,
-            "statement_basis": statement_basis(source),
-            "accounting_standard": accounting_standard(source),
-            "disclosure_number": source.disclosure_number,
-            "disclosed_at": source.disclosed_at,
-            "disclosed_time": source.disclosed_time,
-            "document_type": source.document_type,
-            "operands": operands,
-        }
+        book_source = _book_source(
+            bps_row,
+            method="bps_times_reported_period_shares",
+            operands={
+                "bps_yen": bps_row.bps,
+                "shares_ex_treasury": bps_period_shares,
+                "share_measurement_date": bps_row.period_end,
+                "share_unit_basis_as_of": asof_date,
+            },
+        )
+    book_equity = (
+        {"amount_yen": equity_yen, **book_source}
+        if equity_yen is not None and book_source is not None
+        else None
+    )
     pbr = _safe_positive_ratio(latest_market_cap, equity_yen)
     shares_prior = _prior_year_summary(
         historical_capital, ttm_rules, field_name="shares_outstanding"
@@ -406,6 +423,7 @@ def build_financial_snapshot(
         cash_eq_source=_reported_source(cash_eq_row, "cash_eq"),
         total_assets=total_assets,
         same_state_equity_yen=same_state_equity_yen,
+        same_state_equity_source=same_state_equity_source,
         book_equity=book_equity,
         market_price_yen=latest_price,
         shares_ex_treasury=shares_ex_treasury,

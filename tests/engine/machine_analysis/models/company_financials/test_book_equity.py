@@ -91,6 +91,7 @@ def test_book_records_the_selected_denominator_not_net_assets_or_edinet_scope():
         "operands": {"total_assets_yen": 4000.0, "equity_to_asset_ratio": 0.6},
     }
     assert result.consolidation_basis == "standalone"
+    assert result.same_state_equity_source is None
 
 
 @pytest.mark.parametrize(
@@ -114,6 +115,7 @@ def test_partial_correction_cannot_leave_a_superseded_book_pair(assets, ratio, r
         assert result.pbr == pytest.approx(800 / 2400)
     else:
         assert result.same_state_equity_yen is None
+        assert result.same_state_equity_source is None
         assert result.book_equity is None
         assert result.pbr is None
         direct = snapshot(initial, replace(revised, bps=25.0))
@@ -167,6 +169,8 @@ def test_newer_bps_keeps_its_own_source_instead_of_old_same_state_equity():
     assert result.book_equity["method"] == "bps_times_reported_period_shares"
     assert result.book_equity["disclosure_number"] == "h1"
     assert result.book_equity["measurement_date"] == date(2026, 9, 30)
+    assert result.same_state_equity_source["measurement_date"] == date(2026, 6, 30)
+    assert result.same_state_equity_source["disclosure_number"] == "q1"
 
 
 def test_missing_dates_are_not_inferred_from_disclosure_or_model_date():
@@ -181,6 +185,7 @@ def test_undated_bps_cannot_supply_a_dated_book():
     assert result.market_cap == 800
     assert result.book_equity is None
     assert result.pbr is None
+    assert result.same_state_equity_source["measurement_date"] is None
 
 
 @pytest.mark.parametrize("bps", [None, -30.0, 0.0])
@@ -377,6 +382,11 @@ def test_missing_book_shares_do_not_revive_a_disagreeing_ratio():
     )
     result = snapshot(earlier, current)
     assert result.same_state_equity_yen == 3600
+    assert result.same_state_equity_source["disclosure_number"] == "h1-capital"
+    assert result.same_state_equity_source["operands"] == {
+        "total_assets_yen": 6000.0,
+        "equity_to_asset_ratio": 0.6,
+    }
     assert result.book_equity is None
     assert result.pbr is None
 
@@ -494,6 +504,17 @@ def test_dated_book_reaches_candidate_with_current_cap_and_its_original_measurem
     assert financial["market_cap"] == pytest.approx(11_694_373_957_900.4)
     assert financial["pbr"] == pytest.approx(4.437614747687334)
     assert financial["same_state_equity_yen"] == pytest.approx(3_127_412_340_000.0)
+    assert financial["same_state_equity_source"] == {
+        "method": "assets_times_equity_ratio",
+        "measurement_date": "2026-09-30",
+        "statement_basis": "consolidated",
+        "accounting_standard": "IFRS",
+        "disclosure_number": "20261109568673",
+        "disclosed_at": "2026-11-09",
+        "disclosed_time": "15:30:00",
+        "document_type": "2QFinancialStatements_Consolidated_IFRS",
+        "operands": {"total_assets_yen": 20_047_515_000_000.0, "equity_to_asset_ratio": 0.156},
+    }
     assert financial["book_equity"]["disclosure_number"] == "20260511521711"
     assert financial["book_equity"]["operands"]["shares_ex_treasury"] == 47_801_264_883
 
@@ -519,12 +540,83 @@ def test_dated_book_reaches_candidate_with_current_cap_and_its_original_measurem
             },
         ),
     )
+    assert "same_state_equity_source" not in discovery
     assert discovery["book_equity"]["measurement_date"] == "2026-03-31"
     assert discovery["book_equity"]["method"] == "bps_times_reported_period_shares"
     capital = next(p for p in discovery["coordinates"] if p["path_id"] == "capital_productivity")
     assert capital["price_value"] == pytest.approx(1 / 4.437614747687334)
     # This remains reported TTM profit / measured book, not time-averaged ordinary ROE.
     assert capital["business_value"] == pytest.approx(566_551_000_000 / 2_635_283_732_999.79)
+
+
+def test_post_issue_newer_equity_estimate_retains_source_without_remeasuring_book():
+    # 3547 TDnet 20260114534073 / 20261015551083, reconstructed summary figures.
+    # The previous equity ratio includes a subscription deposit excluded by BPS.
+    # The reported Q3 share pair is current, while the selected ordinary-share book is FY.
+    fiscal = row(
+        ticker="3547",
+        disclosed_at=date(2026, 1, 14),
+        disclosed_time="18:00:00",
+        disclosure_number="20260114534073",
+        document_type="FYFinancialStatements_Consolidated_JP",
+        fiscal_period="FY",
+        fiscal_year_end=date(2025, 11, 30),
+        period_start=date(2024, 12, 1),
+        period_end=date(2025, 11, 30),
+        total_assets=9_686_000_000.0,
+        equity_to_asset_ratio=0.423,
+        bps=336.53,
+        shares_outstanding=9_428_280.0,
+        treasury_shares=238_263.0,
+    )
+    current = replace(
+        fiscal,
+        disclosed_at=date(2026, 10, 15),
+        disclosed_time=None,
+        disclosure_number="20261015551083",
+        document_type="3QFinancialStatements_Consolidated_JP",
+        fiscal_period="3Q",
+        fiscal_year_end=date(2026, 11, 30),
+        period_start=date(2025, 12, 1),
+        period_end=date(2026, 8, 31),
+        total_assets=27_343_000_000.0,
+        equity_to_asset_ratio=0.275,
+        bps=None,
+        shares_outstanding=11_061_399.0,
+        treasury_shares=218_282.0,
+    )
+    guidance = JQuantsFinancialSummary(
+        ticker="3547",
+        disclosed_at=date(2026, 11, 16),
+        disclosure_number="synthetic-guidance",
+        document_type="EarnForecastRevision",
+        forecast_profit=500_000_000.0,
+    )
+    result = build_financial_snapshot(
+        1870.0,
+        (fiscal, current, guidance),
+        None,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=date(2026, 12, 28),
+    )
+    assert result.market_cap == 20_276_628_790
+    assert result.pbr == pytest.approx(6.556252184084238)
+    assert result.book_equity["amount_yen"] == pytest.approx(3_092_716_421.01)
+    assert result.book_equity["measurement_date"] == date(2025, 11, 30)
+    assert result.same_state_equity_yen == pytest.approx(7_519_325_000.0)
+    assert result.latest_financial_disclosure_date == date(2026, 11, 16)
+    assert result.same_state_equity_source == {
+        "method": "assets_times_equity_ratio",
+        "measurement_date": date(2026, 8, 31),
+        "statement_basis": "consolidated",
+        "accounting_standard": "JP",
+        "disclosure_number": "20261015551083",
+        "disclosed_at": date(2026, 10, 15),
+        "disclosed_time": None,
+        "document_type": "3QFinancialStatements_Consolidated_JP",
+        "operands": {"total_assets_yen": 27_343_000_000.0, "equity_to_asset_ratio": 0.275},
+    }
 
 
 def test_valid_split_adjustment_preserves_book_amount():
