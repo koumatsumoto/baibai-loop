@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime
 
 import pytest
+from pydantic import ValidationError
 from tests.engine.machine_analysis.observations.financials.test_pdf_jp_restatement import (
     ASOF,
     docs,
@@ -76,24 +77,21 @@ def growth_payload(kind):
     return payload
 
 
-@pytest.mark.parametrize(
-    "recorded",
-    [
-        {},
-        {"per": {"status": "not_provided", "reason": "old-share-basis"}},
-        {"peer": {"reason": "recorded-without-status"}},
-        {
-            "per": {"reason": "older-price-basis"},
-            "peer": {"status": "not_provided", "reason": "no-fixed-peers"},
-        },
-    ],
-)
-def test_growth_displays_only_valuation_notes_actually_saved(recorded):
-    payload = growth_payload("unavailable")
+@pytest.mark.parametrize("kind", ["current", "pdf", "unavailable"])
+def test_current_growth_does_not_emit_archived_valuation_notes(kind):
+    payload = growth_payload(kind)
     assert {"per", "peer"}.isdisjoint(payload)
-    payload.update(recorded)
-    displayed = displayed_growth(payload)
-    assert {key: displayed[key] for key in ("per", "peer") if key in displayed} == recorded
+    assert displayed_growth(payload) == payload
+
+
+@pytest.mark.parametrize("field", ["per", "peer"])
+def test_archived_valuation_note_is_not_a_current_growth_projection(field):
+    payload = growth_payload("unavailable")
+    payload[field] = {"status": "not_provided", "reason": "old valuation note"}
+    original = canonical_json(payload)
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        displayed_growth(payload)
+    assert canonical_json(payload) == original
 
 
 def containers(value):
