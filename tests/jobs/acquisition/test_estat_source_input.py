@@ -40,7 +40,11 @@ from baibai_engine.machine_analysis.observations.economic_indicators.service imp
 )
 
 SOURCES = sorted(
-    (item for item in load_sources().values() if source_policy(item).acquisition_group == "estat"),
+    (
+        item
+        for item in load_sources().values()
+        if source_policy(item).acquisition_group == "estat" and item.acquisition == "daily"
+    ),
     key=lambda item: item.source_id,
 )
 GROUP = "economic-estat"
