@@ -214,7 +214,11 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     second = save_ready(store, prepare_plan(store, plan, cumulative=True))
     assert store.get_keys.count(acknowledgement_key(plan, first)) == 1
     assert available_ready(store) == ([second], [])
+    store.get_keys.clear()
     state, handoff = apply_native(store, [second], database=database, mirror=mirror)
+    assert store.get_keys.count(plan_key) == 1
+    shared_stage = json.loads(store.values[first["key"]].body)["stages"][0]["key"]
+    assert store.get_keys.count(shared_stage) == 1
     assert state["failed"] == []
     assert state["plans"][0]["source_responses_added"] == 1
     publish_native(

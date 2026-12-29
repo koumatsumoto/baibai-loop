@@ -723,7 +723,7 @@ def test_external_source_failure_scope_uses_error_type(publication, monkeypatch,
         monkeypatch.setattr(ready, "read_plan", reject)
         expected = {"run_id": "run", "reason": "LakePublishError"}
     else:
-        monkeypatch.setattr(integration, "load_ready", reject)
+        monkeypatch.setattr(integration, "load_pending_ready", reject)
         expected = {"reference": reference, "reason": "LakePublishError"}
 
     def invoke():

@@ -140,11 +140,37 @@ def _read_ready_value(store: ObjectStore, reference: dict[str, str]) -> dict[str
 
 
 def load_ready(store: ObjectStore, reference: dict[str, str]) -> PreparedPlan:
+    return _load_ready(store, reference, {})
+
+
+def _load_ready(
+    store: ObjectStore, reference: dict[str, str], confirmed_stages: _ConfirmedStages
+) -> PreparedPlan:
     value = _read_ready_value(store, reference)
     plan = _bound_plan(read_plan(store, value["run_id"]), value)
     if not _is_current_source_plan(plan):
         raise ValueError("only a current external assessment source can enter integration")
-    return _prepare_ready(store, value, plan, {})
+    return _prepare_ready(store, value, plan, confirmed_stages)
+
+
+def load_pending_ready(
+    store: ReceiptStore, reference: dict[str, str]
+) -> tuple[PreparedPlan, dict[str, dict[str, str]] | None] | None:
+    """Load one exact pending set and its prior acknowledgements together."""
+    confirmed_stages: _ConfirmedStages = {}
+    item = _load_ready(store, reference, confirmed_stages)
+    if read_terminal(store, item.plan) is not None or (
+        item.cumulative and read_acknowledgement(store, item, reference) is not None
+    ):
+        return None
+    bundles = (
+        _acknowledged_bundles(
+            store, item.plan, confirmed_stages=confirmed_stages, saved_plan=item.plan
+        )[0]
+        if item.cumulative
+        else None
+    )
+    return item, bundles
 
 
 def _bound_plan(plan: RunPlan | None, value: dict[str, Any]) -> RunPlan:
@@ -368,11 +394,16 @@ def acknowledged_bundles(
 
 
 def _acknowledged_bundles(
-    store: ReceiptStore, plan: RunPlan, *, require_cumulative_ready: bool = False
+    store: ReceiptStore,
+    plan: RunPlan,
+    *,
+    require_cumulative_ready: bool = False,
+    confirmed_stages: _ConfirmedStages | None = None,
+    saved_plan: RunPlan | None = None,
 ) -> tuple[dict[str, dict[str, str]], _ConfirmedStages]:
     bundles: dict[str, dict[str, str]] = {}
-    confirmed_stages: _ConfirmedStages = {}
-    saved_plan: RunPlan | None = None
+    if confirmed_stages is None:
+        confirmed_stages = {}
     for key, _ in store.iter_objects(prefix(plan.run_id) + "/ack-"):
         saved = read_write_once_private(store, key)
         if saved is None:
