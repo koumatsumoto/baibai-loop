@@ -251,12 +251,16 @@ describe('published opportunities', () => {
       ['undetermined', '判断保留', '割安の判断は保留'],
     ])('shows the published conclusion separately from positive discount in the list and detail (%s)', (conclusion, shortLabel, label) => {
       const view = parseOpportunityView({ ...frame, market, items: [{ ...item, market, currency, conclusion }] }, route)
-      const list = renderToStaticMarkup(createElement(MemoryRouter, null,
-        createElement(OpportunityList, { items: view.items, selected: null })))
-      const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
+      const { html: list, hint: listHint } = renderListWithHint(view.items)
+      const { html: detail, hint: detailHint } = renderDetailWithHint(view.items[0], '割安評価')
       expect(list).toContain(`<span aria-hidden="true">${shortLabel}</span><span class="sr-only">${label}</span>割安度`)
       expect(list).toContain('>20.0%</span>')
       expect(detail).toContain(label)
+      const explanation = '割安度がプラスでも、前提や反証次第で支持とは限りません。'
+      expect(listHint).toContain(explanation)
+      expect(detailHint).toContain(explanation)
+      expect(list).not.toContain(explanation)
+      expect(detail).not.toContain(explanation)
     })
 
     it('distinguishes no residual shareholder value from an unknown value in the list', () => {
@@ -296,7 +300,7 @@ describe('published opportunities', () => {
       expect(rows[1]).toContain('>0.0%</span>')
       expect(html).not.toContain('現地通貨、投資家の税・売買費用控除前')
       expect(html).not.toContain('見込配当')
-      expect(hint).toContain('割安度＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。期末収益率や利益確率とは別です。')
+      expect(hint).toContain('割安度＝（推定1株価値−比較価格）÷推定1株価値。比較価格（配当控除後価格）は、基準価格から見込配当（現行方式では現在価値）を引いた試算です。配当受取は条件付き。割安度がプラスでも、前提や反証次第で支持とは限りません。期末収益率や利益確率とは別です。')
       expect(hint).toContain('価格収益率：配当抜き、現地通貨、投資家の税・売買費用控除前')
       expect(hint).not.toContain('目盛りは一覧で共通')
       for (const label of ['割安を支持', '不支持', '判断保留']) expect(hint).toContain(`>${label}</span>`)
