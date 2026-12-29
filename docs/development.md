@@ -61,7 +61,7 @@ git check-ignore -- .env &&
 
 ## 変更を検証する
 
-[責務と変更先](architecture.md#変更する場所)を確認し、移動・削除する関数・型・メソッドや項目の参照元を逆引きして、変更したdomainと呼び出すCLI/Jobsを一時DBやfixtureで確かめる。 Pythonを変更したら、lintとは別に、push前に変更ファイルだけを `uv run --locked ruff format --check <変更ファイル...>` で一度確認する（下の `.` は全体を確認する場合）。
+[責務と変更先](architecture.md#変更する場所)を確認し、移動・削除する関数・型・メソッドや項目、変更する版識別子の参照元を逆引きして、変更したdomainと呼び出すCLI/Jobsを一時DBやfixtureで確かめる。 Pythonを変更したら、lintとは別に、push前に変更ファイルだけを `uv run --locked ruff format --check <変更ファイル...>` で一度確認する（下の `.` は全体を確認する場合）。
 
 ```bash
 uv run pytest -n 0 tests/engine/primitives
