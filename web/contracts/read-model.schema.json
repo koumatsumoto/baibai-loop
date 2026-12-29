@@ -1495,6 +1495,17 @@
               "type": "null"
             }
           ]
+        },
+        "renovation_orders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RenovationOrdersComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2188,6 +2199,93 @@
       ],
       "title": "ReferenceCounts",
       "type": "object"
+    },
+    "RenovationOrdersComparison": {
+      "additionalProperties": false,
+      "description": "Same-quarter orders from the four retained MLIT series.",
+      "properties": {
+        "unit": {
+          "const": "nominal_oku_yen",
+          "title": "Unit",
+          "type": "string"
+        },
+        "latest_quarter": {
+          "format": "date",
+          "title": "Latest Quarter",
+          "type": "string"
+        },
+        "series": {
+          "items": {
+            "$ref": "#/$defs/RenovationOrdersSeries"
+          },
+          "title": "Series",
+          "type": "array"
+        }
+      },
+      "required": [
+        "unit",
+        "latest_quarter",
+        "series"
+      ],
+      "title": "RenovationOrdersComparison",
+      "type": "object"
+    },
+    "RenovationOrdersSeries": {
+      "additionalProperties": false,
+      "description": "Quarterly nominal orders for one work and client category.",
+      "properties": {
+        "series_id": {
+          "$ref": "#/$defs/RenovationOrdersSeriesId"
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "series_id",
+        "latest",
+        "previous_year",
+        "year_on_year_pct"
+      ],
+      "title": "RenovationOrdersSeries",
+      "type": "object"
+    },
+    "RenovationOrdersSeriesId": {
+      "enum": [
+        "estat-renovation-orders-housing-association-remodeling",
+        "estat-renovation-orders-housing-association-repair",
+        "estat-renovation-orders-nonhousing-private-remodeling",
+        "estat-renovation-orders-nonhousing-private-repair"
+      ],
+      "type": "string"
     },
     "ReportedAnnualCashView": {
       "additionalProperties": false,

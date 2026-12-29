@@ -507,6 +507,69 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     ],
   }
 
+  const renovationRows = [
+    ['estat-renovation-orders-housing-association-remodeling', 2373, 1253],
+    ['estat-renovation-orders-housing-association-repair', 253, 183],
+    ['estat-renovation-orders-nonhousing-private-remodeling', 19608, 20872],
+    ['estat-renovation-orders-nonhousing-private-repair', 3686, 8062],
+  ] as const
+  const renovation = {
+    unit: 'nominal_oku_yen', latest_quarter: '2029-07-01',
+    series: renovationRows.map(([series_id, prior, current]) => ({
+      series_id, latest: point('2029-07-01', current), previous_year: point('2028-07-01', prior),
+      year_on_year_pct: 100 * (current / prior - 1),
+    })),
+  }
+  const onlyRenovation = {
+    ...market, series: market.series.map(series => ({ ...series, points: [] })),
+    housing_starts: null, residential_price: null, new_long_term_loan_rate: null,
+    renovation_orders: renovation,
+  }
+
+  it('shows one quarter of four named nominal renovation order comparisons using raw amounts', () => {
+    const view = parseStrategyView({ ...synthetic, market_observation: onlyRenovation })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyMap, { view }))
+      const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
+        .map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(html).toContain('リフォーム・修繕受注額')
+      expect(html).toContain('2029年7〜9月')
+      expect(html).toContain('前年同期比')
+      expect(html).toMatch(/住宅・管理組合：改装・改修<\/dt>[\s\S]*?1,253<\/span>億円[\s\S]*?-47\.<span class="numeric-fraction">2<\/span>%/)
+      expect(html).toMatch(/住宅・管理組合：維持・修理<\/dt>[\s\S]*?183<\/span>億円[\s\S]*?-27\.<span class="numeric-fraction">7<\/span>%/)
+      expect(html).toMatch(/非住宅・民間企業等：改装・改修<\/dt>[\s\S]*?20,872<\/span>億円[\s\S]*?\+6\.<span class="numeric-fraction">4<\/span>%/)
+      expect(html).toMatch(/非住宅・民間企業等：維持・修理<\/dt>[\s\S]*?8,062<\/span>億円[\s\S]*?\+118\.<span class="numeric-fraction">7<\/span>%/)
+      expect(hints).toContain('公表増減率と丸めにより異なる場合があります')
+      expect(hints).toContain('完成工事高や企業の売上・長期傾向')
+      expect(hints).toContain(received)
+      const existing = parseStrategyView({ ...synthetic, market_observation: market })
+      expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: existing })))
+      expect(render(createElement(StrategyMap, { view: existing }))).not.toContain('リフォーム・修繕受注額')
+    } finally { info.mockRestore() }
+  })
+
+  it('keeps missing current and prior renovation amounts distinct from zero and rejects mixed quarters', () => {
+    const withSeries = (series: unknown[]) => ({ ...synthetic, market_observation: {
+      ...onlyRenovation, renovation_orders: { ...renovation, series },
+    } })
+    const [first, second, ...others] = renovation.series
+    const view = parseStrategyView(withSeries([
+      { ...first, latest: null, year_on_year_pct: null },
+      { ...second, previous_year: point('2028-07-01', 0), year_on_year_pct: null },
+      ...others,
+    ]))
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).toMatch(/管理組合：改装・改修<\/dt><dd[^>]*>未観測<\/dd>/)
+    expect(html).toMatch(/管理組合：維持・修理<\/dt>[\s\S]*?183<\/span>億円[\s\S]*?未確認/)
+    for (const change of [
+      { ...first, latest: point('2029-04-01', 1253) },
+      { ...first, latest: point('2029-07-01', -1) },
+      { ...first, previous_year: point('2028-07-01', 0) },
+      { ...first, series_id: second.series_id },
+    ]) expect(() => parseStrategyView(withSeries([change, second, ...others]))).toThrow('Invalid strategy view')
+  })
+
   it('compares the three existing-home volume series for one period, apart from prices and starts', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: { ...paired, existing_housing_volume: volume } })
     const info = vi.spyOn(infoHint, 'InfoHint')

@@ -286,6 +286,7 @@ export interface MarketObservation {
   existing_housing_volume: ExistingHousingVolumeComparison | null
   residential_price: ResidentialPriceComparison | null
   new_long_term_loan_rate: NewLongTermLoanRateComparison | null
+  renovation_orders?: RenovationOrdersComparison | null
 }
 
 /**
@@ -408,6 +409,27 @@ export interface ReferenceCounts {
   undetermined: number
   not_supported: number
 }
+
+/**
+ * Same-quarter orders from the four retained MLIT series.
+ */
+export interface RenovationOrdersComparison {
+  unit: 'nominal_oku_yen'
+  latest_quarter: string
+  series: RenovationOrdersSeries[]
+}
+
+/**
+ * Quarterly nominal orders for one work and client category.
+ */
+export interface RenovationOrdersSeries {
+  series_id: RenovationOrdersSeriesId
+  latest: MarketPoint | null
+  previous_year: MarketPoint | null
+  year_on_year_pct: number | null
+}
+
+export type RenovationOrdersSeriesId = 'estat-renovation-orders-housing-association-remodeling' | 'estat-renovation-orders-housing-association-repair' | 'estat-renovation-orders-nonhousing-private-remodeling' | 'estat-renovation-orders-nonhousing-private-repair'
 
 /**
  * Same-filing reported cash amounts, not ordinary-shareholder cash.

@@ -50,6 +50,18 @@ _EXISTING_HOUSING_SERIES: tuple[ExistingHousingSeriesId, ...] = (
     "national_condominium_ge30",
     "south_kanto_condominium_ge30",
 )
+type RenovationOrdersSeriesId = Literal[
+    "estat-renovation-orders-housing-association-remodeling",
+    "estat-renovation-orders-housing-association-repair",
+    "estat-renovation-orders-nonhousing-private-remodeling",
+    "estat-renovation-orders-nonhousing-private-repair",
+]
+_RENOVATION_SERIES: tuple[tuple[RenovationOrdersSeriesId, str, str], ...] = (
+    ("estat-renovation-orders-housing-association-remodeling", "160", "160"),
+    ("estat-renovation-orders-housing-association-repair", "170", "160"),
+    ("estat-renovation-orders-nonhousing-private-remodeling", "160", "230"),
+    ("estat-renovation-orders-nonhousing-private-repair", "170", "230"),
+)
 _HOUSEHOLD_SOURCE = "estat-dashboard-cti-household-real-2025"
 _HOUSEHOLD_CODE = "0704040300000290000"
 _HOUSEHOLD_NATIVE_IDENTITY = {
@@ -409,6 +421,65 @@ def _rate_change(latest: MarketPoint, previous: MarketPoint | None) -> float | N
     return latest.value - previous.value if previous is not None else None
 
 
+class RenovationOrdersSeries(BaseModel):
+    """Quarterly nominal orders for one work and client category."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    series_id: RenovationOrdersSeriesId
+    latest: MarketPoint | None
+    previous_year: MarketPoint | None
+    year_on_year_pct: float | None
+
+
+class RenovationOrdersComparison(BaseModel):
+    """Same-quarter orders from the four retained MLIT series."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    unit: Literal["nominal_oku_yen"]
+    latest_quarter: date
+    series: tuple[RenovationOrdersSeries, ...]
+
+    @model_validator(mode="after")
+    def same_quarter(self) -> Self:
+        if (
+            self.latest_quarter.day != 1
+            or self.latest_quarter.month not in (1, 4, 7, 10)
+            or tuple(item.series_id for item in self.series)
+            != tuple(source_id for source_id, _, _ in _RENOVATION_SERIES)
+            or not any(item.latest is not None for item in self.series)
+        ):
+            raise ValueError("renovation orders require one quarter and four series")
+        prior = add_months_clamped(self.latest_quarter, -12)
+        for item in self.series:
+            for point, day in (
+                (item.latest, self.latest_quarter),
+                (item.previous_year, prior),
+            ):
+                if point is not None and (point.observed_at != day or point.value < 0):
+                    raise ValueError("renovation orders require same-quarter nominal amounts")
+            change = (
+                _percent_change(
+                    item.latest.value,
+                    item.previous_year.value if item.previous_year else None,
+                )
+                if item.latest is not None
+                else None
+            )
+            if item.year_on_year_pct != change:
+                raise ValueError("renovation orders change must follow the retained amounts")
+        return self
+
+    def all_points(self) -> tuple[MarketPoint, ...]:
+        return tuple(
+            point
+            for item in self.series
+            for point in (item.latest, item.previous_year)
+            if point is not None
+        )
+
+
 class MarketObservation(BaseModel):
     """Fixed current economic store projection; not a point-in-time reconstruction."""
 
@@ -422,6 +493,9 @@ class MarketObservation(BaseModel):
     existing_housing_volume: ExistingHousingVolumeComparison | None
     residential_price: ResidentialPriceComparison | None
     new_long_term_loan_rate: NewLongTermLoanRateComparison | None
+    renovation_orders: RenovationOrdersComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def fixed_series(self) -> Self:
@@ -444,6 +518,14 @@ class MarketObservation(BaseModel):
             and self.existing_housing_volume.received_at.astimezone(JST).date() > self.as_of
         ):
             raise ValueError("existing housing volume receipt is after its observation date")
+        if self.renovation_orders is not None and (
+            add_months_clamped(self.renovation_orders.latest_quarter, 3) > self.as_of
+            or any(
+                point.received_at.astimezone(JST).date() > self.as_of
+                for point in self.renovation_orders.all_points()
+            )
+        ):
+            raise ValueError("renovation orders require a completed and received quarter")
         return self
 
     def all_points(self) -> tuple[MarketPoint, ...]:
@@ -457,6 +539,7 @@ class MarketObservation(BaseModel):
             *(self.household_consumption.household.points if self.household_consumption else ()),
             *(point for period in housing_periods if period is not None for point in period.months),
             *(self.existing_housing_volume.all_points() if self.existing_housing_volume else ()),
+            *(self.renovation_orders.all_points() if self.renovation_orders else ()),
             *(
                 point
                 for comparison in (
@@ -468,6 +551,82 @@ class MarketObservation(BaseModel):
                 if point is not None
             ),
         )
+
+
+def _renovation_orders(
+    connection: sqlite3.Connection,
+    sources: Mapping[str, SourceDefinition],
+    *,
+    as_of: date,
+) -> RenovationOrdersComparison | None:
+    """Read the registered quarterly cells without substituting an older quarter."""
+
+    quarter = date(as_of.year, (as_of.month - 1) // 3 * 3 + 1, 1)
+    end = add_months_clamped(quarter, -3)
+    start = add_months_clamped(end, -21)
+    by_series: dict[RenovationOrdersSeriesId, dict[date, MarketPoint]] = {}
+    observed_quarters: set[date] = set()
+    for source_id, work, client in _RENOVATION_SERIES:
+        source = sources[source_id]
+        if (source.provider, source.frequency, source.provider_series_id) != (
+            "estat",
+            "quarterly",
+            f"0003360930?cdCat01={work}&cdCat02={client}&cdTab=150",
+        ):
+            raise ValueError("renovation orders source definition differs")
+        records: dict[date, Sequence[Mapping[str, object]]] = {}
+        receipts: dict[date, datetime] = {}
+        for snapshot in read_snapshots(connection, start, end, source_id=source_id):
+            native_rows = snapshot.records
+            # Native scoped acquisition also retains empty calendar days. Only
+            # actual quarter cells (including an explicit missing value) date
+            # the observation; an empty day is not a quarterly print.
+            if not native_rows:
+                continue
+            day = snapshot.observed_at
+            if day.day != 1 or day.month not in (1, 4, 7, 10):
+                raise ValueError("renovation orders require calendar quarters")
+            expected = {
+                "@tab": "150",
+                "@cat01": work,
+                "@cat02": client,
+                "@unit": "億円",
+                "@time": f"{day.year}00{day.month:02d}{day.month + 2:02d}",
+            }
+            if any(row.get(key) != value for row in native_rows for key, value in expected.items()):
+                raise ValueError("renovation orders native series identity differs")
+            records[day] = native_rows
+            receipts[day] = snapshot.fetched_at
+        observed_quarters.update(records)
+        by_series[source_id] = {
+            day: MarketPoint(observed_at=day, value=value, received_at=receipts[day])
+            for day, value in estat_values(records).items()
+        }
+    if not observed_quarters:
+        return None
+    latest_quarter = max(observed_quarters)
+    previous_quarter = add_months_clamped(latest_quarter, -12)
+    rows = []
+    for source_id, _, _ in _RENOVATION_SERIES:
+        points = by_series[source_id]
+        latest, previous = points.get(latest_quarter), points.get(previous_quarter)
+        rows.append(
+            RenovationOrdersSeries(
+                series_id=source_id,
+                latest=latest,
+                previous_year=previous,
+                year_on_year_pct=(
+                    _percent_change(latest.value, previous.value if previous else None)
+                    if latest is not None
+                    else None
+                ),
+            )
+        )
+    if not any(item.latest is not None for item in rows):
+        return None
+    return RenovationOrdersComparison(
+        unit="nominal_oku_yen", latest_quarter=latest_quarter, series=tuple(rows)
+    )
 
 
 def _estat_market_points(
@@ -720,6 +879,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             if loan_pair is not None
             else None
         )
+        renovation = _renovation_orders(connection, sources, as_of=as_of)
     return MarketObservation(
         as_of=as_of,
         economic_sha256=sha256_file(path),
@@ -729,6 +889,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         existing_housing_volume=existing_housing,
         residential_price=residential_price,
         new_long_term_loan_rate=new_long_term_loan_rate,
+        renovation_orders=renovation,
     )
 
 

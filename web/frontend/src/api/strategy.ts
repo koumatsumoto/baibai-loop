@@ -171,6 +171,28 @@ function existingHousingVolume(value: unknown): boolean {
       && item.latest !== null && item.previous_year !== null))
 }
 
+const RENOVATION_ORDER_SERIES = [
+  'estat-renovation-orders-housing-association-remodeling',
+  'estat-renovation-orders-housing-association-repair',
+  'estat-renovation-orders-nonhousing-private-remodeling',
+  'estat-renovation-orders-nonhousing-private-repair',
+] as const
+
+function renovationOrders(value: unknown): boolean {
+  if (!record(value) || value.unit !== 'nominal_oku_yen'
+    || !isCalendarDay(value.latest_quarter) || !/-(01|04|07|10)-01$/.test(value.latest_quarter)
+    || !Array.isArray(value.series) || value.series.length !== RENOVATION_ORDER_SERIES.length) return false
+  const prior = String(Number(value.latest_quarter.slice(0, 4)) - 1).padStart(4, '0') + value.latest_quarter.slice(4)
+  const pointAt = (point: unknown, day: string) => marketPoint(point) && record(point)
+    && point.observed_at === day && typeof point.value === 'number' && point.value >= 0
+  return value.series.every((item, index) => record(item) && item.series_id === RENOVATION_ORDER_SERIES[index]
+    && nullable(item.latest, point => pointAt(point, value.latest_quarter as string))
+    && nullable(item.previous_year, point => pointAt(point, prior))
+    && nullable(item.year_on_year_pct, rate => typeof rate === 'number' && Number.isFinite(rate)
+      && item.latest !== null && record(item.previous_year) && Number(item.previous_year.value) > 0))
+    && value.series.some(item => record(item) && item.latest !== null)
+}
+
 function householdComparison(value: unknown, activity: unknown): boolean {
   if (!record(value) || !record(value.household) || !record(activity)
     || !isCalendarDay(value.common_base_month) || !Array.isArray(value.household.points)
@@ -196,6 +218,7 @@ function marketObservation(value: unknown): boolean {
     && nullable(value.existing_housing_volume, existingHousingVolume)
     && nullable(value.residential_price, item => annualComparison(item, 'nominal_index_2010_100', 'year_on_year_pct'))
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
+    && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
 }
 
 export function parseStrategyView(value: unknown): StrategyView {

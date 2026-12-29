@@ -134,6 +134,8 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     snapshot = read_market_observation(economic_copy, as_of=AS_OF)
     assert economic_copy.read_bytes() == before
     assert snapshot.existing_housing_volume is None
+    assert snapshot.renovation_orders is None
+    assert "renovation_orders" not in snapshot.model_dump(mode="json")
     consumption, call, jgb = snapshot.series
     assert snapshot.household_consumption is None
     assert [point.observed_at for point in consumption.points] == [
@@ -783,3 +785,146 @@ def test_cli_prepares_private_fixed_snapshot_without_provider_access(economic_co
     before = output.read_bytes()
     assert main(args) == 2
     assert output.read_bytes() == before
+
+
+# Actual rounded nominal amounts, with synthetic receipt clocks. The four
+# work/client identities are separate; housing and nonhousing are not totals.
+_RR = (
+    ("housing-association-remodeling", "160", "160", 2373, 1253),
+    ("housing-association-repair", "170", "160", 253, 183),
+    ("nonhousing-private-remodeling", "160", "230", 19608, 20872),
+    ("nonhousing-private-repair", "170", "230", 3686, 8062),
+)
+
+
+def _put_renovation(connection, series, work, client, day, amount, *, attributes=None):
+    row = {
+        "@tab": "150",
+        "@cat01": work,
+        "@cat02": client,
+        "@unit": "億円",
+        "@time": f"{day.year}00{day.month:02d}{day.month + 2:02d}",
+        "$": str(amount),
+        **(attributes or {}),
+    }
+    store_snapshot(
+        connection,
+        source_id=f"estat-renovation-orders-{series}",
+        observed_at=day,
+        fetched_at=RECEIVED + timedelta(seconds=1),
+        records=[row],
+    )
+
+
+def test_renovation_orders_are_same_quarter_nominal_amounts_and_bound_receipts(
+    economic_copy,
+):
+    from baibai_engine.data_collection.receipts.native_sources.store import (
+        open_connection,
+    )
+
+    previous = read_market_observation(economic_copy, as_of=AS_OF)
+    assert "renovation_orders" not in previous.model_dump(mode="json")
+    old_artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=previous
+    )
+    assert artifact_bytes(decode_artifact(artifact_bytes(old_artifact))) == artifact_bytes(
+        old_artifact
+    )
+    assert (
+        "renovation_orders"
+        not in MarketObservation.model_json_schema(mode="serialization")["required"]
+    )
+    with closing(open_connection(economic_copy)) as conn, conn:
+        for series, work, client, prior, current in _RR:
+            for day, amount in (
+                (date(2025, 7, 1), prior),
+                (date(2026, 7, 1), current),
+                (date(2026, 10, 1), 999999),
+            ):
+                _put_renovation(conn, series, work, client, day, amount)
+            # Actual scoped e-Stat receipts also retain calendar filler days.
+            for day in (date(2026, 1, 1), date(2026, 6, 30)):
+                store_snapshot(
+                    conn,
+                    source_id=f"estat-renovation-orders-{series}",
+                    observed_at=day,
+                    fetched_at=RECEIVED + timedelta(seconds=1),
+                    records=[],
+                )
+    before = economic_copy.read_bytes()
+    snapshot = read_market_observation(economic_copy, as_of=AS_OF)
+    assert economic_copy.read_bytes() == before
+    comparison = snapshot.renovation_orders
+    assert comparison is not None
+    assert comparison.latest_quarter == date(2026, 7, 1)
+    assert comparison.unit == "nominal_oku_yen"
+    for item, (_, _, _, prior, current) in zip(comparison.series, _RR, strict=True):
+        assert item.latest.value == current
+        assert item.previous_year.value == prior
+        assert item.year_on_year_pct == pytest.approx(100 * (current / prior - 1))
+        assert item.latest in snapshot.all_points()
+        assert item.previous_year in snapshot.all_points()
+    assert comparison.series[1].year_on_year_pct == pytest.approx(-27.66798418972332)
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=snapshot
+    )
+    assert artifact.generation != old_artifact.generation
+    assert artifact.map == old_artifact.map
+    assert artifact.reviews == old_artifact.reviews
+    assert decode_artifact(artifact_bytes(artifact)) == artifact
+    with pytest.raises(ValueError, match="precedes"):
+        publish_strategy_view(artifact, now=RECEIVED)
+    assert (
+        publish_strategy_view(artifact, now=RECEIVED + timedelta(seconds=1)).market_observation
+        == snapshot
+    )
+
+
+@pytest.mark.parametrize("all_missing", [False, True])
+def test_renovation_orders_preserve_missing_latest_and_zero_prior(economic_copy, all_missing):
+    from baibai_engine.data_collection.receipts.native_sources.store import (
+        open_connection,
+    )
+
+    with closing(open_connection(economic_copy)) as conn, conn:
+        for i, (series, work, client, prior, current) in enumerate(_RR):
+            _put_renovation(conn, series, work, client, date(2026, 4, 1), 9999)
+            _put_renovation(conn, series, work, client, date(2025, 7, 1), 0 if i == 1 else prior)
+            _put_renovation(
+                conn,
+                series,
+                work,
+                client,
+                date(2026, 7, 1),
+                "***" if i == 0 or all_missing else current,
+            )
+    comparison = read_market_observation(economic_copy, as_of=AS_OF).renovation_orders
+    if all_missing:
+        assert comparison is None
+        return
+    assert comparison is not None
+    assert comparison.latest_quarter == date(2026, 7, 1)
+    assert comparison.series[0].latest is None
+    assert comparison.series[0].year_on_year_pct is None
+    assert comparison.series[1].latest.value == 183
+    assert comparison.series[1].previous_year.value == 0
+    assert comparison.series[1].year_on_year_pct is None
+    assert comparison.series[3].latest.value == 8062
+
+
+@pytest.mark.parametrize(
+    "attributes", [{"@unit": "百万円"}, {"@cat02": "230"}, {"@time": "2026000406"}]
+)
+def test_renovation_orders_cannot_use_a_different_unit_or_category(economic_copy, attributes):
+    from baibai_engine.data_collection.receipts.native_sources.store import (
+        open_connection,
+    )
+
+    series, work, client, _, current = _RR[0]
+    with closing(open_connection(economic_copy)) as conn, conn:
+        _put_renovation(
+            conn, series, work, client, date(2026, 7, 1), current, attributes=attributes
+        )
+    with pytest.raises(ValueError, match="renovation orders native series identity differs"):
+        read_market_observation(economic_copy, as_of=AS_OF)
