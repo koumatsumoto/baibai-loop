@@ -4,7 +4,16 @@ from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from tests.helpers.financial_growth import change, current, metadata, models, observation, payloads
+from tests.helpers.financial_growth import (
+    change,
+    current,
+    metadata,
+    models,
+    observation,
+    payloads,
+    prior_observation,
+    set_quarter_comparison,
+)
 from tests.helpers.technical_discovery import _models as technical_models
 
 from baibai_engine.investment_judgment.workflow.discovery import _members
@@ -23,6 +32,7 @@ from baibai_engine.machine_analysis.screening.policies.financial_growth import r
 def add_prior_fy(data):
     values = {"sales": 3000.0, "operating_profit": 500.0, "operating_margin": 1 / 6}
     prior = PeriodState(
+        cohort=(date(2025, 12, 31), 1, date(2025, 12, 31), date(2025, 1, 1), 4),
         fiscal_period="FY",
         fiscal_year_end=date(2025, 12, 31),
         period_start=date(2025, 1, 1),
@@ -32,30 +42,11 @@ def add_prior_fy(data):
             observation("annual_ttm", "2025-01-01", "2025-12-31", values),
         ),
     ).model_dump(mode="json")
-    data["company_growth"]["periods"].insert(0, prior)
+    data["company_growth"]["periods"].insert(-1, prior)
     annual = current(data, "annual_ttm")
     annual["period_status"] = "matching_period_not_observed"
     for item in annual["metrics"].values():
         item.update(value=None, reason="matching_period_not_observed")
-
-
-def add_prior_quarter(data):
-    prior = PeriodState(
-        fiscal_period="3Q",
-        fiscal_year_end=date(2025, 12, 31),
-        period_start=date(2025, 1, 1),
-        period_end=date(2025, 9, 30),
-        observations=(
-            observation(
-                "quarter",
-                "2025-07-01",
-                "2025-09-30",
-                {"sales": 900.0, "operating_profit": 80.0, "operating_margin": 0.08},
-            ),
-        ),
-    ).model_dump(mode="json")
-    data["company_growth"]["periods"].insert(0, prior)
-    return prior["observations"][0]
 
 
 def mark_financial_margin_inapplicable(data, *, missing_op=False):
@@ -96,7 +87,7 @@ def test_growing_profits_and_operating_recovery_are_independent(
 ):
     data = payloads()
     current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = annual_profit
-    change(data, "operating_margin")["difference"] = margin_change
+    set_quarter_comparison(data, "operating_margin", before=0.1 - margin_change, after=0.1)
     before = deepcopy(data)
     result = evaluate(data)
     assert result.matched_paths == matched
@@ -135,16 +126,15 @@ def test_recovery_does_not_erase_an_annual_loss_or_relabel_reported_quarter_prof
     quarter = current(data, "quarter")["metrics"]
     quarter["operating_profit"]["value"] = profit
     quarter["operating_margin"]["value"] = profit / 1000
-    change(data, "operating_profit").update(
-        from_value=prior,
-        to_value=profit,
-        difference=profit - prior,
+    set_quarter_comparison(
+        data,
+        "operating_profit",
+        before=prior,
+        after=profit,
         rate=None,
         reason="nonpositive_base" if prior <= 0 else None,
     )
-    change(data, "operating_margin").update(
-        from_value=prior / 900, to_value=profit / 1000, difference=profit / 1000 - prior / 900
-    )
+    set_quarter_comparison(data, "operating_margin", before=prior / 900, after=profit / 1000)
     result, source = read(data)
     assert result.matched_paths == ("operating_recovery",)
     saved_quarter = source.observation(source.latest_period, "quarter")
@@ -159,12 +149,12 @@ def test_recovery_does_not_erase_an_annual_loss_or_relabel_reported_quarter_prof
 
 def test_observed_increase_can_use_its_difference_without_a_positive_denominator():
     data = payloads()
-    change(data, "operating_margin")["difference"] = 0.0
-    change(data, "sales").update(
-        from_value=0.0, to_value=25.0, difference=25.0, rate=None, reason="nonpositive_base"
+    set_quarter_comparison(data, "operating_margin", before=0.1, after=0.1)
+    set_quarter_comparison(
+        data, "sales", before=0.0, after=25.0, rate=None, reason="nonpositive_base"
     )
     assert evaluate(data).matched_paths == ("profit_growth",)
-    change(data, "sales").update(to_value=0.0, difference=0.0)
+    set_quarter_comparison(data, "sales", before=0.0, after=0.0)
     assert evaluate(data).state == "not_selected"
 
 
@@ -428,7 +418,11 @@ def test_comparison_intervals_cannot_be_mixed():
     change(data, "operating_profit")["from_start"] = "2025-04-01"
     result = evaluate(data)
     assert result.state == "input_unresolved"
-    assert result.missing == ("growth_comparison_interval", "recovery_comparison_interval")
+    assert result.missing == (
+        "growth_comparison_interval",
+        "quarter_operating_profit_increase",
+        "recovery_comparison_interval",
+    )
 
 
 def test_saved_comparison_key_and_conflicting_correction_are_not_interchangeable():
@@ -452,13 +446,13 @@ def test_saved_comparison_key_and_conflicting_correction_are_not_interchangeable
 def test_full_fy_substitutes_only_for_an_unobserved_comparable_ttm(mode):
     data = payloads()
     add_prior_fy(data)
-    change(data, "operating_margin")["difference"] = 0
+    set_quarter_comparison(data, "operating_margin", before=0.1, after=0.1)
     if mode == "metric_missing":
         current(data, "annual_ttm")["period_status"] = "available"
     elif mode == "basis_change":
         current(data, "annual_ttm")["accounting_standard"] = "IFRS"
     elif mode == "later_disclosure":
-        for item in data["company_growth"]["periods"][0]["observations"]:
+        for item in data["company_growth"]["periods"][-2]["observations"]:
             item["metrics"]["operating_profit"]["documents"][0]["disclosed_at"] = "2026-11-15"
     result, source = read(data)
     assert source.latest_full_fy.metrics["operating_profit"].value == 500.0
@@ -482,7 +476,7 @@ def test_latest_known_loss_blocks_the_fy_fallback_but_a_later_disclosure_does_no
 ):
     data = payloads()
     add_prior_fy(data)
-    change(data, "operating_margin")["difference"] = 0
+    set_quarter_comparison(data, "operating_margin", before=0.1, after=0.1)
     loss = deepcopy(current(data, "reported")["metrics"]["operating_profit"])
     loss["value"] = -5
     loss["documents"][0]["disclosed_at"] = disclosed_at
@@ -512,7 +506,9 @@ def test_disclosed_prior_does_not_backfill_the_missing_comparable_operand():
     delta = change(data, "operating_profit")
     delta["from_value"] = None
     result, source = read(data)
-    assert "operating_recovery" in result.matched_paths
+    assert result.state == "input_unresolved"
+    assert result.matched_paths == ()
+    assert result.missing == ("quarter_operating_profit_increase",)
     assert (
         source.year_over_year(
             source.observation(source.latest_period, "quarter"), "operating_profit"
@@ -520,9 +516,7 @@ def test_disclosed_prior_does_not_backfill_the_missing_comparable_operand():
         is None
     )
     delta.update(difference=None, rate=None, reason="accounting_standard_incomparable")
-    prior = add_prior_quarter(data)
-    prior["accounting_standard"] = "IFRS"
-    prior["metrics"]["operating_profit"]["value"] = 1234567
+    prior_observation(data, "quarter")["metrics"]["operating_profit"]["value"] = 1234567
     result = evaluate(data)
     assert result.state == "input_unresolved"
     assert result.missing == ("quarter_operating_profit_increase",)

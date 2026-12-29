@@ -11,6 +11,7 @@ from tests.helpers.financial_growth import (
     current,
     models,
     payloads,
+    set_quarter_comparison,
 )
 from tests.helpers.technical_discovery import _metadata, _models
 
@@ -26,7 +27,9 @@ def case(*, expansion=False, reason=None, technical=True):
     data = payloads()
     for metric in ("sales", "operating_profit", "operating_margin"):
         item = change(data, metric)
-        item.update(from_value=item["to_value"], difference=0.0, rate=0.0)
+        set_quarter_comparison(
+            data, metric, before=item["to_value"], after=item["to_value"], rate=0.0
+        )
     profit = 50.0
     if expansion:
         profit = -50.0
@@ -34,19 +37,16 @@ def case(*, expansion=False, reason=None, technical=True):
         current(data, "annual_ttm")["metrics"]["operating_margin"]["value"] = -0.1
         current(data, "quarter")["metrics"]["operating_profit"]["value"] = -20.0
         current(data, "quarter")["metrics"]["operating_margin"]["value"] = -0.02
-        change(data, "sales").update(
-            from_value=900.0, to_value=1000.0, difference=100.0, rate=1 / 9
-        )
-        change(data, "operating_profit").update(
-            from_value=-10.0,
-            to_value=-20.0,
-            difference=-10.0,
+        set_quarter_comparison(data, "sales", before=900.0, after=1000.0, rate=1 / 9)
+        set_quarter_comparison(
+            data,
+            "operating_profit",
+            before=-10.0,
+            after=-20.0,
             rate=None,
             reason="nonpositive_base",
         )
-        change(data, "operating_margin").update(
-            from_value=-0.01, to_value=-0.02, difference=-0.01, rate=None
-        )
+        set_quarter_comparison(data, "operating_margin", before=-0.01, after=-0.02, rate=None)
     unavailable = reason is not None
     data["company_financials"].update(
         expected_price_date="2026-11-13",

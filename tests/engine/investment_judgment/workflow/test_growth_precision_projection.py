@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 import pytest
+from pydantic import ValidationError
 from tests.engine.investment_judgment.workflow.test_growth_projection_copy import displayed_growth
 from tests.engine.machine_analysis.observations.financials.test_pdf_selection import models
 
@@ -60,17 +61,14 @@ def test_recorded_precision_does_not_fill_missing_value_or_other_metric(precisio
     assert displayed_growth(payload) == payload
 
 
-def test_unrecorded_legacy_precision_keeps_saved_payload_shape():
+def test_old_calculation_method_is_not_a_current_research_projection():
     _, growth, _ = models(pdfs=[])
     payload = deepcopy(growth.payload)
     payload["calculation_method"] = "company_growth_retrospective_v25"
-    for period in payload["periods"]:
-        period.pop("cohort")
-    for change in payload["changes"]:
-        change.pop("target_cohort")
-        change.pop("native_prior_cohorts")
     original = deepcopy(payload)
-    assert displayed_growth(payload) == original == payload
+    with pytest.raises(ValidationError):
+        displayed_growth(payload)
+    assert payload == original
 
 
 def test_absent_saved_metric_is_not_a_disclosure_reason_or_another_columns_source():

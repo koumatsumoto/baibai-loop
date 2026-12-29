@@ -24,11 +24,13 @@ from baibai_engine.machine_analysis.models.company_financials.earnings import (
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import TTMRules
 from baibai_engine.machine_analysis.models.company_growth.models import (
+    COHORT_COMPARISON_REVISION,
     Change,
     CompanyGrowth,
     InputRelease,
     Observation,
     PeriodState,
+    SourceDocument,
     Value,
 )
 from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
@@ -78,17 +80,35 @@ def profit_component(coefficient, amount, start, end):
 def payloads(price=100.0):
     cap = price * 100
 
-    def observation(kind, start):
+    prior_cohort = (date(2024, 12, 31), 1, date(2024, 12, 31), date(2024, 1, 1), 4)
+    current_cohort = (date(2025, 12, 31), 1, date(2025, 12, 31), date(2025, 1, 1), 4)
+    operands = {
+        "sales": (1000.0 / 1.2, 1000.0, 0.2),
+        "operating_profit": (90.0, 100.0, 0.1),
+        "operating_margin": (0.08, 0.1, None),
+    }
+
+    def observation(kind, start, *, year):
         return Observation(
             measurement=kind,
             period_start=date.fromisoformat(start),
-            period_end=date(2025, 12, 31),
+            period_end=date(year, 12, 31),
             statement_basis="consolidated",
             accounting_standard="JP",
+            period_status="available",
             metrics={
-                "sales": Value(value=1000.0),
-                "operating_profit": Value(value=100.0),
-                "operating_margin": Value(value=0.1),
+                metric: Value(
+                    value=before if year == 2024 else after,
+                    documents=(
+                        SourceDocument(
+                            disclosure_number=f"synthetic-{year}",
+                            disclosed_at=date(year + 1, 1, 5),
+                            disclosed_time=None,
+                            document_type="FYFinancialStatements_Consolidated_JP",
+                        ),
+                    ),
+                )
+                for metric, (before, after, _) in operands.items()
             },
         )
 
@@ -97,20 +117,21 @@ def payloads(price=100.0):
         ("quarter", "2025-10-01", "2024-10-01"),
         ("annual_ttm", "2025-01-01", "2024-01-01"),
     ]:
-        for metric, difference, rate in [
-            ("sales", 100.0, 0.2),
-            ("operating_profit", 10.0, 0.1),
-            ("operating_margin", 0.02, None),
-        ]:
+        for metric, (before, after, rate) in operands.items():
             changes.append(
                 Change(
                     measurement=kind,
                     metric=metric,
+                    comparison="year_over_year",
+                    target_cohort=current_cohort,
+                    native_prior_cohorts=(prior_cohort,),
                     from_start=date.fromisoformat(prior),
                     from_end=date(2024, 12, 31),
                     to_start=date.fromisoformat(start),
                     to_end=date(2025, 12, 31),
-                    difference=difference,
+                    from_value=before,
+                    to_value=after,
+                    difference=0.02 if metric == "operating_margin" else after - before,
                     rate=rate,
                 )
             )
@@ -137,18 +158,31 @@ def payloads(price=100.0):
         },
         "company_growth": CompanyGrowth(
             ticker="1234",
+            calculation_method=COHORT_COMPARISON_REVISION,
             status="available",
             requested_start=None,
             requested_end=date(2026, 1, 5),
             periods=(
                 PeriodState(
+                    cohort=prior_cohort,
+                    fiscal_period="FY",
+                    fiscal_year_end=date(2024, 12, 31),
+                    period_start=date(2024, 1, 1),
+                    period_end=date(2024, 12, 31),
+                    observations=(
+                        observation("annual_ttm", "2024-01-01", year=2024),
+                        observation("quarter", "2024-10-01", year=2024),
+                    ),
+                ),
+                PeriodState(
+                    cohort=current_cohort,
                     fiscal_period="FY",
                     fiscal_year_end=date(2025, 12, 31),
                     period_start=date(2025, 1, 1),
                     period_end=date(2025, 12, 31),
                     observations=(
-                        observation("annual_ttm", "2025-01-01"),
-                        observation("quarter", "2025-10-01"),
+                        observation("annual_ttm", "2025-01-01", year=2025),
+                        observation("quarter", "2025-10-01", year=2025),
                     ),
                 ),
             ),
@@ -156,6 +190,14 @@ def payloads(price=100.0):
         ).model_dump(mode="json"),
         "market_context": {"master": {"sector_33": "情報・通信業", "name": "合成企業"}},
     }
+
+
+def comparison_observation(data, measurement, *, prior=False):
+    return next(
+        item
+        for item in data["company_growth"]["periods"][0 if prior else -1]["observations"]
+        if item["measurement"] == measurement
+    )
 
 
 def models(data):
@@ -259,8 +301,12 @@ def test_latest_nonpositive_quarter_does_not_choose_positive_annual(difference, 
     data = payloads()
     for change in data["company_growth"]["changes"]:
         if change["measurement"] == "quarter":
-            change["difference"] = difference
-            change["rate"] = rate if change["metric"] == "sales" else None
+            metric = change["metric"]
+            before = change["to_value"] - difference
+            comparison_observation(data, "quarter", prior=True)["metrics"][metric]["value"] = before
+            change.update(
+                from_value=before, difference=difference, rate=rate if metric == "sales" else None
+            )
     result = project(data)
     assert active(result, "business_expansion") is None
     assert active(result, "operating_recovery") is None
@@ -268,12 +314,15 @@ def test_latest_nonpositive_quarter_does_not_choose_positive_annual(difference, 
 
 def test_zero_quarter_sales_comparison_does_not_use_positive_annual():
     data = payloads()
-    for observation in data["company_growth"]["periods"][0]["observations"]:
+    for observation in data["company_growth"]["periods"][-1]["observations"]:
         if observation["measurement"] == "quarter":
             observation["metrics"]["sales"]["value"] = 0.0
     for change in data["company_growth"]["changes"]:
         if change["measurement"] == "quarter" and change["metric"] == "sales":
-            change.update(difference=0.0, rate=None, reason="nonpositive_base")
+            comparison_observation(data, "quarter", prior=True)["metrics"]["sales"]["value"] = 0.0
+            change.update(
+                from_value=0.0, to_value=0.0, difference=0.0, rate=None, reason="nonpositive_base"
+            )
     result = project(data)
     assert active(result, "business_expansion") is None
     assert active(result, "operating_recovery") is not None
@@ -296,12 +345,18 @@ def test_missing_quarter_uses_same_anchor_annual_not_old_good_quarter():
 
 def test_loss_narrowing_difference_remains_valid_with_nonpositive_base():
     data = payloads()
-    for observation in data["company_growth"]["periods"][0]["observations"]:
+    for observation in data["company_growth"]["periods"][-1]["observations"]:
         observation["metrics"]["operating_profit"]["value"] = -40.0
         observation["metrics"]["operating_margin"]["value"] = -0.04
     for change in data["company_growth"]["changes"]:
         if change["metric"] != "sales":
-            change["reason"] = "nonpositive_base"
+            before, after = (
+                (-50.0, -40.0) if change["metric"] == "operating_profit" else (-0.06, -0.04)
+            )
+            comparison_observation(data, change["measurement"], prior=True)["metrics"][
+                change["metric"]
+            ]["value"] = before
+            change.update(from_value=before, to_value=after, reason="nonpositive_base")
     result = project(data)
     assert active(result, "earning_power") is None
     assert active(result, "operating_recovery") is not None
@@ -311,7 +366,7 @@ def test_loss_narrowing_difference_remains_valid_with_nonpositive_base():
 def test_financial_margin_inapplicability_is_not_recomputed_from_raw_amounts():
     data = payloads()
     data["market_context"]["master"]["sector_33"] = "銀行業"
-    for observation in data["company_growth"]["periods"][0]["observations"]:
+    for observation in data["company_growth"]["periods"][-1]["observations"]:
         observation["metrics"]["operating_margin"] = {
             "value": None,
             "reason": "not_applicable_to_financial_sector",
@@ -375,10 +430,10 @@ def test_income_uses_actual_composite_ttm_interval_not_earliest_component_start(
         ),
         mode="json",
     )
-    data["company_growth"]["periods"][0]["period_end"] = "2025-09-30"
-    annual = data["company_growth"]["periods"][0]["observations"][0]
+    data["company_growth"]["periods"][-1]["period_end"] = "2025-09-30"
+    annual = data["company_growth"]["periods"][-1]["observations"][0]
     annual.update(period_start="2024-10-01", period_end="2025-09-30")
-    data["company_growth"]["periods"][0]["observations"][1].update(
+    data["company_growth"]["periods"][-1]["observations"][1].update(
         period_start="2025-07-01",
         period_end="2025-09-30",
     )
@@ -403,7 +458,7 @@ def test_income_uses_actual_composite_ttm_interval_not_earliest_component_start(
 def test_income_requires_known_matching_financial_bases(field, profit_basis, growth_basis):
     data = payloads()
     data["company_financials"]["earnings_price"][field] = profit_basis
-    data["company_growth"]["periods"][0]["observations"][0][field] = growth_basis
+    data["company_growth"]["periods"][-1]["observations"][0][field] = growth_basis
     result = project(data)
     assert active(result, "earning_power") is None
     assert active(result, "business_expansion") is not None
@@ -492,11 +547,14 @@ def test_overflowing_derived_coordinates_are_missing_not_nonfinite():
         price_yen=1e-308, shares_ex_treasury=1.0, market_cap_yen=1e-308, earnings_yield=1e308
     )
     data["company_financials"]["financial"].update(market_cap=1e-308, pbr=1e308)
-    for observation in data["company_growth"]["periods"][0]["observations"]:
+    for observation in data["company_growth"]["periods"][-1]["observations"]:
         observation["metrics"]["sales"]["value"] = 1e308
+        observation["metrics"]["operating_profit"]["value"] = 1e308
     for change in data["company_growth"]["changes"]:
+        if change["metric"] == "sales":
+            change.update(to_value=1e308, difference=1e308)
         if change["metric"] == "operating_profit":
-            change["difference"] = 1e308
+            change.update(to_value=1e308, difference=1e308)
     result = project(data)
     assert active(result, "business_expansion") is None
     assert active(result, "operating_recovery") is None
@@ -622,6 +680,12 @@ def test_bad_quarter_with_missing_companion_cannot_escape_to_annual(metric, bad_
     for change in data["company_growth"]["changes"]:
         if change["measurement"] == "quarter" and change["metric"] != "sales":
             change["difference"] = bad_value if change["metric"] == metric else None
+            if change["metric"] == metric:
+                before = change["to_value"] - bad_value
+                comparison_observation(data, "quarter", prior=True)["metrics"][metric]["value"] = (
+                    before
+                )
+                change["from_value"] = before
     result = project(data)
     assert active(result, "operating_recovery") is None
 

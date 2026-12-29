@@ -52,7 +52,11 @@ def generate_company_growth(
     if end > as_of or (start is not None and start > end):
         raise ValueError("company growth requires start <= end <= as_of")
     result = CompanyGrowth(
-        ticker=ticker, status="unavailable", requested_start=start, requested_end=end
+        ticker=ticker,
+        status="unavailable",
+        calculation_method=COHORT_COMPARISON_REVISION,
+        requested_start=start,
+        requested_end=end,
     )
     if pdf_input is not None and pdf_input.ticker != ticker:
         raise ValueError("PDF statements contain a different ticker")

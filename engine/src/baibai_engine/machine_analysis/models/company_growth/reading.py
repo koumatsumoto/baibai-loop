@@ -18,7 +18,6 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
     Metric,
     Observation,
     PeriodState,
-    has_cohort_comparisons,
 )
 from baibai_engine.machine_analysis.models.company_growth.pdf_selection import (
     pdf_comparison_prior,
@@ -35,10 +34,6 @@ class CompanyGrowthReader:
         self.model = CompanyGrowth.model_validate(payload) if payload is not None else None
         self._payload = payload if payload is not None else {}
         self._last_comparisons: tuple[Observation, tuple[Change, ...]] | None = None
-
-    @property
-    def cohort_bound(self) -> bool:
-        return self.model is not None and has_cohort_comparisons(self.model.calculation_method)
 
     @property
     def latest_period(self) -> PeriodState | None:
@@ -80,34 +75,24 @@ class CompanyGrowthReader:
     def comparisons_for(self, observations: Sequence[Observation]) -> tuple[Change, ...]:
         if self.model is None or not observations:
             return ()
-        if self.cohort_bound:
-            owned = {id(item) for item in observations}
-            targets = {
-                (state.cohort, item.measurement, item.period_start, item.period_end)
-                for state in self.model.periods
-                if state.cohort is not None
-                for item in state.observations
-                if id(item) in owned
-            }
-            return tuple(
-                item
-                for item in self.model.changes
-                if (item.target_cohort, item.measurement, item.to_start, item.to_end) in targets
-                and item.native_prior_cohorts is not None
-                and (
-                    not item.native_prior_cohorts
-                    if item.source_sha256 is not None
-                    else item.difference is None or len(item.native_prior_cohorts) == 1
-                )
-            )
-        # 旧固定結果にはcohortがない。当時の表示を保ち、新たな根拠は与えない。
-        intervals = {
-            (item.measurement, item.period_start, item.period_end) for item in observations
+        owned = {id(item) for item in observations}
+        targets = {
+            (state.cohort, item.measurement, item.period_start, item.period_end)
+            for state in self.model.periods
+            if state.cohort is not None
+            for item in state.observations
+            if id(item) in owned
         }
         return tuple(
             item
             for item in self.model.changes
-            if (item.measurement, item.to_start, item.to_end) in intervals
+            if (item.target_cohort, item.measurement, item.to_start, item.to_end) in targets
+            and item.native_prior_cohorts is not None
+            and (
+                not item.native_prior_cohorts
+                if item.source_sha256 is not None
+                else item.difference is None or len(item.native_prior_cohorts) == 1
+            )
         )
 
     def year_over_year(self, observation: Observation | None, metric: Metric) -> tuple[Change, ...]:
@@ -130,9 +115,7 @@ class CompanyGrowthReader:
     def comparison_prior(self, observation: Observation, change: Change) -> tuple[Observation, ...]:
         if self.model is None:
             return ()
-        if (self.cohort_bound or change.source_sha256 is not None) and not any(
-            saved is change for saved in self.year_over_year(observation, change.metric)
-        ):
+        if not any(saved is change for saved in self.year_over_year(observation, change.metric)):
             return ()
         return self._prior_observations(observation, change, self.model.periods)
 
@@ -141,7 +124,7 @@ class CompanyGrowthReader:
     ) -> tuple[Observation, ...]:
         if change.source_sha256 is not None:
             selected = self.model.pdf_selection if self.model is not None else None
-            if self.cohort_bound and (
+            if (
                 selected is None
                 or selected.current is None
                 or not selected.comparative_verified
@@ -152,34 +135,24 @@ class CompanyGrowthReader:
                 return ()
             prior = pdf_comparison_prior(selected, observation, change)
             return (prior,) if prior is not None else ()
-        if self.cohort_bound:
-            priors = native_comparison_priors(periods, change)
-            return (
-                priors
-                if observation.statement_basis in {"consolidated", "nonconsolidated"}
-                and observation.accounting_standard is not None
-                and all(
-                    item.statement_basis == observation.statement_basis
-                    and item.accounting_standard == observation.accounting_standard
-                    for item in priors
-                )
-                else ()
+        priors = native_comparison_priors(periods, change)
+        return (
+            priors
+            if observation.statement_basis in {"consolidated", "nonconsolidated"}
+            and observation.accounting_standard is not None
+            and all(
+                item.statement_basis == observation.statement_basis
+                and item.accounting_standard == observation.accounting_standard
+                for item in priors
             )
-        return tuple(
-            item
-            for state in periods
-            for item in state.observations
-            if item.measurement == observation.measurement
-            and item.statement_basis == observation.statement_basis
-            and item.period_start == change.from_start
-            and item.period_end == change.from_end
+            else ()
         )
 
     def prior_evidence_issues(
         self, comparisons: Sequence[Change]
     ) -> tuple[PriorEvidenceIssue | None, ...]:
         """保存済みの比較を表示する際、明示の窓外と窓内の根拠欠けを区別する。"""
-        if self.model is None or not self.cohort_bound or not comparisons:
+        if self.model is None or not comparisons:
             return (None,) * len(comparisons)
         states: dict[AccountingPeriodKey, list[PeriodState]] = {}
         for state in self.model.periods:
@@ -266,17 +239,13 @@ def metric_value(
     return value.value
 
 
-def same_comparison_endpoints(
-    left: dict[str, JsonValue], right: dict[str, JsonValue], *, cohort_bound: bool
-) -> bool:
+def same_comparison_endpoints(left: dict[str, JsonValue], right: dict[str, JsonValue]) -> bool:
     """二つの保存比較が同じ当期・比較元を指すか。額から対応を作らない。"""
     if not all(
         left.get(key) is not None and left[key] == right.get(key)
         for key in ("from_start", "from_end", "to_start", "to_end")
     ):
         return False
-    if not cohort_bound:
-        return True
     if (
         left.get("target_cohort") is None
         or left["target_cohort"] != right.get("target_cohort")

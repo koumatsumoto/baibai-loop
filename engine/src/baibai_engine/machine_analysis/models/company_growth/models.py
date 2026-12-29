@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, FiniteFloat, field_validator
 
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     AccountingPeriodKey,
@@ -21,7 +21,7 @@ COHORT_PDF_COMPARISON_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-interim"
 COHORT_PDF_PRESENTATION_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-presentation"
 
 
-def has_cohort_comparisons(calculation_method: object) -> bool:
+def is_current_calculation_method(calculation_method: object) -> bool:
     return calculation_method in (
         COHORT_COMPARISON_REVISION,
         COHORT_PDF_COMPARISON_REVISION,
@@ -80,7 +80,6 @@ class Observation(Contract):
     period_end: date
     measurement: Measurement
     statement_basis: str
-    # Absent in old saved generations; do not synthesize it when reading them.
     accounting_standard: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # Interval construction is independent of missing/conflicting metric operands.
     period_status: PeriodStatus | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -167,7 +166,7 @@ class CompanyGrowth(Contract):
     ticker: str
     status: Literal["available", "unavailable"]
     reason: str | None = None
-    calculation_method: str = "company_growth_retrospective_v7"
+    calculation_method: str
     read_semantics: Literal["retained_latest_in_fixed_release_not_point_in_time"] = (
         "retained_latest_in_fixed_release_not_point_in_time"
     )
@@ -205,3 +204,10 @@ class CompanyGrowth(Contract):
     pdf_input_reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
     per: RecordedContext = Field(default=None, exclude_if=lambda value: value is None)
     peer: RecordedContext = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("calculation_method")
+    @classmethod
+    def require_current_calculation_method(cls, value: str) -> str:
+        if not is_current_calculation_method(value):
+            raise ValueError("unsupported company growth calculation method")
+        return value

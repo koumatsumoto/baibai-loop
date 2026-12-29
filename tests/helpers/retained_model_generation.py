@@ -9,7 +9,10 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
     ModelGeneration,
 )
-from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
+from baibai_engine.machine_analysis.models.company_growth.models import (
+    COHORT_COMPARISON_REVISION,
+    CompanyGrowth,
+)
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from tests.helpers.model_generation import (
     fixture_plan,
@@ -23,7 +26,11 @@ def seed_generation(path, *, now, as_of, with_price_path=False):
         "company_financials": {"earnings_price": {"earnings_yield": 0.12}, "financial": None},
         "technical_analysis": {"price_momentum": {"value": None, "reason": "missing_endpoint"}},
         "company_growth": CompanyGrowth(
-            ticker="1234", status="unavailable", requested_start=None, requested_end=as_of
+            calculation_method=COHORT_COMPARISON_REVISION,
+            ticker="1234",
+            status="unavailable",
+            requested_start=None,
+            requested_end=as_of,
         ).model_dump(mode="json"),
         "external_assessment": {"forecast": None, "reason": "not_covered"},
         "market_context": {"price": {"avg_turnover_20d_oku": 1.25}},

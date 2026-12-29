@@ -377,21 +377,17 @@ def test_recovery_does_not_pair_other_same_date_native_or_pdf_provenance():
     native = comparisons(models(documents=documents, pdfs=()))
     pdf = comparisons(models(documents=documents))
     for changes in (native, pdf):
-        assert _recovery_pair(changes, cohort_bound=True) == (
+        assert _recovery_pair(changes) == (
             changes["operating_profit"]["difference"],
             changes["operating_margin"]["difference"],
         )
     mixed = {**pdf, "operating_profit": native["operating_profit"]}
-    assert _recovery_pair(mixed, cohort_bound=True) is None
+    assert _recovery_pair(mixed) is None
     other_pdf = {**pdf["operating_profit"], "source_sha256": "d" * 64}
-    assert _recovery_pair({**pdf, "operating_profit": other_pdf}, cohort_bound=True) is None
+    assert _recovery_pair({**pdf, "operating_profit": other_pdf}) is None
     other_cohort = deepcopy(native["operating_profit"]["native_prior_cohorts"])
     other_cohort[0][2] = "2026-06-30"
     mismatched = {**native["operating_profit"], "native_prior_cohorts": other_cohort}
-    assert _recovery_pair({**native, "operating_profit": mismatched}, cohort_bound=True) is None
-    assert (
-        _interval_check(native["operating_profit"], native["operating_margin"], cohort_bound=True)
-        == "met"
-    )
-    assert _interval_check(mismatched, native["operating_margin"], cohort_bound=True) == "missing"
-    assert _interval_check(mismatched, native["operating_margin"], cohort_bound=False) == "met"
+    assert _recovery_pair({**native, "operating_profit": mismatched}) is None
+    assert _interval_check(native["operating_profit"], native["operating_margin"]) == "met"
+    assert _interval_check(mismatched, native["operating_margin"]) == "missing"

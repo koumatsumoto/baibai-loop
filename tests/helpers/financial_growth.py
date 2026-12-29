@@ -8,6 +8,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import (
+    COHORT_COMPARISON_REVISION,
     Change,
     CompanyGrowth,
     Observation,
@@ -56,13 +57,29 @@ def observation(measurement, start, end, metrics):
 
 def payloads():
     metrics = {"sales": 1000.0, "operating_profit": 100.0, "operating_margin": 0.1}
+    prior_cohort = (date(2025, 9, 30), 1, date(2025, 12, 31), date(2025, 1, 1), 3)
+    current_cohort = (date(2026, 9, 30), 1, date(2026, 12, 31), date(2026, 1, 1), 3)
+    prior_metrics = {"sales": 900.0, "operating_profit": 80.0, "operating_margin": 0.08}
     growth = CompanyGrowth(
         ticker="1234",
+        calculation_method=COHORT_COMPARISON_REVISION,
         status="available",
         requested_start=None,
         requested_end=date(2026, 11, 13),
         periods=(
             PeriodState(
+                cohort=prior_cohort,
+                fiscal_period="3Q",
+                fiscal_year_end=date(2025, 12, 31),
+                period_start=date(2025, 1, 1),
+                period_end=date(2025, 9, 30),
+                observations=(
+                    observation("quarter", "2025-07-01", "2025-09-30", prior_metrics),
+                    observation("annual_ttm", "2024-10-01", "2025-09-30", prior_metrics),
+                ),
+            ),
+            PeriodState(
+                cohort=current_cohort,
                 fiscal_period="3Q",
                 fiscal_year_end=date(2026, 12, 31),
                 period_start=date(2026, 1, 1),
@@ -80,6 +97,8 @@ def payloads():
                 metric=metric,
                 measurement="quarter",
                 comparison="year_over_year",
+                target_cohort=current_cohort,
+                native_prior_cohorts=(prior_cohort,),
                 from_start=date(2025, 7, 1),
                 from_end=date(2025, 9, 30),
                 to_start=date(2026, 7, 1),
@@ -120,3 +139,19 @@ def current(data, measurement):
 
 def change(data, metric):
     return next(item for item in data["company_growth"]["changes"] if item["metric"] == metric)
+
+
+def prior_observation(data, measurement):
+    return next(
+        item
+        for item in data["company_growth"]["periods"][0]["observations"]
+        if item["measurement"] == measurement
+    )
+
+
+def set_quarter_comparison(data, metric, *, before, after, **recorded):
+    prior_observation(data, "quarter")["metrics"][metric]["value"] = before
+    current(data, "quarter")["metrics"][metric]["value"] = after
+    change(data, metric).update(
+        from_value=before, to_value=after, difference=after - before, **recorded
+    )
