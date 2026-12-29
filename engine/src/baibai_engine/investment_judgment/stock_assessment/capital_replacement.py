@@ -10,6 +10,7 @@ from baibai_engine.investment_judgment.stock_assessment.scenario import proporti
 from baibai_engine.opportunities.model import (
     Amount,
     Nonnegative,
+    Positive,
     Probability,
     ReviewedOpportunity,
     Scenario,
@@ -82,6 +83,7 @@ class HoldingCashInput(_Terms):
     cash_period_return_fraction: CashPeriodReturn = Decimal(0)
     conditional_distributions: tuple[HoldingDistribution, ...] = ()
     tax_sensitivity: TaxSensitivity | None = None
+    hypothetical_sell_now_price: Positive | None = None
 
 
 def _case(opportunity: ReviewedOpportunity, label: str) -> Scenario:
@@ -307,13 +309,14 @@ def _holding_cash_comparison(
     terms: HoldingCashInput,
     holding: ReviewedOpportunity,
     distributions: dict[str, HoldingDistribution],
+    sell_now_price: Decimal,
     tax: TaxSensitivity | None,
 ) -> dict[str, object]:
     _, current_exit = proportional_fee_factors(Decimal(0), terms.sell_now_bps)
     _, terminal_exit = proportional_fee_factors(Decimal(0), terms.terminal_sale_bps)
     cash = _holding_sale(
         terms.holding_quantity,
-        holding.assessment.quote_price,
+        sell_now_price,
         current_exit,
         terms.additional_cash,
         tax,
@@ -345,6 +348,28 @@ def _holding_cash_comparison(
         "holding_additional_cash_terminal_value": str(holding_cash_terminal),
         "cases": rows,
     }
+
+
+def _holding_cash_results(
+    terms: HoldingCashInput,
+    holding: ReviewedOpportunity,
+    distributions: dict[str, HoldingDistribution],
+    sell_now_price: Decimal,
+) -> dict[str, object]:
+    result: dict[str, object] = {
+        "pretax": _holding_cash_comparison(terms, holding, distributions, sell_now_price, None),
+    }
+    if terms.tax_sensitivity is not None:
+        result["tax_sensitivity"] = {
+            "basis": "hypothetical_positive_gain_distributions_and_cash_return_no_loss_offsets"
+            if terms.cash_period_return_fraction > 0
+            else "hypothetical_positive_gain_and_distributions_no_loss_offsets",
+            "assumptions": terms.tax_sensitivity.model_dump(mode="json"),
+            **_holding_cash_comparison(
+                terms, holding, distributions, sell_now_price, terms.tax_sensitivity
+            ),
+        }
+    return result
 
 
 def calculate_holding_cash(
@@ -387,16 +412,17 @@ def calculate_holding_cash(
             else "constant_nominal_without_interest_or_reinvestment",
             "holding": _source(holding),
             "assumptions": terms.model_dump(
-                mode="json", exclude={"holding_reviewed", "tax_sensitivity"}
+                mode="json",
+                exclude={"holding_reviewed", "tax_sensitivity", "hypothetical_sell_now_price"},
             ),
-            "pretax": _holding_cash_comparison(terms, holding, distributions, None),
+            **_holding_cash_results(terms, holding, distributions, old.quote_price),
         }
-        if terms.tax_sensitivity is not None:
-            result["tax_sensitivity"] = {
-                "basis": "hypothetical_positive_gain_distributions_and_cash_return_no_loss_offsets"
-                if terms.cash_period_return_fraction > 0
-                else "hypothetical_positive_gain_and_distributions_no_loss_offsets",
-                "assumptions": terms.tax_sensitivity.model_dump(mode="json"),
-                **_holding_cash_comparison(terms, holding, distributions, terms.tax_sensitivity),
+        if terms.hypothetical_sell_now_price is not None:
+            # Price sensitivity only: the reviewed cases and their original quote stay intact.
+            price = terms.hypothetical_sell_now_price
+            result["hypothetical_sell_now"] = {
+                "price_per_share": str(price),
+                "price_basis": "explicit_hypothetical_price_same_reviewed_cases",
+                **_holding_cash_results(terms, holding, distributions, price),
             }
         return result

@@ -643,6 +643,113 @@ def test_holding_cash_no_sunk_cost_or_assumed_dividend_and_cash_hurdle():
 
 
 @pytest.mark.parametrize(
+    ("ticker", "quote", "price", "terminal", "cash_rate", "before", "after"),
+    [
+        ("9414", "983", "999", "1001.66", ".0029288", "1573.36466312", "-26.50735864"),
+        ("7481", "2618", "2514", "2515.43", "0", "-10226.229", "142.571"),
+    ],
+)
+def test_hypothetical_sale_price_changes_only_cash_alternative(
+    ticker, quote, price, terminal, cash_rate, before, after
+):
+    # Previously published cases and subsequent reference prices; synthetic review,
+    # quantities, and cash rates, not evidence of a holding or a sale.
+    original = _reviewed(
+        ticker,
+        quote,
+        [("Weak", terminal, "0"), ("Other", "10000", "0")],
+        quote_date="2026-12-22",
+        as_of="2026-12-23",
+        horizon_end="2027-06-30",
+    )
+    common = dict(
+        additional_cash="0",
+        comparison_known_at="2026-12-28T18:00:00+09:00",
+        cash_period_return_fraction=cash_rate,
+    )
+    old = calculate_holding_cash(_hold_terms(**common), original)
+    result = calculate_holding_cash(
+        _hold_terms(**common, hypothetical_sell_now_price=price), original
+    )
+    alternative = result.pop("hypothetical_sell_now")
+    assert result == old
+    assert result["holding"]["quote_price"] == quote
+    assert result["holding"]["assessment_id"] == original.assessment_id
+    assert result["quote_age_calendar_days"] == 6
+    assert result["horizon_end"] == "2027-06-30"
+    assert result["cash_return_period_days"] == 184
+    assert alternative["price_per_share"] == price
+    assert alternative["price_basis"] == "explicit_hypothetical_price_same_reviewed_cases"
+    base, new = result["pretax"]["cases"], alternative["pretax"]["cases"]
+    assert Decimal(base[0]["d0"]["holding_difference_vs_cash"]) == Decimal(before)
+    assert Decimal(new[0]["d0"]["holding_difference_vs_cash"]) == Decimal(after)
+    for left, right in zip(base, new, strict=True):
+        assert left["holding_label"] == right["holding_label"]
+        assert left["d0"]["holding_terminal_cash"] == right["d0"]["holding_terminal_cash"]
+        assert "conditional_distributions" not in right
+
+
+def test_hypothetical_sale_price_reuses_tax_cash_fees_and_distribution_rights():
+    original = _reviewed("1111", "100", [("Ongoing", "130", "9"), ("Zero", "0", "0")])
+    common = dict(
+        additional_cash="12345",
+        sell_now_bps="20",
+        terminal_sale_bps="80",
+        cash_period_return_fraction=".05",
+        conditional_distributions=[
+            {
+                "holding_label": "Ongoing",
+                "holding_per_share": "7",
+                "eligibility_basis": "Conditional receipt within the original horizon",
+            }
+        ],
+        tax_sensitivity={
+            "holding_acquisition_basis_per_share": "110",
+            "gain_rate_fraction": ".2",
+            "distribution_rate_fraction": ".25",
+            "cash_positive_return_rate_fraction": ".1",
+        },
+    )
+    base = calculate_holding_cash(_hold_terms(**common), original)
+    result = calculate_holding_cash(
+        _hold_terms(**common, hypothetical_sell_now_price="120"), original
+    )
+    alternative = result.pop("hypothetical_sell_now")
+    assert result == base
+    # Net immediate sale 11,976, gain tax 195.2, plus 12,345 existing cash.
+    tax = alternative["tax_sensitivity"]
+    assert Decimal(tax["cash_if_sold_now"]) == Decimal("24125.8")
+    assert Decimal(tax["cash_terminal_value"]) == Decimal("25211.461")
+    assert Decimal(tax["holding_additional_cash_terminal_value"]) == Decimal("12900.525")
+    center, zero = tax["cases"]
+    assert Decimal(center["d0"]["holding_terminal_cash"]) == Decimal("25417.325")
+    assert Decimal(center["d0"]["holding_difference_vs_cash"]) == Decimal("205.864")
+    assert Decimal(center["conditional_distributions"]["holding_difference_vs_cash"]) == Decimal(
+        "730.864"
+    )
+    assert "conditional_distributions" not in zero
+    assert Decimal(zero["d0"]["holding_terminal_cash"]) == Decimal("12900.525")
+    # The earlier price is below basis, so no immediate gain tax there.
+    assert Decimal(base["tax_sensitivity"]["cash_if_sold_now"]) == Decimal("22325")
+    pretax = alternative["pretax"]["cases"][0]
+    assert Decimal(pretax["d0"]["holding_difference_vs_cash"]) == Decimal("321.2")
+    assert Decimal(pretax["conditional_distributions"]["holding_difference_vs_cash"]) == Decimal(
+        "1021.2"
+    )
+    same = calculate_holding_cash(
+        _hold_terms(**common, hypothetical_sell_now_price="100"), original
+    )["hypothetical_sell_now"]
+    assert same["pretax"] == base["pretax"]
+    assert same["tax_sensitivity"] == base["tax_sensitivity"]
+
+
+@pytest.mark.parametrize("price", ["0", "-1", "NaN", "Infinity", True, 100])
+def test_hypothetical_sale_requires_positive_decimal_string(price):
+    with pytest.raises(ValueError, match="hypothetical_sell_now_price"):
+        _hold_terms(hypothetical_sell_now_price=price)
+
+
+@pytest.mark.parametrize(
     ("labels", "amount", "error"),
     [
         (["Unknown"], "0", "exactly one"),
@@ -691,12 +798,15 @@ def test_holding_cash_rejects_missing_scenarios_and_future_knowledge_and_missing
         _hold_terms(replacement_reviewed="should-not-read.json")
 
 
-def test_holding_cash_cli_reads_one_exact_reviewed_file(tmp_path, capsys):
+@pytest.mark.parametrize("hypothetical_price", [None, "1600"])
+def test_holding_cash_cli_reads_one_exact_reviewed_file(tmp_path, capsys, hypothetical_price):
     old, _ = _pair()
     reviewed_path = tmp_path / "old.json"
     reviewed_path.write_text(old.model_dump_json(), encoding="utf-8")
     params = tmp_path / "input.json"
-    terms = _hold_terms(cash_period_return_fraction=".003")
+    terms = _hold_terms(
+        cash_period_return_fraction=".003", hypothetical_sell_now_price=hypothetical_price
+    )
     params.write_text(terms.model_dump_json(), encoding="utf-8")
     original = [reviewed_path.read_bytes(), params.read_bytes()]
     assert main(["--holding-cash", str(params)]) == 0
