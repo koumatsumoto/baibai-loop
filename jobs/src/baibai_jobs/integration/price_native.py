@@ -231,6 +231,9 @@ def model_input(
         width=_PRICE_PACK_PREFETCH,
     )
     with closing(sqlite3.connect(uri, uri=True)) as connection, connection, pack_reads as read_pack:
+        # Day-ordered inserts revisit ticker-first index pages. Bound the larger
+        # cache to this disposable projection connection, not the stored schema.
+        connection.execute("PRAGMA cache_size=-32768")
         connection.text_factory = _retained_sql_text
         # The disposable execution store is the staging area. Readers see the old
         # projection until every native page and the fixed selection have succeeded.
