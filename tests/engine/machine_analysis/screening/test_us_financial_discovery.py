@@ -131,8 +131,7 @@ def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
         ("operating_profit", income),
         ("operating_margin", margins),
     ):
-        jp.current(data, "quarter")["metrics"][metric]["value"] = after
-        jp.change(data, metric).update(from_value=before, to_value=after, difference=after - before)
+        jp.set_quarter_comparison(data, metric, before=before, after=after)
     jp.current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = annual
     assert result.growth == jp.evaluate(data)
     assert result.growth.matched_paths == paths
@@ -164,9 +163,9 @@ def test_missing_operating_profit_is_not_break_even_in_either_market():
     data = jp.payloads()
     jp.current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = -90
     quarter = jp.current(data, "quarter")["metrics"]
-    quarter["sales"]["value"] = 120
-    jp.change(data, "sales").update(from_value=100, to_value=120, difference=20, rate=0.2)
+    jp.set_quarter_comparison(data, "sales", before=100, after=120, rate=0.2)
     for metric, prior in (("operating_profit", -15), ("operating_margin", -0.15)):
+        jp.prior_observation(data, "quarter")["metrics"][metric]["value"] = prior
         quarter[metric].update(value=None, reason="operand_unavailable")
         jp.change(data, metric).update(
             from_value=prior,

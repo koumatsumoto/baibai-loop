@@ -321,14 +321,20 @@ def test_generated_sector_margin_only_leads_to_a_gap_for_a_missing_viable_route(
 
 
 @pytest.mark.parametrize("reason", ["nonpositive_sales", "future_reason_not_yet_classified"])
-def test_mismatched_or_unclassified_margin_reason_remains_a_gap(reason):
+@pytest.mark.parametrize("stale_delta", [False, True])
+def test_mismatched_or_unclassified_margin_reason_remains_a_gap(reason, stale_delta):
     data = payloads()
     current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = -1
     data["market_context"] = {"master": {"sector_33": "銀行業"}}
     current(data, "quarter")["metrics"]["operating_margin"].update(value=None, reason=reason)
+    if not stale_delta:
+        change(data, "operating_margin").update(to_value=None, difference=None, reason=reason)
     check = evaluate(data)
     assert check.state == "input_unresolved"
-    assert check.missing == ("quarter_operating_margin_observed",)
+    assert check.missing == (
+        "quarter_operating_margin_increase",
+        "quarter_operating_margin_observed",
+    )
 
 
 @pytest.mark.parametrize(
