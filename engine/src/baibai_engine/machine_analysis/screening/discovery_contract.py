@@ -13,6 +13,7 @@ from baibai_engine.machine_analysis.models.market_context.listed_successor_plan 
 )
 from baibai_engine.machine_analysis.models.market_context.listing_exit_designation import (
     ListingExitDesignation,
+    SpecialCautionDesignation,
 )
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import NonpublicEvent
 
@@ -86,6 +87,7 @@ class DiscoveryRow(TypedDict):
     # Omission is no positive saved evidence (not proof that a TOB is absent).
     nonpublic_event: NotRequired[NonpublicEvent]
     listing_exit_designation: NotRequired[ListingExitDesignation]
+    special_caution_designation: NotRequired[SpecialCautionDesignation]
     listed_successor_plan: NotRequired[ListedSuccessorPlan]
 
 

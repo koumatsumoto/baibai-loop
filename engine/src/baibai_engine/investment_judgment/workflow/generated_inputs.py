@@ -446,6 +446,27 @@ def reported_cash_flow_notes(
     return notes
 
 
+def _issuer_financial_reliability_role(
+    issuer: GeneratedModel | None, *, subject: str
+) -> dict[str, object] | None:
+    if (
+        issuer is None
+        or issuer.model_id != "market_context"
+        or issuer.subject != subject
+        or "special_caution_designation" not in issuer.payload
+    ):
+        return None
+    return {
+        "subject": subject,
+        "model_id": issuer.model_id,
+        "payload_fields": ["special_caution_designation"],
+        "interpretation": (
+            "特別注意銘柄の保存一覧を根拠に、当該開示の対象範囲・訂正・監査等を原典で確認する。"
+            "廃止・全数値の虚偽・売買の判断を示すものではない。"
+        ),
+    }
+
+
 def market_context_evidence_roles(
     scope: GenerationMetadata,
     *,
@@ -483,6 +504,8 @@ def market_context_evidence_roles(
                 "payload_fields": price_fields,
                 "perspective": "technical_analysis",
             }
+        if reliability := _issuer_financial_reliability_role(issuer, subject=subject):
+            roles["issuer_financial_reliability_observation"] = reliability
         event_fields = [
             key
             for key in ("nonpublic_event", "listing_exit_designation", "listed_successor_plan")
@@ -522,6 +545,16 @@ def evidence_notes(
 
         return reported_issuer_cash_notes(model.payload)
     warnings = valuation_warnings(model.payload)
+    # The direct financial query already reads this exact issuer market model.
+    # The full query carries it in the model list and the shared evidence role.
+    if reliability := _issuer_financial_reliability_role(
+        issuer_market_context, subject=model.subject
+    ):
+        assert issuer_market_context is not None
+        warnings["issuer_financial_reliability_observation"] = {
+            **reliability,
+            "observation": issuer_market_context.payload["special_caution_designation"],
+        }
     values = model.payload.get("financial")
     if not isinstance(values, dict):
         return warnings

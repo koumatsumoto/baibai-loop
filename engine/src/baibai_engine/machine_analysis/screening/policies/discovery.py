@@ -14,6 +14,7 @@ from baibai_engine.machine_analysis.models.market_context.listed_successor_plan 
 )
 from baibai_engine.machine_analysis.models.market_context.listing_exit_designation import (
     parse_listing_exit_designation,
+    parse_special_caution_designation,
 )
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import (
     parse_nonpublic_event,
@@ -69,6 +70,11 @@ def project_discovery_row(
     market = source.get("market_context", {})
     listing_exit = parse_listing_exit_designation(
         market.get("listing_exit_designation"),
+        as_of=metadata.as_of,
+        cutoff=metadata.evaluation_time,
+    )
+    special_caution = parse_special_caution_designation(
+        market.get("special_caution_designation"),
         as_of=metadata.as_of,
         cutoff=metadata.evaluation_time,
     )
@@ -185,6 +191,8 @@ def project_discovery_row(
     )
     if listing_exit is not None:
         row["listing_exit_designation"] = listing_exit
+    if special_caution is not None:
+        row["special_caution_designation"] = special_caution
     if nonpublic_event is not None:
         row["nonpublic_event"] = nonpublic_event
     if successor_plan is not None:

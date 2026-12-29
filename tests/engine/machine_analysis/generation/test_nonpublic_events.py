@@ -9,6 +9,7 @@ from tests.helpers.lake_release import market_store
 from baibai_engine.machine_analysis.generation.listing_events import (
     read_listing_exit_designations,
     read_nonpublic_events,
+    read_special_caution_designations,
 )
 
 _FLAG = "監理銘柄（確認中）"
@@ -267,9 +268,16 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
         record(connection, str(day), "4320", flag="整理銘柄")
         record(connection, str(day), "7630", designated="2025-12-30")
         record(connection, str(day), "7034", kind="other", designated="2025-12-30")
+        mark(connection, str(day), source="特別注意銘柄")
+        connection.execute(
+            "INSERT INTO jpx_regulation_flags(asof_date,source_name,ticker,flag,fetched_at_utc) "
+            "VALUES (?,?,?,?,?)",
+            (str(day), "特別注意銘柄", "7034", "特別注意銘柄", f"{day}T08:00:00+00:00"),
+        )
     before = path.read_bytes()
     reader = mocker.spy(inputs, "read_nonpublic_events")
     exits_reader = mocker.spy(inputs, "read_listing_exit_designations")
+    caution_reader = mocker.spy(inputs, "read_special_caution_designations")
     with sealed_sqlite_snapshot(sqlite_path=path, mirror_root=tmp_path / "lake") as snapshot:
         complete = materialize_generation(
             inputs.read_and_generate_models(
@@ -285,7 +293,7 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
                 tickers=tickers,
             )
         )
-    assert reader.call_count == exits_reader.call_count == 1
+    assert reader.call_count == exits_reader.call_count == caution_reader.call_count == 1
     assert complete.subject_plan["7630"] == complete.subject_plan["7034"]
     assert (
         complete.result("market_context", "7630").payload["nonpublic_event"]["reason_kind"]
@@ -299,6 +307,12 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
         "observed_at": f"{day}T08:00:00+00:00",
     }
     assert "listing_exit_designation" not in complete.result("market_context", "7630").payload
+    assert complete.result("market_context", "7034").payload["special_caution_designation"] == {
+        "flag": "特別注意銘柄",
+        "observed_on": str(day),
+        "observed_at": f"{day}T08:00:00+00:00",
+    }
+    assert "special_caution_designation" not in complete.result("market_context", "4320").payload
     for ticker in tickers:
         records = tuple(model for model in complete.models if model.subject == ticker)
         row = project_discovery_row(ticker, models=records, metadata=complete)
@@ -308,7 +322,64 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
         assert all(
             "nonpublic_event" not in model.payload
             and "listing_exit_designation" not in model.payload
+            and "special_caution_designation" not in model.payload
             for model in records
             if model.model_id != "market_context"
         )
     assert path.read_bytes() == before
+
+
+def test_special_caution_reads_only_the_known_complete_list(tmp_path):
+    from baibai_engine.machine_analysis.observations.disclosures.jpx_rebuild import (
+        store_jpx_regulations,
+    )
+
+    # Codes and cutoff from the previous retained morning canonical receipt:
+    # bundle e0baf196b5174f259146a335de41584a, file SHA256
+    # d9dcbbb4dfb4e985f7d2bd8d47b22391224af4524d0af2be605caacc06bf8b42.
+    # The paired current-state section at https://www.jpx.co.jp/listing/measures/alert/index.html
+    # was decoded to all ten stored codes. This SQLite fixture is reconstructed;
+    # it does not assert membership in a later release.
+    active = ("2901", "4088", "4813", "6548", "6594", "7831", "8746", "8798", "8894", "9444")
+    source = "特別注意銘柄"
+    receipt = "2026-12-28T18:10:34.895947+00:00"
+    path = market_store(tmp_path / "market.sqlite")
+
+    def write(day, tickers, clock):
+        store_jpx_regulations(
+            path,
+            date.fromisoformat(day),
+            flags_by_ticker={ticker: [source] for ticker in tickers},
+            source_names=(source,),
+            fetched_at_utc=clock,
+        )
+
+    def read(day, at):
+        with closing(sqlite3.connect(path)) as connection:
+            return read_special_caution_designations(
+                connection, as_of=date.fromisoformat(day), cutoff=datetime.fromisoformat(at)
+            )
+
+    # Earlier and later clocks are synthetic controls, not historical claims.
+    write("2026-12-27", ("9999",), "2026-12-27T08:00:00+00:00")
+    write("2026-12-28", active, receipt)
+    assert set(read("2026-12-28", "2026-12-28T18:10:34+00:00")) == {"9999"}
+    before = path.read_bytes()
+    assert read("2026-12-28", receipt) == {
+        ticker: {"flag": source, "observed_on": "2026-12-28", "observed_at": receipt}
+        for ticker in active
+    }
+    assert path.read_bytes() == before
+
+    # A later unrelated complete list or an unmatched row clock is not a
+    # release/renewal of this list; absence of the next acquisition is not empty.
+    with closing(sqlite3.connect(path)) as connection, connection:
+        mark(connection, "2026-12-29", source="整理銘柄")
+        connection.execute(
+            "INSERT INTO jpx_regulation_flags(asof_date,source_name,ticker,flag,fetched_at_utc) "
+            "VALUES (?,?,?,?,?)",
+            ("2026-12-28", source, "9998", source, "2026-12-28T19:00:00+00:00"),
+        )
+    assert set(read("2026-12-29", "2026-12-29T12:00:00+00:00")) == set(active)
+    write("2026-12-29", (), "2026-12-29T08:00:00+00:00")
+    assert read("2026-12-29", "2026-12-29T12:00:00+00:00") == {}

@@ -28,6 +28,7 @@ from baibai_engine.machine_analysis.generation.edinet_inputs import (
 from baibai_engine.machine_analysis.generation.listing_events import (
     read_listing_exit_designations,
     read_nonpublic_events,
+    read_special_caution_designations,
 )
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     PreparedMarketContext,
@@ -537,6 +538,7 @@ def read_and_generate_models(
         )
         nonpublic_events = read_nonpublic_events(connection, as_of=as_of, cutoff=cutoff)
         listing_exits = read_listing_exit_designations(connection, as_of=as_of, cutoff=cutoff)
+        special_cautions = read_special_caution_designations(connection, as_of=as_of, cutoff=cutoff)
         _phase_progress("pdf_financials", phase_started)
         # Observe the price error only after all preceding disclosures succeeded.
         price_inputs = read_prices() if price_read is None else price_read.result()
@@ -579,6 +581,8 @@ def read_and_generate_models(
     def companies() -> Iterator[CompanyModelInputs]:
         for prices in _issuer_prices(path, subjects=subjects, shared=price_inputs):
             ticker = prices.ticker
+            if (caution := special_cautions.get(ticker)) is not None:
+                prices.context["special_caution_designation"] = caution
             if (designation := listing_exits.get(ticker)) is not None:
                 prices.context["listing_exit_designation"] = designation
             if (event := nonpublic_events.get(ticker)) is not None:
@@ -682,7 +686,7 @@ def read_and_generate_models(
             ),
             **({"us_industry": us_industry_context} if us_industry_context is not None else {}),
         },
-        market_context_revision="shared-market-context-v24-listing-exit-designation",
+        market_context_revision="shared-market-context-v25-special-caution-designation",
         shared_market_context_revision="shared-market-context-v24-sector-member-observation-date",
         growth_start=growth_start,
     )

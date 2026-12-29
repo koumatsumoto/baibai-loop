@@ -1,4 +1,4 @@
-"""JPXの整理指定。廃止日や受取条件・決済をこの一覧から推定しない。"""
+"""JPX現在一覧の明示指定。整理指定と特別注意を異なる事実として扱う。"""
 
 from datetime import date, datetime
 from typing import Annotated, Literal, TypedDict
@@ -13,7 +13,26 @@ class ListingExitDesignation(TypedDict):
     observed_at: Annotated[str, Field(min_length=1)]
 
 
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class SpecialCautionDesignation(TypedDict):
+    flag: Literal["特別注意銘柄"]
+    observed_on: Annotated[str, Field(min_length=1)]
+    observed_at: Annotated[str, Field(min_length=1)]
+
+
 _DESIGNATION = TypeAdapter(ListingExitDesignation)
+_SPECIAL_CAUTION = TypeAdapter(SpecialCautionDesignation)
+
+
+def _valid_observation_clock(
+    record: ListingExitDesignation | SpecialCautionDesignation, *, as_of: date, cutoff: datetime
+) -> bool:
+    try:
+        observed = date.fromisoformat(record["observed_on"])
+        received = datetime.fromisoformat(record["observed_at"])
+    except ValueError:
+        return False
+    return received.utcoffset() is not None and received <= cutoff and observed <= as_of
 
 
 def parse_listing_exit_designation(
@@ -23,10 +42,18 @@ def parse_listing_exit_designation(
         return None
     try:
         record = _DESIGNATION.validate_python(value, strict=True)
-        observed = date.fromisoformat(record["observed_on"])
-        received = datetime.fromisoformat(record["observed_at"])
-    except (ValidationError, ValueError):
+    except ValidationError:
         return None
-    if received.utcoffset() is None or received > cutoff or observed > as_of:
+    return record if _valid_observation_clock(record, as_of=as_of, cutoff=cutoff) else None
+
+
+def parse_special_caution_designation(
+    value: object, *, as_of: date, cutoff: datetime
+) -> SpecialCautionDesignation | None:
+    if value is None:
         return None
-    return record
+    try:
+        record = _SPECIAL_CAUTION.validate_python(value, strict=True)
+    except ValidationError:
+        return None
+    return record if _valid_observation_clock(record, as_of=as_of, cutoff=cutoff) else None

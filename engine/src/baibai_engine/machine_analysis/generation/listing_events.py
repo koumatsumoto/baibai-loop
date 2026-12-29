@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import date, datetime
 from sqlite3 import Connection
 
 from baibai_engine.machine_analysis.models.market_context.listing_exit_designation import (
     ListingExitDesignation,
+    SpecialCautionDesignation,
     parse_listing_exit_designation,
+    parse_special_caution_designation,
 )
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import (
     NonpublicEvent,
@@ -40,30 +43,53 @@ def _latest_list(
     return None
 
 
+def _plain_current_designations(
+    connection: Connection, *, source: str, as_of: date, cutoff: datetime
+) -> Iterator[tuple[str, dict[str, str]]]:
+    latest = _latest_list(connection, source=source, as_of=as_of, cutoff=cutoff)
+    if latest is None:
+        return
+    day, observed = latest
+    for ticker, fetched in connection.execute(
+        "SELECT ticker,fetched_at_utc FROM jpx_regulation_flags "
+        "WHERE source_name=? AND flag=? AND asof_date=? ORDER BY ticker",
+        (source, source, day),
+    ):
+        # Plain flags have the complete parent list's receipt clock. The
+        # separate supervisory reasons have different clocks and meanings.
+        if _known(fetched, cutoff) == observed:
+            yield (
+                ticker,
+                {
+                    "flag": source,
+                    "observed_on": day,
+                    "observed_at": observed.isoformat(),
+                },
+            )
+
+
 def read_listing_exit_designations(
     connection: Connection, *, as_of: date, cutoff: datetime
 ) -> dict[str, ListingExitDesignation]:
-    latest = _latest_list(connection, source="整理銘柄", as_of=as_of, cutoff=cutoff)
-    if latest is None:
-        return {}
-    day, observed = latest
-    designations: dict[str, ListingExitDesignation] = {}
-    for ticker, fetched in connection.execute(
-        "SELECT ticker,fetched_at_utc FROM jpx_regulation_flags "
-        "WHERE source_name='整理銘柄' AND flag='整理銘柄' AND asof_date=? ORDER BY ticker",
-        (day,),
+    result = {}
+    for ticker, value in _plain_current_designations(
+        connection, source="整理銘柄", as_of=as_of, cutoff=cutoff
     ):
-        # The plain flag has the same receipt clock as its complete parent
-        # list. Supervisory reasons have separate clocks and are not this flag.
-        if _known(fetched, cutoff) != observed:
-            continue
-        if designation := parse_listing_exit_designation(
-            {"flag": "整理銘柄", "observed_on": day, "observed_at": observed.isoformat()},
-            as_of=as_of,
-            cutoff=cutoff,
-        ):
-            designations[ticker] = designation
-    return designations
+        if designation := parse_listing_exit_designation(value, as_of=as_of, cutoff=cutoff):
+            result[ticker] = designation
+    return result
+
+
+def read_special_caution_designations(
+    connection: Connection, *, as_of: date, cutoff: datetime
+) -> dict[str, SpecialCautionDesignation]:
+    result = {}
+    for ticker, value in _plain_current_designations(
+        connection, source="特別注意銘柄", as_of=as_of, cutoff=cutoff
+    ):
+        if designation := parse_special_caution_designation(value, as_of=as_of, cutoff=cutoff):
+            result[ticker] = designation
+    return result
 
 
 def read_nonpublic_events(
