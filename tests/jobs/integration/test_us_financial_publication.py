@@ -67,6 +67,7 @@ def _financial_input(
     supplemental=False,
     reported_shares=False,
     continuing_cash=False,
+    share_based_compensation=False,
     total_cash=(-2, 14),
 ):
     if previous is None:
@@ -127,6 +128,12 @@ def _financial_input(
         concepts["NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"] = {
             "units": {
                 "USD": [{**point, "val": val} for point, val in zip(ytd, (8, -3), strict=True)]
+            }
+        }
+    if share_based_compensation:
+        concepts["ShareBasedCompensation"] = {
+            "units": {
+                "USD": [{**point, "val": val} for point, val in zip(ytd, (12, 9), strict=True)]
             }
         }
     if reported_shares:
@@ -451,8 +458,25 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
 
 
 @pytest.mark.parametrize("total_cash", [(-2, 14), (None, None)])
-def test_continuing_operating_cash_reaches_research_without_filling_total(
-    tmp_path, capsys, total_cash
+@pytest.mark.parametrize(
+    ("option", "metric", "concept", "amounts"),
+    [
+        (
+            "continuing_cash",
+            "operating_cash_flow_continuing_operations",
+            "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+            ("8", "-3"),
+        ),
+        (
+            "share_based_compensation",
+            "share_based_compensation",
+            "us-gaap:ShareBasedCompensation",
+            ("12", "9"),
+        ),
+    ],
+)
+def test_supplemental_operating_evidence_reaches_research_without_changing_cash(
+    tmp_path, capsys, total_cash, option, metric, concept, amounts
 ):
     baseline_path = tmp_path / "baseline.sqlite"
     source = tmp_path / "runs.sqlite"
@@ -462,7 +486,7 @@ def test_continuing_operating_cash_reaches_research_without_filling_total(
     )
     assert (
         _publish(
-            source, _financial_input(supplemental=True, continuing_cash=True, total_cash=total_cash)
+            source, _financial_input(supplemental=True, total_cash=total_cash, **{option: True})
         )
         == "published"
     )
@@ -473,12 +497,10 @@ def test_continuing_operating_cash_reaches_research_without_filling_total(
     payload = candidate["financial_model"]["payload"]
     before = baseline["financial_model"]["payload"]
     rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
-    row = rows["operating_cash_flow_continuing_operations"]
-    assert (row["current"]["amount"], row["prior"]["amount"]) == ("8", "-3")
+    row = rows[metric]
+    assert (row["current"]["amount"], row["prior"]["amount"]) == amounts
     assert row["basis"] == "year_to_date"
-    assert row["current"]["concept"] == (
-        "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
-    )
+    assert row["current"]["concept"] == concept
     notes = reported_issuer_cash_notes(payload)
     assert notes == reported_issuer_cash_notes(before)
     if total_cash == (None, None):

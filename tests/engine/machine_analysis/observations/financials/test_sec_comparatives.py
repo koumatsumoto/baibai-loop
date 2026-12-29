@@ -49,6 +49,7 @@ _CONTINUING_CFO = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperation
 _PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
 _OTHER_ASSETS = "PaymentsToAcquireOtherProductiveAssets"
 _SOFTWARE = "PaymentsToDevelopSoftware"
+_SBC = "ShareBasedCompensation"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -152,6 +153,7 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("operating_cash_flow_continuing_operations", _CONTINUING_CFO),
         ("other_productive_assets_cash_paid", _OTHER_ASSETS),
         ("software_development_cash_paid", _SOFTWARE),
+        ("share_based_compensation", _SBC),
     ],
 )
 def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
@@ -198,6 +200,164 @@ def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_cfo_or
     row = _by_metric(_observe(_capture(raw)))[metric]
     assert row.current == "invalid_fact"
     assert row.prior.amount == 5
+    if tag == _SBC:
+        # A reversal or reported zero is not a positive cash payment.
+        raw[tag] = [_fact(_YTD, -12), _fact(_PRIOR_YTD, 0)]
+        row = _by_metric(_observe(_capture(raw)))[metric]
+        assert row.current.amount == -12
+        assert row.prior.amount == 0
+
+
+@pytest.mark.parametrize(
+    ("cik", "accession", "form", "year_start", "quarter_start", "end", "quarter", "amounts"),
+    [
+        pytest.param(
+            "0001640147",
+            "0001640147-26-000051",
+            "10-Q",
+            (2026, 2, 1),
+            (2026, 8, 1),
+            (2026, 10, 31),
+            "Q3",
+            (
+                (504_634_000, 440_788_000),
+                (22_306_000, 85_559_000),
+                (1_265_280_000, 1_195_955_000),
+                (603_495_000, 485_221_000),
+            ),
+            id="snow-nine-months",
+        ),
+        pytest.param(
+            "0000883241",
+            "0000883241-26-000027",
+            "10-K",
+            (2025, 11, 1),
+            None,
+            (2026, 10, 31),
+            "FY",
+            (
+                (3_293_604_000, 1_518_608_000),
+                (257_705_000, 169_454_000),
+                (945_429_000, 893_294_000),
+                (306_407_000, 305_501_000),
+            ),
+            id="snps-annual",
+        ),
+        pytest.param(
+            "0002083785",
+            "0001628280-26-077924",
+            "10-Q",
+            (2026, 5, 1),
+            (2026, 8, 1),
+            (2026, 10, 31),
+            "Q2",
+            (
+                (1_896_000_000, 1_865_000_000),
+                (None, None),
+                (56_000_000, 34_000_000),
+                (18_000_000, 0),
+            ),
+            id="sunb-half-year-without-entity-ppe",
+        ),
+    ],
+)
+def test_reported_share_based_compensation_is_non_cash_same_filing_research(
+    cik, accession, form, year_start, quarter_start, end, quarter, amounts
+):
+    # Reconstructed CompanyFacts-shaped fixture from official accounting columns,
+    # not an actual retained CompanyFacts receipt nor production adoption.
+    # SNOW: https://www.sec.gov/Archives/edgar/data/1640147/000164014726000051/snow-20261031.htm
+    # f-442/443, c-1/c-7 (USD scale 3). SNPS: same standard f-432/433, c-1/c-18:
+    # https://www.sec.gov/Archives/edgar/data/883241/000088324126000027/snps-20261031.htm
+    # SUNB: https://www.sec.gov/Archives/edgar/data/2083785/000162828026077924/snblt-20261031.htm
+    # f-334/335 c-1/c-25. Its rental and non-rental PPE contexts are dimensional;
+    # do not create an entity-wide amount from them. All three SBC pairs are
+    # dimensionless, same periods and USD as aggregate CFO. SUNB reports its
+    # prior accounting predecessor, not proof of an unchanged operating scope.
+    # Tax withholding and allocated compensation are different reported concepts.
+    current = SecReportedDuration(date(*year_start), date(*end))
+    prior = SecReportedDuration(
+        current.start.replace(year=current.start.year - 1),
+        current.end.replace(year=current.end.year - 1),
+    )
+    accepted = datetime.fromisoformat("2026-12-20T12:00:00Z")  # synthetic clocks
+    cutoff = accepted + timedelta(days=1)
+    filing = SecFilingWitness(cik, accession, form, "fixture:filing", accepted, None, None, cutoff)
+    index = SecPublicFilingObservation(
+        cik, accession, cutoff, "fixture:index", sec_filing_index_url(cik, accession), current.end
+    )
+    raw = {
+        tag: [
+            _fact(period, value, accn=accession, form=form, fp=quarter)
+            for period, value in zip((current, prior), pair, strict=True)
+            if value is not None
+        ]
+        for tag, pair in zip(
+            (_CFO, _PPE, _SBC, "PaymentsRelatedToTaxWithholdingForShareBasedCompensation"),
+            amounts,
+            strict=True,
+        )
+        if any(value is not None for value in pair)
+    }
+    raw["AllocatedShareBasedCompensationExpense"] = [
+        _fact(current, 999, accn=accession, form=form, fp=quarter)
+    ]
+
+    def read(facts):
+        capture = replace(_capture(facts, cik=int(cik)), received_at=cutoff)
+        kwargs = dict(expected_cik=cik, cutoff=cutoff, publicly_observed_by=index)
+        if form == "10-K":
+            result = observe_sec_annual_comparatives(
+                capture, filing, current_year=current, prior_year=prior, **kwargs
+            )
+        else:
+            assert quarter_start is not None
+            q = SecReportedDuration(date(*quarter_start), current.end)
+            pq = SecReportedDuration(q.start.replace(year=q.start.year - 1), prior.end)
+            result = observe_sec_comparatives(
+                capture,
+                filing,
+                reporting_quarter=quarter,
+                current_quarter=q,
+                prior_quarter=pq,
+                current_fiscal_start=current.start,
+                prior_fiscal_start=prior.start,
+                **kwargs,
+            )
+        return _by_metric(result), capture
+
+    baseline, _ = read({tag: value for tag, value in raw.items() if tag != _SBC})
+    rows, capture = read(raw)
+    assert set(rows) == {*baseline, "share_based_compensation"}
+    row = rows["share_based_compensation"]
+    assert (row.basis, row.current_period, row.prior_period) == (
+        "annual" if form == "10-K" else "year_to_date",
+        current,
+        prior,
+    )
+    for fact, period, amount, position in zip(
+        (row.current, row.prior), (current, prior), amounts[2], (0, 1), strict=True
+    ):
+        assert isinstance(fact, SecIssuerUsdObservation)
+        assert (fact.amount, fact.concept, fact.scope, fact.unit) == (
+            Decimal(amount),
+            "us-gaap:ShareBasedCompensation",
+            "filing_entity",
+            "USD",
+        )
+        assert (fact.period_start, fact.period_end) == (period.start, period.end)
+        assert fact.filing == filing
+        assert fact.companyfacts_body_sha256 == capture.body_sha256
+        assert fact.fact_paths == (f"/facts/us-gaap/{_SBC}/units/USD/{position}",)
+    for metric in ("operating_cash_flow", "ppe_cash_paid"):
+        for column in ("current", "prior"):
+            value, old = getattr(rows[metric], column), getattr(baseline[metric], column)
+            if isinstance(old, SecIssuerUsdObservation):
+                assert isinstance(value, SecIssuerUsdObservation)
+                assert value.amount == old.amount
+                assert value.concept == old.concept
+            else:
+                assert value == old
 
 
 def test_mur_reported_continuing_cash_is_not_total_cash_or_capex():

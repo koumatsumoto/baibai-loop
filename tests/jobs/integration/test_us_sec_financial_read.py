@@ -346,6 +346,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v38", "Common Stock", True),
         (":recipe:native-fiscal-v39", "Common Stock", True),
         (":recipe:native-fiscal-v40", "Common Stock", True),
+        (":recipe:native-fiscal-v42", "Common Stock", True),
     ],
     ids=[
         "legacy",
@@ -359,6 +360,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         "v38-reported-shares",
         "v39-nyse-cover",
         "v40-operating-interest-revenue",
+        "v42-operating-lease-revenue",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
@@ -392,7 +394,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v42"
+    assert result.reference == bundle + ":recipe:native-fiscal-v43"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -1833,7 +1835,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v42")
+    assert result.reference.endswith(":recipe:native-fiscal-v43")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":

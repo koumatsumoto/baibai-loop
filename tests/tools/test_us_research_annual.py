@@ -115,9 +115,10 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
     [
         ("PaymentsToAcquireOtherProductiveAssets", "other_productive_assets_cash_paid"),
         ("PaymentsToDevelopSoftware", "software_development_cash_paid"),
+        ("ShareBasedCompensation", "share_based_compensation"),
     ],
 )
-def test_issuer_spend_is_original_amount_without_growth_projection(tag, metric):
+def test_issuer_spend_and_noncash_adjustment_are_original_amounts_without_growth(tag, metric):
     bundle, files, _, args = _annual_receipts()
     subject = bundle["subjects"][0]
     record = subject["companyfacts"]
