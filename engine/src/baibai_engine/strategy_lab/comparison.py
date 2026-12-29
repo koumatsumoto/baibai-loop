@@ -160,15 +160,15 @@ class StrategyComparison(_Record):
     input_sha256: Digest
 
 
-def _net_price_return(quote: Decimal, terminal: Decimal, cost: StrategyCost) -> Fraction:
-    # A fixed role uses the signed original-share price, not the discounted quote
-    # comparator or distribution cash. Fractions keep threshold comparisons exact.
+def net_price_return(quote: Decimal, terminal: Decimal, cost: StrategyCost) -> Fraction:
+    # The original-share price is neither an adjusted quote comparator nor
+    # distribution cash. Fractions keep threshold and outcome comparisons exact.
     entry = Fraction(quote) * (1 + Fraction(cost.buy_fraction))
     proceeds = Fraction(terminal) * (1 - Fraction(cost.sell_fraction))
     return (proceeds - entry) / entry
 
 
-def _display_return(value: Fraction | None) -> Decimal | None:
+def display_return(value: Fraction | None) -> Decimal | None:
     if value is None:
         return None
     # This projection is for reading/plotting only; decisions use exact fractions.
@@ -231,7 +231,7 @@ def compare_strategy(
         usual, recession = (
             None
             if case is None
-            else _net_price_return(subject.quote_price, case.terminal_value, proposal.cost)
+            else net_price_return(subject.quote_price, case.terminal_value, proposal.cost)
             for case in (subject.usual, subject.recession)
         )
         baseline_status = _status(proposal.baseline, usual, recession)
@@ -250,8 +250,8 @@ def compare_strategy(
                 recession_terminal_value=subject.recession.terminal_value
                 if subject.recession
                 else None,
-                usual_return=_display_return(usual),
-                recession_return=_display_return(recession),
+                usual_return=display_return(usual),
+                recession_return=display_return(recession),
                 recession_unavailable_reason=subject.recession_unavailable_reason,
                 baseline_status=baseline_status,
                 proposal_status=proposal_status,

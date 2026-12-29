@@ -244,3 +244,98 @@ def test_private_reader_rejects_duplicate_member(tmp_path):
     path.write_text(raw)
     with pytest.raises(ValueError, match="ambiguous JSON object"):
         read_historical_price_input(path)
+
+
+def test_historical_price_cost_sensitivity_keeps_scope_and_exact_zero():
+    from baibai_engine.strategy_lab.comparison import StrategyCost
+    from baibai_engine.strategy_lab.historical_price import historical_price_cost_sensitivity
+
+    value = _input()
+    value["rows"][2]["last_close"] = "120"
+    fixed = HistoricalPriceInput.model_validate(value)
+    old = observe_historical_prices(fixed)
+    result = historical_price_cost_sensitivity(
+        fixed, StrategyCost(buy_fraction=Decimal(".08"), sell_fraction=Decimal(".10"))
+    )
+    assert (
+        result["scope"] == "descriptive_unmatched_cohort_cost_sensitivity_not_trading_performance"
+    )
+    assert result["source"] == old.source.model_dump(mode="json")
+    assert result["input_sha256"] == old.input_sha256
+    assert result["cost"] == {"buy_fraction": "0.08", "sell_fraction": "0.1"}
+    p10 = "-0." + "3" * 50
+    growth, alternative, review, none = result["groups"]
+    assert growth["lane"] == "growth_research"
+    assert growth["members"] == {
+        "population": 4,
+        "observed": 4,
+        "unresolved": 0,
+        "positive_observed": 1,
+        "zero_observed": 1,
+        "possible_positive_population_count": [1, 1],
+        "p10": {"observed": p10, "population_lower": p10, "population_upper": p10},
+        "median": {"observed": "-0.25", "population_lower": "-0.25", "population_upper": "-0.25"},
+    }
+    whole = result["all_lanes"]
+    assert (whole["population"], whole["observed"], whole["unresolved"]) == (6, 5, 1)
+    assert whole["possible_positive_population_count"] == [1, 2]
+    assert whole["p10"] == {"observed": p10, "population_lower": None, "population_upper": p10}
+    assert whole["median"] == {
+        "observed": "-0.125",
+        "population_lower": "-0.25",
+        "population_upper": "-0.125",
+    }
+    assert growth["other_lanes"]["median"] == {
+        "observed": "-0.125",
+        "population_lower": None,
+        "population_upper": "-0.125",
+    }
+    assert alternative["members"]["population"] == 1
+    assert alternative["members"]["observed"] == 0
+    assert alternative["members"]["possible_positive_population_count"] == [0, 1]
+    assert alternative["members"]["p10"] == {
+        "observed": None,
+        "population_lower": None,
+        "population_upper": None,
+    }
+    assert review["members"]["median"]["observed"] == "-0.125"
+    assert none["members"]["population"] == 0
+    assert none["members"]["possible_positive_population_count"] == [0, 0]
+    assert none["other_lanes"] == whole
+    assert observe_historical_prices(fixed) == old
+    zero = historical_price_cost_sensitivity(
+        fixed, StrategyCost(buy_fraction=Decimal(0), sell_fraction=Decimal(0))
+    )
+    for group, legacy in zip(zero["groups"], old.groups, strict=True):
+        assert group["lane"] == legacy.lane
+        assert group["members"]["median"]["observed"] == (
+            format(legacy.median, "f") if legacy.median is not None else None
+        )
+
+
+def test_historical_price_cost_cli_reads_exact_input_only(tmp_path, capsys):
+    import json
+
+    from baibai_engine.cli.strategy import main
+
+    fixed = HistoricalPriceInput.model_validate(_input())
+    path = tmp_path / "input.json"
+    path.write_text(fixed.model_dump_json())
+    original = path.read_bytes()
+    args = ["price-cost", "--input", str(path), "--buy-fraction", ".003", "--sell-fraction", ".02"]
+    assert main(args) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["input_sha256"] == observe_historical_prices(fixed).input_sha256
+    assert out["cost"] == {"buy_fraction": "0.003", "sell_fraction": "0.02"}
+    assert "rows" not in out
+    assert "lineage" not in out
+    assert '"ticker"' not in json.dumps(out)
+    assert path.read_bytes() == original
+    with pytest.raises(SystemExit) as missing:
+        main(args[:-2])
+    assert missing.value.code == 2
+    assert capsys.readouterr().out == ""
+    for bad in ("-0.01", "1", "NaN", "Infinity", "not-a-rate"):
+        assert main([*args[:-1], bad]) == 2
+        assert capsys.readouterr().out == ""
+        assert path.read_bytes() == original

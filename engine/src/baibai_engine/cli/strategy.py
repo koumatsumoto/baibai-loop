@@ -11,7 +11,7 @@ from pathlib import Path
 
 from baibai_engine.primitives.json import encode_json, unique_json_object
 from baibai_engine.storage.filesystem import write_private_bytes_new
-from baibai_engine.strategy_lab.comparison import StrategyProposal, compare_strategy
+from baibai_engine.strategy_lab.comparison import StrategyCost, StrategyProposal, compare_strategy
 from baibai_engine.strategy_lab.definition import (
     StrategyMap,
     current_strategy_map,
@@ -37,6 +37,18 @@ def build_parser() -> argparse.ArgumentParser:
     observe.add_argument("--asof", required=True, type=date.fromisoformat)
     observe.add_argument(
         "--out", required=True, type=Path, help="new private observation outside Git"
+    )
+    cost = commands.add_parser(
+        "price-cost", help="read-only fee and downside comparison on a fixed price observation"
+    )
+    cost.add_argument(
+        "--input", type=Path, required=True, help="fixed private HistoricalPriceInput JSON"
+    )
+    cost.add_argument(
+        "--buy-fraction", required=True, help="proportional buy cost (0.003 means 0.3%%)"
+    )
+    cost.add_argument(
+        "--sell-fraction", required=True, help="proportional sale cost (0.003 means 0.3%%)"
     )
     build = commands.add_parser(
         "build", help="compare a proposed rule and create a private artifact"
@@ -175,6 +187,20 @@ def _build(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "price-cost":
+            from baibai_engine.strategy_lab.historical_price import (
+                historical_price_cost_sensitivity,
+                read_historical_price_input,
+            )
+
+            cost = StrategyCost.model_validate(
+                {"buy_fraction": args.buy_fraction, "sell_fraction": args.sell_fraction}
+            )
+            result = historical_price_cost_sensitivity(
+                read_historical_price_input(args.input), cost
+            )
+            print(encode_json(result))
+            return 0
         _require_private_output(args.out)
         if args.command == "bind":
             _bind(args)
