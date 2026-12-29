@@ -430,11 +430,14 @@ def test_acquisition_basis_is_only_a_hypothetical_tax_input():
         {"market": "US", "currency": "USD"},
     ],
 )
-def test_noncomparable_reviewed_quotes_are_rejected(overrides):
+@pytest.mark.parametrize(
+    "prices", [None, {"holding_sell_now_price": "1000", "replacement_buy_price": "100"}]
+)
+def test_noncomparable_reviewed_quotes_are_rejected(overrides, prices):
     old, _ = _pair()
     other = _reviewed("2222", "100", [("New ongoing", "100", "0")], **overrides)
     with pytest.raises(ValueError, match="matching market"):
-        calculate_capital_replacement(_terms(), old, other)
+        calculate_capital_replacement(_terms(hypothetical_prices=prices), old, other)
 
 
 def test_differing_assessment_dates_are_permitted_after_both_reviews():
@@ -484,14 +487,17 @@ def test_explicit_pair_and_lot_and_distribution_are_validated():
         calculate_capital_replacement(_terms(replacement_quantity=99), old, new)
 
 
-def test_cli_uses_exact_reviewed_inputs_without_rewriting_them(tmp_path, capsys):
+@pytest.mark.parametrize(
+    "prices", [None, {"holding_sell_now_price": "1800", "replacement_buy_price": "2500"}]
+)
+def test_cli_uses_exact_reviewed_inputs_without_rewriting_them(tmp_path, capsys, prices):
     old, new = _pair()
     paths = [tmp_path / "old.json", tmp_path / "new.json"]
     for path, reviewed in zip(paths, (old, new), strict=True):
         path.write_text(reviewed.model_dump_json(), encoding="utf-8")
     original = [path.read_bytes() for path in paths]
     input_path = tmp_path / "input.json"
-    terms = _terms(cash_period_return_fraction=".02")
+    terms = _terms(cash_period_return_fraction=".02", hypothetical_prices=prices)
     input_path.write_text(terms.model_dump_json(), encoding="utf-8")
     assert main(["--capital-replacement", str(input_path)]) == 0
     result = json.loads(capsys.readouterr().out)
@@ -516,6 +522,122 @@ def test_cli_uses_exact_reviewed_inputs_without_rewriting_them(tmp_path, capsys)
     paths[1].write_text(json.dumps(invalid), encoding="utf-8")
     assert main(["--capital-replacement", str(input_path)]) == 2
     assert "exact reviewed" in capsys.readouterr().err
+
+
+def test_reviewed_9414_7481_center_difference_reverses_only_in_hypothetical_price_pair():
+    # Original reviewed prices and terminal cases, synthetic identities and
+    # holdings. Later prices are explicit assumptions, not a verified share basis.
+    scope = {"as_of": "2026-12-23", "quote_date": "2026-12-22", "horizon_end": "2027-06-30"}
+    old = _reviewed("9414", "983", [("Old center", "1085.77", "0")], **scope)
+    new = _reviewed("7481", "2618", [("New center", "2898.21", "0")], **scope)
+    common = {
+        "comparison_known_at": "2026-12-28T10:00:00Z",
+        "holding_quantity": 300,
+        "replacement_quantity": 100,
+        "additional_cash": "0",
+        "cash_period_return_fraction": ".005",
+        "scenario_pairs": [
+            {
+                "holding_label": "Old center",
+                "replacement_label": "New center",
+                "comparison_basis": "Conditional ordinary outcomes, no joint probability",
+            }
+        ],
+    }
+    original = calculate_capital_replacement(_terms(**common), old, new)
+    result = calculate_capital_replacement(
+        _terms(
+            **common,
+            hypothetical_prices={"holding_sell_now_price": "999", "replacement_buy_price": "2514"},
+        ),
+        old,
+        new,
+    )
+    hypothetical = result.pop("hypothetical_prices")
+    assert result == original
+    assert hypothetical["holding_sell_now_price_per_share"] == "999"
+    assert hypothetical["replacement_buy_price_per_share"] == "2514"
+    assert hypothetical["price_basis"] == "explicit_hypothetical_prices_same_reviewed_cases"
+    assert original["quote_age_calendar_days"] == 6
+    assert original["cash_return_period_days"] == 184
+    assert Decimal(
+        original["pretax"]["cases"][0]["d0"]["replacement_difference_vs_holding"]
+    ) == Decimal("-4215.2205")
+    current = hypothetical["pretax"]
+    assert Decimal(current["cash_if_sold_now"]) == Decimal("298800.9")
+    assert Decimal(current["cash_terminal_value"]) == Decimal("300294.9045")
+    assert Decimal(current["replacement_purchase_outlay"]) == Decimal("252154.2")
+    assert Decimal(current["replacement_cash_remaining"]) == Decimal("46646.7")
+    assert Decimal(current["cases"][0]["d0"]["replacement_difference_vs_holding"]) == Decimal(
+        "11077.6635"
+    )
+
+
+@pytest.mark.parametrize("buy", ["2500", "2800"])
+def test_hypothetical_price_pair_preserves_tax_and_distribution_conditions_and_affordability(buy):
+    tax = {
+        "holding_acquisition_basis_per_share": "800",
+        "gain_rate_fraction": ".20315",
+        "distribution_rate_fraction": ".20315",
+        "cash_positive_return_rate_fraction": ".20315",
+    }
+    common = {"cash_period_return_fraction": ".02", "tax_sensitivity": tax}
+    original = calculate_capital_replacement(_terms(**common), *_pair())
+    result = calculate_capital_replacement(
+        _terms(
+            **common,
+            hypothetical_prices={"holding_sell_now_price": "2000", "replacement_buy_price": buy},
+        ),
+        *_pair(),
+    )
+    hypothetical = result.pop("hypothetical_prices")
+    assert result == original
+    pretax, taxed = hypothetical["pretax"], hypothetical["tax_sensitivity"]
+    assert Decimal(pretax["cash_if_sold_now"]) == Decimal("299400")
+    assert Decimal(taxed["cash_if_sold_now"]) == Decimal("275143.89")
+    outlay = Decimal(buy) * 100 * Decimal("1.003")
+    assert Decimal(pretax["replacement_purchase_outlay"]) == outlay
+    assert Decimal(taxed["replacement_purchase_outlay"]) == outlay
+    assert pretax["replacement_cash_shortfall"] is None
+    assert (
+        taxed["cases"][0]["d0"]["holding_terminal_cash"]
+        == original["tax_sensitivity"]["cases"][0]["d0"]["holding_terminal_cash"]
+    )
+    if buy == "2800":
+        assert Decimal(taxed["replacement_cash_shortfall"]) == Decimal("5696.11")
+        assert all(case["d0"]["replacement_terminal_cash"] is None for case in taxed["cases"])
+        assert taxed["cases"][0]["conditional_distributions"]["replacement_terminal_cash"] is None
+    else:
+        cash_factor = 1 + Decimal(".02") * (1 - Decimal(".20315"))
+        expected = (Decimal("275143.89") - outlay) * cash_factor
+        net_end = Decimal("3389.89") * 100 * Decimal(".997")
+        expected += net_end - (net_end - outlay) * Decimal(".20315")
+        assert Decimal(taxed["cases"][0]["d0"]["replacement_terminal_cash"]) == expected
+        assert Decimal(
+            taxed["cases"][0]["conditional_distributions"]["replacement_terminal_cash"]
+        ) == expected + Decimal("10000") * (1 - Decimal(".20315"))
+    assert (
+        Decimal(pretax["cases"][0]["conditional_distributions"]["replacement_terminal_cash"])
+        - Decimal(pretax["cases"][0]["d0"]["replacement_terminal_cash"])
+        == 10000
+    )
+
+
+@pytest.mark.parametrize(
+    "prices",
+    [
+        {"holding_sell_now_price": "100"},
+        {"replacement_buy_price": "100"},
+        {"holding_sell_now_price": "0", "replacement_buy_price": "100"},
+        {"holding_sell_now_price": "100", "replacement_buy_price": "-1"},
+        {"holding_sell_now_price": "NaN", "replacement_buy_price": "100"},
+        {"holding_sell_now_price": "100", "replacement_buy_price": True},
+        {"holding_sell_now_price": "100", "replacement_buy_price": "100", "currency": "USD"},
+    ],
+)
+def test_hypothetical_price_pair_requires_two_positive_original_share_prices(prices):
+    with pytest.raises(ValueError, match="hypothetical_prices"):
+        _terms(hypothetical_prices=prices)
 
 
 def _hold_terms(**overrides):
