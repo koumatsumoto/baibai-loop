@@ -399,6 +399,120 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
     assert len(calls) == len(sources)
 
 
+def test_jp_renovation_orders_are_named_quarterly_research_sources(tmp_path, monkeypatch, capsys):
+    from tests.helpers.native_handoff import accept_and_merge, receipt_state
+    from tests.helpers.provider_fixtures import _estat_payload
+
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.estat import api
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    # Exact e-Stat Table 2-2 metadata. The latest cells are public rounded
+    # amounts; envelopes and an earlier missing marker are synthetic, not a
+    # reconstruction of the API's full quarterly history.
+    sources = {
+        "estat-renovation-orders-housing-association-remodeling": ("160", "160", "1253"),
+        "estat-renovation-orders-housing-association-repair": ("170", "160", "183"),
+        "estat-renovation-orders-nonhousing-private-remodeling": ("160", "230", "20872"),
+        "estat-renovation-orders-nonhousing-private-repair": ("170", "230", "8062"),
+    }
+    source_url = "https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData"
+    definitions = load_definitions().series
+    daily = selected_sources("estat")
+    rows_by_dimensions = {}
+    for source_id, (work, owner, amount) in sources.items():
+        source = require_source(source_id)
+        assert (source.provider, source.frequency, source.acquisition) == (
+            "estat",
+            "quarterly",
+            "on_demand",
+        )
+        assert source.source_url == source_url
+        assert source.provider_series_id == f"0003360930?cdCat01={work}&cdCat02={owner}&cdTab=150"
+        assert source_id not in daily
+        with pytest.raises(ValueError, match="selected acquisition group"):
+            selected_sources("estat", source_id)
+        assert all(series.source_id != source_id for series in definitions)
+        cell = {
+            "@tab": "150",
+            "@cat01": work,
+            "@cat02": owner,
+            "@unit": "億円",
+        }
+        rows_by_dimensions[(work, owner)] = [
+            {**cell, "@time": "2026000406", "$": "***"},
+            {**cell, "@time": "2026000709", "$": amount},
+        ]
+
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        params = kwargs["params"]
+        calls.append((url, params))
+        return _estat_payload(rows_by_dimensions[(params["cdCat01"], params["cdCat02"])])
+
+    monkeypatch.setenv("ESTAT_APP_ID", "fixture-only")
+    monkeypatch.setattr(api, "fetch_text", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    start, end = date(2026, 4, 1), date(2026, 7, 2)
+    window = ["--start", start.isoformat(), "--end", end.isoformat()]
+    received_since = datetime.now(UTC)
+    assert economic_cli.main(["refresh", *sources, *window, "--db", str(database)]) == 0
+    assert calls == [
+        (
+            source_url,
+            {
+                "appId": "fixture-only",
+                "statsDataId": "0003360930",
+                "metaGetFlg": "N",
+                "cntGetFlg": "N",
+                "cdTab": "150",
+                "cdCat01": work,
+                "cdCat02": owner,
+            },
+        )
+        for work, owner, _ in sources.values()
+    ]
+
+    canonical = tmp_path / "canonical.sqlite"
+    snapshot_old = "estat-cpi"
+    snapshot(canonical, snapshot_old, 1)
+    original = receipt_state(canonical)
+    accept_and_merge(database, canonical, tmp_path / "accepted.sqlite")
+    merged = receipt_state(canonical)
+    for table, rows in original.items():
+        source_index = 1 if table == "economic_source_runs" else 0
+        assert [row for row in merged[table] if row[source_index] == snapshot_old] == rows
+        assert {row[source_index] for row in merged[table]} <= set(sources) | {snapshot_old}
+    accept_and_merge(database, canonical, tmp_path / "replayed.sqlite")
+    assert receipt_state(canonical) == merged
+
+    before = canonical.read_bytes()
+    capsys.readouterr()
+    for source_id, (work, owner, _) in sources.items():
+        assert economic_cli.main(["read", source_id, *window, "--db", str(canonical)]) == 0
+        readback = json.loads(capsys.readouterr().out)
+        assert readback["scope"] == "current_retained_native_records"
+        assert readback["source_id"] == source_id
+        days = readback["days"]
+        assert len(days) == (end - start).days + 1
+        nonempty = [day for day in days if day["records"]]
+        assert [day["observed_at"] for day in nonempty] == ["2026-04-01", "2026-07-01"]
+        assert [day["records"] for day in nonempty] == [
+            [row] for row in rows_by_dimensions[(work, owner)]
+        ]
+        for day in nonempty:
+            assert received_since <= datetime.fromisoformat(day["fetched_at"]) <= datetime.now(UTC)
+            assert day["checked_at"] == day["fetched_at"]
+        assert days[-1]["records"] == []
+    assert canonical.read_bytes() == before
+    assert len(calls) == len(sources)
+
+
 @pytest.mark.parametrize(
     ("source_id", "code", "values"),
     [

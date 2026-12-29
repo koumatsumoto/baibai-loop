@@ -192,6 +192,30 @@ sources:
     provider: estat
     provider_series_id: 0003355222?cdCat01=160&cdCat02=100&cdTab=100
     source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+  estat-renovation-orders-housing-association-remodeling:
+    frequency: quarterly
+    provider: estat
+    provider_series_id: 0003360930?cdCat01=160&cdCat02=160&cdTab=150
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
+  estat-renovation-orders-housing-association-repair:
+    frequency: quarterly
+    provider: estat
+    provider_series_id: 0003360930?cdCat01=170&cdCat02=160&cdTab=150
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
+  estat-renovation-orders-nonhousing-private-remodeling:
+    frequency: quarterly
+    provider: estat
+    provider_series_id: 0003360930?cdCat01=160&cdCat02=230&cdTab=150
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
+  estat-renovation-orders-nonhousing-private-repair:
+    frequency: quarterly
+    provider: estat
+    provider_series_id: 0003360930?cdCat01=170&cdCat02=230&cdTab=150
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
   estat-watcher-current-di:
     frequency: monthly
     provider: estat
