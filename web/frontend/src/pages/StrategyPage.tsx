@@ -169,17 +169,18 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
   const width = (count: number) => paired === 0 ? 0 : 100 * count / paired
   return <SectionCard title="買付条件の比較" description={`${experiment.proposal.label}（試案）`} hint={<div className="grid gap-2">
     <p>{experiment.change_reason}</p>
-    <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。</p>
+    <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。通常想定が条件を満たさなければ、景気悪化想定が未確認でも非適合と判定します。</p>
     <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
     <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
+      <p className="type-meta text-muted-foreground">{source.market === 'JP' ? '日本株' : '米国株'} {source.report_count}件{view.source_receipt && `（固定時の公開一覧${view.source_receipt.public_report_count}件中）`} · 評価日 <time dateTime={source.as_of}>{source.as_of}</time> · 期末 <time dateTime={source.horizon_end}>{source.horizon_end}</time>。同一レポートの机上比較で、将来の運用実績は未検証です。</p>
       <TrialReviewSummary review={review} comparisonFact={excluded.length > 0
         ? `試案で外れる${excluded.length}件のうち、元の評価で「${OPPORTUNITY_CONCLUSIONS.supported}」だったのは${excludedSupported}件です。`
         : undefined} />
       <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
-        <p className="type-meta text-muted-foreground">比較可能な銘柄の条件適合数（{paired}/{coverage.total}件）</p>
-        <div className="mt-2 flex items-center gap-3" aria-label={`比較可能な銘柄の適合数：${before}件から${after}件`}>
+        <p className="type-meta text-muted-foreground">条件適合数（両案の適否判定 {paired}/{coverage.total}件）</p>
+        <div className="mt-2 flex items-center gap-3" aria-label={`両案の適否を判定できた銘柄の適合数：${before}件から${after}件`}>
           <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">基準案</p><span className="text-lg font-semibold type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
           <ArrowRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">変更案</p><span className="text-lg font-semibold type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
@@ -201,7 +202,6 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
           {dropped && <TradeoffExample title="通常想定の高い脱落例" item={dropped} market={source.market} />}
         </div>}
       </div>
-      <p className="type-meta text-muted-foreground">{source.market === 'JP' ? '日本株' : '米国株'} {source.report_count}件{view.source_receipt && `（固定時の公開一覧${view.source_receipt.public_report_count}件中）`} · 評価日 <time dateTime={source.as_of}>{source.as_of}</time> · 期末 <time dateTime={source.horizon_end}>{source.horizon_end}</time>。同一レポートの机上比較で、将来の運用実績は未検証です。</p>
     </div>
   </SectionCard>
 }
