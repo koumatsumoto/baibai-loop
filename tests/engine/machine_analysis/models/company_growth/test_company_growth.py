@@ -21,7 +21,11 @@ from baibai_engine.machine_analysis.models.company_growth.calculations import (
     build_period_states,
 )
 from baibai_engine.machine_analysis.models.company_growth.generation import generate_company_growth
-from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth, InputRelease
+from baibai_engine.machine_analysis.models.company_growth.models import (
+    COHORT_COMPARISON_REVISION,
+    CompanyGrowth,
+    InputRelease,
+)
 from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     normalize_financial_summary,
@@ -627,6 +631,7 @@ def test_saved_growth_keeps_quarter_and_annual_conflict_and_reported_cash_flow()
         ]
     )
     growth = CompanyGrowth(
+        calculation_method=COHORT_COMPARISON_REVISION,
         ticker="1234",
         status="available",
         requested_start=None,
@@ -672,6 +677,7 @@ def test_saved_growth_does_not_replace_latest_missing_ttm_with_old_fy():
         sector="銀行業",
     )
     growth = CompanyGrowth(
+        calculation_method=COHORT_COMPARISON_REVISION,
         ticker="1234",
         status="available",
         requested_start=None,

@@ -43,7 +43,7 @@ def build_generation():
         financial = payloads()
         financial["company_growth"]["ticker"] = ticker
         if ticker == "2345":
-            balance = financial["company_growth"]["periods"][0]["observations"][-1]
+            balance = financial["company_growth"]["periods"][-1]["observations"][-1]
             balance["metrics"]["net_assets"]["value"] = -10.0
         if ticker == "3456":
             financial.pop("company_growth")

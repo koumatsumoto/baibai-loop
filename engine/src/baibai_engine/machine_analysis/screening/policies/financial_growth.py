@@ -104,12 +104,8 @@ def read_growth_discovery(
         "quarter_operating_margin_observed": margin_observed,
         "balance_quarter_basis": _basis_check(balance, quarter, same_end=True),
         "annual_quarter_basis": _basis_check(annual, quarter, same_end=not uses_fy),
-        "growth_comparison_interval": _interval_check(
-            sales, profit, cohort_bound=reader.cohort_bound
-        ),
-        "recovery_comparison_interval": _interval_check(
-            profit, margin, cohort_bound=reader.cohort_bound
-        ),
+        "growth_comparison_interval": _interval_check(sales, profit),
+        "recovery_comparison_interval": _interval_check(profit, margin),
         "full_fy_without_newer_income_reversal": "not_met" if adverse else "met",
     }
     result = growth_discovery_from_checks(checks)
@@ -172,7 +168,6 @@ def _known_statement_basis_gap(
 ) -> bool:
     if (
         reader.model is None
-        or not reader.cohort_bound
         or observation is None
         or saved.get("reason") != "statement_basis_incomparable"
     ):
@@ -278,7 +273,5 @@ def _basis_check(
     return "met" if aligned else "missing"
 
 
-def _interval_check(
-    a: dict[str, JsonValue], b: dict[str, JsonValue], *, cohort_bound: bool
-) -> GrowthCheck:
-    return "met" if same_comparison_endpoints(a, b, cohort_bound=cohort_bound) else "missing"
+def _interval_check(a: dict[str, JsonValue], b: dict[str, JsonValue]) -> GrowthCheck:
+    return "met" if same_comparison_endpoints(a, b) else "missing"

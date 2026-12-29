@@ -19,7 +19,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
 )
 from baibai_engine.machine_analysis.models.company_growth.models import (
     FINANCIAL_SECTOR_INAPPLICABLE,
-    CompanyGrowth,
 )
 from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import extract_pages
@@ -230,18 +229,6 @@ def test_interim_statement_comparison_is_not_an_annual_ttm_comparison():
         if item["measurement"] == "quarter" and item["to_end"] == "2026-06-30"
     ]
     assert any(item.get("source_sha256") == statement().source_sha256 for item in quarterly)
-
-
-def test_old_growth_payload_keeps_its_recorded_comparison_and_revision():
-    docs, _ = annual_inputs()
-    old = models(documents=docs, pdfs=[])[1].payload
-    old["calculation_method"] = "company_growth_retrospective_v16-ifrs-interim-display"
-    before = canonical_json(old)
-    reader = CompanyGrowthReader(old)
-    change = reader.year_over_year(reader.latest_full_fy, "sales")[0]
-    assert change.from_value == 250_000_000_000
-    assert change.difference > 0
-    assert canonical_json(CompanyGrowth.model_validate(old).model_dump(mode="json")) == before
 
 
 @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGeneration,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import (
+    COHORT_COMPARISON_REVISION,
     CompanyGrowth,
     Observation,
     PeriodState,
@@ -43,6 +44,7 @@ def seed_economic_generation(path, *, shared_market=None):
             payload = model.payload
             if model.model_id == "company_growth":
                 payload = CompanyGrowth(
+                    calculation_method=COHORT_COMPARISON_REVISION,
                     ticker=ticker,
                     status="available",
                     requested_start=date(2005, 1, 1),

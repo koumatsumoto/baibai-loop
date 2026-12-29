@@ -278,7 +278,7 @@ def test_full_models_are_released_as_companies_are_consumed(tmp_path):
 
 
 def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(integration, monkeypatch):
-    from tests.helpers.financial_growth import change
+    from tests.helpers.financial_growth import change, set_quarter_comparison
     from tests.helpers.technical_financial import build_generation
 
     from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
@@ -288,7 +288,9 @@ def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(integr
     # 負の純資産だけでは増益の候補から外れない。売上横ばいで非該当の対照を置く。
     growth = fixed.result("company_growth", "2345").payload
     sales = change({"company_growth": growth}, "sales")
-    sales.update(from_value=sales["to_value"], difference=0.0)
+    set_quarter_comparison(
+        {"company_growth": growth}, "sales", before=sales["to_value"], after=sales["to_value"]
+    )
     arguments["as_of"] = fixed.as_of
     metadata = GenerationMetadata.model_validate(fixed.model_dump(exclude={"models"})).model_copy(
         update={

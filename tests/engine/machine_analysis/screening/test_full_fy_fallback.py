@@ -525,9 +525,8 @@ def test_quarter_and_ttm_keep_retrospective_corrections_but_do_not_publish_mixed
     assert canonical_json(fixed.model_dump(mode="json")) == saved
 
 
-def test_legacy_growth_does_not_gain_an_inferred_interval_status():
+def test_unrecorded_interval_status_is_not_inferred():
     def update(payload):
-        payload["calculation_method"] = "company_growth_retrospective_v3"
         for period in payload["periods"]:
             for observation in period["observations"]:
                 observation.pop("period_status", None)

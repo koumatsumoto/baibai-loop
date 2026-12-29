@@ -18,7 +18,7 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
     Metric,
     Observation,
     PeriodState,
-    has_cohort_comparisons,
+    is_current_calculation_method,
 )
 from baibai_engine.machine_analysis.models.company_growth.reading import (
     CompanyGrowthReader,
@@ -124,15 +124,13 @@ def project_economic_coordinates(
     if use_full_fy:
         annual = full_fy
     quarter = growth.observation(anchor, "quarter")
-    # 現行Growthは採用operandを固定する。旧rawにない比較元を現在の値で補わない。
     # 保存した回顧Growth自体は変更せず、価格座標の根拠だけ基準日で確かめる。
-    cutoff = as_of if growth.cohort_bound else None
-    annual_cutoff = as_of if use_full_fy else cutoff
+    cutoff = as_of
 
     coordinates: list[EconomicCoordinate] = []
     review_reason = None
     uncertainty = _unconfirmed_source(annual, "operating_margin", as_of=as_of)
-    margin = metric_value(annual, "operating_margin", disclosed_by=annual_cutoff)
+    margin = metric_value(annual, "operating_margin", disclosed_by=cutoff)
     if use_full_fy:
         # 古い好業績で、既知の直近の赤字・ゼロを埋めない。
         reported = growth.observation(anchor, "reported")
@@ -210,7 +208,7 @@ def project_economic_coordinates(
         or (quarter_sales_difference is not None and quarter_sales_difference <= 0)
         else annual_variant
     )
-    recovery = _recovery_pair(quarter_changes, cohort_bound=growth.cohort_bound)
+    recovery = _recovery_pair(quarter_changes)
     keep_quarter = recovery is not None or any(
         (delta := _number(quarter_changes[metric].get("difference"))) is not None and delta <= 0
         for metric in _RECOVERY_METRICS
@@ -222,13 +220,13 @@ def project_economic_coordinates(
             sale_change = (
                 quarter_sales
                 if variant == "quarter"
-                else _change(growth, annual, "sales", disclosed_by=annual_cutoff)
+                else _change(growth, annual, "sales", disclosed_by=cutoff)
             )
             if sale_change.get("reason") == _COMPARISON_AFTER_AS_OF:
                 expansion_issue = _AFTER_AS_OF
             rate = _number(sale_change.get("rate"))
             if _is_positive(rate):
-                sales = metric_value(annual, "sales", disclosed_by=annual_cutoff)
+                sales = metric_value(annual, "sales", disclosed_by=cutoff)
                 if price_input_reason is not None and _is_positive(sales):
                     review_reason = price_input_reason
                 sales_price = _ratio(sales, cap)
@@ -247,10 +245,10 @@ def project_economic_coordinates(
             changes = quarter_changes
             if variant != "quarter":
                 changes = {
-                    metric: _change(growth, annual, metric, disclosed_by=annual_cutoff)
+                    metric: _change(growth, annual, metric, disclosed_by=cutoff)
                     for metric in _RECOVERY_METRICS
                 }
-                recovery = _recovery_pair(changes, cohort_bound=growth.cohort_bound)
+                recovery = _recovery_pair(changes)
             if any(change.get("reason") == _COMPARISON_AFTER_AS_OF for change in changes.values()):
                 recovery_issue = _AFTER_AS_OF
             if recovery is not None:
@@ -454,7 +452,6 @@ def _unconfirmed_quarter_source(
         or value.reason != "operand_unavailable"
         or observation.measurement != "quarter"
         or observation.period_status != "available"
-        or not growth.cohort_bound
     ):
         return None
     operands: tuple[Metric, ...] = (
@@ -534,8 +531,10 @@ def _quarter_predecessors(
 
 
 def _growth_policy_inputs(payload: dict[str, JsonValue] | None) -> dict[str, JsonValue] | None:
-    if payload is None or not has_cohort_comparisons(payload.get("calculation_method")):
-        return payload
+    if payload is None:
+        return None
+    if not is_current_calculation_method(payload.get("calculation_method")):
+        raise ValueError("unsupported company growth calculation method")
     periods = cast(list[dict[str, JsonValue]], payload.get("periods", []))
     latest = periods[-1] if periods else None
     full_fy = next((item for item in reversed(periods) if item["fiscal_period"] == "FY"), None)
@@ -655,7 +654,7 @@ def _comparison_with_available_evidence(
         return saved
     prior = growth.comparison_prior(observation, change)
     reason = None
-    if growth.cohort_bound and (
+    if (
         change.to_value is None
         or change.from_value is None
         or metric_value(observation, change.metric) != change.to_value
@@ -730,26 +729,16 @@ def _change(
             "reason": "ambiguous_growth_comparison",
             "matching_comparison_count": len(matches),
         }
-    if growth.cohort_bound or disclosed_by is not None:
-        return _comparison_with_available_evidence(
-            growth, observation, matches[0], saved, disclosed_by
-        )
-    return saved
+    return _comparison_with_available_evidence(growth, observation, matches[0], saved, disclosed_by)
 
 
-def _recovery_pair(
-    changes: dict[Metric, dict[str, JsonValue]], *, cohort_bound: bool
-) -> tuple[float, float] | None:
+def _recovery_pair(changes: dict[Metric, dict[str, JsonValue]]) -> tuple[float, float] | None:
     op = changes["operating_profit"]
     margin = changes["operating_margin"]
     amount, margin_delta = _number(op.get("difference")), _number(margin.get("difference"))
     if amount is None or margin_delta is None:
         return None
-    return (
-        (amount, margin_delta)
-        if same_comparison_endpoints(op, margin, cohort_bound=cohort_bound)
-        else None
-    )
+    return (amount, margin_delta) if same_comparison_endpoints(op, margin) else None
 
 
 def _object(value: JsonValue | None) -> dict[str, JsonValue]:

@@ -5,9 +5,11 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
+from pydantic import ValidationError
 
 from baibai_engine.machine_analysis.models.company_growth.generation import generate_company_growth
 from baibai_engine.machine_analysis.models.company_growth.models import (
+    COHORT_COMPARISON_REVISION,
     CompanyGrowth,
     InputRelease,
     Observation,
@@ -90,63 +92,38 @@ def test_reader_uses_owner_periods_comparisons_and_prior_sources_without_rewriti
     assert canonical_json(payload) == before
 
 
-def test_reader_does_not_fill_absent_legacy_fields_or_normalize_evidence_numbers():
+@pytest.mark.parametrize(
+    "method", [None, "company_growth_retrospective_v7", "company_growth_retrospective_v25"]
+)
+def test_retired_calculation_methods_are_not_current_growth(method):
     payload = saved_growth()
-    payload["calculation_method"] = "company_growth_retrospective_v3"
-    for state in payload["periods"]:
-        for item in state["observations"]:
-            item.pop("period_status", None)
-            item.pop("share_basis")
-            item.pop("accounting_standard", None)
-            for value in item["metrics"].values():
-                if value["reason"] is None:
-                    value.pop("reason")
-    payload["periods"][-1]["observations"][0]["metrics"]["sales"]["value"] = 400
-    change = next(
-        item
-        for item in payload["changes"]
-        if item["measurement"] == "reported" and item["to_end"] == "2025-06-30"
+    if method is None:
+        del payload["calculation_method"]
+    else:
+        payload["calculation_method"] = method
+    with pytest.raises(ValidationError):
+        CompanyGrowthReader(payload)
+    from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
+        read_policy_growth,
     )
-    change.pop("margin_points")
+
+    with pytest.raises(ValueError, match="unsupported company growth calculation method"):
+        read_policy_growth(payload)
+
+
+def test_current_reader_keeps_saved_number_representation():
+    payload = saved_growth()
+    reported = next(
+        o for o in payload["periods"][-1]["observations"] if o["measurement"] == "reported"
+    )
+    reported["metrics"]["sales"]["value"] = 400
+    reported["metrics"]["sales"].pop("reason")
     before = canonical_json(payload)
     reader = CompanyGrowthReader(payload)
-    annual = reader.observation(reader.latest_period, "annual_ttm")
-    assert annual.period_status is None
-    assert "period_status" not in reader.saved_observation(annual)
-    reported = reader.observation(reader.latest_period, "reported")
-    evidence = reader.saved_observation(reported)
+    evidence = reader.saved_observation(reader.observation(reader.latest_period, "reported"))
     assert type(evidence["metrics"]["sales"]["value"]) is int
     assert "reason" not in evidence["metrics"]["sales"]
-    assert "share_basis" not in evidence
-    assert "accounting_standard" not in evidence
-    (comparison,) = reader.year_over_year(reported, change["metric"])
-    assert "margin_points" not in reader.saved_change(comparison)
     assert canonical_json(payload) == before
-
-
-def test_retained_native_share_pair_is_read_as_saved_not_recalculated():
-    payload = saved_growth()
-    payload["calculation_method"] = "company_growth_retrospective_v12"
-    saved = {
-        "metric": "issued_shares",
-        "measurement": "balance",
-        "comparison": "year_over_year",
-        "from_start": "2024-06-30",
-        "from_end": "2024-06-30",
-        "to_start": "2025-06-30",
-        "to_end": "2025-06-30",
-        "from_value": 100,
-        "to_value": 500,
-        "reason": "share_basis_unverified",
-    }
-    payload["changes"].append(saved)
-    reader = CompanyGrowthReader(payload)
-    (pair,) = reader.year_over_year(
-        reader.observation(reader.latest_period, "balance"), "issued_shares"
-    )
-    assert pair.difference is None
-    assert pair.rate is None
-    assert reader.saved_change(pair) is saved
 
 
 def test_saved_evidence_uses_identity_even_for_equal_typed_observations_and_changes():
@@ -203,6 +180,7 @@ def test_metric_cutoff_is_explicit_and_checks_every_source_document(measurement)
 def test_absent_and_generated_unavailable_growth_remain_distinct(generated):
     payload = (
         CompanyGrowth(
+            calculation_method=COHORT_COMPARISON_REVISION,
             ticker="1001",
             status="unavailable",
             requested_start=None,
