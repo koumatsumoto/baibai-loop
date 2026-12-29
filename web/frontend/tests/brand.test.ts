@@ -118,10 +118,13 @@ function flatten(foreground: string, background: string, alpha: number): Rgb {
   }
 }
 
-it('keeps the startup shell empty unless JavaScript is disabled', () => {
+it('keeps the startup shell empty unless JavaScript is disabled or the entry module fails', () => {
   const html = source('index.html')
   expect(html).toMatch(/<noscript>[^<]*JavaScript[^<]*<\/noscript>/)
-  expect(html.replace(/<noscript>.*?<\/noscript>/s, '')).toMatch(/<body>\s*<div id="root"><\/div>\s*<script type="module" src="\/src\/main\.tsx">/)
+  // A template is inert until the entry-module error handler uses it.
+  const normal = html.replace(/<noscript>.*?<\/noscript>/s, '')
+    .replace(/<template id="entry-module-failure">.*?<\/template>/s, '')
+  expect(normal).toMatch(/<body>\s*<div id="root"><\/div>\s*<script type="module" src="\/src\/main\.tsx">/)
 })
 
 describe('brand assets', () => {

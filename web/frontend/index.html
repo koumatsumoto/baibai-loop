@@ -8,9 +8,33 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Baibai Loop</title>
+    <script id="entry-module-recovery">
+      // A missing initial module cannot reach React's route error boundary.
+      (() => {
+        const recover = event => {
+          const target = event.target;
+          if (!(target instanceof HTMLScriptElement) || target.type !== "module" || !target.src) return;
+          const root = document.getElementById("root");
+          if (!root || root.hasChildNodes()) return;
+          const fallback = document.getElementById("entry-module-failure");
+          root.replaceChildren(fallback.content.cloneNode(true));
+          root.querySelector("button").addEventListener("click", () => window.location.reload(), { once: true });
+        };
+        document.addEventListener("error", recover, true);
+        document.addEventListener("DOMContentLoaded", () => document.removeEventListener("error", recover, true), { once: true });
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <template id="entry-module-failure">
+      <main class="mx-auto grid min-h-[60vh] max-w-5xl place-items-center px-6 text-center">
+        <div>
+          <h1 class="mt-2 type-page">この画面を表示できませんでした</h1>
+          <button class="mt-4 inline-flex h-11 items-center rounded-lg border border-border bg-background px-3 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring" type="button">ページを再読み込み</button>
+        </div>
+      </main>
+    </template>
     <noscript>JavaScript を有効にしてからページを再読み込みしてください。</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
