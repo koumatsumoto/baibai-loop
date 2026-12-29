@@ -96,7 +96,7 @@ def holding_case(tmp_path):
     return db, market, ledger
 
 
-@pytest.mark.parametrize("market_state", ["confirmed", "missing_close", "zero_factor"])
+@pytest.mark.parametrize("market_state", ["confirmed", "no_trade", "mixed_price", "zero_factor"])
 def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
     holding_case, monkeypatch, market_state
 ):
@@ -110,16 +110,18 @@ def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
     monkeypatch.setattr(dashboard, "datetime", Clock)
     with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute("UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-07-01'")
-        if market_state == "missing_close":
+        if market_state in {"no_trade", "mixed_price"}:
             connection.execute(
-                "UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-09-04'"
+                "UPDATE jquants_daily_bars SET close=NULL,volume=? WHERE traded_at='2026-09-04'",
+                (None if market_state == "no_trade" else 1,),
             )
         elif market_state == "zero_factor":
             connection.execute(
                 "UPDATE jquants_daily_bars SET adjustment_factor=0, ex_right_type='1' "
                 "WHERE traded_at='2026-07-01'"
             )
-    missing = market_state != "confirmed"
+    missing = market_state not in {"confirmed", "no_trade"}
+    expected_price_date = None if missing else date(2026, 9, 3 if market_state == "no_trade" else 4)
     listing = CurrentListingMarket(
         ListingSlice(
             "JP",
@@ -156,9 +158,11 @@ def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
     assert view.holdings[0].deployed_cost_yen == 203000
     assert view.holdings[0].market_value_yen == (None if missing else 200000)
     assert view.total_capital_yen == (None if missing else 10399500)
-    assert view.holdings[0].market_price_as_of == (None if missing else date(2026, 9, 4))
-    assert view.valuation_as_of == (None if missing else date(2026, 9, 4))
-    assert view.model_dump(mode="json")["valuation_as_of"] == (None if missing else "2026-09-04")
+    assert view.holdings[0].market_price_as_of == expected_price_date
+    assert view.valuation_as_of == expected_price_date
+    assert view.model_dump(mode="json")["valuation_as_of"] == (
+        expected_price_date.isoformat() if expected_price_date is not None else None
+    )
     assert view.realized_gross_pnl_yen == 0
     if missing:
         assert view.holdings[0].unrealized_pnl_yen is None
@@ -427,7 +431,7 @@ def test_dashboard_retains_realized_pnl_when_market_price_is_missing(holding_cas
     if missing:
         with closing(sqlite3.connect(market)) as connection, connection:
             connection.execute(
-                "UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-09-04'"
+                "UPDATE jquants_daily_bars SET close=NULL,volume=1 WHERE traded_at='2026-09-04'"
             )
     view = build_dashboard(
         DbLedgerSource(db, market),

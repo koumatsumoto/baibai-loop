@@ -91,6 +91,10 @@ def test_bulk_market_close_is_exact_and_uses_one_snapshot_across_chunks(tmp_path
             ("2331", "2026-07-10", 900.0, 1.0),
             ("2331", day.isoformat(), None, 1.0),
             ("2332", "2026-07-10", 800.0, 1.0),
+            ("2335", "2026-07-09", 700.0, 1.0),
+            ("2335", "2026-07-10", 0.0, 1.0),
+            ("2335", day.isoformat(), None, 1.0),
+            ("2336", day.isoformat(), None, 1.0),
             ("2333", day.isoformat(), 0.0, 1.0),
             ("2334", day.isoformat(), float("inf"), 1.0),
             ("5000", "2026-07-14", 9999.0, 1.0),
@@ -102,7 +106,7 @@ def test_bulk_market_close_is_exact_and_uses_one_snapshot_across_chunks(tmp_path
         reader.set_trace_callback(statements.append)
         quotes = read_unadjusted_closes(
             sqlite_path=sqlite_path,
-            tickers=("1234", "2331", "2332", "2333", "2334", *tickers, "5000"),
+            tickers=("1234", "2331", "2332", "2333", "2334", "2335", "2336", *tickers, "5000"),
             at=datetime(2026, 7, 13, 15, 30, tzinfo=JST),
             connection=reader,
         )
@@ -110,6 +114,7 @@ def test_bulk_market_close_is_exact_and_uses_one_snapshot_across_chunks(tmp_path
 
     assert quotes == {
         **{ticker: UnadjustedCloseObservation(1000.0, day) for ticker in tickers},
+        "2331": UnadjustedCloseObservation(900.0, date(2026, 7, 10)),
         "2332": UnadjustedCloseObservation(800.0, date(2026, 7, 10)),
     }
     assert len(statements) == 4
@@ -118,6 +123,44 @@ def test_bulk_market_close_is_exact_and_uses_one_snapshot_across_chunks(tmp_path
     assert all(
         statement.startswith("WITH requested(ticker)") and "FROM jquants_daily_bars" in statement
         for statement in statements[2:]
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected_state", "expected"),
+    [
+        ((None,) * 6, "no_trade", UnadjustedCloseObservation(900.0, date(2026, 7, 9))),
+        ((None, None, None, None, 0, None), "invalid", None),
+        ((None, None, None, None, 10, None), "mixed", None),
+        ((1000, 900, 800, 1000, 10, 10000), "invalid", None),
+    ],
+)
+def test_only_explicit_no_trade_rows_leave_the_previous_close(
+    tmp_path, fields, expected_state, expected
+):
+    from baibai_engine.machine_analysis.observations.prices.price_observation import (
+        classify_price_day,
+    )
+
+    path = tmp_path / "market.sqlite"
+    seed_daily_bars(path, [("2331", "2026-07-09", 900.0, 1.0)])
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO jquants_daily_bars(ticker,traded_at,open,high,low,close,volume,"
+            "turnover_value,adjustment_factor) VALUES(?,?,?,?,?,?,?,?,1.0)",
+            ("2331", "2026-07-10", *fields),
+        )
+        # A later no-trade row cannot hide a prior malformed price observation.
+        conn.execute(
+            "INSERT INTO jquants_daily_bars(ticker,traded_at,adjustment_factor) "
+            "VALUES('2331','2026-07-13',1.0)"
+        )
+    assert classify_price_day(fields) == expected_state
+    assert (
+        read_unadjusted_close(
+            sqlite_path=path, ticker="2331", at=datetime(2026, 7, 13, 15, 30, tzinfo=JST)
+        )
+        == expected
     )
 
 

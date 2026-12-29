@@ -313,6 +313,85 @@ def test_absent_intraday_or_holiday_bar_does_not_invent_a_share_action(
     assert (snapshot.total_capital_yen is not None) is fresh
 
 
+@pytest.mark.parametrize(
+    ("factor", "kind", "valuation_at", "expected"),
+    [
+        (1.0, None, NOW, 200000),
+        (1.0, None, NOW + timedelta(days=4), 200000),  # quote age is exactly seven days
+        (1.0, None, NOW + timedelta(days=5), None),  # eight days, including the weekend
+        (None, None, NOW, None),
+        (0.5, "1", NOW, None),
+        (2.0, "2", NOW, None),
+    ],
+)
+def test_holding_no_trade_does_not_renew_quote_age_or_skip_share_basis(
+    holding_case, factor, kind, valuation_at, expected
+):
+    db, market, ledger = holding_case
+    last_price_date = date(2026, 9, 4)
+    seed_daily_bars(
+        market,
+        [
+            ("2331", (NOW.date() + timedelta(days=i)).isoformat(), None, factor)
+            for i in range((valuation_at.date() - NOW.date()).days + 1)
+            if (NOW.date() + timedelta(days=i)).weekday() < 5
+        ],
+    )
+    with closing(sqlite3.connect(market)) as conn, conn:
+        conn.execute(
+            "UPDATE jquants_daily_bars SET ex_right_type=? WHERE traded_at>=?",
+            (kind, NOW.date().isoformat()),
+        )
+    quote = read_unadjusted_close(sqlite_path=market, ticker="2331", at=valuation_at)
+    assert quote.close_yen == 1000
+    assert quote.price_as_of == last_price_date
+    before = db.read_bytes(), market.read_bytes()
+    snapshot = current_portfolio(ledger, sqlite_path=market, now=valuation_at)
+    assert snapshot.available_cash_yen == 10080500
+    holding = snapshot.holdings[0]
+    assert holding.quantity == 200
+    assert holding.deployed_cost_yen == 203000
+    assert holding.market_value_yen == expected
+    assert holding.market_price_as_of == (last_price_date if expected is not None else None)
+    assert (db.read_bytes(), market.read_bytes()) == before
+
+
+def test_no_trade_receipt_revision_does_not_hide_a_contradictory_latest_price(holding_case):
+    _, market, ledger = holding_case
+    day = NOW.date().isoformat()
+    seed_daily_bars(market, [("2331", day, None, 1.0)])
+    with closing(sqlite3.connect(market)) as conn, conn:
+        add_source_coverage(
+            conn,
+            source="jquants_daily_bars",
+            coverage_key=f"native:{day}",
+            min_date=day,
+            max_date=day,
+            fetched_at_utc="2026-09-07T08:00:00+00:00",
+        )
+    previous = current_portfolio(ledger, sqlite_path=market, now=NOW)
+    assert previous.holdings[0].market_price_as_of == date(2026, 9, 4)
+    assert previous.holdings[0].market_value_yen == 200000
+    with closing(sqlite3.connect(market)) as conn, conn:
+        conn.execute(
+            "UPDATE jquants_daily_bars SET open=1000,high=1100,low=900,close=1100,"
+            "volume=0,turnover_value=0 WHERE ticker='2331' AND traded_at=?",
+            (day,),
+        )
+    broken = current_portfolio(ledger, sqlite_path=market, now=NOW)
+    assert broken.holdings[0].market_price_as_of is None
+    assert broken.holdings[0].market_value_yen is None
+    with closing(sqlite3.connect(market)) as conn, conn:
+        conn.execute(
+            "UPDATE jquants_daily_bars SET volume=100,turnover_value=110000 "
+            "WHERE ticker='2331' AND traded_at=?",
+            (day,),
+        )
+    corrected = current_portfolio(ledger, sqlite_path=market, now=NOW)
+    assert corrected.holdings[0].market_price_as_of == NOW.date()
+    assert corrected.holdings[0].market_value_yen == 220000
+
+
 @pytest.mark.parametrize("valuation_at", [NOW - timedelta(days=1), NOW + timedelta(days=1)])
 def test_portfolio_summary_uses_the_replayed_instant(holding_case, valuation_at):
     from baibai_engine.portfolio.ledger.events import summarize_portfolio
