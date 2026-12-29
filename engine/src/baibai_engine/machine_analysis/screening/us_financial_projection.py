@@ -22,7 +22,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v18"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v19"
 
 
 @dataclass(frozen=True, slots=True)
