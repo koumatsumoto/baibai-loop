@@ -308,7 +308,16 @@ def test_publication_can_recover_after_recheck_without_discarding_late_original(
         )
 
 
-def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        ("period", "lost its period anchor"),
+        ("collection", "differs from its period set"),
+    ],
+)
+def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(
+    tmp_path, monkeypatch, target, error
+):
     import sqlite3
 
     import baibai_jobs.integration.native_source_merge as publication
@@ -320,7 +329,7 @@ def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(tmp_
     record(local, "A", 3)
     before = local.read_bytes()
     accept = publication.accept_rechecks
-    merge = publication.merge_confirmations
+    validate = publication.validate_collection_confirmations
 
     def accept_with_competing_writer(*args, **kwargs):
         with (
@@ -330,15 +339,20 @@ def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(tmp_
             writer.execute("BEGIN IMMEDIATE")
         return accept(*args, **kwargs)
 
-    def fail_final_state(connection, *args, **kwargs):
-        merge(connection, *args, **kwargs)
+    def invalidate_final_anchor(connection):
         path = connection.execute("PRAGMA database_list").fetchone()[2]
         if path == str(local):
-            raise ValueError("injected final confirmation failure")
+            statement = (
+                "UPDATE main.economic_source_record_confirmations SET content_sha256 = ?"
+                if target == "period"
+                else "UPDATE main.economic_source_collection_confirmations SET content_sha256 = ?"
+            )
+            connection.execute(statement, ("0" * 64,))
+        validate(connection)
 
     monkeypatch.setattr(publication, "accept_rechecks", accept_with_competing_writer)
-    monkeypatch.setattr(publication, "merge_confirmations", fail_final_state)
-    with pytest.raises(MergeError, match="injected final confirmation failure"):
+    monkeypatch.setattr(publication, "validate_collection_confirmations", invalidate_final_anchor)
+    with pytest.raises(MergeError, match=error):
         reconcile_stores(canonical, local)
     assert local.read_bytes() == before
 

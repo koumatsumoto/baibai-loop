@@ -23,11 +23,12 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import (
 )
 from baibai_engine.data_collection.receipts.native_sources.records import decode_records
 from baibai_engine.data_collection.receipts.native_sources.store import (
-    RECEIPT_KEYS as ECONOMIC_RECEIPT_KEYS,
-)
-from baibai_engine.data_collection.receipts.native_sources.store import (
+    CONFIRMATION_TABLES,
     EconomicSchemaError,
     validate_current_schema,
+)
+from baibai_engine.data_collection.receipts.native_sources.store import (
+    RECEIPT_KEYS as ECONOMIC_RECEIPT_KEYS,
 )
 from baibai_engine.storage.sqlite.merge import (
     MergeError,
@@ -224,9 +225,13 @@ def reconcile_stores(
                 )
                 require_identical_columns(connection, tuple(ECONOMIC_RECEIPT_KEYS))
                 tables = merge_fact_tables(connection, ECONOMIC_RECEIPT_KEYS)
-                connection.execute("DELETE FROM economic_source_record_confirmations")
-                connection.execute("DELETE FROM economic_source_collection_confirmations")
-                _merge_confirmations(connection)
+                # Candidate has the accepted state; there is no target state left to merge.
+                for table in CONFIRMATION_TABLES:
+                    connection.execute(f"DELETE FROM main.{table}")  # nosec B608
+                    connection.execute(
+                        f"INSERT INTO main.{table} SELECT * FROM source.{table}"  # nosec B608
+                    )
+                validate_collection_confirmations(connection)
                 connection.commit()
                 return MergeReport(tables=tables)
             except BaseException:
