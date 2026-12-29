@@ -484,7 +484,9 @@ def market_context_evidence_roles(
                 "perspective": "technical_analysis",
             }
         event_fields = [
-            key for key in ("nonpublic_event", "listed_successor_plan") if key in issuer.payload
+            key
+            for key in ("nonpublic_event", "listing_exit_designation", "listed_successor_plan")
+            if key in issuer.payload
         ]
         if event_fields:
             roles["issuer_event_observation"] = {

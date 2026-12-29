@@ -12,6 +12,9 @@ from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, 
 from baibai_engine.machine_analysis.models.market_context.listed_successor_plan import (
     parse_listed_successor_plan,
 )
+from baibai_engine.machine_analysis.models.market_context.listing_exit_designation import (
+    parse_listing_exit_designation,
+)
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import (
     parse_nonpublic_event,
 )
@@ -64,6 +67,11 @@ def project_discovery_row(
         source[model.model_id] = model.payload
 
     market = source.get("market_context", {})
+    listing_exit = parse_listing_exit_designation(
+        market.get("listing_exit_designation"),
+        as_of=metadata.as_of,
+        cutoff=metadata.evaluation_time,
+    )
     nonpublic_event = parse_nonpublic_event(
         market.get("nonpublic_event"), as_of=metadata.as_of, cutoff=metadata.evaluation_time
     )
@@ -127,7 +135,7 @@ def project_discovery_row(
             technical_match=t_state == "matched",
             financial_path_match=bool(f_routes),
             financial_input_review=financial_gap is not None,
-            nonpublic_related=nonpublic_event is not None,
+            conditional_event=nonpublic_event is not None or listing_exit is not None,
         ),
         financial_state=g_state,
         technical_state=t_state,
@@ -175,6 +183,8 @@ def project_discovery_row(
             else None
         ),
     )
+    if listing_exit is not None:
+        row["listing_exit_designation"] = listing_exit
     if nonpublic_event is not None:
         row["nonpublic_event"] = nonpublic_event
     if successor_plan is not None:

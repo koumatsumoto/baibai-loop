@@ -919,6 +919,46 @@ def test_nonpublic_event_is_separate_research_without_changing_observations():
         assert project(data) == before
 
 
+def test_listing_exit_designation_is_distinct_and_keeps_all_stock_observations():
+    data = payloads()
+    before = project(data)
+    assertion = {
+        "flag": "整理銘柄",
+        "observed_on": "2026-01-05",
+        "observed_at": "2026-01-05T10:00:00+00:00",
+    }
+    data["market_context"]["listing_exit_designation"] = assertion
+    new = project(data)
+    assert new == {
+        **before,
+        "screening_lane": "conditional_event_research",
+        "listing_exit_designation": assertion,
+    }
+    selection = evaluate_discovery_rows(metadata(), tickers=("1234",), rows={"1234": new})
+    codec = TypeAdapter(ScreeningSelection)
+    assert codec.validate_python(codec.dump_python(selection, mode="json")) == selection
+    assert selection.universe_tickers == ("1234",)
+    assert "nonpublic_event" not in new
+    successor = listed_successor_plan("1234")
+    data["market_context"]["listed_successor_plan"] = successor
+    assert project(data) == {**new, "listed_successor_plan": successor}
+    # A planned transfer, by itself, keeps ordinary routes as before.
+    del data["market_context"]["listing_exit_designation"]
+    assert project(data) == {**before, "listed_successor_plan": successor}
+    del data["market_context"]["listed_successor_plan"]
+    for altered in (
+        {"flag": "監理銘柄（確認中）"},
+        {"flag": "上場廃止警告"},
+        {"observed_on": "2026-01-06"},
+        {"observed_at": "2026-01-05T13:00:00+00:00"},
+        {"observed_at": "2026-01-05T10:00:00"},
+        {"delisted_on": "2026-01-09"},
+        {"amount_yen": 1200},
+    ):
+        data["market_context"]["listing_exit_designation"] = {**assertion, **altered}
+        assert project(data) == before
+
+
 def _reported_cash_payload():
     data = payloads()
     data["market_context"]["master"].update({"snapshot_date": "2026-01-05", "ticker": "1234"})

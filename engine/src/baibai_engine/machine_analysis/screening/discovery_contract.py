@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt, TypeAda
 from baibai_engine.machine_analysis.models.market_context.listed_successor_plan import (
     ListedSuccessorPlan,
 )
+from baibai_engine.machine_analysis.models.market_context.listing_exit_designation import (
+    ListingExitDesignation,
+)
 from baibai_engine.machine_analysis.models.market_context.nonpublic_event import NonpublicEvent
 
 if TYPE_CHECKING:
@@ -82,6 +85,7 @@ class DiscoveryRow(TypedDict):
     price_ready: bool
     # Omission is no positive saved evidence (not proof that a TOB is absent).
     nonpublic_event: NotRequired[NonpublicEvent]
+    listing_exit_designation: NotRequired[ListingExitDesignation]
     listed_successor_plan: NotRequired[ListedSuccessorPlan]
 
 

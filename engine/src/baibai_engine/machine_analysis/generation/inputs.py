@@ -25,7 +25,10 @@ from baibai_engine.machine_analysis.generation.edinet_inputs import (
     EdinetModelInput,
     bind_completed_edinet_issue,
 )
-from baibai_engine.machine_analysis.generation.nonpublic_events import read_nonpublic_events
+from baibai_engine.machine_analysis.generation.listing_events import (
+    read_listing_exit_designations,
+    read_nonpublic_events,
+)
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     PreparedMarketContext,
     build_market_snapshot,
@@ -533,6 +536,7 @@ def read_and_generate_models(
             connection, as_of=as_of, tickers=subjects, known_at=cutoff
         )
         nonpublic_events = read_nonpublic_events(connection, as_of=as_of, cutoff=cutoff)
+        listing_exits = read_listing_exit_designations(connection, as_of=as_of, cutoff=cutoff)
         _phase_progress("pdf_financials", phase_started)
         # Observe the price error only after all preceding disclosures succeeded.
         price_inputs = read_prices() if price_read is None else price_read.result()
@@ -575,6 +579,8 @@ def read_and_generate_models(
     def companies() -> Iterator[CompanyModelInputs]:
         for prices in _issuer_prices(path, subjects=subjects, shared=price_inputs):
             ticker = prices.ticker
+            if (designation := listing_exits.get(ticker)) is not None:
+                prices.context["listing_exit_designation"] = designation
             if (event := nonpublic_events.get(ticker)) is not None:
                 prices.context["nonpublic_event"] = event
             if (plan := capital_action_observations.listed_successor_plans.get(ticker)) is not None:
@@ -676,7 +682,7 @@ def read_and_generate_models(
             ),
             **({"us_industry": us_industry_context} if us_industry_context is not None else {}),
         },
-        market_context_revision="shared-market-context-v23-listed-successor-plan",
+        market_context_revision="shared-market-context-v24-listing-exit-designation",
         shared_market_context_revision="shared-market-context-v24-sector-member-observation-date",
         growth_start=growth_start,
     )
