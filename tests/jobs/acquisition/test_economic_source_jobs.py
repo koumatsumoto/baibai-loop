@@ -105,6 +105,75 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
         )
 
 
+def test_us_cre_delinquency_is_named_quarterly_research_source(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers import fred
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+    from baibai_jobs.acquisition import economic_cli
+
+    source_id = "fred-drcrelexfacbs"
+    source = require_source(source_id)
+    assert (source.provider, source.frequency, source.acquisition) == (
+        "fred_csv",
+        "quarterly",
+        "on_demand",
+    )
+    assert source.provider_series_id == "DRCRELEXFACBS"
+    assert source.source_url == "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRCRELEXFACBS"
+    assert source_id not in selected_sources("fred_csv")
+    with pytest.raises(ValueError, match="selected acquisition group"):
+        selected_sources("fred_csv", source_id)
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Public FRED table anchors and first/latest values, with a synthetic
+    # missing marker. This is not the full provider response or its clock.
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return b"observation_date,DRCRELEXFACBS\n1991-01-01,11.99\n2026-04-01,.\n2026-07-01,1.48\n"
+
+    monkeypatch.setattr(fred, "fetch_bytes", fetch)
+    monkeypatch.setattr(economic_cli, "load_project_env", lambda: None)
+    database = tmp_path / "economic.sqlite"
+    received_since = datetime.now(UTC)
+    assert (
+        economic_cli.main(
+            [
+                "refresh",
+                source_id,
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-12-29",
+                "--db",
+                str(database),
+            ]
+        )
+        == 0
+    )
+    assert calls == [(source.source_url, None)]
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(
+            read_snapshots(conn, date(1991, 1, 1), date(2026, 12, 29), source_id=source_id)
+        )
+        assert [snapshot.observed_at for snapshot in snapshots] == [
+            date(1991, 1, 1),
+            date(2026, 4, 1),
+            date(2026, 7, 1),
+        ]
+        assert [snapshot.records[0]["DRCRELEXFACBS"] for snapshot in snapshots] == [
+            "11.99",
+            ".",
+            "1.48",
+        ]
+        assert all(
+            received_since <= snapshot.fetched_at <= datetime.now(UTC) for snapshot in snapshots
+        )
+
+
 def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, monkeypatch):
     from baibai_engine.data_collection.catalog import require_source
     from baibai_engine.data_collection.providers.boj import timeseries
