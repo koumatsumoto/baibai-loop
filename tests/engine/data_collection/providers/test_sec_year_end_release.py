@@ -10,6 +10,8 @@ import pytest
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecEdgarReceipt,
+    SecPeriodicSubmissionMetadata,
+    SecYearEndReleaseLead,
     read_sec_periodic_submission_metadata,
     read_sec_year_end_release_lead,
 )
@@ -18,6 +20,7 @@ from baibai_engine.data_collection.providers.sec_filing_archive import (
     SecFilingDocumentReceipt,
 )
 from baibai_engine.data_collection.providers.sec_year_end_release import (
+    is_sec_year_end_exhibit_candidate,
     read_sec_year_end_release,
     sec_year_end_exhibit_query,
 )
@@ -296,3 +299,169 @@ def test_jbl_operations_shape_requires_unchanged_audited_usd_annuals():
 )
 def test_jbl_operations_shape_does_not_substitute_near_matches(before, after):
     assert _read(exhibit_body=_JBL_OPERATIONS_SHAPE.replace(before, after)) is None
+
+
+# AMAT uses this exact GAAP table in its Nov. 12, 2026 Item 2.02 release.
+# https://www.sec.gov/Archives/edgar/data/6951/000162828026073360/exhibit991q42026earningsre.htm
+# The following reduced HTML uses its original labels, units, dates, values;
+# unlike an archived provider receipt, this is only a regression fixture.
+_AMAT_CIK = "0000006951"
+_AMAT_ANNUAL = "0001628280-26-078645"
+_AMAT_RELEASE = "0001628280-26-073360"
+_AMAT_CURRENT = date(2026, 10, 25)
+_AMAT_PRIOR = date(2025, 10, 26)
+_AMAT_CUTOFF = datetime(2026, 12, 27, tzinfo=UTC)
+_AMAT_RECORDED = _AMAT_CUTOFF - timedelta(minutes=5)
+_AMAT_QUERY = SecFilingDocumentQuery(_AMAT_CIK, _AMAT_RELEASE, "exhibit991q42026earningsre.htm")
+_AMAT_EXHIBIT = (
+    b"<html><body><p>APPLIED MATERIALS, INC.</p>"
+    b"<p>UNAUDITED CONSOLIDATED CONDENSED STATEMENTS OF OPERATIONS</p>"
+    b"<table><tr><td></td><td colspan='2'>Three Months Ended</td>"
+    b"<td colspan='2'>Twelve Months Ended</td></tr>"
+    b"<tr><td>(In millions, except per share amounts)</td>"
+    b"<td>October 25, 2026</td><td>October 26, 2025</td>"
+    b"<td>October 25, 2026</td><td>October 26, 2025</td></tr>"
+    b"<tr><td>Revenue</td><td>$</td><td>10,409</td><td>$</td><td>6,800</td>"
+    b"<td>$</td><td>34,446</td><td>$</td><td>28,368</td></tr>"
+    b"<tr><td>Income from operations</td><td>3,658</td><td>1,712</td>"
+    b"<td>11,087</td><td>8,289</td></tr>"
+    b"<tr><td>Income before income taxes</td><td>3,077</td><td>2,267</td>"
+    b"<td>11,537</td><td>9,271</td></tr></table></body></html>"
+)
+_AMAT_INDEX = (
+    _INDEX.replace(
+        _EXHIBIT_QUERY.url.removeprefix("https://www.sec.gov").encode(),
+        _AMAT_QUERY.url.removeprefix("https://www.sec.gov").encode(),
+    )
+    .replace(_RELEASE.encode(), _AMAT_RELEASE.encode())
+    .replace(b"adiq426exhibit991.htm", b"exhibit991q42026earningsre.htm")
+    .replace(b"2026-11-24", b"2026-11-12")
+    .replace(b"ANALOG DEVICES INC", b"APPLIED MATERIALS INC /DE")
+)
+
+
+def _amat_documents(exhibit_body=_AMAT_EXHIBIT):
+    return (
+        SecFilingDocumentReceipt(
+            SecFilingDocumentQuery(_AMAT_CIK, _AMAT_RELEASE),
+            _ATTEMPT,
+            _AMAT_RECORDED,
+            200,
+            _AMAT_INDEX,
+            None,
+            (),
+        ),
+        SecFilingDocumentReceipt(
+            _AMAT_QUERY,
+            _ATTEMPT,
+            _AMAT_RECORDED + timedelta(seconds=1),
+            200,
+            exhibit_body,
+            None,
+            (),
+        ),
+    )
+
+
+def _amat_read(exhibit_body=_AMAT_EXHIBIT, **kwargs):
+    index, exhibit = _amat_documents(exhibit_body)
+    annual = SecPeriodicSubmissionMetadata(
+        _AMAT_CIK,
+        _AMAT_ANNUAL,
+        "10-K",
+        datetime(2026, 12, 11, 21, 26, 52, tzinfo=UTC),
+        _AMAT_CURRENT,
+        "amat-20261025.htm",
+        _AMAT_RECORDED,
+        "fixture-annual-submission",
+    )
+    lead = SecYearEndReleaseLead(
+        _AMAT_CIK,
+        _AMAT_RELEASE,
+        datetime(2026, 11, 12, 21, 2, 46, tzinfo=UTC),
+        date(2026, 11, 12),
+        _AMAT_RECORDED,
+    )
+    options = {
+        "cutoff": _AMAT_CUTOFF,
+        "expected_annual_revenue_usd": (34_446_000_000, 28_368_000_000),
+        "expected_annual_operating_income_usd": (11_087_000_000, 8_289_000_000),
+        **kwargs,
+    }
+    return read_sec_year_end_release(
+        index,
+        exhibit,
+        lead=lead,
+        annual=annual,
+        prior_end=_AMAT_PRIOR,
+        **options,
+    )
+
+
+def test_amat_consolidated_operations_with_units_on_date_row_reads_reported_q4():
+    _, exhibit = _amat_documents()
+    assert is_sec_year_end_exhibit_candidate(
+        exhibit, current_end=_AMAT_CURRENT, prior_end=_AMAT_PRIOR, cutoff=_AMAT_CUTOFF
+    )
+    value = _amat_read()
+    assert value is not None
+    assert (value.issuer_cik, value.annual_accession, value.release_accession) == (
+        _AMAT_CIK,
+        _AMAT_ANNUAL,
+        _AMAT_RELEASE,
+    )
+    assert (value.current_end, value.prior_end) == (_AMAT_CURRENT, _AMAT_PRIOR)
+    assert (value.current_revenue_usd, value.prior_revenue_usd) == (10_409_000_000, 6_800_000_000)
+    assert (value.current_operating_income_usd, value.prior_operating_income_usd) == (
+        3_658_000_000,
+        1_712_000_000,
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            b"UNAUDITED CONSOLIDATED CONDENSED STATEMENTS OF OPERATIONS",
+            b"NON-GAAP UNAUDITED CONSOLIDATED CONDENSED STATEMENTS OF OPERATIONS",
+        ),
+        (
+            b"UNAUDITED CONSOLIDATED CONDENSED STATEMENTS OF OPERATIONS",
+            b"CONSOLIDATED STATEMENTS OF OPERATIONS",
+        ),
+        (
+            b"(In millions, except per share amounts)",
+            b"(In millions of CAD, except per share amounts)",
+        ),
+        (b"(In millions, except per share amounts)", b"(In thousands, except per share amounts)"),
+        (b"Income from operations", b"Income from continuing operations"),
+        (b"Income from operations", b"Segment income from operations"),
+        (b"Revenue", b"Net revenue"),
+        (b"Twelve Months Ended", b"Fiscal Year Ended"),
+        (b"October 26, 2025", b"October 25, 2025"),
+        (b"11,087", b"11,086"),
+        (b"28,368", b"28,369"),
+    ],
+)
+def test_amat_operations_shape_does_not_guess_nearby_rows(before, after):
+    assert _amat_read(_AMAT_EXHIBIT.replace(before, after)) is None
+
+
+def test_amat_operations_requires_complete_audited_annual_anchor_and_unique_rows():
+    assert _amat_read(expected_annual_revenue_usd=None) is None
+    assert _amat_read(expected_annual_operating_income_usd=None) is None
+    assert (
+        _amat_read(
+            _AMAT_EXHIBIT.replace(
+                b"</table>", b"<tr><td>Income from operations</td><td>3,658</td></tr></table>"
+            )
+        )
+        is None
+    )
+
+
+def test_amat_operations_requires_one_unique_eligible_statement():
+    duplicate = _AMAT_EXHIBIT.replace(
+        b"</body></html>", _AMAT_EXHIBIT.removeprefix(b"<html><body>")
+    )
+    assert _amat_read(duplicate) is None

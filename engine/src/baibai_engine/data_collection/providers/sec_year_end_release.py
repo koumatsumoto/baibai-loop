@@ -18,6 +18,8 @@ from baibai_engine.data_collection.providers.sec_filing_index import SecIndexDoc
 
 _INCOME_TITLE = "consolidated statements of income"
 _OPERATIONS_TITLE = "condensed consolidated statements of operations"
+_UNAUDITED_OPERATIONS_TITLE = "unaudited consolidated condensed statements of operations"
+_DATE_ROW_UNITS = "(in millions, except per share amounts)"
 _QUARTER = "three months ended"
 _YEAR = "twelve months ended"
 _FISCAL_YEAR = "fiscal year ended"
@@ -277,7 +279,25 @@ def _reported_comparison(
         return None
     title = " ".join((table.prelude, *(_text([c.text for c in row]) for row in rows[:i])))
     fiscal_year_layout = header == (_QUARTER, _FISCAL_YEAR)
-    statement_title = _OPERATIONS_TITLE if fiscal_year_layout else _INCOME_TITLE
+    date_cells = tuple(c.text for c in rows[i + 1] if c.text)
+    # AMAT reports the unit in the date row of this exact statement layout.
+    date_units_layout = header == (_QUARTER, _YEAR) and title.lower().rstrip().endswith(
+        _UNAUDITED_OPERATIONS_TITLE
+    )
+    profit_labels = {"operating income", "operating income (loss)"}
+    if date_units_layout:
+        if not date_cells or date_cells[0].lower() != _DATE_ROW_UNITS:
+            return None
+        statement_title = _UNAUDITED_OPERATIONS_TITLE
+        revenue_labels, profit_labels = {"revenue"}, {"income from operations"}
+        title += " " + date_cells[0]
+        date_cells = date_cells[1:]
+    elif fiscal_year_layout:
+        statement_title = _OPERATIONS_TITLE
+        revenue_labels = {"net revenue"}
+    else:
+        statement_title = _INCOME_TITLE
+        revenue_labels = {"revenue", "net sales"}
     prefix, income_title, title = title.lower().rpartition(statement_title)
     excluded = ("non-gaap", "non gaap", "adjusted", "segment")
     if not income_title:
@@ -294,17 +314,12 @@ def _reported_comparison(
     ]
     if len(units) != 1 or search(r"(?:[€£]|\b(?:cad|aud|gbp|eur|cny|hkd|jpy)\b)", title):
         return None
-    ends = tuple(_day(c.text) for c in rows[i + 1] if c.text)
+    ends = tuple(_day(cell) for cell in date_cells)
     pair = (current_end, prior_end)
     if ends != (pair if len(header) == 1 else pair + pair):
         return None
-    revenue_labels = {"net revenue"} if fiscal_year_layout else {"revenue", "net sales"}
     revenues = [row for row in rows[i + 2 :] if row and row[0].text.lower() in revenue_labels]
-    profits = [
-        row
-        for row in rows[i + 2 :]
-        if row and row[0].text.lower() in {"operating income", "operating income (loss)"}
-    ]
+    profits = [row for row in rows[i + 2 :] if row and row[0].text.lower() in profit_labels]
     if len(revenues) != 1 or len(profits) != 1 or not any("$" in c.text for c in revenues[0]):
         return None
     revenue, profit = (_amounts(row, units[0]) for row in (revenues[0], profits[0]))
@@ -317,9 +332,11 @@ def _reported_comparison(
         and revenue[2:] == expected_revenue_usd
         and profit[2:] == expected_operating_income_usd
     )
-    # The fiscal-year layout needs the same audited annual revenue and operating
-    # income columns, even if the exhibit states USD explicitly.
-    if require_usd and not (tied_to_annual_usd or (explicit_usd and not fiscal_year_layout)):
+    # Both operations-statement layouts need the same audited annual columns,
+    # even when the exhibit explicitly states USD.
+    if require_usd and not (
+        tied_to_annual_usd or (explicit_usd and not (fiscal_year_layout or date_units_layout))
+    ):
         return None
     return revenue[0], revenue[1], profit[0], profit[1]
 
