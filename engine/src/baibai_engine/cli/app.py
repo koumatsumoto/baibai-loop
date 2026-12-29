@@ -43,7 +43,7 @@ class Domain:
 DOMAINS: Mapping[str, Domain] = {
     "articles": Domain(
         module="baibai_engine.cli.articles",
-        summary="private article receipts, extraction saves and fixed exact evidence reads",
+        summary="read retained article references and exact fixed evidence",
     ),
     "external-assessment": Domain(
         module="baibai_engine.cli.external_assessment",

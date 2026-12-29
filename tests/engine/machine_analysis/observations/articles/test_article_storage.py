@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from baibai_engine.cli.articles import _semantic_validation, build_parser, main
+from baibai_engine.cli.articles import _semantic_validation, main
 from baibai_engine.data_collection.receipts.articles.contracts import (
     ArticleEvidenceRef,
     ArticleReceipt,
@@ -165,20 +165,15 @@ def test_cli_semantic_seam_rejects_malformed_known_payload_without_claiming_unkn
                 unknown.model_copy(update={"payload": {"schema": "trend-claims-v1"}}),
                 observation,
             )
-    args = build_parser().parse_args(
-        [
-            "project",
-            "--sqlite-path",
-            str(tmp_path / "market.sqlite"),
-            "--receipt-id",
-            "synthetic",
-            "--kind",
-            "document",
-            "--index-observation-id",
-            "synthetic-index",
-        ]
-    )
-    assert args.index_observation_id == "synthetic-index"
+
+
+@pytest.mark.parametrize("command", ["save-receipt", "save-artifact", "project"])
+def test_retired_article_writers_are_not_cli_commands(command, tmp_path):
+    store = tmp_path / "retired-article-writer.sqlite"
+    with pytest.raises(SystemExit) as error:
+        main([command, "--sqlite-path", str(store)])
+    assert error.value.code == 2
+    assert not store.exists()
 
 
 def test_exact_304_body_owner_can_be_in_an_earlier_month(tmp_path, monkeypatch):
@@ -618,24 +613,6 @@ def test_tsr_document_uses_explicit_feed_title_when_h1_is_missing(tmp_path):
         assert document.native_metadata["index_observation_id"] == index.observation_id
 
 
-def test_cli_validation_does_not_echo_private_input(tmp_path, capsys):
-    private = tmp_path / "invalid.json"
-    private.write_text('{"private_original":"DO_NOT_PRINT_SYNTHETIC_SECRET"}')
-    result = main(
-        [
-            "save-artifact",
-            "--artifact-file",
-            str(private),
-            "--sqlite-path",
-            str(tmp_path / "market.sqlite"),
-        ]
-    )
-    captured = capsys.readouterr()
-    assert result == 1
-    assert "ValidationError" in captured.err
-    assert "DO_NOT_PRINT_SYNTHETIC_SECRET" not in captured.err + captured.out
-
-
 def test_assistant_extraction_requires_fixed_model_prompt_and_config(tmp_path):
     from pydantic import ValidationError
 
@@ -728,3 +705,31 @@ def test_private_discovery_filters_before_pagination_and_preserves_exact_refs(tm
     original = (output / "index.json").read_bytes()
     assert main(args) == 1
     assert (output / "index.json").read_bytes() == original
+
+    # The still-supported evidence reader must not disclose private input on validation failure.
+    capsys.readouterr()
+    private = tmp_path / "invalid-reference.json"
+    private.write_text('{"private_original":"DO_NOT_PRINT_SYNTHETIC_SECRET"}')
+    rejected_output = tmp_path / "invalid-private-evidence"
+    result = main(
+        [
+            "exact-evidence",
+            "--release",
+            reader.release.release_id,
+            "--manifest-sha256",
+            reader.release.manifest_sha256,
+            "--mirror",
+            str(tmp_path / "mirror"),
+            "--cache",
+            str(tmp_path / "cli-cache"),
+            "--reference-file",
+            str(private),
+            "--output-dir",
+            str(rejected_output),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert result == 1
+    assert "ValidationError" in captured.err
+    assert "DO_NOT_PRINT_SYNTHETIC_SECRET" not in captured.err + captured.out
+    assert not rejected_output.exists()
