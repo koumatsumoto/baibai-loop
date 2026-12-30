@@ -513,9 +513,22 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "investing",
     ),
     (
+        "jppfs_cor:ProceedsFromPurchaseOfInvestmentsInSubsidiaries"
+        "ResultingInChangeInScopeOfConsolidationInvCF"
+    ): (
+        "Japan GAAP",
+        "subsidiary_shares_acquired_with_scope_change_net_cash_receipt",
+        "investing",
+    ),
+    (
         "jppfs_cor:PaymentsFromChangesInOwnershipInterestsInSubsidiaries"
         "ThatDoNotResultInChangeInScopeOfConsolidationFinCF"
     ): ("Japan GAAP", "subsidiary_shares_acquired_without_scope_change", "financing"),
+    "jppfs_cor:ProceedsFromSalesOfPropertyPlantAndEquipmentInvCF": (
+        "Japan GAAP",
+        "ppe_sale_proceeds",
+        "investing",
+    ),
     "jppfs_cor:PaymentsForGuaranteeDepositsInvCF": (
         "Japan GAAP",
         "guarantee_deposit_payment",
@@ -936,6 +949,7 @@ def _periods(
             or kind
             not in {
                 "subsidiary_shares_acquired_with_scope_change",
+                "subsidiary_shares_acquired_with_scope_change_net_cash_receipt",
                 "subsidiary_shares_acquired_without_scope_change",
             }
         )
