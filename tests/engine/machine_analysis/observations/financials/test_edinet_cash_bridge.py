@@ -1466,6 +1466,7 @@ _FINANCE_LEASE = "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF"
 _NCI_DIVIDEND = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
 _TREASURY_PURCHASE = "jppfs_cor:PurchaseOfTreasuryStockFinCF"
 _TREASURY_DISPOSAL = "jppfs_cor:ProceedsFromDisposalOfTreasuryStockFinCF"
+_CASH_DIVIDENDS = "jppfs_cor:CashDividendsPaidFinCF"
 _IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 _IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
 
@@ -1602,6 +1603,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     current = "InterimDuration" + suffix
     prior = "Prior1InterimDuration" + suffix
     year = "CurrentYearDuration" + suffix
+    # Dividend cash amounts follow 6678's published FY26/H1 statements; scope/currency
+    # contrasts and the other amounts are synthetic.
     _, _, archives, select = saved(
         tmp_path,
         monkeypatch,
@@ -1611,6 +1614,7 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             "extra_rows": [
                 (lease, year, "JPY", "-42"),
                 (_TREASURY_PURCHASE, year, "JPY", "-100"),
+                (_CASH_DIVIDENDS, year, "JPY", "-471069000"),
             ]
         },
         extra_rows=[
@@ -1627,6 +1631,11 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             (_TREASURY_DISPOSAL, current, "JPY", "9"),
             (_TREASURY_DISPOSAL, prior, "JPY", "0"),
             (_TREASURY_PURCHASE, prior, "JPY", "－"),
+            (_CASH_DIVIDENDS, current, "JPY", "-858908000"),
+            (_CASH_DIVIDENDS, prior, "JPY", "-470616000"),
+            (_CASH_DIVIDENDS, "InterimDuration" + other_scope, "JPY", "-99"),
+            (_CASH_DIVIDENDS, "InterimInstant" + suffix, "JPY", "-99"),
+            ("issuer:CashDividendsPaidFinCF", current, "JPY", "-99"),
             (_TREASURY_PURCHASE, "InterimDuration" + other_scope, "JPY", "-99"),
             (_TREASURY_PURCHASE, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:PurchaseOfTreasuryStockFinCF", current, "JPY", "-99"),
@@ -1655,9 +1664,15 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             [
                 _financing_fact(_TREASURY_PURCHASE, current, -12),
                 _financing_fact(_TREASURY_DISPOSAL, current, 9),
+                _financing_fact(_CASH_DIVIDENDS, current, -858_908_000),
             ]
         )
-        expected_prior.append(_financing_fact(_TREASURY_DISPOSAL, prior, 0))
+        expected_prior.extend(
+            [
+                _financing_fact(_TREASURY_DISPOSAL, prior, 0),
+                _financing_fact(_CASH_DIVIDENDS, prior, -470_616_000),
+            ]
+        )
     assert periods["interim"].pop("reported_financing_cash_facts") == expected
     assert periods["comparative_interim"].pop("reported_financing_cash_facts") == expected_prior
     if standard == "IFRS" and basis == "non_consolidated":
@@ -1665,7 +1680,12 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     else:
         expected_annual = [_financing_fact(lease, year, -42)]
         if standard == "Japan GAAP":
-            expected_annual.append(_financing_fact(_TREASURY_PURCHASE, year, -100))
+            expected_annual.extend(
+                [
+                    _financing_fact(_TREASURY_PURCHASE, year, -100),
+                    _financing_fact(_CASH_DIVIDENDS, year, -471_069_000),
+                ]
+            )
         assert periods["annual"].pop("reported_financing_cash_facts") == expected_annual
     assert result == baseline
     assert result["arithmetic_fcf"] == 115
