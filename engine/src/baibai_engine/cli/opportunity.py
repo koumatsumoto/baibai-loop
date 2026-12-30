@@ -328,6 +328,7 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("retained JPX response is not a PDF")
     if args.source_sha256 is not None and sha256(response.body).hexdigest() != args.source_sha256:
         raise ValueError("retained JPX PDF differs from its pinned source digest")
+    assert args.as_of is not None  # Only the header locator omits the valuation date.
     result = extract_quarterly_balance_sheet(
         content=response.body,
         source_url=response.requested_url,

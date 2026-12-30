@@ -76,9 +76,10 @@ def _release(tmp_path, monkeypatch, *, missing_member=False, complete=True):
             conn, action, RESOURCE, JPXResponse(URL, action_at, "application/pdf", b"%PDF-action")
         )
         complete_bundle(conn, action)
-        # One unrelated bundle shares the target response month, another lies
-        # outside the interval. Neither can contribute to a complete target.
+        # Same-month earlier day, in-range second copy, and outside-month copy.
+        # None may contribute to the exact target bundle body.
         for received in (
+            datetime(2026, 8, 20, tzinfo=UTC),
             datetime(2026, 9, 15, tzinfo=UTC),
             datetime(2026, 10, 15, tzinfo=UTC),
         ):
