@@ -13,7 +13,9 @@ from baibai_engine.machine_analysis.observations.prices.price_observation import
 from baibai_engine.machine_analysis.observations.prices.price_observation_reader import (
     read_price_day_inputs,
 )
-from baibai_engine.machine_analysis.observations.prices.price_reader import read_ticker_bars
+from baibai_engine.machine_analysis.observations.prices.price_reader import (
+    read_retained_jquants_session,
+)
 from baibai_engine.portfolio.holdings.market_observations import read_unadjusted_close
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -125,10 +127,11 @@ def test_adjusted_price_path_excludes_only_the_contradictory_close(
             turnover_start=window[0],
             turnover_tickers=("1234",),
         )
-        marks = read_ticker_bars(
-            connection, {window[0]: {"1234"}, event_day: {"1234"}, as_of: {"1234"}}
-        )
-        assert marks is not None
+        marks = []
+        for day in (window[0], event_day, as_of):
+            session = read_retained_jquants_session(connection, ticker="1234", session=day)
+            assert session is not None
+            marks.extend(item.bar for item in session)
         assert {bar.traded_at: bar.close for bar in marks} == (
             {window[0]: 200, as_of: 110}
             if exclude_close

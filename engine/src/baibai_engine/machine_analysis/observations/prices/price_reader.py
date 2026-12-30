@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
-from itertools import batched, chain
 from pathlib import Path
 from typing import Any
 
@@ -86,31 +85,6 @@ def _adjustment_events_from_rows(
                 f"corrupt adjustment factor row for {ticker} on {traded_at}: {exc}"
             ) from exc
     return events
-
-
-def read_ticker_bars(
-    conn: sqlite3.Connection, marks_by_session: Mapping[date, Set[str]]
-) -> list[JQuantsDailyBar] | None:
-    """Read exact closing marks; an empty set still requires that session's receipt."""
-    if not marks_by_session:
-        return []
-    if uncovered_days(conn, "jquants_daily_bars", marks_by_session):
-        return None
-    pairs = sorted(
-        (ticker, day.isoformat()) for day, tickers in marks_by_session.items() for ticker in tickers
-    )
-    bars: list[JQuantsDailyBar] = []
-    # Bound the two parameters per key below SQLite's traditional 999-variable limit.
-    for batch in batched(pairs, 400, strict=False):
-        placeholders = ", ".join("(?, ?)" for _ in batch)
-        rows = conn.execute(
-            f"WITH marks(ticker, traded_at) AS (VALUES {placeholders}) "  # nosec B608
-            f"SELECT {_MARK_COLUMNS} FROM marks "
-            "JOIN jquants_daily_bars b USING (ticker, traded_at) ORDER BY b.ticker, b.traded_at",
-            tuple(chain.from_iterable(batch)),
-        )
-        bars.extend(_daily_bars_from_rows(rows))
-    return bars
 
 
 def read_retained_jquants_session(
