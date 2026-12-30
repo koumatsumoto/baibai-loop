@@ -1203,13 +1203,13 @@ uv run --offline --no-sync baibai-jobs publish-strategy \
 
 **約定後の時価まで確認する場合:** 対象立会の引け後、運用担当者は、対象立会の価格原本が未受領なら[取得条件](#price-native-l1)を確認し、受領済み・現行Market未採用なら[日次の `saved-inputs`](#daily)で採用する。採用済みで表示だけが古いなら、上記の表示生成だけを行う。約定が見えることと時価の反映は別。認証済み配信本文の `holdings` で、対象保有の `market_price_as_of` が対象立会日と一致し、資産合計の `total_capital_yen` が `null` でないことを確認する。
 
-日次終端の表示公開は、最終工程の開始時ではなく日次の起動時の `main` と照合する。長い日次のあいだ開発・査読を止める必要はない。途中で `main` を進めた場合は下記の表示専用復旧を使い、その短い実行が読戻しを終えるまでは次のマージを待つ。
+日次終端の表示公開は、最終工程の開始時ではなく日次の起動時の `main` と照合する。固定入力を統合する長い日次のあいだは開発・査読・マージを続けてよい。ただし他の本番writerは待ち、表示専用復旧が必要な場合はその短い実行が読戻しを終えるまで次のマージを待つ。
 
-日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階の `portfolio_views_failed_phase=before-put` は表示を書き込む前の停止で、それだけでは原因が `main` の変更とは限らない。
+日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階の `portfolio_views_failed_phase=stale-main` だけは現行mainの正規SHAが日次の固定SHAと異なり、表示の書込み前に停止したことを示す。`before-put` は照会失敗や不正な応答等も含む一般の書込み前停止であり、`put`・`readback` と共にstale-main扱いしない。
 
 **表示生成だけを実行した場合:** `Confirm current main before acquiring the lease` が `main changed` で失敗したら、lease取得・データ取得・公開は未実施。生成中の変更も検知するため、`Upload serving objects` の冒頭で `main` を再確認する。この工程で失敗したら、書込みの有無を確認してから復旧する。
 
-`main` が進んでいたら、[再実行は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUTや日次の再実行は不要。新しいrunで現在版の確認・表示アップロード・lease返却の成功を確かめる。
+日次の `stale-main` は、同じrun/attemptのMachine・Lake公開、source seal、lease返却が成功し、取消されていないことを確認後、同じ表示更新の稼働・復旧済みがなければ表示生成だけを現行の `main` で一度新規起動する。元の日次の失敗や情報源の不足は成功とみなさない。[再実行は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、成功済みのApp PUTや日次の再実行は不要。新しいrunで現在版の確認・表示アップロード・lease返却の成功を確かめる。表示専用復旧自体が失敗した場合は原因を確認し、自動で繰り返さない。
 
 ```bash
 LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize \

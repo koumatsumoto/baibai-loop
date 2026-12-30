@@ -753,6 +753,64 @@ def test_serving_transfer_outside_actions_stops_before_helpers_or_credentials(tm
     assert _transfer_commands(log) == []
 
 
+@pytest.mark.parametrize(
+    ("phase", "main_sha", "origin_sha", "gh_status"),
+    [
+        ("stale-main", "b" * 40, "a" * 40, 0),
+        ("before-put", "null", "a" * 40, 0),
+        ("before-put", "a" * 40, "invalid", 0),
+        ("before-put", "b" * 40, "a" * 40, 22),
+        (None, "a" * 40, "a" * 40, 0),
+    ],
+)
+def test_portfolio_current_main_classifies_only_verified_revision_change(
+    tmp_path, phase, main_sha, origin_sha, gh_status
+):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    gh = bin_dir / "gh"
+    gh.write_text('#!/bin/bash\nprintf "%s\\n" "$FAKE_MAIN_SHA"\nexit "$FAKE_GH_STATUS"\n')
+    gh.chmod(0o755)
+    environment = _environment(bin_dir, log)
+    environment.update(
+        GITHUB_ACTIONS="true",
+        GITHUB_REPOSITORY="synthetic/repository",
+        GITHUB_SHA=origin_sha,
+        FAKE_MAIN_SHA=main_sha,
+        FAKE_GH_STATUS=str(gh_status),
+        PORTFOLIO_VIEWS_PHASE_LOG="1",
+    )
+    views = tmp_path / "serving/views"
+    views.mkdir(parents=True)
+    (views / f"{_SERVING_VIEW_NAME}.json").write_text('{"synthetic": true}')
+    completed = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'exec "$@" 3>&1',
+            "bash",
+            root / "jobs/scripts/r2_transfer.sh",
+            "upload-portfolio-views",
+            views.parent,
+            "--require-current-main",
+        ],
+        cwd=root,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if phase is None:
+        assert completed.returncode == 0
+        assert completed.stdout == "portfolio views verified from remote readback: 1\n"
+        assert len(_remote_writes(log)) == 1
+    else:
+        assert completed.returncode == (gh_status or 1)
+        assert completed.stdout == f"portfolio_views_failed_phase={phase}\n"
+        assert _transfer_commands(log) == []
+        assert not (Path(environment["AWS_FAKE_STATE"]) / "lease-checks").exists()
+
+
 @pytest.mark.parametrize("invalid_shape", [None, "missing", "empty", "directory"])
 def test_portfolio_publication_leaves_retired_views_untouched(tmp_path, invalid_shape):
     root = _fake_repo(tmp_path)
