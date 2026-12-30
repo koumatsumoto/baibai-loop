@@ -206,7 +206,7 @@ def test_sec_capture_respects_roster_receipt_and_current_ny_deadline(target, sta
     assert read_sec_intake_current(store) is None
 
 
-def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, monkeypatch):
+def test_sec_cli_accounts_for_filing_outcomes_without_identifiers(run, configured, monkeypatch):
     _, original_source = configured
 
     class Source(original_source):
@@ -215,7 +215,15 @@ def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, m
             missing_row = ("fixture-private-issuer", "fixture-private-unindexed")
             unverified = ("fixture-private-issuer", "fixture-private-unverified")
             advanced.outcomes.update(
-                {missing_row: "companyfacts_unavailable", unverified: "companyfacts_unavailable"}
+                {
+                    missing_row: "companyfacts_unavailable",
+                    unverified: "companyfacts_unavailable",
+                    ("fixture-private-issuer", "amendment"): "amendment_originals",
+                    ("fixture-private-issuer", "quarter-one"): "preceding_10k_unavailable",
+                    ("fixture-private-issuer", "quarter-two"): "preceding_10k_unavailable",
+                    ("fixture-private-issuer", "cover"): "cover_unavailable",
+                    ("fixture-private-issuer", "retained"): "retained_original_not_verified",
+                }
             )
             advanced.companyfacts_no_matching_row = frozenset({missing_row})
             return advanced
@@ -225,8 +233,12 @@ def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, m
     assert code == 0
     assert report["sec_filings"] == {
         "status": "checked",
-        "attempted": 3,
+        "attempted": 8,
         "ready": 1,
+        "amendment_originals": 1,
+        "preceding_10k_unavailable": 2,
+        "cover_unavailable": 1,
+        "retained_original_not_verified": 1,
         "companyfacts": {"no_matching_row": 1, "not_verified": 1},
     }
     assert "fixture-private" not in json.dumps(report)
