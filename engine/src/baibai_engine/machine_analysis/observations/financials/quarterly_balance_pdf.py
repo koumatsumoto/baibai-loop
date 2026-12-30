@@ -1,4 +1,4 @@
-"""Retained JGAAP Q1 balance-sheet display facts, not a new current balance or valuation."""
+"""Retained JGAAP Q1/Q3 balance-sheet display facts, not a new current balance or valuation."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
 )
 from baibai_engine.primitives.time import JST
 
-REVISION = "quarterly-balance-display-v2"
+REVISION = "quarterly-balance-display-v3"
 type Basis = Literal["consolidated", "nonconsolidated"]
 type Unit = Literal["JPY_million", "JPY_thousand"]
 type Section = Literal[
@@ -38,7 +38,7 @@ type Metric = Literal[
 ]
 _DATE = r"(\d{4})年(\d{1,2})月(\d{1,2})日"
 _CELL = r"(?:[△−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)|[-−―])"
-_TITLE = r"(\d{4})年(\d{1,2})月期第1四半期決算短信〔日本基準〕\((連結|非連結)\)"
+_TITLE = r"(\d{4})年(\d{1,2})月期第([13])四半期決算短信〔日本基準〕\((連結|非連結)\)"
 _ROWS: dict[Section, dict[str, Metric]] = {
     "current_assets": {
         "現金及び預金": "cash_and_deposits",
@@ -155,7 +155,7 @@ def _required_total(page: str, label: str) -> tuple[int, int]:
 
 
 def _headline_amounts(
-    first: str, fiscal_year: int, fiscal_month: int
+    first: str, fiscal_year: int, fiscal_month: int, quarter: str
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     lines = [line.strip() for line in first.splitlines() if line.strip()]
     base_heading = "総資産純資産自己資本比率"
@@ -169,7 +169,7 @@ def _headline_amounts(
         idx + 3 < len(lines) and _compact(lines[idx + 1]) == heading_unit,
         "balance_headline_unit_unknown",
     )
-    # Some JGAAP Q1 covers include the explicitly headed per-share net assets
+    # Some JGAAP quarterly covers include the explicitly headed per-share net assets
     # column. It is not another balance-sheet total; accept only its yen/cents
     # display or a printed dash, never an arbitrary trailing number.
     bps_cell = (
@@ -177,7 +177,7 @@ def _headline_amounts(
     )
     values: list[tuple[int, int]] = []
     for index, suffix, year in (
-        (idx + 2, "第1四半期", fiscal_year),
+        (idx + 2, f"第{quarter}四半期", fiscal_year),
         (idx + 3, "", fiscal_year - 1),
     ):
         match = re.fullmatch(
@@ -194,15 +194,15 @@ def _headline_amounts(
     return (values[1][0], values[0][0]), (values[1][1], values[0][1])
 
 
-def _frame(page: str, marker: str, basis: Basis) -> tuple[Unit, date, date]:
+def _frame(page: str, marker: str, basis: Basis, quarter: str) -> tuple[Unit, date, date]:
     prefix = _compact(page.split(marker, 1)[0])
     units = re.findall(r"\(単位:(百万円|千円)\)", prefix)
     _require(len(units) == 1, "balance_statement_unit_unknown")
     unit: Unit = "JPY_million" if units[0] == "百万円" else "JPY_thousand"
     prior, current = (
-        ("前連結会計年度", "当第1四半期連結会計期間")
+        ("前連結会計年度", f"当第{quarter}四半期連結会計期間")
         if basis == "consolidated"
-        else ("前事業年度", "当第1四半期会計期間")
+        else ("前事業年度", f"当第{quarter}四半期会計期間")
     )
     headings = re.findall(prior + r"\(" + _DATE + r"\)" + current + r"\(" + _DATE + r"\)", prefix)
     _require(len(headings) == 1, "balance_statement_columns_unknown")
@@ -290,7 +290,7 @@ def extract_quarterly_balance_pages(
         compact = _compact(first)
         titles = re.findall(_TITLE, compact)
         _require(len(titles) == 1, "balance_accounting_scope_unsupported")
-        year_text, month_text, scope = titles[0]
+        year_text, month_text, quarter, scope = titles[0]
         year, month = int(year_text), int(month_text)
         basis: Basis = "consolidated" if scope == "連結" else "nonconsolidated"
         codes = re.findall(r"コ\s*ー\s*ド\s*番\s*号\s*([0-9A-Z]{4})(?=\s|$)", first)
@@ -310,14 +310,18 @@ def extract_quarterly_balance_pages(
         )
         prefix = "連結" if basis == "consolidated" else ""
         periods = re.findall(
-            rf"1\.{year}年{month}月期第1四半期の{prefix}業績\(" + _DATE + r"[~〜]" + _DATE + r"\)",
+            rf"1\.{year}年{month}月期第{quarter}四半期の{prefix}業績\("
+            + _DATE
+            + r"[~〜]"
+            + _DATE
+            + r"\)",
             compact,
         )
         _require(len(periods) == 1, "balance_cover_period_unknown")
         current_start, current_end = _day(periods[0][:3]), _day(periods[0][3:])
         _require(current_start <= current_end <= published, "balance_cover_period_invalid")
         prior_end = current_start - timedelta(days=1)
-        headline_assets, headline_equity = _headline_amounts(first, year, month)
+        headline_assets, headline_equity = _headline_amounts(first, year, month, quarter)
         normalized = [unicodedata.normalize("NFKC", page) for page in pages]
         title = f"四半期{prefix}貸借対照表"
         asset_pages = [
@@ -329,11 +333,11 @@ def extract_quarterly_balance_pages(
         _require(len(asset_pages) == 1, "balance_statement_missing_or_ambiguous")
         index = asset_pages[0]
         asset_page = normalized[index]
-        unit, table_prior, table_current = _frame(asset_page, "資産の部", basis)
+        unit, table_prior, table_current = _frame(asset_page, "資産の部", basis, quarter)
         _require(
             (table_prior, table_current) == (prior_end, current_end), "balance_period_mismatch"
         )
-        page_identity = f"({base.ticker}){year}年{month}月期第1四半期決算短信"
+        page_identity = f"({base.ticker}){year}年{month}月期第{quarter}四半期決算短信"
         _require(page_identity in _compact(asset_page), "balance_statement_issuer_mismatch")
         chosen = [(index + 1, _table_segment(asset_page, "資産の部", "資産合計"))]
         if re.search(r"(?m)^\s*負債の部\s*$", asset_page):
@@ -348,7 +352,7 @@ def extract_quarterly_balance_pages(
                 "balance_liabilities_page_missing",
             )
             _require(
-                _frame(debt_page, "負債の部", basis) == (unit, prior_end, current_end),
+                _frame(debt_page, "負債の部", basis, quarter) == (unit, prior_end, current_end),
                 "balance_liabilities_frame_mismatch",
             )
             debt_page_number = index + 2

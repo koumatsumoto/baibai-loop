@@ -1,6 +1,6 @@
 """Exact display-frame boundaries; actual original verification is a separate operation."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.quarterly_balance_pdf import (
@@ -230,3 +230,116 @@ def test_nonconsolidated_statement_cannot_report_consolidated_nci():
     result = extract_quarterly_balance_pages(quarterly_balance_base(), pages)
     assert result.reason == "balance_nonconsolidated_nci_conflict"
     assert not result.rows
+
+
+def _morozoff_q3():
+    # Reduced table based on publicly reported 2217 Q3 figures (2026-12-09,
+    # pages 1, 6 and 7). Identity/receipt for this fixture is synthetic.
+    base = quarterly_balance_base().model_copy(
+        update={
+            "ticker": "2217",
+            "disclosure_number": "20261208593398",
+            "resource_name": "pdf:20261208593398",
+            "source_url": "https://www2.jpx.co.jp/disc/22170/140120261208593398.pdf",
+            "received_at": datetime(2026, 12, 10, tzinfo=UTC),
+            "known_at": datetime(2026, 12, 10, 0, 1, tzinfo=UTC),
+            "as_of": date(2026, 12, 10),
+        }
+    )
+    headline = (
+        "2027年１月期 第３四半期決算短信〔日本基準〕（連結）\n"
+        "2026年12月９日\nコード番号 2217 URL https://www.morozoff.co.jp\n"
+        "（百万円未満切捨て）\n"
+        "１．2027年１月期第３四半期の連結業績（2026年２月１日～2026年10月31日）\n"
+        "総資産 純資産 自己資本比率\n百万円 百万円 ％\n"
+        "2027年１月期第３四半期 29,048 19,116 65.8\n"
+        "2026年１月期 28,163 19,873 70.6\n"
+    )
+    issuer = "モロゾフ㈱（2217）2027年１月期 第３四半期決算短信\n"
+    frame = (
+        "（単位：千円）\n前連結会計年度\n（2026年１月31日）\n"
+        "当第３四半期連結会計期間\n（2026年10月31日）\n"
+    )
+    assets = (
+        issuer + "（１）四半期連結貸借対照表\n" + frame + "資産の部\n流動資産\n"
+        "現金及び預金 2,109,585 2,554,217\n"
+        "流動資産合計 13,426,709 12,231,331\n"
+        "固定資産\n投資その他の資産\n"
+        "投資有価証券 1,514,868 1,651,030\n"
+        "固定資産合計 14,736,524 16,817,520\n"
+        "資産合計 28,163,234 29,048,851\n"
+    )
+    debt = (
+        issuer + frame + "負債の部\n流動負債\n"
+        "短期借入金 2,145,000 1,685,000\n"
+        "流動負債合計 6,954,247 6,502,772\n"
+        "固定負債\n長期借入金 380,000 2,635,000\n"
+        "固定負債合計 1,335,601 3,429,416\n"
+        "負債合計 8,289,848 9,932,189\n"
+        "純資産の部\n純資産合計 19,873,385 19,116,662\n"
+        "負債純資産合計 28,163,234 29,048,851\n"
+    )
+    return base, [headline, "", "", "", "", assets, debt]
+
+
+def test_q3_public_form_observes_current_rows_not_h1_or_total_debt():
+    base, pages = _morozoff_q3()
+    result = extract_quarterly_balance_pages(base, pages)
+    assert result.reason is None
+    assert result.published_on == date(2026, 12, 9)
+    assert result.prior_period_end == date(2026, 1, 31)
+    assert result.current_period_end == date(2026, 10, 31)
+    assert result.statement_basis == "consolidated"
+    assert result.accounting_standard == "JP"
+    assert result.unit == "JPY_thousand"
+    assert result.rounding == "unspecified"
+    rows = {
+        row.metric: (row.pdf_page, row.prior_display, row.current_display) for row in result.rows
+    }
+    assert rows == {
+        "cash_and_deposits": (6, 2_109_585, 2_554_217),
+        "investment_securities": (6, 1_514_868, 1_651_030),
+        "short_term_borrowings": (7, 2_145_000, 1_685_000),
+        "long_term_borrowings": (7, 380_000, 2_635_000),
+    }
+    assert result.prior_debt_components_display_sum == 2_525_000
+    assert result.current_debt_components_display_sum == 4_320_000
+    assert result.debt_coverage == "display_lower_bound_only_not_total"
+    assert not {"net_cash", "debt", "total_debt", "operating_cash_flow"}.intersection(
+        result.model_dump()
+    )
+
+
+@pytest.mark.parametrize(
+    ("index", "old", "new", "reason"),
+    [
+        (0, "第３四半期決算短信", "第２四半期決算短信", "balance_accounting_scope_unsupported"),
+        (0, "第３四半期決算短信", "決算短信", "balance_accounting_scope_unsupported"),
+        (0, "日本基準", "IFRS", "balance_accounting_scope_unsupported"),
+        (0, "第３四半期の連結業績", "第１四半期の連結業績", "balance_cover_period_unknown"),
+        (0, "第３四半期 29,048", "第１四半期 29,048", "balance_headline_columns_unknown"),
+        (
+            5,
+            "当第３四半期連結会計期間",
+            "当第１四半期連結会計期間",
+            "balance_statement_columns_unknown",
+        ),
+        (
+            6,
+            "当第３四半期連結会計期間",
+            "当第１四半期連結会計期間",
+            "balance_statement_columns_unknown",
+        ),
+        (5, "第３四半期決算短信", "第１四半期決算短信", "balance_statement_issuer_mismatch"),
+        (6, "第３四半期決算短信", "第１四半期決算短信", "balance_statement_issuer_mismatch"),
+        (6, "2026年10月31日", "2026年７月31日", "balance_liabilities_frame_mismatch"),
+    ],
+)
+def test_q3_does_not_accept_other_quarters_or_scopes(index, old, new, reason):
+    base, pages = _morozoff_q3()
+    assert old in pages[index]
+    pages[index] = pages[index].replace(old, new)
+    result = extract_quarterly_balance_pages(base, pages)
+    assert result.reason == reason
+    assert not result.rows
+    assert result.current_debt_components_display_sum is None
