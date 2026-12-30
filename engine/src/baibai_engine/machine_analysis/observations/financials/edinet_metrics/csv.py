@@ -405,6 +405,9 @@ def reported_jgaap_working_capital_concepts() -> tuple[str, ...]:
         "jppfs_cor:IncreaseDecreaseInProvisionForBonusesOpeCF",
         # Customer/agency deposits can reverse; the signed reported line is no surplus cash.
         "jppfs_cor:IncreaseDecreaseInDepositsReceivedOpeCF",
+        # Tax-account movements in operating CF, not actual tax payments or refunds.
+        "jppfs_cor:DecreaseIncreaseInConsumptionTaxesRefundReceivableOpeCF",
+        "jppfs_cor:IncreaseDecreaseInAccruedConsumptionTaxesOpeCF",
     )
 
 

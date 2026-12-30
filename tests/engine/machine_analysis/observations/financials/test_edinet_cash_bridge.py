@@ -3724,6 +3724,72 @@ def test_jgaap_additional_working_capital_preserves_signed_three_period_evidence
     ]
 
 
+@pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
+def test_jgaap_consumption_tax_movements_are_separate_research_facts(tmp_path, monkeypatch, basis):
+    # S100ZG1R H1 and comparative H1 native values, with synthetic receipt,
+    # dates and issuer plus a deliberately synthetic annual zero/missing pair.
+    refund = "jppfs_cor:DecreaseIncreaseInConsumptionTaxesRefundReceivableOpeCF"
+    accrued = "jppfs_cor:IncreaseDecreaseInAccruedConsumptionTaxesOpeCF"
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_suffix = "" if suffix else "_NonConsolidatedMember"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis=basis,
+        annual_case={
+            "cash_facts": {"CurrentYearDuration": [(refund, "JPY", "0"), (accrued, "JPY", "－")]}
+        },
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        cash_facts={
+            "InterimDuration": [
+                (refund, "JPY", "16000000"),
+                (accrued, "JPY", "-2112000000"),
+                ("jppfs_cor:DecreaseIncreaseInConsumptionTaxesReceivablePayableOpeCF", "JPY", "7"),
+                ("issuer:IncreaseDecreaseInAccruedConsumptionTaxesOpeCF", "JPY", "9"),
+            ],
+            "Prior1InterimDuration": [
+                (refund, "JPY", "1301000000"),
+                (accrued, "JPY", "1268000000"),
+            ],
+        },
+        extra_rows=[
+            (accrued, "InterimDuration" + other_suffix, "JPY", "999"),
+            (refund, "InterimInstant" + suffix, "JPY", "888"),
+        ],
+    )
+    sources = select()["1234"]
+    result = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    assert result is not None
+    previous_concepts = tuple(
+        tag
+        for tag in owner.reported_jgaap_working_capital_concepts()
+        if tag not in {refund, accrued}
+    )
+    with monkeypatch.context() as old:
+        old.setattr(owner, "reported_jgaap_working_capital_concepts", lambda: previous_concepts)
+        baseline = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    for period, context, expected in (
+        ("annual", "CurrentYearDuration", {refund: 0}),
+        ("interim", "InterimDuration", {refund: 16_000_000, accrued: -2_112_000_000}),
+        (
+            "comparative_interim",
+            "Prior1InterimDuration",
+            {refund: 1_301_000_000, accrued: 1_268_000_000},
+        ),
+    ):
+        item = result["periods"][period]
+        assert item.pop("reported_working_capital_facts") == [
+            _working_capital_fact(concept, context + suffix, amount)
+            for concept, amount in sorted(expected.items())
+        ]
+        assert item.pop("working_capital_read_semantics") == (
+            "reported_lines_not_additive_or_normalized"
+        )
+    assert result == baseline
+    assert result["arithmetic_fcf"] == 115
+
+
 def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monkeypatch):
     # Exact WC excerpts from both original type=5 documents. The identity and
     # dates are also retained in their same-document cash_bridge excerpts.
