@@ -58,6 +58,7 @@ def test_provider_owned_capability_matches_catalog_recovery_policy():
     # These providers retain their returned scope without calendar-gap retries.
     full_returned = {
         "fred_csv",
+        "cao_consumer_confidence",
         "cic_installment",
         "tsr_bankruptcies",
         "mhlw_dispensing_medias",
