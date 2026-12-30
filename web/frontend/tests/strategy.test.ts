@@ -18,15 +18,18 @@ const first = {
   conclusion: 'supported', quote_price: '100', usual_label: '通常例', recession_label: '弱気例',
   usual_terminal_value: '115', recession_terminal_value: '98', usual_return: '0.1431', recession_return: '-0.02587',
   recession_unavailable_reason: null, baseline_status: 'meets', proposal_status: 'meets', cohort: 'both',
+  proposal_entry_bound: { status: 'bounded', maximum_price: '103' },
 } satisfies StrategyRow
 const dropped = {
   ...first, assessment_id: 'b'.repeat(64), ticker: 'TEST2', company_name: '検証会社B',
   recession_terminal_value: '70', recession_return: '-0.30419', proposal_status: 'not_meet', cohort: 'baseline_only',
+  proposal_entry_bound: { status: 'bounded', maximum_price: '86' },
 } satisfies StrategyRow
 const unknown = {
   ...first, assessment_id: 'c'.repeat(64), ticker: 'TEST3', company_name: null,
   conclusion: 'undetermined', recession_label: null, recession_terminal_value: null, recession_return: null,
   recession_unavailable_reason: 'ケースの対応付け未確認', proposal_status: 'unavailable', cohort: 'unknown',
+  proposal_entry_bound: { status: 'unavailable', maximum_price: null },
 } satisfies StrategyRow
 const policyReview = {
   comparison_sha256: '04'.repeat(32), conclusion: '検証用の条件はまだ採用しない。', reason: '単一条件では比較の幅が狭くなる例。', next_action: '異なる想定の根拠を次の資料で確かめる。',
@@ -211,8 +214,10 @@ describe('strategy publication display', () => {
     expect(visible).toContain('試案買値上限 103')
     expect(visible).toContain('試案買値上限 制限なし')
     expect(visible).toContain('試案買値上限 未確認')
-    expect(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))).not.toContain('試案買値上限')
+    expect(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))).toContain('試案買値上限')
     for (const bad of [
+      undefined,
+      null,
       { status: 'bounded', maximum_price: null },
       { status: 'bounded', maximum_price: '-1' },
       { status: 'below_display_unit', maximum_price: '0' },

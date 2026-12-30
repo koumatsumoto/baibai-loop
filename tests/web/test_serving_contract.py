@@ -78,7 +78,9 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     assert "StrategyInput" not in definitions
     assert "DiscoveryMethodInput" not in definitions
     assert "HistoricalPriceInput" not in definitions
-    assert "proposal_entry_bound" not in definitions["ComparisonRow"]["required"]
+    row = definitions["ComparisonRow"]
+    assert "proposal_entry_bound" in row["required"]
+    assert row["properties"]["proposal_entry_bound"] == {"$ref": "#/$defs/ProposalEntryBound"}
     assert set(definitions["ProposalEntryBound"]["required"]) == {"status", "maximum_price"}
     assert "price_observation" in definitions["StrategyView"]["required"]
     assert "market_observation" in definitions["StrategyView"]["required"]

@@ -61,7 +61,7 @@ function row(value: unknown): boolean {
     && ['usual_terminal_value', 'recession_terminal_value', 'usual_return', 'recession_return'].every(key => nullable(value[key], decimal))
     && oneOf(value.baseline_status, STATUSES) && oneOf(value.proposal_status, STATUSES)
     && oneOf(value.cohort, COHORTS)
-    && (value.proposal_entry_bound === undefined || nullable(value.proposal_entry_bound, proposalEntryBound))
+    && proposalEntryBound(value.proposal_entry_bound)
 }
 
 function threshold(value: unknown): boolean {

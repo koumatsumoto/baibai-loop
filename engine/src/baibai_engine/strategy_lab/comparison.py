@@ -160,9 +160,7 @@ class ComparisonRow(_Record):
     baseline_status: RuleStatus
     proposal_status: RuleStatus
     cohort: Cohort
-    proposal_entry_bound: ProposalEntryBound | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    proposal_entry_bound: ProposalEntryBound
 
 
 class StrategyComparison(_Record):
