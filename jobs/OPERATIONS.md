@@ -682,6 +682,8 @@ uv run baibai-jobs acquire-economic refresh \
   --start 1993-10-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"
 ```
 
+日銀の[国内企業物価指数・事業用電力](https://www.boj.or.jp/statistics/outline/notice_2022/not220509a.htm)（`boj-business-electricity-price`、PR01:PRCG20_2202250001）は基本分類の品目原指数（月次・2020年平均=100、消費税込み、非連鎖方式）。2020年基準では産業・業務用の特別高圧・高圧と低圧の5品目を統合した。[2026年11月速報](https://www.boj.or.jp/statistics/pi/cgpi_release/cgpi2611.pdf)時点のAPI版は事業用電力159.0（前年11月130.9、前年比+21.5%）、10月147.4。低温物流などの個社の調達契約、季節料金、使用量・請求額、料金転嫁や利益を代用せず、実際の設備・契約・サーチャージと照合する。初回は既存BOJ研究期間1998年1月以降の日銀公式接続値を含め名指し取得し、原本の観測月・版・実受領・明示nullを保持する。別の税除外・連鎖・旧基準系列を自前接続しない。通常BOJ計画・L2・選抜へ自動採用しない。
+
 日銀の[企業向けサービス価格指数・建物サービス](https://www.boj.or.jp/statistics/pi/sppi_2020/)の民間向け（`boj-building-service-private-price`、PR02:PRCS20_52S2550001）と官公庁向け（`boj-building-service-public-price`、PR02:PRCS20_52S2550002）は、受託先別の価格転嫁を比べるための研究用L1（月次原指数・2020年=100）。活動量・賃金・利益率とは別であり、個社の施設用途や売上を発注者別の契約構成とみなさない。実際の契約更新、単価・数量・人件費の変化と照合する。旧基準の系列と接続せず、初回は公式収録開始2020年1月を指定し、両系列を必要時だけ名指し取得のうえ既存ownerで単独公開する。通常BOJ計画・L2・選抜・割安評価には自動採用しない。観測月、API版・明示null・実受領時刻を保持する。
 
 ```bash
