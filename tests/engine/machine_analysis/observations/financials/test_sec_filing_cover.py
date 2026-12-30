@@ -198,6 +198,77 @@ def test_explicit_cover_titles_distinguish_known_common_excluded_and_unknown(tit
     )
 
 
+_RYDER_NAME = "RYDER SYSTEM, INC."
+_RYDER_TITLE = "Ryder System, Inc. Common Stock ($0.50 par value)"
+
+
+def _registrant_row(name, ref="c-1"):
+    return f"<tr><td>{_fact('EntityRegistrantName', name, ref)}</td></tr>"
+
+
+def test_ryder_exact_cover_accepts_only_its_visible_registrant_prefix():
+    # 0001628280-26-066919: all four visible DEI facts share the listed security's c-1 context.
+    exchange = "New York Stock Exchange"
+    receipt = _capture(
+        _registrant_row(_RYDER_NAME) + _row(_RYDER_TITLE, "R", exchange, "c-1"),
+        contexts=_context("c-1"),
+    )
+    observed = _observe(receipt, symbol="R")
+    assert isinstance(observed, SecCoverSecurity)
+    assert (observed.common_stock, observed.symbol, observed.context_ref) == (True, "R", "c-1")
+    assert (observed.security_title, observed.exchange_label, observed.body_sha256) == (
+        _RYDER_TITLE,
+        exchange,
+        receipt.body_sha256,
+    )
+    assert _observe(receipt, symbol="R", venue="XNAS") == "no_matching_context"
+    assert _observe(receipt, symbol="OTHER") == "no_matching_context"
+
+
+@pytest.mark.parametrize(
+    ("names", "hidden", "title", "common"),
+    [
+        ((), "", _RYDER_TITLE, None),
+        ((("RYDER SYSTEM INC.", "c-1"),), "", _RYDER_TITLE, None),
+        ((("RYDER SYSTEM", "c-1"),), "", _RYDER_TITLE, None),
+        (((_RYDER_NAME, "foreign"),), "", _RYDER_TITLE, None),
+        ((), _fact("EntityRegistrantName", _RYDER_NAME, "c-1"), _RYDER_TITLE, None),
+        (((_RYDER_NAME, "c-1"), ("Other Inc.", "c-2")), "", _RYDER_TITLE, None),
+        (((_RYDER_NAME, "c-2"),), "", _RYDER_TITLE, True),
+        (((_RYDER_NAME, "c-1"), (_RYDER_NAME.lower(), "c-2")), "", _RYDER_TITLE, True),
+        (((_RYDER_NAME, "c-1"),), "", _RYDER_TITLE + " and warrants", None),
+        (((_RYDER_NAME, "c-1"),), "", _RYDER_TITLE + " options", None),
+        (((_RYDER_NAME, "c-1"),), "", "Ryder System, Inc. Preferred Stock", False),
+        (((_RYDER_NAME, "c-1"),), "", "Ryder System, Inc.Common Stock", None),
+        (((_RYDER_NAME, "c-1"),), "", "Common Stock", True),
+    ],
+)
+def test_registrant_prefix_leaves_unproven_or_noncommon_covers_unchanged(
+    names, hidden, title, common
+):
+    receipt = _capture(
+        "".join(_registrant_row(name, ref) for name, ref in names)
+        + _row(title, "R", "New York Stock Exchange", "c-1"),
+        contexts=_context("c-1") + _context("c-2") + _context("foreign", cik="0000654321"),
+        hidden=hidden,
+    )
+    observed = _observe(receipt, symbol="R")
+    assert isinstance(observed, SecCoverSecurity)
+    assert (observed.common_stock, observed.security_title) == (common, title)
+
+
+def test_registrant_prefix_does_not_expand_alternate_symbol_binding():
+    title = "Ryder System, Inc. Class A Common Stock ($0.50 par value)"
+    receipt = _capture(
+        _registrant_row(_RYDER_NAME) + _row(title, "R.A", "New York Stock Exchange", "c-1"),
+        contexts=_context("c-1"),
+    )
+    exact = _observe(receipt, symbol="R.A")
+    assert isinstance(exact, SecCoverSecurity)
+    assert exact.common_stock is True
+    assert _observe(receipt, symbol="R.A", reported_symbol="R-A") == "no_matching_context"
+
+
 def test_bcpc_cover_accepts_explicit_fractional_dollar_par_value():
     # SEC 0000009326-26-000035: the ordinary title, symbol and venue use context c-1.
     title = "Common Stock, par value $.06-2/3 per share"
