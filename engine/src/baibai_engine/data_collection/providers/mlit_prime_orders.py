@@ -271,9 +271,5 @@ def read_saved_prime_orders(
         "received_at": doc.fetched_at.isoformat(),
         "source_url": doc.source_url,
         "body_sha256": hashlib.sha256(doc.payload).hexdigest(),
-        "points": (
-            _read(doc.payload, month)
-            if series_codes is None
-            else _read(doc.payload, month, series=series)
-        ),
+        "points": _read(doc.payload, month, series=series),
     }
