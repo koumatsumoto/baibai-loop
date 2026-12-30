@@ -213,6 +213,31 @@ function householdComparison(value: unknown, activity: unknown): boolean {
       && ['activity_pct', 'household_pct'].every(key => typeof change[key] === 'number' && Number.isFinite(change[key])))
 }
 
+const US_BANK_DELINQUENCY_SERIES = ['fred-drblacbs', 'fred-drcclacbs'] as const
+
+function usBankDelinquency(value: unknown): boolean {
+  if (!record(value) || value.unit !== 'percent' || !Array.isArray(value.series)
+    || value.series.length !== US_BANK_DELINQUENCY_SERIES.length) return false
+  const quarters: number[] = []
+  const valid = value.series.every((item, index) => {
+    if (!record(item) || item.series_id !== US_BANK_DELINQUENCY_SERIES[index]
+      || !Array.isArray(item.points) || item.points.length > 8) return false
+    const points = item.points
+    if (!points.every((point, position) => marketPoint(point) && record(point)
+      && isCalendarDay(point.observed_at) && /-(01|04|07|10)-01$/.test(point.observed_at)
+      && typeof point.value === 'number' && point.value >= 0 && point.value <= 100
+      && (position === 0 || point.observed_at > points[position - 1].observed_at))) return false
+    quarters.push(...points.map(point => Number(point.observed_at.slice(0, 4)) * 12 + Number(point.observed_at.slice(5, 7))))
+    if (item.year_on_year_pp === null) return true
+    const latest = points.at(-1)
+    if (!record(latest) || !isCalendarDay(latest.observed_at)
+      || typeof item.year_on_year_pp !== 'number' || !Number.isFinite(item.year_on_year_pp)) return false
+    const prior = String(Number(latest.observed_at.slice(0, 4)) - 1).padStart(4, '0') + latest.observed_at.slice(4)
+    return points.some(point => record(point) && point.observed_at === prior && point.received_at === latest.received_at)
+  })
+  return valid && quarters.length > 0 && Math.max(...quarters) - Math.min(...quarters) <= 21
+}
+
 function marketObservation(value: unknown): boolean {
   if (!record(value) || !isCalendarDay(value.as_of) || !digest(value.economic_sha256)
     || !Array.isArray(value.series) || value.series.length !== 3) return false
@@ -227,6 +252,7 @@ function marketObservation(value: unknown): boolean {
     && nullable(value.residential_price, item => annualComparison(item, 'nominal_index_2010_100', 'year_on_year_pct'))
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
     && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
+    && (value.us_bank_delinquency === undefined || nullable(value.us_bank_delinquency, usBankDelinquency))
 }
 
 export function parseStrategyView(value: unknown): StrategyView {
