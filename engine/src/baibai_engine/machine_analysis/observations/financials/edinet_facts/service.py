@@ -89,6 +89,7 @@ def process_edinet_fact_item(
     if item.action == "unavailable":
         assert item.reason is not None
         counts["unavailable"] += 1
+        reasons[item.reason] += 1
         record_failure(
             sqlite_path,
             doc_id=item.doc_id,
