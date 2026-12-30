@@ -101,8 +101,9 @@ def build_parser() -> argparse.ArgumentParser:
     jp_close.add_argument("--market-path", type=Path, required=True, help="fixed Market SQLite")
     balance_sheet = commands.add_parser(
         "retained-jp-balance-sheet",
-        help="read one explicit retained Japanese quarterly balance-sheet PDF",
+        help="locate or read one explicit retained Japanese quarterly balance-sheet PDF",
         description="Read a complete local or fixed-Lake JPX source bundle at a receipt cutoff. "
+        "Locate matching declarations without reading response bodies with --locate. "
         "No new provider retrieval, financial model or ledger update.",
     )
     balance_source = balance_sheet.add_mutually_exclusive_group(required=True)
@@ -112,10 +113,19 @@ def build_parser() -> argparse.ArgumentParser:
     balance_sheet.add_argument("--mirror", type=Path)
     balance_sheet.add_argument("--bucket", help="read missing fixed objects from this R2 bucket")
     balance_sheet.add_argument("--bundle-started-on", type=date.fromisoformat, help="UTC start day")
-    balance_sheet.add_argument("--bundle-id", required=True)
+    balance_mode = balance_sheet.add_mutually_exclusive_group(required=True)
+    balance_mode.add_argument("--bundle-id")
+    balance_mode.add_argument(
+        "--locate", action="store_true", help="list matching fixed headers only"
+    )
+    balance_sheet.add_argument(
+        "--bundle-started-through", type=date.fromisoformat, help="UTC end day for --locate"
+    )
     balance_sheet.add_argument("--resource-name", required=True)
     balance_sheet.add_argument("--source-sha256", help="required for a local receipt file")
-    balance_sheet.add_argument("--as-of", type=date.fromisoformat, required=True)
+    balance_sheet.add_argument(
+        "--as-of", type=date.fromisoformat, help="required to extract a balance sheet"
+    )
     balance_sheet.add_argument("--known-at", type=datetime.fromisoformat, required=True)
     own_shares = commands.add_parser(
         "retained-edinet-own-shares",
@@ -226,9 +236,17 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
 
     if args.known_at.utcoffset() is None or args.known_at > datetime.now(UTC):
         raise ValueError("known-at must be a recorded, nonfuture instant with a timezone")
+    if args.locate:
+        if args.release is None or args.as_of is not None or args.source_sha256 is not None:
+            raise ValueError("--locate requires --release without --as-of or --source-sha256")
+    elif args.as_of is None or args.bundle_started_through is not None:
+        raise ValueError(
+            "balance extraction requires --as-of; --bundle-started-through is for --locate"
+        )
     fixed_identity: dict[str, object] = {}
     if args.release is not None:
         from baibai_engine.data_collection.providers.jpx.fixed_reader import (
+            locate_fixed_financial_bundles,
             read_fixed_complete_bundle,
         )
         from baibai_engine.storage.snapshots.objects import (
@@ -248,9 +266,29 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
                 release = resolve_release(
                     source, args.release, manifest_sha256=args.manifest_sha256
                 )
+                cache = LakeObjectCache(root=args.mirror, source=source)
+                if args.locate:
+                    end = args.bundle_started_through or args.bundle_started_on
+                    return {
+                        "release_id": release.release_id,
+                        "release_manifest_sha256": release.manifest_sha256,
+                        "resource_name": args.resource_name,
+                        "bundle_started_on": args.bundle_started_on.isoformat(),
+                        "bundle_started_through": end.isoformat(),
+                        "known_at": args.known_at.isoformat(),
+                        "header_only": True,
+                        "bundles": locate_fixed_financial_bundles(
+                            release,
+                            cache,
+                            resource_name=args.resource_name,
+                            started_from=args.bundle_started_on,
+                            started_through=end,
+                            known_at=args.known_at,
+                        ),
+                    }
                 bundle = read_fixed_complete_bundle(
                     release,
-                    LakeObjectCache(root=args.mirror, source=source),
+                    cache,
                     bundle_id=args.bundle_id,
                     started_on=args.bundle_started_on,
                     known_at=args.known_at,
@@ -290,6 +328,7 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("retained JPX response is not a PDF")
     if args.source_sha256 is not None and sha256(response.body).hexdigest() != args.source_sha256:
         raise ValueError("retained JPX PDF differs from its pinned source digest")
+    assert args.as_of is not None  # Only the header locator omits the valuation date.
     result = extract_quarterly_balance_sheet(
         content=response.body,
         source_url=response.requested_url,
