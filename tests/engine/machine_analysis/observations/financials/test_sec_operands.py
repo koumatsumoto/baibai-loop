@@ -25,6 +25,9 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     observe_sec_quarter_inputs,
     observe_sec_year_end_equity,
 )
+from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
+    select_sec_fiscal_periods,
+)
 
 _CIK = "0001652044"
 _Q_ACCESSION = "0001652044-26-000030"
@@ -122,6 +125,64 @@ def _edit(q, y, revise):
     payload = dumps(body).encode()
     capture = replace(q.capture, body=payload, body_sha256=sha256(payload).hexdigest())
     return replace(q, capture=capture), replace(y, capture=capture)
+
+
+def _calendar_interim_packet(position, current_end, prior_end, amounts):
+    # Reduced same-source fixtures use reported dates and integer USD amounts
+    # with synthetic receipt identities.
+    fiscal_start, fiscal_end = date(2025, 1, 1), date(2025, 12, 31)
+    current_fiscal_start = date(2026, 1, 1)
+    current_q = SecReportedDuration(
+        current_fiscal_start if position == "Q1" else current_end - timedelta(days=90),
+        current_end,
+    )
+    prior_q = SecReportedDuration(
+        fiscal_start if position == "Q1" else prior_end - timedelta(days=90), prior_end
+    )
+    fiscal_year = SecReportedDuration(fiscal_start, fiscal_end)
+    current_ytd = SecReportedDuration(current_fiscal_start, current_end)
+    prior_ytd = SecReportedDuration(fiscal_start, prior_end)
+    cutoff = _toward_utc(current_end + timedelta(days=60))
+    quarter, quarter_seen = _share_witness(_Q_ACCESSION, "10-Q", current_end, cutoff)
+    year, year_seen = _share_witness(_Y_ACCESSION, "10-K", fiscal_end, cutoff)
+    year_op, current_op, prior_op, current_q_op, prior_q_op = amounts
+    body = {
+        "cik": int(_CIK),
+        "facts": {
+            "us-gaap": {
+                "StockholdersEquity": {
+                    "units": {"USD": [_amount(80, filing=quarter, period=current_end)]}
+                },
+                "OperatingIncomeLoss": {
+                    "units": {
+                        "USD": [
+                            _amount(year_op, filing=year, period=fiscal_year),
+                            _amount(current_op, filing=quarter, period=current_ytd),
+                            _amount(prior_op, filing=quarter, period=prior_ytd),
+                            _amount(current_q_op, filing=quarter, period=current_q),
+                            _amount(prior_q_op, filing=quarter, period=prior_q),
+                        ]
+                    }
+                },
+            },
+        },
+    }
+    raw = dumps(body).encode()
+    capture = SecCompanyFactsCapture("one-companyfacts", cutoff, sha256(raw).hexdigest(), raw)
+    return (
+        SecFiscalQuarterInput(
+            capture,
+            quarter,
+            position,
+            current_q,
+            prior_q,
+            current_fiscal_start,
+            fiscal_start,
+            quarter_seen,
+        ),
+        SecFiscalYearInput(capture, year, fiscal_year, None, year_seen),
+        cutoff,
+    )
 
 
 @pytest.mark.parametrize(
@@ -293,6 +354,150 @@ def test_same_reporting_basis_retains_all_three_ttm_sources(cadence, trailing_da
             }
         )
         == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("position", "current_end", "prior_end", "amounts", "expected", "trailing_days"),
+    [
+        # 10-Q 0000040533-26-000038; 10-K 0000040533-26-000006 (GD).
+        (
+            "Q3",
+            date(2026, 10, 4),
+            date(2025, 9, 28),
+            (5_356_000_000, 4_407_000_000, 3_904_000_000, 1_527_000_000, 1_331_000_000),
+            5_859_000_000,
+            371,
+        ),
+        # 10-Q 0000216228-26-000076; 10-K 0000216228-26-000012 (ITT).
+        (
+            "Q3",
+            date(2026, 10, 3),
+            date(2025, 9, 27),
+            (684_500_000, 548_400_000, 505_800_000, 226_800_000, 179_800_000),
+            727_100_000,
+            371,
+        ),
+        # 10-Q 0000088205-26-000061; 10-K 0000088205-26-000008 (SPXC).
+        (
+            "Q3",
+            date(2026, 9, 26),
+            date(2025, 9, 27),
+            (350_400_000, 318_000_000, 250_300_000, 115_300_000, 97_100_000),
+            418_100_000,
+            364,
+        ),
+        # GD Q2 has the same actual calendar/weekly distinction (0000040533-26-000032).
+        (
+            "Q2",
+            date(2026, 7, 5),
+            date(2025, 6, 29),
+            (5_356_000_000, 2_880_000_000, 2_573_000_000, 1_460_000_000, 1_305_000_000),
+            5_663_000_000,
+            371,
+        ),
+    ],
+)
+def test_calendar_fiscal_year_with_weekly_interims_keeps_exact_trailing_income(
+    position, current_end, prior_end, amounts, expected, trailing_days
+):
+    q, annual, cutoff = _calendar_interim_packet(position, current_end, prior_end, amounts)
+    selected = select_sec_fiscal_periods(
+        q.capture,
+        ((q.filing, q.publicly_observed_by), (annual.filing, annual.publicly_observed_by)),
+        expected_cik=_CIK,
+        cutoff=cutoff,
+    )
+    assert selected is not None
+    assert (selected.periodic, selected.preceding_year) == (q, annual)
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    income = result.ttm_operating_income
+    assert isinstance(income, SecTTMOperatingIncome)
+    assert income.amount_usd == Decimal(expected)
+    assert income.period == SecReportedDuration(prior_end + timedelta(days=1), current_end)
+    assert (income.period.end - income.period.start).days + 1 == trailing_days
+    facts = (income.prior_year, income.current_ytd, income.prior_ytd)
+    assert tuple(fact.amount for fact in facts) == amounts[:3]
+    assert tuple(fact.filing.accession for fact in facts) == (
+        _Y_ACCESSION,
+        _Q_ACCESSION,
+        _Q_ACCESSION,
+    )
+    assert {fact.companyfacts_body_sha256 for fact in facts} == {q.capture.body_sha256}
+    rows = q.observe(issuer_cik=_CIK, cutoff=cutoff)
+    assert isinstance(rows, tuple)
+    operating = next(row for row in rows if row.metric == "operating_income")
+    assert (operating.current.amount, operating.prior.amount) == amounts[3:]
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    ["unequal_weeks", "short_quarters", "shifted_ends", "wrong_position", "fiscal_gap"],
+)
+def test_calendar_weekly_interim_requires_exact_quarter_and_continuous_fiscal_bridge(mismatch):
+    q, annual, cutoff = _calendar_interim_packet(
+        "Q3", date(2026, 10, 3), date(2025, 9, 27), (100, 70, 40, 30, 20)
+    )
+    current, prior = q.current_quarter, q.prior_quarter
+    if mismatch == "unequal_weeks":
+        q = replace(
+            q,
+            current_quarter=replace(current, start=current.start - timedelta(days=7)),
+        )
+    elif mismatch == "short_quarters":
+        q = replace(
+            q,
+            current_quarter=replace(current, start=current.start + timedelta(days=1)),
+            prior_quarter=replace(prior, start=prior.start + timedelta(days=1)),
+        )
+    elif mismatch == "shifted_ends":
+        q = replace(
+            q,
+            prior_quarter=SecReportedDuration(
+                prior.start + timedelta(days=1), prior.end + timedelta(days=1)
+            ),
+        )
+    elif mismatch == "wrong_position":
+        q = replace(q, reporting_quarter="Q2")
+    elif mismatch == "fiscal_gap":
+        q = replace(q, current_fiscal_start=q.current_fiscal_start + timedelta(days=1))
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    assert result.ttm_operating_income == "incomparable_periods"
+
+
+def test_calendar_weekly_interim_does_not_extend_variable_first_quarters():
+    # Both standalone first quarters are within the ordinary period bounds,
+    # but neither a 95/89-day pair nor unequal lengths qualify for the new branch.
+    q, annual, cutoff = _calendar_interim_packet(
+        "Q1", date(2026, 4, 5), date(2025, 3, 30), (100, 70, 40, 70, 40)
+    )
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    assert result.ttm_operating_income == "incomparable_periods"
+
+
+@pytest.mark.parametrize("broken", ["missing_ytd", "annual_recut"])
+def test_calendar_weekly_interim_does_not_relax_exact_amount_or_recut_checks(broken):
+    q, annual, cutoff = _calendar_interim_packet(
+        "Q3", date(2026, 10, 3), date(2025, 9, 27), (100, 70, 40, 30, 20)
+    )
+
+    def alter(gaap):
+        rows = gaap["OperatingIncomeLoss"]["units"]["USD"]
+        if broken == "missing_ytd":
+            rows.pop(1)
+        else:
+            rows.append(
+                _amount(
+                    41,
+                    filing=annual.filing,
+                    period=SecReportedDuration(q.prior_fiscal_start, q.prior_quarter.end),
+                )
+            )
+
+    q, annual = _edit(q, annual, alter)
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    assert result.ttm_operating_income == (
+        "no_fact_for_scope" if broken == "missing_ytd" else "incomparable_periods"
     )
 
 

@@ -18,6 +18,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
+from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 if TYPE_CHECKING:
@@ -45,6 +46,7 @@ _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "nasdaq": "XNAS",
     "the nasdaq stock market": "XNAS",
     "nasdaq stock market": "XNAS",
+    "nasdaq global market": "XNAS",
     "nasdaq global select market": "XNAS",
     "the nasdaq global select market": "XNAS",
     "the nasdaq stock market llc": "XNAS",
@@ -106,6 +108,10 @@ _PAR_CLAUSE = (
 _PAR_VALUE = re.compile(
     r"(?:class [a-z0-9]+(?:-[a-z0-9]+)?(?:\s*[,;:–—-]?\s+|$))?"
     rf"(?:{_PAR_CLAUSE}(?:\s*\(voting\))?|\({_PAR_CLAUSE}\))?\.?"
+)
+
+_CLASS_VOTING_COMMON = re.compile(
+    rf"class (?P<share_class>[a-z]) common stock \((?:voting|nonvoting)\), {_PAR_CLAUSE}\.?"
 )
 
 type SecCoverUnavailable = Literal[
@@ -232,6 +238,8 @@ def _common_stock(title: str) -> bool | None:
         return True
     if label == "no par value common stock" or _PAR_FIRST_COMMON.fullmatch(label):
         return True
+    if _CLASS_VOTING_COMMON.fullmatch(label):
+        return True
     if match := _COMMON.match(label):
         suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
         return True if _PAR_VALUE.fullmatch(suffix) else None
@@ -309,6 +317,7 @@ class SecFilingCoverReader:
     filing: SecFilingWitness
     primary_document: str
     cutoff: datetime
+    listing_keys: frozenset[ListingKey] | None = None
 
     @cached_property
     def _fields(self) -> dict[str, dict[str, set[str]]] | SecCoverUnavailable:
@@ -324,6 +333,46 @@ class SecFilingCoverReader:
         issuer = SecEdgarQuery("submissions", self.filing.issuer_cik).cik
         return _cover_fields(root, namespaces, issuer)
 
+    def _compact_match(
+        self,
+        association: SecListingIssuer,
+        fields_by_context: dict[str, dict[str, set[str]]],
+    ) -> tuple[str, str, str, str] | SecCoverUnavailable:
+        # The fixed market roster must exclude a separate listing of this bare symbol.
+        # This is a cover spelling only; it never changes directory or issuer binding.
+        symbol = association.compact_filing_cover_symbol
+        if (
+            symbol is None
+            or self.listing_keys is None
+            or association.listing_key not in self.listing_keys
+            or ("XNYS", symbol) in self.listing_keys
+        ):
+            return "no_matching_context"
+        matches = [
+            (context, fields)
+            for context, fields in fields_by_context.items()
+            if symbol in fields.get("TradingSymbol", set())
+        ]
+        if len(matches) != 1:
+            return "ambiguous_context" if matches else "no_matching_context"
+        context, fields = matches[0]
+        symbols = fields["TradingSymbol"]
+        exchanges = fields.get("SecurityExchangeName", set())
+        titles = fields.get("Security12bTitle", set())
+        if any(len(values) > 1 for values in (symbols, exchanges, titles)):
+            return "ambiguous_context"
+        if not exchanges or not titles:
+            return "no_matching_context"
+        exchange, title = next(iter(exchanges)), next(iter(titles))
+        match = _CLASS_VOTING_COMMON.fullmatch(title.casefold())
+        if (
+            _venue(exchange) != "XNYS"
+            or match is None
+            or match["share_class"].upper() != symbol[-1]
+        ):
+            return "no_matching_context"
+        return context, symbol, exchange, title
+
     def observe(self, association: SecListingIssuer) -> SecCoverSecurity | SecCoverUnavailable:
         primary_mic = association.listing_key[0]
         reported = association.reported_ticker.symbol
@@ -337,12 +386,11 @@ class SecFilingCoverReader:
         if isinstance(fields_by_context, str):
             return fields_by_context
         matches = []
+        bound_token_present = False
         for context, fields in fields_by_context.items():
             symbols = fields.get("TradingSymbol", set())
             exchanges = fields.get("SecurityExchangeName", set())
             titles = fields.get("Security12bTitle", set())
-            if not any(_venue(label) == primary_mic for label in exchanges):
-                continue
             bound_symbols = symbols.intersection(candidates)
             # BAX 2026 Q3 includes the venue in the tagged symbol itself. Only
             # the exact NYSE suffix corroborated by this context's venue is an alias.
@@ -352,12 +400,22 @@ class SecFilingCoverReader:
                 )
             if not bound_symbols:
                 continue
+            bound_token_present = True
+            if not any(_venue(label) == primary_mic for label in exchanges):
+                continue
             if any(len(values) > 1 for values in (symbols, exchanges, titles)):
                 return "ambiguous_context"
             if titles:
                 matches.append(
                     (context, next(iter(bound_symbols)), next(iter(exchanges)), next(iter(titles)))
                 )
+        # Never use a compact spelling to repair a contradictory or incomplete
+        # exact/punctuated token. The old cover path remains authoritative.
+        if not matches and not bound_token_present:
+            compact = self._compact_match(association, fields_by_context)
+            if isinstance(compact, str):
+                return compact
+            matches.append(compact)
         if len(matches) != 1:
             return "ambiguous_context" if matches else "no_matching_context"
         context, symbol, exchange, title = matches[0]

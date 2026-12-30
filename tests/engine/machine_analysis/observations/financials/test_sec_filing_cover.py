@@ -83,6 +83,7 @@ def _observe(
     venue="XNYS",
     filing=_FILING,
     cutoff=_CUTOFF,
+    listing_keys=None,
 ):
     reported = SecReportedTicker(
         reported_symbol or symbol,
@@ -92,7 +93,7 @@ def _observe(
         _ACCEPTED,
         "/tickers/0",
     )
-    reader = SecFilingCoverReader(receipt, filing, _PRIMARY, cutoff)
+    reader = SecFilingCoverReader(receipt, filing, _PRIMARY, cutoff, listing_keys=listing_keys)
     return reader.observe(SecListingIssuer((venue, symbol), "/data/0", reported.symbol, reported))
 
 
@@ -103,6 +104,11 @@ def _observe(
         ("Class A Common Stock, par value $0.001 per share", True),
         ("Class A - Common Stock, par value $.033 per share", True),  # CATO 2026 Q3.
         ("Class C Capital Stock", None),
+        ("Class A Common Stock (voting), $0.15 par value", True),
+        ("Class B Common Stock (nonvoting), $0.15 par value", True),
+        ("Class B Common Stock (nonvoting), $0.15 par value and warrants", None),
+        ("Class B Common Stock (nonvoting)", None),
+        ("Class A Preferred Stock (voting), $0.15 par value", False),
         # SHOP 2026 Q3 tags this exact listed class; voting status is not economic priority.
         ("Class A Subordinate Voting Shares", True),
         ("Class A Voting Shares", None),
@@ -314,6 +320,10 @@ def test_cbsh_cover_matches_nasdaq_listing_only():
         # Exact venue texts from SEC 10-Q accessions 0001104659-26-121109 and 0000101199-26-000067.
         ("NSSC", "Nasdaq Stock Market", "Common Stock, par value $0.01 per share", True),
         ("UFCS", "The NASDAQ Global Select Market", "Common Stock, $0.001 par value", True),
+        # Exact visible DEI market-tier texts from CSPI 0001104659-26-139238 and
+        # TRNS 0001628280-26-069462. The listing remains XNAS.
+        ("CSPI", "Nasdaq Global Market", "Common Stock, par value $0.01 per share", True),
+        ("TRNS", "Nasdaq Global Market", "Common Stock,$0.50 par value", True),
         (
             "NSSC",
             "Nasdaq Stock Market",
@@ -332,6 +342,28 @@ def test_nasdaq_cover_venue_alias_does_not_infer_stock_class(symbol, exchange, t
         common,
     )
     assert _observe(receipt, symbol=symbol, venue="XNYS") == "no_matching_context"
+
+
+@pytest.mark.parametrize("hidden_exchange", ["NASDAQ", "Nasdaq Global Market"])
+def test_visible_market_tier_text_does_not_supply_a_missing_exchange_fact(hidden_exchange):
+    # VALU 0001437749-26-039825 has an untagged visible Capital Market name
+    # and an ix:hidden exchange fact. Neither establishes a visible DEI triple.
+    title = "Common Stock"
+    receipt = _capture(
+        _fact("Security12bTitle", title)
+        + _fact("TradingSymbol", "VALU")
+        + "<span>The Nasdaq Capital Market</span>",
+        hidden=_fact("SecurityExchangeName", hidden_exchange),
+    )
+    assert _observe(receipt, symbol="VALU", venue="XNAS") == "no_matching_context"
+    assert (
+        _observe(
+            _capture(_row(title, "VALU", "The Nasdaq Capital Market")),
+            symbol="VALU",
+            venue="XNAS",
+        )
+        == "no_matching_context"
+    )
 
 
 def test_adp_cover_par_value_voting_suffix():
@@ -698,6 +730,128 @@ def test_unwitnessed_spelling_or_noncommon_alternative_does_not_expand_cover_mat
 ):
     receipt = _capture(_row(title, symbol=cover_symbol))
     assert _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B") == "no_matching_context"
+
+
+# The SEC 0000014693-26-000052 cover has BFA/BFB in c-2/c-3
+# (its notes are BF28 in c-4). Keep the actual class titles and raw symbols.
+_BFA_TITLE = "Class A Common Stock (voting), $0.15 par value"
+_BFB_TITLE = "Class B Common Stock (nonvoting), $0.15 par value"
+_BF_LISTINGS = frozenset({("XNYS", "BF.A"), ("XNYS", "BF.B"), ("XNYS", "BF28")})
+
+
+def test_compact_nyse_class_cover_needs_the_fixed_roster_and_keeps_raw_symbol():
+    receipt = _capture(
+        _row(_BFA_TITLE, "BFA", "NYSE", "c-2")
+        + _row(_BFB_TITLE, "BFB", "NYSE", "c-3")
+        + _row("2.600% Notes due 2028", "BF28", "NYSE", "c-4"),
+        contexts=_context("c-2") + _context("c-3") + _context("c-4"),
+    )
+    for share_class, context, title in (("A", "c-2", _BFA_TITLE), ("B", "c-3", _BFB_TITLE)):
+        symbol, reported = f"BF.{share_class}", f"BF-{share_class}"
+        result = _observe(
+            receipt, symbol=symbol, reported_symbol=reported, listing_keys=_BF_LISTINGS
+        )
+        assert isinstance(result, SecCoverSecurity)
+        assert (result.symbol, result.context_ref, result.security_title) == (
+            f"BF{share_class}",
+            context,
+            title,
+        )
+        assert result.common_stock is True
+        assert result.body_sha256 == receipt.body_sha256
+        for scope in (
+            None,
+            frozenset(),
+            _BF_LISTINGS | {("XNYS", f"BF{share_class}")},
+        ):
+            stock = _observe(receipt, symbol=symbol, reported_symbol=reported, listing_keys=scope)
+            assert stock == "no_matching_context"
+    note = _observe(receipt, symbol="BF28", listing_keys=_BF_LISTINGS)
+    assert isinstance(note, SecCoverSecurity)
+    assert note.common_stock is None
+    assert _observe(receipt, symbol="BF", listing_keys=_BF_LISTINGS) == "no_matching_context"
+
+
+@pytest.mark.parametrize(
+    ("title", "symbol", "venue", "cik"),
+    [
+        ("Common Stock", "BFA", "NYSE", _CIK),
+        (_BFB_TITLE, "BFA", "NYSE", _CIK),
+        (_BFA_TITLE.replace("Common Stock", "Preferred Stock"), "BFA", "NYSE", _CIK),
+        (_BFA_TITLE + " and warrants", "BFA", "NYSE", _CIK),
+        (_BFA_TITLE, "BF/A", "NYSE", _CIK),
+        (_BFA_TITLE, "BFB", "NYSE", _CIK),
+        (_BFA_TITLE, "BFA", "Nasdaq", _CIK),
+        (_BFA_TITLE, "BFA", "NYSE", "0000654321"),
+        (_BFA_TITLE, "BFA (NYSE)", "NYSE", _CIK),
+        (_BFA_TITLE, "BFA", "", _CIK),
+    ],
+)
+def test_compact_nyse_spelling_does_not_prove_generic_or_mismatched_security(
+    title, symbol, venue, cik
+):
+    receipt = _capture(_row(title, symbol, venue), contexts=_context(cik=cik))
+    assert (
+        _observe(receipt, symbol="BF.A", reported_symbol="BF-A", listing_keys=_BF_LISTINGS)
+        == "no_matching_context"
+    )
+
+
+@pytest.mark.parametrize(
+    "exact",
+    [
+        _fact("TradingSymbol", "BF-A", "b") + _fact("SecurityExchangeName", "NYSE", "b"),
+        _row(_BFB_TITLE, "BF.A", "NYSE", "b"),
+        _row(_BFA_TITLE, "BF.A", "Nasdaq", "b"),
+        _fact("TradingSymbol", "BF.A (NYSE)", "b"),
+    ],
+)
+def test_compact_nyse_spelling_cannot_repair_an_existing_invalid_bound_token(exact):
+    receipt = _capture(
+        _row(_BFA_TITLE, "BFA", "NYSE", "a") + exact,
+        contexts=_context("a") + _context("b"),
+    )
+    assert (
+        _observe(receipt, symbol="BF.A", reported_symbol="BF-A", listing_keys=_BF_LISTINGS)
+        == "no_matching_context"
+    )
+
+
+def test_compact_nyse_spelling_keeps_existing_exact_or_punctuated_evidence_authoritative():
+    receipt = _capture(
+        _row(_BFA_TITLE, "BFA", "NYSE", "a") + _row("Common Stock", "BF.A", "NYSE", "b"),
+        contexts=_context("a") + _context("b"),
+    )
+    stock = _observe(receipt, symbol="BF.A", reported_symbol="BF-A", listing_keys=_BF_LISTINGS)
+    assert isinstance(stock, SecCoverSecurity)
+    assert (stock.symbol, stock.context_ref, stock.common_stock) == ("BF.A", "b", True)
+    unknown = _capture(
+        _row(_BFA_TITLE, "BFA", "NYSE", "a") + _row("Capital Stock", "BF.A", "NYSE", "b"),
+        contexts=_context("a") + _context("b"),
+    )
+    stock = _observe(unknown, symbol="BF.A", listing_keys=_BF_LISTINGS)
+    assert isinstance(stock, SecCoverSecurity)
+    assert (stock.symbol, stock.context_ref, stock.common_stock) == ("BF.A", "b", None)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        _row(_BFA_TITLE, "BFA", "NYSE", "b"),
+        _fact("Security12bTitle", _BFB_TITLE, "a"),
+        _fact("TradingSymbol", "BFB", "a"),
+        _fact("SecurityExchangeName", "Nasdaq", "a"),
+    ],
+)
+def test_compact_nyse_spelling_requires_one_context_with_one_value_per_fact(extra):
+    receipt = _capture(
+        _row(_BFA_TITLE, "BFA", "NYSE", "a") + extra,
+        contexts=_context("a") + _context("b"),
+    )
+    assert (
+        _observe(receipt, symbol="BF.A", reported_symbol="BF-A", listing_keys=_BF_LISTINGS)
+        == "ambiguous_context"
+    )
 
 
 def test_nyse_american_common_shares_form_of_title_is_ordinary_not_main_nyse():
