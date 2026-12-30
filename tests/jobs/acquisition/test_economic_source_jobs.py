@@ -428,6 +428,25 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             id="lpg-producer-import-yen-prices",
         ),
         pytest.param(
+            "PR01",
+            "monthly",
+            date(2025, 9, 1),
+            [202509, 202511, 202604, 202609, 202611, 202612],
+            "CY2020 average=100",
+            20261210,
+            {
+                "boj-vegetable-oils-fats-price": (
+                    "PRCG20_2200150040",
+                    [150.7, 155.1, 156.7, 164.3, 170.2, None],
+                ),
+                "boj-chicken-eggs-price": (
+                    "PRCG20_2202050006",
+                    [189.9, 198.8, 180.7, 176.8, 187.9, None],
+                ),
+            },
+            id="vegetable-oils-chicken-eggs-prices",
+        ),
+        pytest.param(
             "PR02",
             "monthly",
             date(2020, 1, 1),
