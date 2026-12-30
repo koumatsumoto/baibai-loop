@@ -543,6 +543,8 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 
 [経済取得](../.github/workflows/cloud-economic-sources-current.yml)は休場日もグループ別に実行する。全体が失敗でも一部の受領が保存されることがある。[共通日次](#経済単独公開と失敗再開)の経済原本の確認で `completed_with_source_gaps` が出たら、統合は済んでいる。`source_gaps` で取得失敗と履歴の不足を分ける。
 
+カタログの `acquisition: on_demand` は日次グループ・次回取得入力に加えず、L2・選抜・評価・Webにも自動採用しない。調査の判断を左右する系列は、保存済み実値の対象期（明示null・空日とは区別する）、公表版、実受領・再確認時刻と最新の公式公表を照合する。新たな必要版を確認し取得元にも反映済みなら、対象sourceだけを名指し取得し、同時に必要なsourceは下記の[隔離DBとcanonical統合](#economic-first-history)の既存手順でまとめる。反映・受領が未確認なら使用した版と時点を示して最新値と呼ばず、過去の指定日を現在版で復元しない。
+
 16:43は実行予定であって取得完了時刻ではない。予定を過ぎても経済取得の実行履歴に当日分がなければ「未作成」とし、公開元の欠測や取得失敗とみなさない。特定のFRED系列だけを手動起動しても、後から通常枠が始まれば同じ系列を再照会する。グループの排他は同時実行を防ぐもので、二回目のGETを省くものではない。受入の証拠を作るだけの二重起動はせず、実行後に対象系列の受領、その後に経済正本への採用を確かめる。
 
 **必要な取得元だけを再実行する。** [取得結果](src/baibai_jobs/integration/economic_handoff.py)の `group` を `ECONOMIC_GROUP`、`sources[].source_id` を `SOURCE_ID` に指定する。`provider` や通知の `economic-` 付き名称を転記しない（例：`boj-bank-lending-yoy` のグループは `boj_timeseries` ではなく `boj`）。`blocked_by_source_id` がある行は先行する失敗で未試行。拒否・制限中は再送しない。
@@ -648,7 +650,7 @@ uv run baibai-jobs acquire-economic refresh \
 
 国交省の[既存住宅販売量指数](https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000210.html)（`mlit-existing-housing-volume`）は明示取得専用の研究L1。着工戸数・住宅価格・企業の売上ではなく、個人が購入した既存住宅の所有権移転登記から作る2010年平均100の季節調整指数で、原サンプル件数とは分ける。2023年4月以降は月次公表。全国総合・全国マンション30㎡以上・南関東圏マンション30㎡以上の公表月次値だけを `read_volume_series` で原本から照会する。最新ページの公表日・対象月とExcelリンクを確認し、同リンクのXLSX全文、実受領時刻、取得元URL、ページ本文SHAを既存の経済document receiptに残す。改版は同じ公表日でも原本を保持し、過去の取得不能版・欠測・年次を補わない。照会時は受領時刻が調査締切以前であること、原本の対象月が同じであることを確認する。出典は国土交通省「既存住宅販売量指数」、[利用条件](https://www.mlit.go.jp/link.html)。
 
-カタログの `acquisition: on_demand` は日次グループ/次回取得入力に加えず、指定したsourceだけを手動取得する。必要な新公表版を確認した場合に限り、既存の[隔離DBとcanonical統合](#economic-first-history)で次を実行する。最新版より古い公表日を指定しても旧版の復元はしない。L2・選抜・評価・Webには自動採用しない。
+必要な新公表版の取得は、上記の隔離DBで次を実行する。
 
 ```bash
 uv run baibai-jobs acquire-economic refresh mlit-existing-housing-volume \
