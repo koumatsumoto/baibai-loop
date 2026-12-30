@@ -888,6 +888,48 @@ def test_sme_credit_judgments_retain_quarterly_originals_as_research(
             )
 
 
+@pytest.mark.parametrize(
+    ("source_id", "code", "values"),
+    [
+        ("boj-tankan-sme-information-services-demand", "TK99F2051602GCQ03000", [5, 11]),
+        ("boj-tankan-sme-personal-services-demand", "TK99F2082602GCQ03000", [-13, -16]),
+    ],
+)
+def test_sme_service_demand_is_a_named_quarterly_research_source(source_id, code, values):
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.boj.timeseries import parse_boj_timeseries_json
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+
+    source = require_source(source_id)
+    assert (source.provider, source.frequency, source.provider_series_id) == (
+        "boj_timeseries",
+        "quarterly",
+        f"CO:{code}",
+    )
+    assert source.acquisition == "on_demand"
+    assert source_id not in selected_sources("boj")
+    with pytest.raises(ValueError, match="selected acquisition group"):
+        selected_sources("boj", source_id)
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Dec 2025 and Dec 2026 observed native cells; the partial test envelope is synthetic.
+    metadata = {"SERIES_CODE": code, "FREQUENCY": "QUARTERLY", "UNIT": "% points"}
+    response = json.dumps(
+        {
+            "STATUS": 200,
+            "RESULTSET": [
+                {**metadata, "VALUES": {"SURVEY_DATES": [202504, 202604], "VALUES": values}}
+            ],
+        }
+    )
+    result = parse_boj_timeseries_json(source, response, start=date(2026, 1, 1), end=DAY)
+    assert list(result) == [date(2025, 12, 1), date(2026, 12, 1)]
+    assert [rows[0]["value"] for rows in result.values()] == values
+    assert all(rows[0]["series_metadata"] == metadata for rows in result.values())
+
+
 def test_bis_jp_property_price_keeps_full_history_and_revisions_as_research(tmp_path, monkeypatch):
     from baibai_engine.data_collection.catalog import require_source
     from baibai_engine.data_collection.providers import fred
