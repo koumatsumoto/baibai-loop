@@ -289,7 +289,7 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
     monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
     monkeypatch.setattr(economic_cli, "refresh_sources", unexpected)
     monkeypatch.setattr(
-        mlit_prime_orders, "_read", lambda body, _month: [{"edition": body.decode()}]
+        mlit_prime_orders, "_read", lambda body, _month, **_kwargs: [{"edition": body.decode()}]
     )
     before = path.read_bytes()
 
@@ -312,6 +312,13 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
     assert read_at(latest.fetched_at, ["--published-on", initial.request_key])["points"] == [
         {"edition": "revised"}
     ]
+    selected = read_at(
+        latest.fetched_at,
+        ["--latest-retained", "--series-code", "private-building", "--series-code", "public-civil"],
+    )
+    assert selected["body_sha256"] == hashlib.sha256(latest.payload).hexdigest()
+    assert list(selected["columns"]) == ["private-building", "public-civil"]
+    assert selected["points"] == [{"edition": "next publication"}]
     assert (
         economic_main(
             [
