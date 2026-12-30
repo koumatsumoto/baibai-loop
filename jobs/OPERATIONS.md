@@ -668,6 +668,16 @@ uv run baibai-jobs acquire-economic refresh \
   --start 2020-01-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"
 ```
 
+日銀の[貸出先別貸出金・不動産業](https://www.boj.or.jp/statistics/dl/loan/ldo/index.htm)の国内銀行3勘定合算（銀行・信託・海外店国内向け）の総貸出残高（`boj-real-estate-loan-balance`、LA01:DLLILKG50_DLLI5DS2TFX）と設備資金残高（`boj-real-estate-equipment-loan-balance`、LA01:DLLILKG50_DLLI5DS3TFX）は四半期末の億円・明示取得専用の研究L1。[同じ集計範囲・期の差額](https://www.boj.or.jp/statistics/outline/exp/data/exmoney.pdf#page=52)が運転資金残高で、賃貸建物向け資金は設備、販売用の分譲土地・住宅は運転に入るが、運転資金の全額は販売在庫ではない。新規設備貸出のフロー、借換額・延滞率、個社の返済可能性とも別である。2026年11月17日版の9月末は総125.0316兆円・設備81.2337兆円・差43.7979兆円で、前年同期比はそれぞれ+7.7%、+6.6%、+9.7%。不動産価格・取引量の低下を貸出残高の減少と同一視せず、個社の在庫保有期間と売却キャッシュ、返済・担保・借換条件を確認する。
+
+[統計注釈](https://www.boj.or.jp/statistics/outline/note/notest33.htm)上、1999年第2四半期の勘定範囲変更、2003年第1四半期・2009年第2四半期の業種分類変更、2018年第1四半期などの事業用資金再分類を跨ぐ単純比較に注意する。第1・第3四半期は速報で次回修正され、[2026年8月10日公表](https://www.boj.or.jp/statistics/outline/notice_2026/not260810a.htm)でも3勘定合算等に遡及訂正があった。APIの同一更新版（LAST_UPDATE）・原値／明示null・実受領時刻を保持し、四半期の末月初日を公表日とはしない。現在版の過去値は当時の公表版の復元ではない。初回は総残高の収録開始から2系列のみを[隔離DB](#economic-first-history)に取得する（設備資金は1977年第1四半期開始）。通常BOJ計画・L2・選抜・評価には自動採用しない。
+
+```bash
+uv run baibai-jobs acquire-economic refresh \
+  boj-real-estate-loan-balance boj-real-estate-equipment-loan-balance \
+  --start 1970-01-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"
+```
+
 日銀短観の中小企業・全産業・実績の[資金繰り判断DI](https://www.stat-search.boj.or.jp/ssi/mtshtml/co_q_7_en.html)（`boj-tankan-sme-funding-position`、CO:TK99F0000609GCQ03000）と[金融機関の貸出態度判断DI](https://www.stat-search.boj.or.jp/ssi/mtshtml/co_q_8.html)（`boj-tankan-sme-lending-attitude`、CO:TK99F0000612GCQ03000）を既存BOJ取得に含める研究用L1。ともに四半期・%ポイント。[定義](https://www.boj.or.jp/statistics/outline/exp/tk/extkre.htm)上、企業の資金繰り（「楽である」−「苦しい」）と企業からみた貸出態度（「緩い」−「厳しい」）の回答社数構成比の差であり、銀行の審査通過率、金利の水準、個社の現金や借入残高ではない。中小企業区分は2004年3月に常用雇用者数から資本金（2千万円以上1億円未満）へ変更されたため、それ以前と同一の母集団とはみなさない。例えば2020年6月は資金繰り−1・貸出態度+19、[2026年12月14日公表](https://www.boj.or.jp/statistics/tk/yoshi/tk2612.htm)は+8・+12。金利上昇と貸出制約・資金繰り悪化を分けて評価するための観測で、L2の指標registry・選抜・割安評価へ自動採用しない。
 
 両系列の提供表の始期は1983年6月、2026年12月分の時系列更新は12月15日。初回は[新規sourceの初回履歴取得](#economic-first-history)に従い、新しい隔離DBでこの2系列だけを取得する。既存四半期APIはsourceごとに1回の期間無指定応答を取得し、実際の返却期・改定・明示null・実受領時計を保存する。四半期の末月初日は参照用座標で、公表日や過去履歴の初回利用可能時刻ではない。

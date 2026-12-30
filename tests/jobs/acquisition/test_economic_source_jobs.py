@@ -291,10 +291,11 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
 
 
 @pytest.mark.parametrize(
-    ("database_code", "start", "periods", "unit", "last_update", "sources"),
+    ("database_code", "frequency", "start", "periods", "unit", "last_update", "sources"),
     [
         pytest.param(
             "IR04",
+            "monthly",
             date(1993, 10, 1),
             [199310, 202510, 202609, 202610, 202611, 202612],
             "Percent per annum",
@@ -313,6 +314,7 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
         ),
         pytest.param(
             "PR02",
+            "monthly",
             date(2020, 1, 1),
             [202511, 202603, 202604, 202611, 202612],
             "2020=100",
@@ -329,10 +331,38 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             },
             id="building-service-prices",
         ),
+        pytest.param(
+            "LA01",
+            "quarterly",
+            date(2026, 1, 1),
+            [200804, 202503, 202601, 202603, 202604],
+            "100 million yen",
+            20261117,
+            {
+                "boj-real-estate-loan-balance": (
+                    "DLLILKG50_DLLI5DS2TFX",
+                    [592197, 1161245, 1211316, 1250316, None],
+                ),
+                "boj-real-estate-equipment-loan-balance": (
+                    "DLLILKG50_DLLI5DS3TFX",
+                    [351535, 761859, 793005, 812337, None],
+                ),
+            },
+            id="real-estate-loan-balances",
+        ),
     ],
 )
 def test_jp_boj_research_series_are_named_on_demand_sources(
-    tmp_path, monkeypatch, capsys, database_code, start, periods, unit, last_update, sources
+    tmp_path,
+    monkeypatch,
+    capsys,
+    database_code,
+    frequency,
+    start,
+    periods,
+    unit,
+    last_update,
+    sources,
 ):
     from tests.helpers.native_handoff import accept_and_merge, receipt_state
 
@@ -344,7 +374,7 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
     from baibai_jobs.acquisition import economic_cli
 
     # Selected published values; metadata and response envelopes are synthetic,
-    # not a reconstructed full official history.
+    # not a reconstructed full official history; the LA01 Q4 null is synthetic.
     definitions = load_definitions().series
     metadata = {}
     response_by_code = {}
@@ -352,7 +382,7 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
         source = require_source(source_id)
         assert (source.provider, source.frequency, source.provider_series_id) == (
             "boj_timeseries",
-            "monthly",
+            frequency,
             f"{database_code}:{code}",
         )
         assert source.source_url == "https://www.stat-search.boj.or.jp/api/v1/getDataCode"
@@ -363,7 +393,7 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
         assert all(series.source_id != source_id for series in definitions)
         metadata[code] = {
             "SERIES_CODE": code,
-            "FREQUENCY": "MONTHLY",
+            "FREQUENCY": frequency.upper(),
             "UNIT": unit,
             "LAST_UPDATE": last_update,
         }
@@ -409,8 +439,11 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
                 "lang": "en",
                 "db": database_code,
                 "code": code,
-                "startDate": start.strftime("%Y%m"),
-                "endDate": "202612",
+                **(
+                    {"startDate": start.strftime("%Y%m"), "endDate": "202612"}
+                    if frequency == "monthly"
+                    else {}
+                ),
             },
         )
         for source_id, (code, _) in sources.items()
@@ -419,11 +452,14 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
         for source_id, (code, values) in sources.items():
             snapshots = tuple(
                 snapshot
-                for snapshot in read_snapshots(conn, start, date(2026, 12, 29), source_id=source_id)
+                for snapshot in read_snapshots(
+                    conn, date.min, date(2026, 12, 29), source_id=source_id
+                )
                 if snapshot.records
             )
             assert [snapshot.observed_at for snapshot in snapshots] == [
-                date(period // 100, period % 100, 1) for period in periods
+                date(period // 100, (period % 100) * (3 if frequency == "quarterly" else 1), 1)
+                for period in periods
             ]
             for snapshot, period, value in zip(snapshots, periods, values, strict=True):
                 assert snapshot.records == (
@@ -474,12 +510,16 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
         readback = json.loads(capsys.readouterr().out)
         assert readback["scope"] == "current_retained_native_records"
         assert readback["source_id"] == source_id
-        first, second = readback["days"]
+        first, *rest = readback["days"]
         assert first["observed_at"] == "2026-12-01"
         assert first["records"][0]["value"] is None
         assert first["records"][0]["series_metadata"]["UNIT"] == unit
-        assert second["observed_at"] == "2026-12-02"
-        assert second["records"] == []
+        if frequency == "quarterly":
+            assert not rest
+        else:
+            (second,) = rest
+            assert second["observed_at"] == "2026-12-02"
+            assert second["records"] == []
         assert received_since <= datetime.fromisoformat(first["fetched_at"]) <= datetime.now(UTC)
         assert first["checked_at"] == first["fetched_at"]
     assert canonical.read_bytes() == before
