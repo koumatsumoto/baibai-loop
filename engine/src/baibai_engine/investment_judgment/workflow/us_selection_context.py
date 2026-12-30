@@ -17,11 +17,15 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
     read_us_discovery_selection_from_connection,
     validate_saved_us_candidate_models,
 )
-from baibai_engine.machine_analysis.generation.query import read_research_slice
+from baibai_engine.machine_analysis.generation.query import (
+    read_research_slice,
+    stream_generation_subjects_from_connection,
+)
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
     SecReportedDuration,
     SecRevenueAmbiguity,
+    SecRevenueConcept,
     SecStatementComparison,
     sec_filing_index_url,
 )
@@ -29,11 +33,15 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecIssuerFinancialObservations,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
+from baibai_engine.machine_analysis.screening.discovery_contract import REPORTED_CASH_GENERATION
+from baibai_engine.machine_analysis.screening.us_financial_projection import USFinancialOperands
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
 _NY = ZoneInfo("America/New_York")
 _ISSUER = TypeAdapter(SecIssuerFinancialObservations)
+_OPERANDS = TypeAdapter(USFinancialOperands)
+_REVENUE_CONCEPT: TypeAdapter[SecRevenueConcept] = TypeAdapter(SecRevenueConcept)
 _CANDIDATE_MODEL_IDS = ("technical_analysis", "company_financials")
 
 
@@ -90,14 +98,22 @@ def read_us_discovery_context(
         "earning_power",
         "operating_recovery",
         "financial_only",
+        REPORTED_CASH_GENERATION,
         "input_gap",
         "universe",
     ):
         raise ValueError("unsupported US discovery question")
-    if all_rows and (page or inspection_symbols or question not in ("universe", "input_gap")):
-        # Bulk export uses the existing compact index view; candidate pages include
-        # individual model bodies and are not a bulk research input.
-        raise ValueError("full US export requires universe or input_gap without company inspection")
+    if question == REPORTED_CASH_GENERATION and not all_rows:
+        raise ValueError("US reported_cash_generation requires --all-screening-rows")
+    if all_rows and (
+        page
+        or inspection_symbols
+        or question not in ("universe", "input_gap", REPORTED_CASH_GENERATION)
+    ):
+        # Bulk export uses the existing compact inspection view, not candidate model bodies.
+        raise ValueError(
+            "full US export requires a compact inspection question without company detail"
+        )
     if inspection_symbols:
         if question != "universe" or selection_id is None or page:
             raise ValueError("US --ticker requires a pinned universe inspection without paging")
@@ -156,11 +172,17 @@ def _read_page(
     all_rows: bool = False,
 ) -> dict[str, Any]:
     multi = saved.result.includes_financial_screening
-    inspection = question in ("input_gap", "universe")
-    if question is not None and not inspection and not multi:
+    cash_question = question == REPORTED_CASH_GENERATION
+    inspection = question in ("input_gap", "universe") or cash_question
+    if question is not None and (not inspection or cash_question) and not multi:
         raise ValueError("the saved US selection contains no financial screening")
     admitted = (row for row in saved.result.rows if row.admits_research)
-    if question == "universe":
+    cash_details: dict[str, dict[str, object]] | None = None
+    cash_scope: dict[str, int] | None = None
+    if cash_question:
+        cash_details, cash_scope = _read_reported_annual_cash(connection, saved)
+        matched = tuple(row for row in saved.result.rows if row.instrument_id in cash_details)
+    elif question == "universe":
         matched = (
             tuple(row for row in saved.result.rows if row.symbol in inspection_symbols)
             if inspection_symbols
@@ -221,12 +243,21 @@ def _read_page(
             "financial_screening_included": multi,
             **(
                 {"financial_coverage": _financial_coverage(connection, saved)}
-                if multi and not inspection_symbols
+                if multi and not inspection_symbols and not cash_question
                 else {}
             ),
+            **({"reported_cash_inspection_scope": cash_scope} if cash_scope is not None else {}),
             "subject_count": len(matched),
             "subjects": [
-                {**row.model_dump(mode="json"), "admits_research": row.admits_research}
+                {
+                    **row.model_dump(mode="json"),
+                    "admits_research": row.admits_research,
+                    **(
+                        {"reported_annual_cash_generation": cash_details[row.instrument_id]}
+                        if cash_details is not None
+                        else {}
+                    ),
+                }
                 for row in rows
             ],
         }
@@ -422,20 +453,27 @@ def _software_development_cash_facts(
     }
 
 
-def reported_issuer_cash_notes(payload: dict[str, JsonValue]) -> dict[str, object]:
-    """同じSEC原表の通期・期首累計で報告科目を補足する。合算しない。"""
+def _reported_cash_issuer(
+    payload: dict[str, JsonValue],
+) -> SecIssuerFinancialObservations | None:
     if payload.get("source") != "sec_edgar" or payload.get("market") != "US":
-        return {}
+        return None
     try:
         issuer = _ISSUER.validate_python(payload.get("issuer_observations"))
     except ValidationError:
         # 補足を作れなくても、固定済みの観測自体は読めるようにする。
-        return {}
-    if (
-        not isinstance(issuer.periodic, tuple)
-        or not issuer.periodic_accession
-        or issuer.issuer_cik != payload.get("issuer_cik")
-    ):
+        return None
+    return issuer if issuer.issuer_cik == payload.get("issuer_cik") else None
+
+
+def reported_issuer_cash_notes(payload: dict[str, JsonValue]) -> dict[str, object]:
+    """同じSEC原表の通期・期首累計で報告科目を補足する。合算しない。"""
+    issuer = _reported_cash_issuer(payload)
+    return _reported_issuer_cash_notes(issuer) if issuer is not None else {}
+
+
+def _reported_issuer_cash_notes(issuer: SecIssuerFinancialObservations) -> dict[str, object]:
+    if not isinstance(issuer.periodic, tuple) or not issuer.periodic_accession:
         return {}
     notes: dict[str, object] = {}
     for kind, concept, interpretation in _CASH_PAYMENT_ROLES:
@@ -490,6 +528,156 @@ def reported_issuer_cash_notes(payload: dict[str, JsonValue]) -> dict[str, objec
     if software := _software_development_cash_facts(issuer):
         notes["reported_software_development_cash_facts"] = software
     return notes
+
+
+def _reported_revenue(
+    fact: object, period: SecReportedDuration, *, source: SecIssuerUsdObservation
+) -> dict[str, object] | None:
+    if not isinstance(fact, SecIssuerUsdObservation):
+        return None
+    try:
+        concept = _REVENUE_CONCEPT.validate_python(fact.concept)
+    except ValidationError:
+        return None
+    amount = _reported_cash_fact_amount(fact, period, source=source, concept=concept)
+    if amount is None or fact.companyfacts_received_at != source.companyfacts_received_at:
+        return None
+    return {"revenue_usd": amount, "revenue_concept": concept}
+
+
+def _reported_annual_cash_detail(
+    payload: dict[str, JsonValue], *, price_session: date
+) -> dict[str, object] | None:
+    issuer = _reported_cash_issuer(payload)
+    if issuer is None or not isinstance(issuer.periodic, tuple):
+        return None
+    try:
+        operands = _OPERANDS.validate_python(payload.get("operands"))
+    except ValidationError:
+        return None
+    if operands.common_stock is not True or operands.issuer_cik != issuer.issuer_cik:
+        return None
+    rows = [
+        r
+        for r in issuer.periodic
+        if r.metric in ("operating_cash_flow", "ppe_cash_paid", "revenue") and r.basis == "annual"
+    ]
+    if len(rows) != 3:
+        return None
+    by_metric = {row.metric: row for row in rows}
+    cash, paid, revenue = (
+        by_metric.get("operating_cash_flow"),
+        by_metric.get("ppe_cash_paid"),
+        by_metric.get("revenue"),
+    )
+    if cash is None or paid is None or revenue is None:
+        return None
+    period = cash.current_period
+    source = cash.current
+    if (
+        not period.fits_regular_fiscal_year
+        or revenue.current_period != period
+        or not isinstance(source, SecIssuerUsdObservation)
+        or not isinstance(paid.current, SecIssuerUsdObservation)
+        or paid.current.companyfacts_received_at != source.companyfacts_received_at
+    ):
+        return None
+    reported = _reported_revenue(revenue.current, period, source=source)
+    if reported is None or not isinstance(amount := reported["revenue_usd"], int) or amount <= 0:
+        return None
+    detail = _reported_issuer_cash_notes(issuer).get("reported_cash_after_ppe")
+    if not isinstance(detail, dict) or detail.get("period_kind") != "annual":
+        return None
+    net = detail.get("operating_cash_flow_after_ppe")
+    if not isinstance(net, int) or net <= 0:
+        return None
+    prior = detail.get("prior")
+    prior_period = cash.prior_period
+    if (
+        isinstance(prior, dict)
+        and prior_period.fits_regular_fiscal_year
+        and isinstance(cash.prior, SecIssuerUsdObservation)
+        and isinstance(paid.prior, SecIssuerUsdObservation)
+        and cash.prior.companyfacts_received_at
+        == paid.prior.companyfacts_received_at
+        == source.companyfacts_received_at
+    ):
+        prior_revenue = (
+            _reported_revenue(revenue.prior, prior_period, source=source)
+            if revenue.prior_period == prior_period
+            else None
+        )
+        prior = {**prior, **(prior_revenue or {"revenue_usd": None, "revenue_concept": None})}
+    else:
+        prior = None
+    cap = operands.capitalization
+    capitalization = (
+        str(cap.amount_usd)
+        if cap is not None
+        and (cap.issuer_cik, cap.price_session) == (issuer.issuer_cik, price_session)
+        and cap.amount_usd.is_finite()
+        and cap.amount_usd > 0
+        else None
+    )
+    shares = issuer.reported_common_shares
+    reported_shares = (
+        _ISSUER.dump_python(issuer, mode="json", include={"reported_common_shares"})[
+            "reported_common_shares"
+        ]
+        if shares is not None and shares.filing.issuer_cik == issuer.issuer_cik
+        else None
+    )
+    return {
+        **detail,
+        **reported,
+        "prior": prior,
+        "reported_common_shares": reported_shares,
+        "companyfacts_receipt_id": source.companyfacts_receipt_id,
+        "companyfacts_body_sha256": source.companyfacts_body_sha256,
+        "companyfacts_received_at": source.companyfacts_received_at.isoformat(),
+        "operating_margin_applicable": operands.operating_margin_applicable,
+        "issuer_capitalization_usd": capitalization,
+    }
+
+
+def _read_reported_annual_cash(
+    connection: Connection, saved: SavedUSDiscoverySelection
+) -> tuple[dict[str, dict[str, object]], dict[str, int]]:
+    # Only this explicit compact inspection scans the existing financial models.
+    # It never re-admits a security or infers current capitalization from a cover count.
+    scope = {
+        row.instrument_id: row
+        for row in saved.result.rows
+        if row.price_ready and row.financial is not None and row.financial.common_stock is True
+    }
+    details: dict[str, dict[str, object]] = {}
+    models_read = 0
+    if scope:
+        with stream_generation_subjects_from_connection(
+            connection,
+            saved.metadata.generation_id,
+            subjects=tuple(scope),
+            model_ids=("company_financials",),
+            market="US",
+        ) as generated:
+            if generated is None or generated[0] != saved.metadata:
+                raise ValueError("US cash inspection differs from its saved generation")
+            for subject, (model,) in generated[1]:
+                row = scope[subject]
+                payload = model.payload
+                if (
+                    payload.get("market"),
+                    payload.get("primary_mic"),
+                    payload.get("ticker"),
+                    payload.get("source"),
+                ) != ("US", row.primary_mic, row.symbol, "sec_edgar"):
+                    raise ValueError("US cash inspection differs from its saved SEC model")
+                models_read += 1
+                if detail := _reported_annual_cash_detail(
+                    payload, price_session=saved.metadata.as_of
+                ):
+                    details[subject] = detail
+    return details, {"common_price_ready": len(scope), "financial_models_read": models_read}
 
 
 def _check_selected_filing_clock(

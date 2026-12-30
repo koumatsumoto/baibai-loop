@@ -18,6 +18,7 @@ from tests.jobs.integration.test_us_technical_input import _DAYS
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.opportunity import main as opportunity
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
+    _reported_annual_cash_detail,
     read_us_discovery_context,
     reported_issuer_cash_notes,
     require_saved_us_candidate,
@@ -72,6 +73,7 @@ def _financial_input(
     reported_shares=False,
     continuing_cash=False,
     total_cash=(-2, 14),
+    annual_cash=False,
 ):
     if previous is None:
         sample = sec_fixture._master()
@@ -159,10 +161,39 @@ def _financial_input(
                 filing.report_end,
             ),
         )
-    raw = dumps(data).encode()
-    filing = replace(
-        filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
-    )
+    if annual_cash:
+        current = SecReportedDuration(date(2025, 10, 1), date(2026, 9, 30))
+        prior = SecReportedDuration(date(2024, 10, 1), date(2025, 9, 30))
+        for concept in concepts.values():
+            for point in concept["units"]["USD"]:
+                span = current if point["end"] == current.end.isoformat() else prior
+                point.update(start=span.start.isoformat(), end=span.end.isoformat(), form="10-K")
+        if reported_shares:
+            share_facts = data["facts"]["dei"]["EntityCommonStockSharesOutstanding"]["units"][
+                "shares"
+            ]
+            for point in share_facts:
+                point["form"] = "10-K"
+        raw = dumps(data).encode()
+        filing = SecFiscalYearInput(
+            replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest()),
+            replace(filing.filing, form="10-K"),
+            current,
+            prior,
+            SecPublicFilingObservation(
+                cik,
+                filing.filing.accession,
+                sec_fixture._CUTOFF,
+                "public:index",
+                sec_filing_index_url(cik, filing.filing.accession),
+                current.end,
+            ),
+        )
+    else:
+        raw = dumps(data).encode()
+        filing = replace(
+            filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
+        )
     clock = sec_fixture._CLOSE - timedelta(minutes=1)
     fixed = sec_fixture._bind(
         master=listing,
@@ -1030,6 +1061,200 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
             issuer_cik=sec_fixture._CIK,
         )
     assert sha256(path.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize(
+    ("annual_cash", "total_cash", "priced_class", "margin_applicable", "expected_count", "prior"),
+    [
+        (True, (25, 14), 0, True, 1, 11),
+        (True, (25, 0), 0, False, 1, -3),
+        (True, (25, None), 0, None, 1, None),
+        (True, (15, 14), 0, True, 0, None),
+        (False, (25, 14), 0, True, 0, None),
+        (True, (25, 14), 1, True, 0, None),
+    ],
+)
+def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
+    tmp_path,
+    capsys,
+    annual_cash,
+    total_cash,
+    priced_class,
+    margin_applicable,
+    expected_count,
+    prior,
+):
+    ready = _financial_input(
+        annual_cash=annual_cash,
+        total_cash=total_cash,
+        supplemental=True,
+        reported_shares=annual_cash and margin_applicable is True,
+    )
+    ((instrument, operand),) = ready.financial.operands_by_instrument.items()
+    ready = replace(
+        ready,
+        financial=replace(
+            ready.financial,
+            operands_by_instrument={
+                instrument: replace(operand, operating_margin_applicable=margin_applicable)
+            },
+        ),
+    )
+    ready = _with_price(ready, ready.technical.rows[priced_class].target)
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, ready) == "published"
+    normal = _read(path)
+    before = sha256(path.read_bytes()).digest()
+    output = tmp_path / "annual-cash.json"
+    capsys.readouterr()
+    options = [
+        "selection-context",
+        "--request",
+        "Inspect reported cash sources, not a candidate selection",
+        "--market",
+        "US",
+        "--scope",
+        "discover_new",
+        "--runs-path",
+        str(path),
+        "--research-asof",
+        normal["research_as_of"],
+        "--known-at",
+        normal["input_known_at"],
+        "--screening-selection-id",
+        normal["screening_selection_id"],
+        "--generation-id",
+        normal["generation_id"],
+        "--discovery-question",
+        "reported_cash_generation",
+    ]
+    assert main(options) == 3
+    assert loads(capsys.readouterr().out)["status"] == "invalid_source"
+    assert (
+        main([*options, "--screening-page", "1", "--all-screening-rows", "--out", str(output)]) == 3
+    )
+    assert loads(capsys.readouterr().out)["status"] == "invalid_source"
+    assert not output.exists()
+    assert main([*options, "--all-screening-rows", "--out", str(output)]) == 0
+    assert loads(capsys.readouterr().out)["exported_rows"] == expected_count
+    view = loads(output.read_text())
+    assert view["purpose"] == "screening_input_inspection"
+    assert view["discovery_question"] == "reported_cash_generation"
+    assert view["financial_screening_included"]
+    assert view["reported_cash_inspection_scope"] == {
+        "common_price_ready": int(priced_class == 0),
+        "financial_models_read": int(priced_class == 0),
+    }
+    assert view["subject_count"] == len(view["subjects"]) == expected_count
+    assert view["next_page"] is None
+    assert "candidates" not in view
+    for key in ("generation_id", "screening_selection_id", "selection_sha256", "price_session"):
+        assert view[key] == normal[key]
+    if expected_count:
+        (subject,) = view["subjects"]
+        assert subject["symbol"] == "GOOG"
+        assert not subject["admits_research"]
+        assert subject["financial"]["growth"]["missing"] == ["quarter_comparatives_missing"]
+        detail = subject["reported_annual_cash_generation"]
+        assert detail["period_kind"] == "annual"
+        assert (detail["period_start"], detail["period_end"]) == ("2025-10-01", "2026-09-30")
+        assert detail["amount_unit"] == "USD"
+        assert detail["scope"] == "filing_entity"
+        assert detail["source_doc_id"] == sec_fixture._filing().filing.accession
+        assert detail["companyfacts_receipt_id"] == "cf:original"
+        assert len(detail["companyfacts_body_sha256"]) == 64
+        assert detail["operating_cash_flow"] == 25
+        assert detail["capex_ppe_reported"] == 15
+        assert detail["operating_cash_flow_after_ppe"] == 10
+        assert detail["revenue_usd"] == 120
+        assert detail["revenue_concept"] == "us-gaap:Revenues"
+        assert detail["operating_margin_applicable"] is margin_applicable
+        assert detail["issuer_capitalization_usd"] is None
+        shares = detail["reported_common_shares"]
+        if margin_applicable is True:
+            assert shares["shares"] == 123_456_789
+            assert shares["measurement_date"] == "2026-10-23"
+            assert shares["filing"]["issuer_cik"] == sec_fixture._CIK
+            assert shares["filing"]["accession"] == detail["source_doc_id"]
+            assert shares["companyfacts_body_sha256"] == detail["companyfacts_body_sha256"]
+        else:
+            assert shares is None
+        if prior is None:
+            assert detail["prior"] is None
+        else:
+            assert detail["prior"]["operating_cash_flow_after_ppe"] == prior
+            assert detail["prior"]["revenue_usd"] == 100
+        # Even an available annual-cash inspection is not a formal candidate receipt.
+        with pytest.raises(ValueError, match="does not describe the selected"):
+            require_saved_us_candidate(
+                path,
+                generation_id=view["generation_id"],
+                selection_id=view["screening_selection_id"],
+                selection_sha256=view["selection_sha256"],
+                session=ready.technical.price_session,
+                known_at=datetime.now(UTC),
+                listing=(subject["primary_mic"], subject["symbol"]),
+                issuer_cik=sec_fixture._CIK,
+            )
+    after = _read(path)
+    assert after["candidates"] == normal["candidates"]
+    assert after["selection_sha256"] == normal["selection_sha256"]
+    assert sha256(path.read_bytes()).digest() == before
+
+
+def test_us_annual_cash_inspection_keeps_exact_revenue_and_capitalization_basis(tmp_path):
+    ready = _financial_input(annual_cash=True, total_cash=(25, 14))
+    ready = _with_price(ready, ready.technical.rows[0].target)
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, ready) == "published"
+    saved = read_publication(path=path, market="US")
+    assert saved is not None
+    generation = read_generation(saved.selection.generation_id, path=path, market="US")
+    assert generation is not None
+    model = generation.result("company_financials", ready.technical.rows[0].target.instrument_id)
+    assert model is not None
+    session = ready.technical.price_session
+    original = model.payload
+    good = _reported_annual_cash_detail(original, price_session=session)
+    assert good is not None
+    assert good["operating_cash_flow_after_ppe"] == 10
+
+    for key, value in (
+        ("companyfacts_receipt_id", "other:receipt"),
+        ("companyfacts_received_at", "2026-10-28T00:00:00Z"),
+        ("concept", "us-gaap:OperatingIncomeLoss"),
+        ("period_start", "2025-10-02"),
+        ("amount", "0"),
+    ):
+        changed = loads(dumps(original))
+        revenue = next(
+            r for r in changed["issuer_observations"]["periodic"] if r["metric"] == "revenue"
+        )
+        revenue["current"][key] = value
+        assert _reported_annual_cash_detail(changed, price_session=session) is None
+
+    changed = loads(dumps(original))
+    revenue = next(
+        r for r in changed["issuer_observations"]["periodic"] if r["metric"] == "revenue"
+    )
+    revenue["prior"]["companyfacts_receipt_id"] = "other:receipt"
+    result = _reported_annual_cash_detail(changed, price_session=session)
+    assert result["prior"]["operating_cash_flow_after_ppe"] == 11
+    assert result["prior"]["revenue_usd"] is None
+
+    changed = loads(dumps(original))
+    capital = {
+        "issuer_cik": sec_fixture._CIK,
+        "price_session": session.isoformat(),
+        "amount_usd": "1000",
+    }
+    changed["operands"]["capitalization"] = capital
+    result = _reported_annual_cash_detail(changed, price_session=session)
+    assert result["issuer_capitalization_usd"] == "1000"
+    capital["price_session"] = (session - timedelta(days=1)).isoformat()
+    result = _reported_annual_cash_detail(changed, price_session=session)
+    assert result["issuer_capitalization_usd"] is None
+    assert model.payload == original
 
 
 def test_financial_coverage_distinguishes_the_same_gap_before_and_after_model_binding(tmp_path):
