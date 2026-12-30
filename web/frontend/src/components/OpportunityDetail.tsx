@@ -72,15 +72,6 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
   )
 }
 
-function AssessmentPeriod({ item }: { item: OpportunityItem }) {
-  return (
-    <span className="flex flex-wrap gap-x-3 type-meta text-muted-foreground">
-      <span>評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>
-      <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
-    </span>
-  )
-}
-
 function ReportIntroduction({ item, hasEvidenceLinks }: { item: OpportunityItem; hasEvidenceLinks: boolean }) {
   const { report_context: context } = item
   return (
@@ -139,6 +130,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
   return (
     <SectionCard
       title={item.company_name ? `${item.company_name} · ${code}` : code}
+      description={<span className="type-meta">評価日 <time dateTime={item.as_of}>{item.as_of}</time></span>}
       leading={<SectorIcon ticker={item.ticker} sector={item.sector} />}
       action={link && <TradingViewButton ticker={item.ticker} link={link} />}
       padded
@@ -150,7 +142,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             <div className="grid min-w-0 gap-1">
               <h3 className="type-heading">評価の概要</h3>
               <p className="border-l-2 border-primary-action pl-3 type-heading text-lg">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</p>
-              <AssessmentPeriod item={item} />
+              <span className="type-meta text-muted-foreground">期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
             </div>
             <InfoHint label="割安評価">
               <p>{OPPORTUNITY_QUOTE_BASIS}</p>
