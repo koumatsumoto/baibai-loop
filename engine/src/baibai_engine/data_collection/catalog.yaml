@@ -110,6 +110,12 @@ sources:
     provider: boj_timeseries
     provider_series_id: IR04:DLLR2CIDBNL3
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+  boj-office-space-rental-tokyo-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_5200450001
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-real-estate-equipment-loan-balance:
     frequency: quarterly
     provider: boj_timeseries
@@ -698,6 +704,12 @@ sources:
     provider: fred_csv
     provider_series_id: SP500
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500
+  fred-sublpdrcsn:
+    frequency: quarterly
+    provider: fred_csv
+    provider_series_id: SUBLPDRCSN
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=SUBLPDRCSN
+    acquisition: on_demand
   fred-t10y3m:
     frequency: daily
     provider: fred_csv
