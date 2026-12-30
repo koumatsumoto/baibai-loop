@@ -660,8 +660,15 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     if busy or injected == "expired_before_pin":
         advance = USSecDailySource.advance_periodic_filings
 
-        def slow_filings(self, target, *, deadline, max_filings):
-            result = advance(self, target, deadline=deadline, max_filings=max_filings)
+        def slow_filings(self, target, *, deadline, max_filings, exact_listing=False):
+            assert not exact_listing
+            result = advance(
+                self,
+                target,
+                deadline=deadline,
+                max_filings=max_filings,
+                exact_listing=exact_listing,
+            )
             assert deadline == _MON_ORIGIN + timedelta(minutes=5)
             clock[0] = (
                 deadline - timedelta(seconds=1) if busy else _MON_ORIGIN + timedelta(minutes=20)
@@ -836,9 +843,12 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     real_acquire = USSecDailySource.advance_periodic_filings
     real_replay = us_market_daily.read_fixed_us_sec_financial
 
-    def simulate_filings(self, target, *, deadline, max_filings):
+    def simulate_filings(self, target, *, deadline, max_filings, exact_listing=False):
+        assert not exact_listing
         attempts.append(("filings", deadline))
-        result = real_acquire(self, target, deadline=deadline, max_filings=max_filings)
+        result = real_acquire(
+            self, target, deadline=deadline, max_filings=max_filings, exact_listing=exact_listing
+        )
         if mode in {"scheduled", "manual", "late_replay"}:
             # Model the observed acquisition demand, still fenced by the caller's deadline.
             clock[0] = min(retry + timedelta(milliseconds=256_317), deadline)
