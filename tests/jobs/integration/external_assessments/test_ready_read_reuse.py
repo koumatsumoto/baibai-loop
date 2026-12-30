@@ -309,10 +309,12 @@ def _freeze_test_cohort(store, plan, index):
     )
 
 
-def _ready_run(store, run_id, *, acknowledged=True, explicit_partial=False):
+def _ready_run(store, run_id, *, acknowledged=True, explicit_partial=False, complete=False):
     plan = replace(fixture_plan(tickers=("6758", "7203"), cohort_size=1), run_id=run_id)
     staging.save_new_plan(store, plan)
     _freeze_test_cohort(store, plan, 0)
+    if complete:
+        _freeze_test_cohort(store, plan, 1)
     prepared = prepare_plan(
         store, plan, confirmed_partial=explicit_partial, cumulative=not explicit_partial
     )
@@ -330,7 +332,7 @@ def _ready_run(store, run_id, *, acknowledged=True, explicit_partial=False):
                     "release_id": "fixture-release",
                     "release_manifest_sha256": "a" * 64,
                     "expected_pairs": len(plan.tickers),
-                    "observations": 1,
+                    "observations": 2 if complete else 1,
                     "readback": "verified",
                     "state_counts": prepared.accounting["state_counts"],
                     "bundle_receipts": {},
@@ -348,7 +350,9 @@ def _allow_parallel_ready_reads(monkeypatch, store):
 
 def test_ack_only_probes_overlap_and_keep_the_serial_selection(monkeypatch):
     store = CheckedMemoryR2Store()
-    known = [_ready_run(store, f"monex-ack-{index:02d}") for index in range(6)]
+    known = [
+        _ready_run(store, f"monex-ack-{index:02d}", complete=index % 2 == 0) for index in range(6)
+    ]
     pending_plan, pending = _ready_run(store, "monex-pending", acknowledged=False)
     mismatch_plan, mismatch = _ready_run(store, "monex-mismatch")
     del store.values[acknowledgement_key(mismatch_plan, mismatch)]
@@ -357,6 +361,8 @@ def test_ack_only_probes_overlap_and_keep_the_serial_selection(monkeypatch):
     _freeze_test_cohort(store, multi_plan, 1)
     multi = save_ready(store, prepare_plan(store, multi_plan, cumulative=True))
     _, explicit = _ready_run(store, "monex-explicit", explicit_partial=True)
+    extra_ack_plan, _ = _ready_run(store, "monex-extra-ack")
+    store.store_object(prefix(extra_ack_plan.run_id) + "/ack-" + "e" * 64 + ".json", b"{}")
     terminal_plan, _ = _ready_run(store, "monex-terminal")
     store.store_object(prefix(terminal_plan.run_id) + "/published.json", terminal(terminal_plan))
     bad_ack_plan, bad_ack = _ready_run(store, "monex-invalid-ack")
@@ -411,6 +417,7 @@ def test_ack_only_probes_overlap_and_keep_the_serial_selection(monkeypatch):
     assert all(not key.endswith("/published.json") for key in worker_reads)
     assert prefix(pending_plan.run_id) + "/plan.json" not in worker_reads
     assert prefix(multi_plan.run_id) + "/plan.json" not in worker_reads
+    assert prefix(extra_ack_plan.run_id) + "/plan.json" not in worker_reads
     assert prefix(terminal_plan.run_id) + "/plan.json" not in worker_reads
     for plan, reference in known:
         for key in (
@@ -451,7 +458,7 @@ def test_ack_probe_defers_disappearing_ready_to_actual_late_terminal(monkeypatch
     assert store.put_keys == []
 
 
-@pytest.mark.parametrize("kind", ["denied", "stop", "cas"])
+@pytest.mark.parametrize("kind", ["denied", "stop", "cas", "hard"])
 def test_ack_probe_stops_admission_and_preserves_the_original_failure(monkeypatch, kind):
     store = CheckedMemoryR2Store()
     known = [_ready_run(store, f"monex-probe-{index:02d}") for index in range(8)]
@@ -460,6 +467,7 @@ def test_ack_probe_stops_admission_and_preserves_the_original_failure(monkeypatc
         "denied": R2Error("synthetic refusal", http_status=403),
         "stop": R2OperationStopped("synthetic stop", http_status=429),
         "cas": LakeCASConflict("synthetic conflict"),
+        "hard": RuntimeError("synthetic unclassified failure"),
     }[kind]
     stopped, earlier_admitted = Event(), Event()
     _allow_parallel_ready_reads(monkeypatch, store)

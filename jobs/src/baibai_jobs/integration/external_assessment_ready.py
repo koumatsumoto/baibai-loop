@@ -460,7 +460,9 @@ def available_ready(store: ReceiptStore) -> tuple[list[dict[str, str]], list[dic
         probes = [
             (run_id, keys)
             for run_id, keys in runs
-            if len(keys) == 1 and acknowledgements.get(run_id) and run_id not in terminal_runs
+            if len(keys) == 1
+            and len(acknowledgements.get(run_id, set())) == 1
+            and run_id not in terminal_runs
         ]
         stopped = Event()
 
@@ -488,6 +490,9 @@ def available_ready(store: ReceiptStore) -> tuple[list[dict[str, str]], list[dic
                 raise
             except (LakePublishError, ValueError, KeyError, TypeError) as error:
                 return True, {"run_id": run_id, "reason": type(error).__name__}
+            except BaseException:
+                stopped.set()
+                raise
 
         # Join all admitted reads before any potentially heavier serial scan.
         # A deferred worker is not a failure and cannot mask the original
