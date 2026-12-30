@@ -31,8 +31,8 @@ def parse(monkeypatch, content):
             self.pages = [Page()]
 
     monkeypatch.setattr(subject, "PdfReader", Reader)
-    return subject.extract_completed_conversion(
-        b"%PDF-synthetic", source_url=URL, received_at=CLOCK, as_of=CLOCK.date()
+    return subject.extract_capital_action_observation(
+        b"%PDF-synthetic", source_url=URL, received_at=CLOCK, as_of=CLOCK.date(), known_at=CLOCK
     )
 
 
@@ -121,11 +121,12 @@ def parse_subsequent(monkeypatch, fixture, *, texts=None, as_of=date(2026, 11, 1
             self.pages = [Page(text) for text in (fixture["texts"] if texts is None else texts)]
 
     monkeypatch.setattr(subject, "PdfReader", Reader)
-    return subject.extract_completed_conversion(
+    return subject.extract_capital_action_observation(
         b"%PDF-synthetic-excerpts",
         source_url=fixture["source_url"],
         received_at=datetime(2026, 11, 12, 12, tzinfo=UTC),
         as_of=as_of,
+        known_at=datetime(2026, 11, 12, 12, tzinfo=UTC),
     )
 
 

@@ -185,19 +185,6 @@ def _capital_pdf_texts(content: bytes) -> list[str]:
         return []
 
 
-def extract_completed_conversion(
-    content: bytes, *, source_url: str, received_at: datetime, as_of: date
-) -> CapitalAction | None:
-    """Read explicit completed totals, never plans or inferred treasury balances."""
-    return _extract_completed_conversion(
-        content,
-        texts=_capital_pdf_texts(content),
-        source_url=source_url,
-        received_at=received_at,
-        as_of=as_of,
-    )
-
-
 def _extract_completed_conversion(
     content: bytes, *, texts: Sequence[str], source_url: str, received_at: datetime, as_of: date
 ) -> CapitalAction | None:
@@ -372,21 +359,6 @@ def _completed_issue_delta(
     if not end < paid <= published or not 0 < amount <= 2**53:
         return None
     return amount, end, paid, published
-
-
-def extract_completed_ordinary_issue(
-    content: bytes, *, source_url: str, received_at: datetime, as_of: date
-) -> CompletedOrdinaryIssueDelta | None:
-    """Read a completed ordinary issue delta with a separately measured period end."""
-    if not content.startswith(b"%PDF-") or len(content) > 16 * 1024 * 1024:
-        return None
-    return _extract_completed_ordinary_issue(
-        content,
-        texts=_capital_pdf_texts(content),
-        source_url=source_url,
-        received_at=received_at,
-        as_of=as_of,
-    )
 
 
 def _extract_completed_ordinary_issue(
