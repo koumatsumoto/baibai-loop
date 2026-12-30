@@ -208,19 +208,19 @@ function NewLoanRate({ observation }: { observation: NonNullable<MarketObservati
 }
 
 const US_BANK_DELINQUENCY_LABELS = {
-  'fred-drblacbs': '企業向け貸出',
+  'fred-drblacbs': '商工業向け貸出',
   'fred-drcclacbs': 'クレジットカード貸出',
 } as const
 
 export function StrategyUsBankDelinquencyCard({ observation }: { observation: UsBankDelinquencyObservation }) {
   return <SectionCard title="米国銀行貸出の延滞" hint={<div className="grid gap-2">
-    <p>FRBの全商業銀行の季節調整済み四半期期末値。30日以上延滞して利息計上中の貸出と、利息非計上の貸出が、それぞれの貸出残高に占める割合です。企業向けとクレジットカードは貸出の母集団が異なります。</p>
+    <p>FRBの全商業銀行の季節調整済み四半期期末値。30日以上延滞して利息計上中の貸出と、利息非計上の貸出が、それぞれの貸出残高に占める割合です。商工業向け貸出（C&amp;I）は不動産貸出などを含む企業向け貸出全体ではなく、クレジットカードと母集団が異なります。</p>
     <p>前年同期差は同じ実受領版の原値で計算し、表示時に丸めています。欠測・異なる受領版は線をつなぎません。民間貸出全体・個社の信用リスクや将来の景気の予測ではありません。</p>
     {observation.series.map(item => {
       const point = item.points.at(-1)
       return point && <p key={item.series_id}>{US_BANK_DELINQUENCY_LABELS[item.series_id]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time>。</p>
     })}
-    <p>出典：<a className="underline" href="https://www.federalreserve.gov/releases/chargeoff/delallsa.htm" target="_blank" rel="noreferrer">FRB</a>・FRED（<a className="underline" href="https://fred.stlouisfed.org/series/DRBLACBS" target="_blank" rel="noreferrer">企業向け</a>・<a className="underline" href="https://fred.stlouisfed.org/series/DRCCLACBS" target="_blank" rel="noreferrer">カード</a>）。保存受領は初回公表時刻ではありません。</p>
+    <p>出典：<a className="underline" href="https://www.federalreserve.gov/releases/chargeoff/delallsa.htm" target="_blank" rel="noreferrer">FRB</a>・FRED（<a className="underline" href="https://fred.stlouisfed.org/series/DRBLACBS" target="_blank" rel="noreferrer">商工業向け</a>・<a className="underline" href="https://fred.stlouisfed.org/series/DRCCLACBS" target="_blank" rel="noreferrer">カード</a>）。保存受領は初回公表時刻ではありません。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-3">
       <div className="grid grid-cols-2 gap-3">
