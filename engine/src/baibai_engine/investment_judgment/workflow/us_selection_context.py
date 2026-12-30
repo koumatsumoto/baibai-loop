@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.generation.query import (
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
+    SecReportedBalanceFacts,
     SecReportedDuration,
     SecRevenueAmbiguity,
     SecRevenueConcept,
@@ -40,6 +41,8 @@ from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 _PAGE_SIZE = 24
 _NY = ZoneInfo("America/New_York")
 _ISSUER = TypeAdapter(SecIssuerFinancialObservations)
+_BALANCE = TypeAdapter(SecReportedBalanceFacts)
+_CASH_COMPARISONS = TypeAdapter(tuple[SecStatementComparison, ...])
 _OPERANDS = TypeAdapter(USFinancialOperands)
 _REVENUE_CONCEPT: TypeAdapter[SecRevenueConcept] = TypeAdapter(SecRevenueConcept)
 _CANDIDATE_MODEL_IDS = ("technical_analysis", "company_financials")
@@ -347,6 +350,16 @@ _CASH_PAYMENT_ROLES = (
 )
 
 
+def _same_companyfacts_capture(
+    left: SecIssuerUsdObservation, right: SecIssuerUsdObservation
+) -> bool:
+    return (
+        left.companyfacts_receipt_id == right.companyfacts_receipt_id
+        and left.companyfacts_body_sha256 == right.companyfacts_body_sha256
+        and left.companyfacts_received_at == right.companyfacts_received_at
+    )
+
+
 def _reported_cash_fact_amount(
     fact: object,
     period: SecReportedDuration,
@@ -358,8 +371,7 @@ def _reported_cash_fact_amount(
         not isinstance(fact, SecIssuerUsdObservation)
         or fact.concept != concept
         or (fact.period_start, fact.period_end) != (period.start, period.end)
-        or fact.companyfacts_receipt_id != source.companyfacts_receipt_id
-        or fact.companyfacts_body_sha256 != source.companyfacts_body_sha256
+        or not _same_companyfacts_capture(fact, source)
         or fact.filing != source.filing
         or not fact.amount.is_finite()
         or fact.amount != fact.amount.to_integral_value()
@@ -376,31 +388,38 @@ def _reported_cash_amounts(
     source: SecIssuerUsdObservation,
     kind: str,
     concept: str,
-) -> dict[str, int] | None:
+    partial: bool = False,
+) -> dict[str, int | None] | None:
     operating = _reported_cash_fact_amount(
         ocf, period, source=source, concept="us-gaap:NetCashProvidedByUsedInOperatingActivities"
     )
     acquisition = _reported_cash_fact_amount(paid, period, source=source, concept=concept)
-    if operating is None or acquisition is None or acquisition < 0:
+    if acquisition is not None and acquisition < 0:
+        acquisition = None
+    if not partial and (operating is None or acquisition is None):
         return None
     return {
         "operating_cash_flow": operating,
         f"capex_{kind}_reported": acquisition,
-        f"operating_cash_flow_after_{kind}": operating - acquisition,
+        f"operating_cash_flow_after_{kind}": (
+            operating - acquisition if operating is not None and acquisition is not None else None
+        ),
     }
 
 
 def _software_development_cash_facts(
-    issuer: SecIssuerFinancialObservations,
+    comparisons: tuple[SecStatementComparison, ...],
+    *,
+    issuer_cik: str,
+    accession: str,
+    report_end: date,
 ) -> dict[str, object] | None:
     """Keep the directly reported investing outlay, not a third partial FCF subtotal."""
-    if not isinstance(issuer.periodic, tuple):
-        return None
-    rows = [r for r in issuer.periodic if r.metric == "software_development_cash_paid"]
+    rows = [r for r in comparisons if r.metric == "software_development_cash_paid"]
     if len(rows) != 1:
         return None
     row = rows[0]
-    if row.current_period.end != issuer.periodic_period_end:
+    if row.current_period.end != report_end:
         return None
     concept = "us-gaap:PaymentsToDevelopSoftware"
     source: SecIssuerUsdObservation | None = None
@@ -412,14 +431,9 @@ def _software_development_cash_facts(
         if (
             not isinstance(fact, SecIssuerUsdObservation)
             or not fact.companyfacts_receipt_id
-            or (fact.filing.issuer_cik, fact.filing.accession)
-            != (issuer.issuer_cik, issuer.periodic_accession)
+            or (fact.filing.issuer_cik, fact.filing.accession) != (issuer_cik, accession)
             or row.basis != ("annual" if fact.filing.form == "10-K" else "year_to_date")
             or (label == "prior" and period.end >= row.current_period.start)
-            or (
-                source is not None
-                and fact.companyfacts_received_at != source.companyfacts_received_at
-            )
         ):
             continue
         amount = _reported_cash_fact_amount(fact, period, source=source or fact, concept=concept)
@@ -435,8 +449,8 @@ def _software_development_cash_facts(
     if source is None:
         return None
     return {
-        "source_doc_id": issuer.periodic_accession,
-        "issuer_cik": issuer.issuer_cik,
+        "source_doc_id": accession,
+        "issuer_cik": issuer_cik,
         "period_kind": row.basis,
         "scope": source.scope,
         "amount_unit": source.unit,
@@ -472,62 +486,284 @@ def reported_issuer_cash_notes(payload: dict[str, JsonValue]) -> dict[str, objec
     return _reported_issuer_cash_notes(issuer) if issuer is not None else {}
 
 
-def _reported_issuer_cash_notes(issuer: SecIssuerFinancialObservations) -> dict[str, object]:
-    if not isinstance(issuer.periodic, tuple) or not issuer.periodic_accession:
-        return {}
+def _reported_cash_payment_note(
+    comparisons: tuple[SecStatementComparison, ...],
+    *,
+    issuer_cik: str,
+    accession: str,
+    report_end: date,
+    kind: str,
+    concept: str,
+    interpretation: str,
+    partial: bool = False,
+    source: SecIssuerUsdObservation | None = None,
+) -> dict[str, object] | None:
+    """Reuse a single filing/period binding for selected, preceding, and partial cash notes."""
+    flows = [
+        row for row in comparisons if row.metric in ("operating_cash_flow", f"{kind}_cash_paid")
+    ]
+    if len(flows) != 2:
+        return None
+    rows: dict[str, SecStatementComparison] = {row.metric: row for row in flows}
+    cash, paid = rows.get("operating_cash_flow"), rows.get(f"{kind}_cash_paid")
+    if cash is None or paid is None or cash.basis != paid.basis:
+        return None
+    period = cash.current_period
+    if source is None and isinstance(cash.current, SecIssuerUsdObservation):
+        source = cash.current
+    if (
+        paid.current_period != period
+        or period.end != report_end
+        or source is None
+        or not source.companyfacts_receipt_id
+        or (source.filing.issuer_cik, source.filing.accession) != (issuer_cik, accession)
+        or cash.basis != ("annual" if source.filing.form == "10-K" else "year_to_date")
+    ):
+        return None
+    current = _reported_cash_amounts(
+        cash.current,
+        paid.current,
+        period,
+        source=source,
+        kind=kind,
+        concept=concept,
+        partial=partial,
+    )
+    if current is None:
+        return None
+    result: dict[str, object] = {
+        "source_doc_id": accession,
+        "issuer_cik": issuer_cik,
+        "period_kind": cash.basis,
+        "period_start": period.start.isoformat(),
+        "period_end": period.end.isoformat(),
+        "scope": source.scope,
+        "amount_unit": source.unit,
+        **current,
+        "interpretation": interpretation,
+    }
+    prior_period = cash.prior_period
+    if prior_period == paid.prior_period and prior_period.end < period.start:
+        prior = _reported_cash_amounts(
+            cash.prior,
+            paid.prior,
+            prior_period,
+            source=source,
+            kind=kind,
+            concept=concept,
+            partial=partial,
+        )
+        if prior is not None:
+            result["prior"] = {
+                "period_start": prior_period.start.isoformat(),
+                "period_end": prior_period.end.isoformat(),
+                **prior,
+            }
+    return result
+
+
+def _reported_period_cash_notes(
+    comparisons: tuple[SecStatementComparison, ...],
+    *,
+    issuer_cik: str,
+    accession: str,
+    report_end: date,
+) -> dict[str, object]:
+    """One reported duration's cash facts, never mixed with another filing."""
     notes: dict[str, object] = {}
     for kind, concept, interpretation in _CASH_PAYMENT_ROLES:
-        payment_metric = f"{kind}_cash_paid"
-        flows = [r for r in issuer.periodic if r.metric in ("operating_cash_flow", payment_metric)]
-        if len(flows) != 2:
-            continue
-        rows: dict[str, SecStatementComparison] = {row.metric: row for row in flows}
-        cash, paid = rows.get("operating_cash_flow"), rows.get(payment_metric)
-        if cash is None or paid is None or cash.basis != paid.basis:
-            continue
-        period = cash.current_period
-        ocf = cash.current
-        if (
-            paid.current_period != period
-            or period.end != issuer.periodic_period_end
-            or not isinstance(ocf, SecIssuerUsdObservation)
-            or not ocf.companyfacts_receipt_id
-            or ocf.filing.issuer_cik != issuer.issuer_cik
-            or ocf.filing.accession != issuer.periodic_accession
-            or cash.basis != ("annual" if ocf.filing.form == "10-K" else "year_to_date")
+        if data := _reported_cash_payment_note(
+            comparisons,
+            issuer_cik=issuer_cik,
+            accession=accession,
+            report_end=report_end,
+            kind=kind,
+            concept=concept,
+            interpretation=interpretation,
         ):
-            continue
-        current = _reported_cash_amounts(
-            ocf, paid.current, period, source=ocf, kind=kind, concept=concept
-        )
-        if current is None:
-            continue
-        result: dict[str, object] = {
-            "source_doc_id": issuer.periodic_accession,
-            "issuer_cik": issuer.issuer_cik,
-            "period_kind": cash.basis,
-            "period_start": period.start.isoformat(),
-            "period_end": period.end.isoformat(),
-            "scope": ocf.scope,
-            "amount_unit": ocf.unit,
-            **current,
-            "interpretation": interpretation,
-        }
-        prior_period = cash.prior_period
-        if prior_period == paid.prior_period and prior_period.end < period.start:
-            prior = _reported_cash_amounts(
-                cash.prior, paid.prior, prior_period, source=ocf, kind=kind, concept=concept
-            )
-            if prior is not None:
-                result["prior"] = {
-                    "period_start": prior_period.start.isoformat(),
-                    "period_end": prior_period.end.isoformat(),
-                    **prior,
-                }
-        notes[f"reported_cash_after_{kind}"] = result
-    if software := _software_development_cash_facts(issuer):
+            notes[f"reported_cash_after_{kind}"] = data
+    if software := _software_development_cash_facts(
+        comparisons, issuer_cik=issuer_cik, accession=accession, report_end=report_end
+    ):
         notes["reported_software_development_cash_facts"] = software
     return notes
+
+
+def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str, object] | None:
+    """Expose the same pinned report-end evidence, not a debt or cash calculation."""
+    balance = issuer.reported_balance_facts
+    if (
+        balance is None
+        or balance.measurement_date != issuer.periodic_period_end
+        or (balance.filing.issuer_cik, balance.filing.accession)
+        != (issuer.issuer_cik, issuer.periodic_accession)
+        or (
+            balance.publicly_observed_by.issuer_cik,
+            balance.publicly_observed_by.accession,
+            balance.publicly_observed_by.report_end,
+        )
+        != (issuer.issuer_cik, issuer.periodic_accession, issuer.periodic_period_end)
+        or not balance.companyfacts_receipt_id
+        or len({row.concept for row in balance.facts}) != len(balance.facts)
+        or not balance.facts
+        or any(
+            not row.amount.is_finite() or row.amount < 0 or not row.fact_paths
+            for row in balance.facts
+        )
+    ):
+        return None
+    return {
+        **_BALANCE.dump_python(balance, mode="json"),
+        "interpretation": (
+            "同じ提出書・報告日の発行体全体の原値だけ。未確認はゼロではない。"
+            "長期債務とリースの包含関係、その他の短期資金、担保・資金使途・満期は原表で確認。"
+            "総債務、純現金、利用可能現金、普通株主への分配余力は推定しない。"
+        ),
+    }
+
+
+def _latest_quarter_source(
+    issuer: SecIssuerFinancialObservations,
+) -> SecIssuerUsdObservation | None:
+    if not isinstance(issuer.periodic, tuple):
+        return None
+    return next(
+        (
+            row.current
+            for row in issuer.periodic
+            if isinstance(row.current, SecIssuerUsdObservation)
+            and row.current.filing.form in {"10-Q", "10-Q/A"}
+            and (
+                row.current.filing.issuer_cik,
+                row.current.filing.accession,
+                row.current.period_end,
+            )
+            == (issuer.issuer_cik, issuer.periodic_accession, issuer.periodic_period_end)
+            and (row.current.period_start, row.current.period_end)
+            == (row.current_period.start, row.current_period.end)
+            and row.current.companyfacts_receipt_id
+        ),
+        None,
+    )
+
+
+def _preceding_annual_scope(
+    issuer: SecIssuerFinancialObservations,
+) -> tuple[tuple[SecStatementComparison, ...], str, date] | None:
+    annual = issuer.preceding_annual_cash
+    if not annual or not isinstance(issuer.periodic, tuple):
+        return None
+    ytd = {
+        row.current_period
+        for row in issuer.periodic
+        if row.basis == "year_to_date" and row.current_period.end == issuer.periodic_period_end
+    }
+    if len(ytd) != 1:
+        return None
+    (latest_ytd,) = ytd
+    report_end = annual[0].current_period.end
+    if (latest_ytd.start - report_end).days != 1:
+        return None
+
+    source: SecIssuerUsdObservation | None = None
+    for row in annual:
+        if row.basis != "annual" or row.current_period.end != report_end:
+            return None
+        for fact, period in ((row.current, row.current_period), (row.prior, row.prior_period)):
+            if not isinstance(fact, SecIssuerUsdObservation):
+                continue
+            witness = fact.publicly_observed_by
+            if (
+                fact.filing.issuer_cik != issuer.issuer_cik
+                or fact.filing.form != "10-K"
+                or fact.filing.accession == issuer.periodic_accession
+                or (fact.period_start, fact.period_end) != (period.start, period.end)
+                or not fact.companyfacts_receipt_id
+                or witness is None
+                or (witness.issuer_cik, witness.accession, witness.report_end)
+                != (issuer.issuer_cik, fact.filing.accession, report_end)
+                or (
+                    source is not None
+                    and (
+                        source.filing != fact.filing or not _same_companyfacts_capture(fact, source)
+                    )
+                )
+            ):
+                return None
+            source = source or fact
+    latest_source = _latest_quarter_source(issuer)
+    if source is None or (
+        latest_source is not None and not _same_companyfacts_capture(source, latest_source)
+    ):
+        return None
+    return annual, source.filing.accession, report_end
+
+
+def _reported_issuer_cash_notes(issuer: SecIssuerFinancialObservations) -> dict[str, object]:
+    if (
+        not isinstance(issuer.periodic, tuple)
+        or not issuer.periodic_accession
+        or issuer.periodic_period_end is None
+    ):
+        return {}
+    notes = _reported_period_cash_notes(
+        issuer.periodic,
+        issuer_cik=issuer.issuer_cik,
+        accession=issuer.periodic_accession,
+        report_end=issuer.periodic_period_end,
+    )
+    if balance := _reported_balance_facts(issuer):
+        notes["reported_balance_facts"] = balance
+    if preceding := _preceding_annual_scope(issuer):
+        annual, accession, report_end = preceding
+        earlier = _reported_period_cash_notes(
+            annual, issuer_cik=issuer.issuer_cik, accession=accession, report_end=report_end
+        )
+        if earlier:
+            notes["reported_preceding_annual_cash"] = earlier
+    return notes
+
+
+def _reported_cash_source(source: SecIssuerUsdObservation) -> dict[str, object]:
+    return {
+        "companyfacts_receipt_id": source.companyfacts_receipt_id,
+        "companyfacts_body_sha256": source.companyfacts_body_sha256,
+        "companyfacts_received_at": source.companyfacts_received_at.isoformat(),
+        "filing_accepted_at": source.filing.accepted_at.isoformat(),
+        **(
+            {
+                "public_index_observed_at": source.publicly_observed_by.observed_at.isoformat(),
+                "public_index_receipt_id": source.publicly_observed_by.receipt_id,
+            }
+            if source.publicly_observed_by is not None
+            else {}
+        ),
+    }
+
+
+def _reported_latest_ytd(issuer: SecIssuerFinancialObservations) -> dict[str, object] | None:
+    """Current cumulative raw facts, independent of preceding annual cash generation."""
+    if (
+        not isinstance(issuer.periodic, tuple)
+        or issuer.periodic_period_end is None
+        or (source := _latest_quarter_source(issuer)) is None
+    ):
+        return None
+    kind, concept, interpretation = _CASH_PAYMENT_ROLES[0]
+    note = _reported_cash_payment_note(
+        issuer.periodic,
+        issuer_cik=issuer.issuer_cik,
+        accession=source.filing.accession,
+        report_end=issuer.periodic_period_end,
+        kind=kind,
+        concept=concept,
+        interpretation=interpretation,
+        partial=True,
+        source=source,
+    )
+    if note is None:
+        return None
+    return {**note, **_reported_cash_source(source)}
 
 
 def _reported_revenue(
@@ -540,9 +776,62 @@ def _reported_revenue(
     except ValidationError:
         return None
     amount = _reported_cash_fact_amount(fact, period, source=source, concept=concept)
-    if amount is None or fact.companyfacts_received_at != source.companyfacts_received_at:
+    if amount is None:
         return None
     return {"revenue_usd": amount, "revenue_concept": concept}
+
+
+_SUPPLEMENTAL_CASH_CONCEPTS = {
+    "operating_cash_flow_continuing_operations": (
+        "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+    ),
+    "other_productive_assets_cash_paid": "us-gaap:PaymentsToAcquireOtherProductiveAssets",
+    "software_development_cash_paid": "us-gaap:PaymentsToDevelopSoftware",
+    "share_based_compensation_non_cash": "us-gaap:ShareBasedCompensation",
+}
+
+
+def _reported_supplemental_cash_facts(
+    comparisons: tuple[SecStatementComparison, ...],
+    *,
+    cash: SecStatementComparison,
+    source: SecIssuerUsdObservation,
+    role: str,
+) -> dict[str, object] | None:
+    """Show the already reported same-period typed rows without further arithmetic."""
+    selected = []
+    for metric, concept in _SUPPLEMENTAL_CASH_CONCEPTS.items():
+        rows = [row for row in comparisons if row.metric == metric]
+        if len(rows) != 1:
+            continue
+        (row,) = rows
+        if (row.basis, row.current_period, row.prior_period) != (
+            cash.basis,
+            cash.current_period,
+            cash.prior_period,
+        ):
+            continue
+        confirmed = [
+            (fact, period)
+            for fact, period in ((row.current, row.current_period), (row.prior, row.prior_period))
+            if isinstance(fact, SecIssuerUsdObservation)
+        ]
+        if not confirmed or any(
+            fact.concept != concept
+            or (fact.period_start, fact.period_end) != (period.start, period.end)
+            or fact.filing != source.filing
+            or not _same_companyfacts_capture(fact, source)
+            or not fact.amount.is_finite()
+            for fact, period in confirmed
+        ):
+            continue
+        selected.append(row)
+    if not selected:
+        return None
+    return {
+        "source_role": role,
+        "rows": _CASH_COMPARISONS.dump_python(tuple(selected), mode="json"),
+    }
 
 
 def _reported_annual_cash_detail(
@@ -557,9 +846,21 @@ def _reported_annual_cash_detail(
         return None
     if operands.common_stock is not True or operands.issuer_cik != issuer.issuer_cik:
         return None
+    if any(row.basis == "annual" for row in issuer.periodic):
+        comparisons = issuer.periodic
+        accession = issuer.periodic_accession
+        report_end = issuer.periodic_period_end
+        role = "selected_annual"
+    elif (preceding := _preceding_annual_scope(issuer)) is not None:
+        comparisons, accession, report_end = preceding
+        role = "preceding_annual"
+    else:
+        return None
+    if not accession or report_end is None:
+        return None
     rows = [
         r
-        for r in issuer.periodic
+        for r in comparisons
         if r.metric in ("operating_cash_flow", "ppe_cash_paid", "revenue") and r.basis == "annual"
     ]
     if len(rows) != 3:
@@ -579,13 +880,21 @@ def _reported_annual_cash_detail(
         or revenue.current_period != period
         or not isinstance(source, SecIssuerUsdObservation)
         or not isinstance(paid.current, SecIssuerUsdObservation)
-        or paid.current.companyfacts_received_at != source.companyfacts_received_at
     ):
         return None
     reported = _reported_revenue(revenue.current, period, source=source)
     if reported is None or not isinstance(amount := reported["revenue_usd"], int) or amount <= 0:
         return None
-    detail = _reported_issuer_cash_notes(issuer).get("reported_cash_after_ppe")
+    kind, concept, interpretation = _CASH_PAYMENT_ROLES[0]
+    detail = _reported_cash_payment_note(
+        comparisons,
+        issuer_cik=issuer.issuer_cik,
+        accession=accession,
+        report_end=report_end,
+        kind=kind,
+        concept=concept,
+        interpretation=interpretation,
+    )
     if not isinstance(detail, dict) or detail.get("period_kind") != "annual":
         return None
     net = detail.get("operating_cash_flow_after_ppe")
@@ -598,9 +907,6 @@ def _reported_annual_cash_detail(
         and prior_period.fits_regular_fiscal_year
         and isinstance(cash.prior, SecIssuerUsdObservation)
         and isinstance(paid.prior, SecIssuerUsdObservation)
-        and cash.prior.companyfacts_received_at
-        == paid.prior.companyfacts_received_at
-        == source.companyfacts_received_at
     ):
         prior_revenue = (
             _reported_revenue(revenue.prior, prior_period, source=source)
@@ -627,14 +933,20 @@ def _reported_annual_cash_detail(
         if shares is not None and shares.filing.issuer_cik == issuer.issuer_cik
         else None
     )
+    balance = _reported_balance_facts(issuer)
+    supplemental = _reported_supplemental_cash_facts(
+        comparisons, cash=cash, source=source, role=role
+    )
     return {
         **detail,
         **reported,
+        "annual_source_role": role,
         "prior": prior,
         "reported_common_shares": reported_shares,
-        "companyfacts_receipt_id": source.companyfacts_receipt_id,
-        "companyfacts_body_sha256": source.companyfacts_body_sha256,
-        "companyfacts_received_at": source.companyfacts_received_at.isoformat(),
+        **({"latest_ytd": _reported_latest_ytd(issuer)} if role == "preceding_annual" else {}),
+        **({"reported_balance_facts": balance} if balance is not None else {}),
+        **({"reported_supplemental_cash_facts": supplemental} if supplemental is not None else {}),
+        **_reported_cash_source(source),
         "operating_margin_applicable": operands.operating_margin_applicable,
         "issuer_capitalization_usd": capitalization,
     }

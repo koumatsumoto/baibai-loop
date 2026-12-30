@@ -347,6 +347,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v39", "Common Stock", True),
         (":recipe:native-fiscal-v40", "Common Stock", True),
         (":recipe:native-fiscal-v42", "Common Stock", True),
+        (":recipe:native-fiscal-v43", "Common Stock", True),
     ],
     ids=[
         "legacy",
@@ -361,6 +362,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         "v39-nyse-cover",
         "v40-operating-interest-revenue",
         "v42-supplemental-cash",
+        "v43-share-based-compensation",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
@@ -394,7 +396,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v43"
+    assert result.reference == bundle + ":recipe:native-fiscal-v44"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -1367,8 +1369,16 @@ def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invali
     target, originals, monkeypatch, fault, state
 ):
     store, period, _, cutoff = originals
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    years = [
+        point for point in gaap["OperatingIncomeLoss"]["units"]["USD"] if point["form"] == "10-K"
+    ]
+    gaap["NetCashProvidedByUsedInOperatingActivities"] = {"units": {"USD": years}}
+    _replace_companyfacts(store, period.filing.issuer_cik, facts, cutoff)
     before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert before is not None
+    assert before.sec.by_issuer[period.filing.issuer_cik].preceding_annual_cash is not None
     assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
     observed = cutoff + timedelta(minutes=1)
     _observe_amendment(store, period.report_end, received_at=observed, form="10-Q/A")
@@ -1409,7 +1419,17 @@ def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invali
     )
     assert after is not None
     assert after.sec.by_issuer[cik].periodic == state
+    assert after.sec.by_issuer[cik].preceding_annual_cash is None
     assert not after.operands_by_instrument
+    projected = project_us_listing_financials(
+        "us:alpaca:class-c",
+        ("XNAS", "GOOG"),
+        price_session=target.listing.slice.session,
+        cutoff=observed,
+        sec=after.sec,
+        operands_by_instrument=after.operands_by_instrument,
+    )
+    assert "preceding_annual_cash" not in projected.model.payload["issuer_observations"]
     assert (reader.incomplete_sec_replay_base(after.reference) is not None) == (fault == "index_io")
 
 
@@ -1451,6 +1471,92 @@ def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
     assert output.available_at == observed_at
     actual_ttm = None if output.annual is None else output.annual.amount_usd
     assert actual_ttm == ttm_expected
+
+
+@pytest.mark.parametrize(
+    ("has_cover", "amended_end", "retained_after"),
+    [
+        (True, date(2025, 12, 31), False),
+        (False, date(2025, 12, 31), False),
+        (True, date(2024, 12, 31), True),
+    ],
+)
+def test_native_replay_preceding_cash_and_current_balance_are_separate(
+    target, originals, has_cover, amended_end, retained_after
+):
+    store, period, _, cutoff = originals
+    cik = period.filing.issuer_cik
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    years = [point for point in operating if point["form"] == "10-K"]
+    assert len(years) == 2
+    gaap["Revenues"]["units"]["USD"].extend(
+        {**point, "val": amount} for point, amount in zip(years, (1200, 1000), strict=True)
+    )
+    for tag, amounts in (
+        ("NetCashProvidedByUsedInOperatingActivities", (100, 90)),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", (25, 20)),
+        ("ShareBasedCompensation", (70, 60)),
+    ):
+        gaap[tag] = {
+            "units": {
+                "USD": [{**point, "val": val} for point, val in zip(years, amounts, strict=True)]
+            }
+        }
+    gaap["CashAndCashEquivalentsAtCarryingValue"] = {
+        "units": {
+            "USD": [
+                {
+                    "accn": period.filing.accession,
+                    "form": "10-Q",
+                    "end": str(period.report_end),
+                    "val": 8,
+                },
+                {"accn": years[0]["accn"], "form": "10-K", "end": years[0]["end"], "val": 80},
+            ]
+        }
+    }
+    _replace_companyfacts(store, cik, facts, cutoff)
+    if not has_cover:
+        saved = read_sec_intake_current(store)
+        refs = saved.checkpoint.issuers[cik]
+        filings = dict(refs.filings)
+        filings[period.filing.accession] = filings[period.filing.accession].model_copy(
+            update={"cover": None}
+        )
+        checkpoint = saved.checkpoint.model_copy(
+            update={"issuers": {cik: refs.model_copy(update={"filings": filings})}}
+        )
+        write_sec_intake_current(store, checkpoint, previous=saved)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    issuer = before.sec.by_issuer[cik]
+    assert issuer.periodic_accession == period.filing.accession
+    assert issuer.preceding_annual_cash is not None
+    cash = next(row for row in issuer.preceding_annual_cash if row.metric == "operating_cash_flow")
+    assert (cash.current.amount, cash.prior.amount) == (100, 90)
+    assert cash.current.filing.accession == years[0]["accn"] != issuer.periodic_accession
+    assert issuer.reported_balance_facts.measurement_date == period.report_end
+    assert issuer.reported_balance_facts.facts[0].amount == 8
+    assert (
+        issuer.reported_balance_facts.companyfacts_body_sha256
+        == cash.current.companyfacts_body_sha256
+    )
+    assert bool(before.operands_by_instrument) is has_cover
+    if has_cover:
+        assert before.operands_by_instrument["us:alpaca:class-c"].annual.amount_usd == 140
+
+    changed_at = cutoff + timedelta(minutes=1)
+    _observe_amendment(store, amended_end, received_at=changed_at)
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=changed_at, previous_reference=before.reference
+    )
+    assert after is not None
+    current = after.sec.by_issuer[cik]
+    assert current.periodic_accession == issuer.periodic_accession
+    assert current.reported_balance_facts.facts[0].amount == 8
+    assert (current.preceding_annual_cash is not None) is retained_after
 
 
 def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(target, originals):
@@ -1835,7 +1941,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v43")
+    assert result.reference.endswith(":recipe:native-fiscal-v44")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":

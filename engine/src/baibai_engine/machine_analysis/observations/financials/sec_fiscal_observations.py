@@ -11,11 +11,15 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecCompanyFactsCapture,
     SecComparativeResult,
     SecFilingWitness,
+    SecIssuerUsdObservation,
     SecPublicFilingObservation,
+    SecReportedBalanceFacts,
     SecReportedCommonShares,
     SecReportedDuration,
+    SecStatementComparison,
     observe_sec_annual_comparatives,
     observe_sec_comparatives,
+    observe_sec_reported_balance_facts,
     observe_sec_reported_common_shares,
 )
 
@@ -91,6 +95,66 @@ class SecIssuerFinancialObservations:
 
     year_end_release: SecYearEndRelease | None = None
     reported_common_shares: SecReportedCommonShares | None = None
+    reported_balance_facts: SecReportedBalanceFacts | None = None
+    preceding_annual_cash: tuple[SecStatementComparison, ...] | None = None
+
+
+_PRECEDING_ANNUAL_CASH_METRICS = frozenset(
+    {
+        "revenue",
+        "operating_cash_flow",
+        "operating_cash_flow_continuing_operations",
+        "ppe_cash_paid",
+        "other_productive_assets_cash_paid",
+        "software_development_cash_paid",
+        "share_based_compensation_non_cash",
+    }
+)
+
+
+def with_preceding_annual_cash(
+    issuer: SecIssuerFinancialObservations,
+    quarter: SecFiscalQuarterInput,
+    year: SecFiscalYearInput | None,
+    *,
+    cutoff: datetime,
+) -> SecIssuerFinancialObservations:
+    """Retain earlier full-year cash comparatives without replacing latest quarterly facts."""
+    if (
+        year is None
+        or year.prior_year is None
+        or not isinstance(issuer.periodic, tuple)
+        or (issuer.issuer_cik, issuer.periodic_accession, issuer.periodic_period_end)
+        != (quarter.filing.issuer_cik, quarter.filing.accession, quarter.report_end)
+        or quarter.filing.form not in {"10-Q", "10-Q/A"}
+        or year.filing.form != "10-K"
+        or year.filing.issuer_cik != issuer.issuer_cik
+        or year.filing.accession == quarter.filing.accession
+        or year.capture != quarter.capture
+        or (quarter.current_fiscal_start - year.report_end).days != 1
+        or quarter.filing.accepted_at.utcoffset() is None
+        or year.filing.accepted_at.utcoffset() is None
+        or year.filing.accepted_at >= quarter.filing.accepted_at
+    ):
+        return issuer
+    try:
+        annual = year.observe(issuer_cik=issuer.issuer_cik, cutoff=cutoff)
+    except (ValueError, ArithmeticError):
+        return issuer
+    if not isinstance(annual, tuple):
+        return issuer
+    cash = tuple(
+        row
+        for row in annual
+        if row.basis == "annual" and row.metric in _PRECEDING_ANNUAL_CASH_METRICS
+    )
+    if not any(
+        isinstance(fact, SecIssuerUsdObservation)
+        for row in cash
+        for fact in (row.current, row.prior)
+    ):
+        return issuer
+    return replace(issuer, preceding_annual_cash=cash)
 
 
 def with_reported_year_end_quarter(
@@ -168,6 +232,7 @@ def observe_sec_issuer_financials(
         period_end = None
         accession = None
         shares = None
+        balance = None
         if source is not None:
             try:
                 observation = source.observe(issuer_cik=issuer, cutoff=cutoff)
@@ -184,6 +249,14 @@ def observe_sec_issuer_financials(
                     cutoff=cutoff,
                     publicly_observed_by=source.publicly_observed_by,
                 )
+                balance = observe_sec_reported_balance_facts(
+                    source.capture,
+                    source.filing,
+                    expected_cik=issuer,
+                    report_end=period_end,
+                    cutoff=cutoff,
+                    publicly_observed_by=source.publicly_observed_by,
+                )
         result.append(
             SecIssuerFinancialObservations(
                 issuer,
@@ -192,6 +265,7 @@ def observe_sec_issuer_financials(
                 accession,
                 observation,
                 reported_common_shares=shares,
+                reported_balance_facts=balance,
             )
         )
     return tuple(result)

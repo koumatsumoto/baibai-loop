@@ -48,6 +48,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalYearInput,
     SecIssuerFinancialObservations,
     observe_sec_issuer_financials,
+    with_preceding_annual_cash,
     with_reported_year_end_quarter,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_operands import (
@@ -94,7 +95,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v43"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v44"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -687,6 +688,10 @@ def _read_fixed(
         observed_issuer = replace(
             replayed, symbols=tuple(sorted(binding.listing_key[1] for _, binding in admitted))
         )
+        if isinstance(period, SecFiscalQuarterInput):
+            observed_issuer = with_preceding_annual_cash(
+                observed_issuer, period, year, cutoff=cutoff
+            )
         balance_only = isinstance(period, SecFiscalYearInput) and period.prior_year is None
         if original_cover is None:
             return (None if balance_only else observed_issuer), {}, {}

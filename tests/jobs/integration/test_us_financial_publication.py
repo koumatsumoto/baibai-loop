@@ -31,8 +31,10 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalQuarterInput,
     SecFiscalYearInput,
     observe_sec_issuer_financials,
+    with_preceding_annual_cash,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
@@ -71,9 +73,12 @@ def _financial_input(
     previous=None,
     supplemental=False,
     reported_shares=False,
+    reported_balance=False,
     continuing_cash=False,
     total_cash=(-2, 14),
+    ppe_cash=(15, 3),
     annual_cash=False,
+    preceding_cash=False,
 ):
     if previous is None:
         sample = sec_fixture._master()
@@ -111,7 +116,7 @@ def _financial_input(
     for tag, periods, values in (
         ("OperatingIncomeLoss", sales, income),
         ("NetCashProvidedByUsedInOperatingActivities", ytd, total_cash),
-        ("PaymentsToAcquirePropertyPlantAndEquipment", ytd, (15, 3)),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", ytd, ppe_cash),
     ):
         amounts = [
             {**point, "val": val}
@@ -136,6 +141,25 @@ def _financial_input(
                 "USD": [{**point, "val": val} for point, val in zip(ytd, (8, -3), strict=True)]
             }
         }
+    if reported_balance:
+        for tag, amount in (
+            ("CashAndCashEquivalentsAtCarryingValue", 42),
+            ("LongTermDebtNoncurrent", 17),
+            ("FinanceLeaseLiabilityCurrent", 0),
+            ("OperatingLeaseLiabilityNoncurrent", 25),
+        ):
+            concepts[tag] = {
+                "units": {
+                    "USD": [
+                        {
+                            "accn": filing.filing.accession,
+                            "form": filing.filing.form,
+                            "end": filing.report_end.isoformat(),
+                            "val": amount,
+                        }
+                    ]
+                }
+            }
     if reported_shares:
         data["facts"]["dei"] = {
             "EntityCommonStockSharesOutstanding": {
@@ -151,6 +175,31 @@ def _financial_input(
                 }
             }
         }
+    preceding_accession = f"{cik}-26-000099"
+    if preceding_cash:
+        assert not annual_cash
+        annual_periods = (
+            SecReportedDuration(date(2025, 1, 1), date(2025, 12, 31)),
+            SecReportedDuration(date(2024, 1, 1), date(2024, 12, 31)),
+        )
+        for tag, vals in (
+            ("Revenues", (1200, 1000)),
+            ("NetCashProvidedByUsedInOperatingActivities", (25, 14)),
+            ("PaymentsToAcquirePropertyPlantAndEquipment", (15, 3)),
+            ("ShareBasedCompensation", (21, 23)),
+            ("PaymentsToDevelopSoftware", (2, 1)),
+        ):
+            concepts.setdefault(tag, {"units": {"USD": []}})["units"]["USD"].extend(
+                {
+                    "accn": preceding_accession,
+                    "form": "10-K",
+                    "start": span.start.isoformat(),
+                    "end": span.end.isoformat(),
+                    "val": amount,
+                }
+                for span, amount in zip(annual_periods, vals, strict=True)
+            )
+    if reported_shares or reported_balance or preceding_cash:
         filing = replace(
             filing,
             publicly_observed_by=SecPublicFilingObservation(
@@ -168,7 +217,9 @@ def _financial_input(
         for concept in concepts.values():
             for point in concept["units"]["USD"]:
                 span = current if point["end"] == current.end.isoformat() else prior
-                point.update(start=span.start.isoformat(), end=span.end.isoformat(), form="10-K")
+                point.update(end=span.end.isoformat(), form="10-K")
+                if "start" in point:
+                    point["start"] = span.start.isoformat()
         if reported_shares:
             share_facts = data["facts"]["dei"]["EntityCommonStockSharesOutstanding"]["units"][
                 "shares"
@@ -202,6 +253,35 @@ def _financial_input(
         directory=sec_fixture._directory(at=clock),
         submissions={cik: sec_fixture._submissions("GOOG", "GOOGL", at=clock)},
     )
+    if preceding_cash:
+        assert isinstance(filing, SecFiscalQuarterInput)
+        annual_accepted = datetime(2026, 2, 1, 20, tzinfo=UTC)
+        annual = SecFiscalYearInput(
+            filing.capture,
+            replace(
+                filing.filing,
+                accession=preceding_accession,
+                form="10-K",
+                accepted_at=annual_accepted,
+                published_at=annual_accepted,
+                receipt_id="filing:preceding",
+                publication_ref="public:preceding",
+            ),
+            annual_periods[0],
+            annual_periods[1],
+            SecPublicFilingObservation(
+                cik,
+                preceding_accession,
+                sec_fixture._CUTOFF,
+                "preceding:index",
+                sec_filing_index_url(cik, preceding_accession),
+                annual_periods[0].end,
+            ),
+        )
+        issuer = with_preceding_annual_cash(
+            fixed.by_issuer[cik], filing, annual, cutoff=sec_fixture._CUTOFF
+        )
+        fixed = replace(fixed, by_issuer={**fixed.by_issuer, cik: issuer})
     technical = USTechnicalInput(
         listing.slice.session,
         sec_fixture._SESSION,
@@ -367,6 +447,63 @@ def test_dated_reported_common_shares_reach_runs_without_changing_selection(tmp_
     assert payload["operands"]["capitalization"] is None
     assert prior_payload["operands"] == payload["operands"]
     assert reported_issuer_cash_notes(prior_payload) == reported_issuer_cash_notes(payload)
+
+
+def test_reported_balance_facts_reach_research_without_debt_inference_or_selection_change(
+    tmp_path, capsys
+):
+    old_path, new_path = tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    assert _publish(old_path, _financial_input()) == "published"
+    assert _publish(new_path, _financial_input(reported_balance=True)) == "published"
+    old, new = _read(old_path), _read(new_path)
+    (older,), (candidate,) = old["candidates"], new["candidates"]
+    assert candidate["financial_screening"] == older["financial_screening"]
+    assert candidate["instrument_id"] == older["instrument_id"]
+    prior_payload = older["financial_model"]["payload"]
+    payload = candidate["financial_model"]["payload"]
+    assert "reported_balance_facts" not in prior_payload["issuer_observations"]
+    balance = payload["issuer_observations"]["reported_balance_facts"]
+    assert balance["measurement_date"] == "2026-09-30"
+    assert balance["filing"]["accession"] == payload["issuer_observations"]["periodic_accession"]
+    assert balance["publicly_observed_by"]["report_end"] == balance["measurement_date"]
+    assert balance["unit"] == "USD"
+    assert balance["scope"] == "filing_entity"
+    assert {fact["concept"]: fact["amount"] for fact in balance["facts"]} == {
+        "us-gaap:CashAndCashEquivalentsAtCarryingValue": "42",
+        "us-gaap:LongTermDebtNoncurrent": "17",
+        "us-gaap:FinanceLeaseLiabilityCurrent": "0",
+        "us-gaap:OperatingLeaseLiabilityNoncurrent": "25",
+    }
+    before = reported_issuer_cash_notes(prior_payload)
+    after = reported_issuer_cash_notes(payload)
+    note = after.pop("reported_balance_facts")
+    assert after == before
+    assert {k: val for k, val in note.items() if k != "interpretation"} == balance
+    assert not {"net_cash", "total_debt", "debt", "available_cash", "fcf"}.intersection(note)
+    assert prior_payload["operands"] == payload["operands"]
+    assert (
+        opportunity(
+            [
+                "evidence",
+                "--runs-path",
+                str(new_path),
+                "--market",
+                "US",
+                "--generation-id",
+                new["generation_id"],
+                "--subject",
+                candidate["instrument_id"],
+                "--model",
+                "company_financials",
+            ]
+        )
+        == 0
+    )
+    assert loads(capsys.readouterr().out)["reported_balance_facts"] == note
+
+    # A wrong report date cannot turn a stored balance into current evidence.
+    balance["measurement_date"] = "2026-06-30"
+    assert reported_issuer_cash_notes(payload) == before
 
 
 def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
@@ -1166,6 +1303,8 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
         assert subject["financial"]["growth"]["missing"] == ["quarter_comparatives_missing"]
         detail = subject["reported_annual_cash_generation"]
         assert detail["period_kind"] == "annual"
+        assert detail["annual_source_role"] == "selected_annual"
+        assert "latest_ytd" not in detail
         assert (detail["period_start"], detail["period_end"]) == ("2025-10-01", "2026-09-30")
         assert detail["amount_unit"] == "USD"
         assert detail["scope"] == "filing_entity"
@@ -1179,6 +1318,13 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
         assert detail["revenue_concept"] == "us-gaap:Revenues"
         assert detail["operating_margin_applicable"] is margin_applicable
         assert detail["issuer_capitalization_usd"] is None
+        supplemental = detail["reported_supplemental_cash_facts"]
+        assert supplemental["source_role"] == "selected_annual"
+        assert {row["metric"] for row in supplemental["rows"]} == {
+            "other_productive_assets_cash_paid",
+            "software_development_cash_paid",
+            "share_based_compensation_non_cash",
+        }
         shares = detail["reported_common_shares"]
         if margin_applicable is True:
             assert shares["shares"] == 123_456_789
@@ -1209,6 +1355,113 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
     assert after["candidates"] == normal["candidates"]
     assert after["selection_sha256"] == normal["selection_sha256"]
     assert sha256(path.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize(
+    ("latest_cfo", "latest_ppe", "latest_after"),
+    [(-5, None, None), (None, 12, None), (None, None, None), (-5, 3, -8)],
+)
+def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separate(
+    tmp_path, latest_cfo, latest_ppe, latest_after
+):
+    ready = _financial_input(
+        preceding_cash=True,
+        total_cash=(latest_cfo, 14),
+        ppe_cash=(latest_ppe, 3),
+        income=(None, 10),
+        supplemental=True,
+        reported_balance=True,
+        reported_shares=True,
+    )
+    asset = ready.technical.rows[0].target
+    ready = _with_price(ready, asset)
+    issuer = ready.financial.sec.by_issuer[sec_fixture._CIK]
+    assert issuer.preceding_annual_cash is not None
+    baseline = replace(
+        ready,
+        financial=replace(
+            ready.financial,
+            sec=replace(
+                ready.financial.sec,
+                by_issuer={issuer.issuer_cik: replace(issuer, preceding_annual_cash=None)},
+            ),
+        ),
+    )
+    path, old_path = tmp_path / "runs.sqlite", tmp_path / "old.sqlite"
+    assert _publish(path, ready) == _publish(old_path, baseline) == "published"
+    normal, old = _read(path), _read(old_path)
+    assert normal["financial_candidate_count"] == old["financial_candidate_count"] == 0
+    assert normal["candidates"] == old["candidates"] == []
+    before = sha256(path.read_bytes()).digest()
+    view = read_us_discovery_context(
+        path=path,
+        as_of=ready.technical.price_session,
+        known_at=datetime.now(UTC),
+        generation_id=normal["generation_id"],
+        selection_id=normal["screening_selection_id"],
+        page=0,
+        question="reported_cash_generation",
+        all_rows=True,
+    )
+    (subject,) = view["subjects"]
+    assert view["purpose"] == "screening_input_inspection"
+    assert not subject["admits_research"]
+    assert view["selection_sha256"] == normal["selection_sha256"]
+    detail = subject["reported_annual_cash_generation"]
+    assert detail["annual_source_role"] == "preceding_annual"
+    assert detail["source_doc_id"] == f"{sec_fixture._CIK}-26-000099"
+    assert (detail["period_start"], detail["period_end"]) == ("2025-01-01", "2025-12-31")
+    assert detail["revenue_usd"] == 1200
+    assert detail["operating_cash_flow_after_ppe"] == 10
+    assert detail["prior"]["operating_cash_flow_after_ppe"] == 11
+    latest = detail["latest_ytd"]
+    assert latest["source_doc_id"] == issuer.periodic_accession
+    assert latest["source_doc_id"] != detail["source_doc_id"]
+    assert (latest["period_start"], latest["period_end"]) == ("2026-01-01", "2026-09-30")
+    assert latest["operating_cash_flow"] == latest_cfo
+    assert latest["capex_ppe_reported"] == latest_ppe
+    assert latest["operating_cash_flow_after_ppe"] == latest_after
+    assert latest["prior"]["operating_cash_flow_after_ppe"] == 11
+    assert latest["companyfacts_body_sha256"] == detail["companyfacts_body_sha256"]
+    assert latest["filing_accepted_at"] > detail["filing_accepted_at"]
+    assert latest["public_index_receipt_id"] != detail["public_index_receipt_id"]
+    assert detail["issuer_capitalization_usd"] is None
+    balance = detail["reported_balance_facts"]
+    assert balance["filing"]["accession"] == issuer.periodic_accession
+    assert balance["measurement_date"] == "2026-09-30"
+    shares = detail["reported_common_shares"]
+    assert shares["filing"]["accession"] == issuer.periodic_accession
+    assert shares["measurement_date"] == "2026-10-23"
+    supplemental = detail["reported_supplemental_cash_facts"]
+    assert supplemental["source_role"] == "preceding_annual"
+    assert {row["metric"]: row["current"]["amount"] for row in supplemental["rows"]} == {
+        "software_development_cash_paid": "2",
+        "share_based_compensation_non_cash": "21",
+    }
+    for row in supplemental["rows"]:
+        assert row["current"]["filing"]["accession"] == detail["source_doc_id"]
+
+    saved = read_publication(path=path, market="US")
+    generation = read_generation(saved.selection.generation_id, path=path, market="US")
+    model = generation.result("company_financials", asset.instrument_id)
+    payload = loads(dumps(model.payload))
+    notes = reported_issuer_cash_notes(payload)
+    assert (
+        notes["reported_preceding_annual_cash"]["reported_cash_after_ppe"]["source_doc_id"]
+        == detail["source_doc_id"]
+    )
+    assert notes["reported_balance_facts"] == balance
+    assert sha256(path.read_bytes()).digest() == before
+    for field, value in (
+        ("companyfacts_receipt_id", "different:receipt"),
+        ("companyfacts_received_at", "2026-10-28T00:00:00Z"),
+    ):
+        changed = loads(dumps(payload))
+        changed["issuer_observations"]["preceding_annual_cash"][0]["current"][field] = value
+        assert (
+            _reported_annual_cash_detail(changed, price_session=ready.technical.price_session)
+            is None
+        )
 
 
 def test_us_annual_cash_inspection_keeps_exact_revenue_and_capitalization_basis(tmp_path):
