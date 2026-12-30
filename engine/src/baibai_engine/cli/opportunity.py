@@ -419,13 +419,13 @@ def _selected_edinet_source(
     """The selected EDINET observation, not the latest J-Quants statement."""
     if (
         not isinstance(financial, dict)
-        or document_type not in {"120", "160"}
+        or document_type not in {"120", "130", "160", "170"}
         or financial.get("edinet_document_type") != document_type
     ):
         return None
     flows = financial.get("edinet_reported_flows")
     if not isinstance(flows, dict) or flows.get("period_kind") != (
-        "annual" if document_type == "120" else "interim"
+        "annual" if document_type in {"120", "130"} else "interim"
     ):
         return None
     doc = flows.get("source_doc_id")

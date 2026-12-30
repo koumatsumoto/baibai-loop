@@ -2155,6 +2155,265 @@ def test_actual_interim_metadata_endpoint_keeps_same_reported_eps_cells(
     ]
 
 
+def test_actual_selected_correction_reads_only_amended_cash_cells(tmp_path, monkeypatch, capsys):
+    # 2501 reported H1 values in the original JPX release and corrected
+    # S100ZBHM Type5. Reduced source ZIPs, selection/receipt clocks and the
+    # old-only sentinel are synthetic, not a reconstructed prior statement.
+    store, lists, native = native_edinet_store(tmp_path, monkeypatch)
+    original, correction = "S100YVC0", "S100ZBHM"
+    deposit = "jpigp_cor:PaymentsIntoTimeDepositsInvCFIFRS"
+    investing = "jpigp_cor:NetCashProvidedByUsedInInvestingActivitiesIFRS"
+    cash = "jpigp_cor:CashAndCashEquivalentsIFRS"
+    old_only = "jpigp_cor:ProceedsFromWithdrawalOfTimeDepositsInvCFIFRS"
+    label = "定期預金の預入による支出"
+    selected_values = (
+        (deposit, "InterimDuration", "-15129000000"),
+        (investing, "InterimDuration", "253603000000"),
+        (cash, "InterimInstant", "217083000000"),
+    )
+    identity = {
+        "SecurityCode": "25010",
+        "EDINETCode": "E00393",
+        "CurrentFiscalYearStartDate": "2026-01-01",
+        "CurrentFiscalYearEndDate": "2026-12-31",
+        "CurrentPeriodEndDate": "2026-06-30",
+        "TypeOfCurrentPeriod": "HY",
+    }
+    previous = NativeArchive.from_response(
+        original,
+        5,
+        EdinetResponse(
+            AT,
+            body(
+                False,
+                standard="IFRS",
+                basis="consolidated",
+                deis={**identity, "AmendmentFlag": "false"},
+                extra_rows=[
+                    (deposit, "InterimDuration", "JPY", "-155129000000"),
+                    (investing, "InterimDuration", "JPY", "113603000000"),
+                    (cash, "InterimInstant", "JPY", "77083000000"),
+                    (old_only, "InterimDuration", "JPY", "42"),
+                ],
+            ),
+        ),
+    )
+    amended = NativeArchive.from_response(
+        correction,
+        5,
+        EdinetResponse(
+            AT,
+            body(
+                False,
+                standard="IFRS",
+                basis="consolidated",
+                deis={
+                    **identity,
+                    "AmendmentFlag": "true",
+                    "IdentificationOfDocumentSubjectToAmendment": original,
+                    "ReportAmendmentFlag": "true",
+                    "XBRLAmendmentFlag": "false",
+                },
+                extra_rows=[
+                    (concept, context, "JPY", value) for concept, context, value in selected_values
+                ],
+                item_labels={deposit: label},
+            ),
+        ),
+    )
+    archives = native.publish((previous, amended))
+    snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
+    financial = GeneratedModel(
+        model_id="company_financials",
+        subject="2501",
+        calculation_revision="correction-fixture",
+        payload={
+            "financial": {
+                "consolidation_basis": "consolidated",
+                "edinet_document_type": "170",
+                "edinet_source_doc_id": correction,
+                "edinet_source_submit_datetime": "2026-11-04 16:30",
+                "edinet_source_period_start": "2026-01-01",
+                "edinet_source_period_end": "2026-12-31",
+                "edinet_reported_flows": {
+                    "source_doc_id": correction,
+                    "period_kind": "interim",
+                    "consolidation_basis": "consolidated",
+                    "filing_fiscal_period": {"start": "2026-01-01", "end": "2026-12-31"},
+                    "amounts": {"operating_cash_flow": 3_412_000_000},
+                },
+            }
+        },
+    )
+    g = generation().model_copy(
+        update={
+            "as_of": AT.date(),
+            "evaluation_time": AT,
+            "inputs": {**generation().inputs, "edinet": snapshot},
+            "subject_plan": fixture_plan((financial,)),
+            "models": (financial,),
+        }
+    )
+    db = tmp_path / "runs.sqlite"
+    publish_generation(g, path=db)
+    db_before = db.read_bytes()
+    reads, decodes = [], []
+    get, decode = store.get_bytes, owner.read_csv_zip_rows
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    def tracked_decode(raw):
+        decodes.append(raw)
+        return decode(raw)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    monkeypatch.setattr(owner, "read_csv_zip_rows", tracked_decode)
+    monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: store)
+    args = [
+        "opportunity",
+        "evidence",
+        "--market",
+        "JP",
+        "--subject",
+        "2501",
+        "--model",
+        "company_financials",
+        "--generation-id",
+        g.generation_id,
+        "--runs-path",
+        str(db),
+    ]
+    assert main(args) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert main([*args, "--edinet-cash-flow"]) == 0
+    cash_only = json.loads(capsys.readouterr().out)
+    assert cash_only["supplemental_edinet_cash_flow"] is None
+    assert cash_only["edinet_cash_flow_unavailable"] == "no_eligible_retained_source_pair"
+    assert reads == decodes == []
+    raw_args = [
+        item
+        for concept, context, _ in (*selected_values, (old_only, "InterimDuration", ""))
+        for item in ("--edinet-source-field", concept, context)
+    ] + ["--edinet-source-label", label, "InterimDuration"]
+    assert main([*args, *raw_args]) == 0
+    raw = json.loads(capsys.readouterr().out)
+    fields = raw.pop("reported_edinet_source_fields")
+    assert raw == before
+    assert fields["document_type"] == "170"
+    assert fields["reported_amendment_target_doc_id"] == original
+    assert fields["source"]["doc_id"] == correction
+    assert fields["source"]["sha256"] == amended.metadata.sha256
+    assert fields["reported_current_period_end"] == "2026-06-30"
+    assert fields["fields"] == [
+        {
+            "source_concept": concept,
+            "source_context": context,
+            "rows": [
+                {
+                    "raw_value": value,
+                    "unit_id": "JPY",
+                    "item_label": label if concept == deposit else "",
+                }
+            ],
+        }
+        for concept, context, value in selected_values
+    ] + [{"source_concept": old_only, "source_context": "InterimDuration", "rows": []}]
+    assert fields["label_matches"][0]["rows"] == [
+        {"source_concept": deposit, **fields["fields"][0]["rows"][0]}
+    ]
+    assert len(reads) == len(decodes) == 1
+    assert reads[0].endswith(amended.metadata.sha256 + ".zip")
+    reads.clear()
+    decodes.clear()
+    assert main([*args, *raw_args, "--edinet-cash-flow", "--edinet-source-prior-annual"]) == 0
+    combined = json.loads(capsys.readouterr().out)
+    assert combined.pop("reported_edinet_source_fields") == fields
+    assert combined.pop("reported_edinet_prior_annual_source_fields") is None
+    assert (
+        combined.pop("edinet_prior_annual_source_fields_unavailable")
+        == "no_eligible_retained_source_pair"
+    )
+    assert combined == cash_only
+    assert len(reads) == len(decodes) == 1
+    assert reads[0].endswith(amended.metadata.sha256 + ".zip")
+    assert db.read_bytes() == db_before
+
+
+@pytest.mark.parametrize(
+    ("document_type", "overrides", "request_mode", "accepted"),
+    [
+        ("170", {}, "fields", True),
+        ("130", {}, "fields", True),
+        ("170", {"ReportAmendmentFlag": "false", "XBRLAmendmentFlag": "true"}, "labels", True),
+        ("170", {"AmendmentFlag": "false"}, "fields", False),
+        ("170", {"AmendmentFlag": ""}, "fields", False),
+        ("170", {"ReportAmendmentFlag": "false"}, "fields", False),
+        ("170", {"XBRLAmendmentFlag": "true"}, "fields", False),
+        ("170", {"ReportAmendmentFlag": ""}, "fields", False),
+        ("170", {"IdentificationOfDocumentSubjectToAmendment": ""}, "fields", False),
+        ("170", {"IdentificationOfDocumentSubjectToAmendment": "invalid"}, "fields", False),
+        ("170", {"IdentificationOfDocumentSubjectToAmendment": H}, "fields", False),
+        ("170", {"TypeOfCurrentPeriod": ""}, "fields", False),
+        ("170", {"CurrentPeriodEndDate": ""}, "fields", False),
+        ("170", {"CurrentPeriodEndDate": "20261031"}, "fields", False),
+        ("130", {"TypeOfCurrentPeriod": "HY"}, "fields", False),
+        ("170", {}, "none", False),
+        ("170", {}, "pinned", False),
+        ("160", {}, "fields", False),
+    ],
+)
+def test_named_correction_requires_explicit_original_amendment_identity(
+    tmp_path, monkeypatch, document_type, overrides, request_mode, accepted
+):
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    annual = document_type == "130"
+    start, end = ("2025-05-01", "2026-04-30") if annual else ("2026-05-01", "2027-04-30")
+    period_end = end if annual else "2026-10-31"
+    raw = body(
+        annual,
+        standard="IFRS",
+        basis="consolidated",
+        deis={
+            "CurrentFiscalYearEndDate": end,
+            "CurrentPeriodEndDate": period_end,
+            "TypeOfCurrentPeriod": "FY" if annual else "HY",
+            "AmendmentFlag": "true",
+            "IdentificationOfDocumentSubjectToAmendment": FY,
+            "ReportAmendmentFlag": "true",
+            "XBRLAmendmentFlag": "false",
+            **overrides,
+        },
+    )
+    item = NativeArchive.from_response(H, 5, EdinetResponse(AT, raw))
+    archives = native.publish((item,))
+    submitted = AT - timedelta(days=5)
+    context = "CurrentYearDuration" if annual else "InterimDuration"
+    result = owner.read_selected_edinet_fields(
+        "1234",
+        owner.SelectedEdinetResearchReader(archives, H),
+        doc_id=H,
+        document_type=document_type,
+        submitted_at=submitted,
+        expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=(("jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS", context),)
+        if request_mode in {"fields", "pinned"}
+        else (),
+        labels=(("営業活動", context),) if request_mode == "labels" else (),
+        pinned_source=Filing(doc_id=H, sha256=item.metadata.sha256, submitted_at=submitted)
+        if request_mode == "pinned"
+        else None,
+    )
+    assert (result is not None) is accepted
+    if result is not None:
+        assert result["reported_amendment_target_doc_id"] == FY
+        assert result["document_type"] == document_type
+
+
 @pytest.mark.parametrize(
     "case",
     [

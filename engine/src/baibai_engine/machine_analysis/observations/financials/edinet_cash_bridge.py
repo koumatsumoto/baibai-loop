@@ -20,6 +20,7 @@ from baibai_engine.data_collection.providers.edinet.archive_native import (
 )
 from baibai_engine.data_collection.providers.edinet.fields import (
     filing_submitted_at,
+    parse_doc_id,
     parse_sec_code,
 )
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -159,10 +160,13 @@ def read_selected_edinet_fields(
     labels: tuple[SourceLabelRequest, ...] = (),
 ) -> dict[str, object] | None:
     """Exact keys and literal label matches in the selected statement, not model inputs."""
+    correction = document_type in {"130", "170"}
+    annual = document_type in {"120", "130"}
     receipt = reader.archives.metadata(doc_id, 5)
     if (
         doc_id != reader.selected_doc_id
-        or document_type not in {"120", "160"}
+        or document_type not in {"120", "130", "160", "170"}
+        or (correction and (not (requests or labels) or pinned_source is not None))
         or basis not in {"consolidated", "non_consolidated"}
         or submitted_at > cutoff
         or receipt is None
@@ -215,9 +219,31 @@ def read_selected_edinet_fields(
             for r in rows
         ):
             return None
-    if amended not in (None, "false"):
+    expected_kind = "FY" if annual else "HY"
+    correction_target = None
+    if correction:
+        # A named read of the selected amended archive is not a reconstructed
+        # statement. Identify the target as reported in this archive alone.
+        target = dei("IdentificationOfDocumentSubjectToAmendment")
+        try:
+            valid_target = (
+                target is not None and parse_doc_id(target) == target and target != doc_id
+            )
+        except ValueError:
+            return None
+        if (
+            amended != "true"
+            or period_kind != expected_kind
+            or current_end_text is None
+            or not valid_target
+            or (dei("ReportAmendmentFlag"), dei("XBRLAmendmentFlag"))
+            not in {("true", "false"), ("false", "true")}
+        ):
+            return None
+        correction_target = target
+    elif amended not in (None, "false"):
         return None
-    if period_kind is not None and period_kind != ("FY" if document_type == "120" else "HY"):
+    if period_kind is not None and period_kind != expected_kind:
         return None
     if current_end_text is not None:
         try:
@@ -228,11 +254,12 @@ def read_selected_edinet_fields(
             not expected_period[0]
             < current_end
             <= min(fiscal_end, submitted_at.astimezone(JST).date())
-            or (document_type == "120" and current_end != fiscal_end)
-            or (document_type == "160" and current_end == fiscal_end)
+            or (annual and current_end != fiscal_end)
+            or (not annual and current_end == fiscal_end)
+            or (correction and current_end_text != current_end.isoformat())
         ):
             return None
-    elif document_type == "120" and expected_period[1] > submitted_at.astimezone(JST).date():
+    elif annual and expected_period[1] > submitted_at.astimezone(JST).date():
         return None
     else:
         current_end = None
@@ -240,7 +267,7 @@ def read_selected_edinet_fields(
     # date (e.g. S100ZCPQ), not at the fiscal year end. Admit that alternate
     # endpoint only when the original explicitly identifies the same HY date.
     if fiscal_end != expected_period[1] and (
-        document_type != "160"
+        annual
         or period_kind != "HY"
         or current_end != expected_period[1]
         or current_end_text != expected_period[1].isoformat()
@@ -265,6 +292,7 @@ def read_selected_edinet_fields(
         "accounting_standard": standard,
         "consolidation_basis": basis,
         "document_type": document_type,
+        **({"reported_amendment_target_doc_id": correction_target} if correction else {}),
         "filing_fiscal_period": {
             "start": expected_period[0].isoformat(),
             "end": expected_period[1].isoformat(),
