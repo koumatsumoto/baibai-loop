@@ -6000,3 +6000,202 @@ def test_investing_deposit_payments_and_returns_remain_reported_period_facts(
     assert interim_only is not None
     assert annual_only["period"].get(key, []) == facts("CurrentYearDuration", annual)
     assert interim_only["period"].get(key, []) == facts("InterimDuration", current)
+
+
+_INVESTMENT_IN_CAPITAL_PAY = "jppfs_cor:PaymentsForInvestmentsInCapitalInvCF"
+_INVESTMENT_IN_CAPITAL_GET = "jppfs_cor:CollectionOfInvestmentsInCapitalInvCF"
+_INVESTMENT_IN_CAPITAL_KINDS = {
+    _INVESTMENT_IN_CAPITAL_PAY: "investment_in_capital_payment",
+    _INVESTMENT_IN_CAPITAL_GET: "investment_in_capital_collection",
+}
+
+
+@pytest.mark.parametrize("standard", ["Japan GAAP", "IFRS"])
+def test_investment_in_capital_cash_is_reported_separately_in_three_periods(
+    tmp_path, monkeypatch, standard
+):
+    # Exact Type5 public 9467 S100YET5/S100ZGYB reported amounts;
+    # other rows, period metadata, and receipt identities are synthetic.
+    pay, get = _INVESTMENT_IN_CAPITAL_PAY, _INVESTMENT_IN_CAPITAL_GET
+    annual = {pay: -282_073_000, get: 114_964_000}
+    current = {pay: -358_919_000, get: 34_092_000}
+    prior = {pay: -134_855_000, get: 69_546_000}
+    # A separate existing supplemental kind must survive unchanged.
+    existing = "jppfs_cor:PaymentsForGuaranteeDepositsInvCF"
+
+    def cash_facts(values):
+        return [(concept, "JPY", str(value)) for concept, value in {**values, existing: -7}.items()]
+
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis="consolidated",
+        annual_case={"cash_facts": {"CurrentYearDuration": cash_facts(annual)}},
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        cash_facts={
+            "InterimDuration": cash_facts(current),
+            "Prior1InterimDuration": cash_facts(prior),
+        },
+        extra_rows=[
+            (pay, "InterimDuration", "JPY", str(current[pay])),
+            (get, "InterimDuration_NonConsolidatedMember", "JPY", "999"),
+            (pay, "InterimInstant", "JPY", "-999"),
+            (get, "InterimDuration_SegmentMember", "JPY", "999"),
+            (pay.replace("jppfs_cor:", "issuer:"), "InterimDuration", "JPY", "-999"),
+            ("jppfs_cor:PurchaseOfInvestmentSecuritiesInvCF", "InterimDuration", "JPY", "-999"),
+            ("jppfs_cor:PaymentsForInvestmentsInCapitalFinCF", "InterimDuration", "JPY", "-999"),
+        ],
+    )
+    pair = select()["1234"]
+    result = read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+
+    def facts(values, context):
+        return (
+            [
+                _allocation_fact(
+                    concept, context, amount, _INVESTMENT_IN_CAPITAL_KINDS[concept], "investing"
+                )
+                for concept, amount in sorted(values.items())
+            ]
+            if standard == "Japan GAAP"
+            else []
+        )
+
+    for name, context, values in (
+        ("annual", "CurrentYearDuration", annual),
+        ("interim", "InterimDuration", current),
+        ("comparative_interim", "Prior1InterimDuration", prior),
+    ):
+        period = result["periods"][name]
+        rows = period.get(key, [])
+        assert [r for r in rows if r["source_concept"] in _INVESTMENT_IN_CAPITAL_KINDS] == facts(
+            values, context
+        )
+        if standard == "Japan GAAP":
+            period[key] = [
+                r for r in rows if r["source_concept"] not in _INVESTMENT_IN_CAPITAL_KINDS
+            ]
+            assert period[key] == [
+                _allocation_fact(existing, context, -7, "guarantee_deposit_payment", "investing")
+            ]
+        else:
+            assert key not in period
+    assert result["arithmetic_fcf"] == 115
+    assert all(
+        r["source_concept"] not in _INVESTMENT_IN_CAPITAL_KINDS
+        for r in result["reported_cash_ttm_evidence"]
+    )
+    with monkeypatch.context() as old:
+        for concept in _INVESTMENT_IN_CAPITAL_KINDS:
+            old.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
+
+    interim = owner.read_interim_cash_research(
+        "1234",
+        owner.SelectedEdinetResearchReader(archives, pair.interim.doc_id),
+        doc_id=pair.interim.doc_id,
+        submitted_at=pair.interim.submitted_at,
+        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+        basis="consolidated",
+        cutoff=AT,
+    )
+    assert interim is not None
+    assert [
+        r
+        for r in interim["period"].get(key, [])
+        if r["source_concept"] in _INVESTMENT_IN_CAPITAL_KINDS
+    ] == facts(current, "InterimDuration")
+
+
+def test_9159_annual_standalone_paid_capital_and_absent_collection_keep_periods_separate(
+    tmp_path, monkeypatch
+):
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    current = "CurrentYearDuration_NonConsolidatedMember"
+    prior = "Prior1YearDuration_NonConsolidatedMember"
+    pay, get = _INVESTMENT_IN_CAPITAL_PAY, _INVESTMENT_IN_CAPITAL_GET
+    # Fixed S100Z2G0 actual standalone payments; the collection QName has no
+    # cells in either period. Other statement/receipt inputs are synthetic.
+    raw = body(
+        True,
+        standard="Japan GAAP",
+        basis="non_consolidated",
+        deis={
+            "EDINETCode": "E38687",
+            "SecurityCode": "91590",
+            "CurrentFiscalYearStartDate": "2025-07-01",
+            "CurrentFiscalYearEndDate": "2026-06-30",
+            "PreviousFiscalYearStartDate": "2024-07-01",
+            "PreviousFiscalYearEndDate": "2025-06-30",
+        },
+        extra_rows=[
+            (pay, current, "JPY", "-20000000"),
+            (pay, prior, "JPY", "-40000000"),
+            (get, "CurrentYearDuration", "JPY", "999"),
+            ("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", prior, "JPY", "50"),
+        ],
+    )
+    original = NativeArchive.from_response("S100Z2G0", 5, EdinetResponse(AT, raw))
+    archives = native.publish([original])
+
+    def read():
+        return owner.read_annual_cash_research(
+            "9159",
+            archives,
+            doc_id=original.metadata.doc_id,
+            submitted_at=datetime(2026, 9, 18, tzinfo=UTC),
+            expected_period=(date(2025, 7, 1), date(2026, 6, 30)),
+            basis="non_consolidated",
+            cutoff=AT,
+        )
+
+    result = read()
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    for name, context, value in (
+        ("period", current, -20_000_000),
+        ("comparative_annual", prior, -40_000_000),
+    ):
+        assert result[name].pop(key) == [
+            _allocation_fact(pay, context, value, _INVESTMENT_IN_CAPITAL_KINDS[pay], "investing")
+        ]
+    with monkeypatch.context() as old:
+        for concept in _INVESTMENT_IN_CAPITAL_KINDS:
+            old.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read()
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        ([("JPY", "0")], 0),
+        ([("JPY", "20")], 20),
+        ([("JPY", "-20"), ("JPY", "-20")], -20),
+        ([("JPY", "-20"), ("JPY", "-21")], None),
+        ([("JPY", "-20"), ("USD", "-20")], None),
+        ([("JPY", "－")], None),
+    ],
+)
+def test_investment_in_capital_conflicts_do_not_infer_an_amount_or_erase_other_reported_line(
+    tmp_path, monkeypatch, entries, expected
+):
+    pay, get = _INVESTMENT_IN_CAPITAL_PAY, _INVESTMENT_IN_CAPITAL_GET
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[
+            *[(pay, "InterimDuration", unit, value) for unit, value in entries],
+            (get, "InterimDuration", "JPY", "10"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    facts = result["periods"]["interim"]["reported_capital_allocation_facts"]
+    values = {r["source_concept"]: r["amount_jpy"] for r in facts}
+    assert values == ({get: 10} if expected is None else {pay: expected, get: 10})
+    assert result["arithmetic_fcf"] == 115
