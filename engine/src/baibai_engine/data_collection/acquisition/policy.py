@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from baibai_engine.data_collection.catalog import SourceDefinition, load_sources
+from baibai_engine.data_collection.provider_registry import provider_spec
 from baibai_engine.data_collection.receipts.native_sources.documents import read_document_metadata
 from baibai_engine.data_collection.receipts.native_sources.records import stored_days
 
@@ -78,17 +79,9 @@ def recent_start(source: SourceDefinition, end: date) -> date:
 
 def retains_all_returned_periods(source: SourceDefinition) -> bool:
     """A single request retains every returned period; date-gap retries cannot select others."""
-    return source.provider in {
-        "fred_csv",
-        "cic_installment",
-        "tsr_bankruptcies",
-        "mhlw_labor_economy",
-        "mlit_existing_housing",
-        "mlit_prime_orders",
-        "zenshinhoren_credit_guarantee",
-        "meti_ita_food_demand",
-        "meti_plastic_film",
-    } or (source.provider == "boj_timeseries" and source.frequency == "quarterly")
+    return provider_spec(source.provider).retains_all_returned_periods or (
+        source.provider == "boj_timeseries" and source.frequency == "quarterly"
+    )
 
 
 def recovery_ranges(

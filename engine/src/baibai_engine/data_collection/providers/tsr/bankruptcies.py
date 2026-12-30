@@ -19,7 +19,11 @@ from baibai_engine.primitives.json import unique_json_object
 
 
 class TsrBankruptciesSource:
-    spec = ProviderSpec(name="tsr_bankruptcies", all_history_start=date(2003, 1, 1))
+    spec = ProviderSpec(
+        name="tsr_bankruptcies",
+        all_history_start=date(2003, 1, 1),
+        retains_all_returned_periods=True,
+    )
 
     def fetch_document(
         self,

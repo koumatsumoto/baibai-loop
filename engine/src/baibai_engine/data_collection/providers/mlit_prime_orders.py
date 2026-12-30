@@ -195,7 +195,7 @@ def _read(
 
 class MlitPrimeOrdersSource:
     # The publisher rolls the workbook's window; it is not a fixed all-history series.
-    spec = ProviderSpec(name="mlit_prime_orders")
+    spec = ProviderSpec(name="mlit_prime_orders", retains_all_returned_periods=True)
 
     def fetch_document(
         self,
