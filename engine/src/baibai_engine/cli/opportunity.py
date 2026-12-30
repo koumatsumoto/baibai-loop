@@ -102,13 +102,19 @@ def build_parser() -> argparse.ArgumentParser:
     balance_sheet = commands.add_parser(
         "retained-jp-balance-sheet",
         help="read one explicit retained Japanese quarterly balance-sheet PDF",
-        description="Read a complete local JPX source bundle at a fixed receipt cutoff. "
-        "No new source retrieval, financial model or ledger update.",
+        description="Read a complete local or fixed-Lake JPX source bundle at a receipt cutoff. "
+        "No new provider retrieval, financial model or ledger update.",
     )
-    balance_sheet.add_argument("--receipts-path", type=Path, required=True)
+    balance_source = balance_sheet.add_mutually_exclusive_group(required=True)
+    balance_source.add_argument("--receipts-path", type=Path)
+    balance_source.add_argument("--release", help="fixed Lake release")
+    balance_sheet.add_argument("--manifest-sha256")
+    balance_sheet.add_argument("--mirror", type=Path)
+    balance_sheet.add_argument("--bucket", help="read missing fixed objects from this R2 bucket")
+    balance_sheet.add_argument("--bundle-started-on", type=date.fromisoformat, help="UTC start day")
     balance_sheet.add_argument("--bundle-id", required=True)
     balance_sheet.add_argument("--resource-name", required=True)
-    balance_sheet.add_argument("--source-sha256", required=True)
+    balance_sheet.add_argument("--source-sha256", help="required for a local receipt file")
     balance_sheet.add_argument("--as-of", type=date.fromisoformat, required=True)
     balance_sheet.add_argument("--known-at", type=datetime.fromisoformat, required=True)
     own_shares = commands.add_parser(
@@ -220,12 +226,55 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
 
     if args.known_at.utcoffset() is None or args.known_at > datetime.now(UTC):
         raise ValueError("known-at must be a recorded, nonfuture instant with a timezone")
-    with closing(
-        sqlite3.connect(args.receipts_path.resolve().as_uri() + "?mode=ro", uri=True)
-    ) as connection:
-        connection.execute("BEGIN")
-        validate_receipts(connection)
-        bundle = read_complete_bundle(connection, args.bundle_id)
+    fixed_identity: dict[str, object] = {}
+    if args.release is not None:
+        from baibai_engine.data_collection.providers.jpx.fixed_reader import (
+            read_fixed_complete_bundle,
+        )
+        from baibai_engine.storage.snapshots.objects import (
+            LakeCredentialError,
+            LakeObjectCache,
+            LakeObjectError,
+            open_lake_source,
+        )
+        from baibai_engine.storage.snapshots.reader import LakeReadError, resolve_release
+
+        if args.manifest_sha256 is None or args.mirror is None or args.bundle_started_on is None:
+            raise ValueError(
+                "fixed JPX reads require --manifest-sha256, --mirror and --bundle-started-on"
+            )
+        try:
+            with open_lake_source(mirror=args.mirror, bucket=args.bucket) as source:
+                release = resolve_release(
+                    source, args.release, manifest_sha256=args.manifest_sha256
+                )
+                bundle = read_fixed_complete_bundle(
+                    release,
+                    LakeObjectCache(root=args.mirror, source=source),
+                    bundle_id=args.bundle_id,
+                    started_on=args.bundle_started_on,
+                    known_at=args.known_at,
+                )
+        except (LakeCredentialError, LakeObjectError, LakeReadError) as error:
+            raise ValueError(str(error)) from error
+        fixed_identity = {
+            "release_id": release.release_id,
+            "release_manifest_sha256": release.manifest_sha256,
+        }
+    else:
+        if args.source_sha256 is None:
+            raise ValueError("local JPX receipts require --source-sha256")
+        if any(
+            value is not None
+            for value in (args.manifest_sha256, args.mirror, args.bucket, args.bundle_started_on)
+        ):
+            raise ValueError("fixed Lake read arguments require --release")
+        with closing(
+            sqlite3.connect(args.receipts_path.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as connection:
+            connection.execute("BEGIN")
+            validate_receipts(connection)
+            bundle = read_complete_bundle(connection, args.bundle_id)
     if bundle.collection_name != "financial_statements":
         raise ValueError("quarterly balance sheet requires a financial statements bundle")
     assert bundle.completed_at is not None  # read_complete_bundle verifies the whole packet.
@@ -239,9 +288,9 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
     response = receipt.response
     if response.content_type != "application/pdf":
         raise ValueError("retained JPX response is not a PDF")
-    if sha256(response.body).hexdigest() != args.source_sha256:
+    if args.source_sha256 is not None and sha256(response.body).hexdigest() != args.source_sha256:
         raise ValueError("retained JPX PDF differs from its pinned source digest")
-    return extract_quarterly_balance_sheet(
+    result = extract_quarterly_balance_sheet(
         content=response.body,
         source_url=response.requested_url,
         received_at=response.received_at,
@@ -250,6 +299,7 @@ def _retained_jp_balance_sheet(args: argparse.Namespace) -> dict[str, object]:
         as_of=args.as_of,
         known_at=args.known_at,
     ).model_dump(mode="json")
+    return {**result, **fixed_identity}
 
 
 def _read_edinet_report_sources(
