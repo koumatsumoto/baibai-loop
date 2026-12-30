@@ -5,10 +5,12 @@ from io import BytesIO
 
 
 def csv_archive(text: str, *, encoding: str = "utf-16", member: str = "facts.csv") -> bytes:
-    """Wrap the exact text and encoding expected by a single-member EDINET fixture."""
+    """Wrap exact synthetic CSV bytes without a wall-clock-dependent ZIP identity."""
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(member, text.encode(encoding))
+        archive.writestr(
+            zipfile.ZipInfo(member, date_time=(2000, 1, 1, 0, 0, 0)), text.encode(encoding)
+        )
     return buffer.getvalue()
 
 
