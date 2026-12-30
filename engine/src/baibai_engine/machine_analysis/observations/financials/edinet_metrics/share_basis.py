@@ -20,12 +20,13 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
 from baibai_engine.primitives.dates import add_months_clamped
 
 _ANNUAL_NOTE = "jpcrp_cor:NotesRegardingIssuedSharesAndTreasurySharesTextBlock"
+_MAJOR_SHAREHOLDERS = "jpcrp_cor:MajorShareholdersTextBlock"
 _YEAR_END = "jpcrp_cor:NumberOfIssuedSharesAsOfFiscalYearEndIssuedSharesTotalNumberOfSharesEtc"
 _FILING_DATE = "jpcrp_cor:NumberOfIssuedSharesAsOfFilingDateIssuedSharesTotalNumberOfSharesEtc"
 _SUMMARY = "jpcrp_cor:TotalNumberOfIssuedSharesSummaryOfBusinessResults"
 _NOTE_CONTEXT: Final = "CurrentYearDuration_NonConsolidatedMember"
 _ORDINARY = "FilingDateInstant_OrdinaryShareMember"
-_FILING = "FilingDateInstant"
+_FILING: Final = "FilingDateInstant"
 
 
 def _source_value(
@@ -77,13 +78,13 @@ def ordinary_share_basis(
     note = _source_value(rows, _ANNUAL_NOTE, _NOTE_CONTEXT, "－")
     if note is None:
         return None
-    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", note))
-    if (
-        "発行済株式に関する事項" not in text
-        or "普通株式" not in text
-        or re.search(r"(?<![0-9])2\.?自己株式に関する事項該当事項はありません。?$", text) is None
-    ):
-        return None
+    text = _compact(note)
+    annual_note_proven = (
+        "発行済株式に関する事項" in text
+        and "普通株式" in text
+        and re.search(r"(?<![0-9])2\.?自己株式に関する事項該当事項はありません。?$", text)
+        is not None
+    )
     issued = _positive_shares(rows, _YEAR_END, _ORDINARY)
     # The total and ordinary class must agree. Two dated filing columns are
     # reported counts; the filing-date column can omit unreported option exercise.
@@ -105,13 +106,21 @@ def ordinary_share_basis(
         for row in rows
     ):
         return None
+    if not annual_note_proven and not _major_shareholders_no_treasury(
+        rows, text, period_end, issued
+    ):
+        return None
     return EdinetOrdinaryShareBasis(
         issued_shares=issued,
         reported_filing_date_shares=issued,
         archive_sha256=hashlib.sha256(content).hexdigest(),
         treasury_shares=0,
-        source_context=_NOTE_CONTEXT,
-        method="annual_note_no_treasury",
+        source_context=_NOTE_CONTEXT if annual_note_proven else _FILING,
+        method=(
+            "annual_note_no_treasury"
+            if annual_note_proven
+            else "annual_major_shareholders_no_treasury"
+        ),
     )
 
 
@@ -284,6 +293,69 @@ def _compact(text: str) -> str:
 
 def _date_parts(parts: Sequence[str]) -> date:
     return date(*(int(part) for part in parts))
+
+
+def _major_shareholders_no_treasury(
+    rows: Sequence[Mapping[str, str]], annual_note: str, period_end: date, issued: int
+) -> bool:
+    """Require the observed dated explicit statement AND its annual equity note.
+
+    FilingDateInstant is a form context, not the date measured by this table.
+    Only the actual section's terminal statement proves zero; the dash cells
+    merely corroborate it and must not be used for deduction on their own.
+    """
+    reported = _source_value(rows, _MAJOR_SHAREHOLDERS, _FILING, "－")
+    if reported is None:
+        return False
+    text = _compact(reported)
+    header = re.match(
+        r"\([1-9][0-9]?\)【大株主の状況】"
+        + _DATE
+        + r"現在氏名又は名称住所所有株式数\(株\)発行済株式\(自己株式を除く。\)"
+        r"の総数に対する所有株式数の割合\(%\)",
+        text,
+    )
+    footer = (
+        "(注)1.当社は、自己株式を保有しておりません。"
+        "2.発行済株式(自己株式を除く。)の総数に対する所有株式数の割合は、"
+        "小数点第3位を四捨五入しております。"
+    )
+    if header is None or not text.endswith(footer):
+        return False
+    try:
+        if _date_parts(header.groups()) != period_end:
+            return False
+    except ValueError:
+        return False
+    table = text[header.end() : -len(footer)]
+    if (
+        not table
+        or re.search(_DATE, table) is not None
+        or any(mark in table for mark in ("【", "】", "(注)", "自己株式"))
+        or re.search(r"計" + _DASH + r"[0-9,]+\.[0-9]{2}$", table) is None
+    ):
+        return False
+
+    # Match the one proven comma-grouped layout, with independently repeated
+    # totals and a single stated movement. Do not split adjacent bare digits.
+    shares = r"[1-9][0-9]{0,2}(?:,[0-9]{3}){1,5}"
+    equity = re.fullmatch(
+        r"1\.発行済株式の種類及び総数並びに自己株式の種類及び株式数に関する事項"
+        r"株式の種類当事業年度期首株式数\(株\)当事業年度増加株式数\(株\)"
+        r"当事業年度減少株式数\(株\)当事業年度末株式数\(株\)発行済株式普通株式\(注\)"
+        rf"(?P<start>{shares})(?P<increase>{shares}){_DASH}(?P<end>{shares})"
+        rf"合計(?P=start)(?P=increase){_DASH}(?P=end)"
+        rf"自己株式普通株式{_DASH}{{4}}合計{_DASH}{{4}}"
+        r"\(注\)普通株式の発行済株式数の増加(?P=increase)株は、"
+        r"新株予約権の行使による増加(?P=increase)株であります。",
+        annual_note,
+    )
+    if equity is None:
+        return False
+    start, increase, end = (
+        int(equity[name].replace(",", "")) for name in ("start", "increase", "end")
+    )
+    return start + increase == end == issued
 
 
 def _period_end_treasury(
