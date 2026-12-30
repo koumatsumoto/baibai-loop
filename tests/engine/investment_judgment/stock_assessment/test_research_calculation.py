@@ -377,7 +377,10 @@ def test_cash_period_return_requires_opportunity_fees(tmp_path, capsys):
     )
 
 
-def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(tmp_path, capsys):
+@pytest.mark.parametrize("yen_cash_rate", ("0.006", "-0.1"))
+def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(
+    tmp_path, capsys, yen_cash_rate
+):
     # Synthetic USD valuation; distributions deliberately differ from D0.
     path = tmp_path / "assessment.json"
     authored = {
@@ -411,22 +414,24 @@ def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(tmp_pa
         "30",
         "--hypothetical-d0-entry-price",
         "90",
+        "--target-d0-return-fraction",
+        "0.10",
         "--cash-period-return-fraction",
         "0.03",
     ]
     assert workspace_cli.main(command) == 0
     original_stdout = capsys.readouterr().out
-    comparison = [*command, "--yen-cash-period-return-fraction", "0.006"]
+    comparison = [*command, "--yen-cash-period-return-fraction", yen_cash_rate]
     for ratio in (None, "0.85", "1", "1.15"):
         args = [] if ratio is None else ["--effective-jpy-per-usd-exit-entry-ratio", ratio]
         assert workspace_cli.main([*comparison, *args]) == 0
         output = json.loads(capsys.readouterr().out)
-        assert output.pop("yen_cash_period_return_fraction") == "0.006"
+        assert output.pop("yen_cash_period_return_fraction") == yen_cash_rate
         assert output.pop("yen_cash_d0_distributions_per_share") == "0"
         if ratio is not None:
             assert output.pop("effective_jpy_per_usd_exit_entry_ratio") == ratio
         outlay = Decimal("100") * Decimal("1.003")
-        yen_cash = Decimal("0.006")
+        yen_cash = Decimal(yen_cash_rate)
         for row in output["scenarios"]:
             net_sale = Decimal(row["terminal_value"]) * Decimal("0.997")
             threshold = row.pop("minimum_effective_jpy_per_usd_exit_entry_ratio_to_match_yen_cash")
@@ -437,7 +442,11 @@ def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(tmp_pa
             if ratio is None:
                 assert "d0_yen_return_fraction_after_fees" not in row
                 assert "d0_yen_return_fraction_vs_cash" not in row
+                assert "maximum_d0_entry_price_to_match_yen_cash_usd" not in row
                 continue
+            maximum = Decimal(row.pop("maximum_d0_entry_price_to_match_yen_cash_usd"))
+            cap_terminal = maximum * Decimal("1.003") * (1 + yen_cash)
+            assert abs(cap_terminal - net_sale * Decimal(ratio)) < Decimal("1e-22")
             result = Decimal(row.pop("d0_yen_return_fraction_after_fees"))
             expected = net_sale * Decimal(ratio) / outlay - 1
             assert abs(result - expected) < Decimal("1e-26")
@@ -445,9 +454,16 @@ def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(tmp_pa
             assert abs(difference - (expected - yen_cash)) < Decimal("1e-26")
             if not net_sale:
                 assert result == Decimal("-1")
+                assert maximum == 0
             if ratio == "0.85" and row["label"] == "usual":
                 assert result < 0
                 assert net_sale / outlay - 1 > Decimal("0.14")
+                if yen_cash > 0:
+                    # Local +10% is compatible with the original USD entry, but
+                    # that price exceeds the separate USD cap for the yen cash goal.
+                    assert maximum < Decimal("100") < Decimal(row["target_d0_entry_price_max"])
+                else:
+                    assert maximum > Decimal("100")
         # All existing USD outputs are exactly unchanged, including the separate
         # hypothetical entry, USD cash alternative and conditional distributions.
         assert json.dumps(output, ensure_ascii=False, indent=2) + "\n" == original_stdout
