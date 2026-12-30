@@ -515,6 +515,18 @@ sources:
     provider: fred_csv
     provider_series_id: NIKKEI225
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=NIKKEI225
+  fred-nonfin2140a2p2amt:
+    frequency: daily
+    provider: fred_csv
+    provider_series_id: NONFIN2140A2P2AMT
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=NONFIN2140A2P2AMT
+    acquisition: on_demand
+  fred-nonfin2140aaamt:
+    frequency: daily
+    provider: fred_csv
+    provider_series_id: NONFIN2140AAAMT
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=NONFIN2140AAAMT
+    acquisition: on_demand
   fred-payems:
     frequency: monthly
     provider: fred_csv
