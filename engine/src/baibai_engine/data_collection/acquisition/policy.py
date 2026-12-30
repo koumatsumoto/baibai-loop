@@ -82,6 +82,7 @@ def retains_all_returned_periods(source: SourceDefinition) -> bool:
         "fred_csv",
         "cic_installment",
         "tsr_bankruptcies",
+        "mhlw_labor_economy",
         "mlit_existing_housing",
         "mlit_prime_orders",
         "zenshinhoren_credit_guarantee",
