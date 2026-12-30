@@ -144,3 +144,28 @@ def read_snapshot_rows(
     # Do not delegate Cursor.close after a consumer has already closed the DB.
     for row in rows:  # noqa: UP028
         yield row
+
+
+def read_receipt_snapshots(
+    connection: sqlite3.Connection,
+    start: date,
+    end: date,
+    *,
+    source_id: str,
+    fetched_at: datetime,
+) -> Iterator[SourceSnapshot]:
+    """Only the exact retained receipt, not current adoption or a historical cutoff."""
+    if fetched_at.utcoffset() is None:
+        raise ValueError("exact source receipt requires a timezone-aware acquisition time")
+    for observed, fetched, payload in connection.execute(
+        "SELECT observed_at, fetched_at, payload FROM economic_source_records "
+        "WHERE source_id=? AND observed_at BETWEEN ? AND ? AND fetched_at=? "
+        "ORDER BY observed_at",
+        (
+            source_id,
+            start.isoformat(),
+            end.isoformat(),
+            fetched_at.astimezone(UTC).isoformat(timespec="microseconds"),
+        ),
+    ):
+        yield SourceSnapshot(date.fromisoformat(observed), datetime.fromisoformat(fetched), payload)
