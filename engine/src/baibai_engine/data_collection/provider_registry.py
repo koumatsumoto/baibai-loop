@@ -10,6 +10,7 @@ from baibai_engine.data_collection.provider_contracts import ProviderSpec
 from baibai_engine.data_collection.providers.boj.timeseries import BojTimeSeriesSource
 from baibai_engine.data_collection.providers.boj.workbooks import BojSource
 from baibai_engine.data_collection.providers.cftc import CftcSource
+from baibai_engine.data_collection.providers.cic_installment import CicInstallmentSource
 from baibai_engine.data_collection.providers.ecb.fx import EcbFxSource
 from baibai_engine.data_collection.providers.estat.api import EStatSource
 from baibai_engine.data_collection.providers.estat.dashboard import EStatDashboardSource
@@ -62,6 +63,7 @@ def registered_specs() -> tuple[ProviderSpec, ...]:
     return (
         *(provider.spec for provider in NATIVE_RECORD_PROVIDERS),
         SpGlobalPmiSource.spec,
+        CicInstallmentSource.spec,
         TsrBankruptciesSource.spec,
         MlitExistingHousingSource.spec,
         MlitPrimeOrdersSource.spec,

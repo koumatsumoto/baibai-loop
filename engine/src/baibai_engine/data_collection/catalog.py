@@ -13,6 +13,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "spglobal_pmi",
         "tsr_bankruptcies",
         "matsui_margin",
+        "cic_installment",
         "mlit_existing_housing",
         "mlit_prime_orders",
         "zenshinhoren_credit_guarantee",
