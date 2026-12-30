@@ -323,6 +323,21 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             id="outstanding-loan-rates",
         ),
         pytest.param(
+            "PR01",
+            "monthly",
+            date(2025, 11, 1),
+            [202511, 202601, 202610, 202611, 202612],
+            "CY2020 average=100",
+            20261210,
+            {
+                "boj-business-electricity-price": (
+                    "PRCG20_2202250001",
+                    [130.9, 129.9, 147.4, 159.0, None],
+                ),
+            },
+            id="business-electricity-price",
+        ),
+        pytest.param(
             "PR02",
             "monthly",
             date(2020, 1, 1),
