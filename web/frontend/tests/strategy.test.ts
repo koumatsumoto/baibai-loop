@@ -202,15 +202,15 @@ describe('strategy publication display', () => {
 
   it('shows the fixed quote and its original terminal prices without turning them into a new quote', () => {
     const rows = [
-      { ...first, quote_price: '340', usual_terminal_value: '385.53', recession_terminal_value: '303.3' },
+      { ...first, quote_price: '347.25', usual_terminal_value: '399.6123', recession_terminal_value: '311.4812' },
       dropped,
       unknown,
     ]
     const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment: { ...synthetic.experiment, rows } }) }))
     const visible = html.replace(/<[^>]*>/g, '')
-    expect(visible).toContain('基準株価 340 JPY · 期末試算（通常／悪化） 約386／約303')
+    expect(visible).toContain('基準株価 347.25 JPY · 期末試算（通常／悪化） 約400／約311')
     expect(visible).toContain('基準株価 100 JPY · 期末試算（通常／悪化） 115／未確認')
-    expect(visible).not.toContain('385.53')
+    expect(visible).not.toContain('399.6123')
 
     const usd = {
       ...synthetic,
