@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     bind.add_argument("--bindings", type=Path, required=True, help="private StrategyBindingPlan")
     bind.add_argument("--out", type=Path, required=True, help="new private input outside Git")
     observe = commands.add_parser(
-        "observe-market", help="reduce the fixed economic copy into domestic market observations"
+        "observe-market", help="reduce the fixed economic copy into market observations"
     )
     observe.add_argument("--db", required=True, type=Path)
     observe.add_argument("--asof", required=True, type=date.fromisoformat)
