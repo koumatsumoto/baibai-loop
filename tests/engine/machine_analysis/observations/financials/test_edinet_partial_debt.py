@@ -760,3 +760,314 @@ def test_mixed_gas_marker_alone_does_not_establish_declared_consolidated_scope()
     assert record.consolidation_basis is None
     assert record.cash is record.debt is record.net_cash is None
     assert "consolidated_dei_no_supported_current_facts" in record.failure_reasons
+
+
+LEASE_UNCERTAINTY = "unresolved_issuer_lease_balance"
+LEASE_NEW = "jpcrp040300-ssr_E34866-000:LeaseLiabilitiesNew"
+LEASE_OTHER = "jpcrp040300-ssr_E33390-000:LeaseLiabilities"
+
+
+def parse_issuer_lease_case(
+    rows,
+    *,
+    ticker="7064",
+    issuer="E34866",
+    doc_id="S100Z13E",
+    start=date(2026, 2, 1),
+    end=date(2027, 1, 31),
+    measured=date(2026, 7, 31),
+    kind="160",
+    basis="consolidated",
+    standard="Japan GAAP",
+    security=None,
+    cash=1_539_328_000,
+    assets=3_429_355_000,
+):
+    annual = kind == "120"
+    context = "CurrentYearInstant" if annual else "InterimInstant"
+    if basis == "non_consolidated":
+        context += "_NonConsolidatedMember"
+    statements = [
+        ("jpdei_cor:" + concept + "DEI", "FilingDateInstant", "－", value)
+        for concept, value in {
+            "AccountingStandards": standard,
+            "EDINETCode": issuer,
+            "SecurityCode": security if security is not None else ticker + "0",
+            "WhetherConsolidatedFinancialStatementsArePrepared": "true"
+            if basis == "consolidated"
+            else "false",
+            "CurrentFiscalYearStartDate": start.isoformat(),
+            "CurrentFiscalYearEndDate": end.isoformat(),
+            "CurrentPeriodEndDate": measured.isoformat(),
+            "TypeOfCurrentPeriod": "FY" if annual else "HY",
+        }.items()
+    ]
+    statements += [
+        ("jppfs_cor:CashAndDeposits", context, "JPY", str(cash)),
+        ("jppfs_cor:Assets", context, "JPY", str(assets)),
+        *rows,
+    ]
+    return parse_csv_zip_metric_record(
+        ticker=ticker,
+        doc_id=doc_id,
+        doc_type_code=kind,
+        content=csv_archive(
+            "要素ID\tコンテキストID\tユニットID\t値\n"
+            + "\n".join("\t".join(row) for row in statements)
+        ),
+        submit_datetime="2026-12-10 15:39",
+        period_start=start,
+        period_end=end,
+    )
+
+
+def test_7064_reported_custom_lease_prevents_exact_net_cash_without_adding_its_amounts():
+    # Public S100Z13E p14-15,18 plus exact retained Type5 custom QNames.
+    # Reduced fixture, not a reproduced original archive/clock.
+    rows = [
+        ("jppfs_cor:CurrentPortionOfLongTermLoansPayable", "InterimInstant", "JPY", "147016000"),
+        ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "157422000"),
+        (
+            "jppfs_cor:NetCashProvidedByUsedInOperatingActivities",
+            "InterimDuration",
+            "JPY",
+            "662633000",
+        ),
+        (
+            "jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF",
+            "InterimDuration",
+            "JPY",
+            "-424660000",
+        ),
+        ("jppfs_cor:PurchaseOfIntangibleAssetsInvCF", "InterimDuration", "JPY", "-49566000"),
+        (
+            "jpcrp040300-ssr_E34866-000:RepaymentsOfLeaseLiabilitiesNewFinCF",
+            "InterimDuration",
+            "JPY",
+            "-78450000",
+        ),
+    ]
+    before = parse_issuer_lease_case(rows)
+    after = parse_issuer_lease_case(
+        [
+            *rows,
+            (LEASE_NEW + "CL", "InterimInstant", "JPY", "191713000"),
+            (LEASE_NEW + "NCL", "InterimInstant", "JPY", "591602000"),
+        ]
+    )
+    assert before.debt == after.debt == after.reported_debt_lower_bound == 304_438_000
+    assert before.net_cash == 1_234_890_000
+    assert after.net_cash is None
+    assert after.ttm_quality_net_cash == TTMQuality.UNAVAILABLE
+    assert after.balance_sheet_date == before.balance_sheet_date == date(2026, 7, 31)
+    assert after.fcf_ttm == before.fcf_ttm == 188_407_000
+    assert after.financing_lease_repayments_cash_effect is None
+    assert (
+        replace(
+            after,
+            net_cash=before.net_cash,
+            ttm_quality_net_cash=before.ttm_quality_net_cash,
+            failure_reasons=before.failure_reasons,
+        )
+        == before
+    )
+    assert LEASE_UNCERTAINTY in after.failure_reasons
+
+    # Synthetic annual EBITDA and share capitalization, to exercise the
+    # existing downstream exact-ratio guard instead of an already absent ratio.
+    statement = JQuantsFinancialSummary(
+        ticker="7064",
+        disclosed_at=date(2026, 9, 11),
+        fiscal_period="FY",
+        fiscal_year_end=date(2027, 1, 31),
+        period_start=date(2026, 2, 1),
+        period_end=date(2027, 1, 31),
+        document_type="FYFinancialStatements_Consolidated_JP",
+        total_assets=after.total_assets,
+        shares_outstanding=10_000_000.0,
+        treasury_shares=0.0,
+    )
+
+    def payload(record):
+        annualized = replace(record, ebitda_ttm=1e9, ttm_quality_ev_ebitda=TTMQuality.EXACT)
+        snap = build_financial_snapshot(
+            1000,
+            [statement],
+            annualized,
+            DEFAULT_TTM_RULES,
+            adjustment_events=(),
+            asof_date=date(2026, 12, 25),
+        )
+        return financial_observation_payload(snap, annualized)
+
+    assert payload(before)["ev_ebitda"] is not None
+    result = payload(after)
+    assert result["debt"] is result["net_cash"] is result["net_cash_to_market_cap"] is None
+    assert result["ev_ebitda"] is None
+    assert result["edinet_reported_balances"]["amounts"]["reported_debt_lower_bound"] == 304_438_000
+
+
+def test_3994_existing_debt_lower_bound_does_not_change_with_custom_lease_rows():
+    # Public S100YQ0S p17,21; actual retained issuer names, a separate
+    # standard lease repayment, and the already-unresolved current bond.
+    rows = [
+        ("jppfs_cor:ShortTermLoansPayable", "InterimInstant", "JPY", "6003000000"),
+        ("jppfs_cor:CurrentPortionOfLongTermLoansPayable", "InterimInstant", "JPY", "6802273000"),
+        ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "17881258000"),
+        (
+            "jppfs_cor:ConvertibleBondTypeBondsWithSubscriptionRightsToShares",
+            "InterimInstant",
+            "JPY",
+            "12000000000",
+        ),
+        ("jppfs_cor:CurrentPortionOfBonds", "InterimInstant", "JPY", "－"),
+        ("jppfs_cor:RepaymentsOfLeaseObligationsFinCF", "InterimDuration", "JPY", "-1026258000"),
+    ]
+    kwargs = dict(
+        ticker="3994",
+        issuer="E33390",
+        doc_id="S100YQ0S",
+        start=date(2025, 12, 1),
+        end=date(2026, 11, 30),
+        measured=date(2026, 5, 31),
+        cash=45_386_941_000,
+        assets=143_626_860_000,
+    )
+    before = parse_issuer_lease_case(rows, **kwargs)
+    after = parse_issuer_lease_case(
+        [
+            *rows,
+            (LEASE_OTHER + "CL", "InterimInstant", "JPY", "2057382000"),
+            (LEASE_OTHER + "NCL", "InterimInstant", "JPY", "2545567000"),
+        ],
+        **kwargs,
+    )
+    assert after == before
+    assert after.reported_debt_lower_bound == 42_686_531_000
+    assert after.net_cash is None
+    assert after.financing_lease_repayments_cash_effect == -1_026_258_000
+
+
+@pytest.mark.parametrize(
+    ("concept", "context", "unit", "value", "uncertain"),
+    [
+        (LEASE_NEW + "CL", "InterimInstant", "JPY", "40", True),
+        (LEASE_NEW + "NCL", "InterimInstant", "JPY", "40", True),
+        (LEASE_NEW + "CL", "InterimInstant", "JPY", "－", True),
+        (LEASE_NEW + "CL", "InterimInstant", "JPY", "", True),
+        (LEASE_NEW + "CL", "InterimInstant", "USD", "0", True),
+        (LEASE_NEW + "CL", "InterimInstant", "JPY", "NaN", True),
+        (LEASE_NEW + "CL", "InterimInstant", "JPY", "0", False),
+        (LEASE_NEW + "CL", "InterimInstant", "JPY", "-", False),
+        (LEASE_NEW + "CL", "Prior1YearInstant", "JPY", "40", False),
+        (LEASE_NEW + "CL", "InterimInstant_NonConsolidatedMember", "JPY", "40", False),
+        (LEASE_NEW + "CL", "InterimInstant_SegmentMember", "JPY", "40", False),
+        (LEASE_NEW + "CL", "InterimDuration", "JPY", "40", False),
+        (LEASE_OTHER + "CL", "InterimInstant", "JPY", "40", False),
+        ("issuer:LeaseLiabilitiesNewCL", "InterimInstant", "JPY", "40", False),
+        (LEASE_NEW + "CLTotal", "InterimInstant", "JPY", "40", False),
+        (
+            "jpcrp040300-ssr_E34866-000:LeaseInvestmentAssetsCA",
+            "InterimInstant",
+            "JPY",
+            "40",
+            False,
+        ),
+    ],
+)
+def test_only_current_same_issuer_exact_unresolved_lease_names_withdraw_exactness(
+    concept, context, unit, value, uncertain
+):
+    # Same-value standard lease and custom line do not prove identity. Keep
+    # the standard amount once, never add or net the custom amount.
+    record = parse_issuer_lease_case(
+        [
+            ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "10"),
+            ("jppfs_cor:LeaseObligationsCL", "InterimInstant", "JPY", "40"),
+            (concept, context, unit, value),
+        ]
+    )
+    assert record.debt == 50
+    assert record.reported_debt_lower_bound == (50 if uncertain else None)
+    assert record.net_cash == (None if uncertain else 1_539_327_950)
+    assert (LEASE_UNCERTAINTY in record.failure_reasons) is uncertain
+
+
+@pytest.mark.parametrize("group", [True, False])
+def test_annual_issuer_lease_uncertainty_respects_selected_scope(group):
+    context = "CurrentYearInstant" + ("" if group else "_NonConsolidatedMember")
+    other = "CurrentYearInstant" + ("_NonConsolidatedMember" if group else "")
+    qname = "jpcrp030000-asr_E34866-000:LeaseLiabilitiesNCL"
+    standard = ("jppfs_cor:LongTermLoansPayable", context, "JPY", "10")
+    kwargs = dict(
+        kind="120",
+        start=date(2025, 6, 1),
+        end=date(2026, 5, 31),
+        measured=date(2026, 5, 31),
+        basis="consolidated" if group else "non_consolidated",
+    )
+    assert (
+        parse_issuer_lease_case(
+            [
+                standard,
+                (qname, other, "JPY", "40"),
+            ],
+            **kwargs,
+        ).reported_debt_lower_bound
+        is None
+    )
+    result = parse_issuer_lease_case(
+        [
+            standard,
+            (qname, context, "JPY", "40"),
+        ],
+        **kwargs,
+    )
+    assert result.reported_debt_lower_bound == 10
+    assert result.net_cash is None
+
+
+@pytest.mark.parametrize("issue", ["wrong_security", "wrong_issuer", "ifrs"])
+def test_issuer_lease_uncertainty_requires_declared_matching_identity_and_jgaap(issue):
+    custom = (LEASE_NEW + "CL", "InterimInstant", "JPY", "40")
+    if issue == "ifrs":
+        rows = [
+            (f"jpigp_cor:{name}", "InterimInstant", "JPY", "20")
+            for name in (
+                "BondsAndBorrowingsCLIFRS",
+                "BondsAndBorrowingsNCLIFRS",
+                "LeaseLiabilitiesCLIFRS",
+                "LeaseLiabilitiesNCLIFRS",
+            )
+        ]
+        kwargs = {"standard": "IFRS"}
+    else:
+        rows = [("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "10")]
+        kwargs = {"security": "99990"} if issue == "wrong_security" else {"issuer": "E99999"}
+    assert parse_issuer_lease_case([*rows, custom], **kwargs) == parse_issuer_lease_case(
+        rows, **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        [("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "0")],
+        [("jppfs_cor:LongTermLoansPayable", "InterimDuration", "JPY", "10")],
+        [
+            ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "20"),
+            ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "USD", "20"),
+        ],
+        [
+            ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "20"),
+            ("jppfs_cor:ShortTermLoansPayable", "InterimInstant", "JPY", "-10"),
+        ],
+        [
+            ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "20"),
+            ("jppfs_cor:LongTermLoansPayable", "InterimInstant", "JPY", "30"),
+        ],
+    ],
+)
+def test_unresolved_issuer_lease_never_turns_unverified_standard_amount_into_lower_bound(facts):
+    record = parse_issuer_lease_case([*facts, (LEASE_NEW + "CL", "InterimInstant", "JPY", "40")])
+    assert record.debt is record.reported_debt_lower_bound is record.net_cash is None
