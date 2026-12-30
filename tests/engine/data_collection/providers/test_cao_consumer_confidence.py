@@ -36,14 +36,16 @@ OLD_INFID = "000040522411"
 RECEIPT = datetime(2026, 12, 30, 17, 20, 1, tzinfo=UTC)
 
 
-def article(month, published_on, infid, *, scope="二人以上の世帯（消費者態度指数）"):
+def article(
+    month, published_on, infid, *, scope="二人以上の世帯（消費者態度指数）", reported_year=2026
+):
     return f"""
       <article class="stat-resource_list-item stat-resource_list-item-dataset">
         <li class="stat-resource_list-detail-item"><em>消費</em>動向調査</li>
         <li class="stat-resource_list-detail-item">消費動向調査 /
         令和8年（※消費者態度指数等の長期時系列表は最新月を参照、耐久消費財普及率等は3月調査を参照）
         / {month}月調査</li>
-        <li class="stat-resource_list-detail-item"><span>調査年月</span>2026年</li>
+        <li class="stat-resource_list-detail-item"><span>調査年月</span>{reported_year}年</li>
         <li class="stat-resource_list-detail-item"><span>公開（更新）日</span>{published_on}</li>
         <a href="/stat-search/file-download?statInfId={infid}&amp;fileKind=0"
            data-file_type="EXCEL">EXCEL</a>
@@ -131,6 +133,25 @@ def test_listing_current_month_and_same_month_publication():
         provider._latest(LISTING + article(11, "2026-12-02", "000040541099").encode())
     with pytest.raises(IndicatorsProviderError, match="no dated original"):
         provider._latest(LISTING.replace(f'data-value="{INFID}"'.encode(), b'data-value="wrong"'))
+
+
+def test_unselected_archived_year_mislabel_does_not_block_current_edition():
+    # Actual archive listing for the March 2026 survey (000040443726)
+    # has the correct hierarchy but a 2025 year label.
+    archived = article(3, "2026-04-09", "000040443726", reported_year=2025).encode()
+    assert provider._latest(LISTING + archived) == (MONTH, PUBLICATION, INFID)
+    with pytest.raises(IndicatorsProviderError, match="listing period differs"):
+        provider._latest(archived)
+
+
+@pytest.mark.parametrize(
+    ("reported_year", "published_on"), [(2025, "2026-12-02"), (2026, "2026-11-14")]
+)
+def test_chosen_edition_must_have_matching_year_and_valid_publication(reported_year, published_on):
+    chosen = article(11, published_on, INFID, reported_year=reported_year)
+    older = article(10, "2026-10-29", OLD_INFID)
+    with pytest.raises(IndicatorsProviderError, match="listing period differs"):
+        provider._latest((chosen + older).encode())
 
 
 def test_exact_monthly_row_scope():
