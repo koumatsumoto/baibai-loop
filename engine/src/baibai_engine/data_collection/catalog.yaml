@@ -324,6 +324,12 @@ sources:
     provider_series_id: DRBLACBS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRBLACBS
     acquisition: on_demand
+  fred-drcclacbs:
+    frequency: quarterly
+    provider: fred_csv
+    provider_series_id: DRCCLACBS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRCCLACBS
+    acquisition: on_demand
   fred-drcrelexfacbs:
     frequency: quarterly
     provider: fred_csv

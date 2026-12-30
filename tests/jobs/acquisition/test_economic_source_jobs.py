@@ -115,6 +115,12 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
             [("1987-01-01", "6.75"), ("2026-04-01", "."), ("2026-07-01", "1.27")],
         ),
         (
+            "fred-drcclacbs",
+            "DRCCLACBS",
+            "quarterly",
+            [("1991-01-01", "5.26"), ("2026-04-01", "."), ("2026-07-01", "2.83")],
+        ),
+        (
             "fred-drcrelexfacbs",
             "DRCRELEXFACBS",
             "quarterly",
