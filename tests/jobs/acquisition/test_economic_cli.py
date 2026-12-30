@@ -70,6 +70,15 @@ def test_read_retained_native_range_uses_adopted_records_and_receipt_clocks(
             fetched_at=checked + timedelta(hours=1),
             records=[{"survey_date": 202610, "value": 9}],
         )
+        # A previous nonempty raw receipt must not reappear when the current
+        # selected receipt for that coordinate is empty.
+        store_snapshot(
+            conn,
+            source_id=source_id,
+            observed_at=empty,
+            fetched_at=received - timedelta(hours=1),
+            records=[{"value": 99}],
+        )
         for day, rows in ((empty, []), (null, [{"survey_date": 202611, "value": None}])):
             store_snapshot(
                 conn, source_id=source_id, observed_at=day, fetched_at=received, records=rows
@@ -111,7 +120,8 @@ def test_read_retained_native_range_uses_adopted_records_and_receipt_clocks(
         == 0
     )
     stamp = received.isoformat(timespec="microseconds")
-    assert json.loads(capsys.readouterr().out) == {
+    full = json.loads(capsys.readouterr().out)
+    assert full == {
         "source_id": source_id,
         "start": observed.isoformat(),
         "end": null.isoformat(),
@@ -136,6 +146,27 @@ def test_read_retained_native_range_uses_adopted_records_and_receipt_clocks(
                 "records": [{"survey_date": 202611, "value": None}],
             },
         ],
+    }
+    assert (
+        economic_main(
+            [
+                "read",
+                source_id,
+                "--start",
+                observed.isoformat(),
+                "--end",
+                null.isoformat(),
+                "--nonempty",
+                "--db",
+                str(path),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        **full,
+        "empty_days_omitted": 1,
+        "days": [full["days"][0], full["days"][2]],
     }
     assert path.read_bytes() == before
 
@@ -205,11 +236,15 @@ def test_read_exact_native_receipt_does_not_mix_retained_editions_or_checks(
     ]
     assert current["days"][0]["checked_at"] == new.isoformat(timespec="microseconds")
 
-    def exact(receipt):
-        assert economic_main([*window, "--fetched-at", receipt.isoformat(), "--db", str(path)]) == 0
+    def exact(receipt, *flags):
+        assert (
+            economic_main([*window, "--fetched-at", receipt.isoformat(), *flags, "--db", str(path)])
+            == 0
+        )
         return json.loads(capsys.readouterr().out)
 
-    assert exact(old) == {
+    full = exact(old)
+    assert full == {
         "source_id": source_id,
         "start": first.isoformat(),
         "end": last.isoformat(),
@@ -225,6 +260,11 @@ def test_read_exact_native_receipt_does_not_mix_retained_editions_or_checks(
             {"observed_at": second.isoformat(), "records": [{"value": None}]},
         ],
     }
+    assert exact(old, "--nonempty") == {
+        **full,
+        "empty_days_omitted": 1,
+        "days": [full["days"][0], full["days"][2]],
+    }
     latest = exact(new.astimezone(timezone(timedelta(hours=9))))
     assert latest["fetched_at"] == new.isoformat(timespec="microseconds")
     assert latest["days"] == [
@@ -238,6 +278,10 @@ def test_read_exact_native_receipt_does_not_mix_retained_editions_or_checks(
     absent = exact(new + timedelta(microseconds=1))
     assert absent["days"] == []
     assert absent["not_retained_ranges"] == [{"start": first.isoformat(), "end": last.isoformat()}]
+    assert exact(new + timedelta(microseconds=1), "--nonempty") == {
+        **absent,
+        "empty_days_omitted": 0,
+    }
 
     # Listing identifies historical payload receipts, never confirmation-only
     # clocks, and need not decode the records to discover a candidate edition.
@@ -463,6 +507,15 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
         ("boj-new-long-loan-rate", ["--start", "2026-10-01"]),
         ("boj-cai", ["--fetched-at", "2026-12-29T00:00:00Z"]),
         ("boj-cai", ["--list-receipts"]),
+        ("boj-cai", ["--nonempty"]),
+        (
+            "boj-cai",
+            ["--start", "2026-10-01", "--end", "2026-11-01", "--nonempty", "--list-receipts"],
+        ),
+        (
+            "mlit-existing-housing-volume",
+            ["--published-on", "2026-12-10", "--cutoff", "2026-12-29T00:00:00Z", "--nonempty"],
+        ),
         (
             "boj-cai",
             [

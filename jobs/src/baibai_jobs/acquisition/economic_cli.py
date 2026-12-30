@@ -84,6 +84,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="list exact retained receipt clocks in an observation range without reading payloads",
     )
+    reading.add_argument(
+        "--nonempty",
+        action="store_true",
+        help="omit retained days without raw records (explicit null records remain)",
+    )
     reading.add_argument("--db", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
@@ -114,9 +119,18 @@ def _unretained_ranges(start: date, end: date, retained: Sequence[date]) -> list
     return gaps
 
 
+def _retained_days_output(days: list[dict[str, object]], *, nonempty: bool) -> dict[str, object]:
+    if not nonempty:
+        return {"days": days}
+    retained = [day for day in days if day["records"]]
+    return {"empty_days_omitted": len(days) - len(retained), "days": retained}
+
+
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
+    if args.nonempty and (args.start is None or args.end is None or args.list_receipts):
+        raise ValueError("--nonempty requires an observation range read without --list-receipts")
     if args.list_receipts:
         if args.start is None or args.end is None:
             raise ValueError("--list-receipts requires --start and --end")
@@ -184,6 +198,13 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
                         fetched_at=args.fetched_at,
                     )
                 )
+                receipt_days: list[dict[str, object]] = [
+                    {
+                        "observed_at": snapshot.observed_at.isoformat(),
+                        "records": snapshot.records,
+                    }
+                    for snapshot in snapshots
+                ]
                 return {
                     "source_id": source.source_id,
                     "start": args.start.isoformat(),
@@ -195,15 +216,9 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
                     "not_retained_ranges": _unretained_ranges(
                         args.start, args.end, [snapshot.observed_at for snapshot in snapshots]
                     ),
-                    "days": [
-                        {
-                            "observed_at": snapshot.observed_at.isoformat(),
-                            "records": snapshot.records,
-                        }
-                        for snapshot in snapshots
-                    ],
+                    **_retained_days_output(receipt_days, nonempty=args.nonempty),
                 }
-            days = [
+            days: list[dict[str, object]] = [
                 {
                     "observed_at": observed,
                     "fetched_at": fetched,
@@ -219,7 +234,7 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             "start": args.start.isoformat(),
             "end": args.end.isoformat(),
             "scope": "current_retained_native_records",
-            "days": days,
+            **_retained_days_output(days, nonempty=args.nonempty),
         }
     if args.latest_retained and args.published_on is not None:
         raise ValueError("choose --published-on or --latest-retained, not both")
