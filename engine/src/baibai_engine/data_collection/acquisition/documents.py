@@ -10,6 +10,7 @@ from baibai_engine.data_collection.providers.mlit_existing_housing import MlitEx
 from baibai_engine.data_collection.providers.mlit_prime_orders import MlitPrimeOrdersSource
 from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSource
 from baibai_engine.data_collection.providers.tsr.bankruptcies import TsrBankruptciesSource
+from baibai_engine.data_collection.providers.zenshinhoren import ZenshinhorenCreditGuaranteeSource
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     SourceDocumentMetadata,
@@ -44,6 +45,10 @@ def fetch_source_documents(
         )
     elif source.provider == "mlit_prime_orders":
         yield MlitPrimeOrdersSource().fetch_document(
+            source, end=end, session=context.session, context=context
+        )
+    elif source.provider == "zenshinhoren_credit_guarantee":
+        yield ZenshinhorenCreditGuaranteeSource().fetch_document(
             source, end=end, session=context.session, context=context
         )
     elif source.provider == "mlit_existing_housing":
