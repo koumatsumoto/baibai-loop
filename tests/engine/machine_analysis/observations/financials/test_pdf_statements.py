@@ -34,7 +34,11 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth, InputRelease
+from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
+    ForecastPdfEvidence,
+)
 from baibai_engine.machine_analysis.observations.financials.pdf_statement_reader import (
+    read_forecast_pdfs,
     read_pdf_statements,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
@@ -105,42 +109,60 @@ def test_publication_date_is_japanese_calendar_not_utc_day():
     assert extract_pages(captured, pages()).reason is None
 
 
-def seed(path, monkeypatch):
+def seed(path, monkeypatch, purpose):
     def fake_extract(**kwargs):
         annual = kwargs["source_url"] == FY_URL
-        return statement(annual).model_copy(
-            update={
-                "bundle_id": kwargs["bundle_id"],
-                "resource_name": kwargs["resource_name"],
-                "received_at": kwargs["received_at"],
-                "source_sha256": hashlib.sha256(kwargs["content"]).hexdigest(),
-            }
-        )
+        observed = statement(annual)
+        source = {
+            "bundle_id": kwargs["bundle_id"],
+            "resource_name": kwargs["resource_name"],
+            "received_at": kwargs["received_at"],
+            "source_sha256": hashlib.sha256(kwargs["content"]).hexdigest(),
+        }
+        if purpose == "forecast":
+            return ForecastPdfEvidence(
+                ticker=observed.ticker,
+                disclosure_number=observed.disclosure_number,
+                source_url=observed.source_url,
+                published_on=observed.published_on,
+                **source,
+            )
+        return observed.model_copy(update=source)
 
+    extractor = "extract_forecast_pdf" if purpose == "forecast" else "extract_pdf"
     monkeypatch.setattr(
-        "baibai_engine.machine_analysis.observations.financials.pdf_statement_reader.extract_pdf",
+        f"baibai_engine.machine_analysis.observations.financials.pdf_statement_reader.{extractor}",
         fake_extract,
     )
-    monkeypatch.setattr("baibai_jobs.integration.jpx_handoff.extract_pdf", fake_extract)
+    monkeypatch.setattr(f"baibai_jobs.integration.jpx_handoff.{extractor}", fake_extract)
+    prefix = "forecast:" if purpose == "forecast" else "pdf:"
     with closing(open_connection(path)) as conn:
-        resources = (("pdf:20260804508616", URL), ("pdf:20260511521258", FY_URL))
+        resources = ((prefix + "20260804508616", URL), (prefix + "20260511521258", FY_URL))
         bundle = create_bundle(conn, "financial_statements", STAMP.date(), STAMP, resources)
-        for resource, url in resources:
+        for offset, (resource, url) in enumerate(resources):
             retain_bundle_response(
                 conn,
                 bundle,
                 resource,
-                JPXResponse(url, STAMP, "application/pdf", ("%PDF-" + url).encode()),
+                JPXResponse(
+                    url,
+                    STAMP + timedelta(seconds=offset),
+                    "application/pdf",
+                    ("%PDF-" + url).encode(),
+                ),
             )
         complete_bundle(conn, bundle)
     return bundle
 
 
-def test_original_union_and_receipt_cutoff(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("purpose", "reader"), [("actual", read_pdf_statements), ("forecast", read_forecast_pdfs)]
+)
+def test_original_union_and_receipt_cutoff(tmp_path, monkeypatch, purpose, reader):
     source, target, stage = [
         tmp_path / name for name in ("source.sqlite", "market.sqlite", "stage.sqlite")
     ]
-    bundle = seed(source, monkeypatch)
+    bundle = seed(source, monkeypatch, purpose)
     selected = export_handoff(source, stage, since=STAMP, collection="financial_statements")
     result = import_handoff(stage, target, selected, collection="financial_statements")
     assert result.complete
@@ -153,11 +175,32 @@ def test_original_union_and_receipt_cutoff(tmp_path, monkeypatch):
         == 0
     )
     with closing(open_connection(target)) as conn:
-        assert read_pdf_statements(conn, as_of=ASOF, known_at=STAMP - timedelta(seconds=1)) == {}
-        assert read_pdf_statements(conn, as_of=date(2026, 5, 14)) == {}
-        observed = read_pdf_statements(conn, as_of=ASOF)["9268"]
-        assert {statement.source_url for statement in observed} == {URL, FY_URL}
-        assert all(statement.received_at == STAMP for statement in observed)
+        completed = STAMP + timedelta(seconds=1)
+        assert reader(conn, as_of=ASOF, known_at=STAMP - timedelta(seconds=1)) == {}
+        assert reader(conn, as_of=ASOF, known_at=completed - timedelta(microseconds=1)) == {}
+        assert reader(conn, as_of=date(2026, 5, 14)) == {}
+        for cutoff in (completed, completed + timedelta(seconds=1), None):
+            observed = reader(conn, as_of=ASOF, known_at=cutoff)["9268"]
+            assert {statement.source_url: statement.received_at for statement in observed} == {
+                URL: STAMP,
+                FY_URL: completed,
+            }
+
+        # An earlier complete receipt remains available while the later packet is incomplete.
+        older = STAMP - timedelta(seconds=1)
+        resource = ("forecast:" if purpose == "forecast" else "pdf:") + "20260511521258"
+        earlier_bundle = create_bundle(
+            conn, "financial_statements", older.date(), older, ((resource, FY_URL),)
+        )
+        retain_bundle_response(
+            conn,
+            earlier_bundle,
+            resource,
+            JPXResponse(FY_URL, older, "application/pdf", ("%PDF-" + FY_URL).encode()),
+        )
+        complete_bundle(conn, earlier_bundle)
+        observed = reader(conn, as_of=ASOF, known_at=STAMP)["9268"]
+        assert [(row.bundle_id, row.received_at) for row in observed] == [(earlier_bundle, older)]
 
 
 def test_models_share_supplement_without_overwriting_precise_or_historical_values():
