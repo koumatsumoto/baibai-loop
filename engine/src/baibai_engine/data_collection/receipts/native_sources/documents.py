@@ -103,6 +103,28 @@ def latest_retained_document_date(
     return published_on
 
 
+def read_retained_document_receipts(
+    connection: sqlite3.Connection, source_id: str, *, cutoff: datetime
+) -> Iterator[SourceDocumentMetadata]:
+    """Discover every actual document receipt by cutoff without reading document bodies."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("retained document receipts require a timezone-aware cutoff")
+    for stored_source, key, fetched_at, url, content_type, raw_metadata in connection.execute(
+        "SELECT source_id, request_key, fetched_at, source_url, content_type, metadata "
+        "FROM economic_source_documents WHERE source_id=? AND fetched_at<=? "
+        "ORDER BY request_key, fetched_at DESC",
+        (source_id, cutoff.astimezone(UTC).isoformat(timespec="microseconds")),
+    ):
+        yield SourceDocumentMetadata(
+            source_id=stored_source,
+            request_key=key,
+            source_url=url,
+            content_type=content_type,
+            fetched_at=datetime.fromisoformat(fetched_at),
+            metadata=_decode_metadata(raw_metadata),
+        )
+
+
 def read_documents(
     connection: sqlite3.Connection,
     source_id: str,
