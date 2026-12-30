@@ -1039,6 +1039,207 @@ def test_market_handoff_separates_target_price_receipt_and_acquisition_summary(
     ]
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing",
+        "already",
+        "already_no_trade",
+        "empty",
+        "provisional",
+        "partial",
+        "failed",
+        "held",
+        "unreadable",
+        "misbound",
+        "new_empty",
+        "new_failure",
+    ],
+)
+def test_manual_price_only_repairs_one_unconfirmed_day_without_other_sources(
+    tmp_path, monkeypatch, capsys, case
+):
+    from baibai_engine.data_collection.providers.jquants import http
+    from baibai_engine.storage.snapshots import objects
+    from baibai_jobs.integration import source_handoff
+
+    store = MemoryR2Store()
+    owner = PriceL1(store, tmp_path / "seed")
+    owner.initialize()
+    prior = DAY - timedelta(days=1)
+    accepted_rows = [{"Code": "13010", "Date": DAY.isoformat(), "C": 100, "Vo": 350}]
+    older = [{"Code": "13010", "Date": prior.isoformat(), "C": 98}]
+    page = JQuantsPage("daily_bars", {"date": prior.isoformat()}, AT, body(older))
+    owner.commit([PriceAttempt("older-day", prior, AT, (page,))])
+    if case not in {"missing", "new_empty", "new_failure"}:
+        at = datetime(2026, 11, 2, 5, tzinfo=UTC) if case == "provisional" else AT
+        rows = [] if case == "empty" else list(accepted_rows)
+        if case == "already_no_trade":
+            rows = [
+                {
+                    "Code": "13010",
+                    "Date": DAY.isoformat(),
+                    **dict.fromkeys(("O", "H", "L", "C", "Vo", "Va")),
+                }
+            ]
+        if case == "partial":
+            rows.append({"Code": "72030", "Date": DAY.isoformat(), "C": True})
+        page = JQuantsPage(
+            "daily_bars",
+            {"date": DAY.isoformat()},
+            at,
+            body(rows, cursor="next" if case == "failed" else None),
+        )
+        owner.commit(
+            [
+                PriceAttempt(
+                    "target-receipt",
+                    DAY,
+                    at,
+                    (page,),
+                    "partial response" if case == "failed" else None,
+                )
+            ]
+        )
+        if case == "held":
+            other = JQuantsPage("daily_bars", {"date": DAY.isoformat()}, AT, body([]))
+            owner.commit([PriceAttempt("competing-receipt", DAY, AT, (other,))])
+        if case == "unreadable":
+            digest = owner.fixed().value()["receipts"]["target-receipt"]["pack"]
+            del store.values[PREFIX + "packs/" + digest + ".json.gz"]
+        if case == "misbound":
+            head = owner.fixed().value()
+            head["scopes"][DAY.isoformat()] = head["scopes"][prior.isoformat()]
+            store.store_object(PREFIX + "head.json", json.dumps(head).encode())
+    before = owner.fixed().value()
+    store.put_keys.clear()
+    store.get_keys.clear()
+    created = []
+    requests = []
+
+    class PriceClient:
+        def close(self):
+            pass
+
+        def pages(self, source, params):
+            assert source == "daily_bars"
+            assert params == {"date": DAY.strftime("%Y%m%d")}
+            requests.append(params)
+            yield JQuantsPage(
+                source,
+                params,
+                AT + timedelta(hours=1),
+                body(
+                    [] if case == "new_empty" else accepted_rows,
+                    cursor="next" if case == "new_failure" else None,
+                ),
+            )
+            if case == "new_failure":
+                raise JQuantsAcquisitionError("private example response")
+
+    def client(*_):
+        created.append(True)
+        return PriceClient()
+
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
+    monkeypatch.setattr(http, "JQuantsHTTP", client)
+    monkeypatch.setattr(
+        objects, "open_lake", lambda **_: pytest.fail("attempted downstream restore")
+    )
+    monkeypatch.setattr(
+        source_handoff, "save_handoff", lambda *_, **__: pytest.fail("attempted private stage")
+    )
+    work = tmp_path / "route"
+    code = source_handoff.main(
+        [
+            "acquire",
+            "--source",
+            "jquants-price",
+            "--asof",
+            DAY.isoformat(),
+            "--directory",
+            str(work),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert "private example response" not in captured.out + captured.err
+    after = owner.fixed().value()
+    assert after["scopes"][prior.isoformat()] == before["scopes"][prior.isoformat()]
+    if case in {"already", "already_no_trade", "unreadable", "misbound"}:
+        assert created == requests == store.put_keys == []
+        assert after == before
+        if case in {"unreadable", "misbound"}:
+            assert code == 1
+            assert not captured.out
+            assert not output.exists()
+            return
+        assert code == 0
+        assert json.loads(captured.out) == {
+            "source": "daily_bars",
+            "asof": DAY.isoformat(),
+            "target_receipt": "already_retained",
+        }
+    else:
+        assert len(created) == len(requests) == 1
+        status = "failed" if case == "new_failure" else "equal" if case == "held" else "changed"
+        assert code == int(status == "failed")
+        receipt = json.loads(captured.out)
+        assert receipt["target_receipt"] == status
+        assert receipt["asof"] == DAY.isoformat()
+        if status == "failed":
+            assert "received_raw_rows" not in receipt
+            assert after["scopes"][DAY.isoformat()]["failure"]
+        else:
+            assert receipt["received_raw_rows"] == (0 if case == "new_empty" else 1)
+            assert after["scopes"][DAY.isoformat()]["adopted"]
+            assert not after["scopes"][DAY.isoformat()]["failure"]
+            assert not after["scopes"][DAY.isoformat()]["held"]
+    assert output.read_text().splitlines() == ["stage_ready=false", "native_l1=true"]
+    assert not (work / "receipts.sqlite").exists()
+    assert all(key.startswith(PREFIX) for key in store.put_keys)
+
+
+@pytest.mark.parametrize(
+    ("command", "asof"),
+    [
+        ("acquire", None),
+        ("acquire", DAY.isoformat()),
+        ("acquire", (DAY + timedelta(days=1)).isoformat()),
+        ("stage", DAY.isoformat()),
+    ],
+)
+def test_manual_price_only_rejects_nonexplicit_preclose_future_or_stage(
+    tmp_path, monkeypatch, capsys, command, asof
+):
+    from baibai_engine.data_collection.providers.jquants import http
+    from baibai_jobs.integration import source_handoff
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 2, 6, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(source_handoff, "datetime", Clock)
+    monkeypatch.setattr(
+        source_handoff, "Boto3R2Store", lambda **_: pytest.fail("unneeded source store")
+    )
+    monkeypatch.setattr(http, "JQuantsHTTP", lambda *_: pytest.fail("unneeded provider client"))
+    argv = [command, "--source", "jquants-price", "--directory", str(tmp_path / "route")]
+    if asof is not None:
+        argv.extend(("--asof", asof))
+    assert source_handoff.main(argv) == 1
+    assert not (tmp_path / "route").exists()
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert (
+        "requires acquire with explicit --asof"
+        if command != "acquire" or asof is None
+        else "requires a day after its scheduled close"
+    ) in captured.err
+
+
 def test_current_price_is_committed_and_reported_before_interrupted_revision(tmp_path, capsys):
     store = MemoryR2Store()
     owner = PriceL1(store, tmp_path / "live")

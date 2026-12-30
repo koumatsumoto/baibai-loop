@@ -920,8 +920,10 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 | 状況 | 次にすること |
 | --- | --- |
 | 保存済み日足の有無を確かめたい | 下の読取専用 `jquants-price-probe` で、指定日とその前6暦日の投影行数・受領状態を確認する。提供元への照会もR2への書込みもしない。 |
-| 引け後の対象立会の日足がまだ届いていない | 正本の日足 `head.json` で対象日（`ASOF=YYYY-MM-DD`）の受領がなく、同日・同ソースの待機中・実行中の取得と、競合する書込みがないことを確認する。日足だけが必要なら、既存の許可と準備済みの環境で新規作業先 `WORK` を使い `uv run --offline --no-sync baibai-jobs jquants-price-native acquire --start "${ASOF:?対象日を指定}" --end "$ASOF" --revision-overlap-days 0 --directory "${WORK:?新規作業先を指定}"`。対象日の日足を最後のページまで取得して正本R2に保存するだけで、Marketやモデルへの採用は別。通常の市場入力一式が必要なら、[市場取得](../.github/workflows/cloud-market-sources.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-market -f "asof=${ASOF:?対象日を指定}"` で起動する。 |
+| 引け後の対象立会の日足がまだ届いていない | 正本の日足 `head.json` で対象日（`ASOF=YYYY-MM-DD`）の受領がなく、同日・同ソースの待機中・実行中の取得と、競合する書込みがないことを確認する。日足だけが必要なら、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price -f "asof=${ASOF:?対象日を指定}"`。共通J-Quants取得queue内で対象日1日だけを確認し、採用済み原本から未解決のない非空投影を再現できれば `target_receipt=already_retained` として提供元へ照会しない。未確認なら対象日の日足を最後のページまで取得して正本R2に保存するだけで、Marketやモデルへの採用は別。保管原本の読取/整合失敗を未取得とみなして自動再照会しない。通常の市場入力一式が必要なら、[市場取得](../.github/workflows/cloud-market-sources.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-market -f "asof=${ASOF:?対象日を指定}"` で起動する。 |
 | 日足は受領済みだが選抜は更新前 | 取得を繰り返さず、到着後の[共通統合](#daily)で反映する。米国入力を取り直す必要がなければ `scope=saved-inputs` を選ぶ。 |
+
+`jquants-price` は明示日付・予定引け後に限る。休場や未配信の正常空原本の受領と、非空の日足・採用の確認は別である。意図的に同日の訂正を再照会する場合だけ、認可済み環境で他のJ-Quants取得と重ねず、既存の `uv run --offline --no-sync baibai-jobs jquants-price-native acquire --start "$ASOF" --end "$ASOF" --revision-overlap-days 0 --directory "${WORK:?新規作業先を指定}"` を使う。
 
 読取専用の確認例（`ASOF` はモデルの基準日ではなく、確認する日足の立会日）：
 

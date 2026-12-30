@@ -269,6 +269,44 @@ def test_manual_explicit_and_empty_asof_remain_distinct(
     assert output["edinet_all"] == str(source == "all").lower()
 
 
+@pytest.mark.parametrize(
+    ("asof", "schedule", "accepted"),
+    [
+        ("2026-11-02", "", True),
+        ("", "", False),
+        ("20261102", "", False),
+        ("2026-11-02", "43 7 * * *", False),
+    ],
+)
+def test_missing_price_dispatch_requires_one_explicit_day(tmp_path, asof, schedule, accepted):
+    result, output = _run_plan(
+        tmp_path,
+        created_at="2026-11-02T08:00:00Z",
+        source="jquants-price",
+        asof=asof,
+        schedule=schedule,
+    )
+    assert (result.returncode == 0) == accepted
+    if accepted:
+        assert output["asof"] == asof
+        assert _planned_sources(output) == ["jquants-price"]
+        assert output["edinet_all"] == "false"
+    else:
+        assert not output
+    assert "jquants-price" in _workflow()["on"]["workflow_dispatch"]["inputs"]["source"]["options"]
+    source_workflow = yaml.load(
+        (ROOT / ".github/workflows/cloud-market-source.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    acquire = source_workflow["jobs"]["acquire"]
+    assert (
+        '["jquants-market","jquants-financial","jquants-price"]' in acquire["concurrency"]["group"]
+    )
+    assert "source-acquire-" in acquire["concurrency"]["group"]
+    step = next(s for s in acquire["steps"] if s.get("id") == "acquire")
+    assert "startsWith(inputs.source, 'jquants-')" in step["env"]["JQUANTS_API_KEY"]
+
+
 @pytest.mark.parametrize("attempt", ["1", "2"])
 def test_manual_all_waits_for_list_only_at_the_archive_boundary(tmp_path, attempt):
     result, output = _run_plan(
@@ -297,13 +335,18 @@ def test_manual_all_waits_for_list_only_at_the_archive_boundary(tmp_path, attemp
         assert job["with"]["asof"] == "${{ needs.plan.outputs.asof }}"
 
 
-def test_dispatch_offers_all_acquisition_sources_and_the_read_only_probe(tmp_path):
+def test_dispatch_offers_all_acquisition_sources_and_explicit_price_paths(tmp_path):
     selector = _workflow()["on"]["workflow_dispatch"]["inputs"]["source"]
     result, output = _run_plan(tmp_path, created_at="2026-10-29T12:00:00Z")
     assert result.returncode == 0, result.stderr
     assert selector["type"] == "choice"
     assert selector["default"] == "all"
-    assert selector["options"] == ["all", *_planned_sources(output), "jquants-price-probe"]
+    assert selector["options"] == [
+        "all",
+        *_planned_sources(output),
+        "jquants-price",
+        "jquants-price-probe",
+    ]
 
 
 @pytest.mark.parametrize("source", [*INPUT_SOURCES, "edinet-metrics", "edinet-facts"])
@@ -359,7 +402,9 @@ def test_native_sources_do_not_load_or_resume_scoped_inputs():
         assert name not in steps
 
 
-@pytest.mark.parametrize("source", [*INPUT_SOURCES, "edinet-metrics", "edinet-facts"])
+@pytest.mark.parametrize(
+    "source", [*INPUT_SOURCES, "edinet-metrics", "edinet-facts", "jquants-price"]
+)
 def test_acquire_shell_uses_native_sources_without_scoped_inputs(tmp_path, source):
     from baibai_jobs.integration.source_handoff import build_parser
 

@@ -40,6 +40,7 @@ SOURCES = (
     "alpaca-us-daily",
     "alpaca-us-technical",
     *NATIVE_JQUANTS_MARKET_SOURCES,
+    "jquants-price",
     "jpx-earnings",
     "jpx-regulations",
     "edinet-list",
@@ -216,6 +217,70 @@ def _acquire_edinet_archives(source: str, asof: date, directory: Path) -> bool:
             raise
     print(json.dumps(report, sort_keys=True))
     return report["status"] != "failed"
+
+
+def _acquire_missing_price_l1(asof: date, directory: Path, *, evaluated_at: datetime) -> bool:
+    """Repair one unconfirmed post-close day, not the usual market acquisition."""
+    from baibai_engine.data_collection.providers.jquants.full_day_native import (
+        require_visible_full_day_scopes,
+    )
+    from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
+    from baibai_engine.data_collection.providers.jquants.price_native import (
+        PriceL1,
+        read_price_requests,
+    )
+    from baibai_engine.machine_analysis.observations.prices.from_l1 import rebuild_price_days
+    from baibai_jobs.acquisition.jquants_full_day_native import log_target_receipt
+    from baibai_jobs.acquisition.jquants_price_native import acquire_price_native
+    from baibai_jobs.integration.price_native import price_day_unresolved
+
+    with closing(
+        Boto3R2Store(
+            bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores", verify_put_with_head=False
+        )
+    ) as store:
+        owner = PriceL1(store, directory)
+        # The shared provider queue may have completed this day while the job
+        # waited. Verify only its retained original using the normal projection.
+        head = owner.fixed().value()
+        scope = head["scopes"].get(asof.isoformat(), {})
+        require_visible_full_day_scopes((scope,), evaluated_at)
+        if scope.get("adopted") and not (scope.get("failure") or scope.get("held")):
+            (receipt,) = read_price_requests(
+                store, scopes={asof.isoformat(): scope}, receipts=head["receipts"], days=(asof,)
+            )
+            request = receipt.request
+            if (
+                receipt.request_id != scope["adopted"]
+                or receipt.first_query != {"date": asof.isoformat()}
+                or (
+                    request is not None
+                    and (
+                        request.source != "daily_bars"
+                        or set(request.params) != {"date"}
+                        or date.fromisoformat(request.params["date"]) != asof
+                    )
+                )
+            ):
+                raise LakePublishError("fixed price receipt differs from requested day")
+            day = rebuild_price_days((receipt,), days=(asof,))[asof]
+            if (
+                day.request_id == scope["adopted"]
+                and day.rows
+                and not price_day_unresolved(day, scope)
+            ):
+                log_target_receipt("daily_bars", asof, "already_retained")
+                return True
+        with closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as client:
+            result = acquire_price_native(
+                owner,
+                start=asof,
+                end=asof,
+                revision_overlap_days=0,
+                client=client,
+                current_target_first=True,
+            )
+    return not bool(result["failed"] or result["held"] or result["halted"])
 
 
 def _acquire_financial_l1(asof: date, directory: Path) -> bool:
@@ -668,6 +733,19 @@ def main(argv: list[str] | None = None) -> int:
                 expected_status = "complete" if sample is None else "trial_complete"
             print(json.dumps(us_report, sort_keys=True))
             return int(us_report["status"] != expected_status)
+        if args.source == "jquants-price":
+            from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
+
+            if args.command != "acquire" or args.asof is None:
+                print("jquants-price requires acquire with explicit --asof", file=sys.stderr)
+                return 1
+            evaluated_at = datetime.now(UTC)
+            if evaluated_at < cash_equity_close_at(args.asof):
+                print("jquants-price requires a day after its scheduled close", file=sys.stderr)
+                return 1
+            ok = _acquire_missing_price_l1(args.asof, directory, evaluated_at=evaluated_at)
+            _workflow_output("stage_ready=false", "native_l1=true")
+            return int(not ok)
         if args.source in NATIVE_JQUANTS_MARKET_SOURCES and args.command != "acquire":
             raise ValueError("J-Quants sources publish directly to native L1")
         if args.source == "tradingview" and args.command != "download":

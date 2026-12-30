@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "取得対象。保存済み日足の確認だけなら jquants-price-probe"
+        description: "取得対象。日足1日の補完は jquants-price、読取専用確認は jquants-price-probe"
         type: choice
         default: all
         options:
@@ -21,9 +21,10 @@ on:
           - edinet-list
           - edinet-metrics
           - edinet-facts
+          - jquants-price
           - jquants-price-probe
       asof:
-        description: "対象日 YYYY-MM-DD（jquants-price-probe の場合は必須）"
+        description: "対象日 YYYY-MM-DD（jquants-price / jquants-price-probe の場合は必須）"
         type: string
         default: ''
 
@@ -73,8 +74,10 @@ jobs:
               asof=os.environ['ASOF'],
           )
           source = os.environ['SOURCE']
-          if source not in ['all', *independent, *edinet]:
+          if source not in ['all', *independent, *edinet, 'jquants-price']:
               raise ValueError('unknown source acquisition group')
+          if source == 'jquants-price' and (slot is not None or not os.environ['ASOF']):
+              raise ValueError('jquants-price requires a manual explicit asof')
           if slot == 'edinet-metrics':
               selected = ['edinet-metrics']
           elif slot == 'financial-edinet-facts':
