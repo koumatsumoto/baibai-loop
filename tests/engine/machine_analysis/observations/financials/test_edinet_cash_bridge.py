@@ -5396,3 +5396,127 @@ def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
         assert result == read_cash_bridge(
             "1234", select()["1234"], archives, basis=basis, cutoff=AT
         )
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [
+        ("Japan GAAP", "consolidated"),
+        ("Japan GAAP", "non_consolidated"),
+        ("IFRS", "consolidated"),
+    ],
+)
+def test_investing_deposit_payments_and_returns_remain_reported_period_facts(
+    tmp_path, monkeypatch, standard, basis
+):
+    # JGAAP standard line names; actual values from 3415 S100Y0D8 p62 /
+    # S100Z20T p20 and 3561 S100ZFK6 p16. Combined in a synthetic fixture,
+    # never asserted to occur together in one actual company's filing.
+    narrow_pay = "jppfs_cor:PaymentsForGuaranteeDepositsInvCF"
+    narrow_get = "jppfs_cor:ProceedsFromCollectionOfGuaranteeDepositsInvCF"
+    broad_pay = "jppfs_cor:PaymentsForLeaseAndGuaranteeDepositsInvCF"
+    broad_get = "jppfs_cor:ProceedsFromCollectionOfLeaseAndGuaranteeDepositsInvCF"
+    kinds = {
+        narrow_pay: "guarantee_deposit_payment",
+        narrow_get: "guarantee_deposit_collection",
+        broad_pay: "lease_and_guarantee_deposit_payment",
+        broad_get: "lease_and_guarantee_deposit_collection",
+    }
+    annual = {narrow_pay: -578_395_000, narrow_get: 152_248_000}
+    current = {
+        narrow_pay: -309_587_000,
+        narrow_get: 39_477_000,
+        broad_pay: -71_600_000,
+        broad_get: 38_652_000,
+    }
+    prior = {
+        narrow_pay: -355_182_000,
+        narrow_get: 63_090_000,
+        broad_pay: -143_108_000,
+        broad_get: 32_692_000,
+    }
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other = "" if suffix else "_NonConsolidatedMember"
+
+    def cash_facts(values):
+        return [(concept, "JPY", str(amount)) for concept, amount in values.items()]
+
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={"cash_facts": {"CurrentYearDuration": cash_facts(annual)}},
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        cash_facts={
+            "InterimDuration": cash_facts(current),
+            "Prior1InterimDuration": cash_facts(prior),
+        },
+        extra_rows=[
+            (narrow_get, "InterimDuration" + suffix, "JPY", "39477000"),
+            (narrow_pay, "InterimDuration" + other, "JPY", "-999"),
+            (broad_pay, "InterimInstant" + suffix, "JPY", "-999"),
+            (broad_get, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            (
+                narrow_pay.replace("jppfs_cor:", "issuer:"),
+                "InterimDuration" + suffix,
+                "JPY",
+                "-999",
+            ),
+            (
+                "jppfs_cor:RepaymentsOfGuaranteeDepositsReceivedInvCF",
+                "InterimDuration" + suffix,
+                "JPY",
+                "-999",
+            ),
+        ],
+    )
+    sources = select()["1234"]
+    result = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    assert result is not None
+
+    def facts(context, values):
+        return (
+            [
+                _allocation_fact(concept, context + suffix, amount, kinds[concept], "investing")
+                for concept, amount in sorted(values.items())
+            ]
+            if standard == "Japan GAAP"
+            else []
+        )
+
+    key = "reported_capital_allocation_facts"
+    for name, context, values in (
+        ("annual", "CurrentYearDuration", annual),
+        ("interim", "InterimDuration", current),
+        ("comparative_interim", "Prior1InterimDuration", prior),
+    ):
+        assert result["periods"][name].pop(key, []) == facts(context, values)
+    assert result["arithmetic_fcf"] == 115
+    assert all(fact["source_concept"] not in kinds for fact in result["reported_cash_ttm_evidence"])
+    with monkeypatch.context() as old:
+        for concept in kinds:
+            old.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    annual_only = owner.read_annual_cash_research(
+        "1234",
+        archives,
+        doc_id=sources.annual.doc_id,
+        submitted_at=sources.annual.submitted_at,
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    interim_only = owner.read_interim_cash_research(
+        "1234",
+        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+        doc_id=sources.interim.doc_id,
+        submitted_at=sources.interim.submitted_at,
+        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    assert annual_only is not None
+    assert interim_only is not None
+    assert annual_only["period"].get(key, []) == facts("CurrentYearDuration", annual)
+    assert interim_only["period"].get(key, []) == facts("InterimDuration", current)
