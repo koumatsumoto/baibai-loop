@@ -318,7 +318,11 @@ def read_saved_activity_series(
 
 
 class MetiItaFoodDemandSource:
-    spec = ProviderSpec(name="meti_ita_food_demand", all_history_start=FIRST_MONTH)
+    spec = ProviderSpec(
+        name="meti_ita_food_demand",
+        all_history_start=FIRST_MONTH,
+        retains_all_returned_periods=True,
+    )
 
     def fetch_document(
         self,

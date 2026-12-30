@@ -8,6 +8,7 @@ from baibai_engine.data_collection.acquisition.policy import (
     explicit_recovery_ranges,
     recent_start,
     recovery_ranges,
+    retains_all_returned_periods,
     source_policy,
 )
 from baibai_engine.data_collection.acquisition.refresh import (
@@ -51,6 +52,27 @@ def test_windows_preserve_revision_and_publication_lag_without_expanding_daily_o
         for s in catalog.values()
         if s.provider.startswith("jquants_")
     } == {"jquants"}
+
+
+def test_provider_owned_capability_preserves_existing_catalog_recovery_policy():
+    # Before this capability moved to the provider owner, exactly these
+    # providers and BOJ quarterly skipped date-gap recovery.
+    full_returned = {
+        "fred_csv",
+        "cic_installment",
+        "tsr_bankruptcies",
+        "mhlw_labor_economy",
+        "mlit_existing_housing",
+        "mlit_prime_orders",
+        "zenshinhoren_credit_guarantee",
+        "meti_ita_food_demand",
+        "meti_plastic_film",
+    }
+    for source in load_sources().values():
+        prior = source.provider in full_returned or (
+            source.provider == "boj_timeseries" and source.frequency == "quarterly"
+        )
+        assert retains_all_returned_periods(source) is prior, source.source_id
 
 
 def test_recovery_does_not_hide_a_failed_old_range_behind_a_narrow_new_success(tmp_path):

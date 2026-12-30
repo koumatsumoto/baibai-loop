@@ -64,6 +64,7 @@ class FredSource:
     spec = ProviderSpec(
         name="fred_csv",
         all_history_start=date(1900, 1, 1),
+        retains_all_returned_periods=True,
     )
     name = spec.name
 

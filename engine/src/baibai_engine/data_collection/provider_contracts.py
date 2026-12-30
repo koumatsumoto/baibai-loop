@@ -28,6 +28,9 @@ class ProviderSpec:
     # prove exact historical API availability: J-Quants flows can serve later
     # corrections, and older periods may retain only the latest revision.
     point_in_time_vintage: bool = False
+    # Each request retains every available returned period; a date-gap retry
+    # cannot select other periods. This is not a claim of complete history.
+    retains_all_returned_periods: bool = False
     # Required credential variable names, never their values. The provider reads
     # values from its supplied environment; the registry does not open credentials.
     required_env: tuple[str, ...] = ()
