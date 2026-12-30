@@ -3227,10 +3227,14 @@ def test_capital_allocation_is_current_declared_scope_original_only(tmp_path, mo
 def test_jgaap_subsidiary_acquisition_cash_keeps_reported_scope_and_role(
     tmp_path, monkeypatch, standard, basis, observed
 ):
-    # The current amounts are selected lines of 5592 S100ZD5J (2026/11/13).
-    # The archive, other periods and adversarial rows are synthetic.
+    # The two current acquisition payments are selected lines of 5592 S100ZD5J (2026/11/13).
+    # The acquisition receipt, archive, other periods and adversarial rows are synthetic.
     investing = (
         "jppfs_cor:PurchaseOfInvestmentsInSubsidiariesResultingInChangeInScopeOfConsolidationInvCF"
+    )
+    receipt = (
+        "jppfs_cor:ProceedsFromPurchaseOfInvestmentsInSubsidiaries"
+        "ResultingInChangeInScopeOfConsolidationInvCF"
     )
     financing = (
         "jppfs_cor:PaymentsFromChangesInOwnershipInterestsInSubsidiaries"
@@ -3238,6 +3242,7 @@ def test_jgaap_subsidiary_acquisition_cash_keeps_reported_scope_and_role(
     )
     kinds = {
         investing: ("subsidiary_shares_acquired_with_scope_change", "investing"),
+        receipt: ("subsidiary_shares_acquired_with_scope_change_net_cash_receipt", "investing"),
         financing: ("subsidiary_shares_acquired_without_scope_change", "financing"),
     }
     _, _, archives, select = saved(
@@ -3246,14 +3251,33 @@ def test_jgaap_subsidiary_acquisition_cash_keeps_reported_scope_and_role(
         standard=standard,
         basis=basis,
         annual_case={
-            "cash_facts": {"CurrentYearDuration": _facts({investing: "-300", financing: "-100"})}
+            "cash_facts": {
+                "CurrentYearDuration": _facts(
+                    {investing: "-300", receipt: "125", financing: "-100"}
+                )
+            }
         },
         cash_facts={
-            "InterimDuration": _facts({investing: "-463993000", financing: "-500188000"}),
-            "Prior1InterimDuration": _facts({investing: "－", financing: "0"}),
+            "InterimDuration": _facts(
+                {investing: "-463993000", receipt: "175", financing: "-500188000"}
+            ),
+            "Prior1InterimDuration": _facts({investing: "－", receipt: "0", financing: "0"}),
         },
         extra_rows=[
             (investing, "InterimDuration_NonConsolidatedMember", "JPY", "-463993000"),
+            (receipt, "InterimDuration_NonConsolidatedMember", "JPY", "175"),
+            (receipt, "InterimDuration_SegmentMember", "JPY", "999"),
+            (receipt.replace("jppfs_cor:", "issuer:"), "InterimDuration", "JPY", "999"),
+            (receipt, "InterimInstant", "USD", "999"),
+            (
+                (
+                    "jppfs_cor:ProceedsFromSalesOfInvestmentsInSubsidiaries"
+                    "ResultingInChangeInScopeOfConsolidationInvCF"
+                ),
+                "InterimDuration",
+                "JPY",
+                "999",
+            ),
             (financing, "InterimDuration_NonConsolidatedMember", "JPY", "-500188000"),
             (investing, "Prior1InterimDuration", "USD", "-999"),
             (financing, "InterimInstant", "JPY", "-999"),
@@ -3275,9 +3299,9 @@ def test_jgaap_subsidiary_acquisition_cash_keeps_reported_scope_and_role(
     key = "reported_capital_allocation_facts"
     if observed:
         for period, context, values in (
-            ("annual", "CurrentYearDuration", (-300, -100)),
-            ("interim", "InterimDuration", (-463_993_000, -500_188_000)),
-            ("comparative_interim", "Prior1InterimDuration", (None, 0)),
+            ("annual", "CurrentYearDuration", (-300, 125, -100)),
+            ("interim", "InterimDuration", (-463_993_000, 175, -500_188_000)),
+            ("comparative_interim", "Prior1InterimDuration", (None, 0, 0)),
         ):
             assert result["periods"][period].pop(key) == sorted(
                 [
@@ -5886,30 +5910,34 @@ def test_loan_repayment_preserves_exact_reported_value_without_inferring_sign(
         ("IFRS", "consolidated"),
     ],
 )
-def test_investing_deposit_payments_and_returns_remain_reported_period_facts(
+def test_investing_ppe_sale_and_deposit_flows_remain_reported_period_facts(
     tmp_path, monkeypatch, standard, basis
 ):
     # JGAAP standard line names; actual values from 3415 S100Y0D8 p62 /
-    # S100Z20T p20 and 3561 S100ZFK6 p16. Combined in a synthetic fixture,
-    # never asserted to occur together in one actual company's filing.
+    # S100Z20T p20 and 3561 S100ZFK6 p16. PPE sale values are synthetic.
+    # The combined fixture is not asserted to occur together in an actual filing.
+    ppe_sale = "jppfs_cor:ProceedsFromSalesOfPropertyPlantAndEquipmentInvCF"
     narrow_pay = "jppfs_cor:PaymentsForGuaranteeDepositsInvCF"
     narrow_get = "jppfs_cor:ProceedsFromCollectionOfGuaranteeDepositsInvCF"
     broad_pay = "jppfs_cor:PaymentsForLeaseAndGuaranteeDepositsInvCF"
     broad_get = "jppfs_cor:ProceedsFromCollectionOfLeaseAndGuaranteeDepositsInvCF"
     kinds = {
+        ppe_sale: "ppe_sale_proceeds",
         narrow_pay: "guarantee_deposit_payment",
         narrow_get: "guarantee_deposit_collection",
         broad_pay: "lease_and_guarantee_deposit_payment",
         broad_get: "lease_and_guarantee_deposit_collection",
     }
-    annual = {narrow_pay: -578_395_000, narrow_get: 152_248_000}
+    annual = {ppe_sale: 125_000_000, narrow_pay: -578_395_000, narrow_get: 152_248_000}
     current = {
+        ppe_sale: 175_000_000,
         narrow_pay: -309_587_000,
         narrow_get: 39_477_000,
         broad_pay: -71_600_000,
         broad_get: 38_652_000,
     }
     prior = {
+        ppe_sale: 0,
         narrow_pay: -355_182_000,
         narrow_get: 63_090_000,
         broad_pay: -143_108_000,
@@ -5933,6 +5961,16 @@ def test_investing_deposit_payments_and_returns_remain_reported_period_facts(
             "Prior1InterimDuration": cash_facts(prior),
         },
         extra_rows=[
+            (ppe_sale, "InterimDuration" + suffix, "JPY", "175000000"),
+            (ppe_sale, "InterimDuration" + other, "JPY", "999"),
+            (ppe_sale, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            (ppe_sale.replace("jppfs_cor:", "issuer:"), "InterimDuration" + suffix, "JPY", "999"),
+            (
+                "jppfs_cor:ProceedsFromSalesOfNoncurrentAssetsInvCF",
+                "InterimDuration" + suffix,
+                "JPY",
+                "999",
+            ),
             (narrow_get, "InterimDuration" + suffix, "JPY", "39477000"),
             (narrow_pay, "InterimDuration" + other, "JPY", "-999"),
             (broad_pay, "InterimInstant" + suffix, "JPY", "-999"),
