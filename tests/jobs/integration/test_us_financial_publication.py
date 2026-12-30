@@ -130,6 +130,8 @@ def _financial_input(
             ("PaymentsToAcquireOtherProductiveAssets", (7, 5)),
             ("PaymentsToDevelopSoftware", (2, 1)),
             ("ShareBasedCompensation", (21, 23)),
+            ("FinanceLeasePrincipalPayments", (4, 3)),
+            ("PaymentsOfDividendsMinorityInterest", (5, 6)),
         ):
             concepts[tag] = {
                 "units": {
@@ -148,6 +150,8 @@ def _financial_input(
             ("LongTermDebtNoncurrent", 17),
             ("FinanceLeaseLiabilityCurrent", 0),
             ("OperatingLeaseLiabilityNoncurrent", 25),
+            ("DebtCurrent", 12),
+            ("CommercialPaper", 0),
         ):
             concepts[tag] = {
                 "units": {
@@ -189,6 +193,8 @@ def _financial_input(
             ("PaymentsToAcquirePropertyPlantAndEquipment", (15, 3)),
             ("ShareBasedCompensation", (21, 23)),
             ("PaymentsToDevelopSoftware", (2, 1)),
+            ("FinanceLeasePrincipalPayments", (1, 2)),
+            ("PaymentsOfDividendsMinorityInterest", (7, 8)),
         ):
             concepts.setdefault(tag, {"units": {"USD": []}})["units"]["USD"].extend(
                 {
@@ -474,6 +480,8 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:LongTermDebtNoncurrent": "17",
         "us-gaap:FinanceLeaseLiabilityCurrent": "0",
         "us-gaap:OperatingLeaseLiabilityNoncurrent": "25",
+        "us-gaap:DebtCurrent": "12",
+        "us-gaap:CommercialPaper": "0",
     }
     before = reported_issuer_cash_notes(prior_payload)
     after = reported_issuer_cash_notes(payload)
@@ -573,6 +581,18 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
         compensation["current"]["companyfacts_receipt_id"]
         == rows["operating_cash_flow"]["current"]["companyfacts_receipt_id"]
     )
+    for metric, tag, current, prior in (
+        ("finance_lease_principal_paid", "FinanceLeasePrincipalPayments", "4", "3"),
+        ("noncontrolling_dividends_cash_paid", "PaymentsOfDividendsMinorityInterest", "5", "6"),
+    ):
+        row = rows[metric]
+        assert row["basis"] == "year_to_date"
+        assert (row["current"]["amount"], row["prior"]["amount"]) == (current, prior)
+        assert row["current"]["concept"] == f"us-gaap:{tag}"
+        assert (
+            row["current"]["companyfacts_receipt_id"]
+            == rows["operating_cash_flow"]["current"]["companyfacts_receipt_id"]
+        )
     notes = reported_issuer_cash_notes(payload)
     software_key = "reported_software_development_cash_facts"
     assert set(notes) == {
@@ -1338,6 +1358,8 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
             "other_productive_assets_cash_paid",
             "software_development_cash_paid",
             "share_based_compensation_non_cash",
+            "finance_lease_principal_paid",
+            "noncontrolling_dividends_cash_paid",
         }
         shares = detail["reported_common_shares"]
         if margin_applicable is True:
@@ -1558,9 +1580,14 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     assert {row["metric"]: row["current"]["amount"] for row in supplemental["rows"]} == {
         "software_development_cash_paid": "2",
         "share_based_compensation_non_cash": "21",
+        "finance_lease_principal_paid": "1",
+        "noncontrolling_dividends_cash_paid": "7",
     }
     for row in supplemental["rows"]:
         assert row["current"]["filing"]["accession"] == detail["source_doc_id"]
+    current_facts = {row.metric: row for row in issuer.periodic}
+    assert current_facts["finance_lease_principal_paid"].current.amount == 4
+    assert current_facts["noncontrolling_dividends_cash_paid"].current.amount == 5
 
     saved = read_publication(path=path, market="US")
     generation = read_generation(saved.selection.generation_id, path=path, market="US")

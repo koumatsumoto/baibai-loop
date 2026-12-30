@@ -402,8 +402,10 @@ def _sec(
                     "other_productive_assets_cash_paid",
                     "software_development_cash_paid",
                     "share_based_compensation_non_cash",
+                    "finance_lease_principal_paid",
+                    "noncontrolling_dividends_cash_paid",
                 ):
-                    continue  # 設備等の取得支出・非現金報酬は原値のみ。成長やFCFではない。
+                    continue  # 設備等の取得・財務支払・非現金報酬は原値のみ。成長やFCFではない。
                 difference, rate, reasons = sec_reported_change(row)
                 values = [] if difference is None else [f"差額 USD {difference:+,}"]
                 if rate is not None:

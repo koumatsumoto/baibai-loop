@@ -111,37 +111,77 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
 
 
 @pytest.mark.parametrize(
-    ("tag", "metric"),
+    ("tag", "metric", "amounts", "other_tags"),
     [
-        ("PaymentsToAcquireOtherProductiveAssets", "other_productive_assets_cash_paid"),
-        ("PaymentsToDevelopSoftware", "software_development_cash_paid"),
-        ("ShareBasedCompensation", "share_based_compensation_non_cash"),
+        (
+            "PaymentsToAcquireOtherProductiveAssets",
+            "other_productive_assets_cash_paid",
+            (77, 66),
+            (),
+        ),
+        ("PaymentsToDevelopSoftware", "software_development_cash_paid", (77, 66), ()),
+        ("ShareBasedCompensation", "share_based_compensation_non_cash", (77, 66), ()),
+        # NGVC and CBT exact reported FY2026/2025 USD amounts, reduced synthetic receipts.
+        (
+            "FinanceLeasePrincipalPayments",
+            "finance_lease_principal_paid",
+            (3841000, 3825000),
+            ("OperatingLeasePayments", "FinanceLeaseInterestPayments", "RepaymentsOfLongTermDebt"),
+        ),
+        (
+            "PaymentsOfDividendsMinorityInterest",
+            "noncontrolling_dividends_cash_paid",
+            (47000000, 57000000),
+            (
+                "MinorityInterestDecreaseFromDistributionsToNoncontrollingInterestHolders",
+                "ProceedsFromMinorityShareholders",
+                "PaymentsToMinorityShareholders",
+            ),
+        ),
     ],
 )
-def test_supplemental_issuer_facts_are_original_amounts_without_growth_projection(tag, metric):
-    bundle, files, _, args = _annual_receipts()
+def test_supplemental_issuer_facts_are_original_amounts_without_growth_projection(
+    tag, metric, amounts, other_tags
+):
+    bundle, files, _, args = _annual_receipts(365, 365) if other_tags else _annual_receipts()
     subject = bundle["subjects"][0]
     record = subject["companyfacts"]
     facts = json.loads(files[record["file"]])
     gaap = facts["facts"]["us-gaap"]
     ppe = "PaymentsToAcquirePropertyPlantAndEquipment"
     current, prior = gaap[ppe]["units"]["USD"]
-    gaap[tag] = {"units": {"USD": [dict(current, val=77), dict(prior, val=66)]}}
+    current_amount, prior_amount = amounts
+    gaap[tag] = {
+        "units": {"USD": [dict(current, val=current_amount), dict(prior, val=prior_amount)]}
+    }
+    if tag == "FinanceLeasePrincipalPayments":
+        # Actual NGVC third fiscal year is not this comparative pair.
+        gaap[tag]["units"]["USD"].append(
+            dict(prior, start="2023-10-01", end="2024-09-30", val=3610000)
+        )
+    for other in other_tags:
+        gaap[other] = {"units": {"USD": [dict(current, val=9999999)]}}
     if tag == "PaymentsToAcquireOtherProductiveAssets":
         del gaap[ppe]  # A broad acquisition line does not establish a pure-PPE amount.
     _replace_body(record, files, facts)
     report = _compare_sec_report(bundle, files.__getitem__, args)
     assert (
-        f"{metric} (annual, current) {subject['period_start']}〜{subject['period_end']}: USD 77"
+        f"{metric} (annual, current) {subject['period_start']}〜{subject['period_end']}: USD {current_amount:,}"
         in report
     )
-    assert f"{metric} (annual, prior) {args[2]}〜{args[3]}: USD 66" in report
+    assert f"{metric} (annual, prior) {args[2]}〜{args[3]}: USD {prior_amount:,}" in report
     assert f"`us-gaap:{tag}`" in report
     assert f"{metric} (annual):" not in report
     if tag == "PaymentsToDevelopSoftware":
         assert "ppe_cash_paid (annual, current)" in report
         assert "ppe_cash_paid (annual):" not in report
     assert "FCF" not in report
+    if other_tags:
+        assert "3,610,000" not in report
+        assert "9,999,999" not in report
+        del gaap[tag]
+        _replace_body(record, files, facts)
+        assert metric not in _compare_sec_report(bundle, files.__getitem__, args)
 
 
 def test_continuing_operating_cash_is_separate_reported_annual_comparison():
