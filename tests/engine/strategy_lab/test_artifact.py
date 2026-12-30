@@ -158,6 +158,48 @@ def test_fixed_reduced_source_is_replayable_private_and_result_cannot_be_substit
     assert b'"role_bindings"' not in artifact_bytes(view)
     assert b'"reviewed_at"' not in artifact_bytes(view)
     assert b'"source_input"' not in artifact_bytes(view)
+    assert result.rows[0].proposal_entry_bound is not None
+    # The additive result has a new review digest, but the previous public v7
+    # generation remains readable during the independent serving update.
+    from hashlib import sha256
+
+    from baibai_engine.primitives.json import encode_json
+
+    previous_result = result.model_copy(
+        update={
+            "rows": tuple(
+                row.model_copy(update={"proposal_entry_bound": None}) for row in result.rows
+            )
+        }
+    )
+    previous = view.model_dump(mode="json")
+    previous["experiment"] = previous_result.model_dump(mode="json")
+    previous["reviews"]["policy"] = review_for(previous_result).model_dump(mode="json")
+    previous["generation"] = sha256(
+        encode_json(
+            {
+                key: value
+                for key, value in previous.items()
+                if key not in ("generation", "published_at")
+            }
+        ).encode()
+    ).hexdigest()
+    assert comparison_sha256(previous_result) != comparison_sha256(result)
+    previous_wire = encode_json(previous).encode()
+    assert b'"proposal_entry_bound"' not in previous_wire
+    assert decode_strategy_view(previous_wire).experiment == previous_result
+    assert artifact_bytes(decode_strategy_view(previous_wire)) == previous_wire
+    with pytest.raises(ValidationError, match="review differs from its exact comparison"):
+        build_strategy_artifact(
+            current_strategy_map(),
+            result,
+            fixed,
+            reviews=StrategyReviews(
+                policy=review_for(previous_result), discovery=None, price_observation=None
+            ),
+        )
+    with pytest.raises(ValidationError, match="result differs from its fixed-input comparison"):
+        build_strategy_artifact(current_strategy_map(), previous_result, fixed)
     wrong = result.model_copy(
         update={"reference": result.reference.model_copy(update={"supported": 0})}
     )

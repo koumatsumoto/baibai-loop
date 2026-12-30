@@ -200,6 +200,40 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
+  it('shows the computed reference ceiling without calculating a second policy in the UI', () => {
+    const rows = [
+      { ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '103' } },
+      { ...dropped, proposal_entry_bound: { status: 'unbounded', maximum_price: null } },
+      { ...unknown, proposal_entry_bound: { status: 'unavailable', maximum_price: null } },
+    ]
+    const withRows = (current: unknown[]) => ({ ...synthetic, experiment: { ...synthetic.experiment, rows: current } })
+    const visible = render(createElement(StrategyLab, { view: parseStrategyView(withRows(rows)) })).replace(/<[^>]*>/g, '')
+    expect(visible).toContain('試案買値上限 103')
+    expect(visible).toContain('試案買値上限 制限なし')
+    expect(visible).toContain('試案買値上限 未確認')
+    expect(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))).not.toContain('試案買値上限')
+    for (const bad of [
+      { status: 'bounded', maximum_price: null },
+      { status: 'bounded', maximum_price: '-1' },
+      { status: 'below_display_unit', maximum_price: '0' },
+      { status: 'unbounded', maximum_price: '100' },
+      { status: 'unavailable', maximum_price: '0' },
+    ]) {
+      expect(() => parseStrategyView(withRows([{ ...first, proposal_entry_bound: bad }, ...rows.slice(1)]))).toThrow('Invalid strategy view')
+    }
+    const zero = render(createElement(StrategyLab, { view: parseStrategyView(withRows([{ ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '0' } }, ...rows.slice(1)])) })).replace(/<[^>]*>/g, '')
+    expect(zero).toContain('試案買値上限 成立する買値なし')
+    const below = { ...first, proposal_entry_bound: { status: 'below_display_unit', maximum_price: null } }
+    const belowJP = render(createElement(StrategyLab, { view: parseStrategyView(withRows([below, ...rows.slice(1)])) })).replace(/<[^>]*>/g, '')
+    expect(belowJP).toContain('試案買値上限 1未満')
+    const us = withRows([{ ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '11.48' } }, ...rows.slice(1)])
+    const usd = { ...us, source_receipt: { ...synthetic.source_receipt, market: 'US' }, experiment: { ...us.experiment, source: { ...us.experiment.source, market: 'US' } } }
+    const usdHtml = render(createElement(StrategyLab, { view: parseStrategyView(usd) }))
+    expect(usdHtml).toContain('11.<span class="numeric-fraction">48</span>')
+    const belowUS = render(createElement(StrategyLab, { view: parseStrategyView({ ...usd, experiment: { ...usd.experiment, rows: [below, ...rows.slice(1)] } }) })).replace(/<[^>]*>/g, '')
+    expect(belowUS).toContain('試案買値上限 0.01未満')
+  })
+
   it('shows the fixed quote and its original terminal prices without turning them into a new quote', () => {
     const rows = [
       { ...first, quote_price: '347.25', usual_terminal_value: '399.6123', recession_terminal_value: '311.4812' },

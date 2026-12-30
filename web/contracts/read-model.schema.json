@@ -221,6 +221,17 @@
         },
         "cohort": {
           "$ref": "#/$defs/Cohort"
+        },
+        "proposal_entry_bound": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalEntryBound"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2138,6 +2149,40 @@
         "TXSE"
       ],
       "type": "string"
+    },
+    "ProposalEntryBound": {
+      "additionalProperties": false,
+      "description": "Reference buy-price ceiling for the trial at the display unit, not an order.",
+      "properties": {
+        "status": {
+          "enum": [
+            "bounded",
+            "below_display_unit",
+            "unbounded",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "maximum_price": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Maximum Price"
+        }
+      },
+      "required": [
+        "status",
+        "maximum_price"
+      ],
+      "title": "ProposalEntryBound",
+      "type": "object"
     },
     "PurchaseLotView": {
       "properties": {

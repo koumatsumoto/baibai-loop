@@ -36,6 +36,7 @@ export interface ComparisonRow {
   baseline_status: RuleStatus
   proposal_status: RuleStatus
   cohort: Cohort
+  proposal_entry_bound?: ProposalEntryBound | null
 }
 
 export type Conclusion = 'supported' | 'undetermined' | 'not_supported'
@@ -395,6 +396,14 @@ export interface OpportunityView {
 }
 
 export type PrimaryUSVenue = 'XNAS' | 'XNYS' | 'XASE' | 'ARCX' | 'BATS' | 'TXSE'
+
+/**
+ * Reference buy-price ceiling for the trial at the display unit, not an order.
+ */
+export interface ProposalEntryBound {
+  status: 'bounded' | 'below_display_unit' | 'unbounded' | 'unavailable'
+  maximum_price: string | null
+}
 
 export interface PurchaseLotView {
   occurred_on: string

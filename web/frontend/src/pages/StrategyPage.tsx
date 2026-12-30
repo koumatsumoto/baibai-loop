@@ -18,7 +18,7 @@ import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
-import { formatComparisonFraction, formatEstimatedAmount, formatLocalAmount } from '../lib/format'
+import { formatComparisonFraction, formatEstimatedAmount, formatGroupedDecimal, formatLocalAmount } from '../lib/format'
 import { STRATEGY_PATH } from '../lib/nav'
 import { STRATEGY_GROUPS } from '../lib/strategy-presentation'
 
@@ -150,8 +150,14 @@ function reportHref(item: StrategyRow, market: StrategyExperiment['source']['mar
 function TrialPriceBasis({ item, market }: { item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
   const currency = market === 'JP' ? 'JPY' : 'USD'
   const terminalPrice = (value: string | null) => value === null ? '未確認' : <NumericText text={formatEstimatedAmount(value, currency).replace(` ${currency}`, '')} />
+  const bound = item.proposal_entry_bound
+  const entryPrice = bound?.status === 'bounded' && bound.maximum_price !== null
+    ? Number(bound.maximum_price) === 0 ? '成立する買値なし' : <NumericText text={formatGroupedDecimal(bound.maximum_price)} />
+    : bound?.status === 'below_display_unit' ? <NumericText text={market === 'JP' ? '1未満' : '0.01未満'} />
+      : bound?.status === 'unbounded' ? '制限なし' : '未確認'
   return <span className="col-span-full min-w-0 type-meta text-muted-foreground">
     基準株価 <NumericText text={formatLocalAmount(item.quote_price, currency)} /> · 期末試算（通常／悪化） {terminalPrice(item.usual_terminal_value)}／{terminalPrice(item.recession_terminal_value)}
+    {bound && <> · 試案買値上限 {entryPrice}</>}
   </span>
 }
 
@@ -179,7 +185,7 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
   return <SectionCard title="買付条件の比較" description={`${experiment.proposal.label}（試案）`} hint={<div className="grid gap-2">
     <p>{experiment.change_reason}</p>
     <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。通常想定が条件を満たさなければ、景気悪化想定が未確認でも非適合と判定します。</p>
-    <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。株価・期末試算は固定評価の1株価格（現地通貨）で、現在値・注文価格ではありません。期末試算は表示用に丸めています。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
+    <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。株価・期末試算は固定評価の1株価格（現地通貨）で、現在値・注文価格ではありません。期末試算は表示用に丸めています。試案買値上限は設定条件をすべて満たす参考価格（円／セント単位で切捨て、呼値や注文価格ではありません）。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
     <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
@@ -241,7 +247,7 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
 }
 
 function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
-  return <SectionCard title="銘柄別の比較（配当抜き）" hint="条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。株価・期末試算は固定評価の1株価格（現地通貨）で、現在値・注文価格ではありません。期末試算は表示用に丸めています。比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
+  return <SectionCard title="銘柄別の比較（配当抜き）" hint="条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。株価・期末試算は固定評価の1株価格（現地通貨）で、現在値・注文価格ではありません。期末試算は表示用に丸めています。試案買値上限は設定条件をすべて満たす参考価格（円／セント単位で切捨て、呼値や注文価格ではありません）。比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
     <div className="divide-y">
       {STRATEGY_GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
         <details key={group.id} className="type-body">
