@@ -153,6 +153,10 @@ def test_read_retained_native_range_uses_adopted_records_and_receipt_clocks(
         ("meti-ita-food-demand", ["--published-on", "2026-12-16"]),
         (
             "boj-new-long-loan-rate",
+            ["--start", "2026-10-01", "--end", "2026-11-01", "--series-code", "DBCA000I"],
+        ),
+        (
+            "boj-new-long-loan-rate",
             ["--published-on", "2026-12-16", "--cutoff", "2026-12-29T00:00:00Z"],
         ),
     ],

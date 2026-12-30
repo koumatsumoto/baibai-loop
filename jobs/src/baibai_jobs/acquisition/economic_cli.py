@@ -55,6 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument("--published-on", type=date.fromisoformat)
     reading.add_argument("--fiscal-year", type=int)
     reading.add_argument("--cutoff", type=datetime.fromisoformat)
+    reading.add_argument(
+        "--series-code", action="append", help="METI ITA exact research item code (repeatable)"
+    )
     reading.add_argument("--start", type=date.fromisoformat)
     reading.add_argument("--end", type=date.fromisoformat)
     reading.add_argument("--db", required=True, type=Path)
@@ -73,6 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read the effective records in this copy, not a publication history."""
     source = require_source(args.source_id)
+    if args.series_code is not None and source.provider != "meti_ita_food_demand":
+        raise ValueError("--series-code is only available for the METI ITA publication reader")
     if args.fiscal_year is not None:
         if (
             source.provider != "cic_installment"
@@ -134,6 +139,14 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     with closing(open_read_only_connection(args.db)) as connection:
         validate_current_schema(connection)
         connection.execute("BEGIN")
+        if args.series_code is not None:
+            return read_saved_activity_series(
+                connection,
+                source_id=source.source_id,
+                published_on=args.published_on,
+                cutoff=args.cutoff,
+                series_codes=args.series_code,
+            )
         return reader(
             connection,
             source_id=source.source_id,

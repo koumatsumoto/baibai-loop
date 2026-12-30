@@ -7,6 +7,7 @@ import io
 import re
 import sqlite3
 import zipfile
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from math import isfinite
@@ -46,10 +47,22 @@ XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 REPRESENTATION = "meti-ita-food-demand-original-xlsx-v1"
 UNIT = "index_2019_2020_average_100_unadjusted"
 HEADER = "項目：第３次産業活動指数【月次】業種別原指数（2019-2020年平均＝100.0）"
-SERIES = (
+ACQUISITION_SERIES = (
     ("DDCA200I", "食料・飲料卸売業"),
     ("DJB0000I", "飲食店、飲食サービス業"),
 )
+
+# The receipt contains the entire workbook. These additional exact item identities
+# can be read from that edition without changing the validated acquisition subset.
+RESEARCH_SERIES = {
+    **dict(ACQUISITION_SERIES),
+    "DBCA000I": "ソフトウェア業",
+    "DBCB000I": "情報処理・提供サービス業",
+    "DFEA100I": "建設コンサルタント",
+    "DFJ0000I": "職業紹介・労働者派遣業",
+    "DIA0000I": "医療業",
+    "DIC0000I": "社会福祉・介護事業",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,8 +156,10 @@ def _number(value: object) -> float | int | None:
     return value
 
 
-def read_activity_series(body: bytes, *, latest_month: date) -> tuple[ActivityObservation, ...]:
-    """Read the two exact item identities against both published month axes."""
+def read_activity_series(
+    body: bytes, *, latest_month: date, series: tuple[tuple[str, str], ...] = ACQUISITION_SERIES
+) -> tuple[ActivityObservation, ...]:
+    """Read the requested exact item identities against both published month axes."""
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             if sum(item.file_size for item in archive.infolist()) > MAX_WORKBOOK_XML_BYTES:
@@ -188,7 +203,7 @@ def read_activity_series(body: bytes, *, latest_month: date) -> tuple[ActivityOb
                 cells += max(1, len(row))
                 if cells > MAX_WORKBOOK_CELLS:
                     raise ValueError("METI ITA workbook exceeds the existing cell limit")
-                for code, label in SERIES:
+                for code, label in series:
                     if row[:1] != (code,) and row[1:2] != (label,):
                         continue
                     if row[:2] != (code, label) or code in found:
@@ -206,9 +221,9 @@ def read_activity_series(body: bytes, *, latest_month: date) -> tuple[ActivityOb
                         )
                         for i, month in enumerate(periods, 3)
                     )
-            if len(found) != len(SERIES):
+            if len(found) != len(series):
                 raise ValueError("METI ITA required item is missing")
-            return tuple(point for code, _ in SERIES for point in found[code])
+            return tuple(point for code, _ in series for point in found[code])
         finally:
             workbook.close()
     except (
@@ -226,9 +241,22 @@ def read_activity_series(body: bytes, *, latest_month: date) -> tuple[ActivityOb
 
 
 def read_saved_activity_series(
-    connection: sqlite3.Connection, *, source_id: str, published_on: date, cutoff: datetime
+    connection: sqlite3.Connection,
+    *,
+    source_id: str,
+    published_on: date,
+    cutoff: datetime,
+    series_codes: Sequence[str] | None = None,
 ) -> dict[str, object]:
-    """Read one named edition at its actual retained receipt cutoff."""
+    """Read named item(s) from one fixed retained edition, without acquisition."""
+    series: tuple[tuple[str, str], ...] = ACQUISITION_SERIES
+    if series_codes is not None:
+        if not series_codes or len(set(series_codes)) != len(series_codes):
+            raise ValueError("METI ITA requires one or more unique series codes")
+        try:
+            series = tuple((code, RESEARCH_SERIES[code]) for code in series_codes)
+        except KeyError as error:
+            raise ValueError(f"unknown METI ITA research item: {error.args[0]}") from error
     if cutoff.utcoffset() is None or published_on > cutoff.astimezone(JST).date():
         raise ValueError("METI ITA requires a timezone-aware cutoff on or after publication")
     documents = tuple(
@@ -250,7 +278,7 @@ def read_saved_activity_series(
         or metadata.get("landing_url") != LANDING
         or metadata.get("unit") != UNIT
         or metadata.get("first_month") != FIRST_MONTH.isoformat()
-        or metadata.get("series") != [c for c, _ in SERIES]
+        or metadata.get("series") != [c for c, _ in ACQUISITION_SERIES]
         or not isinstance(landing_sha, str)
         or re.fullmatch(r"[0-9a-f]{64}", landing_sha) is None
         or not isinstance(published_raw, str)
@@ -284,7 +312,7 @@ def read_saved_activity_series(
         "unit": UNIT,
         "points": [
             {**asdict(point), "observed_month": point.observed_month.isoformat()}
-            for point in read_activity_series(document.payload, latest_month=latest)
+            for point in read_activity_series(document.payload, latest_month=latest, series=series)
         ],
     }
 
@@ -340,7 +368,7 @@ class MetiItaFoodDemandSource:
                 "published_at": release.published_at.isoformat(),
                 "latest_month": release.latest_month.isoformat(),
                 "first_month": FIRST_MONTH.isoformat(),
-                "series": [code for code, _ in SERIES],
+                "series": [code for code, _ in ACQUISITION_SERIES],
                 "unit": UNIT,
                 "representation": REPRESENTATION,
                 "terms_url": TERMS,
