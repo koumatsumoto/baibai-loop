@@ -127,6 +127,17 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
             [("1991-01-01", "11.99"), ("2026-04-01", "."), ("2026-07-01", "1.48")],
         ),
         (
+            "fred-sofr",
+            "SOFR",
+            "daily",
+            [
+                ("2018-04-03", "1.83"),
+                ("2026-12-09", "3.91"),
+                ("2026-12-25", ""),
+                ("2026-12-28", "4.22"),
+            ],
+        ),
+        (
             "fred-hpiponm226s",
             "HPIPONM226S",
             "monthly",

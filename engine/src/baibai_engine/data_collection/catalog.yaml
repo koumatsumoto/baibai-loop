@@ -537,6 +537,12 @@ sources:
     provider: fred_csv
     provider_series_id: RSAFS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RSAFS
+  fred-sofr:
+    frequency: daily
+    provider: fred_csv
+    provider_series_id: SOFR
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=SOFR
+    acquisition: on_demand
   fred-sp500:
     frequency: daily
     provider: fred_csv
