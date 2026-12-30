@@ -86,6 +86,8 @@ concept、context、連単、単位、値を変えずに抜粋した。表の「
 
 提出時刻を示す一覧行は含まないので、[試験入力](../../helpers/edinet_research_sources.py)は固定の試験時計を使う。表が原典のdocIDと銘柄の対応であり、同一銘柄の別書類を仮定する保存・統合テストだけが銘柄を明示的に置き換える。
 
+追加例 `S100ZITA` / 589A ネイスは2026-11-27 15:30 JST提出、2026-12-30に保持済みtype=1原本を照合して抜粋（原ZIP SHA256 `eb3d60d95c49d879cc9c05d82c824ae3670f758c1106ed3844ac9ff348545eba`）。PublicDocのinstanceから元namespace、`CurrentYearDuration`、非連結の借入金・社債TextBlockだけを保持し、HTML表・期間・金額は不変。[原典p83](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100ZITA.pdf#page=83)の2026-08-31期末の返済期限別元本と照合。明示連単member・instantのテストは合成対照で、原本の内容ではない。
+
 ## 報告減価償却費と任意のれん表示（12/25固定CSV原本）
 
 固定EDINET選抜 `f66162223b46254937a743257bc2bdabb310f547dac1a873b5b49e47f83d9df8` のtype=5 archive ZIPから、開示標準・連結DEI、減価償却、のれん、営業利益、営業CFを原値・context・ユニットのまま抜粋。原本再取得は行っていない。当期報告減価償却費を欠落させない目的であり、配当・設備投資・現金や借入額の変更ではない。半期報告の値を年額にしない。
