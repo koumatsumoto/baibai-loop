@@ -356,11 +356,14 @@ def test_visible_market_tier_text_does_not_supply_a_missing_exchange_fact(hidden
         hidden=_fact("SecurityExchangeName", hidden_exchange),
     )
     assert _observe(receipt, symbol="VALU", venue="XNAS") == "no_matching_context"
-    assert _observe(
-        _capture(_row(title, "VALU", "The Nasdaq Capital Market")),
-        symbol="VALU",
-        venue="XNAS",
-    ) == "no_matching_context"
+    assert (
+        _observe(
+            _capture(_row(title, "VALU", "The Nasdaq Capital Market")),
+            symbol="VALU",
+            venue="XNAS",
+        )
+        == "no_matching_context"
+    )
 
 
 def test_adp_cover_par_value_voting_suffix():
