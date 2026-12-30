@@ -20,6 +20,9 @@ from baibai_engine.data_collection.providers.jquants.flows import JQuantsFlowsSo
 from baibai_engine.data_collection.providers.jquants.indices import JQuantsIndicesSource
 from baibai_engine.data_collection.providers.jquants.options import OptionChainSource
 from baibai_engine.data_collection.providers.matsui.margin import MatsuiMarginSource
+from baibai_engine.data_collection.providers.meti_commerce_channels import (
+    MetiCommerceChannelsSource,
+)
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.meti_plastic_film import MetiPlasticFilmSource
 from baibai_engine.data_collection.providers.mhlw_labor_economy import MhlwLaborEconomySource
@@ -71,6 +74,7 @@ def registered_specs() -> tuple[ProviderSpec, ...]:
         MlitExistingHousingSource.spec,
         MlitPrimeOrdersSource.spec,
         ZenshinhorenCreditGuaranteeSource.spec,
+        MetiCommerceChannelsSource.spec,
         MetiItaFoodDemandSource.spec,
         MetiPlasticFilmSource.spec,
         MatsuiMarginSource.spec,

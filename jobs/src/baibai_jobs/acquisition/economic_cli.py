@@ -24,6 +24,9 @@ from baibai_engine.data_collection.acquisition.refresh import (
 )
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources, require_source
 from baibai_engine.data_collection.providers.cic_installment import read_saved_installment
+from baibai_engine.data_collection.providers.meti_commerce_channels import (
+    read_saved_commerce_channels,
+)
 from baibai_engine.data_collection.providers.meti_ita_food_demand import read_saved_activity_series
 from baibai_engine.data_collection.providers.meti_plastic_film import read_saved_plastic_film
 from baibai_engine.data_collection.providers.mhlw_labor_economy import read_saved_labor_economy
@@ -249,6 +252,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         )
     if source.provider == "mlit_existing_housing":
         reader = read_saved_volume_series
+    elif source.provider == "meti_commerce_channels":
+        reader = read_saved_commerce_channels
     elif source.provider == "meti_plastic_film":
         reader = read_saved_plastic_film
     elif source.provider == "mhlw_labor_economy":

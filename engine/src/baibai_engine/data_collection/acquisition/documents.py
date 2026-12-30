@@ -6,6 +6,9 @@ from datetime import date
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.providers.cic_installment import CicInstallmentSource
 from baibai_engine.data_collection.providers.matsui.margin import MatsuiMarginSource
+from baibai_engine.data_collection.providers.meti_commerce_channels import (
+    MetiCommerceChannelsSource,
+)
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.meti_plastic_film import MetiPlasticFilmSource
 from baibai_engine.data_collection.providers.mhlw_labor_economy import MhlwLaborEconomySource
@@ -45,6 +48,10 @@ def fetch_source_documents(
     elif source.provider == "tsr_bankruptcies":
         yield TsrBankruptciesSource().fetch_document(
             source, session=context.session, context=context
+        )
+    elif source.provider == "meti_commerce_channels":
+        yield MetiCommerceChannelsSource().fetch_document(
+            source, end=end, session=context.session, context=context
         )
     elif source.provider == "meti_ita_food_demand":
         yield MetiItaFoodDemandSource().fetch_document(

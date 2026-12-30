@@ -54,9 +54,8 @@ def test_windows_preserve_revision_and_publication_lag_without_expanding_daily_o
     } == {"jquants"}
 
 
-def test_provider_owned_capability_preserves_existing_catalog_recovery_policy():
-    # Before this capability moved to the provider owner, exactly these
-    # providers and BOJ quarterly skipped date-gap recovery.
+def test_provider_owned_capability_matches_catalog_recovery_policy():
+    # These providers retain their returned scope without calendar-gap retries.
     full_returned = {
         "fred_csv",
         "cic_installment",
@@ -65,6 +64,7 @@ def test_provider_owned_capability_preserves_existing_catalog_recovery_policy():
         "mlit_existing_housing",
         "mlit_prime_orders",
         "zenshinhoren_credit_guarantee",
+        "meti_commerce_channels",
         "meti_ita_food_demand",
         "meti_plastic_film",
     }
