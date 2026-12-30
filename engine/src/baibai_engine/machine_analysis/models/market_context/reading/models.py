@@ -13,7 +13,11 @@ type TrendDirection = Literal["up", "down", "flat"]
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SeriesTrend:
-    """Change from the observation anchoring a trend window to the latest one."""
+    """Change over a calendar window ending at the latest actual observation.
+
+    `months` is the requested interval; the actual anchor date is retained,
+    including any allowed nearby observation for daily or weekly readings.
+    """
 
     months: int
     anchor_observed_at: date
