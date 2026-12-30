@@ -1484,7 +1484,7 @@ def test_unsealed_recheck_uses_complete_response_proof_and_next_acquisition_adva
     assert json.loads(store.get_bytes(marker))["status"] == marker_status
     assert retried["l1_published"]
     assert retried["l1_sealed"]
-    assert len(retried["inputs_updated"]) == 15
+    assert len(retried["inputs_updated"]) == 16
     for key, body in immutable.items():
         assert store.get_bytes(key) == body
 

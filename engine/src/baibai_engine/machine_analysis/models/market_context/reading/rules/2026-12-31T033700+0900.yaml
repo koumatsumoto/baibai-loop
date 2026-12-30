@@ -253,16 +253,14 @@ overrides:
   us.ppi:
     statistic: yoy
   # 数量指数と名目集計は、水準ではなく伸び率を比較する方針。
-  # 景気動向指数「個別系列の数値」表から読む 3 系列。e-Stat 掲載は月 M の速報が
+  # 景気動向指数「個別系列の数値」表から読む 2 系列。e-Stat 掲載は月 M の速報が
   # M+2 上旬（2025-12〜2026-07 の掲載日実測で観測月 + 65〜73 日）。統計そのものの
-  # 公表元（METI・厚労省・内閣府 消費動向調査）より 1 か月遅い経路であることを
+  # 公表元（METI・厚労省）より 1 か月遅い経路であることを
   # 込みで上端を置く。
   jp.industrial_production:
     statistic: yoy
     publication_lag_days: 73
   jp.job_openings_ratio:
-    publication_lag_days: 73
-  jp.consumer_confidence:
     publication_lag_days: 73
   # 内閣府 機械受注の e-Stat 掲載は月 M が M+2 中旬（2026-05 分は 2026-07-15）。
   jp.machinery_orders:

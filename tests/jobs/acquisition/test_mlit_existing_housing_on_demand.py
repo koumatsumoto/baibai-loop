@@ -30,6 +30,7 @@ from baibai_jobs.integration.native_source_merge import reconcile_stores, verify
 SID = "mlit-existing-housing-volume"
 DAILY_GROUPS = (
     "boj",
+    "cao_consumer_confidence",
     "cftc",
     "ecb_fx",
     "estat",

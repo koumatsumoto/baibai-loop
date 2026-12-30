@@ -42,7 +42,6 @@ _DAY_INPUTS = {
     "economic-umich_sca": (("umich-sca-ics", "economic_umich_input_days"),),
     "economic-ecb_fx": (("ecb-fx", "economic_ecb_input_days"),),
     "economic-estat": _day_tables(
-        "estat-consumer-confidence-ci",
         "estat-cpi",
         "estat-cpi-core",
         "estat-cpi-core-yoy",

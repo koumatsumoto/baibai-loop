@@ -687,6 +687,6 @@ def read_and_generate_models(
             **({"us_industry": us_industry_context} if us_industry_context is not None else {}),
         },
         market_context_revision="shared-market-context-v25-special-caution-designation",
-        shared_market_context_revision="shared-market-context-v26-observed-trend-window",
+        shared_market_context_revision="shared-market-context-v27-direct-consumer-confidence",
         growth_start=growth_start,
     )

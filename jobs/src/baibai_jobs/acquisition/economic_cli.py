@@ -23,7 +23,7 @@ from baibai_engine.data_collection.acquisition.refresh import (
     refresh_sources,
 )
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources, require_source
-from baibai_engine.data_collection.providers.cao_consumer_confidence import (
+from baibai_engine.data_collection.providers.cao_consumer_confidence_document import (
     read_saved_consumer_confidence,
 )
 from baibai_engine.data_collection.providers.cic_installment import read_saved_installment

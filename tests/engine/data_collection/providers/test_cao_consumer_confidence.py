@@ -14,6 +14,7 @@ from baibai_engine.data_collection.acquisition.policy import (
 )
 from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.providers import cao_consumer_confidence as provider
+from baibai_engine.data_collection.providers import cao_consumer_confidence_document as document
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     read_documents,
     store_document,
@@ -71,11 +72,11 @@ def workbook(latest=MONTH, *, wrong=None, revised=False):
     book = Workbook()
     sheet = book.active
     assert sheet is not None
-    sheet.title = provider.SHEET + " "
+    sheet.title = document.SHEET + " "
     sheet["A2"] = (
         "長期時系列表　２表　消費者態度指数、消費者意識指標の推移（二人以上の世帯、季節調整値）"
     )
-    sheet["A3"] = provider._TITLE
+    sheet["A3"] = document.TITLE
     sheet["E5"] = "消費者態度指数"
     sheet["E6"] = "Consumer Confidence Index"
     # Reduced fixture: old quarterly rows and selected recent originals are
@@ -83,8 +84,10 @@ def workbook(latest=MONTH, *, wrong=None, revised=False):
     sheet.append([1982000606, "昭和57年", "6月", "Jun.", 43.6])
     # A deliberately unparsed older quarterly label must not affect monthly values.
     sheet.append([2004000303, "平成16年", "四半期", "Mar.", 40])
-    month = provider.FIRST_MONTH
+    month = document.FIRST_MONTH
     anchors = {
+        date(2013, 3, 1): 44.8,
+        date(2025, 11, 1): 37.2,
         date(2026, 5, 1): 0,
         date(2026, 6, 1): None,
         date(2026, 7, 1): "***",
@@ -99,7 +102,7 @@ def workbook(latest=MONTH, *, wrong=None, revised=False):
         month = date(month.year + int(month.month == 12), month.month % 12 + 1, 1)
     last = sheet.max_row
     if wrong == "scope":
-        sheet["A3"] = provider._TITLE.replace("two or more persons", "one person")
+        sheet["A3"] = document.TITLE.replace("two or more persons", "one person")
     elif wrong == "headline":
         sheet["E6"] = "Consumer Confidence Index_Month over month change"
     elif wrong == "month":
@@ -155,7 +158,7 @@ def test_chosen_edition_must_have_matching_year_and_valid_publication(reported_y
 
 
 def test_exact_monthly_row_scope():
-    rows = provider.read_monthly_confidence(workbook(), MONTH)
+    rows = document.read_monthly_confidence(workbook(), MONTH)
     assert len(rows) == 272
     assert rows[0]["observed_month"] == "2004-04-01"
     assert [row["index"] for row in rows[-7:]] == [0, None, "***", 35.5, 35.4, 35, 34.5]
@@ -167,19 +170,16 @@ def test_exact_monthly_row_scope():
     "wrong", ["scope", "headline", "month", "duplicate", "missing", "value", "future"]
 )
 def test_wrong_workbook_is_not_admitted(wrong):
-    with pytest.raises(IndicatorsProviderError, match="invalid consumer confidence"):
-        provider.read_monthly_confidence(workbook(wrong=wrong), MONTH)
+    with pytest.raises(ValueError, match="invalid consumer confidence"):
+        document.read_monthly_confidence(workbook(wrong=wrong), MONTH)
 
 
 def test_complete_one_native_document_and_exact_retained_selection(tmp_path, monkeypatch, capsys):
     source = require_source(SOURCE)
-    assert source.acquisition == "on_demand"
-    assert source.provider not in acquisition_groups()
+    assert source.acquisition == "daily"
+    assert source.provider in acquisition_groups()
     assert retains_all_returned_periods(source)
-    assert (
-        load_definitions().by_id()["jp.consumer_confidence"].source_id
-        == "estat-consumer-confidence-ci"
-    )
+    assert load_definitions().by_id()["jp.consumer_confidence"].source_id == SOURCE
     body = workbook()
     calls = []
 
@@ -191,7 +191,7 @@ def test_complete_one_native_document_and_exact_retained_selection(tmp_path, mon
     def fetch(_session, url, **kwargs):
         assert kwargs["allow_redirects"] is False
         calls.append(url)
-        return {provider.LANDING: LISTING, provider._download(INFID): body}[url]
+        return {provider.LANDING: LISTING, document.download_url(INFID): body}[url]
 
     monkeypatch.setattr(provider, "datetime", Clock)
     monkeypatch.setattr(provider, "fetch_bytes", fetch)
@@ -201,7 +201,7 @@ def test_complete_one_native_document_and_exact_retained_selection(tmp_path, mon
     assert economic_cli.main([*args, "--end", "2026-12-01"]) == 1
     assert calls == [provider.LANDING]
     assert economic_cli.main([*args, "--end", "2026-12-30"]) == 0
-    assert calls == [provider.LANDING, provider.LANDING, provider._download(INFID)]
+    assert calls == [provider.LANDING, provider.LANDING, document.download_url(INFID)]
     capsys.readouterr()
     revision_time = RECEIPT + timedelta(hours=1)
     late_time = RECEIPT + timedelta(hours=2)
@@ -219,14 +219,14 @@ def test_complete_one_native_document_and_exact_retained_selection(tmp_path, mon
             replace(
                 doc,
                 fetched_at=late_time,
-                source_url=provider._download(OLD_INFID),
+                source_url=document.download_url(OLD_INFID),
                 payload=workbook(old_month),
                 metadata={
                     **doc.metadata,
                     "stat_infid": OLD_INFID,
                     "published_on": "2026-10-29",
                     "latest_observed_month": old_month.isoformat(),
-                    "estat_metadata_url": provider._metadata_url(OLD_INFID),
+                    "estat_metadata_url": document.metadata_url(OLD_INFID),
                 },
             ),
         )
