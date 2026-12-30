@@ -496,6 +496,30 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
     assert len(calls) == len(sources)
 
 
+def test_jp_construction_deflator_selects_monthly_original_total_and_fixed_base():
+    from tests.helpers.provider_fixtures import _estat_payload
+
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers.estat.api import parse_estat_json
+
+    source_id = "estat-construction-cost-deflator-2020"
+    source = require_source(source_id)
+    assert source.acquisition == "on_demand"
+    assert source.frequency == "monthly"
+    assert source_id not in selected_sources("estat", None)
+    assert source.provider_series_id == "0004055083?cdTab=100&cdCat01=100&cdCat02=2020"
+    # Oct 2026 official monthly workbook, 建設総合 C125/C137. The API envelope
+    # is synthetic: two comparable cells, not a reconstruction of vintages.
+    dimensions = {"@tab": "100", "@cat01": "100", "@cat02": "2020"}
+    cells = [
+        {**dimensions, "@time": "2025001010", "$": "121.0"},
+        {**dimensions, "@time": "2026001010", "$": "129.1"},
+    ]
+    assert parse_estat_json(
+        source, _estat_payload(cells), start=date(2025, 10, 1), end=date(2026, 10, 31)
+    ) == {date(2025, 10, 1): [cells[0]], date(2026, 10, 1): [cells[1]]}
+
+
 def test_jp_renovation_orders_are_named_quarterly_research_sources(tmp_path, monkeypatch, capsys):
     from tests.helpers.native_handoff import accept_and_merge, receipt_state
     from tests.helpers.provider_fixtures import _estat_payload

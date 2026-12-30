@@ -112,6 +112,12 @@ sources:
     provider: ecb_fx
     provider_series_id: ''
     source_url: https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip
+  estat-construction-cost-deflator-2020:
+    frequency: monthly
+    provider: estat
+    provider_series_id: 0004055083?cdTab=100&cdCat01=100&cdCat02=2020
+    source_url: https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData
+    acquisition: on_demand
   estat-consumer-confidence-ci:
     frequency: monthly
     provider: estat
