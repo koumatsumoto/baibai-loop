@@ -29,6 +29,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share
     ordinary_share_basis,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    CASH_MARGIN_SCOPE_UNCONFIRMED,
     REPORTED_DEBT_LOWER_BOUND,
     EdinetMetricRecord,
     balance_date_matches_filing,
@@ -101,6 +102,24 @@ def parse_csv_zip_metric_record(
     capex_abs = abs(capex) if capex is not None else None
     annual = doc_type_code in {"120", "130"}
     interim = doc_type_code in {"160", "170"}
+    if (
+        annual
+        and accounting_standard == "IFRS"
+        and consolidation_dei == "true"
+        and basis == "consolidated"
+        and sales is not None
+        and isfinite(sales)
+        and ocf is not None
+        and isfinite(ocf)
+    ):
+        # A reported discontinued-operation P&L amount does not say how much
+        # cash belongs to it. The sales and aggregate CF scopes need review.
+        concept = "jpigp_cor:ProfitLossBeforeTaxFromDiscontinuedOperationsIFRS"
+        discontinued = exact_jpy_amounts(
+            native_rows, (concept,), "CurrentYearDuration", _csv_value
+        ).get(concept)
+        if discontinued is not None and isfinite(discontinued) and discontinued != 0:
+            failures.append(CASH_MARGIN_SCOPE_UNCONFIRMED)
     details = _capex_details(rows) if annual or interim else {}
     context = "CurrentYearDuration" if annual else "InterimDuration"
     if basis == "non_consolidated":

@@ -37,6 +37,9 @@ from baibai_engine.machine_analysis.models.company_growth.reading import Company
 from baibai_engine.machine_analysis.models.market_context.listed_successor_plan import (
     parse_listed_successor_plan,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    CASH_MARGIN_SCOPE_UNCONFIRMED,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -1092,6 +1095,60 @@ def test_reported_cash_generation_keeps_existing_paths_and_is_separate_from_prof
     result = project(data)
     assert result["matched_paths"]["financial"] == ["reported_cash_generation"]
     assert result["coordinates"] == [coordinate]
+
+
+@pytest.mark.parametrize("cash_only", [False, True])
+def test_discontinued_operations_cash_margin_is_unavailable_without_losing_price(cash_only):
+    data = _reported_cash_payload()
+    financial = data["company_financials"]["financial"]
+    earnings = data["company_financials"]["earnings_price"]
+    # Reported consolidated S100ZP7S amounts, with synthetic price basis and dates.
+    cap = 1_000_000_000_000
+    financial["market_cap"] = cap
+    financial["fcf_yield"] = 52_721_000_000 / cap
+    earnings.update(
+        shares_ex_treasury=cap / earnings["price_yen"],
+        market_cap_yen=cap,
+        earnings_yield=1000.0 / cap,
+    )
+    financial["edinet_reported_flows"]["amounts"] = {
+        "sales": 515_334_000_000,
+        "operating_cash_flow": 87_474_000_000,
+        "capex": 34_753_000_000,
+        "free_cash_flow": 52_721_000_000,
+    }
+    if cash_only:
+        data.pop("company_growth")
+        earnings.update(
+            earnings_yield=None,
+            profit_ttm_yen=None,
+            profit_components=[],
+            unavailable_reason="unavailable_annual_profit",
+        )
+
+    before = project(data)
+    old_cash = active(before, "reported_cash_generation")
+    assert old_cash["business_value"] == pytest.approx(52_721 / 515_334)
+    assert old_cash["price_value"] == pytest.approx(52_721_000_000 / cap)
+    financial["edinet_failure_reasons"] = CASH_MARGIN_SCOPE_UNCONFIRMED
+    after = project(data)
+    new_cash = {
+        **old_cash,
+        "business_value": None,
+        "business_value_reason": CASH_MARGIN_SCOPE_UNCONFIRMED,
+    }
+    assert after == {
+        **before,
+        "coordinates": [new_cash if item == old_cash else item for item in before["coordinates"]],
+    }
+    assert "reported_cash_generation" in after["matched_paths"]["financial"]
+    meta = metadata()
+    old_selection = evaluate_discovery_rows(meta, tickers=("1234",), rows={"1234": before})
+    new_selection = evaluate_discovery_rows(meta, tickers=("1234",), rows={"1234": after})
+    assert new_selection.result.summary == old_selection.result.summary
+    assert new_selection.price_inputs == old_selection.price_inputs
+    codec = TypeAdapter(ScreeningSelection)
+    assert codec.validate_python(codec.dump_python(new_selection, mode="json")) == new_selection
 
 
 @pytest.mark.parametrize("stamp", ["2026-01-05 21:00", "2026-01-05T12:00:00Z"])

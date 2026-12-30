@@ -48,6 +48,9 @@ class EconomicCoordinate(TypedDict):
     business_group: str
     price_value: ObservedNumber | None
     business_value: ObservedNumber | None
+    business_value_reason: NotRequired[
+        Literal["cash_margin_scope_unconfirmed_discontinued_operations"]
+    ]
 
 
 @with_config(_OBSERVATION)

@@ -18,6 +18,12 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
+    has_hard_metric_failure,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    CASH_MARGIN_SCOPE_UNCONFIRMED,
+)
 
 _CONSOLIDATION_DEI = "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI"
 
@@ -531,3 +537,127 @@ def test_annual_metadata_cannot_end_after_known_submission(submitted, quality):
     assert record.sales_ttm == 200
     assert record.source_submit_datetime == submitted
     assert record.ttm_quality_p_s == quality
+
+
+_DISCONTINUED_BEFORE_TAX = "jpigp_cor:ProfitLossBeforeTaxFromDiscontinuedOperationsIFRS"
+
+
+@pytest.mark.parametrize(
+    ("marker_rows", "flagged"),
+    [
+        ([("CurrentYearDuration", "JPY", "1160000000")], True),
+        ([("CurrentYearDuration", "JPY", "-145567000")], True),
+        (
+            [
+                ("CurrentYearDuration", "JPY", "1160000000"),
+                ("CurrentYearDuration", "JPY", "1160000000"),
+            ],
+            True,
+        ),
+        ([], False),
+        ([("CurrentYearDuration", "JPY", "0")], False),
+        ([("CurrentYearDuration", "JPY", "")], False),
+        ([("CurrentYearDuration", "USD", "1160000000")], False),
+        ([("Prior1YearDuration", "JPY", "1025000000")], False),
+        ([("CurrentYearDuration_SegmentMember", "JPY", "1160000000")], False),
+        ([("CurrentYearDuration_NonConsolidatedMember", "JPY", "1160000000")], False),
+        (
+            [
+                ("CurrentYearDuration", "JPY", "1160000000"),
+                ("CurrentYearDuration", "JPY", "1025000000"),
+            ],
+            False,
+        ),
+        (
+            [
+                ("CurrentYearDuration", "JPY", "1160000000"),
+                ("CurrentYearDuration", "USD", "1160000000"),
+            ],
+            False,
+        ),
+    ],
+)
+def test_reported_discontinued_before_tax_marks_scope_not_cash_amount(marker_rows, flagged):
+    # Detached actual S100ZP7S annual consolidated amounts and one standard
+    # current pre-tax fact. Alternative contexts/values are synthetic.
+    record = _parse(
+        "120",
+        [
+            ("jpigp_cor:RevenueIFRS", "CurrentYearDuration", "連結", "515334000000"),
+            (
+                "jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS",
+                "CurrentYearDuration",
+                "連結",
+                "87474000000",
+            ),
+            (
+                "jpigp_cor:PurchaseOfPropertyPlantAndEquipmentInvCFIFRS",
+                "CurrentYearDuration",
+                "連結",
+                "-33408000000",
+            ),
+            (
+                "jpigp_cor:PurchaseOfIntangibleAssetsInvCFIFRS",
+                "CurrentYearDuration",
+                "連結",
+                "-1345000000",
+            ),
+        ],
+        dei_rows=[
+            (_CONSOLIDATION_DEI, "FilingDateInstant", "－", "true"),
+            ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", "IFRS"),
+            (
+                "issuer:ProfitLossBeforeTaxFromDiscontinuedOperationsIFRS",
+                "CurrentYearDuration",
+                "JPY",
+                "999",
+            ),
+            *[
+                (_DISCONTINUED_BEFORE_TAX, context, unit, value)
+                for context, unit, value in marker_rows
+            ],
+        ],
+        start=date(2025, 10, 1),
+        end=date(2026, 9, 30),
+        submitted="2026-12-21 15:30",
+    )
+    assert (CASH_MARGIN_SCOPE_UNCONFIRMED in record.failure_reasons) is flagged
+    assert not has_hard_metric_failure(record.failure_reasons)
+    assert record.sales_ttm == 515_334_000_000
+    assert record.ocf_ttm == 87_474_000_000
+    assert record.capex_ttm == 34_753_000_000
+    assert record.fcf_ttm == 52_721_000_000
+    assert record.ttm_quality_fcf == "exact"
+
+
+@pytest.mark.parametrize(
+    ("kind", "standard", "declared", "context"),
+    [
+        ("160", "IFRS", "true", "InterimDuration"),
+        ("120", "Japan GAAP", "true", "CurrentYearDuration"),
+        ("120", "IFRS", "false", "CurrentYearDuration_NonConsolidatedMember"),
+    ],
+)
+def test_discontinued_marker_does_not_change_other_report_scopes(kind, standard, declared, context):
+    prefix = "jpigp_cor:" if standard == "IFRS" else "jppfs_cor:"
+    sales = "RevenueIFRS" if standard == "IFRS" else "NetSales"
+    cfo = (
+        "NetCashProvidedByUsedInOperatingActivitiesIFRS"
+        if standard == "IFRS"
+        else "NetCashProvidedByUsedInOperatingActivities"
+    )
+    record = _parse(
+        kind,
+        [
+            (prefix + sales, context, "その他", "200"),
+            (prefix + cfo, context, "その他", "100"),
+            (_DISCONTINUED_BEFORE_TAX, context, "その他", "90"),
+        ],
+        dei_rows=[
+            (_CONSOLIDATION_DEI, "FilingDateInstant", "－", declared),
+            ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", standard),
+        ],
+    )
+    assert record.sales_ttm == 200
+    assert record.ocf_ttm == 100
+    assert CASH_MARGIN_SCOPE_UNCONFIRMED not in record.failure_reasons
