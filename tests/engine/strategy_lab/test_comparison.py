@@ -142,7 +142,7 @@ def test_exact_decimal_boundary_is_not_rounded_before_decision(price, terminal, 
 @pytest.mark.parametrize(
     ("market", "quote", "usual", "recession", "expected", "step"),
     [
-        ("JP", "340", "385.53", "303.3", "334", "1"),
+        ("JP", "347.25", "399.6123", "311.4812", "344", "1"),
         ("US", "12.5", "15.25", "10.4", "11.48", "0.01"),
     ],
 )

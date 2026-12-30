@@ -202,13 +202,13 @@ describe('strategy publication display', () => {
 
   it('shows the computed reference ceiling without calculating a second policy in the UI', () => {
     const rows = [
-      { ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '334' } },
+      { ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '103' } },
       { ...dropped, proposal_entry_bound: { status: 'unbounded', maximum_price: null } },
       { ...unknown, proposal_entry_bound: { status: 'unavailable', maximum_price: null } },
     ]
     const withRows = (current: unknown[]) => ({ ...synthetic, experiment: { ...synthetic.experiment, rows: current } })
     const visible = render(createElement(StrategyLab, { view: parseStrategyView(withRows(rows)) })).replace(/<[^>]*>/g, '')
-    expect(visible).toContain('試案買値上限 334')
+    expect(visible).toContain('試案買値上限 103')
     expect(visible).toContain('試案買値上限 制限なし')
     expect(visible).toContain('試案買値上限 未確認')
     expect(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))).not.toContain('試案買値上限')
@@ -222,7 +222,7 @@ describe('strategy publication display', () => {
       expect(() => parseStrategyView(withRows([{ ...first, proposal_entry_bound: bad }, ...rows.slice(1)]))).toThrow('Invalid strategy view')
     }
     const zero = render(createElement(StrategyLab, { view: parseStrategyView(withRows([{ ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '0' } }, ...rows.slice(1)])) })).replace(/<[^>]*>/g, '')
-    expect(zero).toContain('試案買値上限 0')
+    expect(zero).toContain('試案買値上限 成立する買値なし')
     const below = { ...first, proposal_entry_bound: { status: 'below_display_unit', maximum_price: null } }
     const belowJP = render(createElement(StrategyLab, { view: parseStrategyView(withRows([below, ...rows.slice(1)])) })).replace(/<[^>]*>/g, '')
     expect(belowJP).toContain('試案買値上限 1未満')
@@ -236,15 +236,15 @@ describe('strategy publication display', () => {
 
   it('shows the fixed quote and its original terminal prices without turning them into a new quote', () => {
     const rows = [
-      { ...first, quote_price: '340', usual_terminal_value: '385.53', recession_terminal_value: '303.3' },
+      { ...first, quote_price: '347.25', usual_terminal_value: '399.6123', recession_terminal_value: '311.4812' },
       dropped,
       unknown,
     ]
     const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment: { ...synthetic.experiment, rows } }) }))
     const visible = html.replace(/<[^>]*>/g, '')
-    expect(visible).toContain('基準株価 340 JPY · 期末試算（通常／悪化） 約386／約303')
+    expect(visible).toContain('基準株価 347.25 JPY · 期末試算（通常／悪化） 約400／約311')
     expect(visible).toContain('基準株価 100 JPY · 期末試算（通常／悪化） 115／未確認')
-    expect(visible).not.toContain('385.53')
+    expect(visible).not.toContain('399.6123')
 
     const usd = {
       ...synthetic,

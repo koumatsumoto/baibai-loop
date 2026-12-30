@@ -152,7 +152,7 @@ function TrialPriceBasis({ item, market }: { item: StrategyRow; market: Strategy
   const terminalPrice = (value: string | null) => value === null ? '未確認' : <NumericText text={formatEstimatedAmount(value, currency).replace(` ${currency}`, '')} />
   const bound = item.proposal_entry_bound
   const entryPrice = bound?.status === 'bounded' && bound.maximum_price !== null
-    ? <NumericText text={formatGroupedDecimal(bound.maximum_price)} />
+    ? Number(bound.maximum_price) === 0 ? '成立する買値なし' : <NumericText text={formatGroupedDecimal(bound.maximum_price)} />
     : bound?.status === 'below_display_unit' ? <NumericText text={market === 'JP' ? '1未満' : '0.01未満'} />
       : bound?.status === 'unbounded' ? '制限なし' : '未確認'
   return <span className="col-span-full min-w-0 type-meta text-muted-foreground">
