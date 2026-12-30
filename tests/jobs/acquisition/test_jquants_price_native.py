@@ -1123,7 +1123,7 @@ def test_manual_price_only_repairs_one_unconfirmed_day_without_other_sources(
 
         def pages(self, source, params):
             assert source == "daily_bars"
-            assert params == {"date": DAY.isoformat()}
+            assert params == {"date": DAY.strftime("%Y%m%d")}
             requests.append(params)
             yield JQuantsPage(
                 source,
