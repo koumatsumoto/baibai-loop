@@ -479,6 +479,12 @@ sources:
     provider: fred_csv
     provider_series_id: DRTSCILM
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRTSCILM
+  fred-dtctlvenanm:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: DTCTLVENANM
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTCTLVENANM
+    acquisition: on_demand
   fred-dtwexbgs:
     frequency: daily
     provider: fred_csv
@@ -647,6 +653,12 @@ sources:
     provider: fred_csv
     provider_series_id: RBJPBIS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RBJPBIS
+  fred-rielpcfannm:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: RIELPCFANNM
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RIELPCFANNM
+    acquisition: on_demand
   fred-rifsppna2p2d30nb:
     frequency: daily
     provider: fred_csv
