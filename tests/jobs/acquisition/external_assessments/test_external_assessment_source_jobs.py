@@ -472,13 +472,14 @@ def test_workflow_stages_each_source_without_waiting_for_its_siblings():
     assert handoff["outputs"]["receipt"] == "${{ steps.ready.outputs.receipt }}"
     assert notification["env"]["EXTERNAL_RECEIPT"] == "${{ needs.handoff.outputs.receipt }}"
     assert notification["env"]["STAGE_RESULT"] == "${{ needs.handoff.result }}"
-    assert "always()" in handoff["if"]
-    assert "!cancelled()" in handoff["if"]
-    assert "manual_cycle_started == 'true'" in handoff["if"]
+    condition = " ".join(handoff["if"].split())
+    assert "always()" in condition
+    assert "!cancelled()" in condition
+    assert "manual_cycle_started == 'true'" in condition
     assert (
         "!(inputs.operation == 'collect' && needs.acquire.result == 'success' && "
         "needs.acquire.outputs.handoff_acknowledged == 'true')"
-    ) in handoff["if"]
+    ) in condition
     assert (
         child["jobs"]["acquire"]["outputs"]["handoff_acknowledged"]
         == "${{ steps.acquire.outputs.handoff_acknowledged }}"
