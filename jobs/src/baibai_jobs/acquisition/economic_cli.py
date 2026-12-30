@@ -66,7 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument("--fiscal-year", type=int)
     reading.add_argument("--cutoff", type=datetime.fromisoformat)
     reading.add_argument(
-        "--series-code", action="append", help="METI ITA exact research item code (repeatable)"
+        "--series-code",
+        action="append",
+        help="METI ITA item code or MLIT prime-orders exact column (repeatable)",
     )
     reading.add_argument("--start", type=date.fromisoformat)
     reading.add_argument("--end", type=date.fromisoformat)
@@ -113,8 +115,11 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             raise ValueError("--fetched-at requires --start and --end")
         if args.fetched_at.utcoffset() is None:
             raise ValueError("exact source receipt requires a timezone-aware --fetched-at")
-    if args.series_code is not None and source.provider != "meti_ita_food_demand":
-        raise ValueError("--series-code is only available for the METI ITA publication reader")
+    if args.series_code is not None and source.provider not in {
+        "meti_ita_food_demand",
+        "mlit_prime_orders",
+    }:
+        raise ValueError("--series-code is only available for METI ITA and MLIT prime orders")
     if args.fiscal_year is not None:
         if (
             source.provider != "cic_installment"
@@ -225,7 +230,12 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             if published_on is None:
                 raise ValueError("no retained publication by the requested cutoff")
         if args.series_code is not None:
-            return read_saved_activity_series(
+            series_reader = (
+                read_saved_prime_orders
+                if source.provider == "mlit_prime_orders"
+                else read_saved_activity_series
+            )
+            return series_reader(
                 connection,
                 source_id=source.source_id,
                 published_on=published_on,
