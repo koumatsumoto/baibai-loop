@@ -62,6 +62,18 @@ sources:
     provider_series_id: PR01:PRCG20_2600550006
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
     acquisition: on_demand
+  boj-vegetable-oils-fats-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR01:PRCG20_2200150040
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-chicken-eggs-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR01:PRCG20_2202050006
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-cai:
     frequency: monthly
     provider: boj
