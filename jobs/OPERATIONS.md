@@ -303,6 +303,8 @@ QName不明の原表科目は、同じ個社読取に `--edinet-source-label '�
 
 [主要顧客への売上集中](../docs/reference/stock-assessment.md#business-concentration)を調べるには、通期の「主要な顧客ごとの情報」を読む。単体の例は `--edinet-source-field jpcrp_cor:InformationForEachOfMainCustomersTextBlock CurrentYearDuration_NonConsolidatedMember`。前期も同じ科目を `Prior1YearDuration_NonConsolidatedMember` で指定する。中間が選択されている場合は上記の直前通期の読取を使う。行がないことと、注記に「10％以上の相手先なし」とあることは別で、前年の掲載先が当年の表にないだけでは売上ゼロとしない。[CSVの文字数上限](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/download/ESE140133.pdf#page=25)で本文が途切れたときは同じ提出書類の原表を確認する。
 
+保守・継続契約の調査では、同じ収益認識関係でも通期と中間のQNameが異なる。連結中間の例は `--edinet-source-field jpcrp_cor:NotesRevenueRecognitionSemiAnnualConsolidatedFinancialStatementsTextBlock InterimDuration`、連結通期は `jpcrp_cor:NotesRevenueRecognitionConsolidatedFinancialStatementsTextBlock` と対応する年次context。年度比較が一つの原セルに含まれる場合もある。直前通期がCF bridge不成立で読めないときは、原本未収録とせず、同じ提出書類を個別に確認する。例えば[3649中間報告p18–19](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YWBM.pdf#page=18)では当期の期間認識61.8%とサポート・クラウドの合計35.0%を区別する（後者も更新保証ではない）。[通期有報p69](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100XTNK.pdf#page=69)の残存履行義務は別の期末の開示である。
+
 日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`open_yen`・`session_low_yen`・`session_high_yen` は同じ日足の無調整始値・安値・高値、`volume` は株数、`turnover_value_yen` は実報告の円売買代金。安値・高値は一組で終値と整合する場合だけ示し、始値や範囲の欠測・不整合は補完しない。終値が成立しても日中の価格域は不明の場合がある。指値との比較はその日の実価格域との照合であり、過去の到達率を求めるなら同一株式単位・権利・立会の複数原表が必要。将来の到達確率・この数量の約定を保証しない。`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。固定releaseの部分復元等で、非空の当日受領記録があっても日足行が全部ない場合は、`retained_jp_price_rows_unavailable` が返る（銘柄の終値なしとは別）。照合済みの日足を持つ作業コピーか、下記の取得済み原本を使う。
 
 ```bash
