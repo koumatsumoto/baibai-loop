@@ -140,11 +140,12 @@ def test_capital_action_reaches_saved_financial_model_without_claiming_current_t
         monkeypatch.setattr(
             capital_action_pdf, "PdfReader", lambda _: type("Reader", (), {"pages": [Page()]})()
         )
-        event = capital_action_pdf.extract_completed_conversion(
+        event = capital_action_pdf.extract_capital_action_observation(
             b"%PDF-synthetic",
             source_url="https://www2.jpx.co.jp/disc/10010/140120260701123456.pdf",
             received_at=datetime(2026, 7, 2, tzinfo=UTC),
             as_of=ASOF,
+            known_at=datetime(2026, 7, 2, tzinfo=UTC),
         )
         assert event is not None
     models = generate_financial_and_price_models(
