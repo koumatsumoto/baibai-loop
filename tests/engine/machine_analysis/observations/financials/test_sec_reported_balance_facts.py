@@ -31,6 +31,7 @@ DEBT_C = "LongTermDebtCurrent"
 DEBT_NC = "LongTermDebtNoncurrent"
 CURRENT_DEBT = "DebtCurrent"
 CP = "CommercialPaper"
+REDEEMABLE_NCI = "RedeemableNoncontrollingInterestEquityCarryingAmount"
 FINANCE_C = "FinanceLeaseLiabilityCurrent"
 FINANCE_NC = "FinanceLeaseLiabilityNoncurrent"
 OPERATING_C = "OperatingLeaseLiabilityCurrent"
@@ -207,8 +208,8 @@ def test_current_debt_and_commercial_paper_remain_separate_report_end_facts(end,
     ]
 
 
-@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP])
-def test_current_short_debt_explicit_zero_is_not_a_prior_or_missing_value(tag):
+@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI])
+def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
     source = _annual(date(2026, 10, 31))
     source = _with_facts(
         source,
@@ -222,6 +223,55 @@ def test_current_short_debt_explicit_zero_is_not_a_prior_or_missing_value(tag):
     assert _observe(conflict) is None
     foreign = _with_facts(source, {tag: {"EUR": [_row(source, 0)]}})
     assert _observe(foreign) is None
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "previous_end", "current_amount", "previous_amount"),
+    [
+        # BOOM: same carrying value at two report dates, not the cash settlement.
+        (date(2026, 7, 1), date(2026, 9, 30), date(2025, 12, 31), 187080000, 187080000),
+        # CPB: redeemable and permanent noncontrolling interests are separate.
+        (date(2026, 8, 3), date(2026, 11, 1), date(2026, 8, 2), 309000000, 304000000),
+    ],
+    ids=["boom-redeemable-nci", "cpb-redeemable-nci"],
+)
+def test_redeemable_nci_carrying_amount_is_the_selected_instant_only(
+    start, end, previous_end, current_amount, previous_amount
+):
+    quarter = _quarter(_ALPHABET)
+    accepted = datetime.fromisoformat("2026-11-15T19:00:00Z")
+    source = _with_index(
+        replace(
+            quarter,
+            current_quarter=SecReportedDuration(start, end),
+            filing=replace(quarter.filing, accepted_at=accepted, published_at=accepted),
+        )
+    )
+    older = _row(source, previous_amount, end=previous_end.isoformat())
+    current = _row(source, current_amount)
+    other = _row(source, current_amount + 1, accn=f"{_ALPHABET}-26-000088")
+    competitors = {
+        "MinorityInterest": {"USD": [_row(source, 2000000)]},
+        "OtherLiabilitiesCurrent": {"USD": [_row(source, 87400000)]},
+    }
+    source = _with_facts(source, {**competitors, REDEEMABLE_NCI: {"USD": [older, current, other]}})
+    result = _observe(source)
+    assert result is not None
+    assert result.measurement_date == end
+    assert result.filing == source.filing
+    assert result.companyfacts_receipt_id == source.capture.receipt_id
+    assert result.companyfacts_body_sha256 == source.capture.body_sha256
+    assert [(row.concept, row.amount, row.fact_paths) for row in result.facts] == [
+        (
+            f"us-gaap:{REDEEMABLE_NCI}",
+            Decimal(current_amount),
+            (f"/facts/us-gaap/{REDEEMABLE_NCI}/units/USD/1",),
+        )
+    ]
+    # Permanent equity or current liabilities after a redemption reclassification
+    # do not establish the current temporary-equity carrying amount.
+    prior_only = _with_facts(source, {REDEEMABLE_NCI: {"USD": [older]}})
+    assert _observe(prior_only) is None
 
 
 def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classes(monkeypatch):
@@ -279,7 +329,7 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         {"val": "42"},
     ],
 )
-@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP])
+@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI])
 def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
     source = _with_index(_quarter(_ALPHABET))
     source = _with_facts(source, {tag: {"USD": [_row(source, 42, **updates)]}})
