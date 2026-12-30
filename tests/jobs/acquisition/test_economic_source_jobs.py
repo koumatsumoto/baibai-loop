@@ -466,6 +466,25 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             id="system-management-employment-service-prices",
         ),
         pytest.param(
+            "PR02",
+            "monthly",
+            date(2026, 9, 1),
+            [202609, 202610, 202611, 202612],
+            "CY2020 average=100",
+            20261224,
+            {
+                "boj-television-time-advertising-price": (
+                    "PRCS20_5201950001",
+                    [105.6, 103.9, 107.1, None],
+                ),
+                "boj-television-spot-advertising-price": (
+                    "PRCS20_5201950002",
+                    [115.5, 147.3, 142.6, None],
+                ),
+            },
+            id="television-time-spot-advertising-prices",
+        ),
+        pytest.param(
             "LA01",
             "quarterly",
             date(2026, 1, 1),

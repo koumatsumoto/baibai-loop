@@ -32,6 +32,18 @@ sources:
     provider_series_id: PR02:PRCS20_5202450001
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
     acquisition: on_demand
+  boj-television-time-advertising-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_5201950001
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-television-spot-advertising-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_5201950002
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-business-electricity-price:
     frequency: monthly
     provider: boj_timeseries
