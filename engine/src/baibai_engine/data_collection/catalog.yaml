@@ -527,6 +527,18 @@ sources:
     provider: fred_csv
     provider_series_id: RBJPBIS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RBJPBIS
+  fred-rifsppna2p2d30nb:
+    frequency: daily
+    provider: fred_csv
+    provider_series_id: RIFSPPNA2P2D30NB
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RIFSPPNA2P2D30NB
+    acquisition: on_demand
+  fred-rifsppnaad30nb:
+    frequency: daily
+    provider: fred_csv
+    provider_series_id: RIFSPPNAAD30NB
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RIFSPPNAAD30NB
+    acquisition: on_demand
   fred-rrpontsyd:
     frequency: daily
     provider: fred_csv
