@@ -14,6 +14,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "tsr_bankruptcies",
         "matsui_margin",
         "cic_installment",
+        "mhlw_labor_economy",
         "mlit_existing_housing",
         "mlit_prime_orders",
         "zenshinhoren_credit_guarantee",
