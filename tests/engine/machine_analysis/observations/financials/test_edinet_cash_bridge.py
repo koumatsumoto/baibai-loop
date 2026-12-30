@@ -1124,6 +1124,7 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
 
 _COMBINED_JGAAP = "jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF"
 _COMBINED_IFRS = "jpigp_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCFIFRS"
+_NONCURRENT_ASSET_PURCHASE = "jppfs_cor:PurchaseOfNoncurrentAssetsInvCF"
 
 
 def _combined_equipment_fact(concept, context, amount):
@@ -1246,6 +1247,7 @@ def test_combined_equipment_evidence_is_not_an_additional_acquisition_operand(
     assert "reported_combined_equipment_facts" not in result
 
 
+@pytest.mark.parametrize("concept", [_COMBINED_JGAAP, _NONCURRENT_ASSET_PURCHASE])
 @pytest.mark.parametrize(
     ("extra", "should_report"),
     [
@@ -1255,25 +1257,214 @@ def test_combined_equipment_evidence_is_not_an_additional_acquisition_operand(
         ([("JPY", "-9"), ("USD", "-9")], False),
     ],
 )
-def test_combined_equipment_preserves_zero_and_does_not_fill_invalid_facts(
-    tmp_path, monkeypatch, extra, should_report
+def test_combined_acquisition_lines_preserve_zero_and_do_not_fill_invalid_facts(
+    tmp_path, monkeypatch, extra, should_report, concept
 ):
     _, _, archives, select = saved(
         tmp_path,
         monkeypatch,
         standard="Japan GAAP",
         basis="consolidated",
-        extra_rows=[(_COMBINED_JGAAP, "InterimDuration", unit, value) for unit, value in extra],
+        extra_rows=[(concept, "InterimDuration", unit, value) for unit, value in extra],
     )
     result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
     assert result is not None
     period = result["periods"]["interim"]
-    assert ("reported_combined_equipment_facts" in period) is should_report
+    combined = concept == _COMBINED_JGAAP
+    key = (
+        "reported_combined_equipment_facts"
+        if combined
+        else "reported_noncurrent_asset_acquisition_facts"
+    )
+    assert (key in period) is should_report
     if should_report:
-        assert period["reported_combined_equipment_facts"] == [
-            _combined_equipment_fact(_COMBINED_JGAAP, "InterimDuration", 0)
+        assert period[key] == [
+            _combined_equipment_fact(concept, "InterimDuration", 0)
+            if combined
+            else _noncurrent_asset_fact("InterimDuration", 0)
         ]
     assert result["arithmetic_fcf"] == 115
+
+
+def _noncurrent_asset_fact(context, amount):
+    return {
+        "source_concept": _NONCURRENT_ASSET_PURCHASE,
+        "source_context": context,
+        "amount_jpy": amount,
+        "role": "investing",
+        "read_semantics": "reported_fixed_asset_line_not_ppe_intangible_total_or_additive_or_ttm",
+    }
+
+
+@pytest.mark.parametrize(
+    ("doc_id", "ticker", "begin", "end", "prior_begin", "prior_end", "cfo", "purchases", "ppe"),
+    [
+        (
+            "S100Z4Y8",
+            "8217",
+            "2026-02-21",
+            "2026-08-20",
+            "2025-02-21",
+            "2025-08-20",
+            (3_471_000_000, 4_562_000_000),
+            (-1_600_000_000, -2_852_000_000),
+            (None, None),
+        ),
+        (
+            "S100ZEAO",
+            "3641",
+            "2026-04-01",
+            "2026-09-30",
+            "2025-04-01",
+            "2025-09-30",
+            (-273_000_000, 619_000_000),
+            (None, None),
+            (-2_000_000, -1_000_000),
+        ),
+    ],
+)
+def test_reported_noncurrent_asset_purchase_preserves_actual_scope(
+    doc_id, ticker, begin, end, prior_begin, prior_end, cfo, purchases, ppe
+):
+    # Source-derived investing CF excerpts (EDINET original p13 in each filing);
+    # identity DEI and fabricated ZIP/receipt below are test inputs, not production.
+    deis = {
+        "EDINETCode": "E00000",
+        "SecurityCode": ticker + "0",
+        "AccountingStandards": "Japan GAAP",
+        "WhetherConsolidatedFinancialStatementsArePrepared": "true",
+        "CurrentFiscalYearStartDate": begin,
+        "CurrentPeriodEndDate": end,
+        "PreviousFiscalYearStartDate": prior_begin,
+        "ComparativePeriodEndDate": prior_end,
+    }
+    rows = [
+        ("jpdei_cor:" + key + "DEI", "FilingDateInstant", "－", value)
+        for key, value in deis.items()
+    ]
+    for i, context in enumerate(("InterimDuration", "Prior1InterimDuration")):
+        rows.append(
+            ("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", context, "JPY", str(cfo[i]))
+        )
+        if purchases[i] is not None:
+            rows.append((_NONCURRENT_ASSET_PURCHASE, context, "JPY", str(purchases[i])))
+        if ppe[i] is not None:
+            rows.append(
+                ("jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF", context, "JPY", str(ppe[i]))
+            )
+    raw = csv_archive(
+        "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(row) for row in rows)
+    )
+    source = Filing(doc_id=doc_id, sha256="a" * 64, submitted_at=AT)
+    parsed = owner._periods(
+        owner.read_csv_zip_rows(raw), ticker, source, annual=False, basis="consolidated"
+    )
+    assert parsed is not None
+    periods = [owner._period_payload(period) for period in parsed[2]]
+    for i, period in enumerate(periods):
+        assert period["amounts"] == {
+            "operating_cash_flow": cfo[i],
+            "ppe_acquisitions": -ppe[i] if ppe[i] is not None else None,
+            "intangible_acquisitions": None,
+        }
+        if purchases[i] is not None:
+            assert period["reported_noncurrent_asset_acquisition_facts"] == [
+                _noncurrent_asset_fact(period["context"], purchases[i])
+            ]
+        else:
+            assert "reported_noncurrent_asset_acquisition_facts" not in period
+        assert "reported_combined_equipment_facts" not in period
+        assert "reported_noncurrent_asset_acquisition_amounts" not in period
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [("Japan GAAP", "consolidated"), ("Japan GAAP", "non_consolidated"), ("IFRS", "consolidated")],
+)
+def test_noncurrent_acquisitions_are_not_an_additional_cash_operand(
+    tmp_path, monkeypatch, standard, basis
+):
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    annual, current, prior = (
+        "CurrentYearDuration" + suffix,
+        "InterimDuration" + suffix,
+        "Prior1InterimDuration" + suffix,
+    )
+    comparative_annual = "Prior1YearDuration" + suffix
+    concept = _NONCURRENT_ASSET_PURCHASE
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={
+            "deis": {
+                "PreviousFiscalYearStartDate": "2024-05-01",
+                "PreviousFiscalYearEndDate": "2025-04-30",
+            },
+            "extra_rows": [
+                (concept, annual, "JPY", "-30"),
+                (concept, comparative_annual, "JPY", "-22"),
+            ],
+        },
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        extra_rows=[
+            (concept, current, "JPY", "-18"),
+            (concept, current, "JPY", "-18"),
+            (_COMBINED_JGAAP, current, "JPY", "-15"),
+            (concept, prior, "JPY", "0"),
+            (concept, "InterimDuration" + other_scope, "JPY", "-999"),
+            (concept, "InterimInstant" + suffix, "JPY", "-999"),
+            ("issuer:PurchaseOfNoncurrentAssetsInvCF", current, "JPY", "-999"),
+        ],
+    )
+    sources = select()["1234"]
+    result = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    key = "reported_noncurrent_asset_acquisition_facts"
+    assert key not in result
+    annual_only = owner.read_annual_cash_research(
+        "1234",
+        archives,
+        doc_id=sources.annual.doc_id,
+        submitted_at=sources.annual.submitted_at,
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    interim_only = owner.read_interim_cash_research(
+        "1234",
+        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+        doc_id=sources.interim.doc_id,
+        submitted_at=sources.interim.submitted_at,
+        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    assert annual_only is not None
+    assert interim_only is not None
+    for period, context, amount in (
+        (result["periods"]["annual"], annual, -30),
+        (result["periods"]["interim"], current, -18),
+        (result["periods"]["comparative_interim"], prior, 0),
+        (annual_only["period"], annual, -30),
+        (interim_only["period"], current, -18),
+    ):
+        if standard == "Japan GAAP":
+            assert period[key] == [_noncurrent_asset_fact(context, amount)]
+        else:
+            assert key not in period
+    if standard == "Japan GAAP":
+        assert annual_only["comparative_annual"][key] == [
+            _noncurrent_asset_fact(comparative_annual, -22)
+        ]
+        assert result["periods"]["interim"]["reported_combined_equipment_facts"] == [
+            _combined_equipment_fact(_COMBINED_JGAAP, current, -15)
+        ]
+    else:
+        assert "comparative_annual" not in annual_only
 
 
 _SOFTWARE = "jppfs_cor:PurchaseOfSoftwareInvCF"
@@ -3256,6 +3447,110 @@ def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monke
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [
+        ("Japan GAAP", "non_consolidated"),
+        ("Japan GAAP", "consolidated"),
+        ("IFRS", "consolidated"),
+    ],
+)
+def test_grant_receipts_are_period_evidence_not_an_adjusted_cash_flow(
+    tmp_path, monkeypatch, standard, basis
+):
+    # Real research examples require the two distinct operating cash concepts:
+    # FY subsidies for equipment and H1 grants, not the accrual P&L lines.
+    subsidy = JGAAP + "ProceedsFromSubsidyOpeCF"
+    grant = JGAAP + "ProceedsFromSubsidyIncome2OpeCF"
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    annual, current, prior = (
+        "CurrentYearDuration" + suffix,
+        "InterimDuration" + suffix,
+        "Prior1InterimDuration" + suffix,
+    )
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={
+            "extra_rows": [(subsidy, annual, "JPY", "300"), (grant, annual, "JPY", "100")]
+        },
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        extra_rows=[
+            (grant, current, "JPY", "245"),
+            (grant, current, "JPY", "245"),
+            (subsidy, current, "JPY", "19"),
+            (subsidy, current, "JPY", "20"),
+            (grant, prior, "JPY", "-5"),
+            (subsidy, prior, "USD", "12"),
+            (grant, "InterimDuration" + other_scope, "JPY", "999"),
+            (grant, "InterimInstant" + suffix, "JPY", "999"),
+            (grant, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            (JGAAP + "SubsidyIncome2OpeCF", current, "JPY", "-265"),
+            (JGAAP + "SubsidiesReceivedInvCF", current, "JPY", "500"),
+            ("issuer:ProceedsFromSubsidyIncome2OpeCF", current, "JPY", "999"),
+        ],
+    )
+    sources = select()["1234"]
+    result = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    assert result["reported_cash_ttm_evidence"] == []
+    assert "reported_grant_cash_ttm_evidence" not in result
+
+    def facts(context, values):
+        return [
+            {
+                "source_concept": concept,
+                "source_context": context,
+                "amount_jpy": amount,
+                "role": "operating",
+                "read_semantics": "reported_grant_receipt_not_additive_or_ttm",
+            }
+            for concept, amount in sorted(values.items())
+        ]
+
+    expected_annual = facts(annual, {grant: 100, subsidy: 300})
+    expected_current = facts(current, {grant: 245})
+    expected_prior = facts(prior, {grant: -5})
+    key = "reported_grant_cash_facts"
+    annual_only = owner.read_annual_cash_research(
+        "1234",
+        archives,
+        doc_id=sources.annual.doc_id,
+        submitted_at=sources.annual.submitted_at,
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    interim_only = owner.read_interim_cash_research(
+        "1234",
+        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+        doc_id=sources.interim.doc_id,
+        submitted_at=sources.interim.submitted_at,
+        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    assert annual_only is not None
+    assert interim_only is not None
+    for period, expected in (
+        (result["periods"]["annual"], expected_annual),
+        (result["periods"]["interim"], expected_current),
+        (result["periods"]["comparative_interim"], expected_prior),
+        (annual_only["period"], expected_annual),
+        (interim_only["period"], expected_current),
+    ):
+        if standard == "Japan GAAP":
+            assert sorted(period[key], key=lambda item: item["source_concept"]) == expected
+        else:
+            assert key not in period
+        assert "reported_grant_cash_amounts" not in period
+        assert not period.get("reported_cash_facts")
 
 
 @pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
