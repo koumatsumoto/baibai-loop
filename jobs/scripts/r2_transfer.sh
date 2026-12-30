@@ -124,12 +124,12 @@ verify_publication_lease() {
 }
 
 remote_version() {
-  local status
+  local status query="${2:-ETag}"
   aws s3api head-object \
     --bucket "${stores_bucket}" \
     --key "$1" \
     --endpoint-url "${endpoint}" \
-    --query ETag \
+    --query "${query}" \
     --output text 2>/dev/null || {
       status=$?
       printf '%s generation could not be checked (head-object exit %s; details withheld)\n' "$1" "$status" >&2
@@ -217,6 +217,23 @@ download_snapshot() {
     return 1
   fi
   printf '%s\n' "${version}"
+}
+
+reuse_indicator_canonical_copy() {
+  # This is a caller-pinned, previously received canonical body, not a cache.
+  local source="$1" prior_etag="$2" prior_sha256="$3" body="$4" version="$5" length="$6"
+  local actual prior md5 sha256
+  actual="$(etag_body "${version}")" || return 1
+  prior="$(etag_body "${prior_etag}")" || return 1
+  [[ "${actual}" =~ ^[0-9a-f]{32}$ && "${actual}" == "${prior}" ]] || return 1
+  [[ -f "${source}" && ! -L "${source}" ]] || return 1
+  # Validate the private staging bytes, never a file that the caller can change
+  # during the merge. Multipart/opaque versions cannot authorize this path.
+  cp --reflink=auto -- "${source}" "${body}" 2>/dev/null || return 1
+  [[ "$(wc -c < "${body}")" == "${length}" ]] || return 1
+  md5="$(md5sum < "${body}")" || return 1
+  sha256="$(sha256sum < "${body}")" || return 1
+  [[ "${md5%% *}" == "${actual}" && "${sha256%% *}" == "${prior_sha256}" ]]
 }
 
 verify_download_current() {
@@ -364,7 +381,7 @@ upload_portfolio_views() {
 }
 
 usage() {
-  printf 'usage: %s {pull-machine [--research DIR|--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--recheck-source SOURCE]...|upload-portfolio-views DIR [--require-current-main]}\n' "$0"
+  printf 'usage: %s {pull-machine [--research DIR|--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--canonical-copy PATH PRIOR_ETAG PRIOR_SHA256] [--recheck-source SOURCE]...|upload-portfolio-views DIR [--require-current-main]}\n' "$0"
   printf 'App publication: jobs/scripts/publish.sh --help\n'
 }
 
@@ -373,9 +390,32 @@ validate_command() {
   case "$command" in
     push-indicators)
       shift
+      indicator_copy=""
+      indicator_prior_etag=""
+      indicator_prior_sha256=""
+      indicator_recheck=()
       while [[ $# -gt 0 ]]; do
-        [[ $# -ge 2 && "$1" == "--recheck-source" && -n "$2" && "$2" != -* ]] || return 1
-        shift 2
+        case "$1" in
+          --canonical-copy)
+            [[ -z "${indicator_copy}" && $# -ge 4 && -n "$2" && "$2" != -* \
+              && "$4" =~ ^[0-9a-f]{64}$ ]] || return 1
+            etag_body "$3" >/dev/null 2>&1 || return 1
+            if [[ "$2" -ef "$(store_path indicators.sqlite)" ]]; then
+              printf 'canonical copy must be separate from the local publication target.\n' >&2
+              return 1
+            fi
+            indicator_copy="$2"
+            indicator_prior_etag="$3"
+            indicator_prior_sha256="$4"
+            shift 4
+            ;;
+          --recheck-source)
+            [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || return 1
+            indicator_recheck+=("$1" "$2")
+            shift 2
+            ;;
+          *) return 1 ;;
+        esac
       done
       ;;
     upload-portfolio-views)
@@ -466,16 +506,35 @@ case "${1:-}" in
     pull_indicators
     ;;
   push-indicators)
-    shift
     verify_publication_lease
     # Compare local receipts with fresh canonical before combining original rows.
     # A local same-value recheck may be a real A→B→A change against the cloud.
     # A late or unconfirmed receipt remains local for explicit source recovery.
     transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
-    indicator_version="$(remote_version indicators.sqlite)"
-    download_snapshot indicators.sqlite "${transfer_staging}/indicators.sqlite" "${indicator_version}" >/dev/null
-    check_sqlite "${transfer_staging}/indicators.sqlite"
-    merge_economic_store "${transfer_staging}/indicators.sqlite" "$(store_path indicators.sqlite)" "$@"
+    canonical_stage="${transfer_staging}/indicators.sqlite"
+    if [[ -n "${indicator_copy}" ]]; then
+      metadata="$(remote_version indicators.sqlite '[ETag, ContentLength]')"
+      IFS=$'\t' read -r indicator_version indicator_length <<< "${metadata}"
+      if [[ "${metadata}" != "${indicator_version}"$'\t'"${indicator_length}" \
+        || ! "${indicator_length}" =~ ^[1-9][0-9]*$ ]]; then
+        printf 'canonical indicators HEAD metadata differs (details withheld)\n' >&2
+        exit 1
+      fi
+      etag_body "${indicator_version}" >/dev/null
+      if reuse_indicator_canonical_copy "${indicator_copy}" "${indicator_prior_etag}" \
+        "${indicator_prior_sha256}" "${canonical_stage}" "${indicator_version}" "${indicator_length}"; then
+        printf 'canonical indicators: reused verified copy bytes=%s\n' "${indicator_length}"
+      else
+        rm -f -- "${canonical_stage}"
+        printf 'canonical indicators: copy not verified, downloading current snapshot\n'
+        download_snapshot indicators.sqlite "${canonical_stage}" "${indicator_version}" >/dev/null
+      fi
+    else
+      indicator_version="$(remote_version indicators.sqlite)"
+      download_snapshot indicators.sqlite "${canonical_stage}" "${indicator_version}" >/dev/null
+    fi
+    check_sqlite "${canonical_stage}"
+    merge_economic_store "${canonical_stage}" "$(store_path indicators.sqlite)" "${indicator_recheck[@]}"
     cleanup_staging
     transfer_staging=""
     push_key_if_version indicators.sqlite "${indicator_version}"
