@@ -29,6 +29,7 @@ from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSour
 from baibai_engine.data_collection.providers.tsr.bankruptcies import TsrBankruptciesSource
 from baibai_engine.data_collection.providers.university_of_michigan.sentiment import UmichScaSource
 from baibai_engine.data_collection.providers.yahoo import YahooChartSource
+from baibai_engine.data_collection.providers.zenshinhoren import ZenshinhorenCreditGuaranteeSource
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
 
 NATIVE_RECORD_PROVIDERS = (
@@ -64,6 +65,7 @@ def registered_specs() -> tuple[ProviderSpec, ...]:
         TsrBankruptciesSource.spec,
         MlitExistingHousingSource.spec,
         MlitPrimeOrdersSource.spec,
+        ZenshinhorenCreditGuaranteeSource.spec,
         MetiItaFoodDemandSource.spec,
         MatsuiMarginSource.spec,
         OptionChainSource.spec,

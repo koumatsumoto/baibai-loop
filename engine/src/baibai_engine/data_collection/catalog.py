@@ -15,6 +15,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "matsui_margin",
         "mlit_existing_housing",
         "mlit_prime_orders",
+        "zenshinhoren_credit_guarantee",
         "meti_ita_food_demand",
     }
 )

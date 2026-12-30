@@ -83,6 +83,7 @@ def retains_all_returned_periods(source: SourceDefinition) -> bool:
         "tsr_bankruptcies",
         "mlit_existing_housing",
         "mlit_prime_orders",
+        "zenshinhoren_credit_guarantee",
         "meti_ita_food_demand",
     } or (source.provider == "boj_timeseries" and source.frequency == "quarterly")
 

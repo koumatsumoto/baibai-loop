@@ -26,6 +26,7 @@ from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sourc
 from baibai_engine.data_collection.providers.meti_ita_food_demand import read_saved_activity_series
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.providers.mlit_prime_orders import read_saved_prime_orders
+from baibai_engine.data_collection.providers.zenshinhoren import read_saved_credit_guarantees
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.records import (
     decode_records,
@@ -104,6 +105,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         reader = read_saved_volume_series
     elif source.provider == "mlit_prime_orders":
         reader = read_saved_prime_orders
+    elif source.provider == "zenshinhoren_credit_guarantee":
+        reader = read_saved_credit_guarantees
     elif source.provider == "meti_ita_food_demand":
         reader = read_saved_activity_series
     else:
