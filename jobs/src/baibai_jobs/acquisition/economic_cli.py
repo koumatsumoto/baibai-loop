@@ -35,6 +35,7 @@ from baibai_engine.data_collection.providers.mlit_prime_orders import read_saved
 from baibai_engine.data_collection.providers.zenshinhoren import read_saved_credit_guarantees
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     latest_retained_document_date,
+    read_retained_document_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.records import (
@@ -86,7 +87,10 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument(
         "--list-receipts",
         action="store_true",
-        help="list exact retained receipt clocks in an observation range without reading payloads",
+        help=(
+            "list exact retained receipt clocks in an observation range, "
+            "or document receipts by cutoff, without reading payloads"
+        ),
     )
     reading.add_argument(
         "--nonempty",
@@ -133,6 +137,37 @@ def _retained_days_output(days: list[dict[str, object]], *, nonempty: bool) -> d
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
+    if args.list_receipts and source.provider in DOCUMENT_PROVIDERS:
+        if (
+            args.cutoff is None
+            or args.cutoff.utcoffset() is None
+            or args.published_on is not None
+            or args.fiscal_year is not None
+            or args.latest_retained
+            or args.start is not None
+            or args.end is not None
+            or args.fetched_at is not None
+            or args.series_code is not None
+            or args.nonempty
+        ):
+            raise ValueError("document --list-receipts requires a timezone-aware --cutoff only")
+        with closing(open_read_only_connection(args.db)) as connection:
+            validate_current_schema(connection)
+            connection.execute("BEGIN")
+            return {
+                "source_id": source.source_id,
+                "scope": "retained_native_document_receipts",
+                "cutoff": args.cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+                "receipts": [
+                    {
+                        **asdict(receipt),
+                        "fetched_at": receipt.fetched_at.isoformat(timespec="microseconds"),
+                    }
+                    for receipt in read_retained_document_receipts(
+                        connection, source.source_id, cutoff=args.cutoff
+                    )
+                ],
+            }
     if args.nonempty and (args.start is None or args.end is None or args.list_receipts):
         raise ValueError("--nonempty requires an observation range read without --list-receipts")
     if args.list_receipts:
