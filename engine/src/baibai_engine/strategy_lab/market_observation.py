@@ -1,4 +1,4 @@
-"""Compact domestic observations for the Strategy Map, not market forecasts or buy rules."""
+"""Compact actual observations for the Strategy Map, not market forecasts or buy rules."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -78,6 +79,11 @@ type MarketSeriesId = Literal[
     "jp.real_consumption", "jp.policy_rate", "jp.10y", "estat-dashboard-cti-household-real-2025"
 ]
 type MarketSeriesUnit = Literal["index", "percent"]
+type UsBankDelinquencySeriesId = Literal["fred-drblacbs", "fred-drcclacbs"]
+_US_BANK_DELINQUENCY_SERIES: tuple[tuple[UsBankDelinquencySeriesId, str], ...] = (
+    ("fred-drblacbs", "DRBLACBS"),
+    ("fred-drcclacbs", "DRCCLACBS"),
+)
 _SERIES: tuple[tuple[MarketSeriesId, MarketSeriesUnit], ...] = (
     ("jp.real_consumption", "index"),
     ("jp.policy_rate", "percent"),
@@ -480,6 +486,82 @@ class RenovationOrdersComparison(BaseModel):
         )
 
 
+def _delinquency_year_change(points: Sequence[MarketPoint]) -> float | None:
+    if not points:
+        return None
+    latest = points[-1]
+    prior_quarter = add_months_clamped(latest.observed_at, -12)
+    prior = next(
+        (
+            point
+            for point in points
+            if point.observed_at == prior_quarter and point.received_at == latest.received_at
+        ),
+        None,
+    )
+    if prior is None:
+        return None
+    # The source's decimal values determine the difference before display rounding.
+    return float(Decimal(str(latest.value)) - Decimal(str(prior.value)))
+
+
+class UsBankDelinquencySeries(BaseModel):
+    """Quarter-end loan delinquency rates; year-on-year only within one retained receipt."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    series_id: UsBankDelinquencySeriesId
+    points: Annotated[tuple[MarketPoint, ...], Field(max_length=8)]
+    year_on_year_pp: float | None
+
+    @model_validator(mode="after")
+    def ordered_quarters(self) -> Self:
+        days = tuple(point.observed_at for point in self.points)
+        if (
+            days != tuple(sorted(set(days)))
+            or any(
+                point.observed_at.day != 1
+                or point.observed_at.month not in (1, 4, 7, 10)
+                or not 0 <= point.value <= 100
+                for point in self.points
+            )
+            or (days and days[0] < add_months_clamped(days[-1], -21))
+        ):
+            raise ValueError("US bank delinquency requires ordered quarterly percentages")
+        if self.year_on_year_pp != _delinquency_year_change(self.points):
+            raise ValueError(
+                "US bank delinquency change requires a same-receipt prior-year quarter"
+            )
+        return self
+
+
+class UsBankDelinquencyObservation(BaseModel):
+    """Separate US bank business and credit card balances, not issuer or private-credit risk."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    unit: Literal["percent"]
+    series: tuple[UsBankDelinquencySeries, ...]
+
+    @model_validator(mode="after")
+    def fixed_series(self) -> Self:
+        if tuple(item.series_id for item in self.series) != tuple(
+            source_id for source_id, _ in _US_BANK_DELINQUENCY_SERIES
+        ):
+            raise ValueError("US bank delinquency requires the two defined loan series")
+        points = self.all_points()
+        if not points or min(point.observed_at for point in points) < add_months_clamped(
+            max(point.observed_at for point in points), -21
+        ):
+            raise ValueError(
+                "US bank delinquency requires a shared eight-quarter observation window"
+            )
+        return self
+
+    def all_points(self) -> tuple[MarketPoint, ...]:
+        return tuple(point for item in self.series for point in item.points)
+
+
 class MarketObservation(BaseModel):
     """Fixed current economic store projection; not a point-in-time reconstruction."""
 
@@ -494,6 +576,9 @@ class MarketObservation(BaseModel):
     residential_price: ResidentialPriceComparison | None
     new_long_term_loan_rate: NewLongTermLoanRateComparison | None
     renovation_orders: RenovationOrdersComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    us_bank_delinquency: UsBankDelinquencyObservation | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -526,6 +611,12 @@ class MarketObservation(BaseModel):
             )
         ):
             raise ValueError("renovation orders require a completed and received quarter")
+        if self.us_bank_delinquency is not None and any(
+            add_months_clamped(point.observed_at, 3) > self.as_of
+            or point.received_at.astimezone(JST).date() > self.as_of
+            for point in self.us_bank_delinquency.all_points()
+        ):
+            raise ValueError("US bank delinquency requires completed and received quarters")
         return self
 
     def all_points(self) -> tuple[MarketPoint, ...]:
@@ -540,6 +631,7 @@ class MarketObservation(BaseModel):
             *(point for period in housing_periods if period is not None for point in period.months),
             *(self.existing_housing_volume.all_points() if self.existing_housing_volume else ()),
             *(self.renovation_orders.all_points() if self.renovation_orders else ()),
+            *(self.us_bank_delinquency.all_points() if self.us_bank_delinquency else ()),
             *(
                 point
                 for comparison in (
@@ -734,12 +826,65 @@ def _year_pair(
     return latest, next((point for point in points if point.observed_at == prior_day), None)
 
 
+def _us_bank_delinquency(
+    connection: sqlite3.Connection, sources: Mapping[str, SourceDefinition], *, as_of: date
+) -> UsBankDelinquencyObservation | None:
+    """Read the two research-only FRED series without extending the L2 registry."""
+    quarter = date(as_of.year, (as_of.month - 1) // 3 * 3 + 1, 1)
+    # One extra completed quarter allows for the normal reporting lag. Keep only
+    # the eight-quarter window ending at the newest actual observed quarter.
+    start = add_months_clamped(quarter, -27)
+    end = add_months_clamped(quarter, -3)
+    retained: dict[UsBankDelinquencySeriesId, tuple[MarketPoint, ...]] = {}
+    for source_id, code in _US_BANK_DELINQUENCY_SERIES:
+        source = sources[source_id]
+        if (source.provider, source.provider_series_id, source.frequency) != (
+            "fred_csv",
+            code,
+            "quarterly",
+        ):
+            raise ValueError("US bank delinquency source definition differs")
+        definition = SeriesDefinition(
+            series_id=source_id,
+            name=source_id,
+            category="strategy",
+            geography="US",
+            frequency="quarterly",
+            unit="percent",
+            provider=source.provider,
+            reading_key=code,
+            source_id=source_id,
+            source_url=source.source_url,
+        )
+        retained[source_id] = tuple(
+            MarketPoint(observed_at=row.observed_at, value=row.value, received_at=row.vintage_at)
+            for row in read_native_series(connection, definition, start=start, end=end)
+            if row.vintage_at is not None and row.vintage_at.astimezone(JST).date() <= as_of
+        )
+    latest = max(
+        (point.observed_at for points in retained.values() for point in points),
+        default=None,
+    )
+    if latest is None:
+        return None
+    first = add_months_clamped(latest, -21)
+    series = []
+    for source_id, points in retained.items():
+        window = tuple(point for point in points if point.observed_at >= first)
+        series.append(
+            UsBankDelinquencySeries(
+                series_id=source_id, points=window, year_on_year_pp=_delinquency_year_change(window)
+            )
+        )
+    return UsBankDelinquencyObservation(unit="percent", series=tuple(series))
+
+
 def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
     """Reduce the retained, verified economic copy in one read-only transaction.
 
     The registered reader supplies rates and aggregate consumption. Household demand,
-    housing, property prices and new-loan rates are research-only L1; use existing
-    native interpreters without adding to the L2 registry or daily generation.
+    housing, property prices, new-loan rates and US bank delinquency are research-only L1;
+    use existing native interpreters without adding to the L2 registry or daily generation.
     """
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -880,6 +1025,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             else None
         )
         renovation = _renovation_orders(connection, sources, as_of=as_of)
+        us_delinquency = _us_bank_delinquency(connection, sources, as_of=as_of)
     return MarketObservation(
         as_of=as_of,
         economic_sha256=sha256_file(path),
@@ -890,6 +1036,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         residential_price=residential_price,
         new_long_term_loan_rate=new_long_term_loan_rate,
         renovation_orders=renovation,
+        us_bank_delinquency=us_delinquency,
     )
 
 

@@ -1,4 +1,4 @@
-import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries, RenovationOrdersSeriesId } from '../api/types'
+import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries, RenovationOrdersSeriesId, UsBankDelinquencyObservation } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
 import { cn } from '../lib/utils'
 import { NumericText, SvgNumericContent } from './NumericText'
@@ -15,7 +15,10 @@ const quarterLabel = (value: string) => {
 const latest = (series: MarketSeries) => series.points.at(-1)
 const sourceLabels = ['日本銀行・消費活動指数', '日本銀行・無担保コールO/N実効金利', '財務省・10年国債金利']
 
-function LineChart({ series, name, unit, baseMonth }: { series: MarketSeries[], name: string, unit: 'index' | 'percent', baseMonth?: string }) {
+function LineChart({ series, name, unit, baseMonth, quarterly = false }: {
+  series: { series_id: string, points: MarketPoint[] }[], name: string,
+  unit: 'index' | 'percent', baseMonth?: string, quarterly?: boolean,
+}) {
   // Rebase only the drawing; MarketPoint remains the original published observation.
   const plotted = series.map(item => {
     const base = baseMonth ? item.points.find(point => point.observed_at === baseMonth)?.value : 100
@@ -26,7 +29,10 @@ function LineChart({ series, name, unit, baseMonth }: { series: MarketSeries[], 
   if (!points.length) return null
   const dates = points.map(({ point }) => point.observed_at).sort()
   const end = monthOrdinal(dates.at(-1)!)
-  const first = baseMonth ? monthOrdinal(baseMonth) : end - 11
+  const first = baseMonth ? monthOrdinal(baseMonth) : end - (quarterly ? 21 : 11)
+  const periodLabel = (ordinal: number) => quarterly
+    ? `${Math.floor(ordinal / 12)} Q${Math.floor((ordinal % 12) / 3) + 1}`
+    : monthFromOrdinal(ordinal)
   const values = points.map(point => point.value)
   // Same units share one scale. The index's base 100 and rate zero orient the
   // actual movements without magnifying a small change or signalling a verdict.
@@ -45,19 +51,20 @@ function LineChart({ series, name, unit, baseMonth }: { series: MarketSeries[], 
       {plotted.map(({ item, points }, index) => {
         const segments = points.map(({ point, value }, position) => {
           const previous = points[position - 1]?.point
-          return previous && monthOrdinal(point.observed_at) - monthOrdinal(previous.observed_at) === 1
+          return previous && monthOrdinal(point.observed_at) - monthOrdinal(previous.observed_at) === (quarterly ? 3 : 1)
+            && (!quarterly || point.received_at === previous.received_at)
             ? `L${x(point)} ${y(value)}` : `M${x(point)} ${y(value)}`
         }).join(' ')
         const color = index === 0 ? 'stroke-chart-1' : 'stroke-chart-3'
         return <g key={item.series_id}>
           <path d={segments} className={`${color} fill-none`} strokeWidth={2} strokeLinejoin="round" />
           {points.map(({ point, value }) => <circle key={point.observed_at} cx={x(point)} cy={y(value)} r={2.5} className={`${color} fill-surface`} strokeWidth={1.4}>
-            <title>{`${point.observed_at}：${unit === 'percent' ? formatPct(value) : indexNumber.format(value)}${baseMonth ? `（原指数 ${indexNumber.format(point.value)}）` : ''}`}</title>
+            <title>{`${quarterly ? quarterLabel(point.observed_at) : point.observed_at}：${unit === 'percent' ? formatPct(value) : indexNumber.format(value)}${baseMonth ? `（原指数 ${indexNumber.format(point.value)}）` : ''}`}</title>
           </circle>)}
         </g>
       })}
-      <text x={42} y={87} className="type-meta fill-muted-foreground">{monthFromOrdinal(first)}</text>
-      <text x={317} y={87} textAnchor="end" className="type-meta fill-muted-foreground">{monthLabel(dates.at(-1)!)}</text>
+      <text x={42} y={87} className="type-meta fill-muted-foreground">{periodLabel(first)}</text>
+      <text x={317} y={87} textAnchor="end" className="type-meta fill-muted-foreground">{quarterly ? periodLabel(end) : monthLabel(dates.at(-1)!)}</text>
     </svg>
   </figure>
 }
@@ -198,6 +205,40 @@ function NewLoanRate({ observation }: { observation: NonNullable<MarketObservati
       {difference !== null && <p className="type-meta text-muted-foreground">前年同月差 <NumericText text={formatPct(difference, { sign: true }).replace('%', '')} />ポイント</p>}
     </div>
   </div>
+}
+
+const US_BANK_DELINQUENCY_LABELS = {
+  'fred-drblacbs': '商工業向け貸出',
+  'fred-drcclacbs': 'クレジットカード貸出',
+} as const
+
+export function StrategyUsBankDelinquencyCard({ observation }: { observation: UsBankDelinquencyObservation }) {
+  return <SectionCard title="米国銀行貸出の延滞" hint={<div className="grid gap-2">
+    <p>FRBの全商業銀行の季節調整済み四半期期末値。30日以上延滞して利息計上中の貸出と、利息非計上の貸出が、それぞれの貸出残高に占める割合です。商工業向け貸出（C&amp;I）は不動産貸出などを含む企業向け貸出全体ではなく、クレジットカードと母集団が異なります。</p>
+    <p>前年同期差は同じ実受領版の原値で計算し、表示時に丸めています。欠測・異なる受領版は線をつなぎません。民間貸出全体・個社の信用リスクや将来の景気の予測ではありません。</p>
+    {observation.series.map(item => {
+      const point = item.points.at(-1)
+      return point && <p key={item.series_id}>{US_BANK_DELINQUENCY_LABELS[item.series_id]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time>。</p>
+    })}
+    <p>出典：<a className="underline" href="https://www.federalreserve.gov/releases/chargeoff/delallsa.htm" target="_blank" rel="noreferrer">FRB</a>・FRED（<a className="underline" href="https://fred.stlouisfed.org/series/DRBLACBS" target="_blank" rel="noreferrer">商工業向け</a>・<a className="underline" href="https://fred.stlouisfed.org/series/DRCCLACBS" target="_blank" rel="noreferrer">カード</a>）。保存受領は初回公表時刻ではありません。</p>
+  </div>} padded>
+    <div className="grid min-w-0 gap-3">
+      <div className="grid grid-cols-2 gap-3">
+        {observation.series.map((item, index) => {
+          const point = item.points.at(-1)
+          return <div key={item.series_id} className="grid min-w-0 content-start gap-0.5">
+            <p className="flex items-center gap-1.5 type-meta text-muted-foreground"><span aria-hidden="true" className={`h-0.5 w-4 shrink-0 rounded-full ${index === 0 ? 'bg-chart-1' : 'bg-chart-3'}`} />{US_BANK_DELINQUENCY_LABELS[item.series_id]}</p>
+            {point ? <>
+              <NumericText className="type-heading" text={formatPct(point.value)} />
+              <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{quarterLabel(point.observed_at)}</time>
+              {item.year_on_year_pp !== null && <p className="type-meta text-muted-foreground">前年同期差 <NumericText text={formatPct(item.year_on_year_pp, { sign: true }).replace('%', '')} />ポイント</p>}
+            </> : <span className="type-body text-muted-foreground">未観測</span>}
+          </div>
+        })}
+      </div>
+      <LineChart series={observation.series} name="米国銀行貸出の延滞率の四半期推移" unit="percent" quarterly />
+    </div>
+  </SectionCard>
 }
 
 export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {

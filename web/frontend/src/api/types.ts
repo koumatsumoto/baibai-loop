@@ -288,6 +288,7 @@ export interface MarketObservation {
   residential_price: ResidentialPriceComparison | null
   new_long_term_loan_rate: NewLongTermLoanRateComparison | null
   renovation_orders?: RenovationOrdersComparison | null
+  us_bank_delinquency?: UsBankDelinquencyObservation | null
 }
 
 /**
@@ -588,6 +589,25 @@ export interface TrialReview {
   reason: string
   next_action: string
 }
+
+/**
+ * Separate US bank business and credit card balances, not issuer or private-credit risk.
+ */
+export interface UsBankDelinquencyObservation {
+  unit: 'percent'
+  series: UsBankDelinquencySeries[]
+}
+
+/**
+ * Quarter-end loan delinquency rates; year-on-year only within one retained receipt.
+ */
+export interface UsBankDelinquencySeries {
+  series_id: UsBankDelinquencySeriesId
+  points: MarketPoint[]
+  year_on_year_pp: number | null
+}
+
+export type UsBankDelinquencySeriesId = 'fred-drblacbs' | 'fred-drcclacbs'
 
 export interface WarningView {
   code: string

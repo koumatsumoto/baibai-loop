@@ -13,7 +13,7 @@ import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
 import { StrategyPriceObservationCard } from '../components/StrategyPriceObservationCard'
-import { StrategyMarketObservationCard } from '../components/StrategyMarketObservationCard'
+import { StrategyMarketObservationCard, StrategyUsBankDelinquencyCard } from '../components/StrategyMarketObservationCard'
 import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
@@ -81,6 +81,7 @@ export function StrategyMap({ view }: { view: StrategyView }) {
   ]
   return <>
   {view.market_observation && <StrategyMarketObservationCard observation={view.market_observation} />}
+  {view.market_observation?.us_bank_delinquency && <StrategyUsBankDelinquencyCard observation={view.market_observation.us_bank_delinquency} />}
   <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
       <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
