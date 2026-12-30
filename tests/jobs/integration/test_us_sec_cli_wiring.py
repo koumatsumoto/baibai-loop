@@ -114,7 +114,11 @@ def configured(monkeypatch):
     return calls, Source
 
 
-def test_sec_cli_uses_current_targets_without_changing_the_prior_sip_close(run, configured):
+def test_sec_cli_uses_current_targets_without_changing_the_prior_sip_close(
+    run, configured, monkeypatch
+):
+    ticks = iter((1_000_000, 7_000_000))
+    monkeypatch.setattr(us_market_daily, "monotonic_ns", lambda: next(ticks))
     calls, _ = configured
     code, report, alpaca, _ = run(quoted=("AAPL",))
     assert code == 0
@@ -125,6 +129,8 @@ def test_sec_cli_uses_current_targets_without_changing_the_prior_sip_close(run, 
     assert filings.listing.slice.session == _MON
     assert filings.price_session == _FRI
     assert filings_by == _MON_ORIGIN + timedelta(minutes=10)
+    assert report["filing_budget_ms"] == 600_000
+    assert report["elapsed_ms"] == {"filing_acquisition": 6}
     assert identity_by == _MON_ORIGIN + timedelta(minutes=8)
     assert report["sec_identity"] == "partial"
     assert report["sec_filings"] == {
@@ -333,6 +339,8 @@ def test_filing_acquisition_does_not_invent_a_price_when_sip_denies_it(run, conf
     assert code == 1
     assert report["sip_prices"]["status"] == "prices_unavailable"
     assert report["sec_filings"] == {"status": "raw_unavailable"}
+    assert "filing_budget_ms" not in report
+    assert "elapsed_ms" not in report
     assert [name for name, *_ in calls] == ["identity"]
 
 
@@ -885,6 +893,8 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     assert report["sec_prepared"] == expected
     assert [phase for phase, _ in attempts] == ["filings", "replay"]
     assert attempts[0][1] == retry + timedelta(seconds=filing_window)
+    assert report["filing_budget_ms"] == filing_window * 1000
+    assert report["elapsed_ms"]["filing_acquisition"] >= 0
     if mode == "new_filings":
         assert report["sec_filings"] == {"status": "checked", "attempted": 1, "ready": 1}
         assert _FACTS in archive[0].starts[provider_count:]
