@@ -143,6 +143,7 @@ type SecReportedConcept = (
         "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
         "us-gaap:PaymentsToAcquireOtherProductiveAssets",
         "us-gaap:PaymentsToDevelopSoftware",
+        "us-gaap:ShareBasedCompensation",
     ]
 )
 
@@ -179,6 +180,7 @@ type _Metric = Literal[
     "ppe_cash_paid",
     "other_productive_assets_cash_paid",
     "software_development_cash_paid",
+    "share_based_compensation_non_cash",
 ]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
@@ -457,6 +459,7 @@ def _read_comparative_columns(
             ("us-gaap:PaymentsToAcquireOtherProductiveAssets",),
         ),
         ("software_development_cash_paid", cash, ("us-gaap:PaymentsToDevelopSoftware",)),
+        ("share_based_compensation_non_cash", cash, ("us-gaap:ShareBasedCompensation",)),
     )
 
     def amount(
@@ -472,14 +475,15 @@ def _read_comparative_columns(
         if prior is None:
             continue  # A regular current year after a transition has no comparable flow.
         left, right = amount(current, concepts), amount(prior, concepts)
-        # Separately reported cash scopes and outflows are supplemental evidence,
-        # not required fields or substitutes for total operating cash flow or PP&E.
+        # Separately reported cash scopes, outflows and noncash compensation are
+        # supplemental, not required fields or substitutes for total CFO or PP&E.
         if (
             metric
             in (
                 "operating_cash_flow_continuing_operations",
                 "other_productive_assets_cash_paid",
                 "software_development_cash_paid",
+                "share_based_compensation_non_cash",
             )
             and left in _ABSENT_FACT
             and right in _ABSENT_FACT

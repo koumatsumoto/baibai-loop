@@ -49,6 +49,7 @@ _CONTINUING_CFO = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperation
 _PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
 _OTHER_ASSETS = "PaymentsToAcquireOtherProductiveAssets"
 _SOFTWARE = "PaymentsToDevelopSoftware"
+_SBC = "ShareBasedCompensation"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -152,9 +153,10 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("operating_cash_flow_continuing_operations", _CONTINUING_CFO),
         ("other_productive_assets_cash_paid", _OTHER_ASSETS),
         ("software_development_cash_paid", _SOFTWARE),
+        ("share_based_compensation_non_cash", _SBC),
     ],
 )
-def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
+def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
     raw = _sample()
     baseline = _by_metric(_observe(_capture(raw)))
     assert metric not in baseline
@@ -198,6 +200,22 @@ def test_supplemental_cash_roles_use_exact_native_scope_without_replacing_cfo_or
     row = _by_metric(_observe(_capture(raw)))[metric]
     assert row.current == "invalid_fact"
     assert row.prior.amount == 5
+
+
+def test_reported_share_compensation_reversals_are_not_cash_paid():
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    raw[_SBC] = [_fact(_YTD, -7), _fact(_PRIOR_YTD, 5)]
+    rows = _by_metric(_observe(_capture(raw)))
+    row = rows.pop("share_based_compensation_non_cash")
+    for fact, amount in ((row.current, -7), (row.prior, 5)):
+        assert isinstance(fact, SecIssuerUsdObservation)
+        assert fact.amount == amount
+        assert fact.concept == "us-gaap:ShareBasedCompensation"
+    assert set(rows) == set(baseline)
+    for metric in ("operating_cash_flow", "ppe_cash_paid"):
+        assert rows[metric].current.amount == baseline[metric].current.amount
+        assert rows[metric].prior.amount == baseline[metric].prior.amount
 
 
 def test_mur_reported_continuing_cash_is_not_total_cash_or_capex():
