@@ -66,6 +66,16 @@ def _release(tmp_path, monkeypatch, *, missing_member=False, complete=True):
                 (bundle, _OTHER[0]),
             )
             conn.commit()
+        # A different collection can name the same disclosure but must not be
+        # returned by the balance-sheet header locator.
+        action_at = datetime(2026, 9, 4, tzinfo=UTC)
+        action = create_bundle(
+            conn, "capital_actions", action_at.date(), action_at, ((RESOURCE, URL),)
+        )
+        retain_bundle_response(
+            conn, action, RESOURCE, JPXResponse(URL, action_at, "application/pdf", b"%PDF-action")
+        )
+        complete_bundle(conn, action)
         # One unrelated bundle shares the target response month, another lies
         # outside the interval. Neither can contribute to a complete target.
         for received in (
@@ -210,3 +220,72 @@ def test_fixed_balance_rejects_unbound_bundle_before_pdf(
     assert reason in output.err
     assert output.out == ""
     assert len(scopes) == expected_scopes
+
+
+def _locator_args(
+    common, fixed, *, resource=RESOURCE, through="2026-09-30", known_at="2026-09-30T23:59:59+00:00"
+):
+    return [
+        *common[:2],
+        "--locate",
+        "--resource-name",
+        resource,
+        "--known-at",
+        known_at,
+        *fixed,
+        "--bundle-started-through",
+        through,
+    ]
+
+
+def test_fixed_locator_lists_declared_complete_headers_without_responses(
+    tmp_path, monkeypatch, capsys
+):
+    # Even a missing body member must not be mistaken for a verified PDF.
+    _, common, fixed = _release(tmp_path, monkeypatch, missing_member=True)
+    materialize = fixed_reader.materialize_partitions
+    scopes = []
+
+    def headers_only(cache, *, dataset, partitions):
+        assert dataset.name == "jpx.source_bundles"
+        scopes.append(tuple((p.values["year"], p.values["month"]) for p in partitions))
+        return materialize(cache, dataset=dataset, partitions=partitions)
+
+    monkeypatch.setattr(fixed_reader, "materialize_partitions", headers_only)
+    monkeypatch.setattr(pypdf, "PdfReader", lambda *args: pytest.fail("locator read a PDF"))
+    assert main(_locator_args(common, fixed)) == 0
+    evidence = json.loads(capsys.readouterr().out)
+    assert evidence["release_id"] == fixed[1]
+    assert evidence["release_manifest_sha256"] == fixed[3]
+    assert evidence["header_only"] is True
+    assert evidence["resource_name"] == RESOURCE
+    bundles = evidence["bundles"]
+    assert len(bundles) == 2
+    assert bundles[0] == {
+        "bundle_id": common[3],
+        "bundle_started_on": "2026-08-31",
+        "completed_at_utc": _COMPLETE.isoformat(),
+        "declared_url": URL,
+    }
+    assert bundles[1]["bundle_started_on"] == "2026-09-15"
+    assert bundles[1]["bundle_id"] != bundles[0]["bundle_id"]
+    assert scopes == [((2026, 8), (2026, 9))]
+
+    # A later completed copy cannot appear before its own receipt cutoff.
+    assert main(_locator_args(common, fixed, known_at=_COMPLETE.isoformat())) == 0
+    assert json.loads(capsys.readouterr().out)["bundles"] == bundles[:1]
+    assert main(_locator_args(common, fixed, resource="pdf:absent")) == 0
+    assert json.loads(capsys.readouterr().out)["bundles"] == []
+
+
+def test_fixed_locator_excludes_incomplete_headers_and_unknown_month_is_not_empty(
+    tmp_path, monkeypatch, capsys
+):
+    _, common, fixed = _release(tmp_path, monkeypatch, complete=False)
+    assert main(_locator_args(common, fixed, known_at=_COMPLETE.isoformat())) == 0
+    assert json.loads(capsys.readouterr().out)["bundles"] == []
+    fixed[fixed.index("--bundle-started-on") + 1] = "2026-07-01"
+    assert main(_locator_args(common, fixed)) == 1
+    output = capsys.readouterr()
+    assert "does not publish jpx.source_bundles" in output.err
+    assert output.out == ""
