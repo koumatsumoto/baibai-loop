@@ -354,7 +354,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
     ):
         after_capex = ocf - ppe - intangible
         measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
-        excluded = ""
+        excluded = "リース・借入金・社債の返済は未控除。"
         lease = _reported_lease_adjustment(amounts, after_capex)
         timing = _reported_three_wc_timing_sensitivity(amounts, after_capex)
         if lease:
