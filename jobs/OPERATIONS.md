@@ -623,6 +623,8 @@ FRBの[米国商業銀行・商業用不動産貸出の延滞率](https://fred.s
 
 消費信用の負担をみるときは、[米銀のクレジットカード貸出延滞率](https://fred.stlouisfed.org/series/DRCCLACBS)（`fred-drcclacbs`、同じ四半期末残高比・季調済%）も明示取得できる。個人の消費用途のカード貸出残高のうち延滞にある割合で、[2026年12月1日公表版](https://www.federalreserve.gov/releases/chargeoff/delallsa.htm)は第3四半期2.83%（前期2.85%、前年2.98%、2019年第4四半期2.61%）。家計の返済負担率、全世帯の延滞率、カード発行会社の損失率、個社の消費減少率には置き換えない。NY連銀の[信用報告サンプルによる90日以上の新規延滞の年率](https://www.newyorkfed.org/newsevents/news/research/2026/20261110)とも定義が違う。消費関連株では所得層・販促・販売数量・利益率、貸手では個社の延滞・償却・引当を照合する。[初回履歴](#economic-first-history)は `refresh fred-drcclacbs --start 1991-01-01 --end ...`。C&Iと同じ取得・改定時計の扱いで、通常FRED計画・L2・選抜・評価に自動採用しない。
 
+米国の消費者の既存債務負担を見るときは、FRBの[消費債務返済予定額の可処分個人所得比（Consumer DSR）](https://fred.stlouisfed.org/series/CDSP)（`fred-cdsp`、四半期・季調済%）を明示取得できる。[算出定義](https://www.federalreserve.gov/releases/DSR/about.htm)は、信用情報の報告予定返済額から消費債務（学生ローン、自動車ローン、信用枠等。住宅ローンを除く）の総額を推計し、NIPAの同期間の可処分個人所得総額で割る。実返済額・延滞率・貸倒率・借入金利・借入のある個人の平均負担率ではなく、賃貸借や所得層別・個社顧客の負担をこの比率で代用しない。[2026年12月16日公表](https://www.federalreserve.gov/releases/DSR/)第3四半期5.25%は前期5.22%から小幅増、前年同期5.33%や2019年第4四半期5.81%より低い（同じ現在版のFRED原値で比較）。消費関連株では支払負担の背景と実際の販売数量・価格・回収を別々に確認する。2024年第2四半期公表から信用情報ベースの方法へ移行した。[初回履歴](#economic-first-history)は `refresh fred-cdsp --start 2005-01-01 --end ...`、現行方式の2005年第1四半期以降に限り、1980年に始まる旧方式と接続しない。FRED原行の四半期初日は観測座標であり、公表日・実受領時刻ではない。現在版の過去値を当時公表された版とせず、出典FRB/FREDを明記する。通常FRED計画・L2・選抜・割安評価へは自動採用しない。
+
 [FHFAの米国住宅価格指数（Purchase-Only）](https://fred.stlouisfed.org/series/HPIPONM226S)（`fred-hpiponm226s`、月次・季調済・名目・1991年1月=100）は明示取得専用の研究L1。Fannie MaeまたはFreddie Macが取得・証券化する適格な通常住宅ローンのsingle-family住宅売買取引から作る反復売買指数で、住宅着工・許可の戸数、借換時の評価額を含むAll-Transactions指数、商業用不動産価格・延滞率や個別物件の価格ではない。[FHFAの2026年12月29日公表](https://www.fhfa.gov/reports/house-price-index/2026/12)では10月441.90（前月比−0.6%、前年同月比+1.5%）、9月改定後444.58。地域差があり、単月下落を全国の不動産暴落・個社の売上や担保評価の確定値としない。[定義と改定](https://www.fhfa.gov/faqs/hpi)に従い、同版の観測月を比較し、月初の観測座標・公表日・実受領時刻を区別する。提供元FREDの観測月と改定版が更新されたことを確認後、[初回履歴](#economic-first-history)で `refresh fred-hpiponm226s --start 1991-01-01 --end ...` を新規隔離DBに一度実行する。12月29日公表のFHFA値と以前のFRED版（11月24日更新、9月444.44）を混ぜず、既存の全CSV応答・欠測・訂正・確認時計の保持契約を使う。通常FRED計画・L2・選抜・割安評価には自動採用しない。
 
 BISの[日本の名目住宅価格指数](https://fred.stlouisfed.org/series/QJPN628BIS)（`fred-qjpn628bis`、四半期・季調なし・2010年=100、BIS系列Q:JP:N:628）は既存FRED取得に含める研究用L1。不動産担保や保有資産の価格下落感応を調べる用途で、取引量・新設着工・個社売上・東京都固有の価格ではない。[原系列の定義](https://www.bis.org/pages/statistics/pp-documentation.pdf#page=7)上、2008年第1四半期までは都市部住宅地の地価、同年第2四半期以降は住宅全体の価格指数であり、変更を跨いで同一対象とみなさない。公表・改定に遅れがあり、2026年12月23日更新版でも2026年第2四半期までなので先行指標にはしない。[国交省の月次指数](https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000085.html)とは観測頻度・季調・公表時計が異なる。FREDの全履歴応答を既存の確認・改定の契約で一度受け取り、観測四半期初日の行を初回利用可能時刻とみなさない。出典は国別統計、[BIS住宅価格データベース](https://www.bis.org/statistics/pp.htm)、FREDを明記する。L2・選抜・割安評価へは自動採用しない。
@@ -724,6 +726,10 @@ uv run baibai-jobs acquire-economic refresh \
 ```
 
 既存ownerで統合・読戻し後、変更されたBOJ計画入力を発行・確認し、旧planを代用しない。初回の直近分との二重取得はしない。
+
+顧客・取引先の資金繰りと需要を分けて調べる場合、日銀短観の中小企業・最近の食料品 `boj-tankan-sme-food-manufacturing-funding-position` と宿泊・飲食サービス `boj-tankan-sme-accommodation-food-services-funding-position` を明示取得できる（[公式コード](https://www.stat-search.boj.or.jp/info/tankan_code.html)、資金繰り判断DI・四半期・%ポイント）。2026年12月15日公表の[調査全容](https://www.boj.or.jp/statistics/tk/zenyo/2026/all2612.htm) p.16–17では食料品−12、宿泊・飲食サービス−11（9月−10、−19）で、全産業中小企業+8と異なる。食料品は製造業の分類、宿泊・飲食サービスは双方を含む分類であり、個社の顧客構成、実際の延滞率・貸倒率、金利、飲食店だけの状況とは異なる。[同じ定義](https://www.boj.or.jp/statistics/outline/exp/tk/extkre.htm)の回答社数構成比差である。
+
+現行APIで食料品は1963年第4四半期、宿泊・飲食サービスは2004年第1四半期から返る。2004年3月の企業規模基準変更と2010年3月の業種区分見直し等に注意し、過去値を機械的に同一母集団の連続系列として接続・比較しない。初回は `refresh boj-tankan-sme-food-manufacturing-funding-position boj-tankan-sme-accommodation-food-services-funding-position --start 1963-12-01 --end ... --db ...` の既存期間無指定API取得を使い、原応答の全期・更新版（2026年12月分は12月15日）・実受領時刻を保存する。四半期の末月初日は観測座標で、公表日や過去の利用可能日ではない。出所を日本銀行と明記し、通常取得計画・L2・選抜・割安評価に自動採用しない。
 
 <a id="frb-z1-private-credit"></a>
 #### FRB Z.1の私募融資（公表版）

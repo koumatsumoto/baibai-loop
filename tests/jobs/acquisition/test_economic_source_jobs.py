@@ -109,6 +109,18 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
     ("source_id", "series_id", "frequency", "cells"),
     [
         (
+            "fred-cdsp",
+            "CDSP",
+            "quarterly",
+            [
+                ("2005-01-01", "7.303833"),
+                ("2019-10-01", "5.809377"),
+                ("2025-07-01", "5.328281"),
+                ("2026-04-01", "5.215161"),
+                ("2026-07-01", "5.246534"),
+            ],
+        ),
+        (
             "fred-drblacbs",
             "DRBLACBS",
             "quarterly",
@@ -436,6 +448,25 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
                 ),
             },
             id="wholesale-retail-price-rise-shares",
+        ),
+        pytest.param(
+            "CO",
+            "quarterly",
+            date(2026, 1, 1),
+            [200401, 202504, 202601, 202602, 202603, 202604],
+            "% points",
+            20261215,
+            {
+                "boj-tankan-sme-food-manufacturing-funding-position": (
+                    "TK99F1010609GCQ03000",
+                    [-13, -9, -8, -13, -10, -12],
+                ),
+                "boj-tankan-sme-accommodation-food-services-funding-position": (
+                    "TK99F2100609GCQ03000",
+                    [-42, -16, -17, -20, -19, -11],
+                ),
+            },
+            id="food-accommodation-funding-position",
         ),
     ],
 )
