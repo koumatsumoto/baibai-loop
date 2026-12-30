@@ -428,6 +428,25 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             id="building-service-prices",
         ),
         pytest.param(
+            "PR02",
+            "monthly",
+            date(2025, 11, 1),
+            [202511, 202603, 202604, 202609, 202611, 202612],
+            "CY2020 average=100",
+            20261224,
+            {
+                "boj-system-management-operation-price": (
+                    "PRCS20_5201450007",
+                    [105.1, 105.1, 107.3, 107.3, 108.5, None],
+                ),
+                "boj-employment-service-price": (
+                    "PRCS20_5202450001",
+                    [115.8, 117.4, 117.9, 118.0, 120.9, None],
+                ),
+            },
+            id="system-management-employment-service-prices",
+        ),
+        pytest.param(
             "LA01",
             "quarterly",
             date(2026, 1, 1),

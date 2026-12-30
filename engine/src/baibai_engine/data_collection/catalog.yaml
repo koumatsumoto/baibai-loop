@@ -20,6 +20,18 @@ sources:
     provider_series_id: PR02:PRCS20_52S2550002
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
     acquisition: on_demand
+  boj-system-management-operation-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_5201450007
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-employment-service-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_5202450001
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-business-electricity-price:
     frequency: monthly
     provider: boj_timeseries
