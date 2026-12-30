@@ -23,6 +23,9 @@ from baibai_engine.data_collection.acquisition.refresh import (
     refresh_sources,
 )
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources, require_source
+from baibai_engine.data_collection.providers.cao_consumer_confidence import (
+    read_saved_consumer_confidence,
+)
 from baibai_engine.data_collection.providers.cic_installment import read_saved_installment
 from baibai_engine.data_collection.providers.meti_commerce_channels import (
     read_saved_commerce_channels,
@@ -288,6 +291,16 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError(
             "read requires --start/--end or a publication selection and timezone-aware --cutoff"
         )
+    if source.provider == "cao_consumer_confidence":
+        with closing(open_read_only_connection(args.db)) as connection:
+            validate_current_schema(connection)
+            connection.execute("BEGIN")
+            return read_saved_consumer_confidence(
+                connection,
+                source_id=source.source_id,
+                published_on=args.published_on,
+                cutoff=args.cutoff,
+            )
     if source.provider == "mlit_existing_housing":
         reader = read_saved_volume_series
     elif source.provider == "meti_commerce_channels":
