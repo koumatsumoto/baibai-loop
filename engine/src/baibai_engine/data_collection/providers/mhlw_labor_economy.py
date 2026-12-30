@@ -84,7 +84,8 @@ def _editions(body: bytes) -> list[tuple[date, date, str]]:
         descriptions = [
             node
             for node in article.walk()
-            if node.tag == "a" and _compact("概況（結果の概要、付属統計表）") in _compact(node.text())
+            if node.tag == "a"
+            and _compact("概況（結果の概要、付属統計表）") in _compact(node.text())
         ]
         if not descriptions:
             continue
@@ -161,7 +162,7 @@ def _shortage(rows: list[list[object]], survey: date) -> list[dict[str, object]]
         )
         if _survey_date(rows[3 + offset][9]) != survey:
             raise ValueError("MHLW shortage observation period differs")
-    result = []
+    result: list[dict[str, object]] = []
     for index, label in enumerate(_INDUSTRIES):
         row = 6 + index
         _industry(rows, row, 2 if index == 0 else 3, label)
@@ -248,7 +249,7 @@ def _business(rows: list[list[object]], survey: date) -> list[dict[str, object]]
         "worsened_main_price_pct",
         "worsened_main_cost_pct",
     )
-    result = []
+    result: list[dict[str, object]] = []
     for row, column, label in labels:
         _industry(rows, row, column, label)
         parent = _INDUSTRIES[2] if 18 <= row <= 20 else _INDUSTRIES[5] if row in (24, 25) else None
@@ -305,7 +306,7 @@ def _pass_through(rows: list[list[object]], survey: date) -> list[dict[str, obje
         "cost_not_increased_pct",
         "cost_no_answer_pct",
     )
-    result = []
+    result: list[dict[str, object]] = []
     for rownum, row in enumerate(rows[10:], 11):
         label = names.get(_compact(row[1])) or names.get(_compact(row[2]))
         if label is None:
@@ -410,11 +411,12 @@ class MhlwLaborEconomySource:
             raise IndicatorsProviderError("MHLW latest edition outside requested publication date")
         previous = latest.replace(year=latest.year - 1)
         # Keep the current and prior-year same survey only, never fabricate an older edition.
-        for survey in sorted({latest, previous} & {item[0] for item in editions}):
-            matches = [item for item in editions if item[0] == survey]
-            if len(matches) != 1:
-                raise IndicatorsProviderError("MHLW ambiguous publication")
-            _, publication, infid = matches[0]
+        selected = [item for item in editions if item[0] in {latest, previous}]
+        if len({item[0] for item in selected}) != len(selected) or len(
+            {item[1] for item in selected}
+        ) != len(selected):
+            raise IndicatorsProviderError("MHLW ambiguous publication")
+        for survey, publication, infid in sorted(selected):
             if publication > through:
                 raise IndicatorsProviderError("MHLW edition outside requested publication date")
             url = _workbook_url(survey)

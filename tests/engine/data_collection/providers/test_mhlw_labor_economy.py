@@ -49,8 +49,7 @@ def _workbook(survey, *, bad_period=False, fully_passed=9):
     for offset, table, employment in ((0, 3, "正社員等"), (21, 4, "パートタイム")):
         for column, text in {
             "B": (
-                f"表{table}　産業別{employment}労働者過不足状況及び"
-                f"{employment}労働者過不足判断D.I."
+                f"表{table}　産業別{employment}労働者過不足状況及び{employment}労働者過不足判断D.I."
             ),
             "L": "（「不足」－「過剰」，単位：％、ポイント）",
         }.items():
@@ -173,9 +172,10 @@ def test_quarterly_workbook_shapes_and_original_denominators():
     assert other["labor_cost_pass_through"] is None
     assert other["business_conditions_actual"]["period_start"] == "2026-04-01"
     february = date(2027, 2, 1)
-    assert provider._read(_workbook(february), february)["business_conditions_actual"][
-        "period_end"
-    ] == "2026-12-31"
+    assert (
+        provider._read(_workbook(february), february)["business_conditions_actual"]["period_end"]
+        == "2026-12-31"
+    )
 
 
 def test_wrong_edition_and_forecast_not_accepted():
@@ -209,7 +209,7 @@ def test_acquire_two_editions_and_read_only_actual_receipt(tmp_path, monkeypatch
     assert [doc.request_key for doc in docs] == ["2025-12-23", "2026-12-22"]
     assert [doc.payload for doc in docs] == [previous, current]
     db = tmp_path / "labor.sqlite"
-    with closing(initialize_database(db)) as con:
+    with closing(initialize_database(db)) as con, con:
         for doc in docs:
             store_document(con, doc)
         receipt = docs[-1].fetched_at
@@ -256,6 +256,24 @@ def test_requested_past_date_does_not_refetch_current_as_old(monkeypatch):
         list(
             provider.MhlwLaborEconomySource().fetch_documents(
                 require_source(_SOURCE), end=date(2026, 12, 21), session=object()
+            )
+        )
+    assert calls == [provider.LANDING]
+
+
+def test_selected_editions_cannot_alias_the_same_publication_key(monkeypatch):
+    listing = _LISTING.replace("2025-12-23", "2026-12-22")
+    calls = []
+
+    def fake_fetch(session, url, **kwargs):
+        calls.append(url)
+        return listing.encode()
+
+    monkeypatch.setattr(provider, "fetch_bytes", fake_fetch)
+    with pytest.raises(IndicatorsProviderError, match="ambiguous publication"):
+        list(
+            provider.MhlwLaborEconomySource().fetch_documents(
+                require_source(_SOURCE), end=date(2026, 12, 30), session=object()
             )
         )
     assert calls == [provider.LANDING]

@@ -144,3 +144,61 @@ def test_rejects_invalid_filing_budget(limit):
             previous_pending=(),
             max_filings=limit,
         )
+
+
+@pytest.mark.parametrize(
+    ("limit", "cold_count", "pending_count", "daily_count"),
+    [
+        (64, 100, 75, 32),
+        (64, 1, 75, 63),
+        (64, 0, 75, 64),
+        (64, 100, 9, 9),
+        (1, 100, 75, 1),
+        (0, 100, 75, 0),
+    ],
+)
+def test_share_slots_preserves_fifo_and_uses_capacity_of_both_queues(
+    limit, cold_count, pending_count, daily_count
+):
+    pending = tuple((ISSUER, f"{ISSUER}-26-{i:06d}") for i in range(pending_count))
+    plan = plan_us_sec_intake(
+        scanned_through=MONDAY,
+        filings_by_index_day={},
+        usable_ciks={ISSUER},
+        completed=set(),
+        previous_pending=pending,
+        max_filings=limit,
+    )
+    shared = plan.share_with_cold(max_filings=limit, cold_count=cold_count)
+    assert shared.scanned_through == plan.scanned_through
+    assert shared.requested == pending[:daily_count]
+    assert shared.deferred == pending[daily_count:]
+    assert len(shared.requested) + min(cold_count, limit - daily_count) == min(
+        limit, pending_count + cold_count
+    )
+
+
+def test_newly_inspected_accession_does_not_overtake_unattempted_existing_queue():
+    plan = plan_us_sec_intake(
+        scanned_through=MONDAY,
+        filings_by_index_day={},
+        usable_ciks={ISSUER, OTHER},
+        completed=set(),
+        previous_pending=(OLD, NEW, LATER),
+        max_filings=2,
+    ).share_with_cold(max_filings=2, cold_count=1)
+    cold = (OUTSIDE, "0001045810-26-000011")
+    assert plan.requested == (OLD,)
+    assert plan.deferred == (NEW, LATER)
+    assert plan.pending_after(attempted={OLD}, completed=set(), additional=(cold,)) == (
+        NEW,
+        LATER,
+        cold,
+        OLD,
+    )
+    assert plan.pending_after(attempted={OLD, cold}, completed=set(), additional=(cold,)) == (
+        NEW,
+        LATER,
+        OLD,
+        cold,
+    )

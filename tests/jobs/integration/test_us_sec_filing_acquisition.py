@@ -533,7 +533,7 @@ def test_quarterly_bridge_requires_verified_annual_index_not_cover(target, monke
     assert wire.starts.count(annual.index.url) == wire.starts.count(annual.cover.url) == 1
 
 
-def _known_and_cold(target, monkeypatch, *, cold_has_filing):
+def _known_and_cold(target, monkeypatch, *, cold_has_filing, known_rows=None):
     # Two real roster members, but only Alphabet has a filing in the daily index.
     roster = sec._master(listings=(*sec._STANDARD_LISTINGS, ("XNAS", "OTHER", "us:alpaca:other")))
     target = USSecDailyTarget(roster, target.price_close_at)
@@ -565,7 +565,7 @@ def _known_and_cold(target, monkeypatch, *, cold_has_filing):
 
     monkeypatch.setattr(_ExpectedArchive, "request", respond)
     store = _Store()
-    wire = _native(store, target, rows={_ACC_A: _PRIOR_YEAR}, preclose_recent=True)
+    wire = _native(store, target, rows=known_rows or {_ACC_A: _PRIOR_YEAR}, preclose_recent=True)
     proof = read_sec_intake_current(store).checkpoint.identity
     cold_key = SEC_ORIGINAL_OBJECT_PREFIX + proof.submissions[sec._OTHER].body_sha256
     return store, wire, target, cold_key, (sec._OTHER, cold_accession)
@@ -595,6 +595,81 @@ def test_known_filing_finishes_before_a_slow_optional_issuer_read(
     assert result.checkpoint.checkpoint.pending == pending
     assert result.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].acquisition == "ready"
     assert result.checkpoint.checkpoint.issuers[sec._OTHER].filings == {}
+
+
+def test_full_daily_queue_leaves_one_cold_inspection_and_deferred_filing_in_order(
+    target, monkeypatch
+):
+    store, wire, target, cold_key, _ = _known_and_cold(
+        target,
+        monkeypatch,
+        cold_has_filing=False,
+        known_rows={_ACC_A: _PRIOR_YEAR, _ACC_B: _OLDER_YEAR},
+    )
+    before = store.get_keys.count(cold_key)
+    first = wire.source.advance_periodic_filings(
+        target, deadline=wire.clock + timedelta(minutes=2), max_filings=2
+    )
+    assert first.outcomes == {(_CIK, _ACC_A): "ready"}
+    assert first.plan.requested == ((_CIK, _ACC_A),)
+    assert first.plan.deferred == first.checkpoint.checkpoint.pending == ((_CIK, _ACC_B),)
+    assert first.checkpoint.checkpoint.issuers[sec._OTHER].filings == {}
+    assert store.get_keys.count(cold_key) == before + 1
+    assert SecFilingDocumentQuery(_CIK, _ACC_B).url not in wire.starts
+
+    # A cold inspection with no filing is still a completed inspection. The
+    # next pass resumes the existing deferred filing without reading it again.
+    resumed = wire.source.advance_periodic_filings(
+        target, deadline=wire.clock + timedelta(minutes=2), max_filings=2
+    )
+    assert resumed.outcomes == {(_CIK, _ACC_B): "ready"}
+    assert resumed.checkpoint.checkpoint.pending == ()
+    assert store.get_keys.count(cold_key) == before + 1
+
+
+def test_cold_accession_found_at_deadline_stays_behind_untouched_existing_work(target, monkeypatch):
+    store, wire, target, cold_key, cold = _known_and_cold(
+        target,
+        monkeypatch,
+        cold_has_filing=True,
+        known_rows={_ACC_A: _PRIOR_YEAR, _ACC_B: _OLDER_YEAR},
+    )
+    deadline = wire.clock + timedelta(minutes=2)
+    get = store.get_verified_object
+
+    def slow_optional(key, **kwargs):
+        if key == cold_key:
+            wire.clock = deadline - timedelta(seconds=19)
+        return get(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", slow_optional)
+    result = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=2)
+    assert result.outcomes == {(_CIK, _ACC_A): "ready"}
+    assert result.plan.requested == ((_CIK, _ACC_A), cold)
+    assert result.plan.deferred == ((_CIK, _ACC_B),)
+    assert result.checkpoint.checkpoint.pending == ((_CIK, _ACC_B), cold)
+    assert result.checkpoint.checkpoint.issuers[sec._OTHER].filings == {}
+    assert SecFilingDocumentQuery(_CIK, _ACC_B).url not in wire.starts
+
+
+def test_round_robin_preserves_single_issuer_acquisition_for_multiple_accessions(
+    target, monkeypatch
+):
+    store, wire, target, cold_key, _ = _known_and_cold(
+        target,
+        monkeypatch,
+        cold_has_filing=False,
+        known_rows={_ACC_A: _PRIOR_YEAR, _ACC_B: _OLDER_YEAR},
+    )
+    before = store.get_keys.count(cold_key)
+    start = len(wire.starts)
+    result = wire.source.advance_periodic_filings(
+        target, deadline=wire.clock + timedelta(minutes=2), max_filings=3
+    )
+    assert result.outcomes == {(_CIK, _ACC_A): "ready", (_CIK, _ACC_B): "ready"}
+    assert result.checkpoint.checkpoint.pending == ()
+    assert wire.starts[start:].count(_FACTS) == 1
+    assert store.get_keys.count(cold_key) == before + 1
 
 
 @pytest.mark.parametrize("status", [403, 429])
