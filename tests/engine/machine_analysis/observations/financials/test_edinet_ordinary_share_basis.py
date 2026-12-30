@@ -293,9 +293,7 @@ def test_original_annual_note_still_takes_precedence():
         for line in raw.splitlines()
         if "NotesRegardingIssuedSharesAndTreasurySharesTextBlock" in line
     )
-    old_shape = (
-        "１．発行済株式に関する事項 普通株式4,246,500株。２．自己株式に関する事項該当事項はありません。"
-    )
+    old_shape = "１．発行済株式に関する事項 普通株式4,246,500株。２．自己株式に関する事項該当事項はありません。"
     replacement = note.rsplit("\t", 1)[0] + f'\t"{old_shape}"'
     content = csv_archive(raw.replace(note, replacement), encoding="utf-16-le")
     basis = _parse(_MAJOR_CASE, content).reported_ordinary_share_basis
