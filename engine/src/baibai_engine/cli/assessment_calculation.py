@@ -102,6 +102,16 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FRACTION",
         help="Minimum terminal price to match an explicit cash period return (pretax)",
     )
+    parser.add_argument(
+        "--yen-cash-period-return-fraction",
+        metavar="FRACTION",
+        help="D0 comparison to explicitly assumed JPY cash period return (US/USD only)",
+    )
+    parser.add_argument(
+        "--effective-jpy-per-usd-exit-entry-ratio",
+        metavar="RATIO",
+        help="Hypothetical effective exit/entry JPY per USD rates, not an FX forecast",
+    )
     return parser
 
 
@@ -113,6 +123,8 @@ def _opportunity_fees(
     hypothetical_d0_entry_price: str | None = None,
     target_d0_return_fraction: str | None = None,
     cash_period_return_fraction: str | None = None,
+    yen_cash_period_return_fraction: str | None = None,
+    effective_jpy_per_usd_exit_entry_ratio: str | None = None,
 ) -> dict[str, object]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -161,6 +173,24 @@ def _opportunity_fees(
     )
     if cash_return is not None and cash_return <= -1:
         raise ValueError("cash period return fraction must be greater than -1")
+    yen_cash_return = (
+        finite_decimal(yen_cash_period_return_fraction)
+        if yen_cash_period_return_fraction is not None
+        else None
+    )
+    fx_ratio = (
+        finite_decimal(effective_jpy_per_usd_exit_entry_ratio)
+        if effective_jpy_per_usd_exit_entry_ratio is not None
+        else None
+    )
+    if yen_cash_return is not None and (assessment.market != "US" or assessment.currency != "USD"):
+        raise ValueError("yen cash FX comparison requires a US assessment in USD")
+    if yen_cash_return is not None and yen_cash_return <= -1:
+        raise ValueError("yen cash period return fraction must be greater than -1")
+    if fx_ratio is not None and (yen_cash_return is None or fx_ratio <= 0):
+        raise ValueError(
+            "effective JPY per USD exit/entry ratio requires yen cash and must be positive"
+        )
     scenarios: list[dict[str, object]] = []
     with localcontext() as arithmetic:
         arithmetic.prec = 50
@@ -189,6 +219,16 @@ def _opportunity_fees(
                 row["minimum_terminal_price_to_match_cash"] = str(
                     max(Decimal(0), (cash_terminal - case.distributions) / sale_factor)
                 )
+            if yen_cash_return is not None:
+                # Fixed USD entry and D0 sale only. The explicit rate ratio
+                # may include FX costs; do not convert interim distributions.
+                row["minimum_effective_jpy_per_usd_exit_entry_ratio_to_match_yen_cash"] = (
+                    str(outlay * (1 + yen_cash_return) / net_sale) if net_sale else None
+                )
+                if fx_ratio is not None:
+                    yen_return = net_sale * fx_ratio / outlay - 1
+                    row["d0_yen_return_fraction_after_fees"] = str(yen_return)
+                    row["d0_yen_return_fraction_vs_cash"] = str(yen_return - yen_cash_return)
             scenarios.append(row)
     result: dict[str, object] = {
         **assessment.model_dump(
@@ -219,6 +259,11 @@ def _opportunity_fees(
         result["target_d0_distributions_per_share"] = "0"
     if cash_return is not None:
         result["cash_period_return_fraction"] = str(cash_return)
+    if yen_cash_return is not None:
+        result["yen_cash_period_return_fraction"] = str(yen_cash_return)
+        result["yen_cash_d0_distributions_per_share"] = "0"
+    if fx_ratio is not None:
+        result["effective_jpy_per_usd_exit_entry_ratio"] = str(fx_ratio)
     return result
 
 
@@ -245,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     hypothetical = args.hypothetical_d0_entry_price
     target = args.target_d0_return_fraction
     cash_return = args.cash_period_return_fraction
+    yen_cash_return = args.yen_cash_period_return_fraction
+    fx_ratio = args.effective_jpy_per_usd_exit_entry_ratio
     if target is not None and fees is None:
         print("error: --target-d0-return-fraction requires --opportunity-fees", file=sys.stderr)
         return 2
@@ -253,6 +300,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if cash_return is not None and fees is None:
         print("error: --cash-period-return-fraction requires --opportunity-fees", file=sys.stderr)
+        return 2
+    if yen_cash_return is not None and fees is None:
+        print(
+            "error: --yen-cash-period-return-fraction requires --opportunity-fees", file=sys.stderr
+        )
+        return 2
+    if fx_ratio is not None and yen_cash_return is None:
+        print(
+            "error: --effective-jpy-per-usd-exit-entry-ratio requires "
+            "--yen-cash-period-return-fraction",
+            file=sys.stderr,
+        )
         return 2
     if sum(path is not None for path in (*paths, fees)) != 1:
         print(
@@ -272,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
                 hypothetical_d0_entry_price=hypothetical,
                 target_d0_return_fraction=target,
                 cash_period_return_fraction=cash_return,
+                yen_cash_period_return_fraction=yen_cash_return,
+                effective_jpy_per_usd_exit_entry_ratio=fx_ratio,
             )
         else:
             path = next(path for path in paths if path is not None)
