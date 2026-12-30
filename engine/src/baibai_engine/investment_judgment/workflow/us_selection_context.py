@@ -316,6 +316,27 @@ _CASH_PAYMENT_ROLES = (
 )
 
 
+def _reported_cash_fact_amount(
+    fact: object,
+    period: SecReportedDuration,
+    *,
+    source: SecIssuerUsdObservation,
+    concept: str,
+) -> int | None:
+    if (
+        not isinstance(fact, SecIssuerUsdObservation)
+        or fact.concept != concept
+        or (fact.period_start, fact.period_end) != (period.start, period.end)
+        or fact.companyfacts_receipt_id != source.companyfacts_receipt_id
+        or fact.companyfacts_body_sha256 != source.companyfacts_body_sha256
+        or fact.filing != source.filing
+        or not fact.amount.is_finite()
+        or fact.amount != fact.amount.to_integral_value()
+    ):
+        return None
+    return int(fact.amount)
+
+
 def _reported_cash_amounts(
     ocf: object,
     paid: object,
@@ -325,25 +346,11 @@ def _reported_cash_amounts(
     kind: str,
     concept: str,
 ) -> dict[str, int] | None:
-    if (
-        not isinstance(ocf, SecIssuerUsdObservation)
-        or not isinstance(paid, SecIssuerUsdObservation)
-        or ocf.concept != "us-gaap:NetCashProvidedByUsedInOperatingActivities"
-        or paid.concept != concept
-    ):
-        return None
-    for fact in (ocf, paid):
-        if (
-            (fact.period_start, fact.period_end) != (period.start, period.end)
-            or fact.companyfacts_receipt_id != source.companyfacts_receipt_id
-            or fact.companyfacts_body_sha256 != source.companyfacts_body_sha256
-            or fact.filing != source.filing
-            or not fact.amount.is_finite()
-            or fact.amount != fact.amount.to_integral_value()
-        ):
-            return None
-    operating, acquisition = int(ocf.amount), int(paid.amount)
-    if acquisition < 0:
+    operating = _reported_cash_fact_amount(
+        ocf, period, source=source, concept="us-gaap:NetCashProvidedByUsedInOperatingActivities"
+    )
+    acquisition = _reported_cash_fact_amount(paid, period, source=source, concept=concept)
+    if operating is None or acquisition is None or acquisition < 0:
         return None
     return {
         "operating_cash_flow": operating,
@@ -352,8 +359,71 @@ def _reported_cash_amounts(
     }
 
 
+def _software_development_cash_facts(
+    issuer: SecIssuerFinancialObservations,
+) -> dict[str, object] | None:
+    """Keep the directly reported investing outlay, not a third partial FCF subtotal."""
+    if not isinstance(issuer.periodic, tuple):
+        return None
+    rows = [r for r in issuer.periodic if r.metric == "software_development_cash_paid"]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if row.current_period.end != issuer.periodic_period_end:
+        return None
+    concept = "us-gaap:PaymentsToDevelopSoftware"
+    source: SecIssuerUsdObservation | None = None
+    facts: dict[str, object] = {}
+    for label, fact, period in (
+        ("current", row.current, row.current_period),
+        ("prior", row.prior, row.prior_period),
+    ):
+        if (
+            not isinstance(fact, SecIssuerUsdObservation)
+            or not fact.companyfacts_receipt_id
+            or (fact.filing.issuer_cik, fact.filing.accession)
+            != (issuer.issuer_cik, issuer.periodic_accession)
+            or row.basis != ("annual" if fact.filing.form == "10-K" else "year_to_date")
+            or (label == "prior" and period.end >= row.current_period.start)
+            or (
+                source is not None
+                and fact.companyfacts_received_at != source.companyfacts_received_at
+            )
+        ):
+            continue
+        amount = _reported_cash_fact_amount(fact, period, source=source or fact, concept=concept)
+        if amount is None or amount < 0:
+            continue
+        source = source or fact
+        facts[label] = {
+            "period_start": period.start.isoformat(),
+            "period_end": period.end.isoformat(),
+            "amount_usd": amount,
+            "fact_paths": list(fact.fact_paths),
+        }
+    if source is None:
+        return None
+    return {
+        "source_doc_id": issuer.periodic_accession,
+        "issuer_cik": issuer.issuer_cik,
+        "period_kind": row.basis,
+        "scope": source.scope,
+        "amount_unit": source.unit,
+        "source_concept": concept,
+        "companyfacts_receipt_id": source.companyfacts_receipt_id,
+        "companyfacts_body_sha256": source.companyfacts_body_sha256,
+        "companyfacts_received_at": source.companyfacts_received_at.isoformat(),
+        **facts,
+        "interpretation": (
+            "明示されたソフトウエア開発の現金支出。設備取得・その他の生産関連資産との"
+            "重複、維持投資・成長投資の区別は原表で確認する。資産計上額や株式報酬を"
+            "現金支出にせず、他科目との合算・FCF・分配余力は推定しない。"
+        ),
+    }
+
+
 def reported_issuer_cash_notes(payload: dict[str, JsonValue]) -> dict[str, object]:
-    """同じSEC原表の通期・期首累計で報告科目を個別に控除する。合算しない。"""
+    """同じSEC原表の通期・期首累計で報告科目を補足する。合算しない。"""
     if payload.get("source") != "sec_edgar" or payload.get("market") != "US":
         return {}
     try:
@@ -417,6 +487,8 @@ def reported_issuer_cash_notes(payload: dict[str, JsonValue]) -> dict[str, objec
                     **prior,
                 }
         notes[f"reported_cash_after_{kind}"] = result
+    if software := _software_development_cash_facts(issuer):
+        notes["reported_software_development_cash_facts"] = software
     return notes
 
 

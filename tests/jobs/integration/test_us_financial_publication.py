@@ -1,7 +1,7 @@
 """A second process can open the same Runs and read a SEC-only discovery path."""
 
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from gzip import compress, decompress
@@ -28,6 +28,10 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecPublicFilingObservation,
     SecReportedDuration,
     sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalYearInput,
+    observe_sec_issuer_financials,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
@@ -392,7 +396,12 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     assert rows["software_development_cash_paid"]["current"]["amount"] == "2"
     assert rows["software_development_cash_paid"]["prior"]["amount"] == "1"
     notes = reported_issuer_cash_notes(payload)
-    assert set(notes) == {"reported_cash_after_ppe", "reported_cash_after_other_productive_assets"}
+    software_key = "reported_software_development_cash_facts"
+    assert set(notes) == {
+        "reported_cash_after_ppe",
+        "reported_cash_after_other_productive_assets",
+        software_key,
+    }
     assert (
         notes["reported_cash_after_ppe"]
         == reported_issuer_cash_notes(baseline["financial_model"]["payload"])[
@@ -403,6 +412,25 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     assert (cash["operating_cash_flow"], cash["capex_other_productive_assets_reported"]) == (-2, 7)
     assert cash["operating_cash_flow_after_other_productive_assets"] == -9
     assert cash["prior"]["operating_cash_flow_after_other_productive_assets"] == 9
+    software = notes[software_key]
+    assert (software["scope"], software["amount_unit"]) == ("filing_entity", "USD")
+    assert software["period_kind"] == "year_to_date"
+    assert software["source_concept"] == "us-gaap:PaymentsToDevelopSoftware"
+    raw = rows["software_development_cash_paid"]
+    assert software["source_doc_id"] == raw["current"]["filing"]["accession"]
+    assert software["companyfacts_receipt_id"] == raw["current"]["companyfacts_receipt_id"]
+    assert software["companyfacts_body_sha256"] == raw["current"]["companyfacts_body_sha256"]
+    for label, amount, start, end in (
+        ("current", 2, "2026-01-01", "2026-09-30"),
+        ("prior", 1, "2025-01-01", "2025-09-30"),
+    ):
+        assert software[label] == {
+            "period_start": start,
+            "period_end": end,
+            "amount_usd": amount,
+            "fact_paths": raw[label]["fact_paths"],
+        }
+    assert not any(key.startswith("operating_cash_flow") for key in software)
     for options in ([], ["--model", "company_financials"]):
         assert (
             opportunity(
@@ -424,6 +452,7 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
         packet = loads(capsys.readouterr().out)
         assert packet["reported_cash_after_other_productive_assets"] == cash
         assert packet["reported_cash_after_ppe"] == notes["reported_cash_after_ppe"]
+        assert packet[software_key] == software
     other = rows["other_productive_assets_cash_paid"]
     prior, current = other["prior"], other["current"]
     other["prior"] = {**prior, "companyfacts_receipt_id": "unrelated"}
@@ -441,13 +470,114 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     ):
         other["current"] = invalid
         assert reported_issuer_cash_notes(payload) == {
-            "reported_cash_after_ppe": notes["reported_cash_after_ppe"]
+            "reported_cash_after_ppe": notes["reported_cash_after_ppe"],
+            software_key: software,
         }
     rows["ppe_cash_paid"]["current"] = "unmapped_concept_or_unit"
     other["current"] = current
     assert reported_issuer_cash_notes(payload) == {
-        "reported_cash_after_other_productive_assets": cash
+        "reported_cash_after_other_productive_assets": cash,
+        software_key: software,
     }
+
+
+def test_reported_software_development_cash_is_independent_and_keeps_unknowns(tmp_path):
+    source = tmp_path / "runs.sqlite"
+    assert _publish(source, _financial_input(supplemental=True, total_cash=(None, None))) == (
+        "published"
+    )
+    payload = _read(source)["candidates"][0]["financial_model"]["payload"]
+    rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
+    key = "reported_software_development_cash_facts"
+    software = reported_issuer_cash_notes(payload)[key]
+    row = rows["software_development_cash_paid"]
+    current, prior = row["current"], row["prior"]
+    # No total CFO/PPE is needed to retain an independently reported cash outlay.
+    rows["ppe_cash_paid"]["current"] = "no_fact_for_scope"
+    assert reported_issuer_cash_notes(payload) == {key: software}
+    row["prior"] = {**prior, "companyfacts_receipt_id": "different"}
+    assert "prior" not in reported_issuer_cash_notes(payload)[key]
+    row["prior"] = {**prior, "companyfacts_received_at": "2026-11-09T11:00:00Z"}
+    assert "prior" not in reported_issuer_cash_notes(payload)[key]
+    row["prior"] = prior
+    for invalid in (
+        "no_fact_for_scope",
+        rows["other_productive_assets_cash_paid"]["current"],
+        {**current, "amount": "-2"},
+        {**current, "period_start": "2026-07-01"},
+        {**current, "filing": {**current["filing"], "accession": "0001234567-26-000001"}},
+    ):
+        row["current"] = invalid
+        only_prior = reported_issuer_cash_notes(payload)[key]
+        assert "current" not in only_prior
+        assert only_prior["prior"] == software["prior"]
+    row["prior"] = "no_fact_for_scope"
+    assert reported_issuer_cash_notes(payload) == {}
+    row["current"] = {**current, "amount": "0"}
+    only_current = reported_issuer_cash_notes(payload)[key]
+    assert only_current["current"]["amount_usd"] == 0
+    assert "prior" not in only_current
+
+
+def test_reported_software_development_cash_keeps_direct_annual_columns():
+    quarter = sec_fixture._filing()
+    current = SecReportedDuration(date(2025, 10, 1), date(2026, 9, 30))
+    prior = SecReportedDuration(date(2024, 10, 1), date(2025, 9, 30))
+    filing = replace(quarter.filing, form="10-K")
+    data = {
+        "cik": int(filing.issuer_cik),
+        "facts": {
+            "us-gaap": {
+                "PaymentsToDevelopSoftware": {
+                    "units": {
+                        "USD": [
+                            {
+                                "accn": filing.accession,
+                                "form": "10-K",
+                                "start": period.start.isoformat(),
+                                "end": period.end.isoformat(),
+                                "val": amount,
+                            }
+                            for period, amount in ((current, 12), (prior, 7))
+                        ]
+                    }
+                }
+            }
+        },
+    }
+    body = dumps(data).encode()
+    annual = SecFiscalYearInput(
+        replace(quarter.capture, body=body, body_sha256=sha256(body).hexdigest()),
+        filing,
+        current,
+        prior,
+        SecPublicFilingObservation(
+            filing.issuer_cik,
+            filing.accession,
+            sec_fixture._CUTOFF,
+            "public:index",
+            sec_filing_index_url(filing.issuer_cik, filing.accession),
+            current.end,
+        ),
+    )
+    (issuer,) = observe_sec_issuer_financials(
+        [], {filing.issuer_cik: annual}, cutoff=sec_fixture._CUTOFF
+    )
+    notes = reported_issuer_cash_notes(
+        {
+            "source": "sec_edgar",
+            "market": "US",
+            "issuer_cik": issuer.issuer_cik,
+            "issuer_observations": asdict(issuer),
+        }
+    )
+    assert set(notes) == {"reported_software_development_cash_facts"}
+    software = notes["reported_software_development_cash_facts"]
+    assert software["period_kind"] == "annual"
+    assert software["current"]["amount_usd"] == 12
+    assert software["prior"]["amount_usd"] == 7
+    assert software["current"]["period_start"] == "2025-10-01"
+    assert software["prior"]["period_end"] == "2025-09-30"
 
 
 @pytest.mark.parametrize("total_cash", [(-2, 14), (None, None)])
@@ -480,14 +610,30 @@ def test_continuing_operating_cash_reaches_research_without_filling_total(
         "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
     )
     notes = reported_issuer_cash_notes(payload)
-    assert notes == reported_issuer_cash_notes(before)
+    before_notes = reported_issuer_cash_notes(before)
+    software_key = "reported_software_development_cash_facts"
+    assert {k: v for k, v in notes.items() if k != software_key} == {
+        k: v for k, v in before_notes.items() if k != software_key
+    }
+    # Adding the distinctly reported continuing CFO changes the original JSON's
+    # digest, not the software amount, period or fact paths.
+    software = notes[software_key]
+    before_software = before_notes[software_key]
+    assert software["companyfacts_body_sha256"] != before_software["companyfacts_body_sha256"]
+    assert (
+        software["companyfacts_body_sha256"]
+        == rows["software_development_cash_paid"]["current"]["companyfacts_body_sha256"]
+    )
+    assert {k: v for k, v in software.items() if k != "companyfacts_body_sha256"} == {
+        k: v for k, v in before_software.items() if k != "companyfacts_body_sha256"
+    }
     if total_cash == (None, None):
         assert rows["operating_cash_flow"]["current"] == "no_fact_for_scope"
         assert rows["operating_cash_flow"]["prior"] == "no_fact_for_scope"
-        assert notes == {}
+        assert set(notes) == {"reported_software_development_cash_facts"}
     else:
         assert rows["operating_cash_flow"]["current"]["amount"] == "-2"
-        assert len(notes) == 2
+        assert len(notes) == 3
     for options in ([], ["--model", "company_financials"]):
         assert (
             opportunity(
@@ -516,7 +662,10 @@ def test_continuing_operating_cash_reaches_research_without_filling_total(
         )
         assert saved == candidate["financial_model"]
         assert {
-            key: val for key, val in packet.items() if key.startswith("reported_cash_after_")
+            key: val
+            for key, val in packet.items()
+            if key.startswith("reported_cash_after_")
+            or key == "reported_software_development_cash_facts"
         } == notes
 
 
