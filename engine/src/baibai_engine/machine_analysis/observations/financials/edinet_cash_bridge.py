@@ -432,6 +432,15 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "subsidiary_interests_acquired_from_noncontrolling",
         "financing",
     ),
+    ("jppfs_cor:PurchaseOfInvestmentsInSubsidiariesResultingInChangeInScopeOfConsolidationInvCF"): (
+        "Japan GAAP",
+        "subsidiary_shares_acquired_with_scope_change",
+        "investing",
+    ),
+    (
+        "jppfs_cor:PaymentsFromChangesInOwnershipInterestsInSubsidiaries"
+        "ThatDoNotResultInChangeInScopeOfConsolidationFinCF"
+    ): ("Japan GAAP", "subsidiary_shares_acquired_without_scope_change", "financing"),
     "jppfs_cor:RedemptionOfBondsFinCF": ("Japan GAAP", "bond_redemption", "financing"),
     "jppfs_cor:ProceedsFromLongTermLoansPayableFinCF": (
         "Japan GAAP",
@@ -773,8 +782,16 @@ def _periods(
     concepts = _core_concepts(standard)
     capital_allocation = tuple(
         concept
-        for concept, (declared, _, _) in _CAPITAL_ALLOCATION_CONCEPTS.items()
+        for concept, (declared, kind, _) in _CAPITAL_ALLOCATION_CONCEPTS.items()
         if declared == standard
+        and (
+            basis == "consolidated"
+            or kind
+            not in {
+                "subsidiary_shares_acquired_with_scope_change",
+                "subsidiary_shares_acquired_without_scope_change",
+            }
+        )
     )
     financing_cash = reported_financing_cash_concepts(standard, annual=annual, basis=basis)
     working_capital = (

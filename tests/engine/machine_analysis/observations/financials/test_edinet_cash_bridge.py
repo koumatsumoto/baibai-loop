@@ -2682,6 +2682,87 @@ def test_capital_allocation_is_current_declared_scope_original_only(tmp_path, mo
     assert result["arithmetic_fcf"] == 115
 
 
+@pytest.mark.parametrize(
+    ("standard", "basis", "observed"),
+    [
+        ("Japan GAAP", "consolidated", True),
+        ("Japan GAAP", "non_consolidated", False),
+        ("IFRS", "consolidated", False),
+    ],
+)
+def test_jgaap_subsidiary_acquisition_cash_keeps_reported_scope_and_role(
+    tmp_path, monkeypatch, standard, basis, observed
+):
+    # The current amounts are selected lines of 5592 S100ZD5J (2026/11/13).
+    # The archive, other periods and adversarial rows are synthetic.
+    investing = (
+        "jppfs_cor:PurchaseOfInvestmentsInSubsidiariesResultingInChangeInScopeOfConsolidationInvCF"
+    )
+    financing = (
+        "jppfs_cor:PaymentsFromChangesInOwnershipInterestsInSubsidiaries"
+        "ThatDoNotResultInChangeInScopeOfConsolidationFinCF"
+    )
+    kinds = {
+        investing: ("subsidiary_shares_acquired_with_scope_change", "investing"),
+        financing: ("subsidiary_shares_acquired_without_scope_change", "financing"),
+    }
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={
+            "cash_facts": {"CurrentYearDuration": _facts({investing: "-300", financing: "-100"})}
+        },
+        cash_facts={
+            "InterimDuration": _facts({investing: "-463993000", financing: "-500188000"}),
+            "Prior1InterimDuration": _facts({investing: "－", financing: "0"}),
+        },
+        extra_rows=[
+            (investing, "InterimDuration_NonConsolidatedMember", "JPY", "-463993000"),
+            (financing, "InterimDuration_NonConsolidatedMember", "JPY", "-500188000"),
+            (investing, "Prior1InterimDuration", "USD", "-999"),
+            (financing, "InterimInstant", "JPY", "-999"),
+            (investing.replace("jppfs_cor:", "issuer:"), "InterimDuration", "JPY", "-999"),
+            (
+                "jppfs_cor:PurchaseOfInvestmentsInSubsidiariesInvCF",
+                "InterimDuration",
+                "JPY",
+                "-999",
+            ),
+        ],
+    )
+
+    def read():
+        return read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+
+    result = read()
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    if observed:
+        for period, context, values in (
+            ("annual", "CurrentYearDuration", (-300, -100)),
+            ("interim", "InterimDuration", (-463_993_000, -500_188_000)),
+            ("comparative_interim", "Prior1InterimDuration", (None, 0)),
+        ):
+            assert result["periods"][period].pop(key) == sorted(
+                [
+                    _allocation_fact(concept, context, amount, *kinds[concept])
+                    for concept, amount in zip(kinds, values, strict=True)
+                    if amount is not None
+                ],
+                key=lambda fact: fact["source_concept"],
+            )
+    else:
+        assert all(key not in p for p in result["periods"].values())
+    with monkeypatch.context() as baseline:
+        for concept in kinds:
+            baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read()
+    assert result["arithmetic_fcf"] == 115
+    assert all(fact["source_concept"] not in kinds for fact in result["reported_cash_ttm_evidence"])
+
+
 def test_ambiguous_declaration_does_not_choose_a_statement_scope(tmp_path, monkeypatch):
     _, _, archives, select = saved(
         tmp_path,
