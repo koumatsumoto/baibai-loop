@@ -25,6 +25,9 @@ from baibai_engine.machine_analysis.models.company_growth.reading import (
     metric_value,
     same_comparison_endpoints,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    CASH_MARGIN_SCOPE_UNCONFIRMED,
+)
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
 )
@@ -396,17 +399,18 @@ def _reported_cash_coordinate(
         or not isclose(saved_yield, price_value, rel_tol=1e-12, abs_tol=0)
     ):
         return None, None
-    return (
-        EconomicCoordinate(
-            path_id=REPORTED_CASH_GENERATION,
-            variant=f"reported_annual_{scope}",
-            price_value=price_value,
-            business_value=margin,
-            price_group=f"market:reported_annual_fcf:{scope}",
-            business_group=f"{sector}:reported_annual_fcf_margin:{scope}",
-        ),
-        None,
+    scope_unconfirmed = scope == "consolidated" and CASH_MARGIN_SCOPE_UNCONFIRMED in reasons
+    coordinate = EconomicCoordinate(
+        path_id=REPORTED_CASH_GENERATION,
+        variant=f"reported_annual_{scope}",
+        price_value=price_value,
+        business_value=None if scope_unconfirmed else margin,
+        price_group=f"market:reported_annual_fcf:{scope}",
+        business_group=f"{sector}:reported_annual_fcf_margin:{scope}",
     )
+    if scope_unconfirmed:
+        coordinate["business_value_reason"] = CASH_MARGIN_SCOPE_UNCONFIRMED
+    return coordinate, None
 
 
 def _unconfirmed_source(

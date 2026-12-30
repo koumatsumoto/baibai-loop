@@ -1,7 +1,7 @@
 """EDINET開示観測の純粋な型。HTTP取得・保存処理は読み込まない。"""
 
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.dataclasses import dataclass
@@ -17,6 +17,7 @@ from baibai_engine.primitives.time import JST
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
 REPORTED_DEBT_LOWER_BOUND = "reported_debt_components_lower_bound"
+CASH_MARGIN_SCOPE_UNCONFIRMED: Final = "cash_margin_scope_unconfirmed_discontinued_operations"
 
 
 def balance_date_matches_filing(
