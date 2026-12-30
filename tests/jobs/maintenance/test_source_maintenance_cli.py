@@ -15,7 +15,6 @@ from tests.helpers.edinet_documents import store_edinet_documents
 from tests.helpers.edinet_metrics import _edinet_csv_zip, _edinet_document
 from tests.helpers.edinet_native import native_edinet_store
 from tests.helpers.http_doubles import FakeSession, response
-from tests.helpers.screening_sqlite import add_source_coverage
 
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
 from baibai_engine.data_collection.providers.edinet.list_native import HEAD_KEY
@@ -284,56 +283,8 @@ def test_main_refresh_edinet_metrics_reports_source_acquisition_failure(
     assert edinet.close_count == 1
 
 
-def test_main_invalidate_coverage_deletes_only_the_rows_overlapping_the_argv_window() -> None:
-    conn = open_connection(_STORE)
-    try:
-        add_source_coverage(
-            conn,
-            source="jquants_daily_bars",
-            coverage_key="2026-01",
-            min_date="2026-01-01",
-            max_date="2026-01-31",
-        )
-        add_source_coverage(
-            conn,
-            source="jquants_daily_bars",
-            coverage_key="2025-01",
-            min_date="2025-01-01",
-            max_date="2025-01-31",
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    result = _run_cli(
-        [
-            "invalidate-coverage",
-            "--source",
-            "jquants_daily_bars",
-            "--start",
-            "2026-01-10",
-            "--end",
-            "2026-01-20",
-            "--sqlite-path",
-            str(_STORE),
-        ]
-    )
-
-    assert result.exit_code == 0, result.stderr
-    conn = open_connection(_STORE)
-    try:
-        remaining = conn.execute(
-            "SELECT coverage_key FROM source_coverage WHERE source = ?",
-            ("jquants_daily_bars",),
-        ).fetchall()
-    finally:
-        conn.close()
-    assert [row[0] for row in remaining] == ["2025-01"]
-    assert "invalidate-coverage: removed 1 source_coverage row(s)" in result.stdout
-    assert "stored observations unchanged" in result.stdout
-
-
-def test_unknown_command_fails_before_environment_or_provider_setup(tmp_path):
+@pytest.mark.parametrize("command", ["not-a-maintenance-command", "invalidate-coverage"])
+def test_unknown_command_fails_before_environment_or_provider_setup(tmp_path, command):
     database = tmp_path / "absent.sqlite"
     with (
         patch.object(app, "load_project_env", side_effect=AssertionError("env read")),
@@ -342,7 +293,7 @@ def test_unknown_command_fails_before_environment_or_provider_setup(tmp_path):
         patch("requests.Session", side_effect=AssertionError("HTTP constructed")),
         pytest.raises(SystemExit) as caught,
     ):
-        app.main(["not-a-maintenance-command", "--sqlite-path", str(database)])
+        app.main([command, "--sqlite-path", str(database)])
     assert caught.value.code == 2
     assert not database.exists()
     assert not _STORE.exists()
