@@ -396,7 +396,7 @@ def test_only_registered_groups_publish_planning_envelopes(tmp_path):
     before = canonical.read_bytes()
     remote = MemoryR2Store()
     groups = acquisition_groups()
-    assert len(groups) == 15
+    assert len(groups) == 16
     for group in groups:
         name = "economic-" + group
         stage = publish_input(

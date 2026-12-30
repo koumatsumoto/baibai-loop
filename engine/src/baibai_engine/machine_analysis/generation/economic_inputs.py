@@ -20,6 +20,12 @@ from typing import Any, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS
+from baibai_engine.data_collection.providers.cao_consumer_confidence_document import (
+    REQUEST_KEY as CONFIDENCE_REQUEST_KEY,
+)
+from baibai_engine.data_collection.providers.cao_consumer_confidence_document import (
+    select_retained_consumer_confidence_edition,
+)
 from baibai_engine.data_collection.providers.tradingview.market_models import MARKET_SOURCE_ID
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     validate_collection_confirmations,
@@ -115,8 +121,9 @@ class _Selection(_Fixed):
     evaluation_time: AwareDatetime
     recipe_sha256: Digest
     sources: tuple[str, ...]
-    # Native bounds come from the Reading/observation owners. Documents retain
-    # every latest request, and flows still start at date.min (publication days).
+    # Native bounds come from the Reading/observation owners. Most documents
+    # retain every latest request; direct confidence chooses one eligible edition.
+    # Flow bounds still start at date.min (publication days).
     record_ranges: dict[str, tuple[date, date]]
     # Keep the saved wire name: old monthly and new yearly record blocks have
     # identical receipts, and readers resolve their digests, not calendar labels.
@@ -313,7 +320,9 @@ def _retain_economic_input(
         ),
     )
     sources = tuple(sorted({s.source_id for s in definitions.series if s.provider != "derived"}))
-    document_sources = {s.source_id for s in definitions.series if s.provider in DOCUMENT_PROVIDERS}
+    document_sources = {
+        s.source_id: s.provider for s in definitions.series if s.provider in DOCUMENT_PROVIDERS
+    }
     blocks: dict[str, dict[str, list[_Receipt]]] = {}
     confirmations = {}
     runs = {}
@@ -368,7 +377,26 @@ def _retain_economic_input(
                 if latest is not None
                 else None
             )
-            if source_id in document_sources:
+            if document_sources.get(source_id) == "cao_consumer_confidence":
+                # A later evaluation may use an edition published by its price
+                # session date, received meanwhile. Keep its actual receipt.
+                edition = select_retained_consumer_confidence_edition(
+                    connection,
+                    source_id=source_id,
+                    published_through=as_of,
+                    cutoff=evaluation_time,
+                )
+                if edition is not None:
+                    received_key = edition[2].astimezone(UTC).isoformat(timespec="microseconds")
+                    remember(
+                        "documents",
+                        _row(
+                            connection,
+                            "documents",
+                            (source_id, CONFIDENCE_REQUEST_KEY, received_key),
+                        ),
+                    )
+            elif source_id in document_sources:
                 for document_row in read_document_rows(connection, source_id):
                     remember("documents", document_row)
             else:

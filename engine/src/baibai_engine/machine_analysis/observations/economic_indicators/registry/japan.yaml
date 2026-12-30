@@ -496,9 +496,9 @@ series:
     unit: pt
     plausible_min: 0
     plausible_max: 100
-    reading_key: "0003446462?cdCat01=1060&cdTab=200"
-    source_id: estat-consumer-confidence-ci
-    notes: 景気動向指数「個別系列の数値」表(0003446462)の先行系列L6=消費者態度指数(内閣府 消費動向調査・季節調整済)。us.consumer_sentimentの日本版で、消費の需要先行を読む。消費動向調査はe-StatのDB配信を持たないため、同じ内閣府が組む景気動向指数の構成系列として取る(そのぶん公表は調査本体より約1か月遅い)
+    reading_key: index
+    source_id: estat-consumer-confidence-survey
+    notes: 内閣府 消費動向調査の二人以上の世帯・消費者態度指数（季節調整値、長期時系列表2のE列）。2013年4月の調査方法変更以降を比較し、景気動向指数L6の旧系列は混ぜない。観測月、公表版、実受領時刻は別。現在の季節調整値は遡及改訂され、過去時点の再現ではない。消費の需要先行を読む
     aliases: [消費者態度指数, 消費者マインド, consumer confidence, 消費動向調査, JP consumer sentiment]
   - series_id: jp.bank_lending_yoy
     name: 銀行貸出平均残高 前年比(銀行計)

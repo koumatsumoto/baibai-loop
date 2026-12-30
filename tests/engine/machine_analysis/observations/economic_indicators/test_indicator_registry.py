@@ -50,7 +50,7 @@ class IndicatorsRegistryTests(unittest.TestCase):
             "btc_usd": ("fred_csv", "crypto"),
             "jp.machinery_orders": ("estat", "activity"),
             "jp.watcher_current_di": ("estat", "activity"),
-            "jp.consumer_confidence": ("estat", "activity"),
+            "jp.consumer_confidence": ("cao_consumer_confidence", "activity"),
             "jp.bank_lending_yoy": ("boj_timeseries", "monetary"),
             "jp.tankan_large_nonmfg_di": ("boj_timeseries", "activity"),
             "jp.real_wage_index": ("estat_dashboard", "labor"),
@@ -95,7 +95,7 @@ class IndicatorsRegistryTests(unittest.TestCase):
         )
         self.assertEqual(
             by_id["jp.consumer_confidence"].reading_key,
-            "0003446462?cdCat01=1060&cdTab=200",
+            "index",
         )
         self.assertEqual(
             by_id["jp.bank_lending_yoy"].reading_key,

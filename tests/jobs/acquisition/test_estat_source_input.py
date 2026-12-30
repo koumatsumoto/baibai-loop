@@ -224,7 +224,7 @@ def _acquire(directory, canonical, mode, source, selected=""):
 
 
 def test_both_estat_providers_preserve_group_requests_receipts_and_recovery(tmp_path, source):
-    assert len(SOURCES) == 17
+    assert len(SOURCES) == 16
     assert {item.provider for item in SOURCES} == {"estat", "estat_dashboard"}
     results = []
     for mode in ("full", "planning"):
