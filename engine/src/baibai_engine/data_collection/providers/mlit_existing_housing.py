@@ -21,6 +21,7 @@ from baibai_engine.data_collection.provider_contracts import MAX_WORKBOOK_XML_BY
 from baibai_engine.data_collection.providers.html import Node, parse_html
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
+    latest_retained_document_date,
     read_documents,
 )
 from baibai_engine.data_collection.transport.context import (
@@ -315,19 +316,16 @@ def read_latest_saved_volume_series(
     """Select one retained publication at the receipt cutoff, then use its exact reader."""
     if cutoff.utcoffset() is None:
         raise ValueError("MLIT latest release requires a timezone-aware receipt cutoff")
-    row = connection.execute(
-        "SELECT request_key FROM economic_source_documents WHERE source_id=? "
-        "AND request_key<=? AND fetched_at<=? ORDER BY request_key DESC, fetched_at DESC LIMIT 1",
-        (
-            source_id,
-            cutoff.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat(),
-            cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
-        ),
-    ).fetchone()
-    if row is None:
+    published_on = latest_retained_document_date(
+        connection,
+        source_id,
+        published_through=cutoff.astimezone(ZoneInfo("Asia/Tokyo")).date(),
+        cutoff=cutoff,
+    )
+    if published_on is None:
         return None
     return read_saved_volume_series(
-        connection, source_id=source_id, published_on=date.fromisoformat(row[0]), cutoff=cutoff
+        connection, source_id=source_id, published_on=published_on, cutoff=cutoff
     )
 
 

@@ -28,6 +28,9 @@ from baibai_engine.data_collection.providers.meti_ita_food_demand import read_sa
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.providers.mlit_prime_orders import read_saved_prime_orders
 from baibai_engine.data_collection.providers.zenshinhoren import read_saved_credit_guarantees
+from baibai_engine.data_collection.receipts.native_sources.documents import (
+    latest_retained_document_date,
+)
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.records import (
     decode_records,
@@ -40,6 +43,7 @@ from baibai_engine.data_collection.receipts.native_sources.store import (
     validate_current_schema,
 )
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
+from baibai_engine.primitives.time import JST
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -53,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reading.add_argument("source_id")
     reading.add_argument("--published-on", type=date.fromisoformat)
+    reading.add_argument(
+        "--latest-retained",
+        action="store_true",
+        help="read the latest actually retained publication by the receipt cutoff",
+    )
     reading.add_argument("--fiscal-year", type=int)
     reading.add_argument("--cutoff", type=datetime.fromisoformat)
     reading.add_argument(
@@ -74,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
-    """Read the effective records in this copy, not a publication history."""
+    """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
     if args.series_code is not None and source.provider != "meti_ita_food_demand":
         raise ValueError("--series-code is only available for the METI ITA publication reader")
@@ -83,6 +92,7 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             source.provider != "cic_installment"
             or args.cutoff is None
             or args.published_on is not None
+            or args.latest_retained
             or args.start is not None
             or args.end is not None
         ):
@@ -97,7 +107,7 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
                 cutoff=args.cutoff,
             )
     if args.start is not None or args.end is not None:
-        if args.published_on is not None or args.cutoff is not None:
+        if args.published_on is not None or args.latest_retained or args.cutoff is not None:
             raise ValueError("do not combine observation range and publication date/cutoff")
         if args.start is None or args.end is None or args.end < args.start:
             raise ValueError("read requires an ordered --start and --end range")
@@ -124,8 +134,16 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             "scope": "current_retained_native_records",
             "days": days,
         }
-    if args.published_on is None or args.cutoff is None:
-        raise ValueError("read requires either --start/--end or --published-on/--cutoff")
+    if args.latest_retained and args.published_on is not None:
+        raise ValueError("choose --published-on or --latest-retained, not both")
+    if (
+        (args.published_on is None and not args.latest_retained)
+        or args.cutoff is None
+        or args.cutoff.utcoffset() is None
+    ):
+        raise ValueError(
+            "read requires --start/--end or a publication selection and timezone-aware --cutoff"
+        )
     if source.provider == "mlit_existing_housing":
         reader = read_saved_volume_series
     elif source.provider == "mlit_prime_orders":
@@ -139,18 +157,28 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     with closing(open_read_only_connection(args.db)) as connection:
         validate_current_schema(connection)
         connection.execute("BEGIN")
+        published_on = args.published_on
+        if args.latest_retained:
+            published_on = latest_retained_document_date(
+                connection,
+                source.source_id,
+                published_through=args.cutoff.astimezone(JST).date(),
+                cutoff=args.cutoff,
+            )
+            if published_on is None:
+                raise ValueError("no retained publication by the requested cutoff")
         if args.series_code is not None:
             return read_saved_activity_series(
                 connection,
                 source_id=source.source_id,
-                published_on=args.published_on,
+                published_on=published_on,
                 cutoff=args.cutoff,
                 series_codes=args.series_code,
             )
         return reader(
             connection,
             source_id=source.source_id,
-            published_on=args.published_on,
+            published_on=published_on,
             cutoff=args.cutoff,
         )
 

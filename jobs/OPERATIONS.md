@@ -738,17 +738,17 @@ node tools/experiments/z1-private-credit/acquire.mjs 2026-09-11 "${LOCAL_Z1_COPY
 PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activity Index。ISM/Output/Composite、旧値/snippet、拒否後fallbackで代用しない。原文/抽出・速報/確報・対象月・公表/配信時計を分け、完全PITとしない。
 
 <a id="指標観測とregistryの修正"></a>
-登録系列の一覧にDBは不要。読取と検証では、既定で[取得した経済DB](#fixed-release-read)を使う。別の作業コピーを読む場合は、両方に同じ `LOCAL_INDICATORS_COPY` を渡す。
+登録系列の一覧にDBは不要（元系列コード・取得方式も一覧で確認できるが、登録は受領の証明ではない）。読取と検証では、既定で[取得した経済DB](#fixed-release-read)を使う。別の作業コピーを読む場合は、両方に同じ `LOCAL_INDICATORS_COPY` を渡す。
 
 | 確認するもの | コマンド |
 | --- | --- |
-| L1の取得元（`source_id`） | `uv run baibai-jobs acquire-economic list` |
+| L1の取得元（`source_id`） | `uv run baibai-jobs acquire-economic list --format json` |
 | L1の保存済み原数値・原レコード | `uv run --offline --no-sync baibai-jobs acquire-economic read boj-new-long-loan-rate --start 2025-10-01 --end 2026-10-31 --db "${LOCAL_INDICATORS_COPY:?}"` |
 | L2の経済系列（`series_id`、派生系列を含む） | `uv run baibai-engine market-context indicators list` |
 | [指定日を基準に再計算した経済指標](../docs/reference/model-observations.md#reading) | `uv run baibai-engine market-context reading --asof "${ASOF:?}" ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 | 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 
-L1の範囲読取は指定した保持済みDBの現行読取規則（採用記録があればその原本、なければ保存済み最新受領）で観測日順に返す。読めたことは本番採用の証明ではない。正本または原本を保持するcopyを指定し、値を含まない取得計画seedの収録日を原数値とみなさない。各 `days[]` の保存受領 `fetched_at` と別確認 `checked_at`、未加工の `records` を保持する。行がない日、保存された空レコード（周期外の空日を含む）、原本の明示nullは別で、いずれも0に置き換えない。取得・公表日時が異なる点を同一公表版や過去時点の利用可能値とみなさない。[文書型の固定公表版読取](#economic-acquisition)（`--published-on` と `--cutoff`）と範囲読取は併用しない。
+L1の範囲読取は指定した保持済みDBの現行読取規則（採用記録があればその原本、なければ保存済み最新受領）で観測日順に返す。読めたことは本番採用の証明ではない。正本または原本を保持するcopyを指定し、値を含まない取得計画seedの収録日を原数値とみなさない。各 `days[]` の保存受領 `fetched_at` と別確認 `checked_at`、未加工の `records` を保持する。行がない日、保存された空レコード（周期外の空日を含む）、原本の明示nullは別で、いずれも0に置き換えない。取得・公表日時が異なる点を同一公表版や過去時点の利用可能値とみなさない。[文書型の固定公表版読取](#economic-acquisition)（`--published-on` と `--cutoff`）と範囲読取は併用しない。保管中の最新公表版が必要なときは `uv run --offline --no-sync baibai-jobs acquire-economic read mlit-prime-construction-orders --latest-retained --cutoff "${CUTOFF:?}" --db "${LOCAL_INDICATORS_COPY:?}"` で、指定時刻までに受領済みの公表日鍵（既存住宅販売量・元請受注・信用保証協会・METI ITA）の最大を選び、同じ固定版readerで公表日・受領時刻・本文SHAを返す。提供元の現行版を照会せず、CIC年度鍵やPMI等は対象外。
 
 原本の整合確認はL2の算式やL3の判断の検証ではない。
 

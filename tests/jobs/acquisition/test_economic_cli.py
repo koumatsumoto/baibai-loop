@@ -140,9 +140,141 @@ def test_read_retained_native_range_uses_adopted_records_and_receipt_clocks(
     assert path.read_bytes() == before
 
 
+def test_latest_retained_publication_uses_exact_reader_and_japan_date(
+    tmp_path, monkeypatch, capsys
+):
+    import hashlib
+    import json
+    from contextlib import closing
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    import baibai_jobs.acquisition.economic_cli as economic_cli
+    from baibai_engine.data_collection.providers import mlit_prime_orders
+    from baibai_engine.data_collection.receipts.native_sources.documents import (
+        SourceDocument,
+        store_document,
+    )
+    from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+
+    source_id = "mlit-prime-construction-orders"
+    initial = SourceDocument(
+        source_id=source_id,
+        request_key="2026-12-10",
+        source_url="https://www.e-stat.go.jp/stat-search/file-download?statInfId=1&fileKind=0",
+        content_type="application/vnd.ms-excel",
+        fetched_at=datetime(2026, 12, 10, 5, tzinfo=UTC),
+        payload=b"first",
+        metadata={"latest_month": "2026-10-01"},
+    )
+    revised = replace(
+        initial, fetched_at=initial.fetched_at + timedelta(hours=1), payload=b"revised"
+    )
+    # Publication is on the 12th in Japan but the actual receipt is on the 11th in UTC.
+    latest = replace(
+        initial,
+        request_key="2026-12-12",
+        fetched_at=datetime(2026, 12, 11, 15, 30, tzinfo=UTC),
+        payload=b"next publication",
+    )
+    path = tmp_path / "economic.sqlite"
+    with closing(initialize_database(path)) as conn, conn:
+        for doc in (initial, revised, latest):
+            store_document(conn, doc)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("read must not load environment or acquire source")
+
+    monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
+    monkeypatch.setattr(economic_cli, "refresh_sources", unexpected)
+    monkeypatch.setattr(
+        mlit_prime_orders, "_read", lambda body, _month: [{"edition": body.decode()}]
+    )
+    before = path.read_bytes()
+
+    def read_at(cutoff, publication):
+        args = ["read", source_id, *publication, "--cutoff", cutoff.isoformat(), "--db", str(path)]
+        assert economic_main(args) == 0
+        return json.loads(capsys.readouterr().out)
+
+    for cutoff, document in (
+        (initial.fetched_at, initial),
+        (revised.fetched_at, revised),
+        (latest.fetched_at - timedelta(microseconds=1), revised),
+        (latest.fetched_at, latest),
+    ):
+        value = read_at(cutoff, ["--latest-retained"])
+        assert value["published_on"] == document.request_key
+        assert value["received_at"] == document.fetched_at.isoformat()
+        assert value["body_sha256"] == hashlib.sha256(document.payload).hexdigest()
+        assert value["points"] == [{"edition": document.payload.decode()}]
+    assert read_at(latest.fetched_at, ["--published-on", initial.request_key])["points"] == [
+        {"edition": "revised"}
+    ]
+    assert (
+        economic_main(
+            [
+                "read",
+                source_id,
+                "--latest-retained",
+                "--cutoff",
+                (initial.fetched_at - timedelta(microseconds=1)).isoformat(),
+                "--db",
+                str(path),
+            ]
+        )
+        == 1
+    )
+    assert "no retained publication" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize(
     ("source_id", "args"),
     [
+        ("mlit-prime-construction-orders", ["--latest-retained"]),
+        (
+            "mlit-prime-construction-orders",
+            ["--latest-retained", "--cutoff", "2026-12-29T00:00:00"],
+        ),
+        (
+            "mlit-prime-construction-orders",
+            [
+                "--latest-retained",
+                "--published-on",
+                "2026-12-10",
+                "--cutoff",
+                "2026-12-29T00:00:00Z",
+            ],
+        ),
+        (
+            "mlit-prime-construction-orders",
+            [
+                "--latest-retained",
+                "--start",
+                "2026-10-01",
+                "--end",
+                "2026-10-31",
+                "--cutoff",
+                "2026-12-29T00:00:00Z",
+            ],
+        ),
+        (
+            "boj-new-long-loan-rate",
+            ["--latest-retained", "--cutoff", "2026-12-29T00:00:00Z"],
+        ),
+        (
+            "spglobal-jp-pmi-mfg",
+            ["--latest-retained", "--cutoff", "2026-12-29T00:00:00Z"],
+        ),
+        (
+            "cic-installment-credit-statistics",
+            ["--latest-retained", "--cutoff", "2026-12-29T00:00:00Z"],
+        ),
+        (
+            "cic-installment-credit-statistics",
+            ["--latest-retained", "--fiscal-year", "2025", "--cutoff", "2026-12-29T00:00:00Z"],
+        ),
         ("boj-new-long-loan-rate", ["--start", "2026-10-01"]),
         ("boj-new-long-loan-rate", ["--start", "2026-11-01", "--end", "2026-10-01"]),
         (
