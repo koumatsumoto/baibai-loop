@@ -200,6 +200,31 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
+  it('shows the fixed quote and its original terminal prices without turning them into a new quote', () => {
+    const rows = [
+      { ...first, quote_price: '340', usual_terminal_value: '385.53', recession_terminal_value: '303.3' },
+      dropped,
+      unknown,
+    ]
+    const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment: { ...synthetic.experiment, rows } }) }))
+    const visible = html.replace(/<[^>]*>/g, '')
+    expect(visible).toContain('基準株価 340 JPY · 期末（通常／悪化） 385.53／303.3')
+    expect(visible).toContain('基準株価 100 JPY · 期末（通常／悪化） 115／未確認')
+    expect(html).toContain('385.<span class="numeric-fraction">53</span>')
+
+    const usd = {
+      ...synthetic,
+      source_receipt: { ...synthetic.source_receipt, market: 'US' },
+      experiment: {
+        ...synthetic.experiment,
+        source: { ...synthetic.experiment.source, market: 'US' },
+        rows: [{ ...first, quote_price: '12.5', usual_terminal_value: '15.25', recession_terminal_value: '10.4' }, dropped, unknown],
+      },
+    }
+    const usdVisible = render(createElement(StrategyLab, { view: parseStrategyView(usd) })).replace(/<[^>]*>/g, '')
+    expect(usdVisible).toContain('基準株価 12.5 USD · 期末（通常／悪化） 15.25／10.4')
+  })
+
   it('distinguishes decidable policy outcomes from rows with both scenario values', () => {
     // A below-usual-threshold row can be not meet in both policies without a bound recession case.
     const knownIneligible: StrategyRow = { ...unknown, usual_terminal_value: '107', usual_return: '0.06359',

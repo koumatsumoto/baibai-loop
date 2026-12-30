@@ -18,7 +18,7 @@ import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
-import { formatComparisonFraction } from '../lib/format'
+import { formatComparisonFraction, formatGroupedDecimal, formatLocalAmount } from '../lib/format'
 import { STRATEGY_PATH } from '../lib/nav'
 import { STRATEGY_GROUPS } from '../lib/strategy-presentation'
 
@@ -147,11 +147,20 @@ function reportHref(item: StrategyRow, market: StrategyExperiment['source']['mar
   return `/opportunities/${market.toLowerCase()}?${new URLSearchParams({ ticker: item.ticker, assessment: item.assessment_id })}`
 }
 
+function TrialPriceBasis({ item, market }: { item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
+  const currency = market === 'JP' ? 'JPY' : 'USD'
+  const terminalPrice = (value: string | null) => value === null ? '未確認' : <NumericText text={formatGroupedDecimal(value)} />
+  return <span className="col-span-full min-w-0 type-meta text-muted-foreground">
+    基準株価 <NumericText text={formatLocalAmount(item.quote_price, currency)} /> · 期末（通常／悪化） {terminalPrice(item.usual_terminal_value)}／{terminalPrice(item.recession_terminal_value)}
+  </span>
+}
+
 function TradeoffExample({ title, item, market }: { title: string; item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
   return <Link to={reportHref(item, market)} className="route-choice grid min-w-0 gap-1.5 p-3 type-meta focus-visible:outline-2 focus-visible:outline-ring">
     <span className="type-meta">{title}</span>
     <span className="flex items-center justify-between gap-2 type-heading text-foreground"><span className="min-w-0 wrap-anywhere">{item.company_name ?? item.ticker}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" /></span>
     <span className="grid grid-cols-2 gap-x-2 type-meta"><span>通常想定<span className="block"><Rate value={item.usual_return} className="type-heading text-foreground" /></span></span><span>景気悪化想定<span className="block"><Rate value={item.recession_return} className="type-heading text-foreground" /></span></span></span>
+    <TrialPriceBasis item={item} market={market} />
   </Link>
 }
 
@@ -170,7 +179,7 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
   return <SectionCard title="買付条件の比較" description={`${experiment.proposal.label}（試案）`} hint={<div className="grid gap-2">
     <p>{experiment.change_reason}</p>
     <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。通常想定が条件を満たさなければ、景気悪化想定が未確認でも非適合と判定します。</p>
-    <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
+    <p>価格基準 <time dateTime={source.quote_date}>{source.quote_date}</time>。株価・期末価格は固定評価の1株価格（現地通貨）で、現在値・注文価格ではありません。費用仮定：買付 <Rate value={cost.buy_fraction} />、売却 <Rate value={cost.sell_fraction} />。</p>
     <p>既刊の正式評価（参照のみ）：支持 {reference.supported}件、判断保留 {reference.undetermined}件、不支持 {reference.not_supported}件。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
@@ -214,6 +223,7 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
       <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
     </Link>
     <div className="grid grid-cols-2 gap-x-2 gap-y-1 px-1.5 lg:col-span-2 lg:px-0">
+      <TrialPriceBasis item={item} market={market} />
       <div className="min-w-0">
         <p className="type-meta text-muted-foreground">通常想定</p>
         <Rate value={item.usual_return} className="type-heading" />
@@ -231,7 +241,7 @@ function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperi
 }
 
 function ReportComparison({ experiment }: { experiment: StrategyExperiment }) {
-  return <SectionCard title="銘柄別の比較（配当抜き）" hint="条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
+  return <SectionCard title="銘柄別の比較（配当抜き）" hint="条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。株価・期末価格は固定評価の1株価格（現地通貨）で、現在値・注文価格ではありません。比較に使った評価を開きます。公開終了時は、同じ銘柄コードの公開レポートだけを一覧に示します。" padded>
     <div className="divide-y">
       {STRATEGY_GROUPS.filter(group => experiment.counts[group.id] > 0).map(group => (
         <details key={group.id} className="type-body">
