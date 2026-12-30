@@ -46,14 +46,15 @@ def test_independent_writers_keep_their_non_cancelling_fifo_queues() -> None:
     assert materialize["concurrency"] == daily["jobs"]["daily"]["concurrency"]
 
 
-def test_us_saved_prepare_is_explicit_manual_and_has_no_provider_credentials() -> None:
+def test_us_saved_scopes_are_explicit_manual_and_have_no_alpaca_credentials() -> None:
     workflow = _workflow("cloud-us-market-inputs.yml")
     scope = workflow["on"]["workflow_dispatch"]["inputs"]["scope"]
     assert scope["default"] == "acquire"
-    assert scope["options"] == ["acquire", "prepare-saved"]
+    assert scope["options"] == ["acquire", "prepare-saved", "acquire-sec-saved"]
     steps = _steps(workflow, "acquire")
     acquire = next(step for step in steps if step.get("id") == "us-market-inputs")
     saved = next(step for step in steps if "--scope prepare-saved" in step.get("run", ""))
+    intake = next(step for step in steps if "--scope acquire-sec-saved" in step.get("run", ""))
     named = next(step for step in steps if step.get("name") == "Collect one requested SEC filing")
     assert (
         "github.event_name == 'schedule' || (inputs.scope == 'acquire' && inputs.research_request == '')"
@@ -66,6 +67,10 @@ def test_us_saved_prepare_is_explicit_manual_and_has_no_provider_credentials() -
     assert (
         "github.event_name == 'workflow_dispatch' && inputs.scope == 'prepare-saved'" in saved["if"]
     )
+    assert (
+        "github.event_name == 'workflow_dispatch' && inputs.scope == 'acquire-sec-saved'"
+        in intake["if"]
+    )
     assert set(saved["env"]) == {
         "RUN_CREATED_AT",
         "SEC_RESEARCH_REQUEST",
@@ -73,7 +78,7 @@ def test_us_saved_prepare_is_explicit_manual_and_has_no_provider_credentials() -
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",
     }
-    assert set(named["env"]) == set(saved["env"])
+    assert set(named["env"]) == set(intake["env"]) == set(saved["env"])
     assert "APCA_API_KEY_ID" in acquire["env"]
 
 

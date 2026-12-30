@@ -439,12 +439,13 @@ def _advance_sec_filings(
     deadline: datetime,
     clock: Callable[[], datetime],
     research_listing: tuple[str, str] | None = None,
+    exact_listing: bool = False,
 ) -> dict[str, object]:
     if clock() >= deadline:
         return {"status": "budget_exhausted"}
     if research_listing is None:
         result = source.advance_periodic_filings(
-            target, deadline=deadline, max_filings=_SEC_FILINGS_LIMIT
+            target, deadline=deadline, max_filings=_SEC_FILINGS_LIMIT, exact_listing=exact_listing
         )
     else:
         result = source.advance_periodic_filings(
@@ -453,9 +454,12 @@ def _advance_sec_filings(
     if clock() >= deadline:
         status = "budget_exhausted"
     elif (
-        result.checkpoint is None
+        (exact_listing and result.exact_identity_unavailable)
+        or result.checkpoint is None
         or target.current_identity(
-            result.checkpoint.checkpoint, cutoff=clock(), exact_listing=research_listing is not None
+            result.checkpoint.checkpoint,
+            cutoff=clock(),
+            exact_listing=exact_listing or research_listing is not None,
         )
         is None
     ):
@@ -641,6 +645,63 @@ def run_us_saved_financial(
     return int(status not in {"updated", "unchanged"}), report
 
 
+def _saved_sec_identity_target(
+    store: Boto3R2Store,
+    *,
+    deadline: datetime,
+    clock: Callable[[], datetime],
+) -> USSecIdentityTarget | None:
+    window = sec_store_within(store, deadline=deadline, clock=clock)
+    assert isinstance(window, CheckedObjectMetadataReader)
+    listing = read_current_listing_market(window, "US")
+    if (
+        listing is None
+        or not matches_alpaca_listing_receipt(listing, session=listing.slice.session)
+        or listing.received_at > clock()
+    ):
+        return None
+    return USSecIdentityTarget(listing)
+
+
+def run_us_saved_sec_intake(
+    store: Boto3R2Store,
+    *,
+    run_created_at: datetime,
+    transport: BaseTransport,
+    clock: Callable[[], datetime],
+) -> tuple[int, dict[str, object]]:
+    """Advance SEC originals only, from the already received roster and identity."""
+    started = clock()
+    us_market_run_origin(run_created_at, started)
+    deadline = min(started + _SEC_RESUME_FILINGS_BUDGET, run_created_at + timedelta(minutes=80))
+    report: dict[str, object] = {"scope": "acquire-sec-saved"}
+    if started >= deadline:
+        return 1, {**report, "sec_filings": {"status": "budget_exhausted"}}
+    try:
+        target = _saved_sec_identity_target(store, deadline=deadline, clock=clock)
+    except AcquisitionDeadlineExceeded:
+        return 1, {**report, "sec_filings": {"status": "budget_exhausted"}}
+    if target is None:
+        return 1, {**report, "sec_filings": {"status": "current_targets_unavailable"}}
+    report["listing_session"] = target.listing.slice.session.isoformat()
+    filing_started = clock()
+    report["filing_budget_ms"] = max(0, (deadline - filing_started) // timedelta(milliseconds=1))
+    elapsed_ms: dict[str, int] = {}
+    source = USSecDailySource(
+        store, USSecSourceConfig(contact_email=_SEC_CONTACT_EMAIL), transport, clock=clock
+    )
+    try:
+        with _time_sec_phase(elapsed_ms, "filing_acquisition"):
+            filings = _advance_sec_filings(
+                source, target=target, deadline=deadline, clock=clock, exact_listing=True
+            )
+    except (Exception, R2OperationStopped) as error:
+        filings = {"status": "unavailable:" + type(error).__name__}
+    report["sec_filings"] = filings
+    report["elapsed_ms"] = elapsed_ms
+    return int(filings["status"] != "checked"), report
+
+
 def run_us_named_sec_research(
     store: Boto3R2Store,
     *,
@@ -661,14 +722,8 @@ def run_us_named_sec_research(
             }
         }
     request = read_research_request(store, request_digest, today=started.astimezone(_NY).date())
-    window = sec_store_within(store, deadline=deadline, clock=clock)
-    assert isinstance(window, CheckedObjectMetadataReader)
-    listing = read_current_listing_market(window, "US")
-    if (
-        listing is None
-        or not matches_alpaca_listing_receipt(listing, session=listing.slice.session)
-        or listing.received_at > clock()
-    ):
+    target = _saved_sec_identity_target(store, deadline=deadline, clock=clock)
+    if target is None:
         return 1, {
             "sec_filings": {
                 "status": "current_targets_unavailable",
@@ -680,7 +735,7 @@ def run_us_named_sec_research(
     )
     filings = _advance_sec_filings(
         source,
-        target=USSecIdentityTarget(listing),
+        target=target,
         deadline=deadline,
         clock=clock,
         research_listing=(request.venue, request.ticker),
@@ -974,11 +1029,13 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-created-at", required=True, type=datetime.fromisoformat)
     parser.add_argument("--event", required=True, choices=("schedule", "workflow_dispatch"))
-    parser.add_argument("--scope", choices=("acquire", "prepare-saved"), default="acquire")
+    parser.add_argument(
+        "--scope", choices=("acquire", "prepare-saved", "acquire-sec-saved"), default="acquire"
+    )
     args = parser.parse_args(argv)
     digest = os.environ.get("SEC_RESEARCH_REQUEST")
-    if args.scope == "prepare-saved" and (args.event != "workflow_dispatch" or digest):
-        parser.error("prepare-saved requires manual dispatch without a research request")
+    if args.scope != "acquire" and (args.event != "workflow_dispatch" or digest):
+        parser.error(f"{args.scope} requires manual dispatch without a research request")
     if digest and args.event != "workflow_dispatch":
         parser.error("named SEC research requires manual dispatch")
     try:
@@ -990,18 +1047,23 @@ def main(
                 )
             print(json.dumps(report, sort_keys=True))
             return code
-        if digest:
+        if digest or args.scope == "acquire-sec-saved":
             with (
                 closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
                 HTTPTransport(trust_env=False, retries=0) as transport,
             ):
-                code, report = run_us_named_sec_research(
-                    store,
-                    run_created_at=args.run_created_at,
-                    request_digest=digest,
-                    transport=transport,
-                    clock=_now,
-                )
+                if digest:
+                    code, report = run_us_named_sec_research(
+                        store,
+                        run_created_at=args.run_created_at,
+                        request_digest=digest,
+                        transport=transport,
+                        clock=_now,
+                    )
+                else:
+                    code, report = run_us_saved_sec_intake(
+                        store, run_created_at=args.run_created_at, transport=transport, clock=_now
+                    )
             print(json.dumps(report, sort_keys=True))
             return code
         credentials = alpaca_paper_credentials_from_env()

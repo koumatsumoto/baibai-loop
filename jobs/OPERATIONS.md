@@ -142,6 +142,8 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 保存済みの原本だけで財務解析を更新する必要がある場合は、同じ米国入力workflowを手動で `-f scope=prepare-saved` として起動できる（定期・入力なしは従来の取得）。`research_request` とは併用しない。現在の保存済みsplitと同一SHA・同一立会/対象範囲の無調整SIP原本、および調査時刻までのSEC原本を固定し、外部APIへの再照会なしで財務準備を行う。原本・価格・受領時刻は書き換えない。原本再読の欠け・対象不一致・時間切れ・競合では新たな組を成功扱いしない。完全な再読と条件付き保存の確認が必要（全銘柄の資料が揃うという意味ではない）。新しい調査締切・準備時刻は実際の処理時刻で、原本の受領時刻や株価日付とは区別する。準備後のRunsへの採用は上記3と同じく別の共通日次で確認する。
 
+保存済みの米国銘柄一覧とその同一立会日・対象SHAの検証済みSEC identityがあり、未取得の提出原本を進める必要だけがある場合は、同じ米国入力workflowを手動で `-f scope=acquire-sec-saved` として起動できる。日次と同じwriter queue・最大64枠・既存の手動再開2分の取得時間（確認済み原本を保存する時間を含む）、同じEDGAR index・未処理提出・未検査issuerの計画を使う。一覧とidentityの一致または照合対象を確認できなければ、外部再取得や既存pendingの再計画をしない。現在NY立会の暦・日足・Alpaca一覧・SEC identity全体の取得、財務準備・Runs反映はしない。個別`research_request`とは併用しない。`listing_session`は保存済み一覧の立会日であり終値日・最新開示日ではない。`sec_filings.status=checked`でも全件完了ではなく、`attempted/ready`・理由・`filing_budget_ms/elapsed_ms`と実際のcheckpoint受領で判断する（未検査issuerに対象提出がなければattemptedに数えない）。新原本が実際に増えて既存準備の入力が変わった場合だけ、必要な財務準備と採用を上記の既存ownerでまとめる。通常の日次と同時起動したり計測だけの再実行をしない。
+
 取得と統合が別runなら、それぞれの対象attemptを確認する。取得側では立会日と受領件数、統合側では実際に採用した組を照合する。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 
 **同一記号の別証券への再利用が公式に確認された場合**に限り、[Nasdaq ECA/DTNの受領](src/baibai_jobs/acquisition/us_history_boundaries.py)を手動で追加できる。公式文書が旧記号の履歴を継承しないと明示し、ECAの旧新証券と実効立会が一致する組だけを対象とする。原文HTMLを取得し、実受領時刻、HTTP応答200、URL、本文SHA-256とローカルファイル名を `dtn` / `eca` の各レコード（`received_at`, `http_status`, `url`, `sha256`, `file`）に記録する。現在の無調整SIP原本と対応するAlpaca一覧の固定受領をそのまま用い、次のコマンドで受領・照合結果を確認する。

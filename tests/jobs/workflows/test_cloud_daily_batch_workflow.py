@@ -532,16 +532,22 @@ def test_only_standalone_us_recovery_accepts_a_private_research_reference(us_wor
     assert named["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
     saved = next(step for step in job["steps"] if "--scope prepare-saved" in step.get("run", ""))
     assert saved["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
+    intake = next(
+        step for step in job["steps"] if "--scope acquire-sec-saved" in step.get("run", "")
+    )
+    assert intake["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
     for event, scope, digest, selected in (
         ("schedule", "", "", step),
         ("workflow_dispatch", "acquire", "", step),
         ("workflow_dispatch", "acquire", "digest", named),
         ("workflow_dispatch", "prepare-saved", "", saved),
         ("workflow_dispatch", "prepare-saved", "digest", saved),  # CLI rejects before opening I/O.
+        ("workflow_dispatch", "acquire-sec-saved", "", intake),
+        ("workflow_dispatch", "acquire-sec-saved", "digest", intake),  # Same CLI rejection.
     ):
         assert [
             candidate
-            for candidate in (step, named, saved)
+            for candidate in (step, named, saved, intake)
             if _admits(
                 candidate["if"],
                 event=event,
@@ -581,8 +587,15 @@ def test_only_us_input_steps_receive_their_required_secrets(workflow, us_workflo
     assert "secrets." not in str([containing.get("env", {}), job.get("env", {})])
     r2_secrets = {"R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"}
     acquisition_secrets = r2_secrets | {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
-    saved_steps = [step for step in job["steps"] if "--scope prepare-saved" in step.get("run", "")]
-    assert len(saved_steps) == int(entry == "standalone")
+    saved_steps = [
+        step
+        for step in job["steps"]
+        if any(
+            scope in step.get("run", "")
+            for scope in ("--scope prepare-saved", "--scope acquire-sec-saved")
+        )
+    ]
+    assert len(saved_steps) == 2 * int(entry == "standalone")
     for step in job["steps"]:
         if step.get("id") == "us-market-inputs":
             expected = acquisition_secrets

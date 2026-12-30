@@ -89,7 +89,8 @@ def configured(monkeypatch):
             calls.append(("identity", target, deadline))
             return "partial"
 
-        def advance_periodic_filings(self, target, *, deadline, max_filings):
+        def advance_periodic_filings(self, target, *, deadline, max_filings, exact_listing=False):
+            assert not exact_listing
             current = read_current_listing_master(self.store)["US"]
             saved = read_alpaca_sip_day(self.store, session=_FRI)
             assert current.slice.session == _MON
@@ -659,8 +660,15 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     if busy or injected == "expired_before_pin":
         advance = USSecDailySource.advance_periodic_filings
 
-        def slow_filings(self, target, *, deadline, max_filings):
-            result = advance(self, target, deadline=deadline, max_filings=max_filings)
+        def slow_filings(self, target, *, deadline, max_filings, exact_listing=False):
+            assert not exact_listing
+            result = advance(
+                self,
+                target,
+                deadline=deadline,
+                max_filings=max_filings,
+                exact_listing=exact_listing,
+            )
             assert deadline == _MON_ORIGIN + timedelta(minutes=5)
             clock[0] = (
                 deadline - timedelta(seconds=1) if busy else _MON_ORIGIN + timedelta(minutes=20)
@@ -835,9 +843,12 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     real_acquire = USSecDailySource.advance_periodic_filings
     real_replay = us_market_daily.read_fixed_us_sec_financial
 
-    def simulate_filings(self, target, *, deadline, max_filings):
+    def simulate_filings(self, target, *, deadline, max_filings, exact_listing=False):
+        assert not exact_listing
         attempts.append(("filings", deadline))
-        result = real_acquire(self, target, deadline=deadline, max_filings=max_filings)
+        result = real_acquire(
+            self, target, deadline=deadline, max_filings=max_filings, exact_listing=exact_listing
+        )
         if mode in {"scheduled", "manual", "late_replay"}:
             # Model the observed acquisition demand, still fenced by the caller's deadline.
             clock[0] = min(retry + timedelta(milliseconds=256_317), deadline)
@@ -1262,10 +1273,13 @@ def test_manual_saved_prepare_replays_only_exact_retained_inputs(
                 assert raw_key not in store.get_keys
 
 
+@pytest.mark.parametrize("scope", ["prepare-saved", "acquire-sec-saved"])
 @pytest.mark.parametrize(
     ("event", "named_request"), [("schedule", ""), ("workflow_dispatch", "named")]
 )
-def test_saved_prepare_requires_manual_without_named_request(monkeypatch, event, named_request):
+def test_saved_scope_requires_manual_without_named_request(
+    monkeypatch, event, named_request, scope
+):
     def forbidden(*args, **kwargs):
         pytest.fail("invalid mode must not open a provider or store")
 
@@ -1276,7 +1290,7 @@ def test_saved_prepare_requires_manual_without_named_request(monkeypatch, event,
         us_market_daily.main(
             [
                 "--scope",
-                "prepare-saved",
+                scope,
                 "--event",
                 event,
                 "--run-created-at",
@@ -1284,3 +1298,101 @@ def test_saved_prepare_requires_manual_without_named_request(monkeypatch, event,
             ]
         )
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("case", ["matched", "missing", "budget", "denied"])
+def test_manual_saved_sec_scope_advances_only_the_exact_saved_identity(run, monkeypatch, case):
+    def forbidden(*args, **kwargs):
+        pytest.fail("saved SEC intake must not acquire market inputs or prepare finance")
+
+    for name in (
+        "alpaca_paper_credentials_from_env",
+        "run_us_market_daily",
+        "run_us_saved_financial",
+        "_prepare_sec_financial",
+    ):
+        monkeypatch.setattr(us_market_daily, name, forbidden)
+    monkeypatch.delenv("SEC_RESEARCH_REQUEST", raising=False)
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    archive = []
+    before = {}
+
+    def seed(store):
+        if case != "missing":
+            wire = _seed_received_sec_archive(store)
+            if case == "denied":
+                wire.fail_cover = _ACC_A
+                wire.fail_cover_status = 403
+            archive.append(wire)
+        # Existing unrelated inputs are deliberately unreadable. The saved SEC
+        # route must not reopen, replace or prepare any of them.
+        for key in (
+            PREFIX + _FRI.isoformat() + ".json",
+            SPLIT_CURRENT_KEY,
+            CURRENT_PREPARED_US_FINANCIAL_KEY,
+        ):
+            store.store_object(key, b"unrelated market bytes")
+        before["checkpoint"] = read_sec_intake_current(store)
+        before["requests"] = list(archive[0].starts) if archive else []
+        before["fixed"] = {
+            key: value.body
+            for key, value in store.values.items()
+            if key != SEC_INTAKE_CURRENT_KEY and not key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+        }
+        store.put_keys.clear()
+        store.get_keys.clear()
+        store.head_keys.clear()
+
+    code, report, calls, store = run(
+        event="workflow_dispatch",
+        scope="acquire-sec-saved",
+        origin=_MON_ORIGIN - timedelta(minutes=81) if case == "budget" else None,
+        assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
+        seed_sec=seed,
+        sec_reply=lambda req, _: archive[0].request(req) if archive else forbidden(req),
+    )
+    assert calls == []
+    assert report["scope"] == "acquire-sec-saved"
+    assert not any(
+        key.startswith(PREFIX) or key in {SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY}
+        for key in (*store.get_keys, *store.head_keys)
+    )
+    assert {
+        key: value.body
+        for key, value in store.values.items()
+        if key != SEC_INTAKE_CURRENT_KEY and not key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+    } == before["fixed"]
+    assert not store.delete_keys
+    assert all(
+        key == SEC_INTAKE_CURRENT_KEY or key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+        for key in store.put_keys
+    )
+    filings = report["sec_filings"]
+    if case in {"matched", "denied"}:
+        assert code == 0
+        assert report["listing_session"] == _WED.isoformat()
+        assert report["filing_budget_ms"] == 120_000
+        assert set(report["elapsed_ms"]) == {"filing_acquisition"}
+        assert filings["status"] == "checked"
+        assert filings["attempted"] == 1
+        assert filings["ready"] == int(case == "matched")
+        after = read_sec_intake_current(store)
+        assert after.checkpoint.identity == before["checkpoint"].checkpoint.identity
+        if case == "denied":
+            assert filings["cover_unavailable"] == 1
+            assert (_CIK, _ACC_A) in after.checkpoint.pending
+        else:
+            assert after.checkpoint.issuers[_CIK].filings[_ACC_A].acquisition == "ready"
+        requests = archive[0].starts[len(before["requests"]) :]
+        assert SEC_TICKER_EXCHANGE_URL not in requests
+        assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == 1
+    else:
+        assert code == 1
+        assert filings["status"] == (
+            "budget_exhausted" if case == "budget" else "current_sec_identity_unavailable"
+        )
+        assert not store.put_keys
+        assert read_sec_intake_current(store) == before["checkpoint"]
+        if archive:
+            assert archive[0].starts == before["requests"]
+    assert not any(value in json.dumps(report) for value in ("GOOG", _CIK, _ACC_A))

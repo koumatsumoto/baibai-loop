@@ -8,13 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "Acquire sources normally, or prepare finance from saved originals only"
+        description: "Acquire normally, prepare saved finance, or acquire SEC from saved identity"
         required: true
         default: acquire
         type: choice
         options:
           - acquire
           - prepare-saved
+          - acquire-sec-saved
       research_request:
         description: "Optional private research request SHA-256: acquire only one issuer’s latest SEC filing"
         required: false
@@ -88,3 +89,15 @@ jobs:
         run: >-
           uv run --offline --no-sync python -m baibai_jobs.integration.us_market_daily
           --run-created-at "$RUN_CREATED_AT" --event "$GITHUB_EVENT_NAME" --scope prepare-saved
+
+      - name: Advance SEC from saved identity
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'acquire-sec-saved' }}
+        env:
+          SEC_RESEARCH_REQUEST: ${{ inputs.research_request }}
+          RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: >-
+          uv run --offline --no-sync python -m baibai_jobs.integration.us_market_daily
+          --run-created-at "$RUN_CREATED_AT" --event "$GITHUB_EVENT_NAME" --scope acquire-sec-saved
