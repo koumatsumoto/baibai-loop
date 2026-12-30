@@ -109,6 +109,18 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
     ("source_id", "series_id", "frequency", "cells"),
     [
         (
+            "fred-cdsp",
+            "CDSP",
+            "quarterly",
+            [
+                ("2005-01-01", "7.303833"),
+                ("2019-10-01", "5.809377"),
+                ("2025-07-01", "5.328281"),
+                ("2026-04-01", "5.215161"),
+                ("2026-07-01", "5.246534"),
+            ],
+        ),
+        (
             "fred-drblacbs",
             "DRBLACBS",
             "quarterly",
