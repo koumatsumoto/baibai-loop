@@ -37,7 +37,10 @@ from baibai_engine.investment_judgment.stock_assessment.owner_cash_stress_compar
     OwnerCashStressComparisonInput,
     compare_owner_cash_stresses,
 )
-from baibai_engine.investment_judgment.stock_assessment.scenario import proportional_fee_factors
+from baibai_engine.investment_judgment.stock_assessment.scenario import (
+    d0_yen_cash_sensitivity,
+    proportional_fee_factors,
+)
 from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
 from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.primitives.numbers import finite_decimal
@@ -222,11 +225,16 @@ def _opportunity_fees(
             if yen_cash_return is not None:
                 # Fixed USD entry and D0 sale only. The explicit rate ratio
                 # may include FX costs; do not convert interim distributions.
-                row["minimum_effective_jpy_per_usd_exit_entry_ratio_to_match_yen_cash"] = (
-                    str(outlay * (1 + yen_cash_return) / net_sale) if net_sale else None
+                minimum_ratio, yen_return = d0_yen_cash_sensitivity(
+                    base_net_usd=outlay,
+                    terminal_net_usd=net_sale,
+                    yen_cash_period_return=yen_cash_return,
+                    effective_jpy_per_usd_ratio=fx_ratio,
                 )
-                if fx_ratio is not None:
-                    yen_return = net_sale * fx_ratio / outlay - 1
+                row["minimum_effective_jpy_per_usd_exit_entry_ratio_to_match_yen_cash"] = (
+                    str(minimum_ratio) if minimum_ratio is not None else None
+                )
+                if yen_return is not None:
                     row["d0_yen_return_fraction_after_fees"] = str(yen_return)
                     row["d0_yen_return_fraction_vs_cash"] = str(yen_return - yen_cash_return)
             scenarios.append(row)
