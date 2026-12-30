@@ -83,31 +83,29 @@ def _is_current_source_plan(plan: RunPlan) -> bool:
     return len(plan.sources) == 1 and plan.sources[0] in SOURCES
 
 
+def _existing_ready_reference(
+    key: str, value: dict[str, object], saved: SavedObject
+) -> dict[str, str]:
+    previous = json.loads(saved.payload)
+    previous.pop("created_at")
+    if json.dumps(previous, sort_keys=True) != json.dumps(value, sort_keys=True):
+        raise ValueError("external ready identity has different stage content")
+    return {"key": key, "sha256": hashlib.sha256(saved.payload).hexdigest()}
+
+
 def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
     plan = item.plan
     if not _is_current_source_plan(plan):
         raise ValueError("only a current external assessment source can enter integration")
     stages = []
-    acknowledged, confirmed_stages = (
-        _acknowledged_bundles(store, plan) if item.cumulative else ({}, {})
-    )
+    serialized = []
     for index, (stage, _) in sorted(item.stages.items()):
-        if item.cumulative:
-            for key in stage.raw_bundle_keys:
-                if key not in acknowledged:
-                    verify_retained_raw_bundle(store, key)
         payload = stage_bytes(plan, stage)
         digest = hashlib.sha256(payload).hexdigest()
         key = prefix(plan.run_id) + f"/confirmed-stages/{digest}.json"
-        # Reuse the immutable object read while validating an ACK in this invocation.
-        confirmed = confirmed_stages.get(key)
-        saved = confirmed[1] if confirmed is not None else read_write_once_private(store, key)
-        if saved is None:
-            put_private(store, key, payload, previous_etag=None)
-        elif saved.payload != payload:
-            raise LakePublishError("confirmed external stage identity conflicts")
         stages.append({"index": index, "key": key, "sha256": digest})
-    value = {
+        serialized.append((stage, key, payload))
+    value: dict[str, object] = {
         "run_id": plan.run_id,
         "source": plan.sources[0],
         "plan_sha256": plan.plan_sha256,
@@ -118,17 +116,57 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
         value["mode"] = "cumulative-v1"
     identity = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
     key = prefix(plan.run_id) + f"/ready-{identity}.json"
-    saved = read_write_once_private(store, key)
-    if saved is None:
-        value["created_at"] = datetime.now(UTC).isoformat()
-        saved = put_private(
-            store, key, json.dumps(value, sort_keys=True).encode(), previous_etag=None
+    states = cast("dict[str, int]", item.accounting["state_counts"])
+    if (
+        item.cumulative
+        and not item.confirmed_partial
+        and states["failure"] == states["unattempted"] == 0
+    ):
+        root = prefix(plan.run_id) + "/"
+        markers = {
+            marker
+            for marker, _ in store.iter_objects(root)
+            if marker.startswith((root + "ready-", root + "ack-"))
+            or marker == root + "published.json"
+        }
+        if (
+            len(markers) == 2
+            and key in markers
+            and any(marker.startswith(root + "ack-") for marker in markers)
+        ):
+            saved = read_write_once_private(store, key)
+            if saved is not None:
+                reference = _existing_ready_reference(key, value, saved)
+                if markers == {key, acknowledgement_key(plan, reference)}:
+                    ack = read_acknowledgement(store, item, reference)
+                    if ack is not None:
+                        _, complete = _acknowledged_bundle_receipts(item, ack)
+                        if complete:
+                            # 同じ完全受領済み集合の正本読戻し証明。原本を新たに使わない。
+                            return reference
+
+    acknowledged, confirmed_stages = (
+        _acknowledged_bundles(store, plan) if item.cumulative else ({}, {})
+    )
+    for stage, confirmed_key, payload in serialized:
+        if item.cumulative:
+            for bundle in stage.raw_bundle_keys:
+                if bundle not in acknowledged:
+                    verify_retained_raw_bundle(store, bundle)
+        # Reuse the immutable object read while validating an ACK in this invocation.
+        confirmed = confirmed_stages.get(confirmed_key)
+        saved = (
+            confirmed[1] if confirmed is not None else read_write_once_private(store, confirmed_key)
         )
-    else:
-        previous = json.loads(saved.payload)
-        previous.pop("created_at")
-        if previous != value:
-            raise ValueError("external ready identity has different stage content")
+        if saved is None:
+            put_private(store, confirmed_key, payload, previous_etag=None)
+        elif saved.payload != payload:
+            raise LakePublishError("confirmed external stage identity conflicts")
+    saved = read_write_once_private(store, key)
+    if saved is not None:
+        return _existing_ready_reference(key, value, saved)
+    value["created_at"] = datetime.now(UTC).isoformat()
+    saved = put_private(store, key, json.dumps(value, sort_keys=True).encode(), previous_etag=None)
     return {"key": key, "sha256": hashlib.sha256(saved.payload).hexdigest()}
 
 
@@ -393,6 +431,18 @@ def acknowledged_bundles(
     return bundles
 
 
+def _acknowledged_bundle_receipts(
+    item: PreparedPlan, ack: dict[str, object]
+) -> tuple[dict[str, dict[str, str]], bool]:
+    allowed = {bundle for stage, _ in item.stages.values() for bundle in stage.raw_bundle_keys}
+    receipts = ack.get("bundle_receipts", {})
+    if not isinstance(receipts, dict) or not receipts.keys() <= allowed:
+        raise ValueError("external acknowledgement raw scope changed")
+    if any(not isinstance(identities, dict) or not identities for identities in receipts.values()):
+        raise ValueError("external acknowledgement requires exact raw receipt identities")
+    return cast("dict[str, dict[str, str]]", receipts), receipts.keys() == allowed
+
+
 def _acknowledged_bundles(
     store: ReceiptStore,
     plan: RunPlan,
@@ -423,13 +473,8 @@ def _acknowledged_bundles(
         if require_cumulative_ready and not item.cumulative:
             raise ValueError("external acknowledgement requires a cumulative ready selection")
         ack = _validate_acknowledgement(plan, reference, value, item)
-        allowed = {bundle for stage, _ in item.stages.values() for bundle in stage.raw_bundle_keys}
-        receipts = ack.get("bundle_receipts", {})
-        if not isinstance(receipts, dict) or not receipts.keys() <= allowed:
-            raise ValueError("external acknowledgement raw scope changed")
+        receipts, _ = _acknowledged_bundle_receipts(item, ack)
         for bundle, identities in receipts.items():
-            if not isinstance(identities, dict) or not identities:
-                raise ValueError("external acknowledgement requires exact raw receipt identities")
             if bundle in bundles and bundles[bundle] != identities:
                 raise ValueError("acknowledged raw receipt identities conflict")
             bundles[bundle] = identities
