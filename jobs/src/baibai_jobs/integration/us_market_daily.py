@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, time, timedelta
@@ -461,26 +462,21 @@ def _advance_sec_filings(
         status = "current_sec_identity_unavailable"
     else:
         status = "checked"
+    counts: Counter[str] = Counter(result.outcomes.values())
+    missing_facts = counts.pop("companyfacts_unavailable", 0)
     report: dict[str, object] = {
         "status": status,
         "attempted": len(result.outcomes),
-        "ready": sum(outcome == "ready" for outcome in result.outcomes.values()),
+        "ready": counts.pop("ready", 0),
+        **counts,
     }
-    missing_facts = sum(
-        outcome == "companyfacts_unavailable" for outcome in result.outcomes.values()
-    )
     if missing_facts:
-        # Report only counts; issuer IDs, receipt payloads and URLs stay private.
+        # A verified envelope without the filing is distinct from an unverified fetch.
         no_matching_row = len(result.companyfacts_no_matching_row)
         report["companyfacts"] = {
             "no_matching_row": no_matching_row,
             "not_verified": missing_facts - no_matching_row,
         }
-    unreadable = sum(
-        outcome == "retained_original_not_verified" for outcome in result.outcomes.values()
-    )
-    if unreadable:
-        report["retained_original_not_verified"] = unreadable
     if research_listing is not None:
         report["research_latest"] = result.research_latest or "request_window_closed"
     if result.discovery_status is not None:

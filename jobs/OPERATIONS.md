@@ -126,6 +126,8 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 個別取得の完了は `sec_filings.research_latest` で確認する。`ready` は今回完了、`already_saved` は同じ提出の完了記録あり。それ以外は非ゼロ終了となる。`no_eligible_filing` は最新決算期で対象を1件に確定できなかった結果で、過去の決算期への切替や開示なしを意味しない。必要な提出がこの経路の対象外なら、[保存済み原本またはSECの原典を読む](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。この経路はL1原本の取得であり、市場全体の財務準備・Runsへの採用・銘柄評価配信は行わない。
 
+日次の `sec_filings.attempted` は今回結果の出た提出の件数で、発行体数やHTTP要求数ではない。`ready` が0でも、訂正原本を取得できた場合（`amendment_originals`）と、比較に必要な原本が足りない場合は分けて読む。提出情報・番号の未確認なら発行体の提出一覧を、索引・本文の不足ならその提出の原本を確認する。
+
 `companyfacts_unavailable`（当期のCompanyFacts未確認）や `preceding_10k_unavailable`（直前の10-Kの索引・対応する数値などが未確認）でも、当期の本文は保存できていることがある。再実行の前に[保存済みの提出原本](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)を確認する。調査締切までに受領した同じ提出番号・期末の本文を読めれば、それだけを目的に再取得しない。機械比較用の不足は取得待ちのまま残る。
 
 定時が遅れても初回の実際の作成時刻を使い、過去の定期枠の取り逃しは補ったとみなさない。作成からNY日付が1日変わった場合も価格対象は元の立会のまま。次の立会の銘柄一覧・SEC発行体情報は新規取得しない。2日以上過ぎた実行は取得前に `run_origin_expired` で停止する。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
