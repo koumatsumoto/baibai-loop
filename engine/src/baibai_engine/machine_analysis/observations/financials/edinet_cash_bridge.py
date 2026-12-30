@@ -452,6 +452,26 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "jppfs_cor:PaymentsFromChangesInOwnershipInterestsInSubsidiaries"
         "ThatDoNotResultInChangeInScopeOfConsolidationFinCF"
     ): ("Japan GAAP", "subsidiary_shares_acquired_without_scope_change", "financing"),
+    "jppfs_cor:PaymentsForGuaranteeDepositsInvCF": (
+        "Japan GAAP",
+        "guarantee_deposit_payment",
+        "investing",
+    ),
+    "jppfs_cor:ProceedsFromCollectionOfGuaranteeDepositsInvCF": (
+        "Japan GAAP",
+        "guarantee_deposit_collection",
+        "investing",
+    ),
+    "jppfs_cor:PaymentsForLeaseAndGuaranteeDepositsInvCF": (
+        "Japan GAAP",
+        "lease_and_guarantee_deposit_payment",
+        "investing",
+    ),
+    "jppfs_cor:ProceedsFromCollectionOfLeaseAndGuaranteeDepositsInvCF": (
+        "Japan GAAP",
+        "lease_and_guarantee_deposit_collection",
+        "investing",
+    ),
     "jppfs_cor:RedemptionOfBondsFinCF": ("Japan GAAP", "bond_redemption", "financing"),
     "jppfs_cor:ProceedsFromLongTermLoansPayableFinCF": (
         "Japan GAAP",
