@@ -123,6 +123,7 @@ def _financial_input(
         for tag, values in (
             ("PaymentsToAcquireOtherProductiveAssets", (7, 5)),
             ("PaymentsToDevelopSoftware", (2, 1)),
+            ("ShareBasedCompensation", (21, 23)),
         ):
             concepts[tag] = {
                 "units": {
@@ -426,6 +427,14 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     rows = {row["metric"]: row for row in payload["issuer_observations"]["periodic"]}
     assert rows["software_development_cash_paid"]["current"]["amount"] == "2"
     assert rows["software_development_cash_paid"]["prior"]["amount"] == "1"
+    compensation = rows["share_based_compensation_non_cash"]
+    assert compensation["basis"] == "year_to_date"
+    assert (compensation["current"]["amount"], compensation["prior"]["amount"]) == ("21", "23")
+    assert compensation["current"]["concept"] == "us-gaap:ShareBasedCompensation"
+    assert (
+        compensation["current"]["companyfacts_receipt_id"]
+        == rows["operating_cash_flow"]["current"]["companyfacts_receipt_id"]
+    )
     notes = reported_issuer_cash_notes(payload)
     software_key = "reported_software_development_cash_facts"
     assert set(notes) == {
