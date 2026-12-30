@@ -20,6 +20,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecFiscalQuarterInput,
     SecFiscalYearInput,
+    observe_sec_issuer_financials,
+    with_preceding_annual_cash,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_operands import (
     SecParentEquity,
@@ -206,6 +208,87 @@ def test_quarter_and_ytd_replay_against_one_exact_preceding_full_year(monkeypatc
     assert (
         ttm.current_ytd.filing.accession == ttm.prior_ytd.filing.accession == quarter[0].accession
     )
+
+
+def test_preceding_annual_cash_uses_the_same_once_decoded_source_without_changing_current_facts(
+    monkeypatch,
+):
+    read = Mock(wraps=sec_companyfacts._read_companyfacts)
+    monkeypatch.setattr(sec_companyfacts, "_read_companyfacts", read)
+    quarter, annual, rows = _packet()
+    annual_rows, ytd_rows = rows[:2], rows[-2:]
+    other = {
+        tag: {
+            "units": {
+                "USD": [
+                    {**point, "val": value} for point, value in zip(points, values, strict=True)
+                ]
+            }
+        }
+        for tag, points, values in (
+            ("Revenues", rows, (1000, 900, 250, 200, 800, 700)),
+            (
+                "NetCashProvidedByUsedInOperatingActivities",
+                [*annual_rows, *ytd_rows],
+                (100, 90, -5, 25),
+            ),
+            (
+                "PaymentsToAcquirePropertyPlantAndEquipment",
+                [*annual_rows, ytd_rows[1]],
+                (20, 10, 8),
+            ),
+            ("ShareBasedCompensation", annual_rows, (70, 65)),
+        )
+    }
+    other["CashAndCashEquivalentsAtCarryingValue"] = {
+        "units": {
+            "USD": [
+                {"accn": quarter[0].accession, "form": "10-Q", "end": str(_QUARTER_END), "val": 42},
+                {"accn": annual[0].accession, "form": "10-K", "end": str(_ANNUAL_END), "val": 100},
+            ]
+        }
+    }
+    selected = _select((annual, quarter), rows, other_facts=other)
+    assert selected is not None
+    periodic, year = selected.periodic, selected.preceding_year
+    assert isinstance(periodic, SecFiscalQuarterInput)
+    assert year is not None
+    (issuer,) = observe_sec_issuer_financials((), {_CIK: periodic}, cutoff=_CUTOFF)
+    observed = with_preceding_annual_cash(issuer, periodic, year, cutoff=_CUTOFF)
+    assert replace(observed, preceding_annual_cash=None) == issuer
+    assert observed.periodic_accession == quarter[0].accession
+    assert observed.reported_balance_facts.measurement_date == _QUARTER_END
+    assert observed.reported_balance_facts.facts[0].amount == 42
+    comparisons = observed.preceding_annual_cash
+    assert comparisons is not None
+    assert {row.metric: (row.current.amount, row.prior.amount) for row in comparisons} == {
+        "revenue": (1000, 900),
+        "operating_cash_flow": (100, 90),
+        "ppe_cash_paid": (20, 10),
+        "share_based_compensation_non_cash": (70, 65),
+    }
+    for row in comparisons:
+        assert row.basis == "annual"
+        assert row.current_period.end == _ANNUAL_END
+        assert row.current.filing.accession == row.prior.filing.accession == annual[0].accession
+        assert row.current.companyfacts_body_sha256 == periodic.capture.body_sha256
+    assert read.call_count == 1
+
+    for invalid in (
+        None,
+        replace(year, capture=replace(year.capture, receipt_id="different:receipt")),
+        replace(year, publicly_observed_by=None),
+        replace(year, filing=replace(year.filing, accepted_at=periodic.filing.accepted_at)),
+        replace(year, current_year=SecReportedDuration(date(2025, 1, 1), date(2025, 12, 30))),
+    ):
+        assert with_preceding_annual_cash(issuer, periodic, invalid, cutoff=_CUTOFF) == issuer
+    assert (
+        with_preceding_annual_cash(
+            issuer, periodic, year, cutoff=periodic.capture.received_at - timedelta(microseconds=1)
+        )
+        == issuer
+    )
+    assert read.call_count == 1
 
 
 def test_original_annual_itself_uses_the_adjacent_comparative_not_an_older_third_year():

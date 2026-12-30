@@ -22,7 +22,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v21"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v22"
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +171,12 @@ def project_us_listing_financials(
     # Save the observed inputs as a financial model; candidate policy is saved separately.
     omitted_issuer_fields = {
         field
-        for field in ("year_end_release", "reported_common_shares")
+        for field in (
+            "year_end_release",
+            "reported_common_shares",
+            "reported_balance_facts",
+            "preceding_annual_cash",
+        )
         if getattr(issuer, field) is None
     }
     model = GeneratedModel(

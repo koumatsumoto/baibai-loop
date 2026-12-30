@@ -107,6 +107,50 @@ class SecReportedCommonShares:
     unit: Literal["shares"] = "shares"
 
 
+type SecBalanceConcept = Literal[
+    "us-gaap:CashAndCashEquivalentsAtCarryingValue",
+    "us-gaap:LongTermDebtCurrent",
+    "us-gaap:LongTermDebtNoncurrent",
+    "us-gaap:FinanceLeaseLiabilityCurrent",
+    "us-gaap:FinanceLeaseLiabilityNoncurrent",
+    "us-gaap:OperatingLeaseLiabilityCurrent",
+    "us-gaap:OperatingLeaseLiabilityNoncurrent",
+]
+_BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
+    "us-gaap:CashAndCashEquivalentsAtCarryingValue",
+    "us-gaap:LongTermDebtCurrent",
+    "us-gaap:LongTermDebtNoncurrent",
+    "us-gaap:FinanceLeaseLiabilityCurrent",
+    "us-gaap:FinanceLeaseLiabilityNoncurrent",
+    "us-gaap:OperatingLeaseLiabilityCurrent",
+    "us-gaap:OperatingLeaseLiabilityNoncurrent",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SecReportedBalanceAmount:
+    """One directly reported USD instant amount; no alias or inferred total."""
+
+    concept: SecBalanceConcept
+    amount: Decimal
+    fact_paths: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SecReportedBalanceFacts:
+    """Separate confirmed amounts at one selected filing's report end, not net cash."""
+
+    measurement_date: date
+    filing: SecFilingWitness
+    companyfacts_receipt_id: str
+    companyfacts_received_at: datetime
+    companyfacts_body_sha256: str
+    publicly_observed_by: SecPublicFilingObservation
+    facts: tuple[SecReportedBalanceAmount, ...]
+    unit: Literal["USD"] = "USD"
+    scope: Literal["filing_entity"] = "filing_entity"
+
+
 @dataclass(frozen=True, slots=True)
 class SecRevenueAmbiguity:
     """Both native concepts match. Preserve evidence without choosing a sales measure."""
@@ -328,6 +372,57 @@ def observe_sec_reported_common_shares(
         )
     except (ValueError, ArithmeticError):
         return None
+
+
+def observe_sec_reported_balance_facts(
+    capture: SecCompanyFactsCapture,
+    filing: SecFilingWitness,
+    *,
+    expected_cik: str,
+    report_end: date,
+    cutoff: datetime,
+    publicly_observed_by: SecPublicFilingObservation | None = None,
+) -> SecReportedBalanceFacts | None:
+    """Read exact report-end concepts from the selected accepted filing only.
+
+    The concepts are independently reported amounts, not disjoint debt
+    components, available cash or a complete balance sheet. Missing/invalid
+    facts are not zero. No earlier report or duration may fill an instant.
+    """
+    try:
+        source = _pin_companyfacts(
+            capture,
+            filing,
+            issuer=_cik(expected_cik),
+            cutoff=cutoff,
+            publicly_observed_by=publicly_observed_by,
+            current_period_end=report_end,
+        )
+    except (ValueError, ArithmeticError):
+        return None
+    if isinstance(source, str) or source.publicly_observed_by is None:
+        return None
+
+    facts = []
+    for concept in _BALANCE_CONCEPTS:
+        try:
+            observed = _read_amount(source, report_end, concept)
+        except (ValueError, ArithmeticError):
+            continue
+        if isinstance(observed, str) or observed[0] < 0:
+            continue
+        facts.append(SecReportedBalanceAmount(concept, *observed))
+    if not facts:
+        return None
+    return SecReportedBalanceFacts(
+        measurement_date=report_end,
+        filing=source.filing,
+        companyfacts_receipt_id=source.capture.receipt_id,
+        companyfacts_received_at=source.received_at,
+        companyfacts_body_sha256=source.capture.body_sha256,
+        publicly_observed_by=source.publicly_observed_by,
+        facts=tuple(facts),
+    )
 
 
 def observe_sec_comparatives(
@@ -773,6 +868,7 @@ def _read_amount(
     source: _PinnedCompanyFacts,
     period: SecReportedDuration | date,
     concept: SecReportedConcept
+    | SecBalanceConcept
     | Literal[
         "us-gaap:StockholdersEquity",
         "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",

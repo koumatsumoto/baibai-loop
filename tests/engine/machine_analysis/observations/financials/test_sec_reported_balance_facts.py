@@ -1,0 +1,239 @@
+"""Reduced public balance examples with synthetic CompanyFacts receipts."""
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from json import dumps, loads
+
+import pytest
+from tests.engine.machine_analysis.observations.financials.test_sec_fiscal_observations import (
+    _ALPHABET,
+    _CUTOFF,
+    _quarter,
+    _subjects,
+)
+
+from baibai_engine.machine_analysis.observations.financials import sec_fiscal_observations
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecPublicFilingObservation,
+    SecReportedDuration,
+    observe_sec_reported_balance_facts,
+    sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalYearInput,
+    observe_sec_issuer_financials,
+)
+
+CASH = "CashAndCashEquivalentsAtCarryingValue"
+DEBT_C = "LongTermDebtCurrent"
+DEBT_NC = "LongTermDebtNoncurrent"
+FINANCE_C = "FinanceLeaseLiabilityCurrent"
+FINANCE_NC = "FinanceLeaseLiabilityNoncurrent"
+OPERATING_C = "OperatingLeaseLiabilityCurrent"
+OPERATING_NC = "OperatingLeaseLiabilityNoncurrent"
+TAGS = (CASH, DEBT_C, DEBT_NC, FINANCE_C, FINANCE_NC, OPERATING_C, OPERATING_NC)
+
+
+def _with_index(source):
+    return replace(
+        source,
+        publicly_observed_by=SecPublicFilingObservation(
+            source.filing.issuer_cik,
+            source.filing.accession,
+            _CUTOFF,
+            "public:index",
+            sec_filing_index_url(source.filing.issuer_cik, source.filing.accession),
+            source.report_end,
+        ),
+    )
+
+
+def _row(source, amount, **updates):
+    return {
+        "accn": source.filing.accession,
+        "form": source.filing.form,
+        "end": source.report_end.isoformat(),
+        "val": amount,
+        **updates,
+    }
+
+
+def _with_facts(source, rows_by_tag):
+    data = loads(source.capture.body)
+    for key, units in rows_by_tag.items():
+        data["facts"]["us-gaap"][key] = {"units": units}
+    raw = dumps(data).encode()
+    return replace(
+        source,
+        capture=replace(source.capture, body=raw, body_sha256=sha256(raw).hexdigest()),
+    )
+
+
+def _annual(period_end):
+    quarter = _quarter(_ALPHABET)
+    # Calendar annual and explicit 52-week annual use the issuer's own reported dates.
+    if period_end == date(2026, 9, 26):
+        current = SecReportedDuration(date(2025, 9, 28), period_end)
+        prior = SecReportedDuration(date(2024, 9, 29), date(2025, 9, 27))
+    else:
+        current = SecReportedDuration(date(2025, 10, 1), period_end)
+        prior = SecReportedDuration(date(2024, 10, 1), date(2025, 9, 30))
+    accepted = datetime.fromisoformat("2026-11-15T19:00:00Z")
+    filing = replace(quarter.filing, form="10-K", accepted_at=accepted, published_at=accepted)
+    raw = dumps({"cik": int(_ALPHABET), "facts": {"us-gaap": {}}}).encode()
+    capture = replace(quarter.capture, body=raw, body_sha256=sha256(raw).hexdigest())
+    return _with_index(SecFiscalYearInput(capture, filing, current, prior))
+
+
+def _observe(source, *, cutoff=_CUTOFF, expected_cik=_ALPHABET):
+    return observe_sec_reported_balance_facts(
+        source.capture,
+        source.filing,
+        expected_cik=expected_cik,
+        report_end=source.report_end,
+        cutoff=cutoff,
+        publicly_observed_by=source.publicly_observed_by,
+    )
+
+
+@pytest.mark.parametrize(
+    ("end", "amounts"),
+    [
+        # NGVC FY2026, issuer-wide exact standard facts.
+        (date(2026, 9, 30), (32076000, 58000, 1394000, 4310000, 40421000, 37925000, 236183000)),
+        # ASYS: missing long-term debt amounts are not a zero finding.
+        (date(2026, 9, 30), (83471000, None, None, 111000, 93000, 2086000, 15092000)),
+        # IMKTA: the requested cash concept is absent, although the legal filing displays cash.
+        (date(2026, 9, 26), (None, 17481301, 479808116, 891169, 1479758, 4638890, 17730097)),
+    ],
+    ids=["ngvc-seven", "asys-no-debt-concept", "imkta-no-cash-concept"],
+)
+def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end, amounts):
+    source = _annual(end)
+    source = _with_facts(
+        source,
+        {
+            tag: {
+                "USD": [
+                    _row(source, val, end=source.prior_year.end.isoformat()),
+                    _row(source, val),
+                    _row(source, val + 100, accn=f"{_ALPHABET}-26-000088", form="8-K"),
+                ]
+            }
+            for tag, val in zip(TAGS, amounts, strict=True)
+            if val is not None
+        },
+    )
+    if amounts[0] is None:
+        # IMKTA's displayed cash uses the narrower CashEquivalentsAtCarryingValue
+        # tag and the CF aggregate including restricted cash, not this exact concept.
+        source = _with_facts(
+            source,
+            {
+                tag: {"USD": [_row(source, 459257393)]}
+                for tag in (
+                    "CashEquivalentsAtCarryingValue",
+                    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+                )
+            },
+        )
+    actual = _observe(source)
+    assert actual is not None
+    assert actual.measurement_date == end
+    assert actual.filing == source.filing
+    assert actual.companyfacts_receipt_id == source.capture.receipt_id
+    assert actual.companyfacts_received_at == source.capture.received_at
+    assert actual.companyfacts_body_sha256 == source.capture.body_sha256
+    assert actual.publicly_observed_by == source.publicly_observed_by
+    assert actual.scope == "filing_entity"
+    assert actual.unit == "USD"
+    assert [(row.concept, row.amount, row.fact_paths) for row in actual.facts] == [
+        (f"us-gaap:{tag}", Decimal(val), (f"/facts/us-gaap/{tag}/units/USD/1",))
+        for tag, val in zip(TAGS, amounts, strict=True)
+        if val is not None
+    ]
+
+
+def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classes(monkeypatch):
+    source = _with_index(_quarter(_ALPHABET))
+    source = _with_facts(
+        source,
+        {
+            CASH: {"USD": [_row(source, 0), _row(source, 0)]},
+            FINANCE_NC: {"USD": [_row(source, 12.25)]},
+            DEBT_C: {"USD": [_row(source, 10), _row(source, 11)]},
+            DEBT_NC: {"USD": [_row(source, 30, start="2026-01-01")]},
+            FINANCE_C: {"USD": [_row(source, 40, end="2026-01-25")]},
+            OPERATING_C: {"EUR": [_row(source, 20)]},
+            OPERATING_NC: {"USD": [_row(source, -1)]},
+            # A near alias or a combined debt/lease concept does not fill the missing lane.
+            "LongTermDebtAndFinanceLeaseObligationsCurrent": {"USD": [_row(source, 90)]},
+            "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": {
+                "USD": [_row(source, 100)]
+            },
+        },
+    )
+    result = _observe(source)
+    assert result is not None
+    assert [(row.concept, row.amount, row.fact_paths) for row in result.facts] == [
+        (
+            "us-gaap:" + CASH,
+            Decimal(0),
+            tuple(f"/facts/us-gaap/{CASH}/units/USD/{i}" for i in (0, 1)),
+        ),
+        ("us-gaap:" + FINANCE_NC, Decimal("12.25"), (f"/facts/us-gaap/{FINANCE_NC}/units/USD/0",)),
+    ]
+    subjects = _subjects(_ALPHABET, "GOOG", "GOOGL")
+    (issuer,) = observe_sec_issuer_financials(subjects, {_ALPHABET: source}, cutoff=_CUTOFF)
+    assert issuer.symbols == ("GOOG", "GOOGL")
+    assert issuer.reported_balance_facts == result
+    assert issuer.periodic_accession == source.filing.accession
+
+    # Same source bytes and old periodic path: only the optional evidence differs.
+    monkeypatch.setattr(
+        sec_fiscal_observations, "observe_sec_reported_balance_facts", lambda *a, **k: None
+    )
+    (baseline,) = observe_sec_issuer_financials(subjects, {_ALPHABET: source}, cutoff=_CUTOFF)
+    assert replace(issuer, reported_balance_facts=None) == baseline
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"accn": f"{_ALPHABET}-26-000088", "form": "8-K"},
+        {"form": "10-K"},
+        {"end": "2026-01-25"},
+        {"start": "2026-01-01"},
+        {"val": -1},
+        {"val": None},
+        {"val": "42"},
+    ],
+)
+def test_missing_or_malformed_exact_balance_row_is_not_zero(updates):
+    source = _with_index(_quarter(_ALPHABET))
+    source = _with_facts(source, {CASH: {"USD": [_row(source, 42, **updates)]}})
+    assert _observe(source) is None
+
+
+def test_wrong_binding_or_clock_cannot_impute_report_end_balances():
+    source = _with_index(_quarter(_ALPHABET))
+    assert _observe(source) is None
+    source = _with_facts(source, {CASH: {"USD": [_row(source, 42)]}})
+    assert _observe(source) is not None
+    assert _observe(source, expected_cik="0001045810") is None
+    assert _observe(source, cutoff=_CUTOFF - timedelta(microseconds=1)) is None
+    assert _observe(replace(source, publicly_observed_by=None)) is None
+    assert (
+        _observe(
+            replace(
+                source,
+                publicly_observed_by=replace(
+                    source.publicly_observed_by, report_end=date(2026, 7, 25)
+                ),
+            )
+        )
+        is None
+    )
+    assert _observe(replace(source, capture=replace(source.capture, body_sha256="0" * 64))) is None
