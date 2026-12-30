@@ -377,6 +377,142 @@ def test_cash_period_return_requires_opportunity_fees(tmp_path, capsys):
     )
 
 
+def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(tmp_path, capsys):
+    # Synthetic USD valuation; distributions deliberately differ from D0.
+    path = tmp_path / "assessment.json"
+    authored = {
+        "market": "US",
+        "currency": "USD",
+        "ticker": "TEST",
+        "share_class": "common",
+        "quote_date": "2026-12-24",
+        "as_of": "2026-12-25",
+        "horizon_end": "2027-12-31",
+        "quote_price": "100",
+        "author": "author",
+        "conclusion": "undetermined",
+        "rationale": "test case",
+        "countercase": "test case",
+        "revisit_when": "next filing",
+        "evidence": [{"label": "fixture"}],
+        "scenarios": [
+            {"label": "usual", "terminal_value": "115", "distributions": "8"},
+            {"label": "downturn", "terminal_value": "85", "distributions": "8"},
+            {"label": "zero", "terminal_value": "0", "distributions": "100"},
+        ],
+    }
+    path.write_text(json.dumps(authored), encoding="utf-8")
+    original = path.read_bytes()
+    command = [
+        "calculate",
+        "--opportunity-fees",
+        str(path),
+        "30",
+        "30",
+        "--hypothetical-d0-entry-price",
+        "90",
+        "--cash-period-return-fraction",
+        "0.03",
+    ]
+    assert workspace_cli.main(command) == 0
+    original_stdout = capsys.readouterr().out
+    comparison = [*command, "--yen-cash-period-return-fraction", "0.006"]
+    for ratio in (None, "0.85", "1", "1.15"):
+        args = [] if ratio is None else ["--effective-jpy-per-usd-exit-entry-ratio", ratio]
+        assert workspace_cli.main([*comparison, *args]) == 0
+        output = json.loads(capsys.readouterr().out)
+        assert output.pop("yen_cash_period_return_fraction") == "0.006"
+        assert output.pop("yen_cash_d0_distributions_per_share") == "0"
+        if ratio is not None:
+            assert output.pop("effective_jpy_per_usd_exit_entry_ratio") == ratio
+        outlay = Decimal("100") * Decimal("1.003")
+        yen_cash = Decimal("0.006")
+        for row in output["scenarios"]:
+            net_sale = Decimal(row["terminal_value"]) * Decimal("0.997")
+            threshold = row.pop("minimum_effective_jpy_per_usd_exit_entry_ratio_to_match_yen_cash")
+            if net_sale:
+                assert abs(Decimal(threshold) * net_sale / outlay - 1 - yen_cash) < Decimal("1e-26")
+            else:
+                assert threshold is None
+            if ratio is None:
+                assert "d0_yen_return_fraction_after_fees" not in row
+                assert "d0_yen_return_fraction_vs_cash" not in row
+                continue
+            result = Decimal(row.pop("d0_yen_return_fraction_after_fees"))
+            expected = net_sale * Decimal(ratio) / outlay - 1
+            assert abs(result - expected) < Decimal("1e-26")
+            difference = Decimal(row.pop("d0_yen_return_fraction_vs_cash"))
+            assert abs(difference - (expected - yen_cash)) < Decimal("1e-26")
+            if not net_sale:
+                assert result == Decimal("-1")
+            if ratio == "0.85" and row["label"] == "usual":
+                assert result < 0
+                assert net_sale / outlay - 1 > Decimal("0.14")
+        # All existing USD outputs are exactly unchanged, including the separate
+        # hypothetical entry, USD cash alternative and conditional distributions.
+        assert json.dumps(output, ensure_ascii=False, indent=2) + "\n" == original_stdout
+    assert path.read_bytes() == original
+
+    for invalid in ("-1", "NaN", "Infinity"):
+        assert workspace_cli.main([*command, "--yen-cash-period-return-fraction", invalid]) == 2
+        assert capsys.readouterr().out == ""
+    for invalid in ("0", "-1", "NaN", "Infinity"):
+        assert (
+            workspace_cli.main([*comparison, "--effective-jpy-per-usd-exit-entry-ratio", invalid])
+            == 2
+        )
+        assert capsys.readouterr().out == ""
+
+    args = ["--effective-jpy-per-usd-exit-entry-ratio", "0.85"]
+    assert workspace_cli.main([*command, *args]) == 2
+    assert capsys.readouterr() == (
+        "",
+        (
+            "error: --effective-jpy-per-usd-exit-entry-ratio requires "
+            "--yen-cash-period-return-fraction\n"
+        ),
+    )
+    assert (
+        workspace_cli.main(["calculate", str(path), "--yen-cash-period-return-fraction", "0"]) == 2
+    )
+    assert capsys.readouterr() == (
+        "",
+        "error: --yen-cash-period-return-fraction requires --opportunity-fees\n",
+    )
+
+    # The original report and review continue to be verified, not recreated.
+    assessment_id = OpportunityAssessment.model_validate(authored).digest()
+    record = {
+        "assessment": authored,
+        "review": {
+            "assessment_sha256": assessment_id,
+            "reviewer": "peer",
+            "reviewed_at": "2026-12-26T00:00:00Z",
+        },
+    }
+    path.write_text(json.dumps(record), encoding="utf-8")
+    reviewed = path.read_bytes()
+    assert workspace_cli.main([*comparison, *args]) == 0
+    assert json.loads(capsys.readouterr().out)["assessment_id"] == assessment_id
+    assert path.read_bytes() == reviewed
+    record["assessment"]["quote_price"] = "101"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert workspace_cli.main([*comparison, *args]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "error: Value error, review does not match the exact assessment\n",
+    )
+
+    # The local JPY assessment does not pretend to make a USD round trip.
+    jp = {**authored, "market": "JP", "currency": "JPY", "ticker": "1234"}
+    path.write_text(json.dumps(jp), encoding="utf-8")
+    assert workspace_cli.main([*comparison, *args]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "error: yen cash FX comparison requires a US assessment in USD\n",
+    )
+
+
 def test_target_return_requires_opportunity_fees(tmp_path, capsys):
     assert (
         workspace_cli.main(
