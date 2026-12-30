@@ -323,6 +323,12 @@ sources:
     provider: fred_csv
     provider_series_id: CBBTCUSD
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=CBBTCUSD
+  fred-cdsp:
+    frequency: quarterly
+    provider: fred_csv
+    provider_series_id: CDSP
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=CDSP
+    acquisition: on_demand
   fred-ces0500000003:
     frequency: monthly
     provider: fred_csv
