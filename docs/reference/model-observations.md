@@ -105,6 +105,8 @@ EDINETの金融残高は、簿価や予想と別の出典・連結範囲で読�
 
 [CSV抽出](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_metrics/csv.py)の基準/context・0/空欄・合算/内訳を使い、本表とsegment、JP/IFRSを混ぜず、独自concept/類似名から全額を推定しない。
 
+日本基準の確定した12ヶ月年次・当期連単で従来の売上科目が存在しない場合だけ、標準の完成業務高（`jppfs_cor:ContractsCompletedRevOA`）と同じ原本・contextの経営指標等の売上高（`jpcrp_cor:NetSalesSummaryOfBusinessResults`）の正の円建て整数原値が一致する報告を売上高として採る。[2153通期p76](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100YYLT.pdf#page=76)では両原値が46,586百万円である。報告精度での一致であり未丸め額の保証ではない。既存売上の未解決・競合、他の工事科目、経営指標だけの報告、異なる期間・範囲・丸め差から全社売上を推定しない。
+
 IFRSの金利負債は、流動・非流動の社債及び借入金とリース負債が標準科目で揃う表示を採用する。両満期の借入金（社債及び借入金が優先、同科目がない場合は標準の借入金）の金額が確認でき、いずれかに正額があれば、完全4科目が揃わない場合でも同じ当期・連単・JPYの借入残高と明示リース残高を `reported_debt_lower_bound` に示す。含まれないリースやその他金融負債をゼロとせず、合算額に内訳を重ねない。未解決の合算額を借入内訳で修復せず、下限は純現金・EVの計算に使わない。これは抽出できる残高の範囲であり、全債務や普通株への分配可能資金を保証しない。
 
 日本基準のガス事業で、選択した当期の貸借対照表にある「１年以内に期限到来の固定負債」（`jppfs_cor:CurrentPortionOfNoncurrentLiabilitiesCLGAS`）は、期限での分類であって全額が金利負債とは限らない。円建ての明示0なら他科目を通常どおり扱う。それ以外では合算科目を足さず、同じ当期・連単・円建ての別科目から確かめた金利負債の正の合計だけを `reported_debt_lower_bound` に残す。下限を確かめられなければ欠測とする。下限は確定した総額ではなく、純現金・EV/EBITDAを計算する値でも、銘柄をリスクで自動除外する根拠でもない。

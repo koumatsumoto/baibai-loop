@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revis
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     CASH_MARGIN_SCOPE_UNCONFIRMED,
 )
+from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 
 _CONSOLIDATION_DEI = "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI"
 
@@ -661,3 +662,231 @@ def test_discontinued_marker_does_not_change_other_report_scopes(kind, standard,
     assert record.sales_ttm == 200
     assert record.ocf_ttm == 100
     assert CASH_MARGIN_SCOPE_UNCONFIRMED not in record.failure_reasons
+
+# Detached actual S100YYLT annual values. The completed-service line is not
+# itself proof of company-wide sales; the same-period statutory total is.
+_COMPLETED_SERVICE = (
+    "jppfs_cor:ContractsCompletedRevOA",
+    "CurrentYearDuration",
+    "連結",
+    "46586000000",
+)
+_SUMMARY_SALES = (
+    "jpcrp_cor:NetSalesSummaryOfBusinessResults",
+    "CurrentYearDuration",
+    "その他",
+    "46586000000",
+)
+_SERVICE_CASH = (
+    (
+        "jppfs_cor:NetCashProvidedByUsedInOperatingActivities",
+        "CurrentYearDuration",
+        "連結",
+        "3054000000",
+    ),
+    (
+        "jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF",
+        "CurrentYearDuration",
+        "連結",
+        "-821000000",
+    ),
+    ("jppfs_cor:PurchaseOfIntangibleAssetsInvCF", "CurrentYearDuration", "連結", "-380000000"),
+)
+_SERVICE_DEI = (
+    ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", "Japan GAAP"),
+    (_CONSOLIDATION_DEI, "FilingDateInstant", "－", "true"),
+    ("jpdei_cor:CurrentFiscalYearStartDateDEI", "FilingDateInstant", "－", "2025-06-01"),
+    ("jpdei_cor:CurrentFiscalYearEndDateDEI", "FilingDateInstant", "－", "2026-05-31"),
+    ("jpdei_cor:CurrentPeriodEndDateDEI", "FilingDateInstant", "－", "2026-05-31"),
+)
+
+
+def _completed_service_case(
+    sales_rows=(_COMPLETED_SERVICE, _SUMMARY_SALES),
+    *,
+    dei_rows=_SERVICE_DEI,
+    kind="120",
+    start=date(2025, 6, 1),
+    end=date(2026, 5, 31),
+):
+    return _parse(
+        kind,
+        [*_SERVICE_CASH, *sales_rows],
+        start=start,
+        end=end,
+        submitted="2026-08-25 15:00",
+        dei_rows=dei_rows,
+        ticker="2153",
+        doc_id="S100YYLT",
+    )
+
+
+def test_completed_service_sales_require_matching_statutory_total():
+    before = _completed_service_case(())
+    after = _completed_service_case()
+    assert before.sales_ttm is None
+    assert before.fcf_ttm == after.fcf_ttm == 1853000000
+    assert after.ocf_ttm == 3054000000
+    assert after.capex_ttm == 1201000000
+    assert after.sales_ttm == 46586000000
+    assert after.ttm_quality_p_s is TTMQuality.EXACT
+    assert "metric_unavailable:sales" not in after.failure_reasons
+
+
+@pytest.mark.parametrize(
+    "sales_rows",
+    [
+        (_COMPLETED_SERVICE,),
+        (_SUMMARY_SALES,),
+        (_COMPLETED_SERVICE, (*_SUMMARY_SALES[:3], "46586000001")),
+        (_COMPLETED_SERVICE, (*_SUMMARY_SALES[:3], "46585000000")),
+        (_COMPLETED_SERVICE, (*_SUMMARY_SALES[:3], "－")),
+        ((*_COMPLETED_SERVICE[:3], "0"), (*_SUMMARY_SALES[:3], "0")),
+        ((*_COMPLETED_SERVICE[:3], "46586000000.1"), (*_SUMMARY_SALES[:3], "46586000000.1")),
+        ((*_COMPLETED_SERVICE[:3], "9007199254740992"), (*_SUMMARY_SALES[:3], "9007199254740993")),
+        (_COMPLETED_SERVICE, (_SUMMARY_SALES[0], "Prior1YearDuration", *_SUMMARY_SALES[2:])),
+        (
+            _COMPLETED_SERVICE,
+            (_SUMMARY_SALES[0], "CurrentYearDuration_NonConsolidatedMember", *_SUMMARY_SALES[2:]),
+        ),
+        (
+            _COMPLETED_SERVICE,
+            (_SUMMARY_SALES[0], "CurrentYearDuration_SegmentMember", *_SUMMARY_SALES[2:]),
+        ),
+        (("issuer:ContractsCompletedRevOA", *_COMPLETED_SERVICE[1:]), _SUMMARY_SALES),
+        (_COMPLETED_SERVICE, _SUMMARY_SALES, (*_COMPLETED_SERVICE[:3], "46586000001")),
+        (
+            _COMPLETED_SERVICE,
+            _SUMMARY_SALES,
+            ("jppfs_cor:NetSales", "CurrentYearDuration", "連結", "－"),
+        ),
+        (
+            _COMPLETED_SERVICE,
+            _SUMMARY_SALES,
+            ("jppfs_cor:NetSales", "CurrentYearDuration", "連結", "100"),
+            ("jppfs_cor:NetSales", "CurrentYearDuration", "連結", "101"),
+        ),
+    ],
+)
+def test_completed_service_sales_never_repair_partial_or_unresolved_sales(sales_rows):
+    record = _completed_service_case(sales_rows)
+    assert record.sales_ttm is None
+    assert record.fcf_ttm == 1853000000
+    assert "metric_unavailable:sales" in record.failure_reasons
+
+
+@pytest.mark.parametrize(
+    ("element", "value"),
+    [
+        ("jppfs_cor:NetSales", "0"),
+        ("jppfs_cor:NetSales", "50000000000"),
+        ("jpcrp_cor:RevenuesFromExternalCustomers", "40000000000"),
+    ],
+)
+def test_primary_sales_remain_authoritative(element, value):
+    record = _completed_service_case(
+        (_COMPLETED_SERVICE, _SUMMARY_SALES, (element, "CurrentYearDuration", "連結", value))
+    )
+    assert record.sales_ttm == float(value)
+
+
+def test_completed_service_sales_require_exact_jpy_and_annual_dei():
+    for dei in (
+        _SERVICE_DEI[:-1],
+        (
+            *_SERVICE_DEI,
+            ("jpdei_cor:CurrentPeriodEndDateDEI", "FilingDateInstant", "－", "2026-05-30"),
+        ),
+        (*_SERVICE_DEI, (_SUMMARY_SALES[0], "CurrentYearDuration", "USD", "46586000000")),
+        (*_SERVICE_DEI, ("jppfs_cor:NetSales", "CurrentYearDuration", "USD", "100")),
+        _SERVICE_DEI[1:],
+        (_SERVICE_DEI[0], *_SERVICE_DEI[2:]),
+        (
+            *_SERVICE_DEI,
+            ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", "IFRS"),
+        ),
+        (
+            ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", "IFRS"),
+            *_SERVICE_DEI[1:],
+        ),
+    ):
+        assert _completed_service_case(dei_rows=dei).sales_ttm is None
+    assert _completed_service_case(kind="160").sales_ttm is None
+    shortened = (
+        *_SERVICE_DEI[:2],
+        ("jpdei_cor:CurrentFiscalYearStartDateDEI", "FilingDateInstant", "－", "2026-01-01"),
+        *_SERVICE_DEI[3:],
+    )
+    assert _completed_service_case(start=date(2026, 1, 1), dei_rows=shortened).sales_ttm is None
+
+
+def test_completed_service_sales_do_not_establish_a_statement_scope():
+    record = _parse(
+        "120",
+        [_COMPLETED_SERVICE, _SUMMARY_SALES],
+        start=date(2025, 6, 1),
+        end=date(2026, 5, 31),
+        submitted="2026-08-25 15:00",
+        dei_rows=_SERVICE_DEI,
+    )
+    assert record.consolidation_basis is None
+    assert record.sales_ttm is None
+
+
+def test_completed_service_sales_can_use_the_same_standalone_scope():
+    context = "CurrentYearDuration_NonConsolidatedMember"
+    declared_individual = (
+        _SERVICE_DEI[0],
+        (_CONSOLIDATION_DEI, "FilingDateInstant", "－", "false"),
+        *_SERVICE_DEI[2:],
+    )
+    record = _parse(
+        "120",
+        [
+            (element, context, "個別", value)
+            for element, _, _, value in (*_SERVICE_CASH, _COMPLETED_SERVICE, _SUMMARY_SALES)
+        ],
+        start=date(2025, 6, 1),
+        end=date(2026, 5, 31),
+        submitted="2026-08-25 15:00",
+        dei_rows=declared_individual,
+    )
+    assert record.consolidation_basis == "non_consolidated"
+    assert record.sales_ttm == 46586000000
+
+
+def test_completed_service_sales_do_not_use_rounded_construction_subtotal():
+    # S100ZOX8 reports a different standard construction line, and its summary
+    # differs by 518,000 JPY. A reported summary never rounds our extracted amount.
+    context = "CurrentYearDuration_NonConsolidatedMember"
+    record = _parse(
+        "120",
+        [
+            (
+                "jppfs_cor:NetSalesOfCompletedConstructionContractsCNS",
+                context,
+                "個別",
+                "26213518000",
+            ),
+            (_SUMMARY_SALES[0], context, "その他", "26213000000"),
+            ("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", context, "個別", "3738959000"),
+            ("jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF", context, "個別", "-576137000"),
+            ("jppfs_cor:PurchaseOfIntangibleAssetsInvCF", context, "個別", "-15053000"),
+        ],
+        start=date(2025, 10, 1),
+        end=date(2026, 9, 30),
+        submitted="2026-12-23 15:00",
+        dei_rows=[
+            _SERVICE_DEI[0],
+            (_CONSOLIDATION_DEI, "FilingDateInstant", "－", "false"),
+            ("jpdei_cor:CurrentFiscalYearStartDateDEI", "FilingDateInstant", "－", "2025-10-01"),
+            ("jpdei_cor:CurrentFiscalYearEndDateDEI", "FilingDateInstant", "－", "2026-09-30"),
+            ("jpdei_cor:CurrentPeriodEndDateDEI", "FilingDateInstant", "－", "2026-09-30"),
+        ],
+        ticker="5921",
+        doc_id="S100ZOX8",
+    )
+    assert record.sales_ttm is None
+    assert record.fcf_ttm == 3147769000
+    assert "metric_unavailable:sales" in record.failure_reasons
+

@@ -83,6 +83,29 @@ def parse_csv_zip_metric_record(
         failures.append("non_consolidated_fallback")
 
     sales = _single_metric(rows, _TAGS["sales"])
+    if (
+        sales is None
+        and not _metric_values(rows, _TAGS["sales"])
+        and quality is TTMQuality.EXACT
+        and accounting_standard == "Japan GAAP"
+        and period_start is not None
+        and period_end is not None
+        and submit_datetime is not None
+        and (
+            (basis == "consolidated" and consolidation_dei == "true")
+            or (basis == "non_consolidated" and consolidation_dei == "false")
+        )
+    ):
+        sales = _annual_completed_service_sales(
+            statement_rows,
+            context=(
+                "CurrentYearDuration"
+                if basis == "consolidated"
+                else "CurrentYearDuration_NonConsolidatedMember"
+            ),
+            period_start=period_start,
+            period_end=period_end,
+        )
     ocf = _single_metric(rows, _TAGS["ocf"])
     operating_profit = _single_metric(rows, _TAGS["operating_profit"])
     cash = _single_metric(rows, _TAGS["cash"])
@@ -1136,6 +1159,43 @@ def exact_jpy_amounts[CashAmount: (int, float)](
         if len(observed) == 1 and (amount := next(iter(observed))) is not None:
             result[concept] = amount
     return result
+
+
+def _annual_completed_service_sales(
+    rows: Sequence[Mapping[str, str]],
+    *,
+    context: str,
+    period_start: date,
+    period_end: date,
+) -> float | None:
+    """A standard completed-service line is total sales only with a same-scope total.
+
+    The statutory summary must report the same amount, not a rounded or inferred
+    equivalent. The caller already established the annual statement and excludes
+    even unresolved existing sales concepts. No general contract subtotal alias.
+    """
+    if any(
+        reported_dei_value(rows, name) != value
+        for name, value in (
+            ("CurrentFiscalYearStartDate", period_start.isoformat()),
+            ("CurrentFiscalYearEndDate", period_end.isoformat()),
+            ("CurrentPeriodEndDate", period_end.isoformat()),
+        )
+    ):
+        return None
+
+    def positive_integer_yen(raw: str | None) -> int | None:
+        text = csv_amount_text(raw)
+        if not 1 <= len(text) <= 16 or not text.isascii() or not text.isdecimal():
+            return None
+        value = int(text)
+        return value if 0 < value <= 2**53 else None
+
+    completed = "jppfs_cor:ContractsCompletedRevOA"
+    summary = "jpcrp_cor:NetSalesSummaryOfBusinessResults"
+    values = exact_jpy_amounts(rows, (completed, summary), context, positive_integer_yen)
+    amount = values.get(completed)
+    return float(amount) if amount is not None and amount == values.get(summary) else None
 
 
 def _reported_cash_flow_evidence(
