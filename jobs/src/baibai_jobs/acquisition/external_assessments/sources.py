@@ -27,6 +27,7 @@ from baibai_engine.storage.objects.r2 import (
     LakePublishError,
     ObjectStore,
     R2Error,
+    R2PinnedObjectMismatch,
 )
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
 from baibai_jobs.acquisition.external_assessments.collection import SOURCES
@@ -228,23 +229,29 @@ def acquire_source(
     handoff_acknowledged = False
     if not pending and accounting["success_completeness"]:
         try:
-            handoff_acknowledged = (
-                reuse_complete_ready(store, prepare_saved_stages(plan, saved, cumulative=True))
-                is not None
-            )
-        except (R2Error, LakeCASConflict):
+            if reuse_complete_ready(store, prepare_saved_stages(plan, saved, cumulative=True)):
+                terminal = read_terminal(store, plan)
+                if terminal is not None:
+                    return {
+                        **terminal_result(terminal),
+                        "source": source,
+                        "provider_requests": requests_made,
+                        "handoff_acknowledged": True,
+                    }
+                handoff_acknowledged = True
+        except R2Error as error:
+            if isinstance(error, R2PinnedObjectMismatch) or not (
+                error.transport_uncertain or error.http_status in {408, 500, 502, 503, 504}
+            ):
+                raise
+            # This optional read gets no in-process retry. The ordinary handoff
+            # still runs; the already completed acquisition has not failed.
+        except LakeCASConflict:
             raise
         except (LakePublishError, ValueError, KeyError, TypeError):
             # Keep the normal source result; the separate owner still verifies
             # and reports any invalid handoff.
-            handoff_acknowledged = False
-        if handoff_acknowledged and (terminal := read_terminal(store, plan)) is not None:
-            return {
-                **terminal_result(terminal),
-                "source": source,
-                "provider_requests": requests_made,
-                "handoff_acknowledged": True,
-            }
+            pass
     return {
         **accounting,
         **({"handoff_acknowledged": True} if handoff_acknowledged else {}),

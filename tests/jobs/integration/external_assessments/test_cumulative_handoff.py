@@ -9,6 +9,7 @@ from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ConnectTimeoutError
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
     _plan,
@@ -28,7 +29,13 @@ from baibai_engine.data_collection.receipts.public_pages.receipts import EquityW
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
-from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.storage.objects.r2 import (
+    LakeCASConflict,
+    LakePublishError,
+    R2Error,
+    R2OperationStopped,
+    R2PinnedObjectMismatch,
+)
 from baibai_jobs.integration.external_assessment_ready import (
     _pending_ready,
     acknowledged_bundles,
@@ -368,6 +375,80 @@ def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(
         patch.delitem(checked.values, ack_key)
         report = acquisition_sources.acquire_source(checked, plan, source="monex")
         assert "handoff_acknowledged" not in report
+
+    # Optional proof transport uncertainty must not turn an otherwise complete
+    # acquisition into a failure, nor suppress the normal handoff.
+    attempts = []
+
+    def proof_timeout(*args, **kwargs):
+        attempts.append(True)
+        raise R2Error("optional proof timeout") from ConnectTimeoutError(
+            endpoint_url="https://synthetic.invalid"
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(acquisition_sources, "reuse_complete_ready", proof_timeout)
+        report = acquisition_sources.acquire_source(checked, plan, source="monex")
+        assert report["status"] == "acquired"
+        assert "handoff_acknowledged" not in report
+        assert report["provider_requests"] == 0
+        assert attempts == [True]
+
+    for status in (408, 500, 502, 503, 504):
+        with monkeypatch.context() as patch:
+
+            def temporary_http(*args, status=status, **kwargs):
+                raise R2Error("temporary proof read failure", http_status=status)
+
+            patch.setattr(acquisition_sources, "reuse_complete_ready", temporary_http)
+            report = acquisition_sources.acquire_source(checked, plan, source="monex")
+            assert report["status"] == "acquired"
+            assert "handoff_acknowledged" not in report
+            assert report["provider_requests"] == 0
+
+    # The same transport uncertainty during the optional final terminal read
+    # also leaves the ordinary handoff owner responsible for the outcome.
+    read_terminal = acquisition_sources.read_terminal
+    calls = []
+
+    def late_terminal_timeout(store, own):
+        calls.append(True)
+        if len(calls) == 2:
+            proof_timeout()
+        return read_terminal(store, own)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(acquisition_sources, "read_terminal", late_terminal_timeout)
+        report = acquisition_sources.acquire_source(checked, plan, source="monex")
+        assert report["status"] == "acquired"
+        assert "handoff_acknowledged" not in report
+        assert len(calls) == 2
+
+    for rejection in (
+        R2Error("optional proof unauthorized", http_status=401),
+        R2Error("optional proof forbidden", http_status=403),
+        R2Error("optional proof throttled", http_status=429),
+        R2Error("optional proof unclassified"),
+        R2PinnedObjectMismatch("optional proof integrity failure"),
+        LakeCASConflict("optional proof conditional conflict"),
+        R2OperationStopped("shared rejection stop", http_status=429),
+    ):
+        with monkeypatch.context() as patch:
+
+            def refused(*args, rejection=rejection, **kwargs):
+                raise rejection
+
+            patch.setattr(acquisition_sources, "reuse_complete_ready", refused)
+            with pytest.raises(type(rejection)):
+                acquisition_sources.acquire_source(checked, plan, source="monex")
+
+    ready, reports = acquisition_sources.inspect_ready(
+        checked, [{"source": "monex", "run_id": plan.run_id}], cumulative=True
+    )
+    assert reports["monex"]["status"] == "publication_unconfirmed"
+    assert len(ready) == 1
+    assert save_ready(checked, ready[0]) == reference
+    assert not checked.put_keys
 
     # A concurrent explicit close remains the authoritative terminal.
     get = checked.get_checked_object
