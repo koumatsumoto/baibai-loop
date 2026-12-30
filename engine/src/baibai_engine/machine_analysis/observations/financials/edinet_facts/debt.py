@@ -20,10 +20,16 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
 )
 
 _BLOCKS = {
-    "AnnexedConsolidatedDetailedScheduleOfBorrowingsTextBlock": "borrowings",
-    "AnnexedDetailedScheduleOfBorrowingsTextBlock": "borrowings",
-    "AnnexedConsolidatedDetailedScheduleOfCorporateBondsTextBlock": "bonds",
-    "AnnexedDetailedScheduleOfCorporateBondsTextBlock": "bonds",
+    "AnnexedConsolidatedDetailedScheduleOfBorrowingsTextBlock": ("borrowings", "consolidated"),
+    "AnnexedDetailedScheduleOfBorrowingsFinancialStatementsTextBlock": (
+        "borrowings",
+        "non_consolidated",
+    ),
+    "AnnexedConsolidatedDetailedScheduleOfCorporateBondsTextBlock": ("bonds", "consolidated"),
+    "AnnexedDetailedScheduleOfCorporateBondsFinancialStatementsTextBlock": (
+        "bonds",
+        "non_consolidated",
+    ),
 }
 _UNITS = {"百万円": 1_000_000, "千円": 1_000, "円": 1}
 _CURRENT_ROWS = {
@@ -129,7 +135,12 @@ def _table_values(
 
 
 def _block_rows(
-    instance: Instance, identity: FactIdentity, element: ET.Element, context: Context, kind: str
+    instance: Instance,
+    identity: FactIdentity,
+    element: ET.Element,
+    context: Context,
+    kind: str,
+    basis: str,
 ) -> tuple[list[DebtFact], set[str]]:
     html, _ = xml_root(("<root>" + (element.text or "") + "</root>").encode())
     tables = [e for e in html.iter() if local_name(e.tag) == "table"]
@@ -151,7 +162,7 @@ def _block_rows(
                     source_context=context.context_id,
                     issuer_id=context.issuer_id,
                     balance_sheet_date=context.period_end,
-                    consolidation_basis=context.consolidation_basis,
+                    consolidation_basis=basis,
                     debt_category=category,
                     due_from_months=start,
                     due_to_months=end,
@@ -170,20 +181,29 @@ def debt_facts(
     conflicts: set[tuple[str, str, str, int, int]] = set()
     reasons: set[str] = set()
     for element in instance.root:
-        kind = _BLOCKS.get(local_name(element.tag))
-        if kind is None or not element.tag.startswith(
+        spec = _BLOCKS.get(local_name(element.tag))
+        if spec is None or not element.tag.startswith(
             "{http://disclosure.edinet-fsa.go.jp/taxonomy/jpcrp/"
         ):
             continue
+        kind, basis = spec
         context = instance.contexts.get(element.get("contextRef", ""))
-        if context is None or any(
-            local_name(axis) != "ConsolidatedOrNonConsolidatedAxis"
-            for axis, _ in context.dimensions
+        # The annex element itself identifies the statements' scope. A standalone
+        # annual report may use CurrentYearDuration without a consolidation dimension.
+        member = "NonConsolidatedMember" if basis == "non_consolidated" else "ConsolidatedMember"
+        if (
+            context is None
+            or context.period_start is None
+            or any(
+                local_name(axis) != "ConsolidatedOrNonConsolidatedAxis"
+                or local_name(axis_member) != member
+                for axis, axis_member in context.dimensions
+            )
         ):
             reasons.add("debt_context_unsupported")
             continue
         try:
-            block, block_reasons = _block_rows(instance, identity, element, context, kind)
+            block, block_reasons = _block_rows(instance, identity, element, context, kind, basis)
         except SourceFormatError as exc:
             reasons.add(str(exc))
             continue
