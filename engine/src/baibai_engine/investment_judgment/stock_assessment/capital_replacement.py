@@ -1,12 +1,15 @@
 """Compare holding, cash, and explicitly sized replacement at a common valuation horizon."""
 
 from decimal import Decimal, localcontext
-from typing import Annotated
+from typing import Annotated, Self
 from zoneinfo import ZoneInfo
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from baibai_engine.investment_judgment.stock_assessment.scenario import proportional_fee_factors
+from baibai_engine.investment_judgment.stock_assessment.scenario import (
+    d0_yen_cash_sensitivity,
+    proportional_fee_factors,
+)
 from baibai_engine.opportunities.model import (
     Amount,
     Nonnegative,
@@ -90,6 +93,17 @@ class HoldingCashInput(_Terms):
     conditional_distributions: tuple[HoldingDistribution, ...] = ()
     tax_sensitivity: TaxSensitivity | None = None
     hypothetical_sell_now_price: Positive | None = None
+    yen_cash_period_return_fraction: CashPeriodReturn | None = None
+    effective_jpy_per_usd_exit_now_ratio: Positive | None = None
+
+    @model_validator(mode="after")
+    def require_yen_cash(self) -> Self:
+        if (
+            self.effective_jpy_per_usd_exit_now_ratio is not None
+            and self.yen_cash_period_return_fraction is None
+        ):
+            raise ValueError("effective JPY per USD exit/now ratio requires yen cash")
+        return self
 
 
 def _case(opportunity: ReviewedOpportunity, label: str) -> Scenario:
@@ -393,6 +407,43 @@ def _holding_cash_comparison(
     }
 
 
+def _holding_yen_cash_sensitivity(
+    terms: HoldingCashInput,
+    holding: ReviewedOpportunity,
+    sell_now_price: Decimal,
+    yen_cash_return: Decimal,
+) -> dict[str, object]:
+    _, current_exit = proportional_fee_factors(Decimal(0), terms.sell_now_bps)
+    _, terminal_exit = proportional_fee_factors(Decimal(0), terms.terminal_sale_bps)
+    now_net = sell_now_price * current_exit
+    fx_ratio = terms.effective_jpy_per_usd_exit_now_ratio
+    rows = []
+    for case in holding.assessment.scenarios:
+        minimum_ratio, yen_return = d0_yen_cash_sensitivity(
+            base_net_usd=now_net,
+            terminal_net_usd=case.terminal_value * terminal_exit,
+            yen_cash_period_return=yen_cash_return,
+            effective_jpy_per_usd_ratio=fx_ratio,
+        )
+        row: dict[str, object] = {
+            "holding_label": case.label,
+            "minimum_effective_jpy_per_usd_exit_now_ratio_to_match_yen_cash": (
+                str(minimum_ratio) if minimum_ratio is not None else None
+            ),
+        }
+        if yen_return is not None:
+            row["d0_yen_return_fraction_after_fees"] = str(yen_return)
+            row["d0_yen_return_fraction_vs_cash"] = str(yen_return - yen_cash_return)
+        rows.append(row)
+    return {
+        "basis": "hypothetical_per_original_share_d0_pretax_no_additional_cash",
+        "sell_now_net_usd_per_share": str(now_net),
+        "yen_cash_period_return_fraction": str(yen_cash_return),
+        **({"effective_jpy_per_usd_exit_now_ratio": str(fx_ratio)} if fx_ratio is not None else {}),
+        "cases": rows,
+    }
+
+
 def _holding_cash_results(
     terms: HoldingCashInput,
     holding: ReviewedOpportunity,
@@ -412,6 +463,10 @@ def _holding_cash_results(
                 terms, holding, distributions, sell_now_price, terms.tax_sensitivity
             ),
         }
+    if terms.yen_cash_period_return_fraction is not None:
+        result["yen_cash_fx_sensitivity"] = _holding_yen_cash_sensitivity(
+            terms, holding, sell_now_price, terms.yen_cash_period_return_fraction
+        )
     return result
 
 
@@ -420,6 +475,10 @@ def calculate_holding_cash(
 ) -> dict[str, object]:
     """Compare selling one reviewed holding now with its original terminal cases."""
     old = holding.assessment
+    if terms.yen_cash_period_return_fraction is not None and (
+        old.market != "US" or old.currency != "USD"
+    ):
+        raise ValueError("yen cash FX comparison requires a US assessment in USD")
     market_date = terms.comparison_known_at.astimezone(
         ZoneInfo("Asia/Tokyo" if old.market == "JP" else "America/New_York")
     ).date()
@@ -456,7 +515,13 @@ def calculate_holding_cash(
             "holding": _source(holding),
             "assumptions": terms.model_dump(
                 mode="json",
-                exclude={"holding_reviewed", "tax_sensitivity", "hypothetical_sell_now_price"},
+                exclude={
+                    "holding_reviewed",
+                    "tax_sensitivity",
+                    "hypothetical_sell_now_price",
+                    "yen_cash_period_return_fraction",
+                    "effective_jpy_per_usd_exit_now_ratio",
+                },
             ),
             **_holding_cash_results(terms, holding, distributions, old.quote_price),
         }

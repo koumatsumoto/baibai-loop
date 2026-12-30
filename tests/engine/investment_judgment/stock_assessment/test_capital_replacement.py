@@ -941,3 +941,122 @@ def test_holding_cash_cli_reads_one_exact_reviewed_file(tmp_path, capsys, hypoth
     reviewed_path.write_text(json.dumps(tampered), encoding="utf-8")
     assert main(["--holding-cash", str(params)]) == 2
     assert "exact reviewed" in capsys.readouterr().err
+
+
+def test_holding_yen_cash_sensitivity_uses_two_sale_fees_without_changing_local_results(
+    tmp_path, capsys
+):
+    # Synthetic US example: local upside, but a lower future conversion ratio
+    # makes holding worse than selling now and keeping JPY cash.
+    holding = _reviewed(
+        "TEST",
+        "20",
+        [("Normal", "25", "1"), ("Zero", "0", "1")],
+        market="US",
+        currency="USD",
+    )
+    common = dict(
+        sell_now_bps="200",
+        terminal_sale_bps="400",
+        hypothetical_sell_now_price="18",
+        cash_period_return_fraction=".01",
+        additional_cash="500",
+        conditional_distributions=[
+            {
+                "holding_label": "Normal",
+                "holding_per_share": ".5",
+                "eligibility_basis": "only if received by horizon",
+            }
+        ],
+        tax_sensitivity={
+            "holding_acquisition_basis_per_share": "12",
+            "gain_rate_fraction": ".2",
+            "distribution_rate_fraction": ".25",
+            "cash_positive_return_rate_fraction": ".1",
+        },
+    )
+    base = calculate_holding_cash(_hold_terms(**common), holding)
+    assert "yen_cash_fx_sensitivity" not in base
+    assert "yen_cash_period_return_fraction" not in base["assumptions"]
+    assert "effective_jpy_per_usd_exit_now_ratio" not in base["assumptions"]
+    terms = _hold_terms(
+        **common,
+        yen_cash_period_return_fraction=".02",
+        effective_jpy_per_usd_exit_now_ratio=".8",
+    )
+    # Exercise the public CLI while preserving the files and signed original.
+    reviewed_path = tmp_path / "old.json"
+    reviewed_path.write_text(holding.model_dump_json(), encoding="utf-8")
+    params = tmp_path / "input.json"
+    params.write_text(terms.model_dump_json(), encoding="utf-8")
+    original = [reviewed_path.read_bytes(), params.read_bytes()]
+    assert main(["--holding-cash", str(params)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == calculate_holding_cash(terms, holding)
+    assert original == [reviewed_path.read_bytes(), params.read_bytes()]
+
+    sensitivity = result.pop("yen_cash_fx_sensitivity")
+    alternative = result["hypothetical_sell_now"].pop("yen_cash_fx_sensitivity")
+    assert result == base  # Local pretax, tax, distribution and all assumptions stay intact.
+    assert Decimal(base["pretax"]["cases"][0]["d0"]["holding_difference_vs_cash"]) > 0
+    assert sensitivity["basis"] == "hypothetical_per_original_share_d0_pretax_no_additional_cash"
+    assert Decimal(sensitivity["sell_now_net_usd_per_share"]) == Decimal("19.6")
+    assert Decimal(sensitivity["yen_cash_period_return_fraction"]) == Decimal(".02")
+    key = "minimum_effective_jpy_per_usd_exit_now_ratio_to_match_yen_cash"
+    normal, zero = sensitivity["cases"]
+    assert Decimal(normal[key]) == Decimal(".833")
+    assert Decimal(normal["d0_yen_return_fraction_after_fees"]).quantize(Decimal("0.00000001")) == (
+        Decimal("-0.02040816")
+    )
+    assert Decimal(normal["d0_yen_return_fraction_vs_cash"]).quantize(Decimal("0.00000001")) == (
+        Decimal("-0.04040816")
+    )
+    assert zero[key] is None
+    assert Decimal(zero["d0_yen_return_fraction_after_fees"]) == -1
+    assert Decimal(zero["d0_yen_return_fraction_vs_cash"]) == Decimal("-1.02")
+    assert Decimal(alternative["sell_now_net_usd_per_share"]) == Decimal("17.64")
+    assert Decimal(alternative["cases"][0][key]) == Decimal(".7497")
+    assert Decimal(alternative["cases"][0]["d0_yen_return_fraction_vs_cash"]) > 0
+
+    threshold_only = calculate_holding_cash(
+        _hold_terms(**common, yen_cash_period_return_fraction=".02"), holding
+    )["yen_cash_fx_sensitivity"]
+    assert "effective_jpy_per_usd_exit_now_ratio" not in threshold_only
+    assert threshold_only["cases"][0] == {"holding_label": "Normal", key: normal[key]}
+    equal = calculate_holding_cash(
+        _hold_terms(
+            **common,
+            yen_cash_period_return_fraction=".02",
+            effective_jpy_per_usd_exit_now_ratio=".833",
+        ),
+        holding,
+    )["yen_cash_fx_sensitivity"]["cases"][0]
+    assert Decimal(equal["d0_yen_return_fraction_vs_cash"]) == 0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"effective_jpy_per_usd_exit_now_ratio": "1"},
+        *(
+            {"yen_cash_period_return_fraction": value}
+            for value in ["-1", "NaN", "Infinity", True, 1]
+        ),
+        *(
+            {
+                "yen_cash_period_return_fraction": "0",
+                "effective_jpy_per_usd_exit_now_ratio": value,
+            }
+            for value in ["0", "-1", "NaN", "Infinity", True, 1]
+        ),
+    ],
+)
+def test_holding_yen_cash_rejects_invalid_assumptions(overrides):
+    with pytest.raises(ValueError, match=r"yen_cash|exit_now|exit/now"):
+        _hold_terms(**overrides)
+
+
+def test_holding_yen_cash_rejects_jpy_assessment():
+    holding, _ = _pair()
+    with pytest.raises(ValueError, match="US assessment in USD"):
+        calculate_holding_cash(_hold_terms(yen_cash_period_return_fraction="0"), holding)

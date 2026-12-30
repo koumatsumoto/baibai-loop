@@ -64,6 +64,29 @@ def proportional_fee_factors(entry_bps: Decimal, sale_bps: Decimal) -> tuple[Dec
     return 1 + entry_bps / 10000, 1 - sale_bps / 10000
 
 
+def d0_yen_cash_sensitivity(
+    *,
+    base_net_usd: Decimal,
+    terminal_net_usd: Decimal,
+    yen_cash_period_return: Decimal,
+    effective_jpy_per_usd_ratio: Decimal | None,
+) -> tuple[Decimal | None, Decimal | None]:
+    """D0 cash parity FX ratio and optional JPY return on explicit after-fee USD amounts."""
+    with localcontext() as context:
+        context.prec = 50
+        minimum_ratio = (
+            base_net_usd * (1 + yen_cash_period_return) / terminal_net_usd
+            if terminal_net_usd
+            else None
+        )
+        yen_return = (
+            terminal_net_usd * effective_jpy_per_usd_ratio / base_net_usd - 1
+            if effective_jpy_per_usd_ratio is not None
+            else None
+        )
+        return minimum_ratio, yen_return
+
+
 def _terminal_wealth(projection: Projection) -> Decimal:
     return projection.terminal_value_per_share_yen + projection.cash_distribution_per_share_yen
 
