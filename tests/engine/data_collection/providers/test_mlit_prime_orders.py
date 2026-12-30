@@ -1,10 +1,18 @@
-from datetime import date
+from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from baibai_engine.data_collection.acquisition.policy import acquisition_groups
 from baibai_engine.data_collection.catalog import require_source
+from baibai_engine.data_collection.providers import mlit_prime_orders as provider
 from baibai_engine.data_collection.providers.mlit_prime_orders import _latest, _points
+from baibai_engine.data_collection.receipts.native_sources.documents import (
+    SourceDocument,
+    store_document,
+)
+from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
 
 
@@ -77,3 +85,44 @@ def test_wrong_series_units_clock_or_measurement_are_not_accepted(i, j, bad):
     rows[i][j] = bad
     with pytest.raises(ValueError, match=r"not MLIT|prime-order|monthly row|beyond advertised"):
         _points(rows, date(2026, 1, 1))
+
+
+def test_announced_month_cannot_be_verified_from_blank_future_template():
+    with pytest.raises(ValueError, match="future placeholder"):
+        _points(_rows(), date(2026, 2, 1))
+
+
+def test_corrections_remain_signed_amounts():
+    rows = _rows()
+    rows[9][9] = -3.2
+    assert _points(rows, date(2026, 1, 1))[-1]["public"] == -3.2
+
+
+def test_read_fixed_edition_receipt_before_after_correction(tmp_path, monkeypatch):
+    received = datetime(2026, 12, 10, 5, 1, tzinfo=UTC)
+    source = require_source("mlit-prime-construction-orders")
+    doc = SourceDocument(
+        source_id=source.source_id,
+        request_key="2026-12-10",
+        source_url="https://www.e-stat.go.jp/stat-search/file-download?statInfId=1&fileKind=0",
+        content_type="application/vnd.ms-excel",
+        fetched_at=received,
+        payload=b"first",
+        metadata={"latest_month": "2026-10-01"},
+    )
+    # Decoder is tested against amounts/units separately; exercise retained revision choice.
+    monkeypatch.setattr(provider, "_read", lambda payload, _month: [{"edition": payload.decode()}])
+    with closing(initialize_database(tmp_path / "receipt.sqlite")) as con:
+        store_document(con, doc)
+        later = received + timedelta(hours=1)
+        store_document(con, replace(doc, payload=b"corrected", fetched_at=later))
+
+        def points_at(t):
+            return provider.read_saved_prime_orders(
+                con, source_id=source.source_id, published_on=date(2026, 12, 10), cutoff=t
+            )["points"]
+
+        with pytest.raises(ValueError, match="no retained"):
+            points_at(received - timedelta(microseconds=1))
+        assert points_at(received) == [{"edition": "first"}]
+        assert points_at(later) == [{"edition": "corrected"}]

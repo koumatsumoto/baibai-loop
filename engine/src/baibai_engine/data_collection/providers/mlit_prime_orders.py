@@ -115,19 +115,16 @@ def _points(rows: list[list[object]], latest: date) -> list[dict[str, object]]:
             if any(row[j] != "" for j in (9, 13)):
                 raise ValueError("published observations beyond advertised edition")
             continue
-        values = []
+        values: list[float | int | None] = []
         for cell in (row[9], row[13]):
             if cell == "":
                 values.append(None)
-            elif (
-                isinstance(cell, (float, int))
-                and not isinstance(cell, bool)
-                and isfinite(cell)
-                and cell >= 0
-            ):
+            elif isinstance(cell, (float, int)) and not isinstance(cell, bool) and isfinite(cell):
                 values.append(cell)
             else:
                 raise ValueError("invalid nominal prime-order cell")
+        if observed == latest and all(value is None for value in values):
+            raise ValueError("declared latest month contains only future placeholder cells")
         points.append(
             {
                 "observed_month": observed.isoformat(),
@@ -222,7 +219,7 @@ def read_saved_prime_orders(
         "source_id": source_id,
         "publisher": "国土交通省",
         "table": "Ⅰ－１．工事種類別受注高時系列表",
-        "scope": "全国・元請受注高（名目金額）",
+        "scope": "全国・元請受注高（名目・季節調整なし）",
         "unit": "百万円",
         "sheet": "jyucyu",
         "columns": {"public": _PUBLIC, "private": _PRIVATE},
