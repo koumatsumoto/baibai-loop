@@ -111,6 +111,30 @@ sources:
     provider_series_id: CO:TK99F2082602GCQ03000
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
     acquisition: on_demand
+  boj-tankan-sme-retail-input-price-up-share:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2024615FCQ03010
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-tankan-sme-retail-output-price-up-share:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2024614FCQ03010
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-tankan-sme-wholesale-input-price-up-share:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2021615FCQ03010
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-tankan-sme-wholesale-output-price-up-share:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2021614FCQ03010
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-timeseries-strdclucon:
     frequency: daily
     provider: boj_timeseries

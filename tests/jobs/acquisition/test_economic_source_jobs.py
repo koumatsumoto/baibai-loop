@@ -360,6 +360,33 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             },
             id="real-estate-loan-balances",
         ),
+        pytest.param(
+            "CO",
+            "quarterly",
+            date(2026, 1, 1),
+            [202504, 202601, 202602, 202603, 202604],
+            "Percentageof each answer to total",
+            20261215,
+            {
+                "boj-tankan-sme-wholesale-output-price-up-share": (
+                    "TK99F2021614FCQ03010",
+                    [36, 40, 54, 51, 52],
+                ),
+                "boj-tankan-sme-wholesale-input-price-up-share": (
+                    "TK99F2021615FCQ03010",
+                    [52, 58, 72, 67, 67],
+                ),
+                "boj-tankan-sme-retail-output-price-up-share": (
+                    "TK99F2024614FCQ03010",
+                    [40, 51, 53, 52, 54],
+                ),
+                "boj-tankan-sme-retail-input-price-up-share": (
+                    "TK99F2024615FCQ03010",
+                    [47, 57, 60, 58, 62],
+                ),
+            },
+            id="wholesale-retail-price-rise-shares",
+        ),
     ],
 )
 def test_jp_boj_research_series_are_named_on_demand_sources(
@@ -522,7 +549,7 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
         assert readback["source_id"] == source_id
         first, *rest = readback["days"]
         assert first["observed_at"] == "2026-12-01"
-        assert first["records"][0]["value"] is None
+        assert first["records"][0]["value"] == sources[source_id][1][-1]
         assert first["records"][0]["series_metadata"]["UNIT"] == unit
         if frequency == "quarterly":
             assert not rest
