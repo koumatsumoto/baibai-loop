@@ -80,8 +80,8 @@ def test_current_yoy_can_be_missing_without_short_history_and_reaches_cli(capsys
     row = dict(zip(lines[1].split("\t"), lines[2].split("\t"), strict=True))
     assert row["latest"] == "242"
     assert row["observed_at"] == "2026-10-01"
-    assert row["short_trend"] == "3m[from=2026-08-01]:up(+2)"
-    assert row["long_trend"] == "12m[from=2025-11-01]:up(+11)"
+    assert row["short_trend"] == "3m:up(+3)"
+    assert row["long_trend"] == "-"
     assert row["stat_value"] == row["percentile"] == row["z"] == "-"
     assert reading.notes[-1] in row["notes"]
     assert "insufficient_history" not in row["notes"]

@@ -201,10 +201,18 @@ def _read_series(
         percentile=None if ranked is None else _percentile(values, ranked),
         z_score=None if ranked is None else _z_score(values, ranked),
         short_trend=_trend(
-            observations, months=rule.short_trend_months, latest=latest, asof=asof, rule=rule
+            observations,
+            months=rule.short_trend_months,
+            latest=latest,
+            frequency=definition.frequency,
+            rule=rule,
         ),
         long_trend=_trend(
-            observations, months=rule.long_trend_months, latest=latest, asof=asof, rule=rule
+            observations,
+            months=rule.long_trend_months,
+            latest=latest,
+            frequency=definition.frequency,
+            rule=rule,
         ),
         flags=(*rule.matched_flags(latest.value), *latest.quality_flags),
         vintage_at=latest.vintage_at,
@@ -366,22 +374,29 @@ def _trend(
     *,
     months: int,
     latest: ObservationRecord,
-    asof: date,
+    frequency: str,
     rule: ResolvedRule,
 ) -> SeriesTrend | None:
-    """Change from a usable observation on/before the anchor date to the latest one.
+    """Change over the requested calendar interval ending at the latest observation.
 
-    An old reading alone cannot establish a change over the requested period.
-    Compare an actual, nearby observation without requiring an exact calendar date.
+    Publication lag changes the age of the latest reading, not its trend window.
+    Monthly and quarterly readings require the target observation month; daily
+    and weekly readings may use a nearby actual earlier observation.
     """
 
-    anchor_date = shift_reading_month(asof, -months)
+    anchor_date = shift_reading_month(latest.observed_at, -months)
     anchor = max(
         (observation for observation in observations if observation.observed_at <= anchor_date),
         key=lambda observation: observation.observed_at,
         default=None,
     )
     if anchor is None or anchor.observed_at == latest.observed_at:
+        return None
+    if frequency in {"monthly", "quarterly"} and anchor.observed_at.replace(
+        day=1
+    ) != anchor_date.replace(day=1):
+        # A missing target month cannot turn a four- or thirteen-month movement
+        # into the requested three- or twelve-month trend.
         return None
     if rule.is_stale(anchor.observed_at, asof=anchor_date):
         # Some series update the current point daily but keep a declared monthly

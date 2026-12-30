@@ -987,6 +987,103 @@ def test_reading_trend_anchors_on_a_date_not_an_observation_count() -> None:
 
 
 @pytest.mark.parametrize(
+    ("asof", "stale"),
+    [(date(2026, 12, 28), False), (date(2027, 2, 28), True)],
+)
+def test_lagged_monthly_trends_end_at_latest_observation_not_asof(asof, stale):
+    # A delayed consumption release: the latest month recovered a little from
+    # September, but it remains below July. Use synthetic values to preserve
+    # the distinction between three observed months and one.
+    definition = load_definitions().by_id()["jp.real_consumption"]
+    points = [
+        (date(2025, 10, 1), 110.0),
+        (date(2025, 12, 1), 103.0),
+        (date(2026, 7, 1), 107.0),
+        (date(2026, 9, 1), 106.0),
+        (date(2026, 10, 1), 106.5),
+    ]
+    reading = compute_reading(
+        series=[definition],
+        reader=store_reader(observations(definition.series_id, points)),
+        rules=load_reading_rules(DEFAULT_RULES_PATH),
+        rules_revision="test",
+        asof=asof,
+    ).series[0]
+
+    assert reading.latest_value == 106.5
+    assert reading.observed_at == date(2026, 10, 1)
+    assert reading.staleness_days == (asof - reading.observed_at).days
+    assert reading.stale is stale
+    assert reading.statistic_value == pytest.approx((106.5 / 110.0 - 1) * 100)
+    assert reading.short_trend is not None
+    assert reading.short_trend.months == 3
+    assert reading.short_trend.anchor_observed_at == date(2026, 7, 1)
+    assert reading.short_trend.change == -0.5
+    assert reading.short_trend.direction == "down"
+    assert reading.long_trend is not None
+    assert reading.long_trend.months == 12
+    assert reading.long_trend.anchor_observed_at == date(2025, 10, 1)
+    assert reading.long_trend.change == -3.5
+    assert reading.long_trend.direction == "down"
+
+
+@pytest.mark.parametrize("has_target", [True, False])
+def test_lagged_quarterly_trend_uses_target_quarter_or_stays_missing(has_target):
+    definition = load_definitions().by_id()["us.gdp_growth"]
+    points = [
+        (date(2025, 7, 1), 2.0),
+        (date(2025, 10, 1), 0.5),
+        (date(2026, 4, 1), 3.0),
+        (date(2026, 7, 1), 2.5),
+    ]
+    if has_target:
+        points.append((date(2026, 1, 1), 1.5))
+    reading = compute_reading(
+        series=[definition],
+        reader=store_reader(observations(definition.series_id, sorted(points))),
+        rules=load_reading_rules(DEFAULT_RULES_PATH),
+        rules_revision="test",
+        asof=date(2026, 12, 28),
+    ).series[0]
+
+    assert reading.observed_at == date(2026, 7, 1)
+    assert reading.latest_value == 2.5
+    if has_target:
+        assert reading.short_trend is not None
+        assert reading.short_trend.months == 6
+        assert reading.short_trend.anchor_observed_at == date(2026, 1, 1)
+        assert reading.short_trend.change == 1.0
+        assert reading.short_trend.direction == "up"
+    else:
+        assert reading.short_trend is None
+    assert reading.long_trend is not None
+    assert reading.long_trend.anchor_observed_at == date(2025, 7, 1)
+    assert reading.long_trend.change == 0.5
+
+
+def test_daily_trend_keeps_nearby_actual_anchor_for_delayed_latest_print():
+    definition = series_definition("test.daily", frequency="daily")
+    points = [
+        (date(2026, 9, 25), 10.0),
+        (date(2026, 9, 30), 30.0),
+        (date(2026, 12, 28), 20.0),
+    ]
+    reading = compute_reading(
+        series=[definition],
+        reader=store_reader(observations(definition.series_id, points)),
+        rules=load_reading_rules(DEFAULT_RULES_PATH),
+        rules_revision="test",
+        asof=date(2026, 12, 30),
+    ).series[0]
+
+    assert reading.staleness_days == 2
+    assert not reading.stale
+    assert reading.short_trend is not None
+    assert reading.short_trend.anchor_observed_at == date(2026, 9, 25)
+    assert reading.short_trend.change == 10.0
+
+
+@pytest.mark.parametrize(
     ("series_id", "observed_anchor", "available"),
     [
         ("us.fed_funds.lower", date(2022, 1, 3), False),
