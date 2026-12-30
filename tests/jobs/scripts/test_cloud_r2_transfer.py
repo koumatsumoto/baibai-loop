@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -244,6 +245,168 @@ def _indicator_fixture(path: Path, value: str) -> bytes:
         connection.execute("CREATE TABLE sample (value TEXT NOT NULL)")
         connection.execute("INSERT INTO sample VALUES (?)", (value,))
     return path.read_bytes()
+
+
+def _indicator_copy_fixture(tmp_path, root, env):
+    remote = Path(env["AWS_FAKE_STATE"]) / "put-indicators.sqlite"
+    canonical = _indicator_fixture(remote, "a")
+    copy = tmp_path / "pinned.sqlite"
+    copy.write_bytes(canonical)
+    local = root / "stores/market_context/indicators.sqlite"
+    local.parent.mkdir(parents=True)
+    _indicator_fixture(local, "c")
+    env["AWS_FAKE_INDICATOR_MD5_ETAG"] = "1"
+    etag = '"' + hashlib.md5(canonical, usedforsecurity=False).hexdigest() + '"'
+    return copy, etag, hashlib.sha256(canonical).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "mismatch", [None, "missing", "short", "md5", "sha256", "stale", "opaque", "head_size"]
+)
+def test_indicator_push_reuses_only_an_exact_pinned_copy(tmp_path, mismatch):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    copy, current_etag, prior_sha256 = _indicator_copy_fixture(tmp_path, root, env)
+    prior_etag = current_etag
+    if mismatch == "missing":
+        copy.unlink()
+    elif mismatch == "short":
+        copy.write_bytes(copy.read_bytes()[:-1])
+    elif mismatch == "md5":
+        # The size and actual prior receipt still match; only the supplied copy changed.
+        body = copy.read_bytes()
+        copy.write_bytes(bytes([body[0] ^ 1]) + body[1:])
+    elif mismatch == "sha256":
+        prior_sha256 = "0" * 64
+    elif mismatch == "stale":
+        prior_etag = '"' + "0" * 32 + '"'
+    elif mismatch == "opaque":
+        env.pop("AWS_FAKE_INDICATOR_MD5_ETAG")
+        prior_etag = current_etag = '"etag-stable"'
+    elif mismatch == "head_size":
+        env["AWS_FAKE_INDICATOR_HEAD_LENGTH"] = str(copy.stat().st_size + 1)
+    previous_copy = copy.read_bytes() if copy.exists() else None
+    result = subprocess.run(
+        [
+            root / "jobs/scripts/r2_transfer.sh",
+            "push-indicators",
+            "--recheck-source",
+            "fred-payems",
+            "--canonical-copy",
+            copy,
+            prior_etag,
+            prior_sha256,
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    commands = _transfer_commands(log)
+    downloads = [c for c in commands if c.startswith(_INDICATOR_GET)]
+    merges = [c for c in commands if c.startswith("merge ")]
+    assert len(downloads) == int(mismatch is not None)
+    if mismatch is None:
+        assert "reused verified copy" in result.stdout
+    else:
+        assert f"--if-match {current_etag}" in downloads[0]
+        assert "copy not verified" in result.stdout
+    assert len(merges) == 1
+    assert "--recheck-source fred-payems" in merges[0]
+    assert "--canonical-copy" not in merges[0]
+    assert str(copy) not in merges[0]
+    assert len(_remote_writes(log)) == 1
+    assert f"--if-match {current_etag}" in _remote_writes(log)[0]
+    assert (copy.read_bytes() if copy.exists() else None) == previous_copy
+    assert not list(root.glob(".r2-transfer.*"))
+
+
+@pytest.mark.parametrize("failure", ["head", "invalid_head", "lease", "changed", "sqlite", "put"])
+def test_pinned_indicator_copy_preserves_existing_failure_boundaries(tmp_path, failure):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    copy, prior_etag, prior_sha256 = _indicator_copy_fixture(tmp_path, root, env)
+    canonical = copy.read_bytes()
+    if failure == "head":
+        env["AWS_FAKE_FAIL_HEAD_KEY"] = "indicators.sqlite"
+    elif failure == "invalid_head":
+        env["AWS_FAKE_INDICATOR_HEAD_LENGTH"] = "invalid"
+    elif failure == "lease":
+        env["LEASE_FAKE_RELEASE_ON"] = "--query [ETag, ContentLength]"
+    elif failure == "changed":
+        env["AWS_FAKE_CHANGED_KEY"] = "indicators.sqlite"
+    elif failure == "sqlite":
+        uv = bin_dir / "uv"
+        uv.write_text(
+            uv.read_text().replace(
+                "#!/usr/bin/env bash\n",
+                "#!/usr/bin/env bash\n"
+                'if [[ "$*" == *"storage.sqlite.snapshot check"* ]]; then exit 1; fi\n',
+                1,
+            )
+        )
+    else:
+        env["AWS_FAKE_PUT_UNCONFIRMED"] = "1"
+    result = subprocess.run(
+        [
+            root / "jobs/scripts/r2_transfer.sh",
+            "push-indicators",
+            "--canonical-copy",
+            copy,
+            prior_etag,
+            prior_sha256,
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    commands = _transfer_commands(log)
+    assert not any(c.startswith(_INDICATOR_GET) for c in commands)
+    assert any(c.startswith("merge ") for c in commands) == (
+        failure in {"lease", "changed", "put"}
+    )
+    assert len(_remote_writes(log)) == int(failure == "put")
+    assert "store push: " not in result.stdout
+    assert "synthetic-private-value" not in result.stderr
+    assert copy.read_bytes() == canonical
+    assert not list(root.glob(".r2-transfer.*"))
+
+
+@pytest.mark.parametrize("alias", ["same", "hardlink"])
+def test_indicator_canonical_copy_must_not_alias_the_local_target(tmp_path, alias):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    _, prior_etag, prior_sha256 = _indicator_copy_fixture(tmp_path, root, env)
+    target = root / "stores/market_context/indicators.sqlite"
+    copy = target
+    original = target.read_bytes()
+    if alias == "hardlink":
+        copy = tmp_path / "alias.sqlite"
+        copy.hardlink_to(target)
+    result = subprocess.run(
+        [
+            root / "jobs/scripts/r2_transfer.sh",
+            "push-indicators",
+            "--canonical-copy",
+            copy,
+            prior_etag,
+            prior_sha256,
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "canonical copy must be separate" in result.stderr
+    assert _transfer_commands(log) == []
+    assert target.read_bytes() == copy.read_bytes() == original
 
 
 @pytest.mark.parametrize("operation", ["pull-indicators", "push-indicators"])
@@ -527,6 +690,19 @@ def test_indicator_push_uploads_nothing_when_the_merge_refuses(tmp_path: Path) -
         ("push-indicators", "--recheck-source"),
         ("push-indicators", "--recheck-source", "--unknown-option"),
         ("push-indicators", "--unknown-option", "fred-payems"),
+        ("push-indicators", "--canonical-copy", "copy.sqlite"),
+        ("push-indicators", "--canonical-copy", "copy.sqlite", "etag", "bad-sha"),
+        (
+            "push-indicators",
+            "--canonical-copy",
+            "copy.sqlite",
+            "etag",
+            "0" * 64,
+            "--canonical-copy",
+            "other.sqlite",
+            "etag",
+            "0" * 64,
+        ),
         ("upload-portfolio-views", ""),
         ("upload-portfolio-views", "--daily-notice"),
         ("upload-portfolio-views", "views", "extra"),
@@ -1131,7 +1307,8 @@ def test_application_pull_refuses_bad_download_without_local_copy(tmp_path, fiel
 
 
 @pytest.mark.parametrize("cloud_changed", [False, True])
-def test_indicator_push_publishes_reconciled_receipt_vintage(tmp_path, cloud_changed):
+@pytest.mark.parametrize("reuse_copy", [False, True])
+def test_indicator_push_publishes_reconciled_receipt_vintage(tmp_path, cloud_changed, reuse_copy):
     import sys
     from datetime import UTC, date, timedelta
 
@@ -1181,8 +1358,20 @@ def test_indicator_push_publishes_reconciled_receipt_vintage(tmp_path, cloud_cha
     if cloud_changed:
         received(remote, "B", 2)
     received(local, "A", 3)
+    options = []
+    canonical = remote.read_bytes()
+    pinned = tmp_path / "pinned.sqlite"
+    if reuse_copy:
+        pinned.write_bytes(canonical)
+        environment["AWS_FAKE_INDICATOR_MD5_ETAG"] = "1"
+        options = [
+            "--canonical-copy",
+            pinned,
+            '"' + hashlib.md5(canonical, usedforsecurity=False).hexdigest() + '"',
+            hashlib.sha256(canonical).hexdigest(),
+        ]
     completed = subprocess.run(
-        [root / "jobs/scripts/r2_transfer.sh", "push-indicators"],
+        [root / "jobs/scripts/r2_transfer.sh", "push-indicators", *options],
         cwd=root,
         env=environment,
         check=False,
@@ -1190,6 +1379,11 @@ def test_indicator_push_publishes_reconciled_receipt_vintage(tmp_path, cloud_cha
         text=True,
     )
     assert completed.returncode == 0, completed.stderr
+    assert len([c for c in _transfer_commands(log) if c.startswith(_INDICATOR_GET)]) == (
+        0 if reuse_copy else 1
+    )
+    if reuse_copy:
+        assert pinned.read_bytes() == canonical
     with closing(initialize_database(remote)) as connection:
         snapshot = next(read_snapshots(connection, day, day, source_id="fred-test"))
         assert snapshot.records == ({"value": "A"},)

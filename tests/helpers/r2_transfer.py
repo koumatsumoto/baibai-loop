@@ -27,7 +27,12 @@ if [[ -n "${EXPECT_FAKE_R2_CREDENTIALS:-}" && "$AWS_ACCESS_KEY_ID:$AWS_SECRET_AC
 fi
 object_etag() {
   local generation="${AWS_FAKE_STATE}/generation-$1"
-  if [[ -s "$generation" ]]; then
+  if [[ "$1" == indicators.sqlite && -n "${AWS_FAKE_INDICATOR_MD5_ETAG:-}" \
+    && -f "${AWS_FAKE_STATE}/put-$1" ]]; then
+    local digest
+    digest="$(md5sum < "${AWS_FAKE_STATE}/put-$1")"
+    printf '"%s"\\n' "${digest%% *}"
+  elif [[ -s "$generation" ]]; then
     printf '"etag-put-%s"\\n' "$(wc -c < "$generation" | tr -d ' ')"
   else
     printf '"etag-stable"\\n'
@@ -39,17 +44,20 @@ fi
 if [[ "$1 $2" == "s3api head-object" ]]; then
   key=""
   wants_etag=""
+  wants_store_metadata=""
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == "--key" ]]; then
       key="$2"
     fi
     if [[ "$1" == "--query" && "$2" == "ETag" ]]; then
       wants_etag=1
+    elif [[ "$1" == "--query" && "$2" == "[ETag, ContentLength]" ]]; then
+      wants_store_metadata=1
     fi
     shift
   done
   slug="$(printf '%s' "$key" | tr / _)"
-  if [[ -n "$wants_etag" ]]; then
+  if [[ -n "$wants_etag" || ( -n "$wants_store_metadata" && "$key" == indicators.sqlite ) ]]; then
     if [[ "$key" == "${AWS_FAKE_FAIL_HEAD_KEY:-}" ]]; then
       echo synthetic-private-value >&2
       exit 254
@@ -59,11 +67,18 @@ if [[ "$1 $2" == "s3api head-object" ]]; then
     calls="${AWS_FAKE_STATE}/calls-${slug}"
     printf 'x' >> "$calls"
     if [[ -n "${AWS_FAKE_ETAG_OVERRIDE:-}" ]]; then
-      printf '%s\n' "${AWS_FAKE_ETAG_OVERRIDE}"
-    elif [[ "$key" == "${AWS_FAKE_CHANGED_KEY:-}" ]]; then
-      printf '"etag-%s"\\n' "$(wc -c < "$calls" | tr -d ' ')"
+      version="${AWS_FAKE_ETAG_OVERRIDE}"
+    elif [[ "$key" == "${AWS_FAKE_CHANGED_KEY:-}" \
+      && ( -z "${AWS_FAKE_INDICATOR_MD5_ETAG:-}" || "$(wc -c < "$calls")" -gt 1 ) ]]; then
+      version='"etag-'"$(wc -c < "$calls" | tr -d ' ')"'"'
     else
-      object_etag "$slug"
+      version="$(object_etag "$slug")"
+    fi
+    if [[ -n "$wants_store_metadata" && "$key" == indicators.sqlite ]]; then
+      length="${AWS_FAKE_INDICATOR_HEAD_LENGTH:-$(wc -c < "${AWS_FAKE_STATE}/put-${slug}")}"
+      printf '%s\\t%s\\n' "$version" "$length"
+    else
+      printf '%s\\n' "$version"
     fi
     exit 0
   fi
@@ -116,7 +131,7 @@ if [[ "$1 $2" == "s3api get-object" ]]; then
   fi
   if [[ "$key" == indicators.sqlite && -n "$wants_store_metadata" ]]; then
     version="$(object_etag "$slug")"
-    if [[ "$key" == "${AWS_FAKE_CHANGED_KEY:-}" ]]; then
+    if [[ "$key" == "${AWS_FAKE_CHANGED_KEY:-}" && -z "${AWS_FAKE_INDICATOR_MD5_ETAG:-}" ]]; then
       # Tests change the version on the next HEAD, not this pinned GET.
       version='"etag-'"$(wc -c < "${AWS_FAKE_STATE}/calls-${slug}" | tr -d ' ')"'"'
     fi
