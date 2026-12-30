@@ -237,6 +237,10 @@ def _opportunity_fees(
                 if yen_return is not None:
                     row["d0_yen_return_fraction_after_fees"] = str(yen_return)
                     row["d0_yen_return_fraction_vs_cash"] = str(yen_return - yen_cash_return)
+                if fx_ratio is not None:
+                    row["maximum_d0_entry_price_to_match_yen_cash_usd"] = str(
+                        net_sale * fx_ratio / (entry_factor * (1 + yen_cash_return))
+                    )
             scenarios.append(row)
     result: dict[str, object] = {
         **assessment.model_dump(
