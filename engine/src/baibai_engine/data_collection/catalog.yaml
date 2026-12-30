@@ -38,6 +38,18 @@ sources:
     provider_series_id: PR01:PRCG20_2202250001
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
     acquisition: on_demand
+  boj-lpg-domestic-producer-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR01:PRCG20_2200650010
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-lpg-import-yen-price:
+    frequency: monthly
+    provider: boj_timeseries
+    provider_series_id: PR01:PRCG20_2600550006
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-cai:
     frequency: monthly
     provider: boj
