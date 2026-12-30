@@ -187,7 +187,9 @@ def waiting_paths(
                     foregone_cash = count * limit * entry_factor * post_factor
                     after_cash = cash_terminal - foregone_cash
                     funded = after_cash >= 0
-                    wealth = after_cash + count * (net_sale + dist - missed) if funded else None
+                    cash_wealth = (
+                        after_cash + count * (net_sale + dist - missed) if funded else None
+                    )
                     cash_paths.append(
                         {
                             "filled_quantity": count,
@@ -195,13 +197,15 @@ def waiting_paths(
                             "cash_after_deadline_yen": str(after_cash / post_factor)
                             if funded
                             else None,
-                            "terminal_wealth_yen": None if wealth is None else str(wealth),
+                            "terminal_wealth_yen": None
+                            if cash_wealth is None
+                            else str(cash_wealth),
                             "difference_vs_buy_now_yen": None
-                            if wealth is None or now_cash_terminal is None
-                            else str(wealth - now_cash_terminal),
+                            if cash_wealth is None or now_cash_terminal is None
+                            else str(cash_wealth - now_cash_terminal),
                             "difference_vs_cash_yen": None
-                            if wealth is None
-                            else str(wealth - cash_terminal),
+                            if cash_wealth is None
+                            else str(cash_wealth - cash_terminal),
                         }
                     )
                 cash_return_cases[name] = {
