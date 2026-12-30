@@ -590,6 +590,79 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     renovation_orders: renovation,
   }
 
+  const usReceived = '2029-12-30T03:04:48.737544Z'
+  const cardReceived = '2029-12-30T03:12:29.051093Z'
+  const usQuarter = (observed_at: string, value: number, received_at = usReceived) => ({ observed_at, value, received_at })
+  const quarters = ['2028-07-01', '2028-10-01', '2029-01-01', '2029-04-01', '2029-07-01']
+  const usCredit = {
+    unit: 'percent',
+    series: [
+      { series_id: 'fred-drblacbs', points: [1.33, 1.34, 1.33, 1.28, 1.27].map((value, index) => usQuarter(quarters[index], value)), year_on_year_pp: -.06 },
+      { series_id: 'fred-drcclacbs', points: [2.98, 2.94, 2.91, 2.85, 2.83].map((value, index) => usQuarter(quarters[index], value, cardReceived)), year_on_year_pp: -.15 },
+    ],
+  }
+  const withUsCredit = (credit: unknown) => ({ ...synthetic, market_observation: { ...market, us_bank_delinquency: credit } })
+
+  it('renders a separate US bank credit card with the actual quarter and a one-decimal same-receipt change', () => {
+    const view = parseStrategyView(withUsCredit(usCredit))
+    const existing = parseStrategyView({ ...synthetic, market_observation: market })
+    const info = vi.spyOn(infoHint, 'InfoHint')
+    try {
+      const html = render(createElement(StrategyMap, { view }))
+      const hints = info.mock.calls.filter(([props]) => props.label === '米国銀行貸出の延滞')
+        .map(([props]) => render(createElement('div', null, props.children))).join('')
+      expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('米国銀行貸出の延滞'))
+      expect(html).toContain('2029年7〜9月')
+      expect(html).toContain('クレジットカード')
+      expect(html).toMatch(/1\.<span class="numeric-fraction">3<\/span>%/)
+      expect(html).toMatch(/2\.<span class="numeric-fraction">8<\/span>%/)
+      expect(html).toMatch(/-0\.<span class="numeric-fraction">1<\/span>[\s\S]*?ポイント/)
+      expect(html).toMatch(/-0\.<span class="numeric-fraction">2<\/span>[\s\S]*?ポイント/)
+      expect(html).toContain('2027 Q4')
+      expect(html).toContain('2029 Q3')
+      expect(hints).toContain('30日以上延滞')
+      expect(hints).toContain(usReceived)
+      expect(hints).toContain(cardReceived)
+      expect(hints).toContain('https://fred.stlouisfed.org/series/DRBLACBS')
+      expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: existing })))
+      expect(render(createElement(StrategyMap, { view: existing }))).not.toContain('米国銀行貸出の延滞')
+    } finally { info.mockRestore() }
+  })
+
+  it('keeps zero, truly missing series, quarter gaps and sub-millisecond receipt differences distinct', () => {
+    const revised = '2029-12-30T03:04:48.737545Z'
+    const credit = { ...usCredit, series: [
+      { ...usCredit.series[0], points: [
+        usQuarter('2028-07-01', 1.33), usQuarter('2028-10-01', 1.34),
+        usQuarter('2029-04-01', 1.28), usQuarter('2029-07-01', 0, revised),
+      ], year_on_year_pp: null },
+      { ...usCredit.series[1], points: [], year_on_year_pp: null },
+    ] }
+    const view = parseStrategyView({ ...withUsCredit(credit), market_observation: { ...onlyRenovation, renovation_orders: null, us_bank_delinquency: credit } })
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).not.toContain('国内景気の観測')
+    expect(html).toContain('米国銀行貸出の延滞')
+    expect(html).toContain('未観測')
+    expect(html).toMatch(/0\.<span class="numeric-fraction">0<\/span>%/)
+    expect(html).not.toContain('前年同期差')
+    const chart = html.match(/<svg role="img" aria-label="米国銀行貸出の延滞率の四半期推移"[\s\S]*?<\/svg>/)?.[0]
+    expect(chart).toBeDefined()
+    const path = chart?.match(/<path d="([^"]+)"/)?.[1]
+    expect(path?.match(/M/g)).toHaveLength(3)
+    expect(path?.match(/L/g)).toHaveLength(1)
+  })
+
+  it('rejects invalid US credit series identity, quarter coordinates, missing comparison evidence and empty observations', () => {
+    const [first, second] = usCredit.series
+    for (const rows of [
+      [second, first],
+      [{ ...first, points: [usQuarter('2029-02-01', 1.27)], year_on_year_pp: null }, second],
+      [{ ...first, points: [usQuarter('2029-07-01', 101)], year_on_year_pp: null }, second],
+      [{ ...first, points: [usQuarter('2029-07-01', 1.27)] }, second],
+      [{ ...first, points: [], year_on_year_pp: null }, { ...second, points: [], year_on_year_pp: null }],
+    ]) expect(() => parseStrategyView(withUsCredit({ ...usCredit, series: rows }))).toThrow()
+  })
+
   it('shows one quarter of four named nominal renovation order comparisons using raw amounts', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: onlyRenovation })
     const info = vi.spyOn(infoHint, 'InfoHint')
