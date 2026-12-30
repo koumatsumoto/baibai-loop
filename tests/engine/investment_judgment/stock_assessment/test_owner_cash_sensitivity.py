@@ -86,6 +86,9 @@ def test_forward_reverse_and_holding_discount_are_separate():
         assert _d(
             base, "next_annual_owner_cash_required_at_target"
         ) == required_business_value * Decimal(".08")
+        assert _d(base, "terminal_net_capital_required_at_target") == (
+            required_terminal * 100 - Decimal(1000) / Decimal(".08")
+        )
         spread = Decimal(1000) / required_business_value
         assert _d(base, "terminal_spread_max_at_target") == spread
         assert _d(base, "terminal_return_max_at_target") == Decimal(".02") + spread
@@ -131,11 +134,44 @@ def test_current_price_parity_preserves_the_discount_and_ignores_fees_target_and
         changed["next_annual_owner_cash_required_at_target"]
         != baseline["next_annual_owner_cash_required_at_target"]
     )
+    assert (
+        changed["terminal_net_capital_required_at_target"]
+        != baseline["terminal_net_capital_required_at_target"]
+    )
     inputs["alternatives"] = [_alternative("terminal_required_return_fraction", ".12")]
     alternative = _calculate(inputs)["alternatives"][0]["current_price_parity_d0"]
     assert _d(alternative, "required_business_value") == 11500
     assert _d(alternative, "next_annual_owner_cash_required") == 1150
     assert _d(alternative, "terminal_net_capital_required") == 2000
+
+
+@pytest.mark.parametrize(
+    ("cash", "expected"),
+    [("1020", "-140"), ("1006", "0"), ("1000", "60")],
+)
+def test_period_required_capital_is_signed_and_independent_of_assumed_capital(cash, expected):
+    inputs = _fixture()
+    inputs.update(
+        buy_fee_bps="0",
+        sell_fee_bps="0",
+        target_period_d0_return_fraction=".006",
+        equity_discount={"annual_fraction": ".10", "basis": "fixed equity discount"},
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash=cash,
+        terminal_net_capital="0",
+        perpetual_growth_fraction="0",
+    )
+    inputs["alternatives"] = [_alternative("terminal_net_capital", "-100")]
+    result = _calculate(inputs)
+    base = result["base"]
+    required = _d(base, "terminal_net_capital_required_at_target")
+    assert required == Decimal(expected)
+    assert _d(base["current_price_parity_d0"], "terminal_net_capital_required") > 0
+    assert _d(result["alternatives"][0], "terminal_net_capital_required_at_target") == required
+    # Replacing K with the signed requirement reaches the same D0 period target.
+    inputs["terms"]["terminal_net_capital"] = expected
+    assert _d(_calculate(inputs)["base"], "d0_return_fraction_after_fees") == Decimal(".006")
 
 
 @pytest.mark.parametrize(("capital", "cash_hurdle"), [("12000", "0"), ("13000", "-80")])

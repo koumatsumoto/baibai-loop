@@ -261,6 +261,9 @@ def _case(
         **period,
         "required_terminal_value_per_original_share": _decimal(required_terminal),
         "next_annual_owner_cash_required_at_target": _decimal(cash_required),
+        "terminal_net_capital_required_at_target": _decimal(
+            required_terminal * shares - cash / spread
+        ),
         "required_business_value_at_target": _decimal(required_business_value),
         "terminal_spread_max_at_target": _decimal(spread_max) if spread_max is not None else None,
         "terminal_return_max_at_target": (
