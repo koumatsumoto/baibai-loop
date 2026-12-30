@@ -190,9 +190,7 @@ def test_fred_named_research_sources_retain_all_periods(
     )
     assert calls == [(source.source_url, None)]
     with closing(open_read_only_connection(database)) as conn:
-        snapshots = tuple(
-            read_snapshots(conn, date.min, date(2026, 12, 29), source_id=source_id)
-        )
+        snapshots = tuple(read_snapshots(conn, date.min, date(2026, 12, 29), source_id=source_id))
         assert [snapshot.observed_at.isoformat() for snapshot in snapshots] == [
             day for day, _ in cells
         ]
