@@ -27,6 +27,9 @@ from baibai_engine.data_collection.providers.edinet.models import (
     EDINETProviderError,
     EdinetRateLimitError,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.extract import (
+    extract_facts,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.models import (
     ExtractedFacts,
     filing_identity,
@@ -103,6 +106,7 @@ def test_source_exact_segments_periods_labels_and_principal_buckets():
         ("bonds", 48): 780000000,
     }
     assert all(r.currency == "JPY" and "/table[" in r.source_locator for r in extracted.debt)
+    assert {r.consolidation_basis for r in extracted.debt} == {"consolidated"}
 
 
 def test_current_long_term_borrowing_label_keeps_the_one_year_principal():
@@ -121,6 +125,65 @@ def test_current_long_term_borrowing_label_keeps_the_one_year_principal():
     assert {r.balance_sheet_date for r in borrowings} == {"2026-03-31"}
     assert {r.source_context for r in borrowings} == {"CurrentYearDuration"}
     assert {r.currency for r in borrowings} == {"JPY"}
+
+
+@pytest.mark.parametrize("member", [None, "NonConsolidatedMember", "ConsolidatedMember", "instant"])
+def test_standalone_annual_borrowing_schedule_keeps_declared_scope(member):
+    # S100ZITA keeps the original standalone CurrentYearDuration, with no axis.
+    # Explicit members and an instant context below are synthetic contrasts.
+    replacement = {}
+    if member == "instant":
+        replacement = {
+            "<xbrli:startDate>2025-09-01</xbrli:startDate>\n"
+            "<xbrli:endDate>2026-08-31</xbrli:endDate>": "<xbrli:instant>2026-08-31</xbrli:instant>"
+        }
+    elif member is not None:
+        replacement = {
+            "</xbrli:period>\n</xbrli:context>": "</xbrli:period>\n<xbrli:scenario>"
+            '<xbrldi:explicitMember dimension="jpdei_cor:ConsolidatedOrNonConsolidatedAxis">'
+            f"jpdei_cor:{member}</xbrldi:explicitMember></xbrli:scenario>\n</xbrli:context>"
+        }
+    extracted = extract_facts(
+        content=source_zip("S100ZITA", replace=replacement),
+        ticker="589A",
+        doc_id="S100ZITA",
+        submitted="2026-11-27 15:30",
+    )
+    if member in {"ConsolidatedMember", "instant"}:
+        assert not extracted.debt
+        assert "debt_context_unsupported" in extracted.debt_reasons
+        return
+    assert {
+        (r.debt_category, r.due_from_months, r.due_to_months): r.principal for r in extracted.debt
+    } == {
+        ("short_term_borrowings", 0, 12): None,
+        ("long_term_borrowings", 0, 12): 52427000,
+        ("long_term_borrowings", 12, 24): 28560000,
+        ("long_term_borrowings", 24, 36): 28560000,
+        ("long_term_borrowings", 36, 48): 22650000,
+        ("long_term_borrowings", 48, 60): 5990000,
+    }
+    assert {r.consolidation_basis for r in extracted.debt} == {"non_consolidated"}
+    assert {r.balance_sheet_date for r in extracted.debt} == {"2026-08-31"}
+    assert {r.source_context for r in extracted.debt} == {"CurrentYearDuration"}
+    assert {r.currency for r in extracted.debt} == {"JPY"}
+    assert {r.source_doc_id for r in extracted.debt} == {"S100ZITA"}
+    assert "debt_no_table" in extracted.debt_reasons  # Bonds are explicitly not applicable.
+
+
+def test_standalone_bonds_and_consolidated_borrowings_keep_separate_scopes():
+    # Synthetic standalone bond label on an existing confirmed bond table.
+    extracted = facts_at_test_clock(
+        replace={
+            "AnnexedConsolidatedDetailedScheduleOfCorporateBondsTextBlock": "AnnexedDetailedScheduleOfCorporateBondsFinancialStatementsTextBlock"
+        }
+    )
+    assert {r.consolidation_basis for r in extracted.debt if r.debt_category == "bonds"} == {
+        "non_consolidated"
+    }
+    assert {r.consolidation_basis for r in extracted.debt if r.debt_category != "bonds"} == {
+        "consolidated"
+    }
 
 
 def test_leases_are_excluded_and_no_bonds_does_not_become_zero():
