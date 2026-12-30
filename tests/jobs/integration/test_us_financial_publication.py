@@ -135,6 +135,7 @@ def _financial_input(
             ("ShareBasedCompensation", supplemental_sbc),
             ("FinanceLeasePrincipalPayments", (4, 3)),
             ("PaymentsOfDividendsMinorityInterest", (5, 6)),
+            ("PaymentsOfDividendsPreferredStockAndPreferenceStock", (6, 7)),
         ):
             concepts[tag] = {
                 "units": {
@@ -159,6 +160,7 @@ def _financial_input(
             ("OperatingLeaseLiabilityNoncurrent", 25),
             ("DebtCurrent", 12),
             ("CommercialPaper", 0),
+            ("RedeemableNoncontrollingInterestEquityCarryingAmount", 187080000),
         ):
             concepts[tag] = {
                 "units": {
@@ -199,6 +201,7 @@ def _financial_input(
             "software_development_cash_paid": (2, 1),
             "finance_lease_principal_paid": (1, 2),
             "noncontrolling_dividends_cash_paid": (7, 8),
+            "preferred_dividends_cash_paid": (9, 10),
         }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
@@ -495,6 +498,7 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:OperatingLeaseLiabilityNoncurrent": "25",
         "us-gaap:DebtCurrent": "12",
         "us-gaap:CommercialPaper": "0",
+        "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount": "187080000",
     }
     before = reported_issuer_cash_notes(prior_payload)
     after = reported_issuer_cash_notes(payload)
@@ -597,6 +601,12 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     for metric, tag, current, prior in (
         ("finance_lease_principal_paid", "FinanceLeasePrincipalPayments", "4", "3"),
         ("noncontrolling_dividends_cash_paid", "PaymentsOfDividendsMinorityInterest", "5", "6"),
+        (
+            "preferred_dividends_cash_paid",
+            "PaymentsOfDividendsPreferredStockAndPreferenceStock",
+            "6",
+            "7",
+        ),
     ):
         row = rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1373,7 +1383,13 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
             "share_based_compensation_non_cash",
             "finance_lease_principal_paid",
             "noncontrolling_dividends_cash_paid",
+            "preferred_dividends_cash_paid",
         }
+        preferred = next(
+            row for row in supplemental["rows"] if row["metric"] == "preferred_dividends_cash_paid"
+        )
+        assert (preferred["current"]["amount"], preferred["prior"]["amount"]) == ("6", "7")
+        assert preferred["current"]["filing"]["accession"] == detail["source_doc_id"]
         shares = detail["reported_common_shares"]
         if margin_applicable is True:
             assert shares["shares"] == 123_456_789
@@ -1604,6 +1620,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "share_based_compensation_non_cash",
         "finance_lease_principal_paid",
         "noncontrolling_dividends_cash_paid",
+        "preferred_dividends_cash_paid",
     ]
     for metric, pair in {
         "other_productive_assets_cash_paid": (7, 5),
@@ -1611,6 +1628,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "share_based_compensation_non_cash": latest_sbc,
         "finance_lease_principal_paid": (4, 3),
         "noncontrolling_dividends_cash_paid": (5, 6),
+        "preferred_dividends_cash_paid": (6, 7),
     }.items():
         row = latest_rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1648,6 +1666,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "share_based_compensation_non_cash": "21",
         "finance_lease_principal_paid": "1",
         "noncontrolling_dividends_cash_paid": "7",
+        "preferred_dividends_cash_paid": "9",
     }.items():
         assert amounts[metric] == amount
     for row in supplemental["rows"]:
@@ -1655,6 +1674,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     current_facts = {row.metric: row for row in issuer.periodic}
     assert current_facts["finance_lease_principal_paid"].current.amount == 4
     assert current_facts["noncontrolling_dividends_cash_paid"].current.amount == 5
+    assert current_facts["preferred_dividends_cash_paid"].current.amount == 6
 
     saved = read_publication(path=path, market="US")
     generation = read_generation(saved.selection.generation_id, path=path, market="US")
