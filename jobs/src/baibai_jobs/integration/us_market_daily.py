@@ -871,15 +871,18 @@ def run_us_market_daily(
             else:
                 try:
                     acquire_by = financial_deadline
+                    filing_started = clock()
                     if can_prepare:
                         # Keep the established share unless a regular manual resume already has
                         # the exact saved raw scope and split. Still make time for acquisition.
-                        filing_started = clock()
                         acquire_by -= max(timedelta(), financial_deadline - filing_started) / 2
                         if verified_manual_resume:
                             acquire_by = min(
                                 acquire_by, filing_started + _SEC_RESUME_FILINGS_BUDGET
                             )
+                    report["filing_budget_ms"] = max(
+                        0, (acquire_by - filing_started) // timedelta(milliseconds=1)
+                    )
                     with _time_sec_phase(elapsed_ms, "filing_acquisition"):
                         report["sec_filings"] = _advance_sec_filings(
                             sec_source, target=filing_target, deadline=acquire_by, clock=clock
@@ -944,6 +947,8 @@ def run_us_market_daily(
             complete = False
         except Exception as error:
             report["sec_identity"] = "unavailable:" + type(error).__name__
+        if elapsed_ms:
+            report["elapsed_ms"] = elapsed_ms
         outcome = report.get("sec_prepared")
         if outcome in ("budget_exhausted", "unavailable:R2OperationStopped"):
             # Entry can stop at the deadline before I/O; timings do not establish cause.
