@@ -8,6 +8,7 @@ from typing import Literal
 from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, SecReportedTicker
 from baibai_engine.data_collection.providers.sec_year_end_release import SecYearEndRelease
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_CASH_COMPARISON_CONCEPTS,
     SecCompanyFactsCapture,
     SecComparativeResult,
     SecFilingWitness,
@@ -100,17 +101,7 @@ class SecIssuerFinancialObservations:
 
 
 _PRECEDING_ANNUAL_CASH_METRICS = frozenset(
-    {
-        "revenue",
-        "operating_cash_flow",
-        "operating_cash_flow_continuing_operations",
-        "ppe_cash_paid",
-        "other_productive_assets_cash_paid",
-        "software_development_cash_paid",
-        "share_based_compensation_non_cash",
-        "finance_lease_principal_paid",
-        "noncontrolling_dividends_cash_paid",
-    }
+    ("revenue", *(metric for metric, _ in SEC_CASH_COMPARISON_CONCEPTS))
 )
 
 

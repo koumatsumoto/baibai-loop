@@ -237,6 +237,35 @@ type _Metric = Literal[
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
 
+# These exact cash-column pairs are in the persisted comparison order. Only
+# total CFO and PPE are required; the separately reported rows are optional.
+SEC_CASH_COMPARISON_CONCEPTS: tuple[tuple[_Metric, SecReportedConcept], ...] = (
+    ("operating_cash_flow", "us-gaap:NetCashProvidedByUsedInOperatingActivities"),
+    (
+        "operating_cash_flow_continuing_operations",
+        "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+    ),
+    ("ppe_cash_paid", "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"),
+    ("other_productive_assets_cash_paid", "us-gaap:PaymentsToAcquireOtherProductiveAssets"),
+    ("software_development_cash_paid", "us-gaap:PaymentsToDevelopSoftware"),
+    ("share_based_compensation_non_cash", "us-gaap:ShareBasedCompensation"),
+    ("finance_lease_principal_paid", "us-gaap:FinanceLeasePrincipalPayments"),
+    ("noncontrolling_dividends_cash_paid", "us-gaap:PaymentsOfDividendsMinorityInterest"),
+)
+SEC_SUPPLEMENTAL_CASH_CONCEPTS = tuple(
+    (metric, concept)
+    for metric, concept in SEC_CASH_COMPARISON_CONCEPTS
+    if metric not in ("operating_cash_flow", "ppe_cash_paid")
+)
+_SUPPLEMENTAL_CASH_METRICS = frozenset(metric for metric, _ in SEC_SUPPLEMENTAL_CASH_CONCEPTS)
+# Continuing-operations cash can be compared on its own reported basis. The
+# remaining acquisition, financing and noncash rows are raw research amounts.
+SEC_RAW_ONLY_CASH_METRICS = frozenset(
+    metric
+    for metric, _ in SEC_CASH_COMPARISON_CONCEPTS
+    if metric not in ("operating_cash_flow", "operating_cash_flow_continuing_operations")
+)
+
 
 @dataclass(frozen=True, slots=True)
 class SecStatementComparison:
@@ -549,26 +578,7 @@ def _read_comparative_columns(
     slots: tuple[tuple[_Metric, _Columns, tuple[SecReportedConcept, ...]], ...] = (
         ("revenue", income, _REVENUE_CONCEPTS),
         ("operating_income", income, ("us-gaap:OperatingIncomeLoss",)),
-        ("operating_cash_flow", cash, ("us-gaap:NetCashProvidedByUsedInOperatingActivities",)),
-        (
-            "operating_cash_flow_continuing_operations",
-            cash,
-            ("us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",),
-        ),
-        ("ppe_cash_paid", cash, ("us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",)),
-        (
-            "other_productive_assets_cash_paid",
-            cash,
-            ("us-gaap:PaymentsToAcquireOtherProductiveAssets",),
-        ),
-        ("software_development_cash_paid", cash, ("us-gaap:PaymentsToDevelopSoftware",)),
-        ("share_based_compensation_non_cash", cash, ("us-gaap:ShareBasedCompensation",)),
-        ("finance_lease_principal_paid", cash, ("us-gaap:FinanceLeasePrincipalPayments",)),
-        (
-            "noncontrolling_dividends_cash_paid",
-            cash,
-            ("us-gaap:PaymentsOfDividendsMinorityInterest",),
-        ),
+        *((metric, cash, (concept,)) for metric, concept in SEC_CASH_COMPARISON_CONCEPTS),
     )
 
     def amount(
@@ -586,19 +596,7 @@ def _read_comparative_columns(
         left, right = amount(current, concepts), amount(prior, concepts)
         # Separately reported cash scopes, outflows and noncash compensation are
         # supplemental, not required fields or substitutes for total CFO or PP&E.
-        if (
-            metric
-            in (
-                "operating_cash_flow_continuing_operations",
-                "other_productive_assets_cash_paid",
-                "software_development_cash_paid",
-                "share_based_compensation_non_cash",
-                "finance_lease_principal_paid",
-                "noncontrolling_dividends_cash_paid",
-            )
-            and left in _ABSENT_FACT
-            and right in _ABSENT_FACT
-        ):
+        if metric in _SUPPLEMENTAL_CASH_METRICS and left in _ABSENT_FACT and right in _ABSENT_FACT:
             continue
         # Non-unique or tax-inclusive sales require both income statements to reconcile.
         if metric == "revenue" and (left in _ABSENT_FACT or isinstance(left, SecRevenueAmbiguity)):

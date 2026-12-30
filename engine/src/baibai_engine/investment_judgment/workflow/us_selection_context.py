@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.generation.query import (
     stream_generation_subjects_from_connection,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_SUPPLEMENTAL_CASH_CONCEPTS,
     SecIssuerUsdObservation,
     SecReportedBalanceFacts,
     SecReportedDuration,
@@ -802,18 +803,6 @@ def _reported_revenue(
     return {"revenue_usd": amount, "revenue_concept": concept}
 
 
-_SUPPLEMENTAL_CASH_CONCEPTS = {
-    "operating_cash_flow_continuing_operations": (
-        "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
-    ),
-    "other_productive_assets_cash_paid": "us-gaap:PaymentsToAcquireOtherProductiveAssets",
-    "software_development_cash_paid": "us-gaap:PaymentsToDevelopSoftware",
-    "share_based_compensation_non_cash": "us-gaap:ShareBasedCompensation",
-    "finance_lease_principal_paid": "us-gaap:FinanceLeasePrincipalPayments",
-    "noncontrolling_dividends_cash_paid": "us-gaap:PaymentsOfDividendsMinorityInterest",
-}
-
-
 def _reported_supplemental_cash_facts(
     comparisons: tuple[SecStatementComparison, ...],
     *,
@@ -823,7 +812,7 @@ def _reported_supplemental_cash_facts(
 ) -> dict[str, object] | None:
     """Show the already reported same-period typed rows without further arithmetic."""
     selected = []
-    for metric, concept in _SUPPLEMENTAL_CASH_CONCEPTS.items():
+    for metric, concept in SEC_SUPPLEMENTAL_CASH_CONCEPTS:
         rows = [row for row in comparisons if row.metric == metric]
         if len(rows) != 1:
             continue
