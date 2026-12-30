@@ -23,6 +23,14 @@ _DATE_ROW_UNITS = "(in millions, except per share amounts)"
 _QUARTER = "three months ended"
 _YEAR = "twelve months ended"
 _FISCAL_YEAR = "fiscal year ended"
+_YEARS = "years ended"
+_FOOTNOTED_SALES_TITLE = (
+    _OPERATIONS_TITLE + " (unaudited) (in millions, except number of shares, "
+    "which are reflected in thousands, and per-share amounts)"
+)
+_SPLIT_YEAR_TITLE = (
+    _OPERATIONS_TITLE + " (in millions, except per share data) (unaudited) preliminary"
+)
 _MONTHS = (
     "january",
     "february",
@@ -254,6 +262,38 @@ def _amounts(row: tuple[_Cell, ...], scale: int) -> tuple[int, ...] | None:
     return tuple(result)
 
 
+def _four_dollar_amounts(row: tuple[_Cell, ...], scale: int) -> bool:
+    # The dollar signs are monetary column evidence, not an inferred currency.
+    return (
+        sum(c.text.count("$") for c in row[1:]) == 4
+        and all(c.text.count("$") <= 1 for c in row[1:])
+        and len(_amounts(row, scale) or ()) == 4
+    )
+
+
+def _footnoted_sales_row(
+    rows: tuple[tuple[_Cell, ...], ...], scale: int
+) -> tuple[_Cell, ...] | None:
+    # The first block is the primary consolidated statement. Later unfootnoted
+    # segment/category totals must not replace its directly reported total.
+    primary = [row for row in rows if any(c.text for c in row)][:4]
+    if tuple(row[0].text.lower() for row in primary) != (
+        "net sales:",
+        "products",
+        "services",
+        "total net sales (1)",
+    ):
+        return None
+    heading, products, services, total = primary
+    if (
+        any(c.text for c in heading[1:])
+        or not _four_dollar_amounts(products, scale)
+        or len(_amounts(services, scale) or ()) != 4
+    ):
+        return None
+    return total
+
+
 def _reported_comparison(
     table: _Table,
     *,
@@ -270,7 +310,7 @@ def _reported_comparison(
         (i, tuple(c.text.lower() for c in row if c.text))
         for i, row in enumerate(rows)
         if tuple(c.text.lower() for c in row if c.text)
-        in ((_QUARTER,), (_QUARTER, _YEAR), (_QUARTER, _FISCAL_YEAR))
+        in ((_QUARTER,), (_QUARTER, _YEAR), (_QUARTER, _FISCAL_YEAR), (_QUARTER, _YEARS))
     ]
     if len(headings) != 1:
         return None
@@ -280,6 +320,12 @@ def _reported_comparison(
     title = " ".join((table.prelude, *(_text([c.text for c in row]) for row in rows[:i])))
     fiscal_year_layout = header == (_QUARTER, _FISCAL_YEAR)
     date_cells = tuple(c.text for c in rows[i + 1] if c.text)
+    data_start = i + 2
+    title_end = title.lower().rstrip()
+    footnoted_sales_layout = header == (_QUARTER, _YEAR) and title_end.endswith(
+        _FOOTNOTED_SALES_TITLE
+    )
+    split_year_layout = header == (_QUARTER, _YEARS)
     # AMAT reports the unit in the date row of this exact statement layout.
     date_units_layout = header == (_QUARTER, _YEAR) and title.lower().rstrip().endswith(
         _UNAUDITED_OPERATIONS_TITLE
@@ -295,6 +341,21 @@ def _reported_comparison(
     elif fiscal_year_layout:
         statement_title = _OPERATIONS_TITLE
         revenue_labels = {"net revenue"}
+    elif footnoted_sales_layout:
+        statement_title = _OPERATIONS_TITLE
+        revenue_labels = {"total net sales (1)"}
+    elif split_year_layout:
+        if not title_end.endswith(_SPLIT_YEAR_TITLE) or data_start >= len(rows):
+            return None
+        # This explicit grouped date layout has a month/day cell for each pair,
+        # followed by four year cells. Parse the represented dates, not FY guesses.
+        years = tuple(c.text for c in rows[data_start] if c.text)
+        if len(date_cells) != 2 or len(years) != 4:
+            return None
+        date_cells = tuple(f"{date_cells[j // 2]} {year}" for j, year in enumerate(years))
+        data_start += 1
+        statement_title = _OPERATIONS_TITLE
+        revenue_labels, profit_labels = {"net revenue"}, {"income from operations"}
     else:
         statement_title = _INCOME_TITLE
         revenue_labels = {"revenue", "net sales"}
@@ -318,9 +379,18 @@ def _reported_comparison(
     pair = (current_end, prior_end)
     if ends != (pair if len(header) == 1 else pair + pair):
         return None
-    revenues = [row for row in rows[i + 2 :] if row and row[0].text.lower() in revenue_labels]
-    profits = [row for row in rows[i + 2 :] if row and row[0].text.lower() in profit_labels]
-    if len(revenues) != 1 or len(profits) != 1 or not any("$" in c.text for c in revenues[0]):
+    data = rows[data_start:]
+    revenues = [row for row in data if row and row[0].text.lower() in revenue_labels]
+    profits = [row for row in data if row and row[0].text.lower() in profit_labels]
+    if len(revenues) != 1 or len(profits) != 1:
+        return None
+    if footnoted_sales_layout:
+        if _footnoted_sales_row(data, units[0]) != revenues[0]:
+            return None
+    elif split_year_layout:
+        if not _four_dollar_amounts(revenues[0], units[0]):
+            return None
+    elif not any("$" in c.text for c in revenues[0]):
         return None
     revenue, profit = (_amounts(row, units[0]) for row in (revenues[0], profits[0]))
     if revenue is None or profit is None or len(revenue) != len(ends) or len(profit) != len(ends):
@@ -332,11 +402,12 @@ def _reported_comparison(
         and revenue[2:] == expected_revenue_usd
         and profit[2:] == expected_operating_income_usd
     )
-    # Both operations-statement layouts need the same audited annual columns,
+    # Operations-statement layouts need the same audited annual columns,
     # even when the exhibit explicitly states USD.
-    if require_usd and not (
-        tied_to_annual_usd or (explicit_usd and not (fiscal_year_layout or date_units_layout))
-    ):
+    operations_layout = (
+        fiscal_year_layout or date_units_layout or footnoted_sales_layout or split_year_layout
+    )
+    if require_usd and not (tied_to_annual_usd or (explicit_usd and not operations_layout)):
         return None
     return revenue[0], revenue[1], profit[0], profit[1]
 

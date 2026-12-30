@@ -1,7 +1,7 @@
 """Fourth-quarter data must be native EX-99.1 facts, not an annual residual."""
 
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
@@ -465,3 +465,253 @@ def test_amat_operations_requires_one_unique_eligible_statement():
         b"</body></html>", _AMAT_EXHIBIT.removeprefix(b"<html><body>")
     )
     assert _amat_read(duplicate) is None
+
+
+# Reduced statement shapes and values transcribed from the two SEC EX-99.1
+# originals, not a captured provider response. Preserve misleading nearby
+# totals in the first case and the split month/year dates in the second.
+_APPLE_OPERATIONS = (
+    b"<html><body><p>Apple Inc.</p>"
+    b"<p>CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS (Unaudited)</p>"
+    b"<p>(In millions, except number of shares, which are reflected in thousands, "
+    b"and per-share amounts)</p>"
+    b"<table><tr><td></td><td>Three Months Ended</td>"
+    b"<td></td><td>Twelve Months Ended</td></tr>"
+    b"<tr><td></td><td>September 26,<br>2026</td><td>September 27,<br>2025</td>"
+    b"<td>September 26,<br>2026</td><td>September 27,<br>2025</td></tr>"
+    b"<tr><td></td></tr><tr><td>Net sales:</td><td></td></tr>"
+    b"<tr><td>Products</td><td>$</td><td>82,904</td><td>$</td><td>73,716</td>"
+    b"<td>$</td><td>355,533</td><td>$</td><td>307,003</td></tr>"
+    b"<tr><td>Services</td><td>31,573</td><td>28,750</td>"
+    b"<td>123,301</td><td>109,158</td></tr>"
+    b"<tr><td>Total net sales (1)</td><td>114,477</td><td>102,466</td>"
+    b"<td>478,834</td><td>416,161</td></tr>"
+    b"<tr><td>Cost of sales:</td><td></td></tr>"
+    b"<tr><td>Products</td><td>52,064</td><td>47,019</td>"
+    b"<td>215,874</td><td>194,116</td></tr>"
+    b"<tr><td>Services</td><td>7,593</td><td>7,106</td><td>29,358</td><td>26,844</td></tr>"
+    b"<tr><td>Operating income</td><td>35,631</td><td>32,427</td>"
+    b"<td>158,063</td><td>133,050</td></tr>"
+    b"<tr><td>(1) Net sales by reportable segment:</td></tr>"
+    b"<tr><td>Total net sales</td><td>$114,477</td><td>$102,466</td>"
+    b"<td>$478,834</td><td>$416,161</td></tr>"
+    b"<tr><td>(1) Net sales by category:</td></tr>"
+    b"<tr><td>Total net sales</td><td>$114,477</td><td>$102,466</td>"
+    b"<td>$478,834</td><td>$416,161</td></tr></table></body></html>"
+)
+_AGILENT_OPERATIONS = (
+    b"<html><body><p>AGILENT TECHNOLOGIES, INC.</p>"
+    b"<p>CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS</p>"
+    b"<p>(In millions, except per share data)</p><p>(Unaudited)</p><p>PRELIMINARY</p>"
+    b"<table><tr><td></td><td>Three Months Ended</td><td></td><td>Years Ended</td></tr>"
+    b"<tr><td></td><td>October 31,</td><td></td><td>October 31,</td></tr>"
+    b"<tr><td></td><td>2026</td><td>2025</td><td>2026</td><td>2025</td></tr>"
+    b"<tr><td></td></tr><tr><td>Net revenue</td><td></td>"
+    b"<td>$</td><td>2,040</td><td>$</td><td>1,861</td>"
+    b"<td>$</td><td>7,551</td><td>$</td><td>6,948</td></tr>"
+    b"<tr><td>Income from operations</td><td>509</td><td>443</td>"
+    b"<td>1,705</td><td>1,479</td></tr></table></body></html>"
+)
+
+
+@dataclass(frozen=True)
+class _OperationsCase:
+    name: str
+    exhibit_size: int
+    cik: str
+    annual_accession: str
+    release_accession: str
+    annual_file: str
+    exhibit_file: str
+    accepted_annual: datetime
+    accepted_release: datetime
+    release_date: date
+    current: date
+    prior: date
+    annual_revenue: tuple[int, int]
+    annual_income: tuple[int, int]
+    quarter: tuple[int, int, int, int]
+    body: bytes
+
+
+_APPLE_CASE = _OperationsCase(
+    "Apple Inc.",
+    172_036,
+    "0000320193",
+    "0000320193-26-000026",
+    "0000320193-26-000024",
+    "aapl-20260926.htm",
+    "a8-kex991q4202609262026.htm",
+    datetime(2026, 11, 3, 13, 5, 15, tzinfo=UTC),
+    datetime(2026, 11, 2, 21, 30, 23, tzinfo=UTC),
+    date(2026, 11, 2),
+    date(2026, 9, 26),
+    date(2025, 9, 27),
+    (478_834_000_000, 416_161_000_000),
+    (158_063_000_000, 133_050_000_000),
+    (114_477_000_000, 102_466_000_000, 35_631_000_000, 32_427_000_000),
+    _APPLE_OPERATIONS,
+)
+_AGILENT_CASE = _OperationsCase(
+    "AGILENT TECHNOLOGIES INC",
+    416_906,
+    "0001090872",
+    "0001090872-26-000108",
+    "0001090872-26-000082",
+    "a-20261031.htm",
+    "exhibit991-q426pressrelease.htm",
+    datetime(2026, 12, 18, 23, 2, 55, tzinfo=UTC),
+    datetime(2026, 11, 23, 21, 6, 20, tzinfo=UTC),
+    date(2026, 11, 23),
+    date(2026, 10, 31),
+    date(2025, 10, 31),
+    (7_551_000_000, 6_948_000_000),
+    (1_705_000_000, 1_479_000_000),
+    (2_040_000_000, 1_861_000_000, 509_000_000, 443_000_000),
+    _AGILENT_OPERATIONS,
+)
+_OPERATIONS_CUTOFF = datetime(2026, 12, 30, tzinfo=UTC)
+_OPERATIONS_RECORDED = _OPERATIONS_CUTOFF - timedelta(minutes=5)
+
+
+def _operations_documents(case, body):
+    query = SecFilingDocumentQuery(case.cik, case.release_accession, case.exhibit_file)
+    # Same minimal native index shape; no arbitrary link on another issuer.
+    index_body = (
+        _INDEX.replace(
+            _EXHIBIT_QUERY.url.removeprefix("https://www.sec.gov").encode(),
+            query.url.removeprefix("https://www.sec.gov").encode(),
+        )
+        .replace(_RELEASE.encode(), case.release_accession.encode())
+        .replace(b"adiq426exhibit991.htm", case.exhibit_file.encode())
+        .replace(b"2026-11-24", case.release_date.isoformat().encode())
+        .replace(b"ANALOG DEVICES INC", case.name.encode())
+        .replace(b"462476", str(case.exhibit_size).encode())
+    )
+    return (
+        SecFilingDocumentReceipt(
+            SecFilingDocumentQuery(case.cik, case.release_accession),
+            _ATTEMPT,
+            _OPERATIONS_RECORDED,
+            200,
+            index_body,
+            None,
+            (),
+        ),
+        SecFilingDocumentReceipt(
+            query,
+            _ATTEMPT,
+            _OPERATIONS_RECORDED + timedelta(seconds=1),
+            200,
+            body,
+            None,
+            (),
+        ),
+    )
+
+
+def _operations_read(case, body=None, **kwargs):
+    index, exhibit = _operations_documents(case, case.body if body is None else body)
+    annual = SecPeriodicSubmissionMetadata(
+        case.cik,
+        case.annual_accession,
+        "10-K",
+        case.accepted_annual,
+        case.current,
+        case.annual_file,
+        _OPERATIONS_RECORDED,
+        "fixture-annual-submission",
+    )
+    lead = SecYearEndReleaseLead(
+        case.cik,
+        case.release_accession,
+        case.accepted_release,
+        case.release_date,
+        _OPERATIONS_RECORDED,
+    )
+    options = {
+        "cutoff": _OPERATIONS_CUTOFF,
+        "expected_annual_revenue_usd": case.annual_revenue,
+        "expected_annual_operating_income_usd": case.annual_income,
+        **kwargs,
+    }
+    return read_sec_year_end_release(
+        index, exhibit, lead=lead, annual=annual, prior_end=case.prior, **options
+    )
+
+
+@pytest.mark.parametrize("case", [_APPLE_CASE, _AGILENT_CASE])
+def test_operations_statement_exact_dates_and_annual_columns(case):
+    index, exhibit = _operations_documents(case, case.body)
+    assert is_sec_year_end_exhibit_candidate(
+        exhibit, current_end=case.current, prior_end=case.prior, cutoff=_OPERATIONS_CUTOFF
+    )
+    value = _operations_read(case)
+    assert value is not None
+    assert (value.issuer_cik, value.annual_accession, value.release_accession) == (
+        case.cik,
+        case.annual_accession,
+        case.release_accession,
+    )
+    assert (value.current_end, value.prior_end) == (case.current, case.prior)
+    assert (
+        value.current_revenue_usd,
+        value.prior_revenue_usd,
+        value.current_operating_income_usd,
+        value.prior_operating_income_usd,
+    ) == case.quarter
+    assert value.index_sha256 == index.body_sha256
+    assert value.exhibit_sha256 == exhibit.body_sha256
+    assert value.received_at == exhibit.received_at > value.accepted_at
+    assert _operations_read(case, expected_annual_revenue_usd=None) is None
+    assert _operations_read(case, expected_annual_operating_income_usd=None) is None
+    assert _operations_read(case, cutoff=index.received_at) is None
+
+
+@pytest.mark.parametrize("case", [_APPLE_CASE, _AGILENT_CASE])
+def test_new_operations_reject_wrong_statement_or_duplicate_table(case):
+    title = b"CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS"
+    for qualifier in (b"NON-GAAP ", b"Adjusted ", b"Segment "):
+        assert _operations_read(case, case.body.replace(title, qualifier + title)) is None
+    duplicate = case.body.replace(b"</body></html>", case.body.removeprefix(b"<html><body>"))
+    assert _operations_read(case, duplicate) is None
+    label = b"Operating income" if case.cik == _APPLE_CASE.cik else b"Income from operations"
+    duplicate_row = case.body.replace(b"</table>", b"<tr><td>" + label + b"</td></tr></table>")
+    assert _operations_read(case, duplicate_row) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"Net sales:", b"Other sales:"),
+        (b"Total net sales (1)", b"Total net sales"),
+        (b"<td>$</td><td>82,904", b"<td></td><td>82,904"),
+        (b"Services</td><td>31,573", b"Other</td><td>31,573"),
+        (b"478,834</td>", b"478,835</td>"),
+        (b"158,063</td>", b"158,064</td>"),
+        (b"September 27,<br>2025", b"September 26,<br>2025"),
+        (b"(In millions, except", b"(In millions of CAD, except"),
+    ],
+)
+def test_footnoted_primary_total_does_not_guess_from_other_rows(before, after):
+    assert _operations_read(_APPLE_CASE, _APPLE_OPERATIONS.replace(before, after)) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"<td>October 31,</td>", b"<td>October 30,</td>"),
+        (
+            b"<td>2026</td><td>2025</td><td>2026</td><td>2025</td>",
+            b"<td>2026</td><td>2025</td><td>2025</td>",
+        ),
+        (b"Years Ended", b"Fiscal Year Ended"),
+        (b"<td>$</td><td>2,040", b"<td></td><td>2,040"),
+        (b"7,551</td>", b"7,552</td>"),
+        (b"1,705</td>", b"1,706</td>"),
+        (b"Income from operations", b"Income from continuing operations"),
+        (b"(In millions, except per share data)", b"(In thousands, except per share data)"),
+    ],
+)
+def test_split_year_layout_uses_no_assumed_dates_or_annual_totals(before, after):
+    assert _operations_read(_AGILENT_CASE, _AGILENT_OPERATIONS.replace(before, after)) is None
