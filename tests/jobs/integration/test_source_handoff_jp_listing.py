@@ -248,7 +248,15 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
                 "held": int(credit and case == "credit-held"),
                 "halted": int(credit and case == "credit-quota"),
                 "incomplete": int(credit and case.startswith("credit-")),
-                "remaining": {"unknown_calendar_days": [], "unknown_incomplete_requests": []},
+                "remaining": {
+                    "unknown_calendar_days": ["2026-11-26"]
+                    if credit and case == "credit-incomplete"
+                    else [],
+                    "unknown_incomplete_requests": ["private native receipt"]
+                    if credit and case == "credit-incomplete"
+                    else [],
+                },
+                "calendar_sha256": "private calendar digest",
             }
 
         monkeypatch.setattr(module, name, done)
@@ -290,8 +298,16 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
 
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys
-    diagnostic = capsys.readouterr().err
-    assert "private test body" not in diagnostic
+    captured = capsys.readouterr()
+    diagnostic = captured.err
+    assert "private test body" not in diagnostic + captured.out
+    assert "private native receipt" not in captured.out
+    assert "private calendar digest" not in captured.out
+    summaries = [
+        item
+        for line in captured.out.splitlines()
+        if line.startswith("{") and (item := json.loads(line)).get("source") == "jquants-market"
+    ]
     retained = tuple(
         PriceL1(store, tmp_path / "read-price").fixed().requests(store, days=[session])
     )
@@ -304,10 +320,36 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
     )
     if case == "credit-store-stop":
+        assert summaries == []
         assert read_current_listing_master(store)["JP"].slice.session == session
         return
 
     report = json.loads((directory / "result.json").read_bytes())
+    assert len(summaries) == 1
+    summary = summaries[0]
+    assert summary["asof"] == report["asof"]
+    assert summary["listing_master_current"] == report["listing_master_current"]
+    public_sources = summary["independent_l1"]
+    assert public_sources.keys() == report["independent_l1"].keys()
+    assert public_sources["daily_bars"] == report["independent_l1"]["daily_bars"]
+    assert public_sources["master"] == report["independent_l1"]["master"]
+    assert public_sources["market_calendar"] == report["independent_l1"]["market_calendar"]
+    if case == "quota":
+        assert public_sources["margin_alerts"] == {"halted": 1, "status": "provider_halted"}
+        assert public_sources["short_sale_reports"] == public_sources["margin_alerts"]
+        assert public_sources["margin_interest"] == public_sources["margin_alerts"]
+    else:
+        for source in ("margin_alerts", "short_sale_reports", "margin_interest"):
+            assert "calendar_sha256" not in public_sources[source]
+            assert "remaining" not in public_sources[source]
+            for name in ("failed", "held", "halted", "incomplete"):
+                assert public_sources[source][name] == report["independent_l1"][source][name]
+        assert public_sources["margin_interest"]["unknown_calendar_days"] == int(
+            case == "credit-incomplete"
+        )
+        assert public_sources["margin_interest"]["unknown_incomplete_requests"] == int(
+            case == "credit-incomplete"
+        )
     assert report["acquisition"]["status"] == "native_l1"
     assert report["asof"] == session.isoformat()
     assert report["listing_master_current"]["status"] == status

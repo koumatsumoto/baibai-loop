@@ -950,6 +950,8 @@ uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新
 
 財務summaryの[API枠](https://jpx-jquants.com/ja/spec/rate-limits)はプラン共通60要求/分で通常plan枠とは別。現行のJ-Quants共通queueはこれより保守的な実装上の直列化であり、時刻変更では外さない。`financial-edinet-facts`は枠名で、土日は従来どおりEDINET factsだけを取得する。
 
+通常J-Quants取得のログでは、`target_receipt` は指定日の原受領、`jquants-market.independent_l1` と `jquants-financial.outcomes` は今回の取得全体の結果件数を示す。信用残の未確認日・未確定要求は件数（`unknown_calendar_days`・`unknown_incomplete_requests`）も確認する。未実行や結果生成前の停止を0件の正常受領とみなさず、L2採用とも区別する。
+
 <a id="master-native-l1"></a>
 <a id="calendar-native-l1"></a>
 **取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。定期取得では、原本で当日の現物休場を確認できたら一覧を照会せず、直近の一覧を保つ。暦が不明・一部受領なら休場とはみなさない。日付を指定した手動実行で過去日を処理しても、現行一覧は更新しない。定期枠が日付をまたいで遅れても、価格・信用などの対象日は変えない。実行当日の現物立会を暦原本で確認できたときは一覧だけを当日で取得する。当日が休場で、対象日が暦原本で確認できる直近の現物立会日なら、その日の一覧を使う。暦が不明なら現行一覧を更新しない。更新または同版確認時に出る `listing_master_current.session` は一覧の日付であり、価格の対象日とは異なりうる。`listing_master_current.status` は取得側の結果であり、実際の現行一覧は[取扱銘柄一覧の固定読取](src/baibai_jobs/integration/listing_master_current.py)で対象日・取得元・対象銘柄を確認する。
