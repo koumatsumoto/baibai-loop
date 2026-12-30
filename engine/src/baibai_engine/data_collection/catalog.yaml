@@ -492,6 +492,12 @@ sources:
     provider: fred_csv
     provider_series_id: GACDISA066MSFRBNY
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=GACDISA066MSFRBNY
+  fred-hnfsepussa:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: HNFSEPUSSA
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=HNFSEPUSSA
+    acquisition: on_demand
   fred-houst:
     frequency: monthly
     provider: fred_csv
@@ -502,6 +508,12 @@ sources:
     provider: fred_csv
     provider_series_id: HPIPONM226S
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=HPIPONM226S
+    acquisition: on_demand
+  fred-hsn1f:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: HSN1F
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=HSN1F
     acquisition: on_demand
   fred-ic4wsa:
     frequency: weekly
@@ -538,6 +550,12 @@ sources:
     provider: fred_csv
     provider_series_id: M2SL
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=M2SL
+  fred-mrtsir4423xuss:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: MRTSIR4423XUSS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=MRTSIR4423XUSS
+    acquisition: on_demand
   fred-mtsds133fms:
     frequency: monthly
     provider: fred_csv
@@ -580,6 +598,12 @@ sources:
     provider: fred_csv
     provider_series_id: PAYEMS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS
+  fred-pcec96:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: PCEC96
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCEC96
+    acquisition: on_demand
   fred-pcepilfe:
     frequency: monthly
     provider: fred_csv
@@ -627,6 +651,24 @@ sources:
     provider: fred_csv
     provider_series_id: RSAFS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RSAFS
+  fred-rsbmgesd:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: RSBMGESD
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RSBMGESD
+    acquisition: on_demand
+  fred-rseas:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: RSEAS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RSEAS
+    acquisition: on_demand
+  fred-rshpcs:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: RSHPCS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RSHPCS
+    acquisition: on_demand
   fred-sofr:
     frequency: daily
     provider: fred_csv
@@ -653,6 +695,12 @@ sources:
     provider: fred_csv
     provider_series_id: T5YIFR
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=T5YIFR
+  fred-temphelps:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: TEMPHELPS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=TEMPHELPS
+    acquisition: on_demand
   fred-unrate:
     frequency: monthly
     provider: fred_csv
@@ -688,6 +736,11 @@ sources:
     provider: jquants_flows
     provider_series_id: ''
     source_url: https://jpx-jquants.com/ja/spec/eq-investor-types
+  meti-commerce-retail-channels:
+    provider: meti_commerce_channels
+    source_url: https://www.e-stat.go.jp/stat-search/files?cycle_facet=tclass1&layout=dataset&result_back=1&tclass2val=0&toukei=00550030
+    frequency: monthly
+    acquisition: on_demand
   meti-ita-food-demand:
     provider: meti_ita_food_demand
     source_url: https://www.e-stat.go.jp/stat-search/files?layout=dataset&stat_infid=000040272407
