@@ -25,6 +25,9 @@ from baibai_engine.data_collection.providers.meti_commerce_channels import (
 )
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.meti_plastic_film import MetiPlasticFilmSource
+from baibai_engine.data_collection.providers.mhlw_dispensing_medias import (
+    MhlwDispensingMediasSource,
+)
 from baibai_engine.data_collection.providers.mhlw_labor_economy import MhlwLaborEconomySource
 from baibai_engine.data_collection.providers.mlit_existing_housing import MlitExistingHousingSource
 from baibai_engine.data_collection.providers.mlit_prime_orders import MlitPrimeOrdersSource
@@ -70,6 +73,7 @@ def registered_specs() -> tuple[ProviderSpec, ...]:
         SpGlobalPmiSource.spec,
         CicInstallmentSource.spec,
         TsrBankruptciesSource.spec,
+        MhlwDispensingMediasSource.spec,
         MhlwLaborEconomySource.spec,
         MlitExistingHousingSource.spec,
         MlitPrimeOrdersSource.spec,

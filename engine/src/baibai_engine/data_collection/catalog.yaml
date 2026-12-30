@@ -791,6 +791,11 @@ sources:
     source_url: https://www.cic.co.jp/company/statistics/installment/
     frequency: monthly
     acquisition: on_demand
+  mhlw-dispensing-medias:
+    provider: mhlw_dispensing_medias
+    source_url: https://www.e-stat.go.jp/stat-search/files?cycle=1&cycle_facet=tclass1%3Atclass2&layout=dataset&page=1&tclass1=000001138467&tclass3val=0&toukei=00450482&tstat=000001138427
+    frequency: monthly
+    acquisition: on_demand
   mhlw-labor-economy:
     provider: mhlw_labor_economy
     source_url: https://www.e-stat.go.jp/stat-search/files?cycle=2&layout=dataset&page=1&tclass1=000001018523&toukei=00450072&tstat=000001018522
