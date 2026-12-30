@@ -335,13 +335,18 @@ def test_manual_all_waits_for_list_only_at_the_archive_boundary(tmp_path, attemp
         assert job["with"]["asof"] == "${{ needs.plan.outputs.asof }}"
 
 
-def test_dispatch_offers_all_acquisition_sources_and_the_read_only_probe(tmp_path):
+def test_dispatch_offers_all_acquisition_sources_and_explicit_price_paths(tmp_path):
     selector = _workflow()["on"]["workflow_dispatch"]["inputs"]["source"]
     result, output = _run_plan(tmp_path, created_at="2026-10-29T12:00:00Z")
     assert result.returncode == 0, result.stderr
     assert selector["type"] == "choice"
     assert selector["default"] == "all"
-    assert selector["options"] == ["all", *_planned_sources(output), "jquants-price-probe"]
+    assert selector["options"] == [
+        "all",
+        *_planned_sources(output),
+        "jquants-price",
+        "jquants-price-probe",
+    ]
 
 
 @pytest.mark.parametrize("source", [*INPUT_SOURCES, "edinet-metrics", "edinet-facts"])
