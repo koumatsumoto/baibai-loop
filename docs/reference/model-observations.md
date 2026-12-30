@@ -125,7 +125,7 @@ IFRSの金利負債は、流動・非流動の社債及び借入金とリース�
 短信との規模照合は範囲ずれ検知で同時点/連結範囲の証明でなく、BS時点/debt scopeも開示日・期末・carry lagから推定しない。
 
 <a id="edinet-research-facts"></a>
-Company Research factsは年次/訂正と比較年度の任意入力。外部/内部売上・利益basis・区分変更を揃え、提出JST日以前へ遡及しない。JP GAAPの明示元本は社債括弧額を重複せず、リース/利率/担保/covenant/IFRS/5年超残差を網羅しない。抽出ok/0行を負債0とせず、失敗で既存factを消さず、CF/借換推定を混ぜない。
+Company Research factsは年次/訂正と比較年度の任意入力。外部/内部売上・利益basis・区分変更を揃え、提出JST日以前へ遡及しない。JP GAAPの明示元本は社債括弧額を重複せず、リース/利率/担保/covenant/IFRS/5年超残差を網羅しない。 借入金・社債の連単は正式な連結附属明細表と財務諸表附属明細表の要素を区別し、非連結提出書のdimensionなし`CurrentYearDuration`でも後者は非連結とする。明示連単memberと明細の矛盾、durationでないcontextからは元本を採らない。抽出ok/0行を負債0とせず、失敗で既存factを消さず、CF/借換推定を混ぜない。
 
 <a id="market-context-reads"></a>
 ## 価格・市場・業種の比較
