@@ -169,6 +169,19 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
             ],
         ),
         (
+            "fred-shtnsaus",
+            "SHTNSAUS",
+            "monthly",
+            [
+                ("1959-01-01", "7.0"),
+                ("2025-10-01", "9.3"),
+                ("2026-07-01", "8.5"),
+                ("2026-08-01", "8.9"),
+                ("2026-09-01", "9.1"),
+                ("2026-10-01", "9.6"),
+            ],
+        ),
+        (
             "fred-mrtsir4423xuss",
             "MRTSIR4423XUSS",
             "monthly",
