@@ -37,9 +37,6 @@ from baibai_jobs.maintenance.edinet_extraction import (
     refresh_edinet_facts_command,
     refresh_edinet_metrics_command,
 )
-from baibai_jobs.maintenance.market.cache import (
-    invalidate_coverage_command,
-)
 from baibai_jobs.maintenance.market.config import ConfigError, SourceMaintenanceConfig
 from baibai_jobs.maintenance.market.delisting_cli import (
     build_saved_tender_offer_exits_command,
@@ -155,25 +152,6 @@ def build_parser() -> argparse.ArgumentParser:
                 help="fixed EDINET InputSnapshot JSON (R2 lists/archives)",
             )
 
-    invalidate_parser = subparsers.add_parser(
-        "invalidate-coverage",
-        help="clear local SQLite coverage without deleting observations or L1 receipts",
-    )
-    invalidate_parser.add_argument(
-        "--source",
-        required=True,
-        help="local coverage source; this does not force a native provider request",
-    )
-    invalidate_parser.add_argument(
-        "--start",
-        help="restrict to coverage windows overlapping from this date (YYYY-MM-DD)",
-    )
-    invalidate_parser.add_argument(
-        "--end",
-        help="restrict to coverage windows overlapping to this date (YYYY-MM-DD)",
-    )
-    _add_market_store(invalidate_parser)
-
     return parser
 
 
@@ -218,14 +196,6 @@ def main(argv: list[str] | None = None) -> int:
             sqlite_path=Path(args.sqlite_path),
             start=_parse_iso_date(args.start),
             end=_parse_iso_date(args.end),
-        )
-
-    if args.command == "invalidate-coverage":
-        return invalidate_coverage_command(
-            sqlite_path=Path(args.sqlite_path),
-            source=args.source,
-            start=_parse_iso_date(args.start) if args.start else None,
-            end=_parse_iso_date(args.end) if args.end else None,
         )
 
     load_project_env()
