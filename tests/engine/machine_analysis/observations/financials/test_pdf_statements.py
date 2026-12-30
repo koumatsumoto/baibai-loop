@@ -186,6 +186,22 @@ def test_original_union_and_receipt_cutoff(tmp_path, monkeypatch, purpose, reade
                 FY_URL: completed,
             }
 
+        # An earlier complete receipt remains available while the later packet is incomplete.
+        older = STAMP - timedelta(seconds=1)
+        resource = ("forecast:" if purpose == "forecast" else "pdf:") + "20260511521258"
+        earlier_bundle = create_bundle(
+            conn, "financial_statements", older.date(), older, ((resource, FY_URL),)
+        )
+        retain_bundle_response(
+            conn,
+            earlier_bundle,
+            resource,
+            JPXResponse(FY_URL, older, "application/pdf", ("%PDF-" + FY_URL).encode()),
+        )
+        complete_bundle(conn, earlier_bundle)
+        observed = reader(conn, as_of=ASOF, known_at=STAMP)["9268"]
+        assert [(row.bundle_id, row.received_at) for row in observed] == [(earlier_bundle, older)]
+
 
 def test_models_share_supplement_without_overwriting_precise_or_historical_values():
     kwargs = dict(
