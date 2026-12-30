@@ -151,13 +151,13 @@ function TrialPriceBasis({ item, market }: { item: StrategyRow; market: Strategy
   const currency = market === 'JP' ? 'JPY' : 'USD'
   const terminalPrice = (value: string | null) => value === null ? '未確認' : <NumericText text={formatEstimatedAmount(value, currency).replace(` ${currency}`, '')} />
   const bound = item.proposal_entry_bound
-  const entryPrice = bound?.status === 'bounded' && bound.maximum_price !== null
+  const entryPrice = bound.status === 'bounded' && bound.maximum_price !== null
     ? Number(bound.maximum_price) === 0 ? '成立する買値なし' : <NumericText text={formatGroupedDecimal(bound.maximum_price)} />
-    : bound?.status === 'below_display_unit' ? <NumericText text={market === 'JP' ? '1未満' : '0.01未満'} />
-      : bound?.status === 'unbounded' ? '制限なし' : '未確認'
+    : bound.status === 'below_display_unit' ? <NumericText text={market === 'JP' ? '1未満' : '0.01未満'} />
+      : bound.status === 'unbounded' ? '制限なし' : '未確認'
   return <span className="col-span-full min-w-0 type-meta text-muted-foreground">
     基準株価 <NumericText text={formatLocalAmount(item.quote_price, currency)} /> · 期末試算（通常／悪化） {terminalPrice(item.usual_terminal_value)}／{terminalPrice(item.recession_terminal_value)}
-    {bound && <> · 試案買値上限 {entryPrice}</>}
+    {' · 試案買値上限 '}{entryPrice}
   </span>
 }
 

@@ -36,7 +36,7 @@ export interface ComparisonRow {
   baseline_status: RuleStatus
   proposal_status: RuleStatus
   cohort: Cohort
-  proposal_entry_bound?: ProposalEntryBound | null
+  proposal_entry_bound: ProposalEntryBound
 }
 
 export type Conclusion = 'supported' | 'undetermined' | 'not_supported'

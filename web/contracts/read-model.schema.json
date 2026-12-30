@@ -223,15 +223,7 @@
           "$ref": "#/$defs/Cohort"
         },
         "proposal_entry_bound": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProposalEntryBound"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+          "$ref": "#/$defs/ProposalEntryBound"
         }
       },
       "required": [
@@ -250,7 +242,8 @@
         "recession_unavailable_reason",
         "baseline_status",
         "proposal_status",
-        "cohort"
+        "cohort",
+        "proposal_entry_bound"
       ],
       "title": "ComparisonRow",
       "type": "object"
