@@ -1,5 +1,6 @@
 """通常の財務取得はnative原本だけを使い、旧取得planへ戻らない。"""
 
+import json
 from datetime import date
 
 import pytest
@@ -8,7 +9,7 @@ import baibai_jobs.integration.source_handoff as handoff
 
 
 def test_daily_financial_secures_current_disclosure_before_retrying_older_days(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capsys
 ):
     from datetime import UTC, datetime
 
@@ -60,6 +61,13 @@ def test_daily_financial_secures_current_disclosure_before_retrying_older_days(
     )
     args = ["acquire", "--source", "jquants-financial", "--asof", str(target), "--directory"]
     assert handoff.main([*args, str(tmp_path / "work")]) == 1
+    captured = capsys.readouterr()
+    assert "synthetic quota stop" not in captured.out + captured.err
+    assert json.loads(captured.out.splitlines()[-1]) == {
+        "source": "jquants-financial",
+        "asof": str(target),
+        "outcomes": {"changed": 1, "equal": 0, "failed": 1, "held": 0, "retried": 0, "halted": 1},
+    }
     assert calls == ["20261104", "20261102"]
     assert output.read_text().splitlines() == ["stage_ready=false", "native_l1=true"]
     assert not (tmp_path / "work" / "receipts.sqlite").exists()
@@ -71,6 +79,11 @@ def test_daily_financial_secures_current_disclosure_before_retrying_older_days(
     assert partial.identity.descriptor["summary"]["failed_days"] == 1
 
     assert handoff.main([*args, str(tmp_path / "retry")]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
+        "source": "jquants-financial",
+        "asof": str(target),
+        "outcomes": {"changed": 2, "equal": 1, "failed": 0, "held": 0, "retried": 0, "halted": 0},
+    }
     assert calls[2:] == ["20261104", "20261102", "20261103"]
     recovered = FinancialL1(store, tmp_path / "next-reader").resume()
     assert recovered.value()["scopes"][str(target)]["adopted"] == adopted
@@ -140,8 +153,6 @@ def test_new_runner_resumes_only_durable_head_after_failed_native_publication(
 
 
 def test_new_plan_omits_financial_mode_and_old_financial_stages(tmp_path, monkeypatch):
-    import json
-
     from tests.helpers.edinet_native import empty_edinet_input
     from tests.helpers.r2_store import MemoryR2Store
 

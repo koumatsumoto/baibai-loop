@@ -905,7 +905,7 @@ def test_price_commits_before_an_independent_source_failure(
         ("calendar_halted", "unattempted", None, 1),
     ],
 )
-def test_market_handoff_reports_only_target_price_receipt(
+def test_market_handoff_separates_target_price_receipt_and_acquisition_summary(
     tmp_path, monkeypatch, capsys, case, status, rows, code
 ):
     from baibai_engine.data_collection.providers.jquants import http
@@ -1013,8 +1013,14 @@ def test_market_handoff_reports_only_target_price_receipt(
     expected = {"source": "daily_bars", "asof": DAY.isoformat(), "target_receipt": status}
     if rows is not None:
         expected["received_raw_rows"] = rows
-    assert json.loads(captured.out) == expected
-    assert "private source detail" not in captured.err
+    target, overall = (json.loads(line) for line in captured.out.splitlines())
+    assert target == expected
+    assert overall["source"] == "jquants-market"
+    assert overall["asof"] == DAY.isoformat()
+    report = json.loads((tmp_path / "handoff" / "result.json").read_bytes())
+    assert overall["independent_l1"]["daily_bars"] == report["independent_l1"]["daily_bars"]
+    assert "received_raw_rows" not in overall["independent_l1"]["daily_bars"]
+    assert "private source detail" not in captured.err + captured.out
     historical = [DAY - timedelta(days=2), prior]
     if case == "calendar_halted":
         assert not requested

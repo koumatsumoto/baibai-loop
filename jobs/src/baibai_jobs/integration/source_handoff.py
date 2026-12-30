@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -240,6 +241,13 @@ def _acquire_financial_l1(asof: date, directory: Path) -> bool:
             client=client,
             current_target_first=True,
         )
+    print(
+        json.dumps(
+            {"source": "jquants-financial", "asof": asof.isoformat(), "outcomes": result},
+            sort_keys=True,
+        ),
+        flush=True,
+    )
     return not bool(result["failed"] or result["held"])
 
 
@@ -511,6 +519,14 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                 "warning: optional J-Quants margin balance coverage is incomplete", file=sys.stderr
             )
     write_json_atomic(directory / "margin-interest-native-result.json", interest_result)
+    independent: dict[str, Mapping[str, object]] = {
+        "daily_bars": price.handoff,
+        "master": master_result,
+        "market_calendar": calendar_result,
+        "margin_alerts": alerts_result,
+        "short_sale_reports": shorts_result,
+        "margin_interest": interest_result,
+    }
     write_json_atomic(
         directory / "result.json",
         {
@@ -519,15 +535,42 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             "native_l1": True,
             "acquisition": {"status": "native_l1"},
             "listing_master_current": listing_result,
-            "independent_l1": {
-                "daily_bars": price.handoff,
-                "master": master_result,
-                "market_calendar": calendar_result,
-                "margin_alerts": alerts_result,
-                "short_sale_reports": shorts_result,
-                "margin_interest": interest_result,
-            },
+            "independent_l1": independent,
         },
+    )
+    # This is the completed acquisition report, even if a source is partial.
+    # Do not expose source identities, raw data or missing-date/receipt lists.
+    outcome_fields = {
+        "changed",
+        "equal",
+        "failed",
+        "held",
+        "retried",
+        "halted",
+        "incomplete",
+        "status",
+        "error",
+    }
+    outcomes = {
+        source: {name: value for name, value in report.items() if name in outcome_fields}
+        for source, report in independent.items()
+    }
+    if isinstance(remaining := interest_result.get("remaining"), dict):
+        outcomes["margin_interest"].update(
+            unknown_calendar_days=len(remaining["unknown_calendar_days"]),
+            unknown_incomplete_requests=len(remaining["unknown_incomplete_requests"]),
+        )
+    print(
+        json.dumps(
+            {
+                "source": "jquants-market",
+                "asof": asof.isoformat(),
+                "listing_master_current": listing_result,
+                "independent_l1": outcomes,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
     )
     # A failed roster update changes today's selectable targets, not verified prices.
     # A provider stop still prevents all later requests and remains in each diagnostic.
