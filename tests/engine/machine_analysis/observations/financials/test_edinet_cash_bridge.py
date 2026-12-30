@@ -3258,6 +3258,110 @@ def test_actual_8769_prepaid_cash_preserves_three_source_periods(tmp_path, monke
     )
 
 
+@pytest.mark.parametrize(
+    ("standard", "basis"),
+    [
+        ("Japan GAAP", "non_consolidated"),
+        ("Japan GAAP", "consolidated"),
+        ("IFRS", "consolidated"),
+    ],
+)
+def test_grant_receipts_are_period_evidence_not_an_adjusted_cash_flow(
+    tmp_path, monkeypatch, standard, basis
+):
+    # Real research examples require the two distinct operating cash concepts:
+    # FY subsidies for equipment and H1 grants, not the accrual P&L lines.
+    subsidy = JGAAP + "ProceedsFromSubsidyOpeCF"
+    grant = JGAAP + "ProceedsFromSubsidyIncome2OpeCF"
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    other_scope = "" if suffix else "_NonConsolidatedMember"
+    annual, current, prior = (
+        "CurrentYearDuration" + suffix,
+        "InterimDuration" + suffix,
+        "Prior1InterimDuration" + suffix,
+    )
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        annual_case={
+            "extra_rows": [(subsidy, annual, "JPY", "300"), (grant, annual, "JPY", "100")]
+        },
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        extra_rows=[
+            (grant, current, "JPY", "245"),
+            (grant, current, "JPY", "245"),
+            (subsidy, current, "JPY", "19"),
+            (subsidy, current, "JPY", "20"),
+            (grant, prior, "JPY", "-5"),
+            (subsidy, prior, "USD", "12"),
+            (grant, "InterimDuration" + other_scope, "JPY", "999"),
+            (grant, "InterimInstant" + suffix, "JPY", "999"),
+            (grant, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            (JGAAP + "SubsidyIncome2OpeCF", current, "JPY", "-265"),
+            (JGAAP + "SubsidiesReceivedInvCF", current, "JPY", "500"),
+            ("issuer:ProceedsFromSubsidyIncome2OpeCF", current, "JPY", "999"),
+        ],
+    )
+    sources = select()["1234"]
+    result = read_cash_bridge("1234", sources, archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    assert result["reported_cash_ttm_evidence"] == []
+    assert "reported_grant_cash_ttm_evidence" not in result
+
+    def facts(context, values):
+        return [
+            {
+                "source_concept": concept,
+                "source_context": context,
+                "amount_jpy": amount,
+                "role": "operating",
+                "read_semantics": "reported_grant_receipt_not_additive_or_ttm",
+            }
+            for concept, amount in sorted(values.items())
+        ]
+
+    expected_annual = facts(annual, {grant: 100, subsidy: 300})
+    expected_current = facts(current, {grant: 245})
+    expected_prior = facts(prior, {grant: -5})
+    key = "reported_grant_cash_facts"
+    annual_only = owner.read_annual_cash_research(
+        "1234",
+        archives,
+        doc_id=sources.annual.doc_id,
+        submitted_at=sources.annual.submitted_at,
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    interim_only = owner.read_interim_cash_research(
+        "1234",
+        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+        doc_id=sources.interim.doc_id,
+        submitted_at=sources.interim.submitted_at,
+        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+        basis=basis,
+        cutoff=AT,
+    )
+    assert annual_only is not None
+    assert interim_only is not None
+    for period, expected in (
+        (result["periods"]["annual"], expected_annual),
+        (result["periods"]["interim"], expected_current),
+        (result["periods"]["comparative_interim"], expected_prior),
+        (annual_only["period"], expected_annual),
+        (interim_only["period"], expected_current),
+    ):
+        if standard == "Japan GAAP":
+            assert sorted(period[key], key=lambda item: item["source_concept"]) == expected
+        else:
+            assert key not in period
+        assert "reported_grant_cash_amounts" not in period
+        assert not period.get("reported_cash_facts")
+
+
 @pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
 def test_jgaap_working_capital_keeps_distinct_lines_and_rejects_bad_facts(
     tmp_path, monkeypatch, basis

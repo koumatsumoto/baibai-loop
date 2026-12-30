@@ -414,6 +414,13 @@ _SHARE_BASED_COMPENSATION_CONCEPTS = {
 }
 
 
+# Cash receipts, not the P&L adjustment or an assumption of recurring grants.
+_GRANT_CASH_CONCEPTS = (
+    "jppfs_cor:ProceedsFromSubsidyIncome2OpeCF",
+    "jppfs_cor:ProceedsFromSubsidyOpeCF",
+)
+
+
 # Explicit capital allocation lines from retained type=5 statements. Unlike
 # equipment acquisition, these are distinct investing/financing cash flows.
 # Keep each reported amount per period; do not infer refinancing, recurring
@@ -614,6 +621,7 @@ class Period(BaseModel):
     reported_software_acquisition_amounts: dict[str, int]
     reported_financing_cash_amounts: dict[str, int]
     reported_share_based_compensation_amounts: dict[str, int]
+    reported_grant_cash_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -657,6 +665,7 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "reported_software_acquisition_amounts",
                 "reported_financing_cash_amounts",
                 "reported_share_based_compensation_amounts",
+                "reported_grant_cash_amounts",
             },
         ),
         "reported_cash_facts": [
@@ -724,6 +733,18 @@ def _period_payload(period: Period) -> dict[str, object]:
                 )
             }
             if period.reported_share_based_compensation_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_grant_cash_facts": _reported_line_details(
+                    period.reported_grant_cash_amounts,
+                    period.context,
+                    "reported_grant_receipt_not_additive_or_ttm",
+                    role="operating",
+                )
+            }
+            if period.reported_grant_cash_amounts
             else {}
         ),
         **(
@@ -846,6 +867,11 @@ def _periods(
             reported_share_based_compensation_amounts=exact_jpy_amounts(
                 rows, (_SHARE_BASED_COMPENSATION_CONCEPTS[standard],), context, _integer_amount
             ),
+            reported_grant_cash_amounts=exact_jpy_amounts(
+                rows, _GRANT_CASH_CONCEPTS, context, _integer_amount
+            )
+            if standard == "Japan GAAP"
+            else {},
         )
 
     bounds = None
@@ -938,6 +964,7 @@ def _periods(
                         prior.reported_software_acquisition_amounts,
                         prior.reported_financing_cash_amounts,
                         prior.reported_share_based_compensation_amounts,
+                        prior.reported_grant_cash_amounts,
                     )
                 )
             )
