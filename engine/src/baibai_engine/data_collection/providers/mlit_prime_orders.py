@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from math import isfinite
 from urllib.parse import urljoin
@@ -34,6 +35,32 @@ LANDING = (
 )
 _PUBLIC = "公共機関からの受注工事"
 _PRIVATE = "民間等からの受注工事"
+_DEFAULT_SERIES = ("public", "private")
+_CIVIL = ("土木工事", "", "")
+_BUILDING = ("建築工事・", "建築設備", "工事")
+_MACHINERY = ("機械装置等", "工事", "")
+# These names identify exact columns of the retained table, not other MLIT series.
+_COLUMNS: dict[str, tuple[int, str, tuple[str, ...]]] = {
+    "public": (9, _PUBLIC, ()),
+    "private": (13, _PRIVATE, ()),
+    "public-civil": (10, f"{_PUBLIC}／土木工事", _CIVIL),
+    "public-building": (11, f"{_PUBLIC}／建築工事・建築設備工事", _BUILDING),
+    "public-machinery": (12, f"{_PUBLIC}／機械装置等工事", _MACHINERY),
+    "private-civil": (14, f"{_PRIVATE}／土木工事", _CIVIL),
+    "private-building": (15, f"{_PRIVATE}／建築工事・建築設備工事", _BUILDING),
+    "private-machinery": (16, f"{_PRIVATE}／機械装置等工事", _MACHINERY),
+}
+
+
+def _select_series(series_codes: Sequence[str] | None) -> tuple[str, ...]:
+    if series_codes is None:
+        return _DEFAULT_SERIES
+    if not series_codes or len(set(series_codes)) != len(series_codes):
+        raise ValueError("MLIT prime-orders requires one or more unique series codes")
+    for code in series_codes:
+        if code not in _COLUMNS:
+            raise ValueError(f"unknown MLIT prime-orders research column: {code}")
+    return tuple(series_codes)
 
 
 def _latest(body: bytes) -> tuple[date, date, str]:
@@ -82,7 +109,9 @@ def _latest(body: bytes) -> tuple[date, date, str]:
     return latest
 
 
-def _points(rows: list[list[object]], latest: date) -> list[dict[str, object]]:
+def _points(
+    rows: list[list[object]], latest: date, *, series: tuple[str, ...] = _DEFAULT_SERIES
+) -> list[dict[str, object]]:
     expected = {
         (1, 0): "Ⅰ．受注高",
         (2, 1): "Ⅰ－１．工事種類別受注高時系列表",
@@ -93,6 +122,11 @@ def _points(rows: list[list[object]], latest: date) -> list[dict[str, object]]:
     }
     if any(rows[i][j] != value for (i, j), value in expected.items()):
         raise ValueError("not MLIT table I-1 nominal prime orders in million yen")
+    columns = {code: _COLUMNS[code][0] for code in dict.fromkeys((*_DEFAULT_SERIES, *series))}
+    for code in series:
+        column, _, headers = _COLUMNS[code]
+        if headers and tuple(rows[i][column] for i in (6, 7, 8)) != headers:
+            raise ValueError("not MLIT table I-1 requested work-type column")
     points: list[dict[str, object]] = []
     year: int | None = None
     prev: date | None = None
@@ -112,25 +146,25 @@ def _points(rows: list[list[object]], latest: date) -> list[dict[str, object]]:
             raise ValueError("unidentified or repeated monthly row")
         prev = observed
         if observed > latest:
-            if any(row[j] != "" for j in (9, 13)):
+            if any(row[j] != "" for j in columns.values()):
                 raise ValueError("published observations beyond advertised edition")
             continue
-        values: list[float | int | None] = []
-        for cell in (row[9], row[13]):
+        values: dict[str, float | int | None] = {}
+        for code, column in columns.items():
+            cell = row[column]
             if cell == "":
-                values.append(None)
+                values[code] = None
             elif isinstance(cell, (float, int)) and not isinstance(cell, bool) and isfinite(cell):
-                values.append(cell)
+                values[code] = cell
             else:
                 raise ValueError("invalid nominal prime-order cell")
-        if observed == latest and all(value is None for value in values):
+        if observed == latest and all(values[code] is None for code in _DEFAULT_SERIES):
             raise ValueError("declared latest month contains only future placeholder cells")
         points.append(
             {
                 "observed_month": observed.isoformat(),
                 "sheet_row": rownum,
-                "public": values[0],
-                "private": values[1],
+                **{code: values[code] for code in series},
             }
         )
     if not points or points[-1]["observed_month"] != latest.isoformat():
@@ -138,20 +172,23 @@ def _points(rows: list[list[object]], latest: date) -> list[dict[str, object]]:
     return points
 
 
-def _read(body: bytes, latest: date) -> list[dict[str, object]]:
+def _read(
+    body: bytes, latest: date, *, series: tuple[str, ...] = _DEFAULT_SERIES
+) -> list[dict[str, object]]:
     try:
         with xlrd.open_workbook(file_contents=body, on_demand=True) as book:
             sheet = book.sheet_by_name("jyucyu")
             rows = [sheet.row_values(i) for i in range(sheet.nrows)]
+            columns = {_COLUMNS[code][0] for code in (*_DEFAULT_SERIES, *series)}
             for i in range(7, sheet.nrows):
-                for j in (9, 13):
+                for j in columns:
                     if sheet.cell_type(i, j) in (
                         xlrd.XL_CELL_ERROR,
                         xlrd.XL_CELL_BOOLEAN,
                         xlrd.XL_CELL_DATE,
                     ):
                         rows[i][j] = "non-amount cell"
-            return _points(rows, latest)
+            return _points(rows, latest, series=series)
     except (xlrd.XLRDError, IndexError, ValueError) as exc:
         raise IndicatorsProviderError("invalid MLIT table I-1 workbook") from exc
 
@@ -206,8 +243,14 @@ class MlitPrimeOrdersSource:
 
 
 def read_saved_prime_orders(
-    connection: sqlite3.Connection, *, source_id: str, published_on: date, cutoff: datetime
+    connection: sqlite3.Connection,
+    *,
+    source_id: str,
+    published_on: date,
+    cutoff: datetime,
+    series_codes: Sequence[str] | None = None,
 ) -> dict[str, object]:
+    series = _select_series(series_codes)
     doc = next(
         read_documents(connection, source_id, request_key=published_on.isoformat(), cutoff=cutoff),
         None,
@@ -222,11 +265,11 @@ def read_saved_prime_orders(
         "scope": "全国・元請受注高（名目・季節調整なし）",
         "unit": "百万円",
         "sheet": "jyucyu",
-        "columns": {"public": _PUBLIC, "private": _PRIVATE},
+        "columns": {code: _COLUMNS[code][1] for code in series},
         "latest_month": month.isoformat(),
         "published_on": doc.request_key,
         "received_at": doc.fetched_at.isoformat(),
         "source_url": doc.source_url,
         "body_sha256": hashlib.sha256(doc.payload).hexdigest(),
-        "points": _read(doc.payload, month),
+        "points": _read(doc.payload, month, series=series),
     }
