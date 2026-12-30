@@ -45,6 +45,8 @@ def workbook_bytes(alteration: str = "") -> bytes:
     sheet.append(["DDC0000I", "飲食料品卸売業", 171.3, 999, 999])
     sheet.append(["DJB0000I", "飲食店、飲食サービス業", 280.3, 100.2, 99.0])
     sheet.append(["DDCA200I", "食料・飲料卸売業", 90.2, None, 0])
+    sheet.append(["DBCA000I", "ソフトウェア業", 73.2, 117.7, 125.7])
+    sheet.append(["DBCB000I", "情報処理・提供サービス業", 53.1, None, 108.7])
     if alteration == "basis":
         sheet["A1"] = provider.HEADER.replace("2019-2020", "2010")
     elif alteration == "seasonal":
@@ -90,6 +92,24 @@ def test_two_series_only_zero_missing_and_source_coordinates():
         ("DJB0000I", LATEST, 99, "E5"),
     ]
     assert all(p.sheet == "ITA" for p in points)
+
+
+def test_selected_service_series_use_exact_labels_and_same_month_axis():
+    series = (
+        ("DBCB000I", "情報処理・提供サービス業"),
+        ("DBCA000I", "ソフトウェア業"),
+    )
+    points = provider.read_activity_series(workbook_bytes(), latest_month=LATEST, series=series)
+    assert [(p.series_id, p.observed_month, p.index, p.index_cell) for p in points] == [
+        ("DBCB000I", date(2018, 1, 1), None, "D8"),
+        ("DBCB000I", LATEST, 108.7, "E8"),
+        ("DBCA000I", date(2018, 1, 1), 117.7, "D7"),
+        ("DBCA000I", LATEST, 125.7, "E7"),
+    ]
+    with pytest.raises(IndicatorsProviderError):
+        provider.read_activity_series(
+            workbook_bytes(), latest_month=LATEST, series=(("DBCA000I", "情報サービス業"),)
+        )
 
 
 @pytest.mark.parametrize(
@@ -175,6 +195,27 @@ def test_named_native_owner_and_read_no_daily_group_or_source_mutation(
     assert output["unit"] == provider.UNIT
     assert output["body_sha256"] == sha256(body).hexdigest()
     assert len(output["points"]) == 4
+    service_args = [
+        *read_args,
+        received.isoformat(),
+        "--series-code",
+        "DBCA000I",
+        "--series-code",
+        "DBCB000I",
+    ]
+    assert economic_cli.main(service_args) == 0
+    selected = json.loads(capsys.readouterr().out)
+    assert selected["received_at"] == output["received_at"]
+    assert selected["body_sha256"] == output["body_sha256"]
+    assert [(p["series_id"], p["index"]) for p in selected["points"]] == [
+        ("DBCA000I", 117.7),
+        ("DBCA000I", 125.7),
+        ("DBCB000I", None),
+        ("DBCB000I", 108.7),
+    ]
+    assert economic_cli.main([*read_args, received.isoformat(), "--series-code", "unknown"]) == 1
+    assert economic_cli.main([*service_args, "--series-code", "DBCA000I"]) == 1
+    assert economic_cli.main([*read_args, "2018-04-19T00:00:00Z", "--series-code", "DBCA000I"]) == 1
     assert economic_cli.main([*read_args, "2018-04-19T00:00:00Z"]) == 1
     assert sha256(path.read_bytes()).hexdigest() == before
     assert calls == [provider.LANDING, provider.DOWNLOAD]
