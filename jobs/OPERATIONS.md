@@ -863,6 +863,17 @@ probeは7日分を表示する。集計が合格するのは、指定日に採�
 <a id="financial-native-l1"></a>
 **財務。** [`rebuild-financial-native --saved-input`](src/baibai_jobs/integration/financial_native.py)は、同じ投影版の固定native入力から財務の派生表を再構築する。日次が採用した財務は、そのGenerationの `inputs["financial"]` に固定したnative入力で確認する。旧Parquet `jquants.fin_summaries` は現行Lakeの必須データではない。`--saved-input` なしの診断は起動時の固定原本を現行版で投影し、公開値の読戻しとは区別する。
 
+会社予想の改定や実績との差が買付判断に効く場合だけ、比較する公表日ごとに同じ固定入力を読む。`SAVED_INPUT_JSON` は対象Generationの `inputs["financial"]` 全体を保存したJSONとする。提供元への照会やR2への書込みはしない。
+
+```bash
+uv run --offline --no-sync baibai-jobs rebuild-financial-native \
+  --saved-input "${SAVED_INPUT_JSON:?固定財務InputSnapshot}" \
+  --start "${DISC_DATE:?公表日をYYYY-MM-DDで指定}" --end "$DISC_DATE" \
+  --output "${NEW_OUTPUT:?新規出力先}" --work-directory "${WORK:?作業先}"
+```
+
+`financial_summaries.parquet` の `ticker` で絞り、`document_payload` の開示時刻・開示番号・書類種別・連単と対象期を揃える。[財務summaryの項目定義](https://jpx-jquants.com/ja/spec/fin-summary)に従い、前年度末の翌年度初期予想（例：`NxFOP2Q` / `NxFOP`）と期中予想（`FOP2Q` / `FOP`）、業績予想修正書類（非連結予想は `FNCOP2Q` / `FNCOP` など）、当期実績（`OP`）を分ける。空欄をゼロとせず、変更の有無は発行体原典で確かめる。中間期の営業利益の予想超過を通期の株主利益や株主に残る現金に自動加算しない。`financial_receipt_status.parquet` と `input.json` の受領・投影状態を確認し、保存されていない旧版は復元しない。現在の固定入力で読める数値が当時利用可能だったとは限らない。
+
 定期財務取得は平日18:13 JSTの `financial-edinet-facts` 枠。Standard等の[公式更新目安](https://jpx-jquants.com/ja/spec/data-update)は18:00速報・翌00:30確報で、取得・統合への到着は保証されない。下の手動取得も同じ[通常計画](src/baibai_jobs/integration/source_handoff.py)を使い、`asof` の7日前から当日までの8暦日と、取得範囲内の欠落・失敗・保留日を再照会する。特定の一日だけを指定するコマンドではない。
 
 早期更新が必要な場合は、手動取得の前に `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-market-sources.yml --branch main --limit 10 --json databaseId,event,headSha,createdAt,status,conclusion` で定期・手動の候補を探し、対象日の `jquants-financial` 取得ジョブを[同じrun・attemptで確認](#check-action-run)する。同じ取得が待機・実行中か、必要な原本が受領済みなら重ねて起動しない。
