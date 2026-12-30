@@ -226,14 +226,14 @@ def _rows(
             target = rates
         else:
             raise ValueError("METI commerce amount or linked-variance heading differs")
-        period = _period(row, latest)
-        if period is None:
+        parsed_period = _period(row, latest)
+        if parsed_period is None:
             continue
         code = _compact(row[0])
         if code in target:
             raise ValueError("duplicate METI commerce reporting period")
         target[code] = (
-            *period,
+            *parsed_period,
             sheet_row,
             dict(zip(keys, (_amount(row[index]) for index in indices), strict=True)),
         )
