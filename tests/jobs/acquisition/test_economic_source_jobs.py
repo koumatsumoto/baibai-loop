@@ -207,6 +207,23 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
             ],
         ),
         (
+            "fred-pcu4244004244001",
+            "PCU4244004244001",
+            "monthly",
+            [
+                ("2009-02-01", "100.000"),
+                ("2020-04-01", "103.700"),
+                ("2025-07-01", "169.546"),
+                ("2025-08-01", "165.780"),
+                ("2025-09-01", "174.023"),
+                ("2025-11-01", "170.934"),
+                ("2026-07-01", "168.491"),
+                ("2026-08-01", "170.033"),
+                ("2026-09-01", "185.223"),
+                ("2026-11-01", "181.767"),
+            ],
+        ),
+        (
             "fred-cdsp",
             "CDSP",
             "quarterly",
@@ -648,6 +665,21 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             id="wholesale-retail-price-rise-shares",
         ),
         pytest.param(
+            "PR02",
+            "quarterly",
+            date(2026, 1, 1),
+            [201501, 202002, 202502, 202503, 202602, 202603],
+            "CY2020 average=100",
+            20261125,
+            {
+                "boj-food-beverage-wholesale-margin-price": (
+                    "PRCS20_52S2730002_CQ",
+                    [99.4, 99.3, 143.2, 141.7, 145, 148],
+                ),
+            },
+            id="food-beverage-wholesale-unit-margin",
+        ),
+        pytest.param(
             "CO",
             "quarterly",
             date(2026, 1, 1),
@@ -807,6 +839,11 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
     assert receipt_state(canonical) == merged
     before = canonical.read_bytes()
     capsys.readouterr()
+    last_period = periods[-1]
+    observed = date(
+        last_period // 100, (last_period % 100) * (3 if frequency == "quarterly" else 1), 1
+    )
+    following_day = observed + timedelta(days=1)
     for source_id in sources:
         assert (
             economic_cli.main(
@@ -814,9 +851,9 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
                     "read",
                     source_id,
                     "--start",
-                    "2026-12-01",
+                    observed.isoformat(),
                     "--end",
-                    "2026-12-02",
+                    following_day.isoformat(),
                     "--db",
                     str(canonical),
                 ]
@@ -827,14 +864,14 @@ def test_jp_boj_research_series_are_named_on_demand_sources(
         assert readback["scope"] == "current_retained_native_records"
         assert readback["source_id"] == source_id
         first, *rest = readback["days"]
-        assert first["observed_at"] == "2026-12-01"
+        assert first["observed_at"] == observed.isoformat()
         assert first["records"][0]["value"] == sources[source_id][1][-1]
         assert first["records"][0]["series_metadata"]["UNIT"] == unit
         if frequency == "quarterly":
             assert not rest
         else:
             (second,) = rest
-            assert second["observed_at"] == "2026-12-02"
+            assert second["observed_at"] == following_day.isoformat()
             assert second["records"] == []
         assert received_since <= datetime.fromisoformat(first["fetched_at"]) <= datetime.now(UTC)
         assert first["checked_at"] == first["fetched_at"]
