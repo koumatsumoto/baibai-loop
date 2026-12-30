@@ -44,6 +44,46 @@ def test_explicit_balance_display_values_and_distinct_concepts():
     assert not {"net_cash", "debt", "total_debt"}.intersection(result.model_dump())
 
 
+def _with_bps_headline():
+    pages = quarterly_balance_pages()
+    pages[0] = (
+        pages[0]
+        .replace("総資産 純資産 自己資本比率", "総資産 純資産 自己資本比率 １株当たり純資産")
+        .replace("百万円 百万円 %", "百万円 百万円 % 円 銭")
+        .replace("1,200 700 58.3", "1,200 700 58.3 1,911.01")
+        .replace("1,300 800 61.5", "1,300 800 61.5 1,885.89")
+    )
+    return pages
+
+
+def test_explicit_per_share_net_assets_cover_keeps_the_same_balance_facts():
+    base = quarterly_balance_base()
+    result = extract_quarterly_balance_pages(base, _with_bps_headline())
+    assert result.reason is None
+    assert result == extract_quarterly_balance_pages(base, quarterly_balance_pages())
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("１株当たり純資産", "１株当たり株価", "balance_headline_unknown"),
+        ("円 銭", "百万円", "balance_headline_unit_unknown"),
+        ("58.3 1,911.01", "58.3", "balance_headline_columns_unknown"),
+        ("58.3 1,911.01", "58.3 1,911.01 8", "balance_headline_columns_unknown"),
+        ("58.3 1,911.01", "58.3 1,911.013", "balance_headline_columns_unknown"),
+        ("1,200 700 58.3", "1,201 700 58.3", "balance_headline_total_conflict"),
+        ("1,200 700 58.3", "1,200 701 58.3", "balance_headline_total_conflict"),
+    ],
+)
+def test_per_share_column_does_not_weaken_headline_identity(old, new, reason):
+    pages = _with_bps_headline()
+    assert old in pages[0]
+    pages[0] = pages[0].replace(old, new)
+    result = extract_quarterly_balance_pages(quarterly_balance_base(), pages)
+    assert result.reason == reason
+    assert not result.rows
+
+
 def test_standalone_single_page_thousand_unit_no_nci_or_rounding_inference():
     result = extract_quarterly_balance_pages(
         quarterly_balance_base(),

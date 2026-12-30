@@ -17,7 +17,7 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
 )
 from baibai_engine.primitives.time import JST
 
-REVISION = "quarterly-balance-display-v1"
+REVISION = "quarterly-balance-display-v2"
 type Basis = Literal["consolidated", "nonconsolidated"]
 type Unit = Literal["JPY_million", "JPY_thousand"]
 type Section = Literal[
@@ -158,12 +158,22 @@ def _headline_amounts(
     first: str, fiscal_year: int, fiscal_month: int
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     lines = [line.strip() for line in first.splitlines() if line.strip()]
-    indices = [i for i, line in enumerate(lines) if _compact(line) == "総資産純資産自己資本比率"]
+    base_heading = "総資産純資産自己資本比率"
+    bps_heading = base_heading + "1株当たり純資産"
+    indices = [i for i, line in enumerate(lines) if _compact(line) in {base_heading, bps_heading}]
     _require(len(indices) == 1, "balance_headline_unknown")
     idx = indices[0]
+    has_bps = _compact(lines[idx]) == bps_heading
+    heading_unit = "百万円百万円%" + ("円銭" if has_bps else "")
     _require(
-        idx + 3 < len(lines) and _compact(lines[idx + 1]) == "百万円百万円%",
+        idx + 3 < len(lines) and _compact(lines[idx + 1]) == heading_unit,
         "balance_headline_unit_unknown",
+    )
+    # Some JGAAP Q1 covers include the explicitly headed per-share net assets
+    # column. It is not another balance-sheet total; accept only its yen/cents
+    # display or a printed dash, never an arbitrary trailing number.
+    bps_cell = (
+        r"\s+(?:[△−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2}|[-−―])" if has_bps else ""
     )
     values: list[tuple[int, int]] = []
     for index, suffix, year in (
@@ -171,7 +181,7 @@ def _headline_amounts(
         (idx + 3, "", fiscal_year - 1),
     ):
         match = re.fullmatch(
-            rf"{year}年\s*{fiscal_month}月期\s*{suffix}\s+({_CELL})\s+({_CELL})\s+(?:[△−-]?[0-9]+(?:\.[0-9]+)?|[-−―])",
+            rf"{year}年\s*{fiscal_month}月期\s*{suffix}\s+({_CELL})\s+({_CELL})\s+(?:[△−-]?[0-9]+(?:\.[0-9]+)?|[-−―]){bps_cell}",
             lines[index],
         )
         _require(match is not None, "balance_headline_columns_unknown")
