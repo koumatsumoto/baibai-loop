@@ -261,6 +261,19 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
             [("1991-01-01", "5.26"), ("2026-04-01", "."), ("2026-07-01", "2.83")],
         ),
         (
+            "fred-sublpdrcsn",
+            "SUBLPDRCSN",
+            "quarterly",
+            [
+                ("2013-10-01", "-6.8"),
+                ("2020-07-01", "77.5"),
+                ("2021-04-01", "0.0"),
+                ("2023-07-01", "68.3"),
+                ("2026-07-01", "-11.3"),
+                ("2026-10-01", "8.8"),
+            ],
+        ),
+        (
             "fred-drcrelexfacbs",
             "DRCRELEXFACBS",
             "quarterly",
@@ -676,6 +689,21 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
                 ),
             },
             id="wholesale-retail-price-rise-shares",
+        ),
+        pytest.param(
+            "PR02",
+            "monthly",
+            date(2024, 1, 1),
+            [202401, 202504, 202509, 202511, 202604, 202609, 202611, 202612],
+            "CY2020 average=100",
+            20261224,
+            {
+                "boj-office-space-rental-tokyo-price": (
+                    "PRCS20_5200450001",
+                    [101.5, 104.4, 105.3, 105.3, 107.2, 108.5, 109.2, None],
+                ),
+            },
+            id="tokyo-office-space-rental-price",
         ),
         pytest.param(
             "PR02",
