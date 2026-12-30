@@ -296,6 +296,9 @@ ignore_imports = [
   "baibai_engine.investment_judgment.workflow.discovery -> baibai_engine.machine_analysis.screening.discovery_contract",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.selection_query",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.contracts",
+  # The cash-input inspection consumes the discovery question and the stored operand contract only.
+  "baibai_engine.investment_judgment.workflow.us_selection_context -> baibai_engine.machine_analysis.screening.discovery_contract",
+  "baibai_engine.investment_judgment.workflow.us_selection_context -> baibai_engine.machine_analysis.screening.us_financial_projection",
 ]
 
 [[tool.importlinter.contracts]]
