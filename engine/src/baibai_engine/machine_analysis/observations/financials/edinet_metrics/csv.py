@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from math import isfinite
 from typing import Literal
 
+from baibai_engine.data_collection.providers.edinet.fields import issuer_code_in_report_qname
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence import (
     EdinetReportedCashFact,
@@ -88,7 +89,11 @@ def parse_csv_zip_metric_record(
     equity = _single_metric(rows, _TAGS["equity"])
     total_assets = _single_metric(rows, _TAGS["total_assets"])
     debt, debt_failures = _debt_metric(
-        rows, statement_rows=statement_rows, accounting_standard=accounting_standard
+        rows,
+        statement_rows=statement_rows,
+        accounting_standard=accounting_standard,
+        ticker=ticker,
+        basis=basis,
     )
     failures.extend(debt_failures)
     depreciation = _depreciation_metric(rows)
@@ -286,6 +291,17 @@ _IFRS_ELEMENTS = _IFRS_ALIASES.keys() | set(_IFRS_DEBT_COMPONENTS + _IFRS_BORROW
 
 # ガス事業会計規則の１年内固定負債は、期限の分類であって利子負担の分類ではない。
 _GAS_MIXED_CURRENT_LIABILITY = "jppfs_cor:CurrentPortionOfNoncurrentLiabilitiesCLGAS"
+
+# Issuer extensions observed in the current BS of early lease adopters.
+# These local names are uncertainty markers, not standard amount aliases.
+_ISSUER_LEASE_BALANCE_NAMES = frozenset(
+    {
+        "LeaseLiabilitiesCL",
+        "LeaseLiabilitiesNCL",
+        "LeaseLiabilitiesNewCL",
+        "LeaseLiabilitiesNewNCL",
+    }
+)
 
 _JP_BANK_LOAN_COMPONENTS = (
     "jppfs_cor:ShortTermLoansPayable",
@@ -755,11 +771,46 @@ def _reported_balance_date(
     return measured
 
 
+def _unresolved_issuer_lease_balance(
+    statement_rows: Sequence[Mapping[str, str]],
+    *,
+    selected_contexts: set[str],
+    ticker: str,
+    basis: str | None,
+) -> bool:
+    possible = [
+        row
+        for row in statement_rows
+        if _row_context(row) in selected_contexts
+        and _row_element(row).partition(":")[2] in _ISSUER_LEASE_BALANCE_NAMES
+    ]
+    if not possible:
+        return False
+    issuer = reported_dei_value(statement_rows, "EDINETCode")
+    if (
+        not issuer
+        or basis not in {"consolidated", "non_consolidated"}
+        or reported_dei_value(statement_rows, "SecurityCode") != ticker + "0"
+        or reported_dei_value(statement_rows, "WhetherConsolidatedFinancialStatementsArePrepared")
+        != ("true" if basis == "consolidated" else "false")
+    ):
+        return False
+    # A missing or invalid amount cannot prove the additional reported balance
+    # is zero. Even equal standard/custom amounts need not be the same concept.
+    return any(
+        issuer_code_in_report_qname(_row_element(row)) == issuer
+        and (row.get("ユニットID") != "JPY" or _csv_value(row.get("値")) != 0)
+        for row in possible
+    )
+
+
 def _debt_metric(
     rows: Sequence[Mapping[str, str]],
     *,
     statement_rows: Sequence[Mapping[str, str]],
     accounting_standard: _DeclaredAccountingStandard | None,
+    ticker: str,
+    basis: str | None,
 ) -> tuple[float | None, tuple[str, ...]]:
     balances = [
         row
@@ -838,8 +889,35 @@ def _debt_metric(
             return None, mixed_failure
         return lower_bound, (*mixed_failure, REPORTED_DEBT_LOWER_BOUND)
     reported_debt = _sum_metric(rows, _TAGS["debt_components"])
-    if reported_debt is not None or accounting_standard != "Japan GAAP":
+    if reported_debt is not None:
+        if accounting_standard == "Japan GAAP" and _unresolved_issuer_lease_balance(
+            statement_rows,
+            selected_contexts=selected_contexts,
+            ticker=ticker,
+            basis=basis,
+        ):
+            # Only withdraw the assertion of complete debt. Never add an
+            # uninterpreted issuer extension, even if the name looks standard.
+            reason = ("unresolved_issuer_lease_balance",)
+            debt_tags = _TAGS["debt_components"]
+            facts = [row for row in rows if _row_element(row) in debt_tags]
+            amounts = _metric_values(facts, debt_tags).values()
+            if (
+                not isfinite(reported_debt)
+                or reported_debt <= 0
+                or any(
+                    row.get("ユニットID") != "JPY"
+                    or _row_context(row) not in selected_contexts
+                    or row.get("期間・時点", "時点") not in {"", "時点"}
+                    for row in facts
+                )
+                or any(amount is None or not isfinite(amount) or amount < 0 for amount in amounts)
+            ):
+                return None, reason
+            return reported_debt, (*reason, REPORTED_DEBT_LOWER_BOUND)
         return reported_debt, ()
+    if accounting_standard != "Japan GAAP":
+        return None, ()
 
     # EDINET's full-width bar is nil, not a numeric zero. Disjoint reported
     # balances can still establish a lower bound in the source-backed cases
