@@ -75,6 +75,7 @@ def _financial_input(
     published_at=None,
     previous=None,
     supplemental=False,
+    supplemental_sbc=(21, 23),
     reported_shares=False,
     reported_balance=False,
     continuing_cash=False,
@@ -131,13 +132,17 @@ def _financial_input(
         for tag, values in (
             ("PaymentsToAcquireOtherProductiveAssets", (7, 5)),
             ("PaymentsToDevelopSoftware", (2, 1)),
-            ("ShareBasedCompensation", (21, 23)),
+            ("ShareBasedCompensation", supplemental_sbc),
             ("FinanceLeasePrincipalPayments", (4, 3)),
             ("PaymentsOfDividendsMinorityInterest", (5, 6)),
         ):
             concepts[tag] = {
                 "units": {
-                    "USD": [{**point, "val": val} for point, val in zip(ytd, values, strict=True)]
+                    "USD": [
+                        {**point, "val": val}
+                        for point, val in zip(ytd, values, strict=True)
+                        if val is not None
+                    ]
                 }
             }
     if continuing_cash:
@@ -1509,18 +1514,30 @@ def test_annual_cash_inspection_keeps_cash_when_fixed_adjusted_close_is_unavaila
 
 
 @pytest.mark.parametrize(
-    ("latest_cfo", "latest_ppe", "latest_after"),
-    [(-5, None, None), (None, 12, None), (None, None, None), (-5, 3, -8)],
+    ("latest_cfo", "latest_ppe", "latest_after", "latest_sbc"),
+    [
+        ((-5, 14), (None, 3), (None, 11), (21, 23)),
+        ((None, 14), (12, 3), (None, 11), (0, -3)),
+        ((None, 14), (None, 3), (None, 11), (None, 23)),
+        ((-5, 14), (3, 3), (-8, 11), (21, None)),
+        (
+            (7_170_000, 38_340_000),
+            (4_364_000, 10_943_000),
+            (2_806_000, 27_397_000),
+            (2_464_000, 4_376_000),
+        ),
+    ],
 )
 def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separate(
-    tmp_path, latest_cfo, latest_ppe, latest_after
+    tmp_path, latest_cfo, latest_ppe, latest_after, latest_sbc
 ):
     ready = _financial_input(
         preceding_cash=True,
-        total_cash=(latest_cfo, 14),
-        ppe_cash=(latest_ppe, 3),
+        total_cash=latest_cfo,
+        ppe_cash=latest_ppe,
         income=(None, 10),
         supplemental=True,
+        supplemental_sbc=latest_sbc,
         reported_balance=True,
         reported_shares=True,
     )
@@ -1574,10 +1591,39 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     assert latest["source_doc_id"] == issuer.periodic_accession
     assert latest["source_doc_id"] != detail["source_doc_id"]
     assert (latest["period_start"], latest["period_end"]) == ("2026-01-01", "2026-09-30")
-    assert latest["operating_cash_flow"] == latest_cfo
-    assert latest["capex_ppe_reported"] == latest_ppe
-    assert latest["operating_cash_flow_after_ppe"] == latest_after
-    assert latest["prior"]["operating_cash_flow_after_ppe"] == 11
+    assert latest["operating_cash_flow"] == latest_cfo[0]
+    assert latest["capex_ppe_reported"] == latest_ppe[0]
+    assert latest["operating_cash_flow_after_ppe"] == latest_after[0]
+    assert latest["prior"]["operating_cash_flow_after_ppe"] == latest_after[1]
+    latest_supplemental = latest["reported_supplemental_cash_facts"]
+    assert latest_supplemental["source_role"] == "selected_year_to_date"
+    latest_rows = {row["metric"]: row for row in latest_supplemental["rows"]}
+    assert list(latest_rows) == [
+        "other_productive_assets_cash_paid",
+        "software_development_cash_paid",
+        "share_based_compensation_non_cash",
+        "finance_lease_principal_paid",
+        "noncontrolling_dividends_cash_paid",
+    ]
+    for metric, pair in {
+        "other_productive_assets_cash_paid": (7, 5),
+        "software_development_cash_paid": (2, 1),
+        "share_based_compensation_non_cash": latest_sbc,
+        "finance_lease_principal_paid": (4, 3),
+        "noncontrolling_dividends_cash_paid": (5, 6),
+    }.items():
+        row = latest_rows[metric]
+        assert row["basis"] == "year_to_date"
+        for label, amount, year in zip(("current", "prior"), pair, (2026, 2025), strict=True):
+            fact = row[label]
+            if amount is None:
+                assert fact == "no_fact_for_scope"
+                continue
+            assert fact["amount"] == str(amount)
+            assert fact["filing"]["accession"] == latest["source_doc_id"]
+            assert fact["period_start"] == f"{year}-01-01"
+            assert fact["period_end"] == f"{year}-09-30"
+            assert fact["companyfacts_body_sha256"] == latest["companyfacts_body_sha256"]
     assert latest["companyfacts_body_sha256"] == detail["companyfacts_body_sha256"]
     assert latest["filing_accepted_at"] > detail["filing_accepted_at"]
     assert latest["public_index_receipt_id"] != detail["public_index_receipt_id"]
@@ -1621,6 +1667,27 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     )
     assert notes["reported_balance_facts"] == balance
     assert sha256(path.read_bytes()).digest() == before
+    changed = loads(dumps(payload))
+    latest_software = next(
+        r
+        for r in changed["issuer_observations"]["periodic"]
+        if r["metric"] == "software_development_cash_paid"
+    )
+    latest_software["current"]["filing"]["accession"] = detail["source_doc_id"]
+    mismatched = _reported_annual_cash_detail(changed, price_session=ready.technical.price_session)
+    assert mismatched["reported_supplemental_cash_facts"] == supplemental
+    actual_latest = mismatched["latest_ytd"]
+    assert actual_latest.pop("reported_supplemental_cash_facts") == {
+        "source_role": "selected_year_to_date",
+        "rows": [
+            r
+            for r in latest_supplemental["rows"]
+            if r["metric"] != "software_development_cash_paid"
+        ],
+    }
+    assert actual_latest == {
+        k: v for k, v in latest.items() if k != "reported_supplemental_cash_facts"
+    }
     for field, value in (
         ("companyfacts_receipt_id", "different:receipt"),
         ("companyfacts_received_at", "2026-10-28T00:00:00Z"),
