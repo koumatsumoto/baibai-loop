@@ -320,6 +320,10 @@ def test_cbsh_cover_matches_nasdaq_listing_only():
         # Exact venue texts from SEC 10-Q accessions 0001104659-26-121109 and 0000101199-26-000067.
         ("NSSC", "Nasdaq Stock Market", "Common Stock, par value $0.01 per share", True),
         ("UFCS", "The NASDAQ Global Select Market", "Common Stock, $0.001 par value", True),
+        # Exact visible DEI market-tier texts from CSPI 0001104659-26-139238 and
+        # TRNS 0001628280-26-069462. The listing remains XNAS.
+        ("CSPI", "Nasdaq Global Market", "Common Stock, par value $0.01 per share", True),
+        ("TRNS", "Nasdaq Global Market", "Common Stock,$0.50 par value", True),
         (
             "NSSC",
             "Nasdaq Stock Market",
@@ -338,6 +342,25 @@ def test_nasdaq_cover_venue_alias_does_not_infer_stock_class(symbol, exchange, t
         common,
     )
     assert _observe(receipt, symbol=symbol, venue="XNYS") == "no_matching_context"
+
+
+@pytest.mark.parametrize("hidden_exchange", ["NASDAQ", "Nasdaq Global Market"])
+def test_visible_market_tier_text_does_not_supply_a_missing_exchange_fact(hidden_exchange):
+    # VALU 0001437749-26-039825 has an untagged visible Capital Market name
+    # and an ix:hidden exchange fact. Neither establishes a visible DEI triple.
+    title = "Common Stock"
+    receipt = _capture(
+        _fact("Security12bTitle", title)
+        + _fact("TradingSymbol", "VALU")
+        + "<span>The Nasdaq Capital Market</span>",
+        hidden=_fact("SecurityExchangeName", hidden_exchange),
+    )
+    assert _observe(receipt, symbol="VALU", venue="XNAS") == "no_matching_context"
+    assert _observe(
+        _capture(_row(title, "VALU", "The Nasdaq Capital Market")),
+        symbol="VALU",
+        venue="XNAS",
+    ) == "no_matching_context"
 
 
 def test_adp_cover_par_value_voting_suffix():

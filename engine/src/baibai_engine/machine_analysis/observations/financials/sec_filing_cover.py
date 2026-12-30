@@ -46,6 +46,7 @@ _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "nasdaq": "XNAS",
     "the nasdaq stock market": "XNAS",
     "nasdaq stock market": "XNAS",
+    "nasdaq global market": "XNAS",
     "nasdaq global select market": "XNAS",
     "the nasdaq global select market": "XNAS",
     "the nasdaq stock market llc": "XNAS",
