@@ -409,6 +409,25 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             id="business-electricity-price",
         ),
         pytest.param(
+            "PR01",
+            "monthly",
+            date(2025, 11, 1),
+            [202511, 202606, 202609, 202610, 202611, 202612],
+            "CY2020 average=100",
+            20261210,
+            {
+                "boj-lpg-domestic-producer-price": (
+                    "PRCG20_2200650010",
+                    [159.8, 266.0, 225.1, 237.7, 261.2, None],
+                ),
+                "boj-lpg-import-yen-price": (
+                    "PRCG20_2600550006",
+                    [175.6, 289.2, 230.7, 245.2, 265.5, None],
+                ),
+            },
+            id="lpg-producer-import-yen-prices",
+        ),
+        pytest.param(
             "PR02",
             "monthly",
             date(2020, 1, 1),
