@@ -97,6 +97,16 @@ class SecListingIssuer:
             return ()
         return (reported,) if listed == reported else (reported, listed)
 
+    @property
+    def compact_filing_cover_symbol(self) -> str | None:
+        """Nominate only the observed NYSE A/B spelling for a proven class binding."""
+        if self.directory_match_basis != "exact_directory" or self.listing_key[0] != "XNYS":
+            return None
+        match = _CLASS_LABEL.fullmatch(self.listing_key[1])
+        if match is None or match[2] not in {"A", "B"} or not self.filing_cover_symbols:
+            return None
+        return match[1] + match[2]
+
 
 @dataclass(frozen=True, slots=True)
 class USSecInputs:

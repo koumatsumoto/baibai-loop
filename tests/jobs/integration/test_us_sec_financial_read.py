@@ -409,7 +409,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v47"
+    assert result.reference == bundle + ":recipe:native-fiscal-v48"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -462,7 +462,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     )
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v47"
+    assert result.reference == bundle + ":recipe:native-fiscal-v48"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1918,6 +1918,116 @@ def test_unavailable_required_index_never_falls_back(target, originals, monkeypa
     )
 
 
+@pytest.mark.parametrize("bare_collision", [False, True])
+def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_roster(
+    target, originals, monkeypatch, bare_collision
+):
+    # Synthetic issuer/receipts, with the actual BF cover title and symbol shapes.
+    store, period, original_cover, cutoff = originals
+    saved = read_sec_intake_current(store)
+    cik = period.filing.issuer_cik
+    refs = saved.checkpoint.issuers[cik]
+    recent = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
+    native = json.loads(recent.body)
+    native["tickers"].extend(("BF-A", "BF-B"))
+    native["exchanges"].append("NYSE")
+    recent_ref = _save_sec_original(store, replace(recent, body=json.dumps(native).encode()))
+    directory = sec._directory(
+        [
+            *sec._ALPHABET,
+            [int(cik), "Fixture Inc.", "BF-A", "NYSE"],
+            [int(cik), "Fixture Inc.", "BF-B", "NYSE"],
+        ]
+    )
+    directory_ref = _save_sec_original(store, directory)
+    listings = (
+        *sec._STANDARD_LISTINGS,
+        ("XNYS", "BF.A", "us:alpaca:bf-a"),
+        ("XNYS", "BF.B", "us:alpaca:bf-b"),
+    )
+    if bare_collision:
+        # Even without an issuer match, a separate current listing vetoes the fallback.
+        listings = (*listings, ("XNYS", "BFA", "us:alpaca:bare"))
+    target = replace(target, listing=sec._master(listings=listings))
+    rows = (
+        cover._row("Common Stock", symbol="GOOG", venue="Nasdaq")
+        + cover._row(cover._BFA_TITLE, "BFA", "NYSE", "c-2")
+        + cover._row(cover._BFB_TITLE, "BFB", "NYSE", "c-3")
+        + cover._row("2.600% Notes due 2028", "BF28", "NYSE", "c-4")
+    )
+    raw = cover._capture(
+        rows,
+        contexts="".join(cover._context(ref=ref, cik=cik) for ref in ("a", "c-2", "c-3", "c-4")),
+    ).body
+    source_cover = original_cover.model_copy(
+        update={"body_sha256": sha256(raw).hexdigest(), "size": len(raw)}
+    )
+    write_sec_original(store, source_cover, raw)
+    filing = refs.filings[period.filing.accession].model_copy(update={"cover": source_cover})
+    identity = saved.checkpoint.identity.model_copy(
+        update={
+            "listing_sha256": target.listing_sha256,
+            "directory": directory_ref,
+            "submissions": {cik: recent_ref},
+        }
+    )
+    native_refs = refs.model_copy(
+        update={
+            "submissions": recent_ref,
+            "filings": refs.filings | {period.filing.accession: filing},
+        }
+    )
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(update={"identity": identity, "issuers": {cik: native_refs}}),
+        previous=saved,
+    )
+    with monkeypatch.context() as old_recipe:
+        old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", ":recipe:native-fiscal-v47")
+        old_recipe.setattr(
+            sec_filing_cover.SecFilingCoverReader,
+            "_compact_match",
+            lambda *_: "no_matching_context",
+        )
+        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    assert set(before.operands_by_instrument) == {"us:alpaca:class-c"}
+
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=before.reference
+    )
+    assert after is not None
+    bundle = before.reference.partition(":recipe:")[0]
+    assert after.reference == bundle + ":recipe:native-fiscal-v48"
+    assert after.sec == before.sec
+    expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
+    if not bare_collision:
+        expected.add("us:alpaca:bf-a")
+    assert set(after.operands_by_instrument) == expected
+    for instrument in expected:
+        stock = after.operands_by_instrument[instrument]
+        assert stock.common_stock is True
+        assert stock.equity.amount_usd == 80
+        assert stock.annual.amount_usd == 140
+        assert stock.capitalization is None
+        assert stock.listing_cover_witness is None
+        model = project_us_listing_financials(
+            instrument,
+            after.sec.by_instrument[instrument].listing_key,
+            price_session=target.price_session,
+            cutoff=cutoff,
+            sec=after.sec,
+            operands_by_instrument=after.operands_by_instrument,
+        ).model
+        assert model.payload["operands"]["capitalization"] is None
+    assert (
+        read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=after.reference
+        )
+        is None
+    )
+
+
 def _family_replay_fixture(
     store, target, period, original_cover, cutoff, case, mic, generic, precise
 ):
@@ -2024,7 +2134,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v47")
+    assert result.reference.endswith(":recipe:native-fiscal-v48")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":

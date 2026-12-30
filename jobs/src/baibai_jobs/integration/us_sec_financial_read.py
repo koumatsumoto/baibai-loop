@@ -95,7 +95,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v47"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v48"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -516,6 +516,7 @@ def _read_fixed(
     # The current provider directory, not the master that happened to be used
     # when the originals were collected, decides which CIKs are worth opening.
     matched = match_sec_directory(target.listing, directory, cutoff=cutoff)
+    listing_keys = frozenset(key for key, _ in matched.by_listing)
     eligible_ciks = matched.issuer_ciks
     by_cik = {cik: refs for cik, refs in by_cik.items() if cik in eligible_ciks}
     if not by_cik:
@@ -652,7 +653,9 @@ def _read_fixed(
                 )
         cover_observations: dict[str, SecCoverSecurity] = {}
         if original_cover is not None:
-            cover_reader = SecFilingCoverReader(original_cover, period.filing, primary, cutoff)
+            cover_reader = SecFilingCoverReader(
+                original_cover, period.filing, primary, cutoff, listing_keys=listing_keys
+            )
             for instrument_id, association in stocks[cik]:
                 if association.listing_key[0] in US_PRIMARY_VENUES:
                     cover_match = cover_reader.observe(association)
