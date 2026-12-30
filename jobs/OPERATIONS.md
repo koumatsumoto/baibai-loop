@@ -696,6 +696,8 @@ uv run baibai-jobs acquire-economic refresh \
   --start 1970-01-01 --end "${END_DATE:?}" --db "${PRIVATE_SOURCE_DB:?}"
 ```
 
+業種別の国内需給を比較する研究L1として、日銀短観の中小企業・最近の情報サービス業 `boj-tankan-sme-information-services-demand` と対個人サービス業 `boj-tankan-sme-personal-services-demand` を明示取得できる。[判断項目の定義](https://www.boj.or.jp/statistics/outline/exp/tk/extkre.htm)では、回答企業の主要サービスが属する国内業界の「需要超過」−「供給超過」（%ポイント、単純集計）。2026年12月14日公表の同調査は+11と−16（前年12月+5と−13）。個社売上の伸び率、先行きの会社予測、GDPではない。通常の短観取得とは別に `refresh <source_id> --recent --end ...` で取得し、元の四半期・実受領日時と同じ表の比較値を使う。L2・選抜へ自動採用しない。
+
 日銀短観の中小企業・全産業・実績の[資金繰り判断DI](https://www.stat-search.boj.or.jp/ssi/mtshtml/co_q_7_en.html)（`boj-tankan-sme-funding-position`、CO:TK99F0000609GCQ03000）と[金融機関の貸出態度判断DI](https://www.stat-search.boj.or.jp/ssi/mtshtml/co_q_8.html)（`boj-tankan-sme-lending-attitude`、CO:TK99F0000612GCQ03000）を既存BOJ取得に含める研究用L1。ともに四半期・%ポイント。[定義](https://www.boj.or.jp/statistics/outline/exp/tk/extkre.htm)上、企業の資金繰り（「楽である」−「苦しい」）と企業からみた貸出態度（「緩い」−「厳しい」）の回答社数構成比の差であり、銀行の審査通過率、金利の水準、個社の現金や借入残高ではない。中小企業区分は2004年3月に常用雇用者数から資本金（2千万円以上1億円未満）へ変更されたため、それ以前と同一の母集団とはみなさない。例えば2020年6月は資金繰り−1・貸出態度+19、[2026年12月14日公表](https://www.boj.or.jp/statistics/tk/yoshi/tk2612.htm)は+8・+12。金利上昇と貸出制約・資金繰り悪化を分けて評価するための観測で、L2の指標registry・選抜・割安評価へ自動採用しない。
 
 両系列の提供表の始期は1983年6月、2026年12月分の時系列更新は12月15日。初回は[新規sourceの初回履歴取得](#economic-first-history)に従い、新しい隔離DBでこの2系列だけを取得する。既存四半期APIはsourceごとに1回の期間無指定応答を取得し、実際の返却期・改定・明示null・実受領時計を保存する。四半期の末月初日は参照用座標で、公表日や過去履歴の初回利用可能時刻ではない。

@@ -94,11 +94,23 @@ sources:
     provider: boj_timeseries
     provider_series_id: CO:TK99F0000609GCQ03000
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+  boj-tankan-sme-information-services-demand:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2051602GCQ03000
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-tankan-sme-lending-attitude:
     frequency: quarterly
     provider: boj_timeseries
     provider_series_id: CO:TK99F0000612GCQ03000
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+  boj-tankan-sme-personal-services-demand:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2082602GCQ03000
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-timeseries-strdclucon:
     frequency: daily
     provider: boj_timeseries
