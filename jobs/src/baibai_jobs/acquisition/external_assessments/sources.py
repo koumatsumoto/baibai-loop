@@ -23,7 +23,10 @@ from baibai_engine.data_collection.transport.public_pages import (
 )
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
+    LakeCASConflict,
+    LakePublishError,
     ObjectStore,
+    R2Error,
 )
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
 from baibai_jobs.acquisition.external_assessments.collection import SOURCES
@@ -35,7 +38,12 @@ from baibai_jobs.acquisition.external_assessments.staging import (
     read_terminal,
     terminal_result,
 )
-from baibai_jobs.integration.external_assessment_ready import PreparedPlan, prepare_saved_stages
+from baibai_jobs.acquisition.receipts import ReceiptStore
+from baibai_jobs.integration.external_assessment_ready import (
+    PreparedPlan,
+    prepare_saved_stages,
+    reuse_complete_ready,
+)
 from baibai_jobs.schedule import external_assessment_cycle_end, external_assessment_target_date
 
 _PUBLISHED_STATUSES = ("already_published", "already_partially_published")
@@ -153,7 +161,7 @@ def resolve_queued_selection(
 
 
 def acquire_source(
-    store: ObjectStore,
+    store: ReceiptStore,
     plan: RunPlan,
     *,
     source: str,
@@ -215,8 +223,31 @@ def acquire_source(
         for entry in result.entries
         if entry.state == "failure"
     ]
+    # Reuse the exact same stage set for the already-complete handoff proof.
+    # Missing/partial/different ACKs still go through the separate handoff job.
+    handoff_acknowledged = False
+    if not pending and accounting["success_completeness"]:
+        try:
+            handoff_acknowledged = (
+                reuse_complete_ready(store, prepare_saved_stages(plan, saved, cumulative=True))
+                is not None
+            )
+        except (R2Error, LakeCASConflict):
+            raise
+        except (LakePublishError, ValueError, KeyError, TypeError):
+            # Keep the normal source result; the separate owner still verifies
+            # and reports any invalid handoff.
+            handoff_acknowledged = False
+        if handoff_acknowledged and (terminal := read_terminal(store, plan)) is not None:
+            return {
+                **terminal_result(terminal),
+                "source": source,
+                "provider_requests": requests_made,
+                "handoff_acknowledged": True,
+            }
     return {
         **accounting,
+        **({"handoff_acknowledged": True} if handoff_acknowledged else {}),
         "source": source,
         "status": "blocked"
         if blocked
@@ -433,6 +464,13 @@ def main(argv: list[str] | None = None) -> int:
                     collect_before=external_assessment_cycle_end(cycle) if cycle else None,
                 )
                 success = report["status"] in ("acquired", *_PUBLISHED_STATUSES)
+                if (
+                    success
+                    and report.get("handoff_acknowledged") is True
+                    and (output := os.environ.get("GITHUB_OUTPUT"))
+                ):
+                    with Path(output).open("a", encoding="utf-8") as stream:
+                        print("handoff_acknowledged=true", file=stream)
         if args.report_output is not None:
             from baibai_engine.storage.json import write_json_atomic
 

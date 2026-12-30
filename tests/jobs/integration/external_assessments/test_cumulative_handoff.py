@@ -22,6 +22,7 @@ from tests.helpers.external_assessment_publication import (
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
+import baibai_jobs.acquisition.external_assessments.sources as acquisition_sources
 import baibai_jobs.acquisition.external_assessments.staging as staging
 from baibai_engine.data_collection.receipts.public_pages.receipts import EquityWebReceiptError
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
@@ -35,6 +36,7 @@ from baibai_jobs.integration.external_assessment_ready import (
     available_ready,
     load_ready,
     read_acknowledgement,
+    reuse_complete_ready,
     save_ready,
 )
 from baibai_jobs.integration.external_assessments import verify_and_seal
@@ -92,6 +94,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert staging.read_terminal(store, plan) is None
     ack = read_acknowledgement(store, load_ready(store, first), first)
     assert ack["state_counts"]["unattempted"] == 1
+    assert reuse_complete_ready(store, prepared) is None
     assert ack["receipt_date_coverage"] == {"2026-10-01": {"monex": 1}}
     store.get_keys.clear()
     assert available_ready(store) == ([], [])
@@ -267,6 +270,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     )
     # The completed set with more than one ready/ACK still follows the history proof.
     prepared = prepare_plan(store, plan, cumulative=True)
+    assert reuse_complete_ready(store, prepared) is None
     store.get_keys.clear()
     puts = list(store.put_keys)
     assert save_ready(store, prepared) == second
@@ -292,7 +296,9 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
         acknowledged_bundles(store, plan)
 
 
-def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(publication):
+def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(
+    publication, monkeypatch
+):
     store, plan = make_partial(publication)
     _, _, handle, database, mirror, directory = publication
     source, ticker = plan.cohorts[1].pairs[0]
@@ -336,12 +342,67 @@ def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(pub
     assert not checked.head_keys
     assert not checked.put_keys
 
+    # Acquisition already holds the mutable journal; prove this same handoff
+    # before starting another runner or reading that journal again.
+    checked.get_keys.clear()
+    checked.head_keys.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            acquisition_sources.daily,
+            "acquire_cohort",
+            lambda *_args, **_kwargs: pytest.fail("a complete plan must not acquire again"),
+        )
+        report = acquisition_sources.acquire_source(checked, plan, source="monex")
+    assert report["status"] == "acquired"
+    assert report["handoff_acknowledged"] is True
+    assert report["provider_requests"] == 0
+    assert report["state_counts"] == result["state_counts"]
+    assert report["reason_counts"] == {"all_values_missing": 1}
+    marker_key = staging.prefix(plan.run_id) + "/published.json"
+    stage_keys = [staging.stage_key(plan, index) for index in (0, 1)]
+    assert checked.get_keys == [marker_key, *stage_keys, reference["key"], ack_key, marker_key]
+    assert checked.head_keys == stage_keys
+    assert not checked.put_keys
+    # Ready first, ACK not committed yet: the ordinary separate handoff is required.
+    with monkeypatch.context() as patch:
+        patch.delitem(checked.values, ack_key)
+        report = acquisition_sources.acquire_source(checked, plan, source="monex")
+        assert "handoff_acknowledged" not in report
+
+    # A concurrent explicit close remains the authoritative terminal.
+    get = checked.get_checked_object
+    terminal = {
+        "format": staging.PUBLISHED_FORMAT,
+        "plan_sha256": plan.plan_sha256,
+        "release_id": "terminal-after-ack",
+        "release_manifest_sha256": "f" * 64,
+        "expected_pairs": len(plan.tickers),
+        "observations": len(plan.tickers),
+        "readback": "verified",
+    }
+    with monkeypatch.context() as patch:
+
+        def terminal_after_ack(key, *, max_bytes):
+            saved = get(key, max_bytes=max_bytes)
+            if key == ack_key:
+                checked.store_object(marker_key, json.dumps(terminal).encode())
+            return saved
+
+        patch.setattr(checked, "get_checked_object", terminal_after_ack)
+        report = acquisition_sources.acquire_source(checked, plan, source="monex")
+        assert report["status"] == "already_published"
+        assert report["release_id"] == "terminal-after-ack"
+        assert report["handoff_acknowledged"] is True
+    del checked.values[marker_key]
+
     # An incomplete map must verify the old confirmed stages and missing raw bundle.
     ack_body = checked.values[ack_key].body
     incomplete = json.loads(ack_body)
     missing_bundle = next(iter(incomplete["bundle_receipts"]))
     del incomplete["bundle_receipts"][missing_bundle]
     checked.store_object(ack_key, json.dumps(incomplete).encode())
+    report = acquisition_sources.acquire_source(checked, plan, source="monex")
+    assert "handoff_acknowledged" not in report
     checked.get_keys.clear()
     assert save_ready(checked, prepared) == reference
     confirmed_keys = {
@@ -353,6 +414,29 @@ def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(pub
     )
     assert missing_bundle in checked.get_keys
     assert not checked.put_keys
+
+    # Coherent-looking ACKs are not enough: compare the actual stage state
+    # counts and raw bundle keys, including a substituted same-cohort UUID.
+    bad = json.loads(ack_body)
+    bad["state_counts"].update(success=2, normal_null=0)
+    checked.store_object(ack_key, json.dumps(bad).encode())
+    assert "handoff_acknowledged" not in acquisition_sources.acquire_source(
+        checked, plan, source="monex"
+    )
+    with pytest.raises(ValueError, match="acknowledgement binding changed"):
+        save_ready(checked, prepared)
+
+    bad = json.loads(ack_body)
+    original_bundle = next(iter(bad["bundle_receipts"]))
+    substitute = original_bundle[:-39] + "0" * 32 + ".tar.gz"
+    assert substitute != original_bundle
+    bad["bundle_receipts"][substitute] = bad["bundle_receipts"].pop(original_bundle)
+    checked.store_object(ack_key, json.dumps(bad).encode())
+    assert "handoff_acknowledged" not in acquisition_sources.acquire_source(
+        checked, plan, source="monex"
+    )
+    with pytest.raises(ValueError, match="acknowledgement raw scope changed"):
+        save_ready(checked, prepared)
 
     # The exact ACK still fails closed on changed binding and unrelated receipt scope.
     bad = json.loads(ack_body)
