@@ -1510,6 +1510,17 @@
             }
           ],
           "default": null
+        },
+        "us_bank_delinquency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsBankDelinquencyObservation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -3011,6 +3022,72 @@
       ],
       "title": "TrialReview",
       "type": "object"
+    },
+    "UsBankDelinquencyObservation": {
+      "additionalProperties": false,
+      "description": "Separate US bank business and credit card balances, not issuer or private-credit risk.",
+      "properties": {
+        "unit": {
+          "const": "percent",
+          "title": "Unit",
+          "type": "string"
+        },
+        "series": {
+          "items": {
+            "$ref": "#/$defs/UsBankDelinquencySeries"
+          },
+          "title": "Series",
+          "type": "array"
+        }
+      },
+      "required": [
+        "unit",
+        "series"
+      ],
+      "title": "UsBankDelinquencyObservation",
+      "type": "object"
+    },
+    "UsBankDelinquencySeries": {
+      "additionalProperties": false,
+      "description": "Quarter-end loan delinquency rates; year-on-year only within one retained receipt.",
+      "properties": {
+        "series_id": {
+          "$ref": "#/$defs/UsBankDelinquencySeriesId"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MarketPoint"
+          },
+          "maxItems": 8,
+          "title": "Points",
+          "type": "array"
+        },
+        "year_on_year_pp": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pp"
+        }
+      },
+      "required": [
+        "series_id",
+        "points",
+        "year_on_year_pp"
+      ],
+      "title": "UsBankDelinquencySeries",
+      "type": "object"
+    },
+    "UsBankDelinquencySeriesId": {
+      "enum": [
+        "fred-drblacbs",
+        "fred-drcclacbs"
+      ],
+      "type": "string"
     },
     "WarningView": {
       "properties": {
