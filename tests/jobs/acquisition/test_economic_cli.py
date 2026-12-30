@@ -433,6 +433,13 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
     assert read_at(latest.fetched_at, ["--published-on", initial.request_key])["points"] == [
         {"edition": "revised"}
     ]
+    receipts = read_at(latest.fetched_at, ["--list-receipts"])["receipts"]
+    original = receipts[1]
+    assert original["request_key"] == initial.request_key
+    assert read_at(
+        datetime.fromisoformat(original["fetched_at"]),
+        ["--published-on", original["request_key"]],
+    )["points"] == [{"edition": "first"}]
     selected = read_at(
         latest.fetched_at,
         ["--latest-retained", "--series-code", "private-building", "--series-code", "public-civil"],
@@ -459,8 +466,157 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
 
 
 @pytest.mark.parametrize(
+    ("source_id", "old_key", "new_key"),
+    [
+        ("mhlw-labor-economy", "2025-12-23", "2026-12-22"),
+        ("cic-installment-credit-statistics", "FY2025", "FY2026"),
+        ("spglobal-jp-pmi-mfg", "2025-12-01", "2026-12-01"),
+    ],
+)
+def test_list_document_receipts_reads_only_actual_metadata(
+    tmp_path, monkeypatch, capsys, source_id, old_key, new_key
+):
+    import json
+    import sqlite3
+    from contextlib import closing
+    from dataclasses import asdict, replace
+    from datetime import UTC, datetime, timedelta, timezone
+
+    import baibai_jobs.acquisition.economic_cli as economic_cli
+    from baibai_engine.data_collection.receipts.native_sources.documents import (
+        PMI_INPUT_TABLE,
+        SourceDocument,
+        store_document,
+    )
+    from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+
+    # The two MHLW publication keys are real; bodies and receipt scenarios are synthetic.
+    old = SourceDocument(
+        source_id=source_id,
+        request_key=old_key,
+        source_url="https://example.org/old",
+        content_type="application/vnd.ms-excel",
+        fetched_at=datetime(2026, 12, 30, 7, 12, 20, 207406, tzinfo=UTC),
+        payload=b"original",
+        metadata={"edition": "old"},
+    )
+    new = replace(
+        old,
+        request_key=new_key,
+        source_url="https://example.org/new",
+        fetched_at=old.fetched_at + timedelta(microseconds=154181),
+        payload=b"new",
+        metadata={"edition": "new"},
+    )
+    corrected = replace(
+        old,
+        fetched_at=new.fetched_at + timedelta(hours=1),
+        payload=b"correction",
+        metadata={"edition": "corrected"},
+    )
+    path = tmp_path / "economic.sqlite"
+    with closing(initialize_database(path)) as connection, connection:
+        for document in (old, new, corrected, replace(old, source_id="other-source")):
+            store_document(connection, document)
+        # The planning-only key must never appear as a retained body receipt.
+        connection.execute(
+            f"CREATE TABLE {PMI_INPUT_TABLE}(source_id TEXT NOT NULL, request_key TEXT NOT NULL, "
+            "fetched_at TEXT NOT NULL, source_url TEXT NOT NULL, content_type TEXT NOT NULL, "
+            "metadata TEXT NOT NULL, PRIMARY KEY(source_id, request_key))"
+        )
+        connection.execute(
+            f"INSERT INTO {PMI_INPUT_TABLE} VALUES (?,?,?,?,?,?)",
+            (
+                source_id,
+                "planning-only",
+                old.fetched_at.isoformat(),
+                old.source_url,
+                old.content_type,
+                "{}",
+            ),
+        )
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("listing must not load environment or acquire source")
+
+    original_open = economic_cli.open_read_only_connection
+
+    def guarded_open(database):
+        connection = original_open(database)
+
+        def allow_metadata_only(action, table, column, _database, _origin):
+            if action == sqlite3.SQLITE_READ and (
+                (table == "economic_source_documents" and column == "payload")
+                or table == PMI_INPUT_TABLE
+            ):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        connection.set_authorizer(allow_metadata_only)
+        return connection
+
+    monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
+    monkeypatch.setattr(economic_cli, "refresh_sources", unexpected)
+    monkeypatch.setattr(economic_cli, "open_read_only_connection", guarded_open)
+    before = path.read_bytes()
+
+    def list_at(cutoff, expected):
+        assert (
+            economic_main(
+                [
+                    "read",
+                    source_id,
+                    "--list-receipts",
+                    "--cutoff",
+                    cutoff.isoformat(),
+                    "--db",
+                    str(path),
+                ]
+            )
+            == 0
+        )
+        receipts = []
+        for document in expected:
+            row = asdict(document)
+            del row["payload"]
+            row["fetched_at"] = document.fetched_at.isoformat(timespec="microseconds")
+            receipts.append(row)
+        assert json.loads(capsys.readouterr().out) == {
+            "source_id": source_id,
+            "scope": "retained_native_document_receipts",
+            "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+            "receipts": receipts,
+        }
+
+    list_at(old.fetched_at - timedelta(microseconds=1), [])
+    list_at(old.fetched_at, [old])
+    list_at(new.fetched_at, [old, new])
+    list_at(corrected.fetched_at.astimezone(timezone(timedelta(hours=9))), [corrected, old, new])
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
     ("source_id", "args"),
     [
+        ("mlit-prime-construction-orders", ["--list-receipts"]),
+        ("mlit-prime-construction-orders", ["--list-receipts", "--cutoff", "2026-12-29T00:00:00"]),
+        *[
+            (
+                "mlit-prime-construction-orders",
+                ["--list-receipts", "--cutoff", "2026-12-29T00:00:00Z", *conflict],
+            )
+            for conflict in (
+                ["--published-on", "2026-12-10"],
+                ["--latest-retained"],
+                ["--fiscal-year", "2026"],
+                ["--start", "2026-10-01"],
+                ["--end", "2026-10-31"],
+                ["--fetched-at", "2026-12-29T00:00:00Z"],
+                ["--nonempty"],
+                ["--series-code", "private-building"],
+            )
+        ],
+        ("boj-cai", ["--list-receipts", "--cutoff", "2026-12-29T00:00:00Z"]),
         ("mlit-prime-construction-orders", ["--latest-retained"]),
         (
             "mlit-prime-construction-orders",
