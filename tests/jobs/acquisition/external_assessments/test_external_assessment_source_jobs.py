@@ -303,6 +303,35 @@ def test_source_cli_keeps_failed_acquisition_visible(monkeypatch, tmp_path, stat
     )
 
 
+@pytest.mark.parametrize(
+    ("status", "acknowledged", "exit_code", "output"),
+    [
+        ("acquired", True, 0, "handoff_acknowledged=true\n"),
+        ("acquired", False, 0, ""),
+        ("acquired_with_failures", True, 1, ""),
+    ],
+)
+def test_acquire_outputs_handoff_proof_only_on_success(
+    monkeypatch, tmp_path, status, acknowledged, exit_code, output
+):
+    p = replace(plan(), run_id="monex-test")
+    monkeypatch.setattr(sources, "Boto3R2Store", lambda **kwargs: object())
+    monkeypatch.setattr(daily, "initialize", lambda *args, **kwargs: p)
+    monkeypatch.setattr(
+        sources,
+        "acquire_source",
+        lambda *args, **kwargs: {
+            "status": status,
+            "handoff_acknowledged": acknowledged,
+        },
+    )
+    outputs = tmp_path / "outputs"
+    outputs.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    assert sources.main(["acquire", "--source", "monex", "--run-id", p.run_id]) == exit_code
+    assert outputs.read_text() == output
+
+
 def test_ready_outputs_only_one_selected_source_receipt(independent_plans, monkeypatch, tmp_path):
     store, selected, *_ = independent_plans
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
@@ -443,8 +472,18 @@ def test_workflow_stages_each_source_without_waiting_for_its_siblings():
     assert handoff["outputs"]["receipt"] == "${{ steps.ready.outputs.receipt }}"
     assert notification["env"]["EXTERNAL_RECEIPT"] == "${{ needs.handoff.outputs.receipt }}"
     assert notification["env"]["STAGE_RESULT"] == "${{ needs.handoff.result }}"
-    assert "always()" in handoff["if"]
-    assert "needs.acquire.result" not in handoff["if"]
+    condition = " ".join(handoff["if"].split())
+    assert "always()" in condition
+    assert "!cancelled()" in condition
+    assert "manual_cycle_started == 'true'" in condition
+    assert (
+        "!(inputs.operation == 'collect' && needs.acquire.result == 'success' && "
+        "needs.acquire.outputs.handoff_acknowledged == 'true')"
+    ) in condition
+    assert (
+        child["jobs"]["acquire"]["outputs"]["handoff_acknowledged"]
+        == "${{ steps.acquire.outputs.handoff_acknowledged }}"
+    )
     ready = next(step for step in handoff["steps"] if step.get("id") == "ready")
     assert "acquisition.external_assessments.sources ready" in ready["run"]
     assert '--selection-json "$SOURCE_RUNS"' in ready["run"]

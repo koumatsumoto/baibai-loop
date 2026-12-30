@@ -42,6 +42,7 @@ jobs:
       run_id: ${{ steps.cycle.outputs.run_id }}
       observation_date: ${{ steps.cycle.outputs.observation_date }}
       manual_cycle_started: ${{ steps.acquire.outputs.manual_cycle_started }}
+      handoff_acknowledged: ${{ steps.acquire.outputs.handoff_acknowledged }}
     env:
       UV_NO_DEV: "true"
       SOURCE: ${{ inputs.source }}
@@ -86,7 +87,9 @@ jobs:
     needs: acquire
     if: >-
       ${{ always() && !cancelled() && (!inputs.manual_current_cycle ||
-          needs.acquire.outputs.manual_cycle_started == 'true') }}
+          needs.acquire.outputs.manual_cycle_started == 'true') &&
+          !(inputs.operation == 'collect' && needs.acquire.result == 'success' &&
+          needs.acquire.outputs.handoff_acknowledged == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

@@ -93,12 +93,12 @@ def _existing_ready_reference(
     return {"key": key, "sha256": hashlib.sha256(saved.payload).hexdigest()}
 
 
-def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
+def _ready_value(
+    item: PreparedPlan,
+) -> tuple[dict[str, object], list[tuple[CohortStage, str, bytes]]]:
     plan = item.plan
-    if not _is_current_source_plan(plan):
-        raise ValueError("only a current external assessment source can enter integration")
     stages = []
-    serialized = []
+    serialized: list[tuple[CohortStage, str, bytes]] = []
     for index, (stage, _) in sorted(item.stages.items()):
         payload = stage_bytes(plan, stage)
         digest = hashlib.sha256(payload).hexdigest()
@@ -114,8 +114,18 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
     }
     if item.cumulative:
         value["mode"] = "cumulative-v1"
+    return value, serialized
+
+
+def _ready_key(plan: RunPlan, value: dict[str, object]) -> str:
     identity = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-    key = prefix(plan.run_id) + f"/ready-{identity}.json"
+    return prefix(plan.run_id) + f"/ready-{identity}.json"
+
+
+def _reuse_complete_ready(
+    store: ReceiptStore, item: PreparedPlan, value: dict[str, object], key: str
+) -> dict[str, str] | None:
+    plan = item.plan
     states = cast("dict[str, int]", item.accounting["state_counts"])
     if (
         item.cumulative
@@ -144,6 +154,25 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
                         if complete:
                             # 同じ完全受領済み集合の正本読戻し証明。原本を新たに使わない。
                             return reference
+    return None
+
+
+def reuse_complete_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str] | None:
+    """Check the exact current, already integrated selection without writing anything."""
+    if not _is_current_source_plan(item.plan):
+        raise ValueError("only a current external assessment source can enter integration")
+    value, _ = _ready_value(item)
+    return _reuse_complete_ready(store, item, value, _ready_key(item.plan, value))
+
+
+def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
+    plan = item.plan
+    if not _is_current_source_plan(plan):
+        raise ValueError("only a current external assessment source can enter integration")
+    value, serialized = _ready_value(item)
+    key = _ready_key(plan, value)
+    if (reference := _reuse_complete_ready(store, item, value, key)) is not None:
+        return reference
 
     acknowledged, confirmed_stages = (
         _acknowledged_bundles(store, plan) if item.cumulative else ({}, {})
