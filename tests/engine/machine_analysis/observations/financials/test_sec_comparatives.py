@@ -52,6 +52,7 @@ _SOFTWARE = "PaymentsToDevelopSoftware"
 _SBC = "ShareBasedCompensation"
 _FINANCE_LEASE_PRINCIPAL = "FinanceLeasePrincipalPayments"
 _NCI_DIVIDENDS = "PaymentsOfDividendsMinorityInterest"
+_PREFERRED_DIVIDENDS = "PaymentsOfDividendsPreferredStockAndPreferenceStock"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -158,6 +159,7 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("share_based_compensation_non_cash", _SBC),
         ("finance_lease_principal_paid", _FINANCE_LEASE_PRINCIPAL),
         ("noncontrolling_dividends_cash_paid", _NCI_DIVIDENDS),
+        ("preferred_dividends_cash_paid", _PREFERRED_DIVIDENDS),
     ],
 )
 def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
@@ -212,6 +214,7 @@ def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_
         ("share_based_compensation_non_cash", _SBC),
         ("finance_lease_principal_paid", _FINANCE_LEASE_PRINCIPAL),
         ("noncontrolling_dividends_cash_paid", _NCI_DIVIDENDS),
+        ("preferred_dividends_cash_paid", _PREFERRED_DIVIDENDS),
     ],
 )
 def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
@@ -228,6 +231,75 @@ def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
     for metric in ("operating_cash_flow", "ppe_cash_paid"):
         assert rows[metric].current.amount == baseline[metric].current.amount
         assert rows[metric].prior.amount == baseline[metric].prior.amount
+
+
+def test_preferred_dividend_cash_payment_is_literal_reported_amount_not_accrual_or_alias():
+    # KODK's actual financing cash payments differ from DividendsPreferredStockCash.
+    # Related concepts are not a substitute for the literal payment concept.
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    raw["DividendsPreferredStockCash"] = [
+        _fact(_YTD, 4_000_000),
+        _fact(_PRIOR_YTD, 3_000_000),
+    ]
+    raw["PaymentsOfDividendsPreferredStock"] = [
+        _fact(_YTD, 6_000_000),
+        _fact(_PRIOR_YTD, 2_000_000),
+    ]
+    assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+
+
+def test_hov_annual_preferred_cash_payments_keep_exact_two_years_and_receipts():
+    # Reduced HOV fiscal 2026 original 10-K cash-flow statement, not a saved
+    # production capture. The three reported years happen to have equal amounts.
+    cik, accession = "0000357294", "0001753926-26-002480"
+    current = SecReportedDuration(date(2025, 11, 1), date(2026, 10, 31))
+    prior = SecReportedDuration(date(2024, 11, 1), date(2025, 10, 31))
+    older = SecReportedDuration(date(2023, 11, 1), date(2024, 10, 31))
+    accepted = datetime.fromisoformat("2026-12-22T21:02:11Z")
+    cutoff = accepted + timedelta(days=1)
+    filing = SecFilingWitness(cik, accession, "10-K", "filing", accepted, None, None, cutoff)
+    index = SecPublicFilingObservation(
+        cik, accession, cutoff, "index", sec_filing_index_url(cik, accession), current.end
+    )
+    raw = {
+        _PREFERRED_DIVIDENDS: [
+            _fact(period, 10_675_000, accn=accession, form="10-K", fp="FY")
+            for period in (older, current, prior)
+        ],
+        "DividendsPreferredStockCash": [
+            _fact(current, 13_000_000, accn=accession, form="10-K", fp="FY")
+        ],
+    }
+    capture = replace(_capture(raw, cik=int(cik)), received_at=cutoff)
+    rows = _by_metric(
+        observe_sec_annual_comparatives(
+            capture,
+            filing,
+            expected_cik=cik,
+            current_year=current,
+            prior_year=prior,
+            cutoff=cutoff,
+            publicly_observed_by=index,
+        )
+    )
+    row = rows["preferred_dividends_cash_paid"]
+    assert (row.basis, row.current_period, row.prior_period) == ("annual", current, prior)
+    for fact, position, period in ((row.current, 1, current), (row.prior, 2, prior)):
+        assert isinstance(fact, SecIssuerUsdObservation)
+        assert (fact.amount, fact.concept, fact.scope, fact.unit) == (
+            Decimal(10_675_000),
+            f"us-gaap:{_PREFERRED_DIVIDENDS}",
+            "filing_entity",
+            "USD",
+        )
+        assert (fact.period_start, fact.period_end) == (period.start, period.end)
+        assert fact.filing == filing
+        assert fact.publicly_observed_by == index
+        assert fact.companyfacts_receipt_id == capture.receipt_id
+        assert fact.companyfacts_received_at == capture.received_at
+        assert fact.companyfacts_body_sha256 == capture.body_sha256
+        assert fact.fact_paths == (f"/facts/us-gaap/{_PREFERRED_DIVIDENDS}/units/USD/{position}",)
 
 
 def test_mur_reported_continuing_cash_is_not_total_cash_or_capex():
