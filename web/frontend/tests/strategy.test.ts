@@ -733,6 +733,9 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('現行の戦略'))
+      expect(html).toMatch(/観測基準日 <time dateTime="2029-12-31">2029-12-31<\/time> · 2027年の悪化は想定/i)
+      expect(hints).toContain('観測期間・公表時期は系列ごとに異なり')
+      expect(hints).toContain('当時の公表版の再現を意味しません')
       expect(html).toContain('住宅着工')
       expect(html).toContain('直近3か月・全国新設戸数')
       expect(html).toContain('188,955')
@@ -782,7 +785,9 @@ describe('domestic observations, separate from the stress hypothesis', () => {
 
   it('does not invent missing observations and refuses mismatched series units', () => {
     const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null, residential_price: null, new_long_term_loan_rate: null }
-    expect(render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))).not.toContain('国内景気の観測')
+    const emptyHtml = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))
+    expect(emptyHtml).not.toContain('国内景気の観測')
+    expect(emptyHtml).not.toContain('観測基準日')
     expect(() => parseStrategyView({ ...synthetic, market_observation: { ...market, series: [...market.series].reverse() } })).toThrow('Invalid strategy view')
     for (const changed of [
       { ...market, residential_price: undefined },
