@@ -20,6 +20,7 @@ from baibai_engine.data_collection.providers.edinet.archive_native import (
 )
 from baibai_engine.data_collection.providers.edinet.fields import (
     filing_submitted_at,
+    issuer_code_in_report_qname,
     parse_doc_id,
     parse_sec_code,
 )
@@ -81,17 +82,23 @@ type SourceFieldRequest = tuple[str, str]
 type SourceLabelRequest = tuple[str, str]
 
 _EXACT_CONTEXT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+_STANDARD_SOURCE_QNAME = re.compile(
+    r"(?:jpcrp_cor|jppfs_cor|jpigp_cor|jpdei_cor):[A-Za-z_][A-Za-z0-9_.-]*"
+)
 
 
 def source_field_requests(values: Sequence[Sequence[str]]) -> tuple[SourceFieldRequest, ...]:
-    """Only exact standard source keys, never archive enumeration or patterns."""
+    """Literal standard or issuer report keys, never archive enumeration or patterns."""
     requests = []
     for value in values:
         concept, context = value
-        if not re.fullmatch(
-            r"(?:jpcrp_cor|jppfs_cor|jpigp_cor|jpdei_cor):[A-Za-z_][A-Za-z0-9_.-]*", concept
+        if (
+            not _STANDARD_SOURCE_QNAME.fullmatch(concept)
+            and issuer_code_in_report_qname(concept) is None
         ) or not _EXACT_CONTEXT.fullmatch(context):
-            raise ValueError("EDINET source fields require an exact standard QName and context")
+            raise ValueError(
+                "EDINET source fields require an exact standard or issuer report QName and context"
+            )
         key = (concept, context)
         if key in requests:
             raise ValueError("duplicate EDINET source field request")
@@ -197,6 +204,12 @@ def read_selected_edinet_fields(
         or expected_period[0] >= submitted_at.astimezone(JST).date()
     ):
         return None
+    # A filer-specific QName is bound to the DEI issuer of this fixed original,
+    # never an alias or another company's field.
+    for concept, _ in requests:
+        requested_issuer = issuer_code_in_report_qname(concept)
+        if requested_issuer is not None and requested_issuer != issuer:
+            return None
     fiscal_end_text = dei("CurrentFiscalYearEndDate")
     try:
         fiscal_end = date.fromisoformat(fiscal_end_text or "")

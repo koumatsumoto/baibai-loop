@@ -4842,6 +4842,11 @@ def test_prior_annual_raw_fields_preserve_disclosure_amount_or_absence(
     [
         [["jppfs_cor:*", "InterimDuration"]],
         [["issuer:Fact", "InterimDuration"]],
+        [["jpcrp040300-ssr_E34866-000:*", "InterimInstant"]],
+        [["jpcrp040300-ssr_E3486-000:LeaseLiabilitiesNewCL", "InterimInstant"]],
+        [["jpcrp040300-ssr_E34866-00:LeaseLiabilitiesNewCL", "InterimInstant"]],
+        [["jpcrp040300-xxx_E34866-000:LeaseLiabilitiesNewCL", "InterimInstant"]],
+        [["jpcrp040300-ssr_E34866-000:LeaseLiabilitiesNewCL", "Interim*"]],
         [["jppfs_cor:Fact", "*"], ["jppfs_cor:Fact", "InterimDuration"]],
         [["jppfs_cor:Fact", "InterimDuration"], ["jppfs_cor:Fact", "InterimDuration"]],
     ],
@@ -4849,6 +4854,132 @@ def test_prior_annual_raw_fields_preserve_disclosure_amount_or_absence(
 def test_selected_field_requests_are_literal_and_have_no_wildcard_or_duplicate(requests):
     with pytest.raises(ValueError, match="EDINET source field"):
         owner.source_field_requests(requests)
+
+
+@pytest.mark.parametrize(
+    ("issuer", "local", "amounts", "repayment", "paid"),
+    [
+        (
+            "E34866",
+            "LeaseLiabilitiesNew",
+            (191_713_000, 591_602_000),
+            "jpcrp040300-ssr_E34866-000:RepaymentsOfLeaseLiabilitiesNewFinCF",
+            -78_450_000,
+        ),
+        (
+            "E33390",
+            "LeaseLiabilities",
+            (2_057_382_000, 2_545_567_000),
+            "jppfs_cor:RepaymentsOfLeaseObligationsFinCF",
+            -1_026_258_000,
+        ),
+    ],
+)
+def test_selected_issuer_qnames_are_literal_raw_cells_even_without_item_labels(
+    tmp_path, monkeypatch, issuer, local, amounts, repayment, paid
+):
+    # Public 7064 S100Z13E / 3994 S100YQ0S reported current lease values;
+    # all other cells, periods, receipt identities and annual extension synthetic.
+    prefix = f"jpcrp040300-ssr_{issuer}-000:"
+    current_qnames = [prefix + local + maturity for maturity in ("CL", "NCL")]
+    annual_qname = f"jpcrp030000-asr_{issuer}-000:{local}CL"
+    foreign_qname = "jpcrp040300-ssr_E99999-000:" + local + "CL"
+    store, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        deis={"EDINETCode": issuer, "CurrentFiscalYearEndDate": "2027-04-30"},
+        item_labels={},
+        extra_rows=[
+            *(
+                (qname, "InterimInstant", "JPY", str(amount))
+                for qname, amount in zip(current_qnames, amounts, strict=True)
+            ),
+            (repayment, "InterimDuration", "JPY", str(paid)),
+            (repayment, "Prior1InterimDuration", "JPY", "－"),
+            (current_qnames[0], "InterimInstant_NonConsolidatedMember", "JPY", "999"),
+            (foreign_qname, "InterimInstant", "JPY", "999"),
+        ],
+        annual_case={
+            "deis": {"EDINETCode": issuer},
+            "item_labels": {},
+            "extra_rows": [(annual_qname, "CurrentYearInstant", "JPY", "42")],
+        },
+    )
+    pair = select()["1234"]
+    baseline = read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    reader = owner.SelectedEdinetResearchReader(archives, H)
+    requests = owner.source_field_requests(
+        [
+            *((qname, "InterimInstant") for qname in current_qnames),
+            (repayment, "InterimDuration"),
+            (repayment, "Prior1InterimDuration"),
+            (annual_qname, "CurrentYearInstant"),
+        ]
+    )
+
+    def current(requests):
+        return owner.read_selected_edinet_fields(
+            "1234",
+            reader,
+            doc_id=H,
+            document_type="160",
+            submitted_at=pair.interim.submitted_at,
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis="consolidated",
+            cutoff=AT,
+            requests=requests,
+            pinned_source=pair.interim,
+        )
+
+    def cell(value):
+        return [{"raw_value": str(value), "unit_id": "JPY", "item_label": ""}]
+
+    raw = current(requests)
+    assert raw["issuer"] == issuer
+    assert raw["source"]["sha256"] == pair.interim.sha256
+    assert [field["source_concept"] for field in raw["fields"]] == [
+        *current_qnames,
+        repayment,
+        repayment,
+        annual_qname,
+    ]
+    assert [field["rows"] for field in raw["fields"]] == [
+        *map(cell, amounts),
+        cell(paid),
+        cell("－"),
+        [],
+    ]
+    # Even a literal foreign issuer row physically present in the selected ZIP
+    # does not make it an eligible exact issuer request.
+    assert current(owner.source_field_requests([(foreign_qname, "InterimInstant")])) is None
+    paired = dict(
+        owner.read_edinet_pair_research(
+            "1234",
+            pair,
+            archives,
+            basis="consolidated",
+            cutoff=AT,
+            reader=reader,
+            prior_annual_requests=requests,
+        )
+    )
+    prior = paired.pop("prior_annual_source_fields")
+    assert [field["rows"] for field in prior["fields"]] == [[], [], [], [], cell(42)]
+    assert prior["source"]["sha256"] == pair.annual.sha256
+    assert paired["cash_flow"] == baseline
+    assert paired["cash_flow"]["arithmetic_fcf"] == 115
+    assert len(reads) == len(set(reads)) == 2
 
 
 @pytest.mark.parametrize(

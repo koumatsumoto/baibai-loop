@@ -12,6 +12,16 @@ from baibai_engine.data_collection.providers.edinet.models import EDINETProvider
 from baibai_engine.primitives.stocks import normalize_ticker
 
 _DOC_ID_RE = re.compile(r"S[0-9A-Z]{3,32}")
+_ISSUER_REPORT_QNAME_RE = re.compile(
+    r"jpcrp[0-9]{6}-(?:asr|ssr)_(E[0-9]{5})-[0-9]{3}:[A-Za-z_][A-Za-z0-9_.-]*"
+)
+
+
+def issuer_code_in_report_qname(qname: str) -> str | None:
+    """Recognize the issuer code in an annual/interim report's literal QName."""
+    # EDINET issuer taxonomy guideline 4-5-2, not an interpretation of its local name.
+    match = _ISSUER_REPORT_QNAME_RE.fullmatch(qname)
+    return match[1] if match is not None else None
 
 
 def safe_error_value(value: object, *, max_length: int = 80) -> str:
