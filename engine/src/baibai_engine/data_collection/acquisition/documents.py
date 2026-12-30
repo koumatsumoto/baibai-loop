@@ -11,6 +11,9 @@ from baibai_engine.data_collection.providers.meti_commerce_channels import (
 )
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.meti_plastic_film import MetiPlasticFilmSource
+from baibai_engine.data_collection.providers.mhlw_dispensing_medias import (
+    MhlwDispensingMediasSource,
+)
 from baibai_engine.data_collection.providers.mhlw_labor_economy import MhlwLaborEconomySource
 from baibai_engine.data_collection.providers.mlit_existing_housing import MlitExistingHousingSource
 from baibai_engine.data_collection.providers.mlit_prime_orders import MlitPrimeOrdersSource
@@ -67,6 +70,10 @@ def fetch_source_documents(
         )
     elif source.provider == "zenshinhoren_credit_guarantee":
         yield ZenshinhorenCreditGuaranteeSource().fetch_document(
+            source, end=end, session=context.session, context=context
+        )
+    elif source.provider == "mhlw_dispensing_medias":
+        yield MhlwDispensingMediasSource().fetch_document(
             source, end=end, session=context.session, context=context
         )
     elif source.provider == "mhlw_labor_economy":

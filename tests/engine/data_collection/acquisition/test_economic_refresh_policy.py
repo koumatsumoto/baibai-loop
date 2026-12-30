@@ -60,6 +60,7 @@ def test_provider_owned_capability_matches_catalog_recovery_policy():
         "fred_csv",
         "cic_installment",
         "tsr_bankruptcies",
+        "mhlw_dispensing_medias",
         "mhlw_labor_economy",
         "mlit_existing_housing",
         "mlit_prime_orders",
@@ -227,7 +228,9 @@ def test_failed_all_history_attempt_does_not_reopen_itself_during_recent_refresh
         assert explicit_recovery_ranges(conn, source, END) == ()
 
 
-@pytest.mark.parametrize("source_id", ["mhlw-labor-economy", "meti-plastic-film-production"])
+@pytest.mark.parametrize(
+    "source_id", ["mhlw-labor-economy", "meti-plastic-film-production", "mhlw-dispensing-medias"]
+)
 def test_current_rolling_publication_has_no_calendar_gap_recovery(tmp_path, source_id):
     source = load_sources()[source_id]
     with closing(initialize_database(tmp_path / "source.sqlite")) as conn, conn:
