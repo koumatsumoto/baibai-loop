@@ -724,24 +724,38 @@ def test_store_keeps_vintages_and_coverage_reasons(tmp_path):
     assert json.loads(extraction_status(path)["S100YJ24"][1])["debt_reasons"] == ["debt_no_table"]
 
 
-def test_new_annual_unknown_period_blocks_old_filing_and_records_reason(tmp_path):
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("periodEnd", None, "annual_period_unknown"),
+        ("xbrlFlag", "0", "document_validity_or_xbrl_unknown"),
+    ],
+)
+def test_new_annual_unavailable_blocks_old_filing_and_records_reason(
+    tmp_path, field, value, reason
+):
     path = tmp_path / "market.sqlite"
     old = document()
     new = document("S100NEXT", "2027-06-24 14:00")
-    new["periodEnd"] = None
+    new["periodEnd"] = "2027-03-31"
+    new[field] = value
     insert_documents(path, [old, new])
     assert selected_filing(path, "2027-06-25")[-1] == "validity_unknown"
     selected = annual_documents([old, new])
     assert [d["docID"] for d in selected] == ["S100NEXT"]
     reader = Mock()
+    out = io.StringIO()
     assert (
         extract_edinet_facts_command(
-            asof=date(2027, 6, 25), sqlite_path=path, reader=reader, initialize=True
+            asof=date(2027, 6, 25), sqlite_path=path, reader=reader, initialize=True, stdout=out
         )
         == 0
     )
+    recorded = json.loads(out.getvalue().splitlines()[-1])
+    assert recorded["edinet_research_facts"] == {"selected": 1, "unavailable": 1}
+    assert recorded["missing_reasons"] == {reason: 1}
     reader.read_xbrl_zip.assert_not_called()
-    assert extraction_status(path)["S100NEXT"] == ("failed", "annual_period_unknown")
+    assert extraction_status(path)["S100NEXT"] == ("failed", reason)
 
 
 def test_correction_inherits_parent_identity_and_period(tmp_path):
