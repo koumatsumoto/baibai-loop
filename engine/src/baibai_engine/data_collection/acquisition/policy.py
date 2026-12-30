@@ -80,6 +80,7 @@ def retains_all_returned_periods(source: SourceDefinition) -> bool:
     """A single request retains every returned period; date-gap retries cannot select others."""
     return source.provider in {
         "fred_csv",
+        "cic_installment",
         "tsr_bankruptcies",
         "mlit_existing_housing",
         "mlit_prime_orders",

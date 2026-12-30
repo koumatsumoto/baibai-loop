@@ -23,6 +23,7 @@ from baibai_engine.data_collection.acquisition.refresh import (
     refresh_sources,
 )
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources, require_source
+from baibai_engine.data_collection.providers.cic_installment import read_saved_installment
 from baibai_engine.data_collection.providers.meti_ita_food_demand import read_saved_activity_series
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.providers.mlit_prime_orders import read_saved_prime_orders
@@ -52,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reading.add_argument("source_id")
     reading.add_argument("--published-on", type=date.fromisoformat)
+    reading.add_argument("--fiscal-year", type=int)
     reading.add_argument("--cutoff", type=datetime.fromisoformat)
     reading.add_argument("--start", type=date.fromisoformat)
     reading.add_argument("--end", type=date.fromisoformat)
@@ -71,6 +73,24 @@ def build_parser() -> argparse.ArgumentParser:
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read the effective records in this copy, not a publication history."""
     source = require_source(args.source_id)
+    if args.fiscal_year is not None:
+        if (
+            source.provider != "cic_installment"
+            or args.cutoff is None
+            or args.published_on is not None
+            or args.start is not None
+            or args.end is not None
+        ):
+            raise ValueError("CIC fiscal-year read requires --fiscal-year and --cutoff only")
+        with closing(open_read_only_connection(args.db)) as connection:
+            validate_current_schema(connection)
+            connection.execute("BEGIN")
+            return read_saved_installment(
+                connection,
+                source_id=source.source_id,
+                fiscal_year=args.fiscal_year,
+                cutoff=args.cutoff,
+            )
     if args.start is not None or args.end is not None:
         if args.published_on is not None or args.cutoff is not None:
             raise ValueError("do not combine observation range and publication date/cutoff")

@@ -4,6 +4,7 @@ from collections.abc import Iterator, Mapping
 from datetime import date
 
 from baibai_engine.data_collection.catalog import SourceDefinition
+from baibai_engine.data_collection.providers.cic_installment import CicInstallmentSource
 from baibai_engine.data_collection.providers.matsui.margin import MatsuiMarginSource
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.mlit_existing_housing import MlitExistingHousingSource
@@ -34,6 +35,10 @@ def fetch_source_documents(
             session=context.session,
             context=context,
             reusable=reusable,
+        )
+    elif source.provider == "cic_installment":
+        yield from CicInstallmentSource().fetch_documents(
+            source, end=end, session=context.session, context=context
         )
     elif source.provider == "tsr_bankruptcies":
         yield TsrBankruptciesSource().fetch_document(
