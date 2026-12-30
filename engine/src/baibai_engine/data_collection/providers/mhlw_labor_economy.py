@@ -384,7 +384,7 @@ def _read(body: bytes, survey: date) -> dict[str, object]:
 
 
 class MhlwLaborEconomySource:
-    spec = ProviderSpec(name="mhlw_labor_economy")
+    spec = ProviderSpec(name="mhlw_labor_economy", retains_all_returned_periods=True)
 
     def fetch_documents(
         self,

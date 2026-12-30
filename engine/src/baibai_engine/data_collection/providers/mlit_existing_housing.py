@@ -330,7 +330,11 @@ def read_latest_saved_volume_series(
 
 
 class MlitExistingHousingSource:
-    spec = ProviderSpec(name="mlit_existing_housing", all_history_start=FIRST_MONTH)
+    spec = ProviderSpec(
+        name="mlit_existing_housing",
+        all_history_start=FIRST_MONTH,
+        retains_all_returned_periods=True,
+    )
 
     def fetch_document(
         self,

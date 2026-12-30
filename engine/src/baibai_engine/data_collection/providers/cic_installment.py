@@ -143,7 +143,7 @@ def _read(body: bytes, fiscal_year: int, latest: date) -> list[dict[str, object]
 
 
 class CicInstallmentSource:
-    spec = ProviderSpec(name="cic_installment")
+    spec = ProviderSpec(name="cic_installment", retains_all_returned_periods=True)
 
     def fetch_documents(
         self,

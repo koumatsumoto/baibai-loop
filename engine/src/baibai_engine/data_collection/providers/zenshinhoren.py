@@ -182,7 +182,7 @@ def _read(body: bytes, latest: date) -> dict[str, object]:
 
 
 class ZenshinhorenCreditGuaranteeSource:
-    spec = ProviderSpec(name="zenshinhoren_credit_guarantee")
+    spec = ProviderSpec(name="zenshinhoren_credit_guarantee", retains_all_returned_periods=True)
 
     def fetch_document(
         self,

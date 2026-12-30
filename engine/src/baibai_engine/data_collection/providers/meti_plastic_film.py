@@ -210,7 +210,7 @@ def _read(body: bytes, latest: date) -> dict[str, object]:
 
 
 class MetiPlasticFilmSource:
-    spec = ProviderSpec(name="meti_plastic_film")
+    spec = ProviderSpec(name="meti_plastic_film", retains_all_returned_periods=True)
 
     def fetch_document(
         self,
