@@ -234,10 +234,19 @@ def test_native_annual_dated_major_shareholders_proof():
     [
         ("2026年８月31日現在", "2026年８月30日現在"),
         ("株主例", "2026年11月26日現在株主例"),
-        ("当社は、自己株式を保有しておりません。", "当社の親会社は、自己株式を保有しておりません。"),
+        (
+            "当社は、自己株式を保有しておりません。",
+            "当社の親会社は、自己株式を保有しておりません。",
+        ),
         ("当社は、自己株式を保有しておりません。", "前期は、自己株式を保有しておりません。"),
-        ("当社は、自己株式を保有しておりません。", "当社は、自己株式を保有しておりません。が、今期は保有。"),
-        ("小数点第３位を四捨五入しております。", "小数点第３位を四捨五入しております。３．自己株式を保有。"),
+        (
+            "当社は、自己株式を保有しておりません。",
+            "当社は、自己株式を保有しておりません。が、今期は保有。",
+        ),
+        (
+            "小数点第３位を四捨五入しております。",
+            "小数点第３位を四捨五入しております。３．自己株式を保有。",
+        ),
         ("自己株式    普通株式－－－－", "自己株式    普通株式－－－100"),
         ("合計4,231,00015,500－4,246,500", "合計4,231,00014,500－4,246,500"),
         ("合計4,231,00015,500－4,246,500", "合計4,231,00015,500－4,246,400"),
@@ -285,8 +294,7 @@ def test_original_annual_note_still_takes_precedence():
         if "NotesRegardingIssuedSharesAndTreasurySharesTextBlock" in line
     )
     old_shape = (
-        "１．発行済株式に関する事項 普通株式4,246,500"
-        "２．自己株式に関する事項該当事項はありません。"
+        "１．発行済株式に関する事項 普通株式4,246,500株。２．自己株式に関する事項該当事項はありません。"
     )
     replacement = note.rsplit("\t", 1)[0] + f'\t"{old_shape}"'
     content = csv_archive(raw.replace(note, replacement), encoding="utf-16-le")
@@ -299,7 +307,8 @@ def test_original_annual_note_still_takes_precedence():
 def test_major_shareholders_method_and_context_have_to_match():
     previous = _parse(_CASES[2]).reported_ordinary_share_basis
     current = _parse(_MAJOR_CASE).reported_ordinary_share_basis
-    assert previous is not None and current is not None
+    assert previous is not None
+    assert current is not None
     for basis, wrong in ((previous, current), (current, previous)):
         payload = encode_ordinary_share_basis(basis)
         payload["source_context"] = wrong.source_context

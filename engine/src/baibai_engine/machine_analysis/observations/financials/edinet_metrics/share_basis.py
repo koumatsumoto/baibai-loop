@@ -82,7 +82,8 @@ def ordinary_share_basis(
     annual_note_proven = (
         "発行済株式に関する事項" in text
         and "普通株式" in text
-        and re.search(r"(?<![0-9])2\.?自己株式に関する事項該当事項はありません。?$", text) is not None
+        and re.search(r"(?<![0-9])2\.?自己株式に関する事項該当事項はありません。?$", text)
+        is not None
     )
     issued = _positive_shares(rows, _YEAR_END, _ORDINARY)
     # The total and ordinary class must agree. Two dated filing columns are
