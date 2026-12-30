@@ -17,6 +17,7 @@ from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.opportunity import main as opportunity
+from baibai_engine.investment_judgment.workflow import us_selection_context
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     _reported_annual_cash_detail,
     read_us_discovery_context,
@@ -1301,6 +1302,19 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
         assert subject["symbol"] == "GOOG"
         assert not subject["admits_research"]
         assert subject["financial"]["growth"]["missing"] == ["quarter_comparatives_missing"]
+        assert subject["reported_technical_adjusted_close"] == {
+            "status": "available",
+            "expected_price_date": view["price_session"],
+            "adjusted_close": 100,
+            "price_date": view["price_session"],
+            "price_source": "alpaca_sip_daily_split",
+            "current_row_state": "priced",
+            "price_basis": "price_adjusted_close",
+            "price_unit": "USD_per_share",
+            "adjustment_as_of": None,
+            "read_semantics": "fixed_vendor_split_at_receipt_not_original_vintage",
+            "unavailable_reason": None,
+        }
         detail = subject["reported_annual_cash_generation"]
         assert detail["period_kind"] == "annual"
         assert detail["annual_source_role"] == "selected_annual"
@@ -1355,6 +1369,113 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
     assert after["candidates"] == normal["candidates"]
     assert after["selection_sha256"] == normal["selection_sha256"]
     assert sha256(path.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize(
+    ("alteration", "reason"),
+    [
+        ("missing_model", "technical_model_missing"),
+        ("missing_path", "price_path_missing"),
+        ("wrong_date", "price_path_invalid"),
+        ("stale_current", "price_path_invalid"),
+        ("wrong_unit", "price_path_invalid"),
+        ("wrong_basis", "price_path_invalid"),
+        ("invented_adjustment_vintage", "price_path_invalid"),
+        ("no_trade", "current_close_unavailable"),
+        ("boolean_price", "price_path_invalid"),
+        ("zero_price", "price_path_invalid"),
+        ("wrong_identity", None),
+    ],
+)
+def test_annual_cash_inspection_keeps_cash_when_fixed_adjusted_close_is_unavailable(
+    tmp_path, mocker, alteration, reason
+):
+    ready = _financial_input(annual_cash=True, total_cash=(25, 14))
+    target = ready.technical.rows[0].target
+    ready = _with_price(ready, target)
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, ready) == "published"
+    normal = _read(path)
+    inputs = dict(
+        path=path,
+        as_of=ready.technical.price_session,
+        known_at=datetime.now(UTC),
+        generation_id=normal["generation_id"],
+        selection_id=normal["screening_selection_id"],
+        page=0,
+        question="reported_cash_generation",
+        all_rows=True,
+    )
+    before = read_us_discovery_context(**inputs)
+    assert before["subject_count"] == 1
+    assert before["subjects"][0]["reported_technical_adjusted_close"]["adjusted_close"] == 100
+
+    # Simulate an incomplete or inconsistent constituent of the same saved generation.
+    with closing(connect(path)) as conn, conn:
+        key = (normal["generation_id"], target.instrument_id)
+        if alteration == "missing_model":
+            conn.execute(
+                "DELETE FROM generated_model WHERE generation_id=? AND subject=? "
+                "AND model_id='technical_analysis'",
+                key,
+            )
+        else:
+            (packed,) = conn.execute(
+                "SELECT payload_gzip FROM generated_model WHERE generation_id=? AND subject=? "
+                "AND model_id='technical_analysis'",
+                key,
+            ).fetchone()
+            payload = loads(decompress(packed))
+            price_path = payload["price_path"]
+            if alteration == "missing_path":
+                del payload["price_path"]
+            elif alteration == "wrong_date":
+                price_path["expected_price_date"] = "2026-01-01"
+            elif alteration == "stale_current":
+                price_path["latest_observed_price_date"] = "2026-01-01"
+            elif alteration == "wrong_unit":
+                payload["price_unit"] = "JPY_per_share"
+            elif alteration == "wrong_basis":
+                price_path["price_basis"] = "unadjusted_close"
+            elif alteration == "invented_adjustment_vintage":
+                price_path["adjustment_as_of"] = before["price_session"]
+            elif alteration == "no_trade":
+                price_path.update(
+                    current_row_state="no_trade",
+                    current_price=None,
+                    freshness="missing_expected_close",
+                )
+            elif alteration == "boolean_price":
+                price_path["current_price"] = True
+            elif alteration == "zero_price":
+                price_path["current_price"] = 0
+            elif alteration == "wrong_identity":
+                payload["price_source"] = "different_evidence"
+            conn.execute(
+                "UPDATE generated_model SET payload_gzip=? WHERE generation_id=? "
+                "AND subject=? AND model_id='technical_analysis'",
+                (compress(dumps(payload).encode(), mtime=0), *key),
+            )
+    saved = sha256(path.read_bytes()).digest()
+    read_slice = mocker.spy(us_selection_context, "read_research_slice")
+    if reason is None:
+        with pytest.raises(ValueError, match="differs from its saved technical evidence"):
+            read_us_discovery_context(**inputs)
+    else:
+        actual = read_us_discovery_context(**inputs)
+        (subject,) = actual["subjects"]
+        mark = subject.pop("reported_technical_adjusted_close")
+        assert mark["status"] == "unavailable"
+        assert mark["adjusted_close"] is None
+        assert mark["price_date"] is None
+        assert mark["expected_price_date"] == before["price_session"]
+        assert mark["unavailable_reason"] == reason
+        before["subjects"][0].pop("reported_technical_adjusted_close")
+        assert actual == before
+    assert read_slice.call_count == 1
+    assert read_slice.call_args.kwargs["targets"] == (target.instrument_id,)
+    assert read_slice.call_args.kwargs["stock_model_ids"] == ("technical_analysis",)
+    assert sha256(path.read_bytes()).digest() == saved
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,7 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
     read_latest_us_discovery_id_from_connection,
     read_us_discovery_selection_from_connection,
+    reported_us_technical_adjusted_close,
     validate_saved_us_candidate_models,
 )
 from baibai_engine.machine_analysis.generation.query import (
@@ -182,6 +183,7 @@ def _read_page(
     admitted = (row for row in saved.result.rows if row.admits_research)
     cash_details: dict[str, dict[str, object]] | None = None
     cash_scope: dict[str, int] | None = None
+    cash_prices: dict[str, dict[str, object]] = {}
     if cash_question:
         cash_details, cash_scope = _read_reported_annual_cash(connection, saved)
         matched = tuple(row for row in saved.result.rows if row.instrument_id in cash_details)
@@ -224,6 +226,21 @@ def _read_page(
     if page and start >= len(matched):
         raise ValueError("US discovery page exceeds the saved selection")
     rows = matched if inspection_symbols or all_rows else matched[start : start + _PAGE_SIZE]
+    if cash_details is not None and rows:
+        # Only returned inspection subjects need another model; don't re-read their finances.
+        technical = read_research_slice(
+            connection,
+            saved.metadata,
+            targets=tuple(row.instrument_id for row in rows),
+            stock_model_ids=("technical_analysis",),
+        )
+        models = {model.subject: model for model in technical.models}
+        cash_prices = {
+            row.instrument_id: reported_us_technical_adjusted_close(
+                models.get(row.instrument_id), row, price_session=saved.price_session
+            )
+            for row in rows
+        }
     fixed_page = {
         "generation_id": saved.metadata.generation_id,
         "screening_selection_id": saved.selection_id,
@@ -256,7 +273,10 @@ def _read_page(
                     **row.model_dump(mode="json"),
                     "admits_research": row.admits_research,
                     **(
-                        {"reported_annual_cash_generation": cash_details[row.instrument_id]}
+                        {
+                            "reported_annual_cash_generation": cash_details[row.instrument_id],
+                            "reported_technical_adjusted_close": cash_prices[row.instrument_id],
+                        }
                         if cash_details is not None
                         else {}
                     ),
