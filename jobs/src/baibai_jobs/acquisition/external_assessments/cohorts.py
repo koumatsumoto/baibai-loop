@@ -362,9 +362,33 @@ def summarize(
             states[entry.state] += 1
             if entry.reason is not None:
                 reasons[entry.reason] += 1
-    missing = len(plan.cohorts) - len(seen)
-    if require_all and missing:
+    if require_all and len(seen) != len(plan.cohorts):
         raise ValueError("missing cohort results")
+    return _summarize_counts(plan, len(seen), states, reasons)
+
+
+def summarize_completed(plan: RunPlan, states: dict[str, int]) -> dict[str, object]:
+    """A fully verified ACK has only observed pairs; normal-null has one fixed reason."""
+    if (
+        states.keys() != _STATES
+        or any(type(count) is not int or count < 0 for count in states.values())
+        or states["failure"]
+        or states["unattempted"]
+        or sum(states.values()) != len(plan.tickers) * len(plan.sources)
+    ):
+        raise ValueError("external acknowledgement does not account for every observed pair")
+    reasons: Counter[str] = (
+        Counter({"all_values_missing": states["normal_null"]})
+        if states["normal_null"]
+        else Counter()
+    )
+    return _summarize_counts(plan, len(plan.cohorts), Counter(states), reasons)
+
+
+def _summarize_counts(
+    plan: RunPlan, recorded_cohorts: int, states: Counter[str], reasons: Counter[str]
+) -> dict[str, object]:
+    missing = len(plan.cohorts) - recorded_cohorts
     expected = len(plan.tickers) * len(plan.sources)
     recorded = states.total()
     states["unattempted"] += expected - recorded
@@ -373,7 +397,7 @@ def summarize(
         "recorded_pairs": recorded,
         "unrecorded_pairs": expected - recorded,
         "cohorts": len(plan.cohorts),
-        "recorded_cohorts": len(seen),
+        "recorded_cohorts": recorded_cohorts,
         "missing_cohorts": missing,
         "state_counts": {state: states[state] for state in sorted(_STATES)},
         "reason_counts": dict(sorted(reasons.items())),

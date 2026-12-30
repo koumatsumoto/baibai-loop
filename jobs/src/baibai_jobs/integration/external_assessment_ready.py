@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -24,7 +25,10 @@ from baibai_engine.storage.objects.r2 import (
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
 from baibai_jobs.acquisition.external_assessments.collection import SOURCES
 from baibai_jobs.acquisition.external_assessments.identity import COORDINATION_PREFIX
-from baibai_jobs.acquisition.external_assessments.raw import verify_retained_raw_bundle
+from baibai_jobs.acquisition.external_assessments.raw import (
+    retained_key,
+    verify_retained_raw_bundle,
+)
 from baibai_jobs.acquisition.external_assessments.staging import (
     CohortStage,
     load_stage,
@@ -93,6 +97,21 @@ def _existing_ready_reference(
     return {"key": key, "sha256": hashlib.sha256(saved.payload).hexdigest()}
 
 
+def _ready_key(plan: RunPlan, value: dict[str, object]) -> str:
+    identity = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+    return prefix(plan.run_id) + f"/ready-{identity}.json"
+
+
+def _ready_markers(store: ReceiptStore, plan: RunPlan) -> set[str]:
+    root = prefix(plan.run_id) + "/"
+    return {
+        marker
+        for marker, _ in store.iter_objects(root)
+        if marker.startswith((root + "ready-", root + "ack-"))
+        or marker == root + "published.json"
+    }
+
+
 def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
     plan = item.plan
     if not _is_current_source_plan(plan):
@@ -114,8 +133,7 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
     }
     if item.cumulative:
         value["mode"] = "cumulative-v1"
-    identity = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-    key = prefix(plan.run_id) + f"/ready-{identity}.json"
+    key = _ready_key(plan, value)
     states = cast("dict[str, int]", item.accounting["state_counts"])
     if (
         item.cumulative
@@ -123,12 +141,7 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
         and states["failure"] == states["unattempted"] == 0
     ):
         root = prefix(plan.run_id) + "/"
-        markers = {
-            marker
-            for marker, _ in store.iter_objects(root)
-            if marker.startswith((root + "ready-", root + "ack-"))
-            or marker == root + "published.json"
-        }
+        markers = _ready_markers(store, plan)
         if (
             len(markers) == 2
             and key in markers
@@ -287,6 +300,112 @@ def _validate_acknowledgement(
     ):
         raise ValueError("external assessment acknowledgement binding changed")
     return cast("dict[str, object]", value)
+
+
+def _complete_receipt_coverage(plan: RunPlan, receipts: object) -> bool:
+    """Every observed pair had an original; check the saved ACK's cohort coverage."""
+    if not isinstance(receipts, dict):
+        return False
+    counts: Counter[int] = Counter()
+    seen: set[str] = set()
+    for bundle, identities in receipts.items():
+        scope, run_id, name = retained_key(bundle).rsplit("/", 2)
+        match = re.fullmatch(r"cohort-(\d{4,})-[0-9a-f]{32}\.tar\.gz", name)
+        if (
+            run_id != plan.run_id
+            or not scope.endswith("/bundles")
+            or match is None
+            or not isinstance(identities, dict)
+            or not identities
+        ):
+            return False
+        index = int(match[1])
+        if not 0 <= index < len(plan.cohorts) or seen.intersection(identities):
+            return False
+        if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in identities.values()):
+            return False
+        seen.update(identities)
+        counts[index] += len(identities)
+    return all(counts[cohort.index] >= len(cohort.pairs) for cohort in plan.cohorts)
+
+
+def read_complete_acknowledgement(
+    store: ReceiptStore, plan: RunPlan
+) -> dict[str, object] | None:
+    """Reuse one completely integrated set; never treat an unfinished ACK as closure."""
+    if not _is_current_source_plan(plan):
+        return None
+    root = prefix(plan.run_id) + "/"
+    markers = _ready_markers(store, plan)
+    ready_keys = [key for key in markers if key.startswith(root + "ready-")]
+    if len(markers) != 2 or len(ready_keys) != 1:
+        return None
+    key = ready_keys[0]
+    if not any(marker.startswith(root + "ack-") for marker in markers):
+        return None
+    try:
+        saved = read_write_once_private(store, key)
+        if saved is None:
+            return None
+        value = json.loads(saved.payload)
+        if not isinstance(value, dict):
+            return None
+        _bound_plan(plan, value)
+        if value.get("mode") != "cumulative-v1" or value["confirmed_partial"] is not False:
+            return None
+        created_at = datetime.fromisoformat(value.pop("created_at"))
+        if created_at.tzinfo is None or key != _ready_key(plan, value):
+            return None
+        reference = {"key": key, "sha256": hashlib.sha256(saved.payload).hexdigest()}
+        ack_key = acknowledgement_key(plan, reference)
+        if markers != {key, ack_key}:
+            return None
+        saved_ack = read_write_once_private(store, ack_key)
+        if saved_ack is None:
+            return None
+        ack = _validate_acknowledgement(plan, reference, json.loads(saved_ack.payload))
+        states = cast("dict[str, int]", ack["state_counts"])
+        if (
+            states["failure"]
+            or states["unattempted"]
+            or not _complete_receipt_coverage(plan, ack.get("bundle_receipts"))
+        ):
+            return None
+        # The ACK was made only after loading this exact ready's cohort bodies and
+        # verifying their original receipt membership and typed observations.
+        # Confirm the full reference set, not the temporary bodies a second time.
+        stages = value["stages"]
+        if not isinstance(stages, list) or len(stages) != len(plan.cohorts):
+            return None
+        if len({stage["key"] for stage in stages}) != len(stages):
+            return None
+        for index, stage in enumerate(stages):
+            if (
+                type(stage["index"]) is not int
+                or stage["index"] != index
+                or re.fullmatch(r"[0-9a-f]{64}", stage["sha256"]) is None
+                or stage["key"] != root + f"confirmed-stages/{stage['sha256']}.json"
+            ):
+                return None
+    except (R2Error, LakeCASConflict):
+        raise
+    except (LakePublishError, ValueError, KeyError, TypeError):
+        # This is an optional proof, not a new acquisition or recovery condition.
+        # The ordinary path still validates the selected stages and ACKs.
+        return None
+    return {
+        field: ack[field]
+        for field in (
+            "format",
+            "plan_sha256",
+            "release_id",
+            "release_manifest_sha256",
+            "expected_pairs",
+            "observations",
+            "readback",
+            "state_counts",
+        )
+    }
 
 
 def _contains(new: PreparedPlan, old: PreparedPlan) -> bool:

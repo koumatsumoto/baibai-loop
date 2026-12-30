@@ -21,11 +21,12 @@ from baibai_engine.data_collection.receipts.public_pages.models import (
 from baibai_engine.data_collection.transport.public_pages import (
     HostRateLimiter as ExternalAssessmentHostRateLimiter,
 )
-from baibai_engine.storage.objects.r2 import (
-    Boto3R2Store,
-    ObjectStore,
+from baibai_engine.storage.objects.r2 import Boto3R2Store
+from baibai_jobs.acquisition.external_assessments.cohorts import (
+    RunPlan,
+    summarize,
+    summarize_completed,
 )
-from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
 from baibai_jobs.acquisition.external_assessments.collection import SOURCES
 from baibai_jobs.acquisition.external_assessments.identity import SCHEDULED_BATCH_PREFIX
 from baibai_jobs.acquisition.external_assessments.staging import (
@@ -35,7 +36,12 @@ from baibai_jobs.acquisition.external_assessments.staging import (
     read_terminal,
     terminal_result,
 )
-from baibai_jobs.integration.external_assessment_ready import PreparedPlan, prepare_saved_stages
+from baibai_jobs.acquisition.receipts import ReceiptStore
+from baibai_jobs.integration.external_assessment_ready import (
+    PreparedPlan,
+    prepare_saved_stages,
+    read_complete_acknowledgement,
+)
 from baibai_jobs.schedule import external_assessment_cycle_end, external_assessment_target_date
 
 _PUBLISHED_STATUSES = ("already_published", "already_partially_published")
@@ -152,8 +158,22 @@ def resolve_queued_selection(
     return f"{SCHEDULED_BATCH_PREFIX}{source}-{day.isoformat()}", day
 
 
+def _acknowledged_report(store: ReceiptStore, plan: RunPlan) -> dict[str, object] | None:
+    acknowledged = read_complete_acknowledgement(store, plan)
+    if acknowledged is None:
+        return None
+    # An explicit close arriving concurrently remains the authoritative terminal.
+    terminal = read_terminal(store, plan)
+    if terminal is not None:
+        return terminal_result(terminal)
+    return {
+        **terminal_result(acknowledged),
+        **summarize_completed(plan, cast("dict[str, int]", acknowledged["state_counts"])),
+    }
+
+
 def acquire_source(
-    store: ObjectStore,
+    store: ReceiptStore,
     plan: RunPlan,
     *,
     source: str,
@@ -167,6 +187,9 @@ def acquire_source(
     if terminal is not None:
         return {**terminal_result(terminal), "source": source, "provider_requests": 0}
     daily.require_binding(plan)
+    acknowledged = _acknowledged_report(store, plan)
+    if acknowledged is not None:
+        return {**acknowledged, "source": source, "provider_requests": 0}
     started = time.monotonic()
     saved = read_stages(store, plan)
     requests_made = 0
@@ -243,7 +266,7 @@ def acquire_source(
 
 
 def inspect_ready(
-    store: ObjectStore,
+    store: ReceiptStore,
     selected: list[dict[str, str]],
     *,
     confirmed_partial: bool = False,
@@ -267,6 +290,11 @@ def inspect_ready(
         if terminal is not None:
             reports[source] = {**terminal_result(terminal), "source": source}
             continue
+        if cumulative and not confirmed_partial:
+            acknowledged = _acknowledged_report(store, plan)
+            if acknowledged is not None:
+                reports[source] = {**acknowledged, "source": source}
+                continue
         saved = read_stages(store, plan)
         results = [stage.result for stage, _ in saved.values()]
         if cumulative and not any(

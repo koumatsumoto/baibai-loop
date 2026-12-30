@@ -1,4 +1,4 @@
-"""累積原本の反映は、取得planの終了ではない。"""
+"""累積原本の反映は、未完取得planの終了ではない。"""
 
 import hashlib
 import json
@@ -22,6 +22,7 @@ from tests.helpers.external_assessment_publication import (
 from tests.helpers.external_assessment_publication import publication as publication
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
+import baibai_jobs.acquisition.external_assessments.sources as acquisition_sources
 import baibai_jobs.acquisition.external_assessments.staging as staging
 from baibai_engine.data_collection.receipts.public_pages.receipts import EquityWebReceiptError
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
@@ -35,6 +36,7 @@ from baibai_jobs.integration.external_assessment_ready import (
     available_ready,
     load_ready,
     read_acknowledgement,
+    read_complete_acknowledgement,
     save_ready,
 )
 from baibai_jobs.integration.external_assessments import verify_and_seal
@@ -92,6 +94,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert staging.read_terminal(store, plan) is None
     ack = read_acknowledgement(store, load_ready(store, first), first)
     assert ack["state_counts"]["unattempted"] == 1
+    assert read_complete_acknowledgement(store, plan) is None
     assert ack["receipt_date_coverage"] == {"2026-10-01": {"monex": 1}}
     store.get_keys.clear()
     assert available_ready(store) == ([], [])
@@ -266,6 +269,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
         }
     )
     # The completed set with more than one ready/ACK still follows the history proof.
+    assert read_complete_acknowledgement(store, plan) is None
     prepared = prepare_plan(store, plan, cumulative=True)
     store.get_keys.clear()
     puts = list(store.put_keys)
@@ -292,7 +296,9 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
         acknowledged_bundles(store, plan)
 
 
-def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(publication):
+def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(
+    publication, monkeypatch
+):
     store, plan = make_partial(publication)
     _, _, handle, database, mirror, directory = publication
     source, ticker = plan.cohorts[1].pairs[0]
@@ -336,12 +342,90 @@ def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(pub
     assert not checked.head_keys
     assert not checked.put_keys
 
+    # Each scheduled job can now stop at the same complete typed ACK, without
+    # reading the mutable cohort journal or claiming another publication.
+    root = staging.prefix(plan.run_id)
+    marker_key = root + "/published.json"
+    plan_key = root + "/plan.json"
+    selection = [{"source": "monex", "run_id": plan.run_id}]
+    with monkeypatch.context() as patch:
+
+        def forbid(*args, **kwargs):
+            pytest.fail("an already acknowledged complete plan does not acquire again")
+
+        patch.setattr(acquisition_sources.requests, "Session", forbid)
+        patch.setattr(acquisition_sources, "read_stages", forbid)
+        checked.get_keys.clear()
+        acquired = acquisition_sources.acquire_source(checked, plan, source="monex")
+        assert acquired["status"] == "already_published"
+        assert acquired["readback"] == "previously_verified"
+        assert acquired["state_counts"] == result["state_counts"]
+        assert acquired["reason_counts"] == {"all_values_missing": 1}
+        assert acquired["success_completeness"] is True
+        assert acquired["provider_requests"] == acquired["rows_added"] == 0
+        assert "bundle_receipts" not in acquired
+        assert checked.get_keys == [marker_key, reference["key"], ack_key, marker_key]
+        checked.get_keys.clear()
+        pending, reports = acquisition_sources.inspect_ready(
+            checked, selection, cumulative=True
+        )
+        assert pending == []
+        assert reports["monex"] == {
+            field: value for field, value in acquired.items() if field != "provider_requests"
+        }
+        assert checked.get_keys == [plan_key, marker_key, reference["key"], ack_key, marker_key]
+        assert not checked.head_keys
+        assert not checked.put_keys
+
+    # Ready written but ACK not committed (or its bytes were unavailable): still
+    # use the original journal, and never misreport this as already integrated.
+    with monkeypatch.context() as patch:
+        patch.delitem(checked.values, ack_key)
+        pending, reports = acquisition_sources.inspect_ready(checked, selection, cumulative=True)
+        assert len(pending) == 1
+        assert reports["monex"]["status"] == "publication_unconfirmed"
+        assert reports["monex"]["state_counts"] == result["state_counts"]
+    # Explicit partial close and ordinary non-cumulative requests have their
+    # own semantics even when this complete cumulative ACK exists.
+    for partial in (True, False):
+        pending, reports = acquisition_sources.inspect_ready(
+            checked, selection, confirmed_partial=partial
+        )
+        assert len(pending) == 1 and pending[0].confirmed_partial is partial
+        assert reports["monex"]["status"] == "publication_unconfirmed"
+
+    # A genuine explicit terminal appearing while the ACK is being read wins.
+    get = checked.get_checked_object
+    terminal = {
+        "format": staging.PUBLISHED_FORMAT,
+        "plan_sha256": plan.plan_sha256,
+        "release_id": "terminal-after-ack",
+        "release_manifest_sha256": "f" * 64,
+        "expected_pairs": len(plan.tickers),
+        "observations": len(plan.tickers),
+        "readback": "verified",
+    }
+    with monkeypatch.context() as patch:
+
+        def terminal_after_ack(key, *, max_bytes):
+            saved = get(key, max_bytes=max_bytes)
+            if key == ack_key:
+                checked.store_object(marker_key, json.dumps(terminal).encode())
+            return saved
+
+        patch.setattr(checked, "get_checked_object", terminal_after_ack)
+        report = acquisition_sources.acquire_source(checked, plan, source="monex")
+        assert report["release_id"] == "terminal-after-ack"
+        assert report["provider_requests"] == 0
+    del checked.values[marker_key]
+
     # An incomplete map must verify the old confirmed stages and missing raw bundle.
     ack_body = checked.values[ack_key].body
     incomplete = json.loads(ack_body)
     missing_bundle = next(iter(incomplete["bundle_receipts"]))
     del incomplete["bundle_receipts"][missing_bundle]
     checked.store_object(ack_key, json.dumps(incomplete).encode())
+    assert read_complete_acknowledgement(checked, plan) is None
     checked.get_keys.clear()
     assert save_ready(checked, prepared) == reference
     confirmed_keys = {
@@ -358,11 +442,13 @@ def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(pub
     bad = json.loads(ack_body)
     bad["readback"] = "unverified"
     checked.store_object(ack_key, json.dumps(bad).encode())
+    assert read_complete_acknowledgement(checked, plan) is None
     with pytest.raises(ValueError, match="acknowledgement binding changed"):
         save_ready(checked, prepared)
     bad = json.loads(ack_body)
     bad["bundle_receipts"]["unrelated"] = {"receipt": "digest"}
     checked.store_object(ack_key, json.dumps(bad).encode())
+    assert read_complete_acknowledgement(checked, plan) is None
     with pytest.raises(ValueError, match="acknowledgement raw scope changed"):
         save_ready(checked, prepared)
     assert not checked.put_keys
@@ -377,6 +463,7 @@ def test_save_ready_reuses_single_complete_ack_without_confirmed_stage_reads(pub
     bad["reference"] = changed_reference
     del checked.values[ack_key]
     checked.store_object(acknowledgement_key(plan, changed_reference), json.dumps(bad).encode())
+    assert read_complete_acknowledgement(checked, plan) is None
     with pytest.raises(ValueError, match="external ready identity has different stage content"):
         save_ready(checked, prepared)
     assert not checked.put_keys
@@ -441,6 +528,7 @@ def test_raw_only_parse_failure_can_be_handed_off_and_not_marked_success(publica
     assert ack["observations"] == 0
     assert available_ready(store) == ([], [])
     assert ack["state_counts"] == {"failure": 1, "unattempted": 1, "success": 0, "normal_null": 0}
+    assert read_complete_acknowledgement(store, plan) is None
     assert staging.read_terminal(store, plan) is None
 
 
