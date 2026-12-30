@@ -140,6 +140,107 @@ def test_read_retained_native_range_uses_adopted_records_and_receipt_clocks(
     assert path.read_bytes() == before
 
 
+def test_read_exact_native_receipt_does_not_mix_retained_editions_or_checks(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+    from contextlib import closing
+    from datetime import UTC, date, datetime, timedelta, timezone
+
+    import baibai_jobs.acquisition.economic_cli as economic_cli
+    from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
+    from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
+    from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+
+    source_id = "boj-cai"
+    first, empty, second, last = map(
+        date.fromisoformat, ("2026-08-01", "2026-08-02", "2026-09-01", "2026-10-01")
+    )
+    old = datetime(2026, 11, 1, 1, 2, 3, 4, tzinfo=UTC)
+    new = old + timedelta(days=10)
+    first_rows = [{"value": 101}]
+    path = tmp_path / "economic.sqlite"
+    with closing(initialize_database(path)) as conn, conn:
+        confirm_snapshot(
+            conn, source_id=source_id, observed_at=first, fetched_at=old, records=first_rows
+        )
+        store_snapshot(conn, source_id=source_id, observed_at=empty, fetched_at=old, records=[])
+        store_snapshot(
+            conn, source_id=source_id, observed_at=second, fetched_at=old, records=[{"value": None}]
+        )
+        # A later confirmation of the same value does not create a new payload receipt.
+        confirm_snapshot(
+            conn, source_id=source_id, observed_at=first, fetched_at=new, records=first_rows
+        )
+        confirm_snapshot(
+            conn, source_id=source_id, observed_at=second, fetched_at=new, records=[{"value": 102}]
+        )
+        store_snapshot(
+            conn, source_id=source_id, observed_at=last, fetched_at=new, records=[{"value": 103}]
+        )
+        # The identical receipt clock of a different source grants no extra rows.
+        store_snapshot(
+            conn,
+            source_id="boj-cgpi",
+            observed_at=first,
+            fetched_at=new,
+            records=[{"value": 999}],
+        )
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("read must not load environment or acquire source")
+
+    monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
+    monkeypatch.setattr(economic_cli, "refresh_sources", unexpected)
+    before = path.read_bytes()
+    window = ["read", source_id, "--start", first.isoformat(), "--end", last.isoformat()]
+    assert economic_main([*window, "--db", str(path)]) == 0
+    current = json.loads(capsys.readouterr().out)
+    assert current["scope"] == "current_retained_native_records"
+    assert [day["fetched_at"] for day in current["days"]] == [
+        old.isoformat(timespec="microseconds"),
+        old.isoformat(timespec="microseconds"),
+        new.isoformat(timespec="microseconds"),
+        new.isoformat(timespec="microseconds"),
+    ]
+    assert current["days"][0]["checked_at"] == new.isoformat(timespec="microseconds")
+
+    def exact(receipt):
+        assert economic_main([*window, "--fetched-at", receipt.isoformat(), "--db", str(path)]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    assert exact(old) == {
+        "source_id": source_id,
+        "start": first.isoformat(),
+        "end": last.isoformat(),
+        "scope": "exact_retained_native_receipt",
+        "fetched_at": old.isoformat(timespec="microseconds"),
+        "not_retained_ranges": [
+            {"start": "2026-08-03", "end": "2026-08-31"},
+            {"start": "2026-09-02", "end": "2026-10-01"},
+        ],
+        "days": [
+            {"observed_at": first.isoformat(), "records": first_rows},
+            {"observed_at": empty.isoformat(), "records": []},
+            {"observed_at": second.isoformat(), "records": [{"value": None}]},
+        ],
+    }
+    latest = exact(new.astimezone(timezone(timedelta(hours=9))))
+    assert latest["fetched_at"] == new.isoformat(timespec="microseconds")
+    assert latest["days"] == [
+        {"observed_at": second.isoformat(), "records": [{"value": 102}]},
+        {"observed_at": last.isoformat(), "records": [{"value": 103}]},
+    ]
+    assert latest["not_retained_ranges"] == [
+        {"start": "2026-08-01", "end": "2026-08-31"},
+        {"start": "2026-09-02", "end": "2026-09-30"},
+    ]
+    absent = exact(new + timedelta(microseconds=1))
+    assert absent["days"] == []
+    assert absent["not_retained_ranges"] == [{"start": first.isoformat(), "end": last.isoformat()}]
+    assert path.read_bytes() == before
+
+
 def test_latest_retained_publication_uses_exact_reader_and_japan_date(
     tmp_path, monkeypatch, capsys
 ):
@@ -276,6 +377,22 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
             ["--latest-retained", "--fiscal-year", "2025", "--cutoff", "2026-12-29T00:00:00Z"],
         ),
         ("boj-new-long-loan-rate", ["--start", "2026-10-01"]),
+        ("boj-cai", ["--fetched-at", "2026-12-29T00:00:00Z"]),
+        (
+            "boj-cai",
+            ["--start", "2026-10-01", "--end", "2026-11-01", "--fetched-at", "2026-12-29T00:00:00"],
+        ),
+        (
+            "mlit-existing-housing-volume",
+            [
+                "--start",
+                "2026-10-01",
+                "--end",
+                "2026-11-01",
+                "--fetched-at",
+                "2026-12-29T00:00:00Z",
+            ],
+        ),
         ("boj-new-long-loan-rate", ["--start", "2026-11-01", "--end", "2026-10-01"]),
         (
             "boj-new-long-loan-rate",
