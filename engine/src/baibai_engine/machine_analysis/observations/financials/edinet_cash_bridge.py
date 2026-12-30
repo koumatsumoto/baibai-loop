@@ -529,6 +529,16 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "lease_and_guarantee_deposit_collection",
         "investing",
     ),
+    "jppfs_cor:PaymentsForInvestmentsInCapitalInvCF": (
+        "Japan GAAP",
+        "investment_in_capital_payment",
+        "investing",
+    ),
+    "jppfs_cor:CollectionOfInvestmentsInCapitalInvCF": (
+        "Japan GAAP",
+        "investment_in_capital_collection",
+        "investing",
+    ),
     "jppfs_cor:RedemptionOfBondsFinCF": ("Japan GAAP", "bond_redemption", "financing"),
     "jppfs_cor:ProceedsFromLongTermLoansPayableFinCF": (
         "Japan GAAP",
