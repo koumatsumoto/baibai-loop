@@ -379,6 +379,8 @@ def reported_jgaap_working_capital_concepts() -> tuple[str, ...]:
         *_JGAAP_REPORTED_CASH_DETAIL_TAGS.values(),
         # Timing evidence only; never fold a general provision line into bonus provision.
         "jppfs_cor:IncreaseDecreaseInProvisionForBonusesOpeCF",
+        # Customer/agency deposits can reverse; the signed reported line is no surplus cash.
+        "jppfs_cor:IncreaseDecreaseInDepositsReceivedOpeCF",
     )
 
 
