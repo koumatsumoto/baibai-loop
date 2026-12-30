@@ -901,7 +901,7 @@ def _debt_metric(
             reason = ("unresolved_issuer_lease_balance",)
             debt_tags = _TAGS["debt_components"]
             facts = [row for row in rows if _row_element(row) in debt_tags]
-            amounts = _metric_values(facts, debt_tags).values()
+            known_amounts = _metric_values(facts, debt_tags).values()
             if (
                 not isfinite(reported_debt)
                 or reported_debt <= 0
@@ -911,7 +911,9 @@ def _debt_metric(
                     or row.get("期間・時点", "時点") not in {"", "時点"}
                     for row in facts
                 )
-                or any(amount is None or not isfinite(amount) or amount < 0 for amount in amounts)
+                or any(
+                    amount is None or not isfinite(amount) or amount < 0 for amount in known_amounts
+                )
             ):
                 return None, reason
             return reported_debt, (*reason, REPORTED_DEBT_LOWER_BOUND)
