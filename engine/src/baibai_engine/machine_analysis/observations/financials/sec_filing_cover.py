@@ -38,7 +38,9 @@ _NON_VISIBLE = re.compile(
     r"\s*(?:!important\s*)?(?=;|$)",
     re.IGNORECASE,
 )
-_FIELD_NAMES = frozenset({"Security12bTitle", "TradingSymbol", "SecurityExchangeName"})
+_FIELD_NAMES = frozenset(
+    {"Security12bTitle", "TradingSymbol", "SecurityExchangeName", "EntityRegistrantName"}
+)
 _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "nasdaq": "XNAS",
     "the nasdaq stock market": "XNAS",
@@ -360,6 +362,18 @@ class SecFilingCoverReader:
             return "ambiguous_context" if matches else "no_matching_context"
         context, symbol, exchange, title = matches[0]
         common = _common_stock(title)
+        if common is None and symbol == reported:
+            # R's exact cover title begins with the visibly reported registrant name.
+            registrants = {
+                name.casefold()
+                for fields in fields_by_context.values()
+                for name in fields.get("EntityRegistrantName", set())
+            }
+            if len(registrants) == 1:
+                prefix = f"{next(iter(registrants))} "
+                label = title.casefold()
+                if label.startswith(prefix) and _common_stock(label.removeprefix(prefix)) is True:
+                    common = True
         if symbol != reported and (
             common is not True
             or any(
