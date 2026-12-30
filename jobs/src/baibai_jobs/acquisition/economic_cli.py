@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from baibai_engine.cli.environment import load_project_env
@@ -34,6 +34,7 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.records import (
     decode_records,
+    read_receipt_snapshots,
     read_snapshot_rows,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import (
@@ -69,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reading.add_argument("--start", type=date.fromisoformat)
     reading.add_argument("--end", type=date.fromisoformat)
+    reading.add_argument(
+        "--fetched-at",
+        type=datetime.fromisoformat,
+        help="read only records retained with this exact receipt time in an observation range",
+    )
     reading.add_argument("--db", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
@@ -82,9 +88,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _unretained_ranges(start: date, end: date, retained: Sequence[date]) -> list[dict[str, str]]:
+    """Calendar lookup dates without rows, not missing expected economic periods."""
+    gaps = []
+    first = start.toordinal()
+    for day in (*retained, None):
+        next_day = end.toordinal() + 1 if day is None else day.toordinal()
+        if first < next_day:
+            gaps.append(
+                {
+                    "start": date.fromordinal(first).isoformat(),
+                    "end": date.fromordinal(next_day - 1).isoformat(),
+                }
+            )
+        first = next_day + 1
+    return gaps
+
+
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
+    if args.fetched_at is not None:
+        if args.start is None or args.end is None:
+            raise ValueError("--fetched-at requires --start and --end")
+        if args.fetched_at.utcoffset() is None:
+            raise ValueError("exact source receipt requires a timezone-aware --fetched-at")
     if args.series_code is not None and source.provider != "meti_ita_food_demand":
         raise ValueError("--series-code is only available for the METI ITA publication reader")
     if args.fiscal_year is not None:
@@ -116,6 +144,35 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         with closing(open_read_only_connection(args.db)) as connection:
             validate_current_schema(connection)
             connection.execute("BEGIN")
+            if args.fetched_at is not None:
+                snapshots = tuple(
+                    read_receipt_snapshots(
+                        connection,
+                        args.start,
+                        args.end,
+                        source_id=source.source_id,
+                        fetched_at=args.fetched_at,
+                    )
+                )
+                return {
+                    "source_id": source.source_id,
+                    "start": args.start.isoformat(),
+                    "end": args.end.isoformat(),
+                    "scope": "exact_retained_native_receipt",
+                    "fetched_at": args.fetched_at.astimezone(UTC).isoformat(
+                        timespec="microseconds"
+                    ),
+                    "not_retained_ranges": _unretained_ranges(
+                        args.start, args.end, [snapshot.observed_at for snapshot in snapshots]
+                    ),
+                    "days": [
+                        {
+                            "observed_at": snapshot.observed_at.isoformat(),
+                            "records": snapshot.records,
+                        }
+                        for snapshot in snapshots
+                    ],
+                }
             days = [
                 {
                     "observed_at": observed,
