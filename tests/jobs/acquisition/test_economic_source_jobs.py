@@ -109,6 +109,18 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
     ("source_id", "series_id", "frequency", "cells"),
     [
         (
+            "fred-drblacbs",
+            "DRBLACBS",
+            "quarterly",
+            [("1987-01-01", "6.75"), ("2026-04-01", "."), ("2026-07-01", "1.27")],
+        ),
+        (
+            "fred-drcclacbs",
+            "DRCCLACBS",
+            "quarterly",
+            [("1991-01-01", "5.26"), ("2026-04-01", "."), ("2026-07-01", "2.83")],
+        ),
+        (
             "fred-drcrelexfacbs",
             "DRCRELEXFACBS",
             "quarterly",
@@ -178,9 +190,7 @@ def test_fred_named_research_sources_retain_all_periods(
     )
     assert calls == [(source.source_url, None)]
     with closing(open_read_only_connection(database)) as conn:
-        snapshots = tuple(
-            read_snapshots(conn, date(1991, 1, 1), date(2026, 12, 29), source_id=source_id)
-        )
+        snapshots = tuple(read_snapshots(conn, date.min, date(2026, 12, 29), source_id=source_id))
         assert [snapshot.observed_at.isoformat() for snapshot in snapshots] == [
             day for day, _ in cells
         ]
