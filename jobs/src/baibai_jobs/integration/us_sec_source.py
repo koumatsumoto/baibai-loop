@@ -1,6 +1,6 @@
 """Acquire and replay SEC originals through the existing private daily store."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -1288,45 +1288,43 @@ class USSecDailySource:
     def _filing_work(
         self,
         store: SecOriginalStore,
-        proof: SecCurrentIdentity,
         issuers: dict[str, SecIssuerReceipts],
         *,
-        eligible_ciks: Set[str],
+        cold: Sequence[tuple[str, SecRawReceipt]],
         plan: USSecIntakePlan,
         max_filings: int,
         cutoff: datetime,
         deadline: datetime,
     ) -> Iterator[tuple[str, tuple[str, ...], _InspectedFilings | None]]:
-        # The daily queue has priority over speculative cold-issuer reads.
+        def inspect_cold() -> Iterator[tuple[str, tuple[str, ...], _InspectedFilings] | None]:
+            for cik, ref in cold[: max_filings - len(plan.requested)]:
+                if self._access.paused or self._clock() + _RESPONSE_MARGIN >= deadline:
+                    break
+                # Each inspection consumes one slot, including an unverified read
+                # or an issuer without a supported filing.
+                try:
+                    original = _read_retained_for_acquisition(
+                        read_saved_sec_json, store, ref, SecEdgarQuery("submissions", cik)
+                    )
+                except (OSError, _RetainedSecOriginalNotVerified):
+                    yield None
+                    continue
+                native = read_sec_periodic_submissions(original, cutoff=cutoff)
+                accession = latest_periodic_accession(native.values())
+                issuers[cik] = SecIssuerReceipts(submissions=ref)
+                yield (cik, (accession,), native) if accession is not None else None
+
+        optional = inspect_cold()
+        # Keep all selected accessions of an issuer together, so its Submissions
+        # and CompanyFacts are still acquired once. Check a daily group first,
+        # then a cold issuer, while retaining the common deadline and stop.
         for cik, accessions in plan.by_issuer.items():
             yield cik, accessions, None
-        remaining = max_filings - len(plan.requested)
-        if remaining == 0:
-            return
-        queued = {cik for cik, _ in (*plan.requested, *plan.deferred)}
-        for cik, ref in sorted(proof.submissions.items()):
-            if (
-                remaining == 0
-                or self._access.paused
-                or self._clock() + _RESPONSE_MARGIN >= deadline
-            ):
-                break
-            if cik not in eligible_ciks or cik in issuers or cik in queued:
-                continue
-            remaining -= 1  # Count inspections, including issuers without a supported filing.
-            try:
-                original = _read_retained_for_acquisition(
-                    read_saved_sec_json, store, ref, SecEdgarQuery("submissions", cik)
-                )
-            except (OSError, _RetainedSecOriginalNotVerified):
-                continue
-            native = read_sec_periodic_submissions(original, cutoff=cutoff)
-            accession = latest_periodic_accession(native.values())
-            # This slot means only that this exact Submissions was inspected. Future daily
-            # notices still refresh it; no filing is marked ready without the archive originals.
-            issuers[cik] = SecIssuerReceipts(submissions=ref)
-            if accession is not None:
-                yield cik, (accession,), native
+            if (item := next(optional, None)) is not None:
+                yield item
+        for item in optional:
+            if item is not None:
+                yield item
 
     def _named_latest_filing(
         self,
@@ -1554,20 +1552,29 @@ class USSecDailySource:
         issuers = dict(checkpoint.issuers)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
         companyfacts_no_matching_row: set[SecPeriodicAccession] = set()
+        additional: list[SecPeriodicAccession] = []
         if acquire_originals and scope is not None and proof is not None:
-            # The daily cursor remains authoritative. Spare source slots warm the
-            # already observed universe without scanning or backdating EDGAR days.
+            # Both kinds of work use the same existing limit. Only retained
+            # current identity Submissions of an uninspected, unqueued issuer
+            # can use a cold slot; named research keeps its one exact request.
+            cold: tuple[tuple[str, SecRawReceipt], ...] = ()
+            if research_key is None:
+                queued = {cik for cik, _ in (*plan.requested, *plan.deferred)}
+                cold = tuple(
+                    (cik, ref)
+                    for cik, ref in sorted(proof.submissions.items())
+                    if cik in scope and cik not in issuers and cik not in queued
+                )
+                plan = plan.share_with_cold(max_filings=max_filings, cold_count=len(cold))
             work = self._filing_work(
                 store,
-                proof,
                 issuers,
-                eligible_ciks=scope,
+                cold=cold,
                 plan=plan,
                 max_filings=max_filings,
                 cutoff=started,
                 deadline=acquisition_end,
             )
-            additional = []
             try:
                 for cik, accessions, inspected in work:
                     if inspected is not None:
@@ -1647,13 +1654,13 @@ class USSecDailySource:
                         except (AcquisitionDeadlineExceeded, LakePublishError, OSError):
                             pass  # Preserve the retrieval error; never retry the seal.
                 raise
-            plan = USSecIntakePlan(
-                plan.scanned_through, (*plan.requested, *additional), plan.deferred
-            )
         done = frozenset(
             key for key, outcome in outcomes.items() if outcome in {"ready", "amendment_originals"}
         )
-        pending = plan.pending_after(attempted=outcomes.keys(), completed=done)
+        pending = plan.pending_after(
+            attempted=outcomes.keys(), completed=done, additional=additional
+        )
+        plan = USSecIntakePlan(plan.scanned_through, (*plan.requested, *additional), plan.deferred)
         advanced = checkpoint.model_copy(
             update={
                 "scanned_through": plan.scanned_through,
