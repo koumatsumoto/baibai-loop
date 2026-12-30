@@ -357,6 +357,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v43", "Common Stock", True),
         (":recipe:native-fiscal-v44", "Common Stock", True),
         (":recipe:native-fiscal-v45", "Common Stock", True),
+        (":recipe:native-fiscal-v46", "Common Stock", True),
     ],
     ids=[
         "legacy",
@@ -374,6 +375,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         "v43-share-based-compensation",
         "v44-balance-preceding-annual",
         "v45-finance-principal-nci-short-debt",
+        "v46-registrant-prefixed-cover",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
@@ -407,7 +409,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v46"
+    assert result.reference == bundle + ":recipe:native-fiscal-v47"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -460,7 +462,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     )
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v46"
+    assert result.reference == bundle + ":recipe:native-fiscal-v47"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1543,6 +1545,7 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
         ("ShareBasedCompensation", (70, 60)),
         ("FinanceLeasePrincipalPayments", (8, 9)),
         ("PaymentsOfDividendsMinorityInterest", (3, 4)),
+        ("PaymentsOfDividendsPreferredStockAndPreferenceStock", (6, 7)),
     ):
         gaap[tag] = {
             "units": {
@@ -1559,6 +1562,24 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
                     "val": 8,
                 },
                 {"accn": years[0]["accn"], "form": "10-K", "end": years[0]["end"], "val": 80},
+            ]
+        }
+    }
+    gaap["RedeemableNoncontrollingInterestEquityCarryingAmount"] = {
+        "units": {
+            "USD": [
+                {
+                    "accn": period.filing.accession,
+                    "form": "10-Q",
+                    "end": str(period.report_end),
+                    "val": 187080000,
+                },
+                {
+                    "accn": years[0]["accn"],
+                    "form": "10-K",
+                    "end": years[0]["end"],
+                    "val": 125000000,
+                },
             ]
         }
     }
@@ -1586,12 +1607,14 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     for metric, values in (
         ("finance_lease_principal_paid", (8, 9)),
         ("noncontrolling_dividends_cash_paid", (3, 4)),
+        ("preferred_dividends_cash_paid", (6, 7)),
     ):
         row = supplemental[metric]
         assert (row.current.amount, row.prior.amount) == values
         assert row.current.companyfacts_body_sha256 == cash.current.companyfacts_body_sha256
     assert issuer.reported_balance_facts.measurement_date == period.report_end
     assert issuer.reported_balance_facts.facts[0].amount == 8
+    assert issuer.reported_balance_facts.facts[1].amount == 187080000
     assert (
         issuer.reported_balance_facts.companyfacts_body_sha256
         == cash.current.companyfacts_body_sha256
@@ -1608,7 +1631,14 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     assert after is not None
     current = after.sec.by_issuer[cik]
     assert current.periodic_accession == issuer.periodic_accession
-    assert current.reported_balance_facts.facts[0].amount == 8
+    # A new submissions receipt can change the filing witness, not the raw balance.
+    assert current.reported_balance_facts.facts == issuer.reported_balance_facts.facts
+    assert current.reported_balance_facts.measurement_date == period.report_end
+    assert current.reported_balance_facts.filing.accession == issuer.periodic_accession
+    assert (
+        current.reported_balance_facts.companyfacts_body_sha256
+        == issuer.reported_balance_facts.companyfacts_body_sha256
+    )
     assert (current.preceding_annual_cash is not None) is retained_after
 
 
@@ -1994,7 +2024,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v46")
+    assert result.reference.endswith(":recipe:native-fiscal-v47")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
