@@ -663,6 +663,7 @@ def test_discontinued_marker_does_not_change_other_report_scopes(kind, standard,
     assert record.ocf_ttm == 100
     assert CASH_MARGIN_SCOPE_UNCONFIRMED not in record.failure_reasons
 
+
 # Detached actual S100YYLT annual values. The completed-service line is not
 # itself proof of company-wide sales; the same-period statutory total is.
 _COMPLETED_SERVICE = (
@@ -889,4 +890,3 @@ def test_completed_service_sales_do_not_use_rounded_construction_subtotal():
     assert record.sales_ttm is None
     assert record.fcf_ttm == 3147769000
     assert "metric_unavailable:sales" in record.failure_reasons
-
