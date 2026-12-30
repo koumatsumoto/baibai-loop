@@ -48,19 +48,23 @@ def balance_date_matches_filing(
 
 @dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
 class EdinetOrdinaryShareBasis:
-    """Same-year-end ordinary shares with an explicit no-treasury annual note."""
+    """Same-year-end ordinary shares with explicit no-treasury annual evidence."""
 
     issued_shares: Annotated[int, Field(gt=0)]
     reported_filing_date_shares: Annotated[int, Field(gt=0)]
     archive_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     treasury_shares: Annotated[int, Field(ge=0, le=0)]
-    source_context: Literal["CurrentYearDuration_NonConsolidatedMember"]
-    method: Literal["annual_note_no_treasury"]
+    source_context: Literal["CurrentYearDuration_NonConsolidatedMember", "FilingDateInstant"]
+    method: Literal["annual_note_no_treasury", "annual_major_shareholders_no_treasury"]
 
     @model_validator(mode="after")
     def _same_reported_counts(self) -> Self:
         if self.issued_shares != self.reported_filing_date_shares:
             raise ValueError("period-end and filing-date reported shares differ")
+        if (self.method == "annual_note_no_treasury") != (
+            self.source_context == "CurrentYearDuration_NonConsolidatedMember"
+        ):
+            raise ValueError("ordinary share evidence method and context differ")
         return self
 
 

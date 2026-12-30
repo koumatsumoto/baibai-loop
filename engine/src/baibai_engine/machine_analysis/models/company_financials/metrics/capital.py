@@ -860,7 +860,11 @@ def _edinet_missing_treasury_source(
         "source_submit_datetime": edinet.source_submit_datetime,
         "source_archive_sha256": basis.archive_sha256,
         "source_context": basis.source_context,
-        "source_element": "jpcrp_cor:NotesRegardingIssuedSharesAndTreasurySharesTextBlock",
+        "source_element": (
+            "jpcrp_cor:NotesRegardingIssuedSharesAndTreasurySharesTextBlock"
+            if basis.method == "annual_note_no_treasury"
+            else "jpcrp_cor:MajorShareholdersTextBlock"
+        ),
         "period_start": edinet.source_period_start.isoformat(),
         "period_end": period.isoformat(),
         "reported_period_end_ordinary_shares": basis.issued_shares,
