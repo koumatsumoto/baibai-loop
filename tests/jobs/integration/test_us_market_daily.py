@@ -173,6 +173,7 @@ def run(monkeypatch, capsys):
         outgoing_at=None,
         origin=None,
         event="schedule",
+        scope="acquire",
         calendar_status=200,
         assets_status=200,
         bars_status=200,
@@ -261,7 +262,7 @@ def run(monkeypatch, capsys):
         monkeypatch.setattr(us_market_daily, "Boto3R2Store", bucket)
         monkeypatch.setattr(us_market_daily, "_now", lambda: clock[0])
         result = us_market_daily.main(
-            ["--run-created-at", (origin or stamp).isoformat(), "--event", event],
+            ["--run-created-at", (origin or stamp).isoformat(), "--event", event, "--scope", scope],
             capture_sec_identity=capture_sec_identity,
         )
         output = capsys.readouterr()

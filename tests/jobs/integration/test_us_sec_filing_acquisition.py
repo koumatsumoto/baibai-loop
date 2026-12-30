@@ -597,8 +597,9 @@ def test_known_filing_finishes_before_a_slow_optional_issuer_read(
     assert result.checkpoint.checkpoint.issuers[sec._OTHER].filings == {}
 
 
+@pytest.mark.parametrize("exact_listing", [False, True])
 def test_full_daily_queue_leaves_one_cold_inspection_and_deferred_filing_in_order(
-    target, monkeypatch
+    target, monkeypatch, exact_listing
 ):
     store, wire, target, cold_key, _ = _known_and_cold(
         target,
@@ -608,7 +609,10 @@ def test_full_daily_queue_leaves_one_cold_inspection_and_deferred_filing_in_orde
     )
     before = store.get_keys.count(cold_key)
     first = wire.source.advance_periodic_filings(
-        target, deadline=wire.clock + timedelta(minutes=2), max_filings=2
+        target,
+        deadline=wire.clock + timedelta(minutes=2),
+        max_filings=2,
+        exact_listing=exact_listing,
     )
     assert first.outcomes == {(_CIK, _ACC_A): "ready"}
     assert first.plan.requested == ((_CIK, _ACC_A),)
@@ -620,14 +624,20 @@ def test_full_daily_queue_leaves_one_cold_inspection_and_deferred_filing_in_orde
     # A cold inspection with no filing is still a completed inspection. The
     # next pass resumes the existing deferred filing without reading it again.
     resumed = wire.source.advance_periodic_filings(
-        target, deadline=wire.clock + timedelta(minutes=2), max_filings=2
+        target,
+        deadline=wire.clock + timedelta(minutes=2),
+        max_filings=2,
+        exact_listing=exact_listing,
     )
     assert resumed.outcomes == {(_CIK, _ACC_B): "ready"}
     assert resumed.checkpoint.checkpoint.pending == ()
     assert store.get_keys.count(cold_key) == before + 1
 
 
-def test_cold_accession_found_at_deadline_stays_behind_untouched_existing_work(target, monkeypatch):
+@pytest.mark.parametrize("exact_listing", [False, True])
+def test_cold_accession_found_at_deadline_stays_behind_untouched_existing_work(
+    target, monkeypatch, exact_listing
+):
     store, wire, target, cold_key, cold = _known_and_cold(
         target,
         monkeypatch,
@@ -643,7 +653,9 @@ def test_cold_accession_found_at_deadline_stays_behind_untouched_existing_work(t
         return get(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", slow_optional)
-    result = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=2)
+    result = wire.source.advance_periodic_filings(
+        target, deadline=deadline, max_filings=2, exact_listing=exact_listing
+    )
     assert result.outcomes == {(_CIK, _ACC_A): "ready"}
     assert result.plan.requested == ((_CIK, _ACC_A), cold)
     assert result.plan.deferred == ((_CIK, _ACC_B),)
@@ -673,13 +685,19 @@ def test_round_robin_preserves_single_issuer_acquisition_for_multiple_accessions
 
 
 @pytest.mark.parametrize("status", [403, 429])
-def test_known_filing_provider_stop_does_not_enroll_an_optional_issuer(target, monkeypatch, status):
+@pytest.mark.parametrize("exact_listing", [False, True])
+def test_known_filing_provider_stop_does_not_enroll_an_optional_issuer(
+    target, monkeypatch, status, exact_listing
+):
     store, wire, target, cold_key, _ = _known_and_cold(target, monkeypatch, cold_has_filing=True)
     before = store.get_keys.count(cold_key)
     wire.fail_cover = _ACC_A
     wire.fail_cover_status = status
     result = wire.source.advance_periodic_filings(
-        target, deadline=wire.clock + timedelta(minutes=2), max_filings=2
+        target,
+        deadline=wire.clock + timedelta(minutes=2),
+        max_filings=2,
+        exact_listing=exact_listing,
     )
     assert result.outcomes == {(_CIK, _ACC_A): "cover_unavailable"}
     assert result.plan.requested == result.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
@@ -1645,3 +1663,61 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
     assert result_value.exhibit_sha256 == refs.exhibit.body_sha256
     assert result_value.prior_operating_income_usd == 945_212_000
     assert tuple(wire.starts) == before
+
+
+@pytest.mark.parametrize("case", ["mismatched_listing", "identity_missing", "empty_scope"])
+def test_exact_saved_identity_unavailable_does_not_plan_or_change_pending(
+    target, monkeypatch, case
+):
+    store, wire, target, _, _ = _known_and_cold(target, monkeypatch, cold_has_filing=True)
+    initial = read_sec_intake_current(store)
+    assert initial is not None
+    before = write_sec_intake_current(
+        store,
+        initial.checkpoint.model_copy(update={"pending": ((_CIK, _ACC_A),)}),
+        previous=initial,
+    )
+    if case == "mismatched_listing":
+        rows = tuple(
+            replace(row, instrument_id="us:alpaca:replacement")
+            if row.key == ("XNAS", "GOOG")
+            else row
+            for row in target.listing.slice.rows
+        )
+        target = USSecIdentityTarget(
+            replace(target.listing, slice=replace(target.listing.slice, rows=rows))
+        )
+        assert target.current_identity(before.checkpoint, cutoff=wire.clock) is not None
+    elif case == "identity_missing":
+        # A checkpoint may have pending work before any usable identity receipt.
+        # Seed that initial state rather than deleting a verified identity.
+        store = _Store()
+        before = write_sec_intake_current(
+            store, before.checkpoint.model_copy(update={"identity": None}), previous=None
+        )
+        wire = _ExpectedArchive(store, target)
+    else:
+        match_directory = us_sec_source.match_sec_directory
+
+        def no_match(*args, **kwargs):
+            return replace(match_directory(*args, **kwargs), by_listing={})
+
+        monkeypatch.setattr(us_sec_source, "match_sec_directory", no_match)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unavailable fixed identity must not replan the existing queue")
+
+    monkeypatch.setattr(us_sec_source, "plan_us_sec_intake", forbidden)
+    starts = list(wire.starts)
+    puts = list(store.put_keys)
+    advanced = wire.source.advance_periodic_filings(
+        target, deadline=wire.clock + timedelta(minutes=2), max_filings=64, exact_listing=True
+    )
+    assert advanced.exact_identity_unavailable
+    assert advanced.checkpoint == read_sec_intake_current(store) == before
+    assert advanced.plan.requested == ()
+    assert advanced.plan.deferred == before.checkpoint.pending
+    assert advanced.plan.scanned_through == before.checkpoint.scanned_through
+    assert not advanced.outcomes
+    assert wire.starts == starts
+    assert store.put_keys == puts
