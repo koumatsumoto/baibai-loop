@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_unchanged
 
@@ -74,6 +74,33 @@ def store_document(connection: sqlite3.Connection, document: SourceDocument) -> 
         ),
     )
     return True
+
+
+def latest_retained_document_date(
+    connection: sqlite3.Connection,
+    source_id: str,
+    *,
+    published_through: date,
+    cutoff: datetime,
+) -> date | None:
+    """Find a retained date-keyed publication, excluding planning-only metadata."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("latest retained publication requires a timezone-aware receipt cutoff")
+    row = connection.execute(
+        "SELECT request_key FROM economic_source_documents WHERE source_id=? "
+        "AND request_key<=? AND fetched_at<=? ORDER BY request_key DESC, fetched_at DESC LIMIT 1",
+        (
+            source_id,
+            published_through.isoformat(),
+            cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        ),
+    ).fetchone()
+    if row is None:
+        return None
+    published_on = date.fromisoformat(row[0])
+    if published_on.isoformat() != row[0]:
+        raise ValueError("retained document publication key is not an ISO date")
+    return published_on
 
 
 def read_documents(

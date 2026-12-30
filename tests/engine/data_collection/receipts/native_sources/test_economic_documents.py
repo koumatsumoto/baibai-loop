@@ -1,7 +1,7 @@
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
 
 import pytest
@@ -9,6 +9,7 @@ import pytest
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     SourceDocumentMetadata,
+    latest_retained_document_date,
     read_document_metadata,
     read_documents,
     store_document,
@@ -232,3 +233,75 @@ def test_explicit_request_cutoff_keeps_actual_earlier_receipt_and_default_latest
             )
         with pytest.raises(ValueError, match="exact source request"):
             list(read_documents(conn, old.source_id, cutoff=old.fetched_at))
+
+
+def test_latest_retained_document_date_respects_both_publication_and_receipt_cutoff(tmp_path):
+    from baibai_engine.data_collection.receipts.native_sources.handoff import export_pmi_input
+
+    old = document(request_key="2026-12-16", fetched_at=datetime(2026, 12, 16, 5, tzinfo=UTC))
+    corrected = replace(
+        old, fetched_at=datetime(2026, 12, 20, 5, tzinfo=UTC), payload=b"correction"
+    )
+    new = replace(
+        old,
+        request_key="2026-12-25",
+        fetched_at=datetime(2026, 12, 29, 5, tzinfo=UTC),
+        payload=b"next edition",
+    )
+    future = replace(old, request_key="2026-12-30", payload=b"future publication")
+    other = replace(new, source_id="other-source")
+    path = tmp_path / "canonical.sqlite"
+    with closing(initialize_database(path)) as conn, conn:
+        for value in (old, corrected, new, future, other):
+            store_document(conn, value)
+
+        conn.set_authorizer(
+            lambda action, table, column, *_: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_READ
+                and table == "economic_source_documents"
+                and column == "payload"
+                else sqlite3.SQLITE_OK
+            )
+        )
+        for cutoff, expected in (
+            (old.fetched_at - timedelta(microseconds=1), None),
+            (old.fetched_at, date(2026, 12, 16)),
+            (corrected.fetched_at, date(2026, 12, 16)),
+            (new.fetched_at - timedelta(microseconds=1), date(2026, 12, 16)),
+            (new.fetched_at, date(2026, 12, 25)),
+        ):
+            assert (
+                latest_retained_document_date(
+                    conn, old.source_id, published_through=date(2026, 12, 29), cutoff=cutoff
+                )
+                == expected
+            )
+        assert latest_retained_document_date(
+            conn, old.source_id, published_through=date(2026, 12, 16), cutoff=new.fetched_at
+        ) == date(2026, 12, 16)
+        assert (
+            latest_retained_document_date(
+                conn, "absent", published_through=date(2026, 12, 29), cutoff=new.fetched_at
+            )
+            is None
+        )
+        with pytest.raises(ValueError, match="timezone-aware"):
+            latest_retained_document_date(
+                conn,
+                old.source_id,
+                published_through=date(2026, 12, 29),
+                cutoff=new.fetched_at.replace(tzinfo=None),
+            )
+        conn.set_authorizer(None)
+
+    planning = tmp_path / "planning.sqlite"
+    export_pmi_input(path, planning, source_ids=[old.source_id])
+    with closing(sqlite3.connect(planning)) as conn:
+        assert list(read_document_metadata(conn, old.source_id))
+        assert (
+            latest_retained_document_date(
+                conn, old.source_id, published_through=date(2026, 12, 29), cutoff=new.fetched_at
+            )
+            is None
+        )

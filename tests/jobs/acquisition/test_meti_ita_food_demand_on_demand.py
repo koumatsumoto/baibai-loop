@@ -213,6 +213,9 @@ def test_named_native_owner_and_read_no_daily_group_or_source_mutation(
         ("DBCB000I", None),
         ("DBCB000I", 108.7),
     ]
+    latest_service_args = ["read", SID, "--latest-retained", *service_args[4:]]
+    assert economic_cli.main(latest_service_args) == 0
+    assert json.loads(capsys.readouterr().out) == selected
     assert economic_cli.main([*read_args, received.isoformat(), "--series-code", "unknown"]) == 1
     assert economic_cli.main([*service_args, "--series-code", "DBCA000I"]) == 1
     assert economic_cli.main([*read_args, "2018-04-19T00:00:00Z", "--series-code", "DBCA000I"]) == 1
