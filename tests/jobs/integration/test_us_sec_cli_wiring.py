@@ -221,6 +221,9 @@ def test_sec_cli_accounts_for_filing_outcomes_without_identifiers(run, configure
                     ("fixture-private-issuer", "amendment"): "amendment_originals",
                     ("fixture-private-issuer", "quarter-one"): "preceding_10k_unavailable",
                     ("fixture-private-issuer", "quarter-two"): "preceding_10k_unavailable",
+                    ("fixture-private-issuer", "submissions"): "submissions_unavailable",
+                    ("fixture-private-issuer", "accession"): "accession_unverified",
+                    ("fixture-private-issuer", "index"): "index_unavailable",
                     ("fixture-private-issuer", "cover"): "cover_unavailable",
                     ("fixture-private-issuer", "retained"): "retained_original_not_verified",
                 }
@@ -233,8 +236,11 @@ def test_sec_cli_accounts_for_filing_outcomes_without_identifiers(run, configure
     assert code == 0
     assert report["sec_filings"] == {
         "status": "checked",
-        "attempted": 8,
+        "attempted": 11,
         "ready": 1,
+        "submissions_unavailable": 1,
+        "accession_unverified": 1,
+        "index_unavailable": 1,
         "amendment_originals": 1,
         "preceding_10k_unavailable": 2,
         "cover_unavailable": 1,
