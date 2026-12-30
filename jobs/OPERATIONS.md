@@ -299,6 +299,8 @@ QName不明の原表科目は、同じ個社読取に `--edinet-source-label '�
 
 前払い等の三期間比較で直前通期原値も必要な場合は、`--edinet-cash-flow --edinet-source-prior-annual` と既存のfield/label指定を併用し、`CurrentYearDuration`（単体は対応するNonConsolidatedMember context）と当期・比較中間のcontextを明示する。現在の選択原本は従来のキーに、同じ成立済みCF bridgeの直前通期原本の照合済み原セルは別の `reported_edinet_prior_annual_source_fields` に同じ照会条件で返す。未収録 `rows: []` と原本/期間の未確認（nullと理由）は分け、dash/重複/符号を変更せず、最大二つの固定原本を各1回だけ読取・解析する。CF bridge不成立時や現在の原本が通期だけの場合に別年度を探索せず、追加原本取得・再選抜・TTM算定や重複控除はしない。
 
+[主要顧客への売上集中](../docs/reference/stock-assessment.md#business-concentration)を調べるには、通期の「主要な顧客ごとの情報」を読む。単体の例は `--edinet-source-field jpcrp_cor:InformationForEachOfMainCustomersTextBlock CurrentYearDuration_NonConsolidatedMember`。前期も同じ科目を `Prior1YearDuration_NonConsolidatedMember` で指定する。中間が選択されている場合は上記の直前通期の読取を使う。行がないことと、注記に「10％以上の相手先なし」とあることは別で、前年の掲載先が当年の表にないだけでは売上ゼロとしない。[CSVの文字数上限](https://disclosure2dl.edinet-fsa.go.jp/guide/static/disclosure/download/ESE140133.pdf#page=25)で本文が途切れたときは同じ提出書類の原表を確認する。
+
 日本株の指定立会の価格を読むには、照合済みの固定Marketの作業コピーのパスを `PINNED_MARKET` に設定する。`close_yen` は保存されたJ-Quants日足の無調整終値（円/株）、`open_yen`・`session_low_yen`・`session_high_yen` は同じ日足の無調整始値・安値・高値、`volume` は株数、`turnover_value_yen` は実報告の円売買代金。安値・高値は一組で終値と整合する場合だけ示し、始値や範囲の欠測・不整合は補完しない。終値が成立しても日中の価格域は不明の場合がある。指値との比較はその日の実価格域との照合であり、過去の到達率を求めるなら同一株式単位・権利・立会の複数原表が必要。将来の到達確率・この数量の約定を保証しない。`--session` は立会日で、受領時刻や調査締切ではない。同日の有効値がなければ前日値や調整済み価格で補わず、再取得もしない。選抜採用・評価の公開・約定の証明ではない。固定releaseの部分復元等で、非空の当日受領記録があっても日足行が全部ない場合は、`retained_jp_price_rows_unavailable` が返る（銘柄の終値なしとは別）。照合済みの日足を持つ作業コピーか、下記の取得済み原本を使う。
 
 ```bash
