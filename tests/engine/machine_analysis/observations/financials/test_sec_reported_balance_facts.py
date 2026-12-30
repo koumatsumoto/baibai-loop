@@ -29,6 +29,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 CASH = "CashAndCashEquivalentsAtCarryingValue"
 DEBT_C = "LongTermDebtCurrent"
 DEBT_NC = "LongTermDebtNoncurrent"
+CURRENT_DEBT = "DebtCurrent"
+CP = "CommercialPaper"
 FINANCE_C = "FinanceLeaseLiabilityCurrent"
 FINANCE_NC = "FinanceLeaseLiabilityNoncurrent"
 OPERATING_C = "OperatingLeaseLiabilityCurrent"
@@ -77,6 +79,12 @@ def _annual(period_end):
     if period_end == date(2026, 9, 26):
         current = SecReportedDuration(date(2025, 9, 28), period_end)
         prior = SecReportedDuration(date(2024, 9, 29), date(2025, 9, 27))
+    elif period_end == date(2026, 11, 1):
+        current = SecReportedDuration(date(2025, 11, 3), period_end)
+        prior = SecReportedDuration(date(2024, 11, 4), date(2025, 11, 2))
+    elif period_end == date(2026, 10, 31):
+        current = SecReportedDuration(date(2025, 11, 1), period_end)
+        prior = SecReportedDuration(date(2024, 11, 1), date(2025, 10, 31))
     else:
         current = SecReportedDuration(date(2025, 10, 1), period_end)
         prior = SecReportedDuration(date(2024, 10, 1), date(2025, 9, 30))
@@ -156,6 +164,66 @@ def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end,
     ]
 
 
+@pytest.mark.parametrize(
+    ("end", "observed"),
+    [
+        # DE: the current debt aggregate already includes current finance leases.
+        (
+            date(2026, 11, 1),
+            ((FINANCE_C, 41000000, 39000000), (CURRENT_DEBT, 15102000000, 13796000000)),
+        ),
+        # NDSN: newly reported commercial paper with explicit zero in the previous column.
+        (date(2026, 10, 31), ((DEBT_C, 36598000, 315000000), (CP, 218500000, 0))),
+    ],
+    ids=["de-current-aggregate-overlap", "ndsn-commercial-paper"],
+)
+def test_current_debt_and_commercial_paper_remain_separate_report_end_facts(end, observed):
+    source = _annual(end)
+    source = _with_facts(
+        source,
+        {
+            tag: {
+                "USD": [
+                    _row(source, prior, end=source.prior_year.end.isoformat()),
+                    _row(source, current),
+                    _row(source, current + 100, accn=f"{_ALPHABET}-26-000088"),
+                ]
+            }
+            for tag, current, prior in observed
+        },
+    )
+    # Neither an unselected broad borrowing concept nor a missing literal supplies
+    # a component of an inferred debt total.
+    source = _with_facts(source, {"ShortTermBorrowings": {"USD": [_row(source, 1000)]}})
+    result = _observe(source)
+    assert result is not None
+    assert result.measurement_date == end
+    assert result.filing == source.filing
+    assert result.companyfacts_receipt_id == source.capture.receipt_id
+    assert result.companyfacts_body_sha256 == source.capture.body_sha256
+    assert [(row.concept, row.amount, row.fact_paths) for row in result.facts] == [
+        (f"us-gaap:{tag}", Decimal(current), (f"/facts/us-gaap/{tag}/units/USD/1",))
+        for tag, current, _ in observed
+    ]
+
+
+@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP])
+def test_current_short_debt_explicit_zero_is_not_a_prior_or_missing_value(tag):
+    source = _annual(date(2026, 10, 31))
+    source = _with_facts(
+        source,
+        {tag: {"USD": [_row(source, 0), _row(source, 100, end=source.prior_year.end.isoformat())]}},
+    )
+    result = _observe(source)
+    assert result is not None
+    assert [(row.concept, row.amount) for row in result.facts] == [(f"us-gaap:{tag}", Decimal(0))]
+    # Conflicting current values are unknown; neither prior nor another concept fills them.
+    conflict = _with_facts(source, {tag: {"USD": [_row(source, 0), _row(source, 1)]}})
+    assert _observe(conflict) is None
+    foreign = _with_facts(source, {tag: {"EUR": [_row(source, 0)]}})
+    assert _observe(foreign) is None
+
+
 def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classes(monkeypatch):
     source = _with_index(_quarter(_ALPHABET))
     source = _with_facts(
@@ -211,9 +279,10 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         {"val": "42"},
     ],
 )
-def test_missing_or_malformed_exact_balance_row_is_not_zero(updates):
+@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP])
+def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
     source = _with_index(_quarter(_ALPHABET))
-    source = _with_facts(source, {CASH: {"USD": [_row(source, 42, **updates)]}})
+    source = _with_facts(source, {tag: {"USD": [_row(source, 42, **updates)]}})
     assert _observe(source) is None
 
 

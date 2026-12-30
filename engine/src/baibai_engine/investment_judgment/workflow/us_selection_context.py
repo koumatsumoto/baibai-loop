@@ -636,7 +636,8 @@ def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str,
         **_BALANCE.dump_python(balance, mode="json"),
         "interpretation": (
             "同じ提出書・報告日の発行体全体の原値だけ。未確認はゼロではない。"
-            "長期債務とリースの包含関係、その他の短期資金、担保・資金使途・満期は原表で確認。"
+            "流動区分の債務・CP・長期債務の流動部・リースの包含関係、"
+            "その他の短期資金、担保・資金使途・満期は原表で確認。"
             "総債務、純現金、利用可能現金、普通株主への分配余力は推定しない。"
         ),
     }
@@ -808,6 +809,8 @@ _SUPPLEMENTAL_CASH_CONCEPTS = {
     "other_productive_assets_cash_paid": "us-gaap:PaymentsToAcquireOtherProductiveAssets",
     "software_development_cash_paid": "us-gaap:PaymentsToDevelopSoftware",
     "share_based_compensation_non_cash": "us-gaap:ShareBasedCompensation",
+    "finance_lease_principal_paid": "us-gaap:FinanceLeasePrincipalPayments",
+    "noncontrolling_dividends_cash_paid": "us-gaap:PaymentsOfDividendsMinorityInterest",
 }
 
 

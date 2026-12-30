@@ -238,6 +238,8 @@ def test_preceding_annual_cash_uses_the_same_once_decoded_source_without_changin
                 (20, 10, 8),
             ),
             ("ShareBasedCompensation", annual_rows, (70, 65)),
+            ("FinanceLeasePrincipalPayments", annual_rows, (8, 9)),
+            ("PaymentsOfDividendsMinorityInterest", annual_rows, (3, 4)),
         )
     }
     other["CashAndCashEquivalentsAtCarryingValue"] = {
@@ -266,6 +268,8 @@ def test_preceding_annual_cash_uses_the_same_once_decoded_source_without_changin
         "operating_cash_flow": (100, 90),
         "ppe_cash_paid": (20, 10),
         "share_based_compensation_non_cash": (70, 65),
+        "finance_lease_principal_paid": (8, 9),
+        "noncontrolling_dividends_cash_paid": (3, 4),
     }
     for row in comparisons:
         assert row.basis == "annual"

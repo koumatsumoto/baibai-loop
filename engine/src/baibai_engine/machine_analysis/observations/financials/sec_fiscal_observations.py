@@ -108,6 +108,8 @@ _PRECEDING_ANNUAL_CASH_METRICS = frozenset(
         "other_productive_assets_cash_paid",
         "software_development_cash_paid",
         "share_based_compensation_non_cash",
+        "finance_lease_principal_paid",
+        "noncontrolling_dividends_cash_paid",
     }
 )
 

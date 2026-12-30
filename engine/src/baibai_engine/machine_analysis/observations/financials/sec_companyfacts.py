@@ -115,6 +115,8 @@ type SecBalanceConcept = Literal[
     "us-gaap:FinanceLeaseLiabilityNoncurrent",
     "us-gaap:OperatingLeaseLiabilityCurrent",
     "us-gaap:OperatingLeaseLiabilityNoncurrent",
+    "us-gaap:DebtCurrent",
+    "us-gaap:CommercialPaper",
 ]
 _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:CashAndCashEquivalentsAtCarryingValue",
@@ -124,6 +126,8 @@ _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:FinanceLeaseLiabilityNoncurrent",
     "us-gaap:OperatingLeaseLiabilityCurrent",
     "us-gaap:OperatingLeaseLiabilityNoncurrent",
+    "us-gaap:DebtCurrent",
+    "us-gaap:CommercialPaper",
 )
 
 
@@ -188,6 +192,8 @@ type SecReportedConcept = (
         "us-gaap:PaymentsToAcquireOtherProductiveAssets",
         "us-gaap:PaymentsToDevelopSoftware",
         "us-gaap:ShareBasedCompensation",
+        "us-gaap:FinanceLeasePrincipalPayments",
+        "us-gaap:PaymentsOfDividendsMinorityInterest",
     ]
 )
 
@@ -225,6 +231,8 @@ type _Metric = Literal[
     "other_productive_assets_cash_paid",
     "software_development_cash_paid",
     "share_based_compensation_non_cash",
+    "finance_lease_principal_paid",
+    "noncontrolling_dividends_cash_paid",
 ]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
@@ -555,6 +563,12 @@ def _read_comparative_columns(
         ),
         ("software_development_cash_paid", cash, ("us-gaap:PaymentsToDevelopSoftware",)),
         ("share_based_compensation_non_cash", cash, ("us-gaap:ShareBasedCompensation",)),
+        ("finance_lease_principal_paid", cash, ("us-gaap:FinanceLeasePrincipalPayments",)),
+        (
+            "noncontrolling_dividends_cash_paid",
+            cash,
+            ("us-gaap:PaymentsOfDividendsMinorityInterest",),
+        ),
     )
 
     def amount(
@@ -579,6 +593,8 @@ def _read_comparative_columns(
                 "other_productive_assets_cash_paid",
                 "software_development_cash_paid",
                 "share_based_compensation_non_cash",
+                "finance_lease_principal_paid",
+                "noncontrolling_dividends_cash_paid",
             )
             and left in _ABSENT_FACT
             and right in _ABSENT_FACT
