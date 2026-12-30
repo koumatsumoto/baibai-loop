@@ -138,6 +138,12 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
                 "PaymentsToMinorityShareholders",
             ),
         ),
+        (
+            "PaymentsOfDividendsPreferredStockAndPreferenceStock",
+            "preferred_dividends_cash_paid",
+            (10675000, 10675000),
+            ("DividendsPreferredStockCash", "PreferredStockDividendsAndOtherAdjustments"),
+        ),
     ],
 )
 def test_supplemental_issuer_facts_are_original_amounts_without_growth_projection(
