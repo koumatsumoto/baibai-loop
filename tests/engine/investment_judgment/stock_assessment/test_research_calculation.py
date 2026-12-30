@@ -580,6 +580,149 @@ def test_waiting_paths_compare_same_cash_after_release_fees_and_eligible_distrib
     )
 
 
+@pytest.mark.parametrize(
+    ("post_deadline_return", "partial_difference", "full_difference"),
+    [("0.006", "-18.0764", "-36.1528"), ("0.002", "21.2412", "42.4824")],
+)
+def test_waiting_cash_sensitivity_keeps_nominal_paths_and_compares_same_terminal_cash(
+    tmp_path, capsys, post_deadline_return, partial_difference, full_difference
+):
+    raw = _waiting_input()
+    raw["valuation"]["base"].update(
+        terminal_value_per_share_yen=99, cash_distribution_per_share_yen=0
+    )
+    raw["price_comparison"]["price_yen"] = 98
+    terms = raw["price_comparison"]["waiting_terms"]
+    terms.update(
+        initial_cash_yen=25000,
+        entry_fee_bps=30,
+        terminal_sale_fee_bps=30,
+        base_missed_distribution_per_share_yen=0,
+    )
+    path = tmp_path / "wait.json"
+    path.write_text(json.dumps(raw))
+    assert workspace_cli.main(["calculate", str(path)]) == 0
+    old_text = capsys.readouterr().out
+    old = json.loads(old_text)
+    assert Decimal(
+        old["waiting_paths"]["cases"]["base"]["wait_paths"][-1]["difference_vs_cash_yen"]
+    ) == Decimal("81.8")
+    terms.update(
+        cash_period_return_fraction="0.006",
+        cash_post_deadline_return_fraction=post_deadline_return,
+    )
+    path.write_text(json.dumps(raw))
+    before = path.read_bytes()
+    assert workspace_cli.main(["calculate", str(path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    sensitivity = result["waiting_paths"].pop("cash_return_sensitivity")
+    assert result == old
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+    assert sensitivity["hypothetical_fill_date"] == terms["deadline"]
+    assert Decimal(sensitivity["cash_only_terminal_wealth_yen"]) == 25150
+    cases = sensitivity["cases"]
+    base_paths = cases["base"]["wait_paths"]
+    assert [row["filled_quantity"] for row in base_paths] == [0, 100, 200]
+    assert Decimal(base_paths[0]["terminal_wealth_yen"]) == 25150
+    assert Decimal(base_paths[0]["difference_vs_cash_yen"]) == 0
+    assert Decimal(base_paths[1]["difference_vs_cash_yen"]) == Decimal(partial_difference)
+    assert Decimal(base_paths[2]["difference_vs_cash_yen"]) == Decimal(full_difference)
+    assert Decimal(cases["base"]["buy_now_terminal_wealth_yen"]) == Decimal("24710.24")
+    assert Decimal(base_paths[1]["difference_vs_buy_now_yen"]) == (
+        Decimal(base_paths[1]["terminal_wealth_yen"]) - Decimal("24710.24")
+    )
+    # The downside investor misses both hypothetical distribution units at
+    # the deadline; the now-purchase receives them.
+    downside = cases["downside"]
+    old_downside = old["waiting_paths"]["cases"]["downside"]
+    assert Decimal(downside["buy_now_terminal_wealth_yen"]) == (
+        Decimal(old_downside["buy_now_terminal_wealth_yen"]) + Decimal("4940") * Decimal("0.006")
+    )
+    assert Decimal(downside["wait_paths"][1]["difference_vs_cash_yen"]) == (
+        Decimal("78") * Decimal("0.997") * 100
+        - Decimal("98.294") * 100 * (1 + Decimal(post_deadline_return))
+    )
+    for name in ("cash_period_return_fraction", "cash_post_deadline_return_fraction"):
+        del terms[name]
+    path.write_text(json.dumps(raw))
+    assert workspace_cli.main(["calculate", str(path)]) == 0
+    assert capsys.readouterr().out == old_text
+
+
+def test_waiting_cash_sensitivity_preserves_unfunded_full_fill_as_unavailable():
+    raw = _waiting_input()
+    raw["price_comparison"]["waiting_terms"].update(
+        cash_period_return_fraction="-0.2",
+        cash_post_deadline_return_fraction="0",
+    )
+    wait = calculate(CalculationInput.model_validate(raw))["waiting_paths"]
+    assert wait["cases"]["base"]["wait_paths"][-1]["terminal_wealth_yen"] is not None
+    sensitivity = wait["cash_return_sensitivity"]
+    assert Decimal(sensitivity["cash_available_at_deadline_yen"]) == 16080
+    paths = sensitivity["cases"]["base"]["wait_paths"]
+    assert paths[0]["deadline_cash_status"] == paths[1]["deadline_cash_status"] == "sufficient"
+    assert paths[-1] == {
+        "filled_quantity": 200,
+        "deadline_cash_status": "insufficient",
+        "cash_after_deadline_yen": None,
+        "terminal_wealth_yen": None,
+        "difference_vs_buy_now_yen": None,
+        "difference_vs_cash_yen": None,
+    }
+
+
+def test_waiting_cash_sensitivity_does_not_fund_an_unaffordable_buy_now():
+    raw = _waiting_input()
+    raw["price_comparison"]["waiting_terms"].update(
+        initial_cash_yen=20000,
+        cash_period_return_fraction="0.1",
+        cash_post_deadline_return_fraction="0",
+    )
+    wait = calculate(CalculationInput.model_validate(raw))["waiting_paths"]
+    assert wait["buy_now_cash_status"] == "insufficient"
+    case = wait["cash_return_sensitivity"]["cases"]["base"]
+    assert case["buy_now_terminal_wealth_yen"] is None
+    assert all(row["difference_vs_buy_now_yen"] is None for row in case["wait_paths"])
+    assert case["wait_paths"][-1]["deadline_cash_status"] == "sufficient"
+
+
+@pytest.mark.parametrize(
+    ("period", "post"),
+    [("0.006", None), (None, "0.006"), ("NaN", "0"), ("0", "Infinity"), ("-1", "0"), ("0", "-1")],
+)
+def test_waiting_cash_sensitivity_requires_two_finite_nonzero_factors(period, post):
+    raw = _waiting_input()
+    raw["price_comparison"]["waiting_terms"].update(
+        cash_period_return_fraction=period,
+        cash_post_deadline_return_fraction=post,
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"both period and post-deadline returns|finite decimal number|greater than -1",
+    ):
+        calculate(CalculationInput.model_validate(raw))
+
+
+def test_waiting_cash_sensitivity_cannot_earn_return_after_terminal_deadline():
+    raw = _waiting_input()
+    terms = raw["price_comparison"]["waiting_terms"]
+    terms.update(
+        deadline="2027-09-07",
+        cash_period_return_fraction="0.006",
+        cash_post_deadline_return_fraction="0.001",
+    )
+    with pytest.raises(ValueError, match="terminal date must be zero"):
+        calculate(CalculationInput.model_validate(raw))
+    terms["cash_post_deadline_return_fraction"] = "0"
+    wait = calculate(CalculationInput.model_validate(raw))["waiting_paths"]
+    sensitivity = wait["cash_return_sensitivity"]
+    assert (
+        sensitivity["cash_available_at_deadline_yen"]
+        == sensitivity["cash_only_terminal_wealth_yen"]
+    )
+
+
 @pytest.mark.parametrize(("end", "days"), [("2027-08-31", 358), ("2027-09-30", 388)])
 def test_fixed_comparison_end_uses_actual_days_without_redating_assessment(end, days):
     raw = _waiting_input()

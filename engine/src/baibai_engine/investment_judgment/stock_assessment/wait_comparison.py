@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, localcontext
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from baibai_engine.investment_judgment.contracts import _date
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
@@ -32,6 +32,8 @@ class WaitingTerms(BaseModel):
     terminal_sale_fee_bps: Annotated[Decimal, Field(ge=0, lt=10000)]
     base_missed_distribution_per_share_yen: Annotated[Decimal, Field(ge=0)]
     downside_missed_distribution_per_share_yen: Annotated[Decimal, Field(ge=0)]
+    cash_period_return_fraction: Annotated[Decimal, Field(gt=-1)] | None = None
+    cash_post_deadline_return_fraction: Annotated[Decimal, Field(gt=-1)] | None = None
 
     @field_validator("deadline", mode="before")
     @classmethod
@@ -54,6 +56,23 @@ class WaitingTerms(BaseModel):
     @classmethod
     def _decimal(cls, value: object) -> Decimal:
         return finite_decimal(value)
+
+    @field_validator(
+        "cash_period_return_fraction", "cash_post_deadline_return_fraction", mode="before"
+    )
+    @classmethod
+    def _optional_decimal(cls, value: object) -> Decimal | None:
+        return None if value is None else finite_decimal(value)
+
+    @model_validator(mode="after")
+    def _cash_return_pair(self) -> Self:
+        if (self.cash_period_return_fraction is None) != (
+            self.cash_post_deadline_return_fraction is None
+        ):
+            raise ValueError(
+                "waiting cash sensitivity requires both period and post-deadline returns"
+            )
+        return self
 
 
 def waiting_paths(
@@ -85,6 +104,8 @@ def waiting_paths(
         raise ValueError(
             f"wait deadline must follow the valuation date and not exceed the {boundary} {end_date}"
         )
+    if terms.deadline == end_date and terms.cash_post_deadline_return_fraction not in (None, 0):
+        raise ValueError("cash return after a deadline at the terminal date must be zero")
     if limit >= reference_price:
         raise ValueError("waiting comparison requires a price below the reference")
     if quantity is None or quantity <= 0 or quantity % terms.lot_size:
@@ -118,6 +139,9 @@ def waiting_paths(
         now_cash = cash - now_outlay if now_outlay <= cash else None
         fills = [0, quantity] if partial is None else [0, partial, quantity]
         cases = {}
+        cash_period = terms.cash_period_return_fraction
+        cash_post_deadline = terms.cash_post_deadline_return_fraction
+        cash_return_cases: dict[str, object] = {}
         for name, projection, missed in (
             ("base", base, terms.base_missed_distribution_per_share_yen),
             ("downside", downside, terms.downside_missed_distribution_per_share_yen),
@@ -146,12 +170,55 @@ def waiting_paths(
                 "buy_now_terminal_wealth_yen": None if now_wealth is None else str(now_wealth),
                 "wait_paths": paths,
             }
-        return {
+            if cash_period is not None and cash_post_deadline is not None:
+                cash_factor = 1 + cash_period
+                post_factor = 1 + cash_post_deadline
+                cash_terminal = cash * cash_factor
+                now_cash_terminal = (
+                    None
+                    if now_cash is None
+                    else now_cash * cash_factor + quantity * (net_sale + dist)
+                )
+                cash_paths = []
+                for count in fills:
+                    # Every funded purchase is assumed to fill at the deadline. The
+                    # foregone terminal value of the purchase outlay is its remaining
+                    # cash return, not the full-period return or a second fee.
+                    foregone_cash = count * limit * entry_factor * post_factor
+                    after_cash = cash_terminal - foregone_cash
+                    funded = after_cash >= 0
+                    wealth = after_cash + count * (net_sale + dist - missed) if funded else None
+                    cash_paths.append(
+                        {
+                            "filled_quantity": count,
+                            "deadline_cash_status": "sufficient" if funded else "insufficient",
+                            "cash_after_deadline_yen": str(after_cash / post_factor)
+                            if funded
+                            else None,
+                            "terminal_wealth_yen": None if wealth is None else str(wealth),
+                            "difference_vs_buy_now_yen": None
+                            if wealth is None or now_cash_terminal is None
+                            else str(wealth - now_cash_terminal),
+                            "difference_vs_cash_yen": None
+                            if wealth is None
+                            else str(wealth - cash_terminal),
+                        }
+                    )
+                cash_return_cases[name] = {
+                    "buy_now_terminal_wealth_yen": None
+                    if now_cash_terminal is None
+                    else str(now_cash_terminal),
+                    "wait_paths": cash_paths,
+                }
+        result: dict[str, object] = {
             "scope": "hypothetical_cash_only_no_orders_or_fill_probabilities",
             "wealth_basis": "conditional_terminal_sale_plus_eligible_distributions",
             "cash_basis": "constant_nominal_without_interest_or_reinvestment",
             "taxes_spread_and_market_impact_included": False,
-            "assumptions": terms.model_dump(mode="json"),
+            "assumptions": terms.model_dump(
+                mode="json",
+                exclude={"cash_period_return_fraction", "cash_post_deadline_return_fraction"},
+            ),
             "valuation_as_of": as_of.isoformat(),
             "terminal_date": end_date.isoformat(),
             "terminal_date_basis": (
@@ -172,3 +239,15 @@ def waiting_paths(
             "cash_outside_full_limit_set_aside_yen": str(cash - limit_outlay),
             "cases": cases,
         }
+        if cash_period is not None and cash_post_deadline is not None:
+            cash_terminal = cash * (1 + cash_period)
+            result["cash_return_sensitivity"] = {
+                "cash_basis": "cash_available_for_withdrawal_at_hypothetical_deadline",
+                "hypothetical_fill_date": terms.deadline.isoformat(),
+                "cash_period_return_fraction": str(cash_period),
+                "cash_post_deadline_return_fraction": str(cash_post_deadline),
+                "cash_only_terminal_wealth_yen": str(cash_terminal),
+                "cash_available_at_deadline_yen": str(cash_terminal / (1 + cash_post_deadline)),
+                "cases": cash_return_cases,
+            }
+        return result
