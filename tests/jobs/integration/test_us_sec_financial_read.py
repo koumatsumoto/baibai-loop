@@ -85,7 +85,14 @@ def quarter_parent_equity():
 
 
 @pytest.fixture
-def originals(target, annual_columns, quarter_cover_title, quarter_parent_equity):
+def quarter_registrant_name():
+    return None
+
+
+@pytest.fixture
+def originals(
+    target, annual_columns, quarter_cover_title, quarter_parent_equity, quarter_registrant_name
+):
     annual_prior_start, parent_equity = annual_columns
     store = _Store()
     source, _ = _source(store, target)
@@ -198,10 +205,10 @@ def originals(target, annual_columns, quarter_cover_title, quarter_parent_equity
         f'<div class="info">{periodic.report_end}</div></div>'
         f'<a href="{accession}.txt">Complete submission text file</a></body></html>'
     ).encode()
-    cover_body = cover._capture(
-        cover._row(quarter_cover_title, symbol="GOOG", venue="Nasdaq"),
-        contexts=cover._context(cik=cik),
-    ).body
+    cover_rows = cover._row(quarter_cover_title, symbol="GOOG", venue="Nasdaq")
+    if quarter_registrant_name is not None:
+        cover_rows += cover._registrant_row(quarter_registrant_name, ref="a")
+    cover_body = cover._capture(cover_rows, contexts=cover._context(cik=cik)).body
 
     def html_ref(url, raw, captured_at):
         ref = SecRawReceipt(
@@ -349,6 +356,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v42", "Common Stock", True),
         (":recipe:native-fiscal-v43", "Common Stock", True),
         (":recipe:native-fiscal-v44", "Common Stock", True),
+        (":recipe:native-fiscal-v45", "Common Stock", True),
     ],
     ids=[
         "legacy",
@@ -365,6 +373,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         "v42-supplemental-cash",
         "v43-share-based-compensation",
         "v44-balance-preceding-annual",
+        "v45-finance-principal-nci-short-debt",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
@@ -398,7 +407,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v45"
+    assert result.reference == bundle + ":recipe:native-fiscal-v46"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -426,6 +435,38 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
         )
         is None
     )
+
+
+@pytest.mark.parametrize("quarter_cover_title", ["Example Inc. Common Stock ($0.50 par value)"])
+@pytest.mark.parametrize("quarter_registrant_name", ["EXAMPLE INC."])
+def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, originals, monkeypatch):
+    store, period, cover_receipt, cutoff = originals
+    with monkeypatch.context() as old_recipe:
+        old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", ":recipe:native-fiscal-v45")
+        old_recipe.setattr(
+            sec_filing_cover,
+            "_FIELD_NAMES",
+            sec_filing_cover._FIELD_NAMES - {"EntityRegistrantName"},
+        )
+        previous = read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=None
+        )
+    assert previous is not None
+    instrument = "us:alpaca:class-c"
+    before = previous.operands_by_instrument[instrument]
+    assert before.common_stock is None
+    result = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=previous.reference
+    )
+    assert result is not None
+    bundle = previous.reference.partition(":recipe:")[0]
+    assert result.reference == bundle + ":recipe:native-fiscal-v46"
+    after = result.operands_by_instrument[instrument]
+    assert after.common_stock is True
+    assert after.available_at == before.available_at == cover_receipt.received_at
+    assert (after.equity, after.annual) == (before.equity, before.annual)
+    assert result.sec.by_issuer[sec._CIK] == previous.sec.by_issuer[sec._CIK]
+    assert result.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
 
 
 @pytest.mark.parametrize("quarter_parent_equity", [False])
@@ -1953,7 +1994,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v45")
+    assert result.reference.endswith(":recipe:native-fiscal-v46")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
