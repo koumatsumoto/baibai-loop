@@ -302,6 +302,14 @@ _ISSUER_LEASE_BALANCE_NAMES = frozenset(
         "LeaseLiabilitiesNewNCL",
     }
 )
+# The two current issuer-specific installment disclosures are confirmed
+# in S100ZFS6 and S100Z7R4. Keep the latter's literal spelling.
+_STANDARD_INSTALLMENT_BALANCE = "jppfs_cor:LongTermAccountsPayableInstallmentPurchase"
+_ISSUER_INSTALLMENT_BALANCE_NAMES = {
+    "E03295": "AccountsPayableInstallmentPurchaseCL",
+    "E05264": "CurrentPortionOfLongTermAccountsPayableInstallmentPurchaesCL",
+}
+_INSTALLMENT_BALANCE_UNCERTAINTY = "unresolved_installment_purchase_balance"
 
 _JP_BANK_LOAN_COMPONENTS = (
     "jppfs_cor:ShortTermLoansPayable",
@@ -771,21 +779,25 @@ def _reported_balance_date(
     return measured
 
 
-def _unresolved_issuer_lease_balance(
+def _unresolved_additional_debt_balances(
     statement_rows: Sequence[Mapping[str, str]],
     *,
     selected_contexts: set[str],
     ticker: str,
     basis: str | None,
-) -> bool:
+) -> tuple[str, ...]:
     possible = [
         row
         for row in statement_rows
         if _row_context(row) in selected_contexts
-        and _row_element(row).partition(":")[2] in _ISSUER_LEASE_BALANCE_NAMES
+        and (
+            _row_element(row) == _STANDARD_INSTALLMENT_BALANCE
+            or _row_element(row).partition(":")[2] in _ISSUER_LEASE_BALANCE_NAMES
+            or _row_element(row).partition(":")[2] in _ISSUER_INSTALLMENT_BALANCE_NAMES.values()
+        )
     ]
     if not possible:
-        return False
+        return ()
     issuer = reported_dei_value(statement_rows, "EDINETCode")
     if (
         not issuer
@@ -794,14 +806,23 @@ def _unresolved_issuer_lease_balance(
         or reported_dei_value(statement_rows, "WhetherConsolidatedFinancialStatementsArePrepared")
         != ("true" if basis == "consolidated" else "false")
     ):
-        return False
+        return ()
     # A missing or invalid amount cannot prove the additional reported balance
     # is zero. Even equal standard/custom amounts need not be the same concept.
-    return any(
-        issuer_code_in_report_qname(_row_element(row)) == issuer
-        and (row.get("ユニットID") != "JPY" or _csv_value(row.get("値")) != 0)
-        for row in possible
-    )
+    reasons: set[str] = set()
+    for row in possible:
+        if row.get("ユニットID") == "JPY" and _csv_value(row.get("値")) == 0:
+            continue
+        concept = _row_element(row)
+        if concept == _STANDARD_INSTALLMENT_BALANCE:
+            reasons.add(_INSTALLMENT_BALANCE_UNCERTAINTY)
+        elif issuer_code_in_report_qname(concept) == issuer:
+            local = concept.partition(":")[2]
+            if local in _ISSUER_LEASE_BALANCE_NAMES:
+                reasons.add("unresolved_issuer_lease_balance")
+            elif local == _ISSUER_INSTALLMENT_BALANCE_NAMES.get(issuer):
+                reasons.add(_INSTALLMENT_BALANCE_UNCERTAINTY)
+    return tuple(sorted(reasons))
 
 
 def _debt_metric(
@@ -890,15 +911,19 @@ def _debt_metric(
         return lower_bound, (*mixed_failure, REPORTED_DEBT_LOWER_BOUND)
     reported_debt = _sum_metric(rows, _TAGS["debt_components"])
     if reported_debt is not None:
-        if accounting_standard == "Japan GAAP" and _unresolved_issuer_lease_balance(
-            statement_rows,
-            selected_contexts=selected_contexts,
-            ticker=ticker,
-            basis=basis,
-        ):
+        uncertainties = (
+            _unresolved_additional_debt_balances(
+                statement_rows,
+                selected_contexts=selected_contexts,
+                ticker=ticker,
+                basis=basis,
+            )
+            if accounting_standard == "Japan GAAP"
+            else ()
+        )
+        if uncertainties:
             # Only withdraw the assertion of complete debt. Never add an
-            # uninterpreted issuer extension, even if the name looks standard.
-            reason = ("unresolved_issuer_lease_balance",)
+            # uninterpreted issuer extension or the gross installment amount.
             debt_tags = _TAGS["debt_components"]
             facts = [row for row in rows if _row_element(row) in debt_tags]
             known_amounts = _metric_values(facts, debt_tags).values()
@@ -915,8 +940,8 @@ def _debt_metric(
                     amount is None or not isfinite(amount) or amount < 0 for amount in known_amounts
                 )
             ):
-                return None, reason
-            return reported_debt, (*reason, REPORTED_DEBT_LOWER_BOUND)
+                return None, uncertainties
+            return reported_debt, (*uncertainties, REPORTED_DEBT_LOWER_BOUND)
         return reported_debt, ()
     if accounting_standard != "Japan GAAP":
         return None, ()
