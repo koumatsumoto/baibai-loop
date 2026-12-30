@@ -70,7 +70,11 @@ describe('Dashboard valuation display', () => {
     }))
     const trigger = (label: string) => new RegExp(`<button[^>]*aria-label="${label}の説明"[^>]*class="[^"]*size-11[^"]*"[^>]*>`)
     expect(allocation).toMatch(new RegExp(`justify-between[^>]*>[\\s\\S]*>資産と損益</div>${trigger('資産と損益').source}`))
-    expect(holdings(false)).toMatch(new RegExp(`flex min-w-0 flex-1 flex-wrap[^>]*>[\\s\\S]*>保有銘柄</div>[\\s\\S]*0 銘柄[\\s\\S]*評価損益 合計[\\s\\S]*123,456,789[\\s\\S]*</div></div>${trigger('保有銘柄').source}`))
+    const holdingHtml = holdings(false)
+    expect(holdingHtml).not.toContain('集中度警告は記録済みの銘柄・業種・共通要因に基づき、警告がなくても分散を保証しません。')
+    const holdingHint = captureHint.mock.calls.findLast(([props]) => props['aria-label'] === '保有銘柄の説明')?.[0]
+    expect(renderToStaticMarkup(holdingHint.children)).toContain('集中度警告は記録済みの銘柄・業種・共通要因に基づき、警告がなくても分散を保証しません。')
+    expect(holdingHtml).toMatch(new RegExp(`flex min-w-0 flex-1 flex-wrap[^>]*>[\\s\\S]*>保有銘柄</div>[\\s\\S]*0 銘柄[\\s\\S]*評価損益 合計[\\s\\S]*123,456,789[\\s\\S]*</div></div>${trigger('保有銘柄').source}`))
     expect(pending).toMatch(new RegExp(`>注文状況</div>[\\s\\S]*0 件</span></div>${trigger('注文状況').source}`))
     expect(holdings(true)).toContain('台帳上の保有記録')
     expect(holdings(true)).toContain('保有銘柄・株数は未照合です。')
@@ -245,6 +249,8 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toContain('台帳開始以来')
     expect(html).not.toContain('記録済みの売却損益の合計')
     const scope = captureHint.mock.calls.findLast(([props]) => props['aria-label'] === '資産と損益の説明')?.[0]
+    expect(html).not.toContain('総資産は台帳上の保有株式の時価・現金・買付予約額の合計です。')
+    expect(renderToStaticMarkup(scope.children)).toContain('総資産は台帳上の保有株式の時価・現金・買付予約額の合計です。')
     expect(renderToStaticMarkup(scope.children)).toContain('累積確定損益は記録済みの売却損益の合計で、税・手数料控除前です。税務上の損益とは異なります。')
     expect(html).not.toContain('配分データなし')
     expect(html).not.toContain('未評価')
