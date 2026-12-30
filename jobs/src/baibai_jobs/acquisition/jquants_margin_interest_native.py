@@ -107,12 +107,14 @@ def build_parser() -> argparse.ArgumentParser:
         prog="baibai-jobs jquants-margin-interest-native", description=__doc__
     )
     parser.add_argument(
-        "command", choices=("initialize", "plan", "acquire", "resume", "commit-work")
+        "command", choices=("initialize", "plan", "acquire", "resume", "commit-work", "read")
     )
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--asof", type=date.fromisoformat)
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
+    parser.add_argument("--code", help="read: 原本の5文字銘柄コード")
+    parser.add_argument("--balance-date", type=date.fromisoformat, help="read: 指定残高日")
     parser.add_argument(
         "--force", action="store_true", help="明示した有限区間の充足済み日も再取得する"
     )
@@ -122,6 +124,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "read":
+        if args.code is None or args.balance_date is None:
+            parser.error("read requires --code and --balance-date")
+        if args.asof is not None or args.start is not None or args.end is not None or args.force:
+            parser.error("read does not use acquisition options")
+    elif args.code is not None or args.balance_date is not None:
+        parser.error("--code and --balance-date are only for read")
     if args.command in {"initialize", "resume"}:
         return native_main(
             argv,
@@ -139,6 +148,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         ) as store:
             owner = MarginInterestL1(store, args.directory)
+            if args.command == "read":
+                assert args.balance_date is not None
+                assert args.code is not None
+                result = owner.read_code(
+                    day=args.balance_date, code=args.code, evaluated_at=datetime.now(UTC)
+                )
+                print(json.dumps(result, sort_keys=True))
+                return int(result["status"] in {"unavailable", "unresolved"})
             if args.command == "commit-work":
                 # Reuse the acquisition's exact calendar and requested scope. Replaying
                 # identities is not evidence that a daily empty or an unattempted day is fulfilled.

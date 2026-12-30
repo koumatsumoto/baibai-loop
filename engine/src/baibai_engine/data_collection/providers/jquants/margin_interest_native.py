@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Sequence
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -13,6 +14,7 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayContract,
     FullDayL1,
     read_full_day_requests,
+    require_visible_full_day_scopes,
 )
 from baibai_engine.data_collection.providers.jquants.market_rules import (
     ALL_ISSUES_DAILY_FIRST_BALANCE_DATE,
@@ -75,6 +77,53 @@ class FixedMarginInterestL1(FixedFullDayL1):
 
 class MarginInterestL1(FullDayL1[MarginInterestAttempt, FixedMarginInterestL1]):
     fixed_type = FixedMarginInterestL1
+
+    def read_code(self, *, day: date, code: str, evaluated_at: datetime) -> dict[str, Any]:
+        """Read one code from the currently adopted original, not a historical replay."""
+        if re.fullmatch(r"[0-9A-Z]{5}", code) is None:
+            raise ValueError("margin interest requires the exact five-character native code")
+        fixed = self.fixed()
+        value = fixed.value()
+        scope = value["scopes"].get(day.isoformat(), {})
+        require_visible_full_day_scopes([scope], evaluated_at)
+        result = {
+            "code": code,
+            "balance_date": day.isoformat(),
+            "head_sha256": fixed.content_id,
+            "confirmed_at": scope.get("confirmed_at"),
+            "record_count": scope.get("record_count"),
+            "record": None,
+        }
+        if scope.get("failure") or scope.get("held"):
+            return {**result, "status": "unresolved"}
+        if not (identity := scope.get("adopted")):
+            return {**result, "status": "unavailable"}
+
+        (item,) = fixed.requests(self.store, days=[day])
+        request = item.request
+        if (
+            item.request_id != identity
+            or request is None
+            or item.error is not None
+            or request.source != "margin_interest"
+            or set(request.params) != {"date"}
+            or date.fromisoformat(request.params["date"]) != day
+        ):
+            raise ValueError("margin original differs from its adopted balance day")
+        rows = request.records()
+        if len(rows) != scope["record_count"]:
+            raise ValueError("margin original differs from its adopted record count")
+        matches = [row for row in rows if row.get("Code") == code]
+        if len(matches) > 1 or (matches and date.fromisoformat(matches[0]["Date"]) != day):
+            raise ValueError("margin original code is ambiguous or differs from its balance day")
+        return {
+            **result,
+            "status": "observed" if matches else "not_observed",
+            "receipt_id": identity,
+            "pack_sha256": value["receipts"][identity]["pack"],
+            "received_at": item.last_received_at.isoformat() if item.last_received_at else None,
+            "record": matches[0] if matches else None,
+        }
 
 
 def balance_calendar_end(end: date) -> date:

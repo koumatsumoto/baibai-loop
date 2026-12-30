@@ -516,6 +516,96 @@ def test_saved_input_future_time_and_corrupt_pack_fail_closed(tmp_path):
     assert not (tmp_path / "bad.sqlite").exists()
 
 
+def test_read_code_returns_only_adopted_original_without_provider_or_writes(
+    tmp_path, monkeypatch, capsys
+):
+    from baibai_jobs.acquisition import jquants_margin_interest_native as module
+
+    store = MemoryR2Store()
+    owner = MarginInterestL1(store, tmp_path / "work")
+    owner.initialize()
+    other_day = DAY + timedelta(days=3)
+    row = {**records()[0], "Code": "70790", "ShrtVol": 0, "LongVal": None}
+    other_row = {**records()[0], "Code": "13010"}
+    rows = [row, other_row]
+    owner.commit([attempt("first", rows=rows)])
+    owner.commit([attempt("other", day=other_day)])
+    owner.commit([attempt("equal", rows=rows, at=AT + timedelta(hours=1))])
+    fixed = owner.fixed()
+    pack = fixed.value()["receipts"]["first"]["pack"]
+    store.get_keys.clear()
+    store.put_keys.clear()
+    monkeypatch.setattr(module, "Boto3R2Store", lambda **_: store)
+    monkeypatch.setattr(module, "CalendarL1", lambda *a, **kw: pytest.fail("calendar read"))
+    monkeypatch.setattr(module, "JQuantsHTTP", lambda *a, **kw: pytest.fail("provider request"))
+    args = ["read", "--directory", str(owner.directory), "--balance-date", DAY.isoformat()]
+    assert module.main([*args, "--code", "70790"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "observed",
+        "code": "70790",
+        "balance_date": DAY.isoformat(),
+        "head_sha256": fixed.content_id,
+        "receipt_id": "first",
+        "pack_sha256": pack,
+        "received_at": AT.isoformat(),
+        "confirmed_at": (AT + timedelta(hours=1)).isoformat(),
+        "record_count": 2,
+        "record": row,
+    }
+    assert store.get_keys == [HEAD_KEY, f"{PREFIX}packs/{pack}.json.gz"]
+    assert not store.put_keys
+    assert not store.delete_keys
+    store.get_keys.clear()
+    assert module.main([*args, "--code", "701A0"]) == 0
+    absent = json.loads(capsys.readouterr().out)
+    assert absent["status"] == "not_observed"
+    assert absent["record"] is None
+    assert absent["receipt_id"] == "first"
+    assert absent["record_count"] == 2
+    assert store.get_keys == [HEAD_KEY, f"{PREFIX}packs/{pack}.json.gz"]
+    assert not store.put_keys
+    assert not store.delete_keys
+
+
+def test_read_code_distinguishes_unresolved_and_missing_without_reading_old_receipt(
+    tmp_path, monkeypatch, capsys
+):
+    from baibai_jobs.acquisition import jquants_margin_interest_native as module
+
+    store = MemoryR2Store()
+    owner = MarginInterestL1(store, tmp_path / "work")
+    owner.initialize()
+    owner.commit([attempt("old"), attempt("failed", partial=True, at=AT + timedelta(hours=1))])
+    empty_day = DAY + timedelta(days=3)
+    owner.commit([attempt("empty", day=empty_day, rows=[])])
+    monkeypatch.setattr(module, "Boto3R2Store", lambda **_: store)
+    args = ["read", "--directory", str(owner.directory), "--code", "13010", "--balance-date"]
+    store.get_keys.clear()
+    store.put_keys.clear()
+    assert module.main([*args, DAY.isoformat()]) == 1
+    unresolved = json.loads(capsys.readouterr().out)
+    assert unresolved["status"] == "unresolved"
+    assert unresolved["record"] is None
+    assert store.get_keys == [HEAD_KEY]
+    store.get_keys.clear()
+    assert module.main([*args, (DAY + timedelta(days=1)).isoformat()]) == 1
+    missing = json.loads(capsys.readouterr().out)
+    assert missing["status"] == "unavailable"
+    assert missing["record"] is None
+    assert missing["record_count"] is None
+    assert store.get_keys == [HEAD_KEY]
+    assert module.main([*args, empty_day.isoformat()]) == 0
+    empty = json.loads(capsys.readouterr().out)
+    assert empty["status"] == "not_observed"
+    assert empty["record"] is None
+    assert empty["record_count"] == 0
+    assert empty["receipt_id"] == "empty"
+    assert not store.put_keys
+    assert not store.delete_keys
+    with pytest.raises(ValueError, match="five-character"):
+        owner.read_code(day=DAY, code="1301", evaluated_at=AT)
+
+
 @pytest.mark.parametrize("day", [DAY, date(2026, 9, 18)])
 def test_commit_work_never_calls_empty_balance_success_and_uses_saved_calendar(
     tmp_path, monkeypatch, capsys, day
