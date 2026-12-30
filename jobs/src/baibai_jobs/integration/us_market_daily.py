@@ -462,7 +462,7 @@ def _advance_sec_filings(
         status = "current_sec_identity_unavailable"
     else:
         status = "checked"
-    counts = Counter(result.outcomes.values())
+    counts: Counter[str] = Counter(result.outcomes.values())
     missing_facts = counts.pop("companyfacts_unavailable", 0)
     report: dict[str, object] = {
         "status": status,
