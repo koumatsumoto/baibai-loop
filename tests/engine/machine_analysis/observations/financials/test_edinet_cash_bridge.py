@@ -1929,19 +1929,20 @@ def _sbc_fact(context, amount, *, concept=_SBC):
     }
 
 
+@pytest.mark.parametrize("end", ["2027-04-30", "2026-10-31"])
 def test_interim_only_research_keeps_current_facts_without_a_comparable_period(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, end
 ):
     # No annual original or prior comparable dates: a first consolidated
     # period is still an independently useful current observation.
     store, lists, native = native_edinet_store(tmp_path, monkeypatch)
-    start, end = "2026-05-01", "2027-04-30"
+    start = "2026-05-01"
     raw = body(
         False,
         standard="Japan GAAP",
         basis="consolidated",
         deis={
-            "CurrentFiscalYearEndDate": end,
+            "CurrentFiscalYearEndDate": "2027-04-30",
             "TypeOfCurrentPeriod": "HY",
             "PreviousFiscalYearStartDate": "",
             "ComparativePeriodEndDate": "",
@@ -2058,6 +2059,8 @@ def test_interim_only_research_keeps_current_facts_without_a_comparable_period(
     raw_only = json.loads(capsys.readouterr().out)
     fields = raw_only.pop("reported_edinet_source_fields")
     assert raw_only == before
+    assert fields["filing_fiscal_period"] == {"start": start, "end": end}
+    assert fields["reported_current_period_end"] == "2026-10-31"
     assert fields["fields"][0]["rows"][0]["raw_value"] == "43000000"
     assert len(reads) == len(decodes) == 1
     reads.clear()
@@ -2069,6 +2072,87 @@ def test_interim_only_research_keeps_current_facts_without_a_comparable_period(
     assert both == after
     assert len(reads) == len(decodes) == 1
     assert db.read_bytes() == db_before
+
+
+@pytest.mark.parametrize(
+    ("metadata_end", "deis", "document_type", "accepted"),
+    [
+        ("2026-09-30", {}, "160", True),
+        ("2027-03-31", {}, "160", True),
+        ("2026-09-29", {}, "160", False),
+        ("2026-09-30", {"TypeOfCurrentPeriod": ""}, "160", False),
+        ("2026-09-30", {"TypeOfCurrentPeriod": "FY"}, "160", False),
+        ("2026-09-30", {"TypeOfCurrentPeriod": None}, "160", False),
+        ("2026-09-30", {"CurrentPeriodEndDate": ""}, "160", False),
+        ("2026-09-30", {"CurrentPeriodEndDate": "20260930"}, "160", False),
+        ("2026-09-30", {"CurrentPeriodEndDate": "2026-09-29"}, "160", False),
+        ("2026-09-30", {"CurrentFiscalYearEndDate": ""}, "160", False),
+        ("2026-09-30", {"CurrentFiscalYearEndDate": "2026-09-30"}, "160", False),
+        ("2026-09-30", {"CurrentFiscalYearStartDate": "2026-04-02"}, "160", False),
+        ("2026-09-30", {"AmendmentFlag": "true"}, "160", False),
+        ("2026-09-30", {"TypeOfCurrentPeriod": "FY"}, "120", False),
+        ("2026-12-07", {"CurrentPeriodEndDate": "2026-12-07"}, "160", False),
+    ],
+)
+def test_actual_interim_metadata_endpoint_keeps_same_reported_eps_cells(
+    tmp_path, monkeypatch, metadata_end, deis, document_type, accepted
+):
+    # Retained 6370 S100ZCPQ reported dates and EPS values, reduced fixture
+    # archive, filing selection and clocks are synthetic. Do not sum or use
+    # these per-share amounts as the L2 annual earnings denominator.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    continuing = "jpigp_cor:ContinuingOperationsBasicEarningsLossPerShareIFRS"
+    discontinued = "jpigp_cor:DiscontinuedOperationsBasicEarningsLossPerShareIFRS"
+    values = (
+        (continuing, "InterimDuration", "34.65"),
+        (continuing, "Prior1InterimDuration", "161.02"),
+        (discontinued, "InterimDuration", "34.06"),
+        (discontinued, "Prior1InterimDuration", "-5.12"),
+    )
+    fields = {
+        "SecurityCode": "63700",
+        "EDINETCode": "E01573",
+        "CurrentFiscalYearStartDate": "2026-04-01",
+        "CurrentFiscalYearEndDate": "2027-03-31",
+        "CurrentPeriodEndDate": "2026-09-30",
+        "TypeOfCurrentPeriod": "HY",
+        "AmendmentFlag": "false",
+        **deis,
+    }
+    raw = body(
+        False,
+        standard="IFRS",
+        basis="consolidated",
+        deis={key: value for key, value in fields.items() if value is not None},
+        extra_rows=[
+            (concept, context, "JPYPerShares", value) for concept, context, value in values
+        ],
+    )
+    item = NativeArchive.from_response(H, 5, EdinetResponse(AT, raw))
+    archives = native.publish((item,))
+    result = owner.read_selected_edinet_fields(
+        "6370",
+        owner.SelectedEdinetResearchReader(archives, H),
+        doc_id=H,
+        document_type=document_type,
+        submitted_at=AT - timedelta(days=5),
+        expected_period=(date(2026, 4, 1), date.fromisoformat(metadata_end)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=tuple((concept, context) for concept, context, _ in values),
+        pinned_source=Filing(
+            doc_id=H, sha256=item.metadata.sha256, submitted_at=AT - timedelta(days=5)
+        ),
+    )
+    if not accepted:
+        assert result is None
+        return
+    assert result is not None
+    assert result["filing_fiscal_period"] == {"start": "2026-04-01", "end": metadata_end}
+    assert result["reported_current_period_end"] == "2026-09-30"
+    assert [field["rows"] for field in result["fields"]] == [
+        [{"raw_value": value, "unit_id": "JPYPerShares"}] for _, _, value in values
+    ]
 
 
 @pytest.mark.parametrize(
@@ -4015,6 +4099,7 @@ def test_post_period_note_scope_and_cash_arithmetic_are_independent(tmp_path, mo
     "case",
     [
         "exact",
+        "interim_metadata_end",
         "pair_missing",
         "period_mismatch",
         "bad_pair_sha",
@@ -4084,6 +4169,10 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
     selected_doc = H if case != "wrong_model_doc" else FY
+    metadata_end = {
+        "period_mismatch": "2027-04-29",
+        "interim_metadata_end": "2026-10-31",
+    }.get(case, "2027-04-30")
     financial = GeneratedModel(
         model_id="company_financials",
         subject="1234",
@@ -4105,7 +4194,7 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
                     "consolidation_basis": "consolidated",
                     "filing_fiscal_period": {
                         "start": "2026-05-01",
-                        "end": "2027-04-29" if case == "period_mismatch" else "2027-04-30",
+                        "end": metadata_end,
                     },
                 },
             }
@@ -4181,6 +4270,7 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
     fields = combined.pop("reported_edinet_source_fields")
     if case in {
         "exact",
+        "interim_metadata_end",
         "pair_missing",
         "bad_annual_sha",
         "wrong_annual_issuer",
@@ -4230,7 +4320,7 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
             }
         ]
         assert fields["reported_current_period_end"] == "2026-10-31"
-        assert fields["filing_fiscal_period"]["end"] == "2027-04-30"
+        assert fields["filing_fiscal_period"]["end"] == metadata_end
         assert fields["source"]["sha256"] == real_pair.interim.sha256
         assert len(reads) == (1 if case in {"pair_missing", "bad_annual_sha"} else 2)
         assert len(decodes) == (
@@ -4282,7 +4372,7 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
     assert current == fields
     assert reads == combined_reads
     assert len(decodes) == combined_decodes
-    if case == "exact":
+    if case in {"exact", "interim_metadata_end"}:
         assert annual["source"]["sha256"] == real_pair.annual.sha256
         assert annual["source"]["doc_id"] == real_pair.annual.doc_id
         assert annual["filing_fiscal_period"] == {"start": "2025-05-01", "end": "2026-04-30"}

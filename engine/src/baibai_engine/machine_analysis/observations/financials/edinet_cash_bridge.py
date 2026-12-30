@@ -189,10 +189,16 @@ def read_selected_edinet_fields(
         or dei("WhetherConsolidatedFinancialStatementsArePrepared")
         != ("true" if basis == "consolidated" else "false")
         or dei("CurrentFiscalYearStartDate") != expected_period[0].isoformat()
-        or dei("CurrentFiscalYearEndDate") != expected_period[1].isoformat()
         or not expected_period[0] < expected_period[1]
         or expected_period[0] >= submitted_at.astimezone(JST).date()
     ):
+        return None
+    fiscal_end_text = dei("CurrentFiscalYearEndDate")
+    try:
+        fiscal_end = date.fromisoformat(fiscal_end_text or "")
+    except ValueError:
+        return None
+    if fiscal_end_text != fiscal_end.isoformat() or expected_period[0] >= fiscal_end:
         return None
     period_kind = dei("TypeOfCurrentPeriod")
     current_end_text = dei("CurrentPeriodEndDate")
@@ -221,15 +227,25 @@ def read_selected_edinet_fields(
         if (
             not expected_period[0]
             < current_end
-            <= min(expected_period[1], submitted_at.astimezone(JST).date())
-            or (document_type == "120" and current_end != expected_period[1])
-            or (document_type == "160" and current_end == expected_period[1])
+            <= min(fiscal_end, submitted_at.astimezone(JST).date())
+            or (document_type == "120" and current_end != fiscal_end)
+            or (document_type == "160" and current_end == fiscal_end)
         ):
             return None
     elif document_type == "120" and expected_period[1] > submitted_at.astimezone(JST).date():
         return None
     else:
         current_end = None
+    # A selected half-year's filing metadata can end at its actual interim
+    # date (e.g. S100ZCPQ), not at the fiscal year end. Admit that alternate
+    # endpoint only when the original explicitly identifies the same HY date.
+    if fiscal_end != expected_period[1] and (
+        document_type != "160"
+        or period_kind != "HY"
+        or current_end != expected_period[1]
+        or current_end_text != expected_period[1].isoformat()
+    ):
+        return None
     columns = {
         "値": "raw_value",
         "ユニットID": "unit_id",
