@@ -482,6 +482,13 @@ _GRANT_CASH_CONCEPTS = (
 )
 
 
+# Reported operating-CF adjustments for investment activity, not gross cash receipts.
+_OPERATING_INVESTMENT_ADJUSTMENT_CONCEPTS = (
+    "jppfs_cor:DecreaseIncreaseInInvestmentSecuritiesForSaleOpeCF",
+    "jppfs_cor:LossGainOnInvestmentsInPartnershipOpeCF",
+)
+
+
 # Explicit capital allocation lines from retained type=5 statements. Unlike
 # equipment acquisition, these are distinct investing/financing cash flows.
 # Keep each reported amount per period; do not infer refinancing, recurring
@@ -714,6 +721,7 @@ class Period(BaseModel):
     reported_financing_cash_amounts: dict[str, int]
     reported_share_based_compensation_amounts: dict[str, int]
     reported_grant_cash_amounts: dict[str, int]
+    reported_operating_investment_adjustment_amounts: dict[str, int]
 
 
 def _cash_detail(concept: str, amount: int) -> dict[str, object]:
@@ -759,6 +767,7 @@ def _period_payload(period: Period) -> dict[str, object]:
                 "reported_financing_cash_amounts",
                 "reported_share_based_compensation_amounts",
                 "reported_grant_cash_amounts",
+                "reported_operating_investment_adjustment_amounts",
             },
         ),
         "reported_cash_facts": [
@@ -850,6 +859,18 @@ def _period_payload(period: Period) -> dict[str, object]:
                 )
             }
             if period.reported_grant_cash_amounts
+            else {}
+        ),
+        **(
+            {
+                "reported_operating_investment_adjustment_facts": _reported_line_details(
+                    period.reported_operating_investment_adjustment_amounts,
+                    period.context,
+                    "reported_operating_investment_adjustment_not_cash_receipt_or_ttm",
+                    role="operating",
+                )
+            }
+            if period.reported_operating_investment_adjustment_amounts
             else {}
         ),
         **(
@@ -982,6 +1003,11 @@ def _periods(
             )
             if standard == "Japan GAAP"
             else {},
+            reported_operating_investment_adjustment_amounts=exact_jpy_amounts(
+                rows, _OPERATING_INVESTMENT_ADJUSTMENT_CONCEPTS, context, _integer_amount
+            )
+            if standard == "Japan GAAP" and amounts["operating_cash_flow"] is not None
+            else {},
         )
 
     bounds = None
@@ -1076,6 +1102,7 @@ def _periods(
                         prior.reported_financing_cash_amounts,
                         prior.reported_share_based_compensation_amounts,
                         prior.reported_grant_cash_amounts,
+                        prior.reported_operating_investment_adjustment_amounts,
                     )
                 )
             )

@@ -6199,3 +6199,219 @@ def test_investment_in_capital_conflicts_do_not_infer_an_amount_or_erase_other_r
     values = {r["source_concept"]: r["amount_jpy"] for r in facts}
     assert values == ({get: 10} if expected is None else {pay: expected, get: 10})
     assert result["arithmetic_fcf"] == 115
+
+
+_OPERATING_INVESTMENT_SECURITIES = "jppfs_cor:DecreaseIncreaseInInvestmentSecuritiesForSaleOpeCF"
+_INVESTMENT_PARTNERSHIP_RESULT = "jppfs_cor:LossGainOnInvestmentsInPartnershipOpeCF"
+_OPERATING_INVESTMENT_FACTS_KEY = "reported_operating_investment_adjustment_facts"
+
+
+def _operating_investment_fact(concept, context, amount):
+    return {
+        "source_concept": concept,
+        "source_context": context,
+        "amount_jpy": amount,
+        "role": "operating",
+        "read_semantics": "reported_operating_investment_adjustment_not_cash_receipt_or_ttm",
+    }
+
+
+@pytest.mark.parametrize(
+    ("ticker", "issuer", "doc_id", "start", "end", "submission", "current", "prior"),
+    [
+        (
+            "4495",
+            "E35578",
+            "S100Z39X",
+            date(2025, 7, 1),
+            date(2026, 6, 30),
+            datetime(2026, 9, 25, tzinfo=UTC),
+            (72_612_000, 19_687_000),
+            (49_087_000, 17_696_000),
+        ),
+        (
+            "3668",
+            "E27062",
+            "S100ZOB7",
+            date(2025, 10, 1),
+            date(2026, 9, 30),
+            datetime(2026, 12, 16, tzinfo=UTC),
+            (915_000_000, None),
+            (747_000_000, None),
+        ),
+        (
+            "3300",
+            "E30880",
+            "S100Z3CP",
+            date(2025, 7, 1),
+            date(2026, 6, 30),
+            datetime(2026, 9, 24, tzinfo=UTC),
+            (82_125_000, -5_906_000),
+            (-42_071_000, -8_847_000),
+        ),
+    ],
+)
+def test_actual_operating_investment_adjustments_are_period_evidence(
+    tmp_path,
+    monkeypatch,
+    ticker,
+    issuer,
+    doc_id,
+    start,
+    end,
+    submission,
+    current,
+    prior,
+):
+    # Exact retained Type5 adjustment amounts only; supporting CFO, dates of
+    # receipt/submission and other fixture facts are synthetic.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    receipt = datetime(2026, 12, 30, tzinfo=UTC)
+    concepts = (_OPERATING_INVESTMENT_SECURITIES, _INVESTMENT_PARTNERSHIP_RESULT)
+    current_context, prior_context = "CurrentYearDuration", "Prior1YearDuration"
+    extra = [
+        (
+            "jppfs_cor:NetCashProvidedByUsedInOperatingActivities",
+            prior_context,
+            "JPY",
+            "50",
+        ),
+    ]
+    expected = []
+    for context, amounts in ((current_context, current), (prior_context, prior)):
+        pairs = {
+            concept: amount
+            for concept, amount in zip(concepts, amounts, strict=True)
+            if amount is not None
+        }
+        extra.extend((concept, context, "JPY", str(amount)) for concept, amount in pairs.items())
+        expected.append(
+            [
+                _operating_investment_fact(concept, context, amount)
+                for concept, amount in pairs.items()
+            ]
+        )
+    raw = body(
+        True,
+        standard="Japan GAAP",
+        basis="consolidated",
+        deis={
+            "EDINETCode": issuer,
+            "SecurityCode": ticker + "0",
+            "CurrentFiscalYearStartDate": start.isoformat(),
+            "CurrentFiscalYearEndDate": end.isoformat(),
+            "PreviousFiscalYearStartDate": start.replace(year=start.year - 1).isoformat(),
+            "PreviousFiscalYearEndDate": end.replace(year=end.year - 1).isoformat(),
+        },
+        extra_rows=extra,
+    )
+    original = NativeArchive.from_response(doc_id, 5, EdinetResponse(receipt, raw))
+    archives = native.publish([original])
+
+    def read():
+        return owner.read_annual_cash_research(
+            ticker,
+            archives,
+            doc_id=doc_id,
+            submitted_at=submission,
+            expected_period=(start, end),
+            basis="consolidated",
+            cutoff=receipt,
+        )
+
+    result = read()
+    assert result is not None
+    for period, wanted in zip(("period", "comparative_annual"), expected, strict=True):
+        assert result[period].pop(_OPERATING_INVESTMENT_FACTS_KEY) == wanted
+    with monkeypatch.context() as old:
+        old.setattr(owner, "_OPERATING_INVESTMENT_ADJUSTMENT_CONCEPTS", ())
+        assert result == read()
+
+
+@pytest.mark.parametrize("standard", ["Japan GAAP", "IFRS"])
+@pytest.mark.parametrize("basis", ["consolidated", "non_consolidated"])
+@pytest.mark.parametrize("prior_cfo", ["－", "50"])
+def test_operating_investment_adjustments_keep_exact_scope_and_prior_cfo(
+    tmp_path, monkeypatch, standard, basis, prior_cfo
+):
+    securities, partnership = (
+        _OPERATING_INVESTMENT_SECURITIES,
+        _INVESTMENT_PARTNERSHIP_RESULT,
+    )
+    suffix = "_NonConsolidatedMember" if basis == "non_consolidated" else ""
+    opposite = "" if suffix else "_NonConsolidatedMember"
+    current, prior = "InterimDuration" + suffix, "Prior1InterimDuration" + suffix
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis=basis,
+        prior=(prior_cfo, "-7", "-3"),
+        extra_rows=[
+            (securities, current, "JPY", "0"),
+            (securities, current, "JPY", "0"),
+            (partnership, current, "JPY", "-5"),
+            (securities, prior, "JPY", "17"),
+            (partnership, prior, "JPY", "18"),
+            (securities, "InterimDuration" + opposite, "JPY", "999"),
+            (partnership, "InterimInstant" + suffix, "JPY", "999"),
+            (partnership, "InterimDuration_SegmentMember" + suffix, "JPY", "999"),
+            ("issuer:LossGainOnInvestmentsInPartnershipOpeCF", current, "JPY", "999"),
+            ("jppfs_cor:PaymentsForInvestmentsInCapitalInvCF", current, "JPY", "-9"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis=basis, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == (None if prior_cfo == "－" else 115)
+    periods = result["periods"]
+    assert _OPERATING_INVESTMENT_FACTS_KEY not in periods["annual"]
+    if standard == "Japan GAAP" and prior_cfo == "50":
+        assert periods["comparative_interim"].pop(_OPERATING_INVESTMENT_FACTS_KEY) == [
+            _operating_investment_fact(securities, prior, 17),
+            _operating_investment_fact(partnership, prior, 18),
+        ]
+    else:
+        assert _OPERATING_INVESTMENT_FACTS_KEY not in periods["comparative_interim"]
+    if standard == "Japan GAAP":
+        assert periods["interim"].pop(_OPERATING_INVESTMENT_FACTS_KEY) == [
+            _operating_investment_fact(securities, current, 0),
+            _operating_investment_fact(partnership, current, -5),
+        ]
+    else:
+        assert _OPERATING_INVESTMENT_FACTS_KEY not in periods["interim"]
+    assert result["reported_cash_ttm_evidence"] == []
+    with monkeypatch.context() as old:
+        old.setattr(owner, "_OPERATING_INVESTMENT_ADJUSTMENT_CONCEPTS", ())
+        assert result == read_cash_bridge(
+            "1234", select()["1234"], archives, basis=basis, cutoff=AT
+        )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [(("JPY", "7"), ("JPY", "8")), (("JPY", "7"), ("USD", "7")), (("JPY", "－"),)],
+)
+def test_operating_investment_conflict_keeps_other_reported_adjustment(
+    tmp_path, monkeypatch, invalid
+):
+    securities, partnership = (
+        _OPERATING_INVESTMENT_SECURITIES,
+        _INVESTMENT_PARTNERSHIP_RESULT,
+    )
+    context = "InterimDuration"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        extra_rows=[
+            *[(securities, context, unit, value) for unit, value in invalid],
+            (partnership, context, "JPY", "9"),
+        ],
+    )
+    result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
+    assert result["periods"]["interim"][_OPERATING_INVESTMENT_FACTS_KEY] == [
+        _operating_investment_fact(partnership, context, 9)
+    ]
