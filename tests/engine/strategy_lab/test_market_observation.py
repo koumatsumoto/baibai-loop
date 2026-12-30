@@ -135,7 +135,9 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     assert economic_copy.read_bytes() == before
     assert snapshot.existing_housing_volume is None
     assert snapshot.renovation_orders is None
+    assert snapshot.us_bank_delinquency is None
     assert "renovation_orders" not in snapshot.model_dump(mode="json")
+    assert "us_bank_delinquency" not in snapshot.model_dump(mode="json")
     consumption, call, jgb = snapshot.series
     assert snapshot.household_consumption is None
     assert [point.observed_at for point in consumption.points] == [
@@ -928,3 +930,154 @@ def test_renovation_orders_cannot_use_a_different_unit_or_category(economic_copy
         )
     with pytest.raises(ValueError, match="renovation orders native series identity differs"):
         read_market_observation(economic_copy, as_of=AS_OF)
+
+
+# Current official quarterly rows, with the two actual source receipt clocks.
+_DELINQUENCY_ROWS = (
+    (
+        "fred-drblacbs",
+        "DRBLACBS",
+        datetime(2026, 12, 30, 3, 4, 48, 737544, tzinfo=UTC),
+        ("1.27", "1.29", "1.29", "1.33", "1.34", "1.33", "1.28", "1.27"),
+        -0.06,
+    ),
+    (
+        "fred-drcclacbs",
+        "DRCCLACBS",
+        datetime(2026, 12, 30, 3, 12, 29, 51093, tzinfo=UTC),
+        ("3.08", "3.05", "3.04", "2.98", "2.94", "2.91", "2.85", "2.83"),
+        -0.15,
+    ),
+)
+_CREDIT_AS_OF = date(2026, 12, 30)
+
+
+def _put_credit(connection, source_id, code, day, value, *, receipt):
+    store_snapshot(
+        connection,
+        source_id=source_id,
+        observed_at=day,
+        fetched_at=receipt,
+        records=[{"observation_date": day.isoformat(), code: value}],
+    )
+
+
+def test_us_bank_delinquency_fixed_quarters_receipts_and_old_artifact(economic_copy):
+    from baibai_engine.data_collection.receipts.native_sources.store import open_connection
+    from baibai_engine.primitives.dates import add_months_clamped
+
+    previous = read_market_observation(economic_copy, as_of=_CREDIT_AS_OF)
+    assert previous.us_bank_delinquency is None
+    assert (
+        "us_bank_delinquency"
+        not in MarketObservation.model_json_schema(mode="serialization")["required"]
+    )
+    old_artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=previous
+    )
+    old_bytes = artifact_bytes(old_artifact)
+    assert b'"us_bank_delinquency"' not in old_bytes
+    assert artifact_bytes(decode_artifact(old_bytes)) == old_bytes
+    first = date(2024, 10, 1)
+    with closing(open_connection(economic_copy)) as connection, connection:
+        for source_id, code, receipt, values, _ in _DELINQUENCY_ROWS:
+            for i, value in enumerate(values):
+                _put_credit(
+                    connection,
+                    source_id,
+                    code,
+                    add_months_clamped(first, 3 * i),
+                    value,
+                    receipt=receipt,
+                )
+            # Older than the actual eight-quarter window and an incomplete current quarter.
+            _put_credit(connection, source_id, code, date(2024, 7, 1), "99", receipt=receipt)
+            _put_credit(connection, source_id, code, date(2026, 10, 1), "99", receipt=receipt)
+    before = economic_copy.read_bytes()
+    snapshot = read_market_observation(economic_copy, as_of=_CREDIT_AS_OF)
+    assert economic_copy.read_bytes() == before
+    assert snapshot.us_bank_delinquency is not None
+    assert snapshot.us_bank_delinquency.unit == "percent"
+    for item, (source_id, _, receipt, values, change) in zip(
+        snapshot.us_bank_delinquency.series, _DELINQUENCY_ROWS, strict=True
+    ):
+        assert item.series_id == source_id
+        assert item.year_on_year_pp == change
+        assert [point.value for point in item.points] == list(map(float, values))
+        assert [point.observed_at for point in item.points] == [
+            add_months_clamped(first, 3 * i) for i in range(8)
+        ]
+        assert [point.received_at for point in item.points] == [receipt] * 8
+        assert all(point in snapshot.all_points() for point in item.points)
+    assert snapshot.series == previous.series
+    assert snapshot.housing_starts == previous.housing_starts
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=snapshot
+    )
+    assert artifact.generation != old_artifact.generation
+    assert artifact.map == old_artifact.map
+    assert artifact.reviews == old_artifact.reviews
+    assert decode_artifact(artifact_bytes(artifact)) == artifact
+    latest_receipt = _DELINQUENCY_ROWS[1][2]
+    with pytest.raises(ValueError, match="precedes"):
+        publish_strategy_view(artifact, now=latest_receipt - timedelta(microseconds=1))
+    assert publish_strategy_view(artifact, now=latest_receipt).market_observation == snapshot
+
+
+def test_us_bank_delinquency_keeps_mixed_receipts_nulls_and_explicit_zero(tmp_path):
+    path = tmp_path / "credit.sqlite"
+    source, code, receipt, _, _ = _DELINQUENCY_ROWS[0]
+    second_source, second_code, second_receipt, _, _ = _DELINQUENCY_ROWS[1]
+    with closing(initialize_database(path)) as connection, connection:
+        _put_credit(
+            connection,
+            source,
+            code,
+            date(2025, 7, 1),
+            "1.33",
+            receipt=receipt - timedelta(days=1),
+        )
+        _put_credit(connection, source, code, date(2026, 1, 1), ".", receipt=receipt)
+        _put_credit(connection, source, code, date(2026, 4, 1), "", receipt=receipt)
+        _put_credit(connection, source, code, date(2026, 7, 1), "0", receipt=receipt)
+        # A future-received current version must not silently fall back to the earlier receipt.
+        _put_credit(
+            connection,
+            second_source,
+            second_code,
+            date(2026, 7, 1),
+            "2.83",
+            receipt=second_receipt,
+        )
+        _put_credit(
+            connection,
+            second_source,
+            second_code,
+            date(2026, 7, 1),
+            "2.9",
+            receipt=second_receipt + timedelta(days=1),
+        )
+    comparison = read_market_observation(path, as_of=_CREDIT_AS_OF).us_bank_delinquency
+    assert comparison is not None
+    first, second = comparison.series
+    assert [(p.observed_at, p.value) for p in first.points] == [
+        (date(2025, 7, 1), 1.33),
+        (date(2026, 7, 1), 0),
+    ]
+    assert first.year_on_year_pp is None
+    assert not second.points
+    assert second.year_on_year_pp is None
+    assert read_market_observation(path, as_of=date(2026, 12, 28)).us_bank_delinquency is None
+
+
+@pytest.mark.parametrize(
+    ("day", "amount"),
+    [(date(2026, 6, 1), "1"), (date(2026, 7, 1), "-1"), (date(2026, 7, 1), "101")],
+)
+def test_us_bank_delinquency_rejects_nonquarter_or_invalid_rate(tmp_path, day, amount):
+    path = tmp_path / "credit.sqlite"
+    source, code, receipt, _, _ = _DELINQUENCY_ROWS[0]
+    with closing(initialize_database(path)) as connection, connection:
+        _put_credit(connection, source, code, day, amount, receipt=receipt)
+    with pytest.raises(ValueError, match="quarterly percentages"):
+        read_market_observation(path, as_of=_CREDIT_AS_OF)
