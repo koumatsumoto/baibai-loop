@@ -77,11 +77,25 @@ class OneFactorAlternative(_Record):
 class CashRecoverySensitivity(_Record):
     """Flat depressed cash, then restored annual cash followed by mature growth."""
 
-    depressed_annual_owner_cash: _Nonnegative
+    depressed_annual_owner_cash: _Amount
     depressed_cash_assumption: NonEmptyStr
     depressed_years: Annotated[
         tuple[Annotated[int, Field(strict=True, gt=0)], ...], BeforeValidator(_tuple)
     ] = ()
+    temporary_cash_funding_assumption: NonEmptyStr | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def _temporary_loss(self) -> Self:
+        if self.depressed_annual_owner_cash < 0:
+            if self.temporary_cash_funding_assumption is None or not self.depressed_years:
+                raise ValueError(
+                    "temporary negative cash requires a funding assumption and finite years"
+                )
+        elif self.temporary_cash_funding_assumption is not None:
+            raise ValueError("temporary cash funding assumption requires negative depressed cash")
+        return self
 
 
 class FiniteGrowthSensitivity(_Record):
@@ -301,12 +315,22 @@ def _recovery_equity(
 
 
 def _allowable_depressed_years(
-    normal: Decimal, permanent: Decimal, rate: Decimal, required_equity: Decimal
+    normal: Decimal,
+    permanent: Decimal,
+    rate: Decimal,
+    required_equity: Decimal,
+    *,
+    temporary_loss: bool = False,
 ) -> dict[str, object]:
     # Distinguish a permanent-low endpoint that already suffices from a normal
     # endpoint that cannot meet the hurdle even with immediate recovery.
     if permanent >= required_equity:
-        state, limit, complete_years = "permanent_cash_meets_hurdle", None, None
+        state = (
+            "all_finite_depressed_years_meet_hurdle_if_funded"
+            if temporary_loss
+            else "permanent_cash_meets_hurdle"
+        )
+        limit, complete_years = None, None
     elif normal < required_equity:
         state, limit, complete_years = "even_immediate_recovery_misses_hurdle", None, None
     else:
@@ -344,13 +368,25 @@ def _cash_recovery(
     # Restore C in the first year after the flat low-cash period, then grow at g.
     # No catch-up for growth foregone during the depression.
     normal = terms.next_annual_owner_cash / spread + capital
+    # With temporary negative cash this endpoint is only the algebraic limit
+    # for the finite-duration hurdle, not a sustainable going-concern value.
     permanent = recovery.depressed_annual_owner_cash / rate + capital
+    temporary_loss = recovery.depressed_annual_owner_cash < 0
     discount = inputs.equity_discount
     discount_factor = (1 + discount.annual_fraction) ** years if discount is not None else None
 
     def case(depressed_years: int | None) -> dict[str, object]:
-        residual = _recovery_equity(normal, permanent, rate, depressed_years)
         result: dict[str, object] = {"depressed_years_after_horizon": depressed_years}
+        if temporary_loss:
+            if depressed_years is None:
+                result["unavailable_reason"] = "negative_cash_perpetuity_not_supported"
+                return result
+            # Nominal cumulative shortfall, not an additional valuation deduction
+            # or evidence that actual funding is sufficient.
+            result["nominal_temporary_cash_funding_need"] = _decimal(
+                -recovery.depressed_annual_owner_cash * depressed_years
+            )
+        residual = _recovery_equity(normal, permanent, rate, depressed_years)
         if residual < 0:
             # A negative residual is not a negative ordinary share price.
             result["unavailable_reason"] = "negative_residual_equity"
@@ -368,15 +404,22 @@ def _cash_recovery(
         "finite_depressed_cash_cases": [case(duration) for duration in recovery.depressed_years],
         "permanent_depressed_cash": case(None),
         "target_d0_return_duration_limit": _allowable_depressed_years(
-            normal, permanent, rate, _required_terminal(inputs, entry_factor, sale_factor) * shares
+            normal,
+            permanent,
+            rate,
+            _required_terminal(inputs, entry_factor, sale_factor) * shares,
+            temporary_loss=temporary_loss,
         ),
     }
+    if temporary_loss:
+        result["temporary_cash_funding_assumption"] = recovery.temporary_cash_funding_assumption
     if discount_factor is not None:
         result["current_price_parity_d0_duration_limit"] = _allowable_depressed_years(
             normal,
             permanent,
             rate,
             inputs.quote_price_per_original_share * discount_factor * shares,
+            temporary_loss=temporary_loss,
         )
     return result
 
