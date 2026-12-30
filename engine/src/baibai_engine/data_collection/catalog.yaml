@@ -681,6 +681,12 @@ sources:
     provider_series_id: RSHPCS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=RSHPCS
     acquisition: on_demand
+  fred-shtnsaus:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: SHTNSAUS
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=SHTNSAUS
+    acquisition: on_demand
   fred-sofr:
     frequency: daily
     provider: fred_csv
