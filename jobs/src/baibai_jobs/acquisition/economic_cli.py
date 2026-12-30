@@ -35,6 +35,7 @@ from baibai_engine.data_collection.receipts.native_sources.receipt_policy import
 from baibai_engine.data_collection.receipts.native_sources.records import (
     decode_records,
     read_receipt_snapshots,
+    read_receipt_summaries,
     read_snapshot_rows,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import (
@@ -77,6 +78,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=datetime.fromisoformat,
         help="read only records retained with this exact receipt time in an observation range",
     )
+    reading.add_argument(
+        "--list-receipts",
+        action="store_true",
+        help="list exact retained receipt clocks in an observation range without reading payloads",
+    )
     reading.add_argument("--db", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
@@ -110,6 +116,11 @@ def _unretained_ranges(start: date, end: date, retained: Sequence[date]) -> list
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
+    if args.list_receipts:
+        if args.start is None or args.end is None:
+            raise ValueError("--list-receipts requires --start and --end")
+        if args.fetched_at is not None:
+            raise ValueError("do not combine --list-receipts and --fetched-at")
     if args.fetched_at is not None:
         if args.start is None or args.end is None:
             raise ValueError("--fetched-at requires --start and --end")
@@ -149,6 +160,19 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         with closing(open_read_only_connection(args.db)) as connection:
             validate_current_schema(connection)
             connection.execute("BEGIN")
+            if args.list_receipts:
+                return {
+                    "source_id": source.source_id,
+                    "start": args.start.isoformat(),
+                    "end": args.end.isoformat(),
+                    "scope": "retained_native_receipts",
+                    "receipts": [
+                        asdict(receipt)
+                        for receipt in read_receipt_summaries(
+                            connection, args.start, args.end, source_id=source.source_id
+                        )
+                    ],
+                }
             if args.fetched_at is not None:
                 snapshots = tuple(
                     read_receipt_snapshots(

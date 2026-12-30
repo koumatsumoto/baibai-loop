@@ -238,6 +238,83 @@ def test_read_exact_native_receipt_does_not_mix_retained_editions_or_checks(
     absent = exact(new + timedelta(microseconds=1))
     assert absent["days"] == []
     assert absent["not_retained_ranges"] == [{"start": first.isoformat(), "end": last.isoformat()}]
+
+    # Listing identifies historical payload receipts, never confirmation-only
+    # clocks, and need not decode the records to discover a candidate edition.
+    from baibai_engine.data_collection.receipts.native_sources import records as source_records
+
+    monkeypatch.setattr(source_records, "decode_records", unexpected)
+    monkeypatch.setattr(economic_cli, "decode_records", unexpected)
+    assert economic_main([*window, "--list-receipts", "--db", str(path)]) == 0
+    receipts = json.loads(capsys.readouterr().out)
+    assert receipts == {
+        "source_id": source_id,
+        "start": first.isoformat(),
+        "end": last.isoformat(),
+        "scope": "retained_native_receipts",
+        "receipts": [
+            {
+                "fetched_at": new.isoformat(timespec="microseconds"),
+                "retained_day_count": 2,
+                "nonempty_day_count": 2,
+                "record_count": 2,
+                "first_nonempty_day": second.isoformat(),
+                "last_nonempty_day": last.isoformat(),
+            },
+            {
+                "fetched_at": old.isoformat(timespec="microseconds"),
+                "retained_day_count": 3,
+                "nonempty_day_count": 2,
+                "record_count": 2,
+                "first_nonempty_day": first.isoformat(),
+                "last_nonempty_day": second.isoformat(),
+            },
+        ],
+    }
+    assert (
+        economic_main(
+            [
+                "read",
+                source_id,
+                "--start",
+                empty.isoformat(),
+                "--end",
+                empty.isoformat(),
+                "--list-receipts",
+                "--db",
+                str(path),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["receipts"] == [
+        {
+            "fetched_at": old.isoformat(timespec="microseconds"),
+            "retained_day_count": 1,
+            "nonempty_day_count": 0,
+            "record_count": 0,
+            "first_nonempty_day": None,
+            "last_nonempty_day": None,
+        },
+    ]
+    gap = empty + timedelta(days=1)
+    assert (
+        economic_main(
+            [
+                "read",
+                source_id,
+                "--start",
+                gap.isoformat(),
+                "--end",
+                gap.isoformat(),
+                "--list-receipts",
+                "--db",
+                str(path),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["receipts"] == []
     assert path.read_bytes() == before
 
 
@@ -385,6 +462,23 @@ def test_latest_retained_publication_uses_exact_reader_and_japan_date(
         ),
         ("boj-new-long-loan-rate", ["--start", "2026-10-01"]),
         ("boj-cai", ["--fetched-at", "2026-12-29T00:00:00Z"]),
+        ("boj-cai", ["--list-receipts"]),
+        (
+            "boj-cai",
+            [
+                "--start",
+                "2026-10-01",
+                "--end",
+                "2026-11-01",
+                "--list-receipts",
+                "--fetched-at",
+                "2026-12-29T00:00:00Z",
+            ],
+        ),
+        (
+            "mlit-existing-housing-volume",
+            ["--start", "2026-10-01", "--end", "2026-11-01", "--list-receipts"],
+        ),
         (
             "boj-cai",
             ["--start", "2026-10-01", "--end", "2026-11-01", "--fetched-at", "2026-12-29T00:00:00"],

@@ -146,6 +146,35 @@ def read_snapshot_rows(
         yield row
 
 
+@dataclass(frozen=True, slots=True)
+class RetainedReceiptSummary:
+    fetched_at: str
+    retained_day_count: int
+    nonempty_day_count: int
+    record_count: int
+    first_nonempty_day: str | None
+    last_nonempty_day: str | None
+
+
+def read_receipt_summaries(
+    connection: sqlite3.Connection, start: date, end: date, *, source_id: str
+) -> Iterator[RetainedReceiptSummary]:
+    """Discover actual retained receipt clocks without decoding or adopting payloads."""
+    for row in connection.execute(
+        """
+        SELECT fetched_at, COUNT(*), SUM(record_count > 0), SUM(record_count),
+               MIN(CASE WHEN record_count > 0 THEN observed_at END),
+               MAX(CASE WHEN record_count > 0 THEN observed_at END)
+        FROM economic_source_records
+        WHERE source_id = ? AND observed_at BETWEEN ? AND ?
+        GROUP BY fetched_at
+        ORDER BY fetched_at DESC
+        """,
+        (source_id, start.isoformat(), end.isoformat()),
+    ):
+        yield RetainedReceiptSummary(*row)
+
+
 def read_receipt_snapshots(
     connection: sqlite3.Connection,
     start: date,
