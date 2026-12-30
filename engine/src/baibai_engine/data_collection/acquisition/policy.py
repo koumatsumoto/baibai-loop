@@ -87,6 +87,7 @@ def retains_all_returned_periods(source: SourceDefinition) -> bool:
         "mlit_prime_orders",
         "zenshinhoren_credit_guarantee",
         "meti_ita_food_demand",
+        "meti_plastic_film",
     } or (source.provider == "boj_timeseries" and source.frequency == "quarterly")
 
 

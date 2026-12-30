@@ -681,6 +681,11 @@ sources:
     source_url: https://www.e-stat.go.jp/stat-search/files?layout=dataset&stat_infid=000040272407
     frequency: monthly
     acquisition: on_demand
+  meti-plastic-film-production:
+    provider: meti_plastic_film
+    source_url: https://www.e-stat.go.jp/stat-search/files?cycle=1&layout=dataset&page=1&tclass1=000001063661&toukei=00550205&tstat=000001063655
+    frequency: monthly
+    acquisition: on_demand
   mlit-existing-housing-volume:
     provider: mlit_existing_housing
     source_url: https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000210.html

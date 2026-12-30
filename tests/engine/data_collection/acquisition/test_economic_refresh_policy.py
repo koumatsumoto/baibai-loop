@@ -205,8 +205,9 @@ def test_failed_all_history_attempt_does_not_reopen_itself_during_recent_refresh
         assert explicit_recovery_ranges(conn, source, END) == ()
 
 
-def test_mhlw_current_pair_has_no_calendar_gap_recovery(tmp_path):
-    source = load_sources()["mhlw-labor-economy"]
+@pytest.mark.parametrize("source_id", ["mhlw-labor-economy", "meti-plastic-film-production"])
+def test_current_rolling_publication_has_no_calendar_gap_recovery(tmp_path, source_id):
+    source = load_sources()[source_id]
     with closing(initialize_database(tmp_path / "source.sqlite")) as conn, conn:
         attempt(conn, date(2025, 8, 1), date(2025, 9, 30), source_id=source.source_id)
         attempt(conn, date(2025, 8, 1), END, "failed", source_id=source.source_id)

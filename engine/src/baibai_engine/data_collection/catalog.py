@@ -19,6 +19,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "mlit_prime_orders",
         "zenshinhoren_credit_guarantee",
         "meti_ita_food_demand",
+        "meti_plastic_film",
     }
 )
 
