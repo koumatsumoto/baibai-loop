@@ -449,6 +449,25 @@ def test_jp_new_long_loan_rate_retains_explicit_history_as_research(tmp_path, mo
             },
             id="wholesale-retail-price-rise-shares",
         ),
+        pytest.param(
+            "CO",
+            "quarterly",
+            date(2026, 1, 1),
+            [200401, 202504, 202601, 202602, 202603, 202604],
+            "% points",
+            20261215,
+            {
+                "boj-tankan-sme-food-manufacturing-funding-position": (
+                    "TK99F1010609GCQ03000",
+                    [-13, -9, -8, -13, -10, -12],
+                ),
+                "boj-tankan-sme-accommodation-food-services-funding-position": (
+                    "TK99F2100609GCQ03000",
+                    [-42, -16, -17, -20, -19, -11],
+                ),
+            },
+            id="food-accommodation-funding-position",
+        ),
     ],
 )
 def test_jp_boj_research_series_are_named_on_demand_sources(

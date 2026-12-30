@@ -727,6 +727,10 @@ uv run baibai-jobs acquire-economic refresh \
 
 既存ownerで統合・読戻し後、変更されたBOJ計画入力を発行・確認し、旧planを代用しない。初回の直近分との二重取得はしない。
 
+顧客・取引先の資金繰りと需要を分けて調べる場合、日銀短観の中小企業・最近の食料品 `boj-tankan-sme-food-manufacturing-funding-position` と宿泊・飲食サービス `boj-tankan-sme-accommodation-food-services-funding-position` を明示取得できる（[公式コード](https://www.stat-search.boj.or.jp/info/tankan_code.html)、資金繰り判断DI・四半期・%ポイント）。2026年12月15日公表の[調査全容](https://www.boj.or.jp/statistics/tk/zenyo/2026/all2612.htm) p.16–17では食料品−12、宿泊・飲食サービス−11（9月−10、−19）で、全産業中小企業+8と異なる。食料品は製造業の分類、宿泊・飲食サービスは双方を含む分類であり、個社の顧客構成、実際の延滞率・貸倒率、金利、飲食店だけの状況とは異なる。[同じ定義](https://www.boj.or.jp/statistics/outline/exp/tk/extkre.htm)の回答社数構成比差である。
+
+現行APIで食料品は1963年第4四半期、宿泊・飲食サービスは2004年第1四半期から返る。2004年3月の企業規模基準変更と2010年3月の業種区分見直し等に注意し、過去値を機械的に同一母集団の連続系列として接続・比較しない。初回は `refresh boj-tankan-sme-food-manufacturing-funding-position boj-tankan-sme-accommodation-food-services-funding-position --start 1963-12-01 --end ... --db ...` の既存期間無指定API取得を使い、原応答の全期・更新版（2026年12月分は12月15日）・実受領時刻を保存する。四半期の末月初日は観測座標で、公表日や過去の利用可能日ではない。出所を日本銀行と明記し、通常取得計画・L2・選抜・割安評価に自動採用しない。
+
 <a id="frb-z1-private-credit"></a>
 #### FRB Z.1の私募融資（公表版）
 

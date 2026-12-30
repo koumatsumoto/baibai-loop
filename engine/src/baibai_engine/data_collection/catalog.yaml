@@ -95,6 +95,18 @@ sources:
     provider: boj_timeseries
     provider_series_id: CO:TK99F2000601GCQ01000
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+  boj-tankan-sme-accommodation-food-services-funding-position:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F2100609GCQ03000
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-tankan-sme-food-manufacturing-funding-position:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: CO:TK99F1010609GCQ03000
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-tankan-sme-funding-position:
     frequency: quarterly
     provider: boj_timeseries
