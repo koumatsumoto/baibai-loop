@@ -208,9 +208,9 @@ describe('strategy publication display', () => {
     ]
     const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment: { ...synthetic.experiment, rows } }) }))
     const visible = html.replace(/<[^>]*>/g, '')
-    expect(visible).toContain('基準株価 340 JPY · 期末（通常／悪化） 385.53／303.3')
-    expect(visible).toContain('基準株価 100 JPY · 期末（通常／悪化） 115／未確認')
-    expect(html).toContain('385.<span class="numeric-fraction">53</span>')
+    expect(visible).toContain('基準株価 340 JPY · 期末試算（通常／悪化） 386／303')
+    expect(visible).toContain('基準株価 100 JPY · 期末試算（通常／悪化） 115／未確認')
+    expect(visible).not.toContain('385.53')
 
     const usd = {
       ...synthetic,
@@ -218,11 +218,11 @@ describe('strategy publication display', () => {
       experiment: {
         ...synthetic.experiment,
         source: { ...synthetic.experiment.source, market: 'US' },
-        rows: [{ ...first, quote_price: '12.5', usual_terminal_value: '15.25', recession_terminal_value: '10.4' }, dropped, unknown],
+        rows: [{ ...first, quote_price: '12.543', usual_terminal_value: '15.254444444444444444', recession_terminal_value: '10.4' }, dropped, unknown],
       },
     }
     const usdVisible = render(createElement(StrategyLab, { view: parseStrategyView(usd) })).replace(/<[^>]*>/g, '')
-    expect(usdVisible).toContain('基準株価 12.5 USD · 期末（通常／悪化） 15.25／10.4')
+    expect(usdVisible).toContain('基準株価 12.543 USD · 期末試算（通常／悪化） 15.25／10.4')
   })
 
   it('distinguishes decidable policy outcomes from rows with both scenario values', () => {
