@@ -425,7 +425,12 @@ fi
 # Daily pins checkout to GITHUB_SHA. A rerun must not replace views from a newer revision.
 if [[ "$1" == upload-portfolio-views && "${3:-}" == --require-current-main ]]; then
   current_sha="$(gh api --hostname github.com --method GET "repos/${GITHUB_REPOSITORY:?}/git/ref/heads/main" --jq '.object.sha')"
-  if [[ "$current_sha" != "${GITHUB_SHA:?}" ]]; then
+  if [[ ! "$current_sha" =~ ^[0-9a-f]{40}$ || ! "${GITHUB_SHA:?}" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'cannot verify current main revision for portfolio views.\n' >&2
+    exit 1
+  fi
+  if [[ "$current_sha" != "$GITHUB_SHA" ]]; then
+    portfolio_view_phase=stale-main
     printf 'main changed; regenerate portfolio views from current main without repeating daily publication.\n' >&2
     exit 1
   fi
