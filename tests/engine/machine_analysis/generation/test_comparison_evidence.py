@@ -392,20 +392,22 @@ def test_pending_local_price_read_is_cancelled_on_disclosure_failure(monkeypatch
 @pytest.mark.parametrize(
     "case", ["proved", "no_proof", "old_prefix", "wrong_market", "wrong_method", "wrong_eval"]
 )
-def test_prior_monex_usable_seed_uses_same_pinned_stream_only_with_retained_raw_proof(
-    tmp_path, case
+@pytest.mark.parametrize("has_fiscal_eps", [True, False])
+def test_prior_monex_observed_seed_uses_same_pinned_stream_only_with_retained_raw_proof(
+    tmp_path, case, has_fiscal_eps
 ):
     ticker = "1234"
     native = response(
         "monex",
         ticker,
-        (monex_html(ticker) + monex_eps_section()).encode(),
+        (monex_html(ticker) + (monex_eps_section() if has_fiscal_eps else "")).encode(),
         url=monex.public_url(ticker),
         received_at_utc=AT,
     )
     price = decode_attempt((native,))
     assert price is not None
     eps = project_monex_eps(native, ticker=ticker, cutoff=AT, expected_prices=price)
+    assert (eps.reference_eps is not None) is has_fiscal_eps
     external = analyze(
         ObservationHistory(
             ticker=ticker,

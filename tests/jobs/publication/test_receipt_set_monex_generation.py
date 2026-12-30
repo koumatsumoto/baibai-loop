@@ -148,7 +148,10 @@ def native_monex(native, tmp_path):
     d = _page(
         "9432",
         _AT - timedelta(days=3),
-        extra=monex_eps_section().replace("-3.5円", "－").replace("123.4円", "－"),
+        extra=monex_eps_section()
+        .replace("-3.5円", "－")
+        .replace("123.4円", "－")
+        .replace("0.0円", "－"),
     )
     bad_price_page = _page("4567")
     bad_html = replace(bad_price_page, body=b"<html>unrecognized Monex page</html>")
@@ -261,7 +264,7 @@ def test_native_monex_grouped_originals_and_qualified_seed_match_exact_sources(
     assert baseline["7203"].reference_eps.current_fy.eps_jpy_per_share == -3.5
     assert baseline["6758"].reference_eps.next_fy.eps_jpy_per_share == 0
     assert baseline["9432"].reference_eps.current_fy.eps_jpy_per_share is None
-    assert baseline["9432"].reference_eps.next_fy.eps_jpy_per_share == 0
+    assert baseline["9432"].reference_eps.next_fy.eps_jpy_per_share is None
     capsys.readouterr()
 
     visits, decoded = [], []
@@ -322,12 +325,12 @@ def test_native_monex_grouped_originals_and_qualified_seed_match_exact_sources(
             cutoff=_EVALUATED,
             as_of=_DAY,
             selected_receipts=reader,
-            prior_usable=seeds,
+            prior_observed=seeds,
         )
         assert warm == baseline
         assert set(decoded) == {x["b"].receipt_id, x["bad_html"].receipt_id, x["new"].receipt_id}
         assert len(visits) == len(set(visits)) == 2
-        assert "reused_usable=2" in capsys.readouterr().err
+        assert "reused_usable=1 unresolved=1 reused_unresolved=1" in capsys.readouterr().err
         # The old C seed cannot make either of its same-clock originals unique.
         assert x["c"].receipt_id not in decoded
         assert x["late_duplicate"].receipt_id not in decoded
@@ -345,7 +348,7 @@ def test_native_monex_grouped_originals_and_qualified_seed_match_exact_sources(
             cutoff=_EVALUATED,
             as_of=_DAY,
             selected_receipts=unproven,
-            prior_usable={"7203": x["seeds"]["7203"]},
+            prior_observed={"7203": x["seeds"]["7203"]},
         ) == {"7203": baseline["7203"]}
         assert decoded == [x["a"].receipt_id]
 

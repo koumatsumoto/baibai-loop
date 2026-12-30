@@ -116,7 +116,7 @@ def test_seal_reads_only_unique_selected_bodies_and_reuses_one_identity_checked_
     assert capsys.readouterr().err.strip().splitlines()[-1] == (
         "model inputs: phase=monex_fiscal_eps eligible=4 indexed_days=2 unique_body_reads=3 "
         f"decoded_bodies=3 decoded_bytes={len(current.body) + len(prior.body) + len(invalid_html.body)} "
-        "ambiguous=1 failed=1 accepted=2 reused_usable=0"
+        "ambiguous=1 failed=1 accepted=2 reused_usable=0 unresolved=0 reused_unresolved=0"
     )
     assert {t: r.receipt_id for t, r in result.items()} == {
         "7203": current.receipt_id,
@@ -129,7 +129,7 @@ def test_seal_reads_only_unique_selected_bodies_and_reuses_one_identity_checked_
 @pytest.mark.parametrize(
     "difference", ["price", "origin", "parser", "url", "clock", "day", "only_rolling"]
 )
-def test_foreign_old_absent_or_out_of_cutoff_is_not_bound_to_a_model(tmp_path, difference):
+def test_only_matching_original_is_projected_without_inventing_fiscal_eps(tmp_path, difference):
     body = monex_eps_section()
     if difference == "only_rolling":
         body = body.replace("今期予想コンセンサス", "今期会社予想").replace(
@@ -156,7 +156,13 @@ def test_foreign_old_absent_or_out_of_cutoff_is_not_bound_to_a_model(tmp_path, d
             as_of=NOW.date() if difference == "day" else price.snapshot_date,
             selected_receipts=reader,
         )
-    assert result == {}
+    if difference == "only_rolling":
+        eps = result["7203"].reference_eps
+        assert eps.current_fy is None
+        assert eps.next_fy is None
+        assert eps.rolling_one_year.eps_jpy_per_share == 123.4
+    else:
+        assert result == {}
 
 
 @pytest.mark.parametrize("fault", ["no_original", "no_table", "ambiguous", "bad_html"])
@@ -198,10 +204,16 @@ def test_eligible_price_survives_missing_eps_without_borrowing_either_neighbors_
         assert [call.args[0] for call in read.call_args_list if call.args[0]] == (
             [(target.receipt_id,)] if fault in {"bad_html", "no_table"} else []
         )
-    assert eps == {}
-    model = analyze(history, evaluated_at=NOW)
+    model = analyze(history, evaluated_at=NOW, monex_fiscal_eps=eps.get("7203"))
     assert model.method_version == MONEX_DAY_PAIR_METHOD_VERSION
-    assert "monex_fiscal_eps" not in model.model_dump()
+    if fault == "no_table":
+        assert model.monex_fiscal_eps == eps["7203"]
+        assert eps["7203"].receipt_id == target.receipt_id
+        assert eps["7203"].reference_eps is None
+        assert model.model_dump(mode="json")["monex_fiscal_eps"]["reference_eps"] is None
+    else:
+        assert eps == {}
+        assert "monex_fiscal_eps" not in model.model_dump()
     assert model.model_valuations[0].inputs.previous == decode_attempt((past,))
 
 
@@ -270,10 +282,11 @@ def test_single_cutoff_and_day_pair_keep_distinct_payloads_in_runs(tmp_path):
 @pytest.mark.parametrize(
     "case", ["same", "new_receipt", "changed_price", "attempt_mismatch", "ambiguous", "missing"]
 )
-def test_verified_prior_usable_can_only_replace_the_unique_exact_current_operand(
-    tmp_path, case, capsys
+@pytest.mark.parametrize("has_fiscal_eps", [True, False])
+def test_verified_prior_observed_can_only_replace_the_unique_exact_current_operand(
+    tmp_path, case, has_fiscal_eps, capsys
 ):
-    prior = receipt("7203")
+    prior = receipt("7203", extra=None if has_fiscal_eps else "")
     prior_price = decode_attempt((prior,))
     assert prior_price is not None
     seed = monex_generation.MonexEPSSeed(
@@ -323,16 +336,22 @@ def test_verified_prior_usable_can_only_replace_the_unique_exact_current_operand
                 latest=latest,
                 cutoff=NOW,
                 as_of=price.snapshot_date,
-                prior_usable={"7203": seed},
+                prior_observed={"7203": seed},
                 selected_receipts=reader,
             )
         assert warm == cold
+        assert warm["6758"].reference_eps is None
         if case == "same":
-            assert warm["7203"].reference_eps.current_fy.eps_jpy_per_share == -3.5
-            assert warm["7203"].reference_eps.next_fy.eps_jpy_per_share == 0
+            if has_fiscal_eps:
+                assert warm["7203"].reference_eps.current_fy.eps_jpy_per_share == -3.5
+                assert warm["7203"].reference_eps.next_fy.eps_jpy_per_share == 0
+            else:
+                assert warm["7203"].reference_eps is None
         reads = {receipt_id for call in read.call_args_list for receipt_id in call.args[0]}
         assert unavailable.receipt_id in reads
         assert (current.receipt_id in reads) is (
             case in {"new_receipt", "changed_price", "attempt_mismatch"}
         )
-        assert f"reused_usable={int(case == 'same')}" in capsys.readouterr().err
+        diagnostics = capsys.readouterr().err
+        assert f"reused_usable={int(case == 'same' and has_fiscal_eps)}" in diagnostics
+        assert f"reused_unresolved={int(case == 'same' and not has_fiscal_eps)}" in diagnostics
