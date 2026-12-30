@@ -1143,7 +1143,9 @@ uv run --offline --no-sync baibai-jobs publish-strategy \
 
 **約定後の時価まで確認する場合:** 対象立会の引け後、運用担当者は、対象立会の価格原本が未受領なら[取得条件](#price-native-l1)を確認し、受領済み・現行Market未採用なら[日次の `saved-inputs`](#daily)で採用する。採用済みで表示だけが古いなら、上記の表示生成だけを行う。約定が見えることと時価の反映は別。認証済み配信本文の `holdings` で、対象保有の `market_price_as_of` が対象立会日と一致し、資産合計の `total_capital_yen` が `null` でないことを確認する。
 
-日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階には現行 `main` の照合も含まれるため、この表示だけではR2に書き込んだかは分からない。
+日次終端の表示公開は、最終工程の開始時ではなく日次の起動時の `main` と照合する。長い日次のあいだ開発・査読を止める必要はない。途中で `main` を進めた場合は下記の表示専用復旧を使い、その短い実行が読戻しを終えるまでは次のマージを待つ。
+
+日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階の `portfolio_views_failed_phase=before-put` は表示を書き込む前の停止で、それだけでは原因が `main` の変更とは限らない。
 
 **表示生成だけを実行した場合:** `Confirm current main before acquiring the lease` が `main changed` で失敗したら、lease取得・データ取得・公開は未実施。生成中の変更も検知するため、`Upload serving objects` の冒頭で `main` を再確認する。この工程で失敗したら、書込みの有無を確認してから復旧する。
 
