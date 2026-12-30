@@ -25,6 +25,7 @@ from baibai_engine.data_collection.acquisition.refresh import (
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources, require_source
 from baibai_engine.data_collection.providers.meti_ita_food_demand import read_saved_activity_series
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
+from baibai_engine.data_collection.providers.mlit_prime_orders import read_saved_prime_orders
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.records import (
     decode_records,
@@ -101,6 +102,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("read requires either --start/--end or --published-on/--cutoff")
     if source.provider == "mlit_existing_housing":
         reader = read_saved_volume_series
+    elif source.provider == "mlit_prime_orders":
+        reader = read_saved_prime_orders
     elif source.provider == "meti_ita_food_demand":
         reader = read_saved_activity_series
     else:

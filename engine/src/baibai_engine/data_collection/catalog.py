@@ -14,6 +14,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "tsr_bankruptcies",
         "matsui_margin",
         "mlit_existing_housing",
+        "mlit_prime_orders",
         "meti_ita_food_demand",
     }
 )

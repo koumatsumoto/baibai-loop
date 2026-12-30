@@ -542,6 +542,11 @@ sources:
     source_url: https://www.mlit.go.jp/totikensangyo/totikensangyo_tk5_000210.html
     frequency: monthly
     acquisition: on_demand
+  mlit-prime-construction-orders:
+    provider: mlit_prime_orders
+    source_url: https://www.e-stat.go.jp/stat-search/files?cycle=1&layout=dataset&page=1&tclass1=000001168706&tclass2=000001168707&toukei=00600130&tstat=000001015811
+    frequency: monthly
+    acquisition: on_demand
   mof-jgbcm-all:
     frequency: daily
     provider: mof_jgb
