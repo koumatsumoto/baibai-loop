@@ -49,7 +49,7 @@ class StrategyMap(BaseModel):
 
 def current_strategy_map() -> StrategyMap:
     return StrategyMap(
-        revision="baibai-strategy-map-v11",
+        revision="baibai-strategy-map-v12",
         objective=(
             "年単位で企業価値の成長と持続する現金収入を得ることを目指す。"
             "景気悪化でも事業が利益を生み続けるかを考え、価値に対して安い価格で買う。"
@@ -138,7 +138,10 @@ def current_strategy_map() -> StrategyMap:
                 summary="価値から求める買値上限と、現実的に約定できる価格・数量を比べる。",
                 status="manual",
                 details=(
-                    "期間・リスクに合う収益を得られる買値と、売買費用を引いた損益、現金のままの場合を比較する。",
+                    (
+                        "期間・リスクに合う買値と費用後の損益を、現金のままと比べる。"
+                        "円資金で米国株を買う場合は、為替条件ごとに円現金に並ぶ買値上限も確かめる。"
+                    ),
                     (
                         "調査に使う調整価格と実際の注文価格を区別し、最近の値幅・流動性を見て安値待ちと買い急ぎのリスクを比べる。"
                         "指値に届いても約定とは限らない。"
