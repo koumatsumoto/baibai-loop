@@ -21,6 +21,7 @@ from baibai_engine.data_collection.providers.jquants.options import OptionChainS
 from baibai_engine.data_collection.providers.matsui.margin import MatsuiMarginSource
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.mlit_existing_housing import MlitExistingHousingSource
+from baibai_engine.data_collection.providers.mlit_prime_orders import MlitPrimeOrdersSource
 from baibai_engine.data_collection.providers.mof.jgb import MofJgbSource
 from baibai_engine.data_collection.providers.multpl import MultplSource
 from baibai_engine.data_collection.providers.nikkei.indices import NikkeiIndexesSource
@@ -62,6 +63,7 @@ def registered_specs() -> tuple[ProviderSpec, ...]:
         SpGlobalPmiSource.spec,
         TsrBankruptciesSource.spec,
         MlitExistingHousingSource.spec,
+        MlitPrimeOrdersSource.spec,
         MetiItaFoodDemandSource.spec,
         MatsuiMarginSource.spec,
         OptionChainSource.spec,

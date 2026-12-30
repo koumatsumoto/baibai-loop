@@ -7,6 +7,7 @@ from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.providers.matsui.margin import MatsuiMarginSource
 from baibai_engine.data_collection.providers.meti_ita_food_demand import MetiItaFoodDemandSource
 from baibai_engine.data_collection.providers.mlit_existing_housing import MlitExistingHousingSource
+from baibai_engine.data_collection.providers.mlit_prime_orders import MlitPrimeOrdersSource
 from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSource
 from baibai_engine.data_collection.providers.tsr.bankruptcies import TsrBankruptciesSource
 from baibai_engine.data_collection.receipts.native_sources.documents import (
@@ -39,6 +40,10 @@ def fetch_source_documents(
         )
     elif source.provider == "meti_ita_food_demand":
         yield MetiItaFoodDemandSource().fetch_document(
+            source, end=end, session=context.session, context=context
+        )
+    elif source.provider == "mlit_prime_orders":
+        yield MlitPrimeOrdersSource().fetch_document(
             source, end=end, session=context.session, context=context
         )
     elif source.provider == "mlit_existing_housing":
