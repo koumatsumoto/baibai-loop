@@ -559,12 +559,13 @@ def _has_reported_action_basis(raw: dict[str, Any]) -> bool:
 def _selected_buy_limit_summaries(
     days: Sequence[dict[str, Any]], limits: Sequence[tuple[str, Decimal]]
 ) -> list[dict[str, Any]]:
-    """Count literal saved lows, not actual fills, within the already verified window."""
+    """Count literal saved opens and lows, not fills, in the verified window."""
     result = []
     calendar = Counter(day["calendar"]["state"] for day in days)
     for ticker, limit in limits:
         prices: Counter[str] = Counter()
         comparisons = {"below": 0, "equal": 0, "above": 0}
+        opening_comparisons = {"below": 0, "equal": 0, "above": 0}
         incomplete, share_actions, rights, unproved = [], [], [], []
         for day in days:
             if day["calendar"]["state"] != "open":
@@ -594,6 +595,14 @@ def _selected_buy_limit_summaries(
                 low = lows.pop()
                 assert low is not None
                 comparisons["below" if low < limit else "equal" if low == limit else "above"] += 1
+                openings = {_reported_decimal(raw.get("O")) for raw in originals}
+                if len(openings) == 1 and None not in openings:
+                    opening = openings.pop()
+                    assert opening is not None
+                    if opening >= low:
+                        opening_comparisons[
+                            "below" if opening < limit else "equal" if opening == limit else "above"
+                        ] += 1
         comparable = (
             calendar["open"] > 0
             and not calendar["unknown"]
@@ -631,6 +640,15 @@ def _selected_buy_limit_summaries(
                         "open_sessions": calendar["open"],
                     }
                     if comparable
+                    else None
+                ),
+                "reported_open_comparison": (
+                    {
+                        **opening_comparisons,
+                        "no_trade": prices["no_trade"],
+                        "open_sessions": calendar["open"],
+                    }
+                    if comparable and sum(opening_comparisons.values()) == prices["priced"]
                     else None
                 ),
             }

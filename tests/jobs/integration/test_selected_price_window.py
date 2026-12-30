@@ -443,6 +443,10 @@ def test_selected_buy_limits_share_one_verified_read_and_keep_old_wire(
                 "--buy-limit",
                 "9414=949",
                 "--buy-limit",
+                "9414=980",
+                "--buy-limit",
+                "9414=981",
+                "--buy-limit",
                 "7792=950",
             ]
         )
@@ -459,12 +463,24 @@ def test_selected_buy_limits_share_one_verified_read_and_keep_old_wire(
         ("9414", "951"),
         ("9414", "950"),
         ("9414", "949"),
+        ("9414", "980"),
+        ("9414", "981"),
         ("7792", "950"),
     ]
     assert [item["reported_low_comparison"] for item in summaries] == [
         dict(below=1, equal=0, above=0, no_trade=0, open_sessions=1),
         dict(below=0, equal=1, above=0, no_trade=0, open_sessions=1),
         dict(below=0, equal=0, above=1, no_trade=0, open_sessions=1),
+        dict(below=1, equal=0, above=0, no_trade=0, open_sessions=1),
+        dict(below=1, equal=0, above=0, no_trade=0, open_sessions=1),
+        dict(below=0, equal=0, above=0, no_trade=1, open_sessions=1),
+    ]
+    assert [item["reported_open_comparison"] for item in summaries] == [
+        dict(below=0, equal=0, above=1, no_trade=0, open_sessions=1),
+        dict(below=0, equal=0, above=1, no_trade=0, open_sessions=1),
+        dict(below=0, equal=0, above=1, no_trade=0, open_sessions=1),
+        dict(below=0, equal=1, above=0, no_trade=0, open_sessions=1),
+        dict(below=1, equal=0, above=0, no_trade=0, open_sessions=1),
         dict(below=0, equal=0, above=0, no_trade=1, open_sessions=1),
     ]
     assert summaries[-1]["open_price_rows"]["no_trade"] == 1
@@ -489,12 +505,14 @@ def test_selected_buy_limit_distinguishes_actions_and_incomplete_rows(fixed_wind
         priced=3, no_trade=0, missing=0, mixed=0, invalid=1, unavailable=2
     )
     assert first["reported_low_comparison"] is None
+    assert first["reported_open_comparison"] is None
     assert second["reported_share_action_dates"] == second["reported_rights_action_dates"] == []
     assert "2026-12-03" in second["unproved_comparison_dates"]  # missing factor / unknown ExRT
     assert second["open_price_rows"]["missing"] == 1
     assert second["open_price_rows"]["no_trade"] == 1
     assert second["open_price_rows"]["invalid"] == 1
     assert second["reported_low_comparison"] is None
+    assert second["reported_open_comparison"] is None
 
 
 def test_selected_buy_limit_never_counts_closed_days_as_missing_or_no_trade(fixed_window):
@@ -504,6 +522,35 @@ def test_selected_buy_limit_never_counts_closed_days_as_missing_or_no_trade(fixe
     assert result["calendar_days"] == dict(open=0, closed=1, unknown=0)
     assert sum(result["open_price_rows"].values()) == 0
     assert result["reported_low_comparison"] is None
+    assert result["reported_open_comparison"] is None
+
+
+def test_distinct_literal_opens_do_not_erase_the_proved_low_comparison():
+    raw = _price_row(FIRST, "9414")
+    # Numeric normalization can represent both as the same float. The opening
+    # comparison still requires a unique literal decimal, as the low does.
+    repeated = {**raw, "O": "980.00000000000000001"}
+    days = [
+        {
+            "date": FIRST.isoformat(),
+            "calendar": {"state": "open"},
+            "price": {
+                "complete": True,
+                "rows": [
+                    {
+                        "ticker": "9414",
+                        "state": "priced",
+                        "reported_rows": [raw, repeated],
+                    }
+                ],
+            },
+        }
+    ]
+    summary = price_native._selected_buy_limit_summaries(days, (("9414", Decimal(980)),))[0]
+    assert summary["reported_low_comparison"] == dict(
+        below=1, equal=0, above=0, no_trade=0, open_sessions=1
+    )
+    assert summary["reported_open_comparison"] is None
 
 
 @pytest.mark.parametrize(
@@ -550,6 +597,7 @@ def test_reported_action_or_unproved_basis_alone_prevents_comparison(
     assert len(summary["reported_rights_action_dates"]) == rights
     assert len(summary["unproved_comparison_dates"]) == unproved
     assert summary["reported_low_comparison"] is None
+    assert summary["reported_open_comparison"] is None
 
 
 @pytest.mark.parametrize("state", ["missing", "mixed", "invalid", "unavailable"])
@@ -582,16 +630,21 @@ def test_an_unresolved_open_row_alone_does_not_shrink_denominator(state):
     assert summary["calendar_days"]["open"] == 2
     assert summary["open_price_rows"][state] == 1
     assert summary["reported_low_comparison"] is None
+    assert summary["reported_open_comparison"] is None
     # An independently closed session is outside that denominator.
     days[1]["calendar"]["state"] = "closed"
     summary = price_native._selected_buy_limit_summaries(days, limit)[0]
     assert summary["reported_low_comparison"] == dict(
         below=0, equal=1, above=0, no_trade=0, open_sessions=1
     )
+    assert summary["reported_open_comparison"] == dict(
+        below=0, equal=0, above=1, no_trade=0, open_sessions=1
+    )
     days[1]["calendar"]["state"] = "unknown"
     summary = price_native._selected_buy_limit_summaries(days, limit)[0]
     assert summary["calendar_days"]["unknown"] == 1
     assert summary["reported_low_comparison"] is None
+    assert summary["reported_open_comparison"] is None
 
 
 @pytest.mark.parametrize(
