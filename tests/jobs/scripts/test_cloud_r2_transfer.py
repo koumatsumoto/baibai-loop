@@ -367,9 +367,7 @@ def test_pinned_indicator_copy_preserves_existing_failure_boundaries(tmp_path, f
     assert result.returncode != 0
     commands = _transfer_commands(log)
     assert not any(c.startswith(_INDICATOR_GET) for c in commands)
-    assert any(c.startswith("merge ") for c in commands) == (
-        failure in {"lease", "changed", "put"}
-    )
+    assert any(c.startswith("merge ") for c in commands) == (failure in {"lease", "changed", "put"})
     assert len(_remote_writes(log)) == int(failure == "put")
     assert "store push: " not in result.stdout
     assert "synthetic-private-value" not in result.stderr
