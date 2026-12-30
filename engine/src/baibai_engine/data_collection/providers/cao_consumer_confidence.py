@@ -67,7 +67,7 @@ def _metadata_url(infid: str) -> str:
 
 
 def _latest(body: bytes) -> tuple[date, date, str]:
-    editions: list[tuple[date, date, str]] = []
+    editions: list[tuple[date, date, str, int]] = []
     detail_labels = (
         "長期時系列表",
         "1-1",
@@ -127,15 +127,18 @@ def _latest(body: bytes) -> tuple[date, date, str]:
         calendar_year = 2018 + (1 if period[1] == "元" else int(period[1]))
         month = date(calendar_year, int(period[2]), 1)
         published_on = date.fromisoformat(publication[1])
-        if calendar_year != int(year[1]) or published_on < month.replace(day=15):
-            raise IndicatorsProviderError("consumer confidence listing period differs")
-        editions.append((month, published_on, files[0][1]))
+        editions.append((month, published_on, files[0][1], int(year[1])))
     if not editions:
         raise IndicatorsProviderError("consumer confidence monthly SA workbook missing")
-    latest = max(editions)
+    latest = max(editions, key=lambda item: item[:2])
     if sum(item[:2] == latest[:2] for item in editions) != 1:
         raise IndicatorsProviderError("ambiguous consumer confidence monthly edition")
-    return latest
+    # Archived entries can have erroneous survey year labels. Only the chosen
+    # current edition is acquired; never fall back to an older one on mismatch.
+    month, published_on, infid, reported_year = latest
+    if month.year != reported_year or published_on < month.replace(day=15):
+        raise IndicatorsProviderError("consumer confidence listing period differs")
+    return month, published_on, infid
 
 
 def _amount(value: object) -> int | float | str | None:
