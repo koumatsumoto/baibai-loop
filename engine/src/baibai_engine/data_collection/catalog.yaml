@@ -74,6 +74,12 @@ sources:
     provider_series_id: PR01:PRCG20_2202050006
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
     acquisition: on_demand
+  boj-food-beverage-wholesale-margin-price:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: PR02:PRCS20_52S2730002_CQ
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-cai:
     frequency: monthly
     provider: boj
@@ -598,6 +604,12 @@ sources:
     provider: fred_csv
     provider_series_id: PAYEMS
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS
+  fred-pcu4244004244001:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: PCU4244004244001
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCU4244004244001
+    acquisition: on_demand
   fred-pcec96:
     frequency: monthly
     provider: fred_csv
