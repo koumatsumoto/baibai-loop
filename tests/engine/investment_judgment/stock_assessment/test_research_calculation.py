@@ -377,7 +377,7 @@ def test_cash_period_return_requires_opportunity_fees(tmp_path, capsys):
     )
 
 
-@pytest.mark.parametrize("yen_cash_rate", ("0.006", "-0.1"))
+@pytest.mark.parametrize("yen_cash_rate", ["0.006", "-0.1"])
 def test_opportunity_d0_yen_cash_comparison_preserves_usd_and_fixed_price(
     tmp_path, capsys, yen_cash_rate
 ):
