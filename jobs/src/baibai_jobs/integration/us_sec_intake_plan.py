@@ -22,13 +22,37 @@ class USSecIntakePlan:
             grouped.setdefault(cik, []).append(accession)
         return {cik: tuple(accessions) for cik, accessions in grouped.items()}
 
+    def share_with_cold(self, *, max_filings: int, cold_count: int) -> "USSecIntakePlan":
+        """Alternate the existing slots between nonempty queues, starting with a filing."""
+        # Each cold inspection consumes a slot, even when no filing is found.
+        # If either queue is smaller, the other can use the remaining slots.
+        daily_limit = max_filings - min(cold_count, max_filings // 2)
+        if len(self.requested) <= daily_limit:
+            return self
+        return USSecIntakePlan(
+            self.scanned_through,
+            self.requested[:daily_limit],
+            (*self.requested[daily_limit:], *self.deferred),
+        )
+
     def pending_after(
-        self, *, attempted: Set[SecPeriodicAccession], completed: Set[SecPeriodicAccession]
+        self,
+        *,
+        attempted: Set[SecPeriodicAccession],
+        completed: Set[SecPeriodicAccession],
+        additional: Sequence[SecPeriodicAccession] = (),
     ) -> tuple[SecPeriodicAccession, ...]:
         """Keep untouched filings in order; rotate only attempted, unfinished filings."""
-        # A deadline can interrupt a planned group before all of it starts.
-        untouched = (key for key in (*self.requested, *self.deferred) if key not in attempted)
-        retry = (key for key in self.requested if key in attempted and key not in completed)
+        # A deadline can interrupt a planned group. Newly discovered filings
+        # do not overtake the untouched remainder of the existing queue.
+        untouched = (
+            key for key in (*self.requested, *self.deferred, *additional) if key not in attempted
+        )
+        retry = (
+            key
+            for key in (*self.requested, *additional)
+            if key in attempted and key not in completed
+        )
         return (*untouched, *retry)
 
 
