@@ -50,6 +50,18 @@ sources:
     provider: boj_timeseries
     provider_series_id: IR04:DLLR2CIDBNL3
     source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+  boj-real-estate-equipment-loan-balance:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: LA01:DLLILKG50_DLLI5DS3TFX
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
+  boj-real-estate-loan-balance:
+    frequency: quarterly
+    provider: boj_timeseries
+    provider_series_id: LA01:DLLILKG50_DLLI5DS2TFX
+    source_url: https://www.stat-search.boj.or.jp/api/v1/getDataCode
+    acquisition: on_demand
   boj-reri:
     frequency: monthly
     provider: boj
