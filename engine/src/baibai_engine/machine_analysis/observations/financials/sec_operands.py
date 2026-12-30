@@ -304,7 +304,17 @@ def _ttm_periods(
         not (_same_calendar_boundary(a.start, b.start) and _same_calendar_boundary(a.end, b.end))
         for a, b in span_pairs
     ):
-        return None
+        # A fixed calendar fiscal year can still have week-aligned interim quarters.
+        # Keep a measured 52/53-week trailing interval, not a normalized calendar year.
+        quarter_shift = (quarter.current_quarter.start - quarter.prior_quarter.start).days
+        if not (
+            quarter.reporting_quarter in {"Q2", "Q3"}
+            and _same_calendar_boundary(current.start, previous.start)
+            and _days(quarter.current_quarter) == _days(quarter.prior_quarter) == 91
+            and quarter_shift in {364, 371}
+            and _days(trailing) == quarter_shift
+        ):
+            return None
     return current, previous, trailing
 
 
