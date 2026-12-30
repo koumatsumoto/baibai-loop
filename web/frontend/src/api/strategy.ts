@@ -46,6 +46,13 @@ function stage(value: unknown, index: number): boolean {
     && oneOf(value.status, STAGE_STATUSES) && Array.isArray(value.details) && value.details.every(text)
 }
 
+function proposalEntryBound(value: unknown): boolean {
+  if (!record(value) || !oneOf(value.status, ['bounded', 'below_display_unit', 'unbounded', 'unavailable'])) return false
+  return value.status === 'bounded'
+    ? decimal(value.maximum_price) && !value.maximum_price.startsWith('-')
+    : value.maximum_price === null
+}
+
 function row(value: unknown): boolean {
   return record(value) && ['assessment_id', 'ticker', 'share_class'].every(key => text(value[key]))
     && nullable(value.company_name, text) && oneOf(value.conclusion, CONCLUSIONS)
@@ -54,6 +61,7 @@ function row(value: unknown): boolean {
     && ['usual_terminal_value', 'recession_terminal_value', 'usual_return', 'recession_return'].every(key => nullable(value[key], decimal))
     && oneOf(value.baseline_status, STATUSES) && oneOf(value.proposal_status, STATUSES)
     && oneOf(value.cohort, COHORTS)
+    && (value.proposal_entry_bound === undefined || nullable(value.proposal_entry_bound, proposalEntryBound))
 }
 
 function threshold(value: unknown): boolean {

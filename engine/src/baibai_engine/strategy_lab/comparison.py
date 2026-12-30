@@ -128,6 +128,21 @@ class ComparisonCoverage(_Record):
     paired_decidable: Count
 
 
+class ProposalEntryBound(_Record):
+    """Reference buy-price ceiling for the trial at the display unit, not an order."""
+
+    status: Literal["bounded", "below_display_unit", "unbounded", "unavailable"]
+    maximum_price: ReturnFraction | None
+
+    @model_validator(mode="after")
+    def bound_price(self) -> Self:
+        if (self.status == "bounded") != (self.maximum_price is not None) or (
+            self.maximum_price is not None and self.maximum_price < 0
+        ):
+            raise ValueError("strategy entry bound differs from its status")
+        return self
+
+
 class ComparisonRow(_Record):
     assessment_id: Digest
     ticker: Text
@@ -145,6 +160,9 @@ class ComparisonRow(_Record):
     baseline_status: RuleStatus
     proposal_status: RuleStatus
     cohort: Cohort
+    proposal_entry_bound: ProposalEntryBound | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class StrategyComparison(_Record):
@@ -160,12 +178,46 @@ class StrategyComparison(_Record):
     input_sha256: Digest
 
 
+def _price_factors(cost: StrategyCost) -> tuple[Fraction, Fraction]:
+    return 1 + Fraction(cost.buy_fraction), 1 - Fraction(cost.sell_fraction)
+
+
 def net_price_return(quote: Decimal, terminal: Decimal, cost: StrategyCost) -> Fraction:
     # The original-share price is neither an adjusted quote comparator nor
     # distribution cash. Fractions keep threshold and outcome comparisons exact.
-    entry = Fraction(quote) * (1 + Fraction(cost.buy_fraction))
-    proceeds = Fraction(terminal) * (1 - Fraction(cost.sell_fraction))
+    buy, sell = _price_factors(cost)
+    entry = Fraction(quote) * buy
+    proceeds = Fraction(terminal) * sell
     return (proceeds - entry) / entry
+
+
+def _proposal_entry_bound(
+    subject: StrategySubject, policy: StrategyPolicy, cost: StrategyCost
+) -> ProposalEntryBound:
+    terms = [(subject.usual, policy.usual_minimum_return)]
+    if policy.recession_minimum_return is not None:
+        terms.append((subject.recession, policy.recession_minimum_return))
+    buy, sell = _price_factors(cost)
+    ceilings = []
+    for scenario, minimum in terms:
+        if scenario is None:
+            return ProposalEntryBound(status="unavailable", maximum_price=None)
+        # With a nonnegative terminal value, a -100% threshold cannot impose a
+        # finite maximum. The scenario still has to be bound to the original.
+        if minimum == -1:
+            continue
+        ceilings.append(Fraction(scenario.terminal_value) * sell / (buy * (1 + Fraction(minimum))))
+    if not ceilings:
+        return ProposalEntryBound(status="unbounded", maximum_price=None)
+    # Round downward only to the display unit, not an exchange tick. The
+    # largest displayed price must never exceed the exact condition ceiling.
+    scale = 1 if subject.market == "JP" else 100
+    units = min(ceilings) * scale
+    floored = units.numerator // units.denominator
+    if floored == 0 and units > 0:
+        return ProposalEntryBound(status="below_display_unit", maximum_price=None)
+    price = Decimal(floored) if scale == 1 else Decimal(f"{floored // 100}.{floored % 100:02d}")
+    return ProposalEntryBound(status="bounded", maximum_price=price)
 
 
 def display_return(value: Fraction | None) -> Decimal | None:
@@ -256,6 +308,9 @@ def compare_strategy(
                 baseline_status=baseline_status,
                 proposal_status=proposal_status,
                 cohort=_cohort(baseline_status, proposal_status),
+                proposal_entry_bound=_proposal_entry_bound(
+                    subject, proposal.proposal, proposal.cost
+                ),
             )
         )
     reference = Counter(item.conclusion for item in ordered)

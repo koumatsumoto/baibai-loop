@@ -7,6 +7,7 @@ import pytest
 
 from baibai_engine.strategy_lab.comparison import (
     BoundScenario,
+    ProposalEntryBound,
     StrategyComparison,
     StrategyCost,
     StrategyPolicy,
@@ -138,6 +139,78 @@ def test_exact_decimal_boundary_is_not_rounded_before_decision(price, terminal, 
         assert result.rows[0].usual_return == Decimal("-1")
 
 
+@pytest.mark.parametrize(
+    ("market", "quote", "usual", "recession", "expected", "step"),
+    [
+        ("JP", "340", "385.53", "303.3", "334", "1"),
+        ("US", "12.5", "15.25", "10.4", "11.48", "0.01"),
+    ],
+)
+def test_proposal_entry_ceiling_uses_exact_thresholds_and_rounds_only_down(
+    market, quote, usual, recession, expected, step
+):
+    subject = sample("1001", usual, recession, quote=quote).model_copy(update={"market": market})
+    fixed = scope(1).model_copy(update={"market": market})
+    rule = rules()
+    result = compare_strategy((subject,), rule, fixed)
+    bound = result.rows[0].proposal_entry_bound
+    assert bound == ProposalEntryBound(status="bounded", maximum_price=Decimal(expected))
+    at_limit = subject.model_copy(update={"quote_price": Decimal(expected)})
+    above_limit = subject.model_copy(update={"quote_price": Decimal(expected) + Decimal(step)})
+    assert compare_strategy((at_limit,), rule, fixed).rows[0].proposal_status == "meets"
+    assert compare_strategy((above_limit,), rule, fixed).rows[0].proposal_status == "not_meet"
+    assert result.rows[0].quote_price == Decimal(quote)
+    assert result.rows[0].usual_terminal_value == Decimal(usual)
+    assert result.rows[0].recession_terminal_value == Decimal(recession)
+
+
+@pytest.mark.parametrize(
+    ("usual", "recession", "before", "after", "weak", "status", "maximum"),
+    [
+        ("1103.3", None, "0.05", "0.10", None, "bounded", "997"),
+        ("0", None, "0.05", "0.10", None, "bounded", "0"),
+        ("0", None, "0.10", "-1", None, "unbounded", None),
+        ("0", "100", "-1", "-1", "-0.10", "bounded", "110"),
+        ("120", None, "0.10", "0.10", "-1", "unavailable", None),
+        (None, "120", "0.10", "0.10", "-0.10", "unavailable", None),
+        (None, None, "0.10", "-1", None, "unavailable", None),
+    ],
+)
+def test_entry_ceiling_distinguishes_inactive_missing_zero_and_unbounded_conditions(
+    usual, recession, before, after, weak, status, maximum
+):
+    subject = sample("1001", usual, recession)
+    rule = rules(before=before, after=after, weak=weak)
+    result = compare_strategy((subject,), rule, scope(1))
+    assert result.rows[0].proposal_entry_bound == ProposalEntryBound(
+        status=status, maximum_price=None if maximum is None else Decimal(maximum)
+    )
+
+
+@pytest.mark.parametrize(("market", "terminal"), [("JP", "0.5"), ("US", "0.005")])
+def test_entry_ceiling_below_display_unit_is_not_a_zero_terminal(market, terminal):
+    subject = sample("1001", terminal, None).model_copy(update={"market": market})
+    fixed = scope(1).model_copy(update={"market": market})
+    rule = rules(before="0.05", after="0.10", weak=None)
+    result = compare_strategy((subject,), rule, fixed)
+    assert result.rows[0].proposal_entry_bound == ProposalEntryBound(
+        status="below_display_unit", maximum_price=None
+    )
+
+
+def test_entry_ceiling_projection_keeps_precision_outside_decimal_context():
+    subject = sample("1001", "999999999999999999999999999999", None)
+    rule = rules(before="0.1", after="-0.999999999999999999", weak=None)
+    expected = compare_strategy((subject,), rule, scope(1)).rows[0].proposal_entry_bound
+    with localcontext() as ctx:
+        ctx.prec = 8
+        actual = compare_strategy((subject,), rule, scope(1)).rows[0].proposal_entry_bound
+    assert actual == expected
+    assert actual is not None
+    assert actual.maximum_price is not None
+    assert actual.maximum_price > Decimal("1e47")
+
+
 def test_input_order_does_not_change_digest_or_output_wire_and_amounts_remain_strings():
     first = sample("1001", "125", "100")
     second = sample("1002", "125", None)
@@ -149,6 +222,11 @@ def test_input_order_does_not_change_digest_or_output_wire_and_amounts_remain_st
     assert body["cost"] == {"buy_fraction": "0.003", "sell_fraction": "0.003"}
     assert body["rows"][0]["quote_price"] == "100"
     assert isinstance(body["rows"][0]["usual_return"], str)
+    assert isinstance(body["rows"][0]["proposal_entry_bound"]["maximum_price"], str)
+    assert body["rows"][1]["proposal_entry_bound"] == {
+        "status": "unavailable",
+        "maximum_price": None,
+    }
     # Source identity, not a current quote or an implicit latest revaluation.
     assert (
         compare_strategy(
