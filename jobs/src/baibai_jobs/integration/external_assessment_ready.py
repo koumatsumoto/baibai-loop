@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from threading import Event
 from typing import Any, cast
 
 from baibai_engine.storage.objects.json import (
@@ -16,10 +19,12 @@ from baibai_engine.storage.objects.json import (
     read_write_once_private,
 )
 from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
     R2Error,
+    R2OperationStopped,
 )
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
 from baibai_jobs.acquisition.external_assessments.collection import SOURCES
@@ -350,6 +355,10 @@ def _select_cumulative(entries: list[_ReadyEntry]) -> _ReadyEntry:
     return selected
 
 
+class _ReadyProbeDeferred(Exception):
+    """The bounded ACK-only probe has no conclusion; use the ordinary scan."""
+
+
 def _pending_ready(
     store: ReceiptStore,
     run_id: str,
@@ -357,7 +366,10 @@ def _pending_ready(
     acknowledgements: set[str],
     *,
     terminal_listed: bool,
+    acknowledgement_only: bool = False,
+    admit_read: Callable[[], None] = lambda: None,
 ) -> dict[str, str] | None:
+    admit_read()
     plan = read_plan(store, run_id)
     if plan is None:
         raise ValueError("ready selection has no exact plan")
@@ -366,13 +378,18 @@ def _pending_ready(
     # Only an already acknowledged single-ready run can avoid the initial negative
     # terminal read. LIST establishes absence at discovery, not throughout the scan.
     defer_terminal = len(keys) == 1 and bool(acknowledgements) and not terminal_listed
+    if acknowledgement_only and not defer_terminal:
+        raise _ReadyProbeDeferred()
     if not defer_terminal and read_terminal(store, plan) is not None:
         return None
     entries: list[_ReadyEntry] = []
     confirmed_stages: _ConfirmedStages = {}
     for key in keys:
+        admit_read()
         saved = read_write_once_private(store, key)
         if saved is None:
+            if acknowledgement_only:
+                raise _ReadyProbeDeferred()
             # Closure may have arrived after LIST. It must be independently valid,
             # not merely present; other readiness and transport errors still fail.
             if defer_terminal and read_terminal(store, plan) is not None:
@@ -392,11 +409,15 @@ def _pending_ready(
             ack_key = acknowledgement_key(plan, reference)
             if ack_key in acknowledgements:
                 # 正本読戻し済みの同一集合。新旧集合の包含や保存stageの再監査は要らない。
+                admit_read()
                 ack = read_write_once_private(store, ack_key)
                 if ack is None:
                     raise ValueError("listed external acknowledgement disappeared")
                 _validate_acknowledgement(plan, reference, json.loads(ack.payload))
                 return None
+        if acknowledgement_only:
+            # Never start a larger history or stage proof on a parallel worker.
+            raise _ReadyProbeDeferred()
         # A different or unfinished selection still needs both ordinary terminal
         # checks, before reading confirmed stages and before returning it as pending.
         if defer_terminal and read_terminal(store, plan) is not None:
@@ -431,8 +452,64 @@ def available_ready(store: ReceiptStore) -> tuple[list[dict[str, str]], list[dic
                 acknowledgements.setdefault(run_id, set()).add(key)
             elif name == "published.json":
                 terminal_runs.add(run_id)
+    runs = sorted(by_run.items())
+    probe_outcomes: dict[str, dict[str, str] | None] = {}
+    if isinstance(store, Boto3R2Store) and store.allows_read_ahead:
+        # Only the three small immutable reads of the existing ACK fast path
+        # run in parallel. Potential pending work still gets the ordinary scan.
+        probes = [
+            (run_id, keys)
+            for run_id, keys in runs
+            if len(keys) == 1
+            and len(acknowledgements.get(run_id, set())) == 1
+            and run_id not in terminal_runs
+        ]
+        stopped = Event()
+
+        def admit() -> None:
+            if stopped.is_set():
+                raise _ReadyProbeDeferred()
+
+        def probe(run: tuple[str, list[str]]) -> tuple[bool, dict[str, str] | None]:
+            run_id, keys = run
+            try:
+                reference = _pending_ready(
+                    store,
+                    run_id,
+                    keys,
+                    acknowledgements[run_id],
+                    terminal_listed=False,
+                    acknowledgement_only=True,
+                    admit_read=admit,
+                )
+                return reference is None, None
+            except _ReadyProbeDeferred:
+                return False, None
+            except (R2Error, LakeCASConflict, R2OperationStopped):
+                stopped.set()
+                raise
+            except (LakePublishError, ValueError, KeyError, TypeError) as error:
+                return True, {"run_id": run_id, "reason": type(error).__name__}
+            except BaseException:
+                stopped.set()
+                raise
+
+        # Join all admitted reads before any potentially heavier serial scan.
+        # A deferred worker is not a failure and cannot mask the original
+        # transport exception from another worker.
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            for (run_id, _), (resolved, failure) in zip(
+                probes, workers.map(probe, probes), strict=True
+            ):
+                if resolved:
+                    probe_outcomes[run_id] = failure
+
     ready, failed = [], []
-    for run_id, keys in sorted(by_run.items()):
+    for run_id, keys in runs:
+        if run_id in probe_outcomes:
+            if (failure := probe_outcomes[run_id]) is not None:
+                failed.append(failure)
+            continue
         try:
             reference = _pending_ready(
                 store,
