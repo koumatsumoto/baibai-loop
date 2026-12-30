@@ -79,6 +79,8 @@ def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp
         (326_287_000_000, 166_436_000_000, 22, None, 159_851_000_000, 159_850_999_978, None),
         (136_000_000, 12_532_000_000, 0, 0, -12_396_000_000, -12_396_000_000, -12_396_000_000),
         (136_000_000, None, 22, -4, None, None, None),
+        # 9729: detached reported amounts, displayed millions converted to JPY.
+        (4_431_000_000, 1_763_000_000, 648_000_000, None, 2_668_000_000, 2_020_000_000, None),
         # 3834: published non-consolidated H1 S100ZFIH p.13, in JPY.
         (1_416_000_000, 275_000_000, 1_171_000_000, None, 1_141_000_000, -30_000_000, None),
         # 7466: consolidated H1 S100ZDLR p.14, displayed millions converted to JPY.
@@ -173,6 +175,8 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
             assert note["capex_intangible_reported"] == intangible_paid
             assert note["operating_cash_flow_after_ppe_and_intangible"] == after_both
             assert "開示された有形・無形取得控除後の営業CF" in note["interpretation"]
+            if after_lease is None:
+                assert "リース・借入金・社債の返済は未控除。" in note["interpretation"]
 
 
 @pytest.mark.parametrize(
