@@ -785,7 +785,15 @@ def _reported_latest_ytd(issuer: SecIssuerFinancialObservations) -> dict[str, ob
     )
     if note is None:
         return None
-    return {**note, **_reported_cash_source(source)}
+    cash = next(row for row in issuer.periodic if row.metric == "operating_cash_flow")
+    supplemental = _reported_supplemental_cash_facts(
+        issuer.periodic, cash=cash, source=source, role="selected_year_to_date"
+    )
+    return {
+        **note,
+        **_reported_cash_source(source),
+        **({"reported_supplemental_cash_facts": supplemental} if supplemental is not None else {}),
+    }
 
 
 def _reported_revenue(
