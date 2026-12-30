@@ -499,6 +499,135 @@ def test_recovery_keeps_negative_one_time_capital_and_zero_residual_distinct():
     assert capital_only["target_d0_return_duration_limit"]["state"] == "permanent_cash_meets_hurdle"
 
 
+def _funded_temporary_loss(inputs):
+    inputs["cash_recovery"]["temporary_cash_funding_assumption"] = (
+        "synthetic funded by issuer resources on the same interest, cash and share basis"
+    )
+    return inputs
+
+
+def test_temporary_negative_cash_can_reverse_finite_recovery_hurdles(tmp_path, capsys):
+    # Synthetic annual owner-cash loss, not a permanent negative value or an
+    # assumption about an actual financing facility. Restore C without catch-up.
+    zero = _recovery_inputs("2", depressed_cash="0", trial_years=(1, 2, 3))
+    zero["terms"]["perpetual_growth_fraction"] = ".2"
+    zero.update(
+        buy_fee_bps="30",
+        sell_fee_bps="30",
+        target_period_d0_return_fraction=".006",
+        equity_discount={"annual_fraction": ".2", "basis": "synthetic discount"},
+        conditional_distribution={
+            "amount_per_original_share": ".5",
+            "eligibility_basis": "synthetic pre-horizon distribution outside terminal capital",
+        },
+    )
+    negative = _funded_temporary_loss(deepcopy(zero))
+    negative["cash_recovery"]["depressed_annual_owner_cash"] = "-2"
+    path = tmp_path / "temporary-loss.json"
+    content = json.dumps(negative)
+    path.write_text(content, encoding="utf-8")
+    assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(path)]) == 0
+    assert path.read_text(encoding="utf-8") == content
+    result = json.loads(capsys.readouterr().out)
+    zero_result = _calculate(zero)
+    assert {k: v for k, v in result.items() if k != "cash_recovery"} == {
+        k: v for k, v in zero_result.items() if k != "cash_recovery"
+    }
+    years = result["cash_recovery"]
+    old = zero_result["cash_recovery"]
+    assert "temporary_cash_funding_assumption" not in old
+    assert "nominal_temporary_cash_funding_need" not in old["immediate_recovery"]
+    assert (
+        years["temporary_cash_funding_assumption"]
+        == negative["cash_recovery"]["temporary_cash_funding_assumption"]
+    )
+    immediate = years["immediate_recovery"]
+    assert _d(immediate, "terminal_value_per_original_share") == Decimal("12.5")
+    assert _d(immediate, "nominal_temporary_cash_funding_need") == 0
+    with localcontext() as ctx:
+        ctx.prec = 50
+        for n, case in enumerate(years["finite_depressed_cash_cases"][:2], start=1):
+            # Independent sum of annual outflows plus delayed mature value.
+            terminal = sum(Decimal(-2) / Decimal(2) ** i for i in range(1, n + 1)) + (
+                Decimal(10) / Decimal(".8") / Decimal(2) ** n
+            )
+            assert _d(case, "nominal_temporary_cash_funding_need") == 2 * n
+            assert _d(case, "terminal_value_per_original_share") == terminal
+            assert _d(case, "d0_return_fraction_after_fees") == (
+                terminal * Decimal(".997") / Decimal("2.006") - 1
+            )
+            assert _d(case, "conditional_distribution_return_fraction_after_fees") == (
+                (terminal * Decimal(".997") + Decimal(".5")) / Decimal("2.006") - 1
+            )
+    assert _d(old["finite_depressed_cash_cases"][1], "current_d0_value_per_original_share") > 2
+    assert _d(years["finite_depressed_cash_cases"][1], "current_d0_value_per_original_share") < 2
+    for key in ("target_d0_return_duration_limit", "current_price_parity_d0_duration_limit"):
+        assert old[key]["maximum_complete_depressed_years"] == 2
+        assert years[key]["maximum_complete_depressed_years"] == 1
+    loss = years["finite_depressed_cash_cases"][2]
+    assert loss == {
+        "depressed_years_after_horizon": 3,
+        "nominal_temporary_cash_funding_need": "6",
+        "unavailable_reason": "negative_residual_equity",
+    }
+    assert years["permanent_depressed_cash"] == {
+        "depressed_years_after_horizon": None,
+        "unavailable_reason": "negative_cash_perpetuity_not_supported",
+    }
+
+
+def test_temporary_negative_cash_preserves_exact_zero_and_conditional_unbounded_hurdle():
+    inputs = _funded_temporary_loss(_recovery_inputs("1", "-1", "-2", (2, 3)))
+    recovery = _calculate(inputs)["cash_recovery"]
+    zero = recovery["finite_depressed_cash_cases"][0]
+    assert _d(zero, "nominal_temporary_cash_funding_need") == 4
+    assert _d(zero, "terminal_value_per_original_share") == 0
+    assert _d(zero, "d0_return_fraction_after_fees") == -1
+    assert recovery["finite_depressed_cash_cases"][1]["unavailable_reason"] == (
+        "negative_residual_equity"
+    )
+    assert recovery["target_d0_return_duration_limit"]["maximum_complete_depressed_years"] == 1
+
+    # Positive mathematical asymptote exactly equals the hurdle, but no
+    # indefinite negative cash value or proof of indefinite financing is output.
+    funded = _funded_temporary_loss(_recovery_inputs("2", "4", "-2", (1, 100)))
+    result = _calculate(funded)["cash_recovery"]
+    assert result["target_d0_return_duration_limit"]["state"] == (
+        "all_finite_depressed_years_meet_hurdle_if_funded"
+    )
+    assert result["target_d0_return_duration_limit"]["maximum_complete_depressed_years"] is None
+    assert result["target_d0_return_duration_limit"]["algebraic_depressed_years_limit"] is None
+    assert result["permanent_depressed_cash"] == {
+        "depressed_years_after_horizon": None,
+        "unavailable_reason": "negative_cash_perpetuity_not_supported",
+    }
+    assert (
+        _d(result["finite_depressed_cash_cases"][1], "nominal_temporary_cash_funding_need") == 200
+    )
+    funded["quote_price_per_original_share"] = "15"
+    limit = _calculate(funded)["cash_recovery"]["target_d0_return_duration_limit"]
+    assert limit["state"] == "even_immediate_recovery_misses_hurdle"
+    assert limit["maximum_complete_depressed_years"] is None
+
+
+@pytest.mark.parametrize(
+    ("funding", "years"),
+    [(None, [1]), (" ", [1]), ("hypothetical funding", []), ("hypothetical funding", [-1])],
+)
+def test_temporary_negative_cash_requires_explicit_finite_funded_path(funding, years):
+    inputs = _recovery_inputs(depressed_cash="-2", trial_years=years)
+    if funding is not None:
+        inputs["cash_recovery"]["temporary_cash_funding_assumption"] = funding
+    with pytest.raises(ValidationError):
+        _calculate(inputs)
+
+
+def test_temporary_cash_funding_assumption_requires_negative_cash():
+    inputs = _funded_temporary_loss(_recovery_inputs(depressed_cash="0"))
+    with pytest.raises(ValidationError, match="requires negative depressed cash"):
+        _calculate(inputs)
+
+
 def test_recovery_inverse_near_permanent_endpoint_is_not_a_search_over_years():
     inputs = _recovery_inputs("2000.00001", trial_years=())
     inputs["terms"]["terminal_required_return_fraction"] = ".001"
