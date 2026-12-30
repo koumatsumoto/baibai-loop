@@ -87,6 +87,7 @@ class ExternalAssessment(FrozenModel):
         eps = self.monex_fiscal_eps
         if eps is None:
             return self
+        # A bound receipt records a successful projection even when no fiscal EPS is confirmed.
         anchor = latest_monex(item.inputs for item in self.model_valuations)
         if (
             anchor is None
@@ -98,11 +99,6 @@ class ExternalAssessment(FrozenModel):
             or self.evaluated_at.utcoffset() is None
             or anchor.fetched_at_utc != eps.received_at_utc
             or not eps.received_at_utc <= self.cutoff <= self.evaluated_at
-            or eps.reference_eps is None
-            or not any(
-                row and row.eps_jpy_per_share is not None
-                for row in (eps.reference_eps.current_fy, eps.reference_eps.next_fy)
-            )
         ):
             raise ValueError("fiscal EPS differs from this company's fixed Monex price observation")
         return self

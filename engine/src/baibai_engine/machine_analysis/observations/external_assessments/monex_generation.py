@@ -31,7 +31,7 @@ _HEADER_DAY_KEYS = """
 
 @dataclass(frozen=True, slots=True)
 class MonexEPSSeed:
-    """Usable EPS of the prior verified model and its exact price operand."""
+    """Projected EPS receipt of the prior verified model and its exact price operand."""
 
     prices: ModelValuationObservation
     receipt: MonexEPSReceipt
@@ -51,7 +51,7 @@ def read_generation_monex_eps(
     latest: Mapping[str, ModelValuationObservation],
     cutoff: datetime,
     as_of: date,
-    prior_usable: Mapping[str, MonexEPSSeed] | None = None,
+    prior_observed: Mapping[str, MonexEPSSeed] | None = None,
     selected_receipts: SelectedReceiptReader | None = None,
 ) -> dict[str, MonexEPSReceipt]:
     """同一seal/transactionはcallerが保持。世代ごとに最新観測のUTC日だけを索引で一度ずつ読む。"""
@@ -73,15 +73,18 @@ def read_generation_monex_eps(
                 (ticker, stamp.isoformat(timespec="microseconds"), price.source_url)
             )
     found: dict[str, MonexEPSReceipt] = {}
-    days = unique_reads = opened = raw_bytes = ambiguous = failed = reused = 0
+    days = unique_reads = opened = raw_bytes = ambiguous = failed = 0
+    reused_usable = reused_unresolved = 0
 
     def report() -> dict[str, MonexEPSReceipt]:
         # Aggregate counts only. Do not log receipt IDs, tickers, bodies or EPS values.
+        accepted = sum(_has_usable_eps(receipt) for receipt in found.values())
         print(
             f"model inputs: phase=monex_fiscal_eps eligible={sum(map(len, wanted.values()))} "
             f"indexed_days={days} unique_body_reads={unique_reads} decoded_bodies={opened} "
             f"decoded_bytes={raw_bytes} ambiguous={ambiguous} failed={failed} "
-            f"accepted={len(found)} reused_usable={reused}",
+            f"accepted={accepted} reused_usable={reused_usable} "
+            f"unresolved={len(found) - accepted} reused_unresolved={reused_unresolved}",
             file=sys.stderr,
             flush=True,
         )
@@ -116,7 +119,7 @@ def read_generation_monex_eps(
                 ambiguous += 1
                 continue
             receipt_id, attempt_id, body_sha, object_key = identity
-            seed = prior_usable.get(ticker) if prior_usable is not None else None
+            seed = prior_observed.get(ticker) if prior_observed is not None else None
             # The caller supplies seeds only for complete prior raw rows already
             # proven byte-identical in this seal. UUID/clock alone is not that proof.
             if (
@@ -126,12 +129,14 @@ def read_generation_monex_eps(
                 and seed.receipt.ticker == ticker
                 and seed.receipt.source_url == seed.prices.source_url
                 and seed.receipt.received_at_utc == seed.prices.fetched_at_utc
-                and _has_usable_eps(seed.receipt)
                 and object_key in selected_receipts.retained_originals
                 and body_sha == seed.receipt.body_sha256
             ):
                 found[ticker] = seed.receipt
-                reused += 1
+                if _has_usable_eps(seed.receipt):
+                    reused_usable += 1
+                else:
+                    reused_unresolved += 1
                 continue
             unique_reads += 1
             chosen[receipt_id] = ticker
@@ -148,8 +153,8 @@ def read_generation_monex_eps(
             # The selected original is valid; its actual HTML may be unparseable.
             failed += 1
             return
-        if _has_usable_eps(eps):
-            found[ticker] = eps
+        # No confirmed numeric estimate is still the result of reading this exact page.
+        found[ticker] = eps
 
     # All latest-date matches and ambiguities are fixed before any read or
     # seed. Exhaust the grouped stream, retaining only the typed EPS.

@@ -574,7 +574,7 @@ def read_and_generate_models(
             latest=latest,
             cutoff=monex_window.received_through,
             as_of=monex_window.as_of,
-            prior_usable=monex_seeds,
+            prior_observed=monex_seeds,
             selected_receipts=selected_receipts,
         )
 

@@ -42,7 +42,7 @@ class SavedComparisonEvidence:
             return
         generation_id = f"models-{self.market.reference}"
         through = self.retained_equity_through if monex_seeds is not None else None
-        # The existing prior-model stream also carries confirmed EPS only when the
+        # The existing prior-model stream also carries projected EPS receipts only when the
         # caller's already-checked retained raw prefix covers their receipt day.
         model_ids = (
             ("company_financials", "external_assessment")
@@ -72,7 +72,7 @@ class SavedComparisonEvidence:
                         if model.model_id == "external_assessment":
                             assert monex_seeds is not None
                             assert through is not None
-                            seed = _usable_monex_seed(
+                            seed = _observed_monex_seed(
                                 model, evaluated_at=metadata.evaluation_time, through=through
                             )
                             if seed is not None:
@@ -100,7 +100,7 @@ class SavedComparisonEvidence:
             return
 
 
-def _usable_monex_seed(
+def _observed_monex_seed(
     model: GeneratedModel, *, evaluated_at: datetime, through: date
 ) -> MonexEPSSeed | None:
     if (
