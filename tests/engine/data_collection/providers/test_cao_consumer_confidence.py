@@ -70,14 +70,17 @@ def workbook(latest=MONTH, *, wrong=None, revised=False):
     sheet = book.active
     assert sheet is not None
     sheet.title = provider.SHEET + " "
-    sheet["A2"] = "長期時系列表　２表　消費者態度指数、消費者意識指標の推移（二人以上の世帯、季節調整値）"
+    sheet["A2"] = (
+        "長期時系列表　２表　消費者態度指数、消費者意識指標の推移（二人以上の世帯、季節調整値）"
+    )
     sheet["A3"] = provider._TITLE
     sheet["E5"] = "消費者態度指数"
     sheet["E6"] = "Consumer Confidence Index"
     # Reduced fixture: old quarterly rows and selected recent originals are
     # as published; intermediate monthly values are synthetic.
     sheet.append([1982000606, "昭和57年", "6月", "Jun.", 43.6])
-    sheet.append([2004000303, "平成16年", "3月", "Mar.", 40])
+    # A deliberately unparsed older quarterly label must not affect monthly values.
+    sheet.append([2004000303, "平成16年", "四半期", "Mar.", 40])
     month = provider.FIRST_MONTH
     anchors = {
         date(2026, 5, 1): 0,
@@ -230,8 +233,7 @@ def test_complete_one_native_document_and_exact_retained_selection(tmp_path, mon
     assert prior["received_at"] == late_time.isoformat()
     assert prior["monthly"][-1]["index"] == 35
     assert (
-        economic_cli.main([*command, "--latest-retained", "--cutoff", "2026-12-30T00:00:00Z"])
-        == 1
+        economic_cli.main([*command, "--latest-retained", "--cutoff", "2026-12-30T00:00:00Z"]) == 1
     )
     assert path.read_bytes() == original
     with closing(open_read_only_connection(path)) as con:

@@ -82,9 +82,7 @@ def _latest(body: bytes) -> tuple[date, date, str]:
             link
             for link in links
             if tuple(
-                _compact(node.text())
-                for node in link.walk()
-                if node.has_class("stat-separator")
+                _compact(node.text()) for node in link.walk() if node.has_class("stat-separator")
             )
             == detail_labels
         ]
@@ -187,10 +185,10 @@ def read_monthly_confidence(body: bytes, latest: date) -> list[dict[str, object]
                         raise ValueError("consumer confidence period code differs")
                     continue
                 month = date(int(match[1]), int(match[2]), 1)
+                if month < FIRST_MONTH:
+                    continue  # Earlier quarterly cells remain in the original only.
                 if _compact(month_label) != f"{month.month}月":
                     raise ValueError("consumer confidence month label differs")
-                if month < FIRST_MONTH:
-                    continue
                 if month != expected or month > latest:
                     raise ValueError("consumer confidence monthly coverage differs")
                 monthly.append(
