@@ -950,7 +950,16 @@ uv run baibai-jobs jquants-master-native acquire --asof "${FIRST_SESSION:?}" --a
 `commit-work` の `unresolved` に失敗・保留が残っていないかを確かめる。公開まで同じ入力の識別情報（selection/seal）を引き継ぐ。正常な空応答も受領済みだが、全期間で0行なら[公開条件](src/baibai_jobs/publication/policy.py)を満たさない。架空の行を補わない。
 
 <a id="margin-interest-native-l1"></a>
-**週次/全銘柄日次信用残。** 日次取得はL1に残すが、通常のモデルや選抜は残高を使わないためMachineへの投影・公開はしない。個別の需給調査では必要な期間だけ下記のコマンドで読み出す。信用規制・空売り報告は別系列。取得・公表確認に必要なnative暦を先に保持する。planの暦不足を確認し、unknown_calendar_days/unknown_incomplete_requestsを休場にしない。週次は2026-09-18残高まで、日次は2026-09-25からを扱い、9月19〜24日の系列を作らない。
+**週次/全銘柄日次信用残。** 日次取得はL1に残すが、通常のモデルや選抜は残高を使わないためMachineへの投影・公開はしない。個別銘柄の需給調査は原本の5文字コードと残高日を指定し、現在採用している版を直接読む。
+
+```bash
+uv run baibai-jobs jquants-margin-interest-native read --directory "${NEW_READ_WORK:?}" \
+  --code 70790 --balance-date 2026-12-28
+```
+
+採用原本の1日分だけを読み、原行と原本receipt・確認時刻を返す。再取得やR2への書込み、全銘柄の投影は不要。行の不在・失敗・保留は0残高とは区別し、原本0行も日次の取得充足とはみなさない。過去時点の採用版を復元するものではない。日次の残株数は信用取引の残高、金額は約定代金であり時価や将来の約定・空売り全体ではない。[公式仕様](https://jpx-jquants.com/ja/spec/mkt-margin-int)
+
+期間比較や全銘柄の調査には下記の投影を使う。信用規制・空売り報告は別系列。取得・公表確認に必要なnative暦を先に保持する。planの暦不足を確認し、unknown_calendar_days/unknown_incomplete_requestsを休場にしない。週次は2026-09-18残高まで、日次は2026-09-25からを扱い、9月19〜24日の系列を作らない。
 
 週次の空充足には実確認JST日より前の後続2営業日、日次には後続1営業日の暦を使い、日次空は不足のままにする。最終週は公表日後に再確認し、未充足を残す。有限backfillへ今日までの全暦を要求しない。
 
