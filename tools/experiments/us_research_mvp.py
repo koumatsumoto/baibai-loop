@@ -38,6 +38,7 @@ from baibai_engine.machine_analysis.models.technical_analysis.calculations impor
     simple_moving_average,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_RAW_ONLY_CASH_METRICS,
     SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
@@ -397,14 +398,7 @@ def _sec(
                     )
             evidence.extend(("", "### 前年同期差（同一提出・報告ベース）", ""))
             for row in comparison:
-                if row.metric in (
-                    "ppe_cash_paid",
-                    "other_productive_assets_cash_paid",
-                    "software_development_cash_paid",
-                    "share_based_compensation_non_cash",
-                    "finance_lease_principal_paid",
-                    "noncontrolling_dividends_cash_paid",
-                ):
+                if row.metric in SEC_RAW_ONLY_CASH_METRICS:
                     continue  # 設備等の取得・財務支払・非現金報酬は原値のみ。成長やFCFではない。
                 difference, rate, reasons = sec_reported_change(row)
                 values = [] if difference is None else [f"差額 USD {difference:+,}"]

@@ -27,6 +27,8 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_CASH_COMPARISON_CONCEPTS,
+    SEC_SUPPLEMENTAL_CASH_CONCEPTS,
     SecPublicFilingObservation,
     SecReportedDuration,
     sec_filing_index_url,
@@ -187,14 +189,20 @@ def _financial_input(
             SecReportedDuration(date(2025, 1, 1), date(2025, 12, 31)),
             SecReportedDuration(date(2024, 1, 1), date(2024, 12, 31)),
         )
+        pair_values = {
+            "share_based_compensation_non_cash": (21, 23),
+            "software_development_cash_paid": (2, 1),
+            "finance_lease_principal_paid": (1, 2),
+            "noncontrolling_dividends_cash_paid": (7, 8),
+        }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
             ("NetCashProvidedByUsedInOperatingActivities", (25, 14)),
             ("PaymentsToAcquirePropertyPlantAndEquipment", (15, 3)),
-            ("ShareBasedCompensation", (21, 23)),
-            ("PaymentsToDevelopSoftware", (2, 1)),
-            ("FinanceLeasePrincipalPayments", (1, 2)),
-            ("PaymentsOfDividendsMinorityInterest", (7, 8)),
+            *(
+                (concept.removeprefix("us-gaap:"), pair_values.get(metric, (100 + i, 200 + i)))
+                for i, (metric, concept) in enumerate(SEC_SUPPLEMENTAL_CASH_CONCEPTS)
+            ),
         ):
             concepts.setdefault(tag, {"units": {"USD": []}})["units"]["USD"].extend(
                 {
@@ -1520,6 +1528,11 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     ready = _with_price(ready, asset)
     issuer = ready.financial.sec.by_issuer[sec_fixture._CIK]
     assert issuer.preceding_annual_cash is not None
+    # Every declared cash column must reach the preceding annual source in wire order.
+    assert tuple(row.metric for row in issuer.preceding_annual_cash) == (
+        "revenue",
+        *(metric for metric, _ in SEC_CASH_COMPARISON_CONCEPTS),
+    )
     baseline = replace(
         ready,
         financial=replace(
@@ -1577,12 +1590,20 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     assert shares["measurement_date"] == "2026-10-23"
     supplemental = detail["reported_supplemental_cash_facts"]
     assert supplemental["source_role"] == "preceding_annual"
-    assert {row["metric"]: row["current"]["amount"] for row in supplemental["rows"]} == {
+    # The query forwards every declared supplemental column from that same source.
+    assert [row["metric"] for row in supplemental["rows"]] == [
+        metric for metric, _ in SEC_SUPPLEMENTAL_CASH_CONCEPTS
+    ]
+    amounts = {row["metric"]: row["current"]["amount"] for row in supplemental["rows"]}
+    for metric, amount in {
+        "operating_cash_flow_continuing_operations": "100",
+        "other_productive_assets_cash_paid": "101",
         "software_development_cash_paid": "2",
         "share_based_compensation_non_cash": "21",
         "finance_lease_principal_paid": "1",
         "noncontrolling_dividends_cash_paid": "7",
-    }
+    }.items():
+        assert amounts[metric] == amount
     for row in supplemental["rows"]:
         assert row["current"]["filing"]["accession"] == detail["source_doc_id"]
     current_facts = {row.metric: row for row in issuer.periodic}
