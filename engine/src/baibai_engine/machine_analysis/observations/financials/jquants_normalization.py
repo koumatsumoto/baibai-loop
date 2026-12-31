@@ -5,6 +5,7 @@ from typing import Any
 
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQuantsProviderError,
+    financial_field_text,
     provider_record_payload,
 )
 from baibai_engine.machine_analysis.observations.normalization import (
@@ -12,12 +13,6 @@ from baibai_engine.machine_analysis.observations.normalization import (
     code_quality,
     date_iso,
 )
-
-
-def financial_field_text(value: Any) -> str | None:
-    """Read native financial text using the provider's retained missing markers."""
-    text = str(value).strip() if value is not None else ""
-    return None if text in {"", "nan", "NaN", "NaT", "<NA>"} else text
 
 
 def normalize_financial_summaries(records: Iterable[Mapping[str, Any]]) -> NormalizedRows:

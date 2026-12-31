@@ -12,10 +12,8 @@ from typing import TYPE_CHECKING, Any
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
-from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
-    financial_field_text,
-)
 from baibai_engine.machine_analysis.observations.jquants_decode import (
+    financial_field_text,
     has_period_slot,
     parse_optional_date,
     to_float,
