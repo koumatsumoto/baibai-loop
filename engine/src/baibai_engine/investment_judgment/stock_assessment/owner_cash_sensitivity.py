@@ -28,6 +28,10 @@ _Parameter = Literal[
 ]
 
 
+class NegativeResidualEquityError(ValueError):
+    """The going-concern formula cannot price an ordinary share here."""
+
+
 class _Record(BaseModel):
     model_config = _CONFIG
 
@@ -258,7 +262,7 @@ def _case(
     price = inputs.quote_price_per_original_share
     terminal = (cash / spread + capital) / shares
     if terminal < 0:
-        raise ValueError(
+        raise NegativeResidualEquityError(
             "negative residual equity: going-concern owner cash formula not applicable"
         )
     required_terminal = _required_terminal(inputs, entry_factor, sale_factor)

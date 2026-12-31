@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, model_val
 
 from baibai_engine.investment_judgment.contracts import _CONFIG, NonEmptyStr, _datetime, _tuple
 from baibai_engine.investment_judgment.stock_assessment.owner_cash_sensitivity import (
+    NegativeResidualEquityError,
     OneFactorAlternative,
     OwnerCashSensitivityInput,
     OwnerCashTerms,
@@ -220,6 +221,20 @@ def _source(subject: OwnerCashStressSubject, base: dict[str, object]) -> dict[st
     }
 
 
+def _stress_result(inputs: OwnerCashSensitivityInput) -> dict[str, object]:
+    # Only derived, individually valid hypothetical terms may be unavailable.
+    # The authored center and reference have already been matched, and invalid
+    # input or a broken comparison must still reject the entire request.
+    try:
+        result = calculate_owner_cash_sensitivity(inputs)
+    except NegativeResidualEquityError:
+        return {"result": None, "unavailable_reason": "negative_residual_equity"}
+    if inputs.alternatives:
+        (case,) = cast("list[dict[str, object]]", result["alternatives"])
+        return {"result": {key: value for key, value in case.items() if key != "label"}}
+    return {"result": _native_base(result)}
+
+
 def _row(
     subject: OwnerCashStressSubject, stress: CommonOwnerCashStress, comparison_date: date
 ) -> dict[str, object]:
@@ -263,15 +278,14 @@ def _row(
                 basis="common haircut of positive authored realizable net capital",
             )
         )
-    result = calculate_owner_cash_sensitivity(a.model_copy(update={"alternatives": tuple(changes)}))
-    base = _native_base(result)
+    base = _native_base(calculate_owner_cash_sensitivity(a))
     source = _source(subject, base)
-    one_factor: list[dict[str, object]] = [
+    one_factor = [
         {
-            "label": row["label"],
-            "result": {key: value for key, value in row.items() if key != "label"},
+            "label": change.label,
+            **_stress_result(a.model_copy(update={"alternatives": (change,)})),
         }
-        for row in cast("list[dict[str, object]]", result["alternatives"])
+        for change in changes
     ]
     if not has_positive_capital:
         one_factor.append(
@@ -292,7 +306,6 @@ def _row(
             "capital_basis": changes[2].basis if has_positive_capital else original.capital_basis,
         }
     )
-    combined = calculate_owner_cash_sensitivity(a.model_copy(update={"terms": combined_terms}))
     return {
         "ticker": a.ticker,
         "share_class": a.share_class,
@@ -309,7 +322,7 @@ def _row(
         "one_factor": one_factor,
         "combined": {
             "applied_operations": [change.label for change in changes],
-            "result": _native_base(combined),
+            **_stress_result(a.model_copy(update={"terms": combined_terms})),
         },
     }
 
