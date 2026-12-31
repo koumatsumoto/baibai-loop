@@ -16,9 +16,7 @@ from baibai_engine.machine_analysis.observations.financials.forecast_units impor
     ForecastDividendSplitBasis,
     ForecastEpsSplitBasis,
 )
-from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
-    disclosure_identity,
-)
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 REVISION = "issuer-forecast-pdf-v3"
