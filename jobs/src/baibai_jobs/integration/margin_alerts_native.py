@@ -209,6 +209,7 @@ def model_input(
         head_sha256=fixed.content_id,
         days=days,
         evaluated_at=evaluated_at,
+        previous=previous,
     )
     reusable = reusable_projection_days(
         store,

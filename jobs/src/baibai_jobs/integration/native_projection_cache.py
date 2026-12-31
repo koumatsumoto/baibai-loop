@@ -144,6 +144,17 @@ def _missing_only_scopes(summary: dict[str, JsonValue], scopes: dict[str, Any]) 
     )
 
 
+def projection_selection_sha256(previous: DatasetManifest | None, *, namespace: str) -> str | None:
+    """Identify one prior native selection; this alone is not projection proof."""
+    if previous is None:
+        return None
+    sources = {source for part in previous.partitions for source in part.sources}
+    if len(sources) != 1:
+        return None
+    source = next(iter(sources))
+    return source.sha256 if source.kind == "native_l1" and source.namespace == namespace else None
+
+
 def verified_cached_scopes(
     store: ObjectStore,
     previous: DatasetManifest | None,
@@ -162,22 +173,17 @@ def verified_cached_scopes(
     back to its fixed L1. Counts and mutable SQLite coverage are not cache proof;
     an older numeric interpretation must also be rebuilt from that same L1.
     """
-    if previous is None:
-        return {}
-    sources = {source for part in previous.partitions for source in part.sources}
-    if len(sources) != 1:
-        return {}
-    source = next(iter(sources))
-    if source.kind != "native_l1" or source.namespace != namespace:
+    digest = projection_selection_sha256(previous, namespace=namespace)
+    if previous is None or digest is None:
         return {}
     missing_only = None
     if previous.coverage_status == "partial":
         missing_only = _missing_only_summary(
-            previous_input, digest=source.sha256, namespace=namespace, input_format=input_format
+            previous_input, digest=digest, namespace=namespace, input_format=input_format
         )
         if missing_only is None:
             return {}
-    descriptor: dict[str, JsonValue] = {"format": input_format, "selection_sha256": source.sha256}
+    descriptor: dict[str, JsonValue] = {"format": input_format, "selection_sha256": digest}
     objects = tuple(obj for part in previous.partitions for obj in part.objects)
     if not objects:
         return {}

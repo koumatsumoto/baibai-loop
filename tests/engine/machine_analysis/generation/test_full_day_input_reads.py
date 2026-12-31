@@ -12,7 +12,12 @@ from baibai_engine.machine_analysis.generation.calendar_inputs import (
     read_calendar_input,
     retain_calendar_input,
 )
-from baibai_engine.machine_analysis.generation.full_day_inputs import share_full_day_input_reads
+from baibai_engine.machine_analysis.generation.full_day_inputs import (
+    read_full_day_input,
+    retain_full_day_input,
+    share_full_day_input_reads,
+)
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import MARGIN_ALERTS_INPUT
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError
 
 DAY = date(2026, 11, 17)
@@ -157,3 +162,38 @@ def test_same_response_with_intact_metadata_cannot_pin_different_bytes(monkeypat
     with share_full_day_input_reads(reader), pytest.raises(LakePublishError, match="changed"):
         save(reader, immediate_full_replay=True)
     assert requests == [("GET", month)]  # No weaker HEAD check or overwrite after a rejected read.
+
+
+@pytest.mark.parametrize("same_selection", [False, True])
+def test_read_through_requires_exact_selection_digest(monkeypatch, same_selection):
+    memory = MemoryR2Store()
+    selected = {
+        "as_of": DAY.isoformat(),
+        "head_sha256": "0" * 64,
+        "summary": {},
+        "scopes": {
+            date(2026, 10, 31).isoformat(): SCOPE,
+            DAY.isoformat(): SCOPE,
+        },
+        "receipts": {"receipt": {"pack": "1" * 64}},
+    }
+    saved = retain_full_day_input(memory, selected, contract=MARGIN_ALERTS_INPUT)
+    store, requests = _warm_reader(memory, monkeypatch)
+    keys = set(memory.values)
+    with share_full_day_input_reads(store):
+        current = retain_full_day_input(
+            store,
+            selected,
+            contract=MARGIN_ALERTS_INPUT,
+            replay_selection_sha256=(saved["selection_sha256"] if same_selection else "f" * 64),
+        )
+        assert current == saved
+        assert Counter(requests) == Counter(
+            ("GET" if same_selection else "HEAD", key) for key in keys
+        )
+        result = read_full_day_input(store, current, days=None, contract=MARGIN_ALERTS_INPUT)
+        assert result["scopes"][DAY.isoformat()] == SCOPE
+    expected = [("GET", key) for key in keys]
+    if not same_selection:
+        expected += [("HEAD", key) for key in keys]
+    assert Counter(requests) == Counter(expected)
