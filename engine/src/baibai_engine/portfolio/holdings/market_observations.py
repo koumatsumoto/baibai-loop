@@ -140,7 +140,7 @@ def market_basis_is_confirmed(
     adjustment rules: https://jpx-jquants.com/ja/spec/eq-bars-daily/adj
     Price comparisons reject every non-unit price adjustment. Share quantities use
     ExRT: rights-issue price adjustments do not rescale existing shares. Missing
-    rows/factors and unknown non-unit action kinds remain unresolved. Historical
+    rows/factors and unknown explicit action kinds remain unresolved. Historical
     closes are irrelevant to this check; the current quote is checked separately.
 
     ``known_actions_through`` also rejects received actions after the fully covered
@@ -237,7 +237,9 @@ def unmatched_share_action_days(
     """Read actual, unmatched unit-action observations without a quote or calendar.
 
     A recorded missing or contradictory split ratio cannot confirm sold units.
-    No received unit signal is different from an unresolved received signal.
+    An explicit unknown action kind is a signal even with a unit or missing ratio.
+    Ordinary blank factors without an action and known rights issues alone do
+    not establish a share-unit change; this is not a price-coverage check.
     """
     confirmed_days = {
         event.occurred_on.isoformat()
@@ -253,7 +255,7 @@ def unmatched_share_action_days(
     rows = connection.execute(
         "SELECT traded_at, adjustment_factor, ex_right_type FROM jquants_daily_bars "  # nosec B608
         "WHERE ticker = ? AND traded_at > ? AND traded_at <= ? "
-        "AND (adjustment_factor != 1 OR ex_right_type IN ('1', '2')"
+        "AND (adjustment_factor != 1 OR (ex_right_type IS NOT NULL AND ex_right_type != '3')"
         + extra
         + ") ORDER BY traded_at",
         (ticker, after.isoformat(), through.isoformat(), *sorted(confirmed_days)),
