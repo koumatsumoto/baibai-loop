@@ -55,11 +55,13 @@ from baibai_jobs.integration.us_technical_input import (
 )
 
 
-def _previous_us_input(previous: Path | None, name: str) -> InputSnapshot | None:
+def _previous_us_input(
+    previous: Path | None, name: str, *, known_at: datetime | None = None
+) -> InputSnapshot | None:
     if previous is None:
         return None
     try:
-        return read_latest_publication_input(previous, market="US", name=name)
+        return read_latest_publication_input(previous, market="US", name=name, known_at=known_at)
     except ValueError:  # Invalid descriptor cannot be evidence of prior admission.
         return None
     except sqlite3.OperationalError as error:
@@ -75,6 +77,50 @@ def previous_source_sha256(previous: Path | None, source_key: str) -> str | None
     if source is None or source.reference != source_key or source.descriptor is None:
         return None
     digest = source.descriptor.get("split_sha256")
+    return digest if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest) else None
+
+
+def previous_admitted_history_sha256(
+    previous: Path | None,
+    *,
+    source_key: str,
+    split_sha256: str,
+    boundary_sha256: str | None,
+    known_at: datetime,
+) -> str | None:
+    """One prior accepted exact split's history proof, not data from a later edition."""
+    source = _previous_us_input(previous, "split", known_at=known_at)
+    if (
+        source is None
+        or source.kind != "native_l1"
+        or source.reference != source_key
+        or source.descriptor is None
+        or source.descriptor.get("split_sha256") != split_sha256
+        or sha256(encode_json(source.descriptor).encode()).hexdigest() != source.sha256
+    ):
+        return None
+    assert previous is not None
+    try:
+        # Distinguish actual absence from a malformed old boundary descriptor;
+        # the latter cannot prove that both generations have the same scope.
+        boundary = read_latest_publication_input(
+            previous, market="US", name="history_boundaries", known_at=known_at
+        )
+    except ValueError:
+        return None
+    if boundary is None:
+        if boundary_sha256 is not None:
+            return None
+    elif (
+        boundary_sha256 is None
+        or boundary.kind != "native_l1"
+        or boundary.reference != BOUNDARY_SOURCE_KEY
+        or boundary.descriptor is None
+        or boundary.descriptor.get("receipts_sha256") != boundary_sha256
+        or sha256(encode_json(boundary.descriptor).encode()).hexdigest() != boundary.sha256
+    ):
+        return None
+    digest = source.descriptor.get("admitted_history_sha256")
     return digest if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest) else None
 
 

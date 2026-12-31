@@ -27,6 +27,7 @@ from baibai_jobs.acquisition.us_history_boundaries import (
     read_history_boundaries,
     retain_boundary,
 )
+from baibai_jobs.integration.us_history_current import CurrentSplitArchive
 from baibai_jobs.integration.us_history_projection import read_archive_marks
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
@@ -91,7 +92,9 @@ def test_both_starter_and_archive_obey_only_explicit_noninheritance(project, siz
     @contextmanager
     def history():
         with closing(connect_read_only(prior)) as db:
-            yield lambda symbol, first, last: read_archive_marks(db, symbol, first, last)
+            yield CurrentSplitArchive(
+                lambda symbol, first, last: read_archive_marks(db, symbol, first, last), True
+            )
 
     original = read_current_us_technical(store, cutoff=source.cutoff_at, open_archive=history)
     assert original is not None

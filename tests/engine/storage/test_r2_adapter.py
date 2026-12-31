@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -21,6 +22,22 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     R2OperationStopped,
 )
+
+
+def test_remote_object_retains_optional_transport_clock_without_changing_identity() -> None:
+    raw = {"ETag": '"one"', "ContentLength": 1, "Metadata": {}}
+    missing = object_storage._remote_object(raw)
+    assert missing.last_modified is None
+    stamp = datetime(2026, 12, 31, 12, tzinfo=timezone(timedelta(hours=9)))
+    timed = object_storage._remote_object({**raw, "LastModified": stamp})
+    assert timed.last_modified == stamp.astimezone(UTC)
+    assert timed == missing
+    assert (
+        object_storage._remote_object(
+            {**raw, "LastModified": stamp.replace(tzinfo=None)}
+        ).last_modified
+        is None
+    )
 
 
 def test_r2_account_id_rejects_endpoint_injection() -> None:

@@ -37,6 +37,7 @@ from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
     _verified_window,
 )
+from baibai_jobs.integration.us_history_current import CurrentSplitArchive
 from baibai_jobs.integration.us_sec_prepared import PreparedUSFinancialPin, read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
     USSplitStarterSource,
@@ -278,8 +279,9 @@ def read_current_us_technical(
     previous_financial_reference: str | None = None,
     previous_financial_cutoff: datetime | None = None,
     previous_history_boundaries_sha256: str | None = None,
+    read_prior_admitted_history: Callable[[str | None], str | None] | None = None,
     use_prepared_financial: bool = False,
-    open_archive: Callable[[], AbstractContextManager[ReadUSSplitArchive | None]] = nullcontext,
+    open_archive: Callable[[], AbstractContextManager[CurrentSplitArchive | None]] = nullcontext,
 ) -> ReadyUSSplit | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US source read needs an explicit aware cutoff")
@@ -297,9 +299,34 @@ def read_current_us_technical(
                 None  # Keep the actual admitted finance until a non-regressing pair is available.
             )
         with open_archive() as history:
-            return _replay_split(
-                wire, digest, financial, read_archive=history, history_boundaries=boundaries
+            prior_history = None
+            if history is not None and not history.known_before_cutoff:
+                if (
+                    digest == previous_sha256
+                    and not boundary_changed
+                    and read_prior_admitted_history is not None
+                ):
+                    prior_history = read_prior_admitted_history(boundary_digest)
+                if prior_history is None:
+                    _LOG.warning("current US split archive cannot establish history by the cutoff")
+                    return None
+            ready = _replay_split(
+                wire,
+                digest,
+                financial,
+                read_archive=history.read if history is not None else None,
+                history_boundaries=boundaries,
             )
+            if prior_history is not None:
+                # The mutable archive may have overwritten old marks or moved a
+                # basis floor after this common freeze. A prior accepted exact
+                # split and boundary can prove identical admitted operands, not
+                # an arbitrary newer archive or a silent daily-only downgrade.
+                admitted = ready.technical.admitted_history_sha256 if ready is not None else None
+                if admitted != prior_history:
+                    _LOG.warning("current US split archive cannot establish history by the cutoff")
+                    return None
+            return ready
 
     try:
         boundaries = read_history_boundaries(store, cutoff=cutoff)

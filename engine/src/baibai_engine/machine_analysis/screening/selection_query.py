@@ -85,15 +85,19 @@ def read_publication_headers(
 
 
 def read_latest_publication_input(
-    path: Path, *, market: GenerationMarket, name: str
+    path: Path, *, market: GenerationMarket, name: str, known_at: datetime | None = None
 ) -> InputSnapshot | None:
     """固定済み発行物から一入力だけ読む。13,000社のSelectionやモデルを展開しない。"""
+    if known_at is not None and known_at.utcoffset() is None:
+        raise ValueError("publication knowledge cutoff requires a timezone offset")
     with closing(connect_read_only(path)) as conn:
         conn.execute("BEGIN")
         header = find_publication_header(conn, market=market)
         if header is None:
             return None
         pinned = parse_publication_header(header)
+        if known_at is not None and max(pinned.evaluation_time, pinned.published_at) > known_at:
+            return None
         row = conn.execute(
             "SELECT i.value FROM model_generation g,json_each(g.header,'$.inputs') i "
             "WHERE g.generation_id=? AND i.key=?",

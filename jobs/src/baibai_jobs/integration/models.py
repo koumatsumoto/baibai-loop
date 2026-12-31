@@ -94,6 +94,7 @@ from baibai_jobs.integration.us_split_current import (
 )
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 from baibai_jobs.integration.us_technical_publication import (
+    previous_admitted_history_sha256,
     previous_financial_cutoff,
     previous_financial_reference,
     previous_history_boundaries_sha256,
@@ -798,7 +799,18 @@ def main(argv: list[str] | None = None) -> int:
                     previous_history_boundaries_sha256=previous_history_boundaries_sha256(args.runs)
                     if previous is not None
                     else None,
-                    open_archive=lambda: open_current_us_split_archive(split_store),
+                    read_prior_admitted_history=(
+                        lambda boundary: previous_admitted_history_sha256(
+                            args.runs,
+                            source_key=SPLIT_CURRENT_KEY,
+                            split_sha256=previous,
+                            boundary_sha256=boundary,
+                            known_at=cutoff,
+                        )
+                    )
+                    if previous is not None
+                    else None,
+                    open_archive=lambda: open_current_us_split_archive(split_store, cutoff=cutoff),
                 ),
                 store=store,
                 machine_store=machine_store,
