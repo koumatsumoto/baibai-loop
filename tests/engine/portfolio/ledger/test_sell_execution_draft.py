@@ -398,6 +398,15 @@ def test_new_id_cannot_double_book_a_saved_idless_sale_and_its_charges(
         assert main(exact_retry, now=OCCURRED_AT) == 0
         assert yaml.safe_load(capsys.readouterr().out)["status"] == "no_change"
         assert not (tmp_path / "unchanged.yaml").exists()
+    else:
+        mixed_retry = [*args, *retry_at, *details, "--price-yen", "1100", "--out", "mixed.yaml"]
+        assert main(mixed_retry, now=OCCURRED_AT) == 2
+        output = capsys.readouterr()
+        assert output.out == ""
+        assert "ambiguous date-only and timed fill without execution_id" in output.err
+        assert not (tmp_path / "mixed.yaml").exists()
+        assert service.load_with_head() == (saved, head)
+        assert db.read_bytes() == before
     arbitrary_id = [*args, *retry_at, "--price-yen", "1100", "--execution-id", "new-id"]
     # A changed fee, tax or decision reference does not identify a separate sale.
     for report in (

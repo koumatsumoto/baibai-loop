@@ -77,8 +77,9 @@ def _open(
 @pytest.mark.parametrize("cash", [200_000, 1_000_000])
 @pytest.mark.parametrize("direct_fact", [False, True])
 @pytest.mark.parametrize("explicit_reservation", [False, True])
+@pytest.mark.parametrize("mixed_precision", [False, True])
 def test_order_id_consumes_only_its_reserved_quantity(
-    tmp_path: Path, cash: int, direct_fact: bool, explicit_reservation: bool
+    tmp_path: Path, cash: int, direct_fact: bool, explicit_reservation: bool, mixed_precision: bool
 ):
     service = _service(tmp_path, cash)
     reservation_id = _open(service, "synthetic-order", quantity=200, direct_fact=direct_fact)
@@ -101,6 +102,9 @@ def test_order_id_consumes_only_its_reserved_quantity(
     if explicit_reservation:
         report["reservation_id"] = reservation_id
     for index in (1, 2):
+        if index == 2 and mixed_precision:
+            del report["occurred_on"]
+            report["occurred_at"] = AT
         draft, _ = build_broker_fact_draft(
             service, unavailable_reference, **report, execution_id=f"synthetic-fill-{index}"
         )
@@ -197,6 +201,21 @@ def test_new_broker_id_cannot_repeat_a_fill_reported_without_id(
     )
     assert yaml.safe_load(capsys.readouterr().out)["status"] == "no_change"
 
+    if first_date_only != retry_date_only:
+        assert (
+            main(
+                [*retry_args, *(date_arg if retry_date_only else utc_at), "--out", str(retry)],
+                now=fill_at,
+            )
+            == 2
+        )
+        output = capsys.readouterr()
+        assert "ambiguous date-only and timed fill without execution_id" in output.err
+        assert output.out == ""
+        assert not retry.exists()
+        assert service.load_with_head() == (saved, head)
+        assert db.read_bytes() == before
+
     assert (
         main(
             [
@@ -232,7 +251,10 @@ def test_new_broker_id_cannot_repeat_a_fill_reported_without_id(
 @pytest.mark.parametrize(
     "next_jst_day", [False, True], ids=["distinct-times", "distinct-jst-dates"]
 )
-def test_distinct_fill_occurrence_can_have_new_id(tmp_path: Path, next_jst_day: bool):
+@pytest.mark.parametrize("with_id", [False, True])
+def test_distinct_fill_occurrence_can_be_recorded(
+    tmp_path: Path, next_jst_day: bool, with_id: bool
+):
     service = _service(tmp_path, cash=300_000)
     _open(service, "synthetic-order", quantity=300)
     at = AT + timedelta(minutes=10)
@@ -256,20 +278,25 @@ def test_distinct_fill_occurrence_can_have_new_id(tmp_path: Path, next_jst_day: 
         lambda _: "1234",
         **report,
         occurred_at=second_at.astimezone(UTC),
-        execution_id="distinct-broker-id",
+        execution_id="distinct-broker-id" if with_id else None,
     )
     assert second is not None
     apply_draft(service, second, human_confirmed=True)
     doc, head = service.load_with_head()
-    # An explicit known ID keeps the strict original report precision, not the collision rule.
-    with pytest.raises(ValueError, match="conflicting human report"):
-        build_broker_fact_draft(
-            service,
-            lambda _: "1234",
-            **report,
-            occurred_on=second_at.date(),
-            execution_id="distinct-broker-id",
-        )
+    if with_id:
+        # An explicit known ID keeps strict original report precision.
+        with pytest.raises(ValueError, match="conflicting human report"):
+            build_broker_fact_draft(
+                service,
+                lambda _: "1234",
+                **report,
+                occurred_on=second_at.date(),
+                execution_id="distinct-broker-id",
+            )
+    else:
+        assert build_broker_fact_draft(
+            service, lambda _: "1234", **report, occurred_at=second_at.astimezone(UTC)
+        ) == (None, ())
     assert service.load_with_head() == (doc, head)
     state = replay_events_through(doc.events, doc.as_of)
     assert head == 4
@@ -529,20 +556,23 @@ def test_proposal_order_id_cannot_bypass_remaining_or_guard(
 
 @pytest.mark.parametrize("date_only", [False, True])
 @pytest.mark.parametrize("explicit_reservation", [False, True])
+@pytest.mark.parametrize("mixed_precision", [False, True])
 def test_distinct_orders_can_fill_at_the_same_occurrence_without_execution_ids(
-    tmp_path: Path, date_only: bool, explicit_reservation: bool
+    tmp_path: Path, date_only: bool, explicit_reservation: bool, mixed_precision: bool
 ):
     service = _service(tmp_path, cash=200_000)
     reservation_ids = [_open(service, f"synthetic-order-{index}") for index in (1, 2)]
     filled_at = AT + timedelta(minutes=10)
-    occurrence: dict[str, date | datetime] = (
-        {"occurred_on": filled_at.date()} if date_only else {"occurred_at": filled_at}
-    )
 
     def unavailable_reference(_reference: str) -> str:
         pytest.fail("the explicit saved order must supply its existing decision binding")
 
     for index, reservation_id in enumerate(reservation_ids, start=1):
+        occurrence: dict[str, date | datetime] = (
+            {"occurred_on": filled_at.date()}
+            if date_only != (index == 2 and mixed_precision)
+            else {"occurred_at": filled_at}
+        )
         report = {
             "decision_reference": REFERENCE,
             "status": "filled",
