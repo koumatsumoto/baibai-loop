@@ -1083,6 +1083,76 @@ def test_us_bank_delinquency_keeps_mixed_receipts_nulls_and_explicit_zero(tmp_pa
     assert read_market_observation(path, as_of=date(2026, 12, 28)).us_bank_delinquency is None
 
 
+def test_us_bank_delinquency_complete_recheck_preserves_unchanged_receipts(tmp_path):
+    path = tmp_path / "credit.sqlite"
+    source, code, receipt, _, _ = _DELINQUENCY_ROWS[0]
+    previous, latest = date(2025, 7, 1), date(2026, 7, 1)
+    old_receipt = receipt - timedelta(days=1)
+    records = {
+        previous: [{"observation_date": previous.isoformat(), code: "1.33"}],
+        latest: [{"observation_date": latest.isoformat(), code: "1.28"}],
+    }
+    collection = receipt + timedelta(hours=1)
+    with closing(initialize_database(path)) as connection, connection:
+        confirm_source_response(
+            connection, source_id=source, fetched_at=old_receipt, records_by_day=records
+        )
+        records[latest] = [{"observation_date": latest.isoformat(), code: "1.27"}]
+        confirm_source_response(
+            connection, source_id=source, fetched_at=receipt, records_by_day=records
+        )
+        # Reconfirm both without creating another physical payload receipt.
+        confirm_source_response(
+            connection, source_id=source, fetched_at=collection, records_by_day=records
+        )
+        digest = connection.execute(
+            "SELECT content_sha256 FROM economic_source_collection_confirmations WHERE source_id=?",
+            (source,),
+        ).fetchone()[0]
+    before = path.read_bytes()
+    snapshot = read_market_observation(path, as_of=_CREDIT_AS_OF)
+    assert path.read_bytes() == before
+    assert snapshot.us_bank_delinquency is not None
+    first, second = snapshot.us_bank_delinquency.series
+    assert [(point.observed_at, point.value, point.received_at) for point in first.points] == [
+        (previous, 1.33, old_receipt),
+        (latest, 1.27, receipt),
+    ]
+    assert first.year_on_year_pp == -0.06
+    assert first.collection_checked_at == collection
+    assert first.collection_sha256 == digest
+    assert not second.points
+    assert second.collection_checked_at is None
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=snapshot
+    )
+    assert decode_artifact(artifact_bytes(artifact)) == artifact
+    with pytest.raises(ValueError, match="precedes"):
+        publish_strategy_view(artifact, now=collection - timedelta(microseconds=1))
+    assert publish_strategy_view(artifact, now=collection).market_observation == snapshot
+
+    # A later complete confirmation cannot supply evidence before its actual day.
+    with closing(initialize_database(path)) as connection, connection:
+        confirm_source_response(
+            connection,
+            source_id=source,
+            fetched_at=collection + timedelta(days=1),
+            records_by_day=records,
+        )
+    comparison = read_market_observation(path, as_of=_CREDIT_AS_OF).us_bank_delinquency
+    assert comparison is not None
+    assert comparison.series[0].points == first.points
+    assert comparison.series[0].collection_checked_at is None
+    assert comparison.series[0].year_on_year_pp is None
+    with closing(initialize_database(path)) as connection, connection:
+        connection.execute(
+            "UPDATE economic_source_collection_confirmations SET content_sha256=? WHERE source_id=?",
+            ("0" * 64, source),
+        )
+    with pytest.raises(ValueError, match="differs from its period set"):
+        read_market_observation(path, as_of=_CREDIT_AS_OF)
+
+
 @pytest.mark.parametrize(
     ("day", "amount"),
     [(date(2026, 6, 1), "1"), (date(2026, 7, 1), "-1"), (date(2026, 7, 1), "101")],

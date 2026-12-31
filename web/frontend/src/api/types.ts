@@ -600,12 +600,14 @@ export interface UsBankDelinquencyObservation {
 }
 
 /**
- * Quarter-end loan delinquency rates; year-on-year only within one retained receipt.
+ * Quarter-end loan delinquency rates; year-on-year in one verified edition.
  */
 export interface UsBankDelinquencySeries {
   series_id: UsBankDelinquencySeriesId
   points: MarketPoint[]
   year_on_year_pp: number | null
+  collection_checked_at?: string | null
+  collection_sha256?: string | null
 }
 
 export type UsBankDelinquencySeriesId = 'fred-drblacbs' | 'fred-drcclacbs'

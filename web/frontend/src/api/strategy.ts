@@ -222,6 +222,8 @@ function usBankDelinquency(value: unknown): boolean {
   const valid = value.series.every((item, index) => {
     if (!record(item) || item.series_id !== US_BANK_DELINQUENCY_SERIES[index]
       || !Array.isArray(item.points) || item.points.length > 8) return false
+    const confirmed = item.collection_checked_at != null || item.collection_sha256 != null
+    if (confirmed && (!isZonedTimestamp(item.collection_checked_at) || !digest(item.collection_sha256))) return false
     const points = item.points
     if (!points.every((point, position) => marketPoint(point) && record(point)
       && isCalendarDay(point.observed_at) && /-(01|04|07|10)-01$/.test(point.observed_at)
@@ -233,7 +235,8 @@ function usBankDelinquency(value: unknown): boolean {
     if (!record(latest) || !isCalendarDay(latest.observed_at)
       || typeof item.year_on_year_pp !== 'number' || !Number.isFinite(item.year_on_year_pp)) return false
     const prior = String(Number(latest.observed_at.slice(0, 4)) - 1).padStart(4, '0') + latest.observed_at.slice(4)
-    return points.some(point => record(point) && point.observed_at === prior && point.received_at === latest.received_at)
+    return points.some(point => record(point) && point.observed_at === prior
+      && (confirmed || point.received_at === latest.received_at))
   })
   return valid && quarters.length > 0 && Math.max(...quarters) - Math.min(...quarters) <= 21
 }
