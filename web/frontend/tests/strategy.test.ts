@@ -305,8 +305,12 @@ describe('strategy publication display', () => {
   })
 
   it('distinguishes decidable policy outcomes from rows with both scenario values', () => {
-    // A below-usual-threshold row can be not meet in both policies without a bound recession case.
-    const knownIneligible: StrategyRow = { ...unknown, usual_terminal_value: '107', usual_return: '0.06359',
+    // The published v15 7544 case has a known non-fit policy verdict despite the missing
+    // adverse axis. Preserve its actual economic reason but use a synthetic assessment ID.
+    const knownIneligible: StrategyRow = { ...unknown, ticker: '7544', company_name: '株式会社スリーエフ',
+      quote_price: '540', usual_label: '契約後CF半分が継続（予想配当受領）',
+      usual_terminal_value: '581.96', usual_return: '0.071256822126213950740371478158118237878955725416344',
+      recession_unavailable_reason: '中心の2034年後契約条件 a=0.5 に対し景気後退ケースは a=0/1 の条件のみ。契約条件を固定した主たる景気後退ケースを特定できない。',
       baseline_status: 'not_meet', proposal_status: 'not_meet', cohort: 'neither' }
     const experiment = {
       ...synthetic.experiment,
@@ -322,7 +326,16 @@ describe('strategy publication display', () => {
       expect(html).toContain('条件適合数（両案の適否判定 3/3件）')
       expect(html).toContain('両案の適否を判定できた銘柄の適合数：2件から1件')
       expect(html).toContain('両想定を確認 2/3件（未確認 1件はグラフに含めない）')
-      expect(html).toContain('ケースの対応付け未確認')
+      const detailStart = html.indexOf('銘柄別の比較（配当抜き・費用後）')
+      expect(detailStart).toBeGreaterThan(-1)
+      const summary = html.slice(0, detailStart)
+      expect(summary).toMatch(/<details[^>]*><summary[^>]*>両想定を確認 2\/3件（未確認 1件はグラフに含めない）：7544<\/summary>/)
+      const href = 'href="/opportunities/jp?ticker=7544&amp;assessment=' + knownIneligible.assessment_id + '"'
+      expect(summary).toContain(href)
+      expect(summary).toContain(knownIneligible.recession_unavailable_reason)
+      expect(html.slice(detailStart)).toContain('両方で非適合 · 1件')
+      expect(html.slice(detailStart)).toContain(href)
+      expect(html).not.toContain('比較不能 ·')
       expect(html).toContain('変更案 非適合')
       expect(html.match(/data-strategy-point=/g)).toHaveLength(2)
       expect(hints).toContain('通常想定が条件を満たさなければ、景気悪化想定が未確認でも非適合と判定します。')
@@ -481,7 +494,7 @@ describe('strategy publication display', () => {
     const chart = strategyScatterData(experiment)
     expect(chart.points.map(point => point.row.ticker)).toEqual([first.ticker, dropped.ticker])
     expect(chart.points[0]).toMatchObject({ usual: 0.1431, recession: -0.02587 })
-    expect(chart.missing).toBe(1)
+    expect(chart.missingRows).toEqual([unknown])
     expect(chart.usualMinimum).toBe(0.1)
     expect(chart.recessionMinimum).toBe(-0.2)
     expect(chart.limit).toBeGreaterThan(0.30419)
