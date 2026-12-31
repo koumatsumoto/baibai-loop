@@ -21,7 +21,10 @@ from baibai_engine.data_collection.providers.edinet.http import EDINETHTTP
 from baibai_engine.data_collection.providers.edinet.list_native import EdinetListL1
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store
-from baibai_jobs.acquisition.edinet_archive_native import acquire_archives
+from baibai_jobs.acquisition.edinet_archive_native import (
+    acquire_archives,
+    acquire_capital_action_candidate,
+)
 from baibai_jobs.acquisition.receipts import (
     ReceiptStore,
     available_handoffs,
@@ -80,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=(
             "initialize",
             "acquire",
+            "acquire-capital-action",
             "freeze",
             "commit-work",
             "commit-stage",
@@ -93,6 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lookback-days", type=int, default=540)
     parser.add_argument("--initialize-facts", action="store_true")
     parser.add_argument("--ticker", action="append", default=[])
+    parser.add_argument("--doc-id", action="append", default=[])
+    parser.add_argument("--list-day", type=date.fromisoformat)
+    parser.add_argument("--list-receipt-id")
     return parser
 
 
@@ -101,12 +108,41 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "acquire" and (args.asof is None or args.group is None):
             raise ValueError("acquire requires --group and --asof")
+        candidate_args = (args.list_day, args.list_receipt_id)
+        if args.command == "acquire-capital-action":
+            if (
+                len(args.doc_id) != 1
+                or any(value is None for value in candidate_args)
+                or args.asof is not None
+                or args.group is not None
+                or args.ticker
+                or args.initialize_facts
+                or args.stage_id is not None
+            ):
+                raise ValueError(
+                    "acquire-capital-action requires one docID and its list receipt only"
+                )
+        elif args.doc_id or any(value is not None for value in candidate_args):
+            raise ValueError("capital action candidate inputs require acquire-capital-action")
         with closing(Boto3R2Store(bucket=args.bucket)) as store:
             owner = EdinetArchiveL1(store, args.directory)
             if args.command == "commit-stage":
                 if args.stage_id is None:
                     raise ValueError("commit-stage requires --stage-id")
                 print(json.dumps(commit_stage(owner, store, args.stage_id), sort_keys=True))
+                return 0
+            if args.command == "acquire-capital-action":
+                lists = EdinetListL1(store, args.directory / "lists").freeze()
+                with closing(EDINETHTTP(os.environ.get("EDINET_API_KEY", ""))) as client:
+                    report = acquire_capital_action_candidate(
+                        owner,
+                        client,
+                        lists,
+                        doc_id=args.doc_id[0],
+                        list_day=args.list_day,
+                        list_receipt_id=args.list_receipt_id,
+                    )
+                print(json.dumps(report, sort_keys=True))
                 return 0
             if args.command == "acquire":
                 lists = EdinetListL1(store, args.directory / "lists").freeze()

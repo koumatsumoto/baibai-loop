@@ -1117,6 +1117,18 @@ uv run baibai-jobs snapshots edinet-segments \
 
 **再抽出**は同じSQLiteで `extract-edinet-facts` を実行する。`--initialize` を付けても継続取得は始まらない。手動取得で新たに複写するZIPは年次対象のXBRLだけ。[固定した一覧と全ZIPの再構築](#zipscopeの通常取得と固定consumer)でも、保存されていない原本は取得しない。`stored_on` は初回保存日（UTC）であり、公表日ではない。抽出失敗や書式未対応による0行と、原本の鮮度は分けて確認する。
 
+### 臨時報告書の個別原本取得
+
+通常の決算・年次facts取得では対象外の臨時報告書から、株式発行等による主要株主の異動を調べるときだけ、固定一覧で対象の1書類（書類種別180、様式053000、第19条第2項第4号）を指定できる。これは調査候補の原本取得であり、一覧の提出理由だけで増資払込や株数変動を証明したものではない。既存のarchive headを使い、選択済み一覧の受領IDを指定する。通常取得、年次facts scope、財務モデル、選抜は変更しない。
+
+```bash
+uv run baibai-jobs edinet-archives-native acquire-capital-action --bucket "${BUCKET:?}" \
+  --directory "${WORK:?}" --doc-id "${DOC_ID:?}" --list-day "${LIST_DAY:?}" \
+  --list-receipt-id "${LIST_RECEIPT_ID:?}"
+```
+
+選択済み一覧が不成立・指定IDと不一致・対象行の訂正/取下げ等を示すときは取得しない。原本はType 1 XBRL ZIPのみ、既存原本があれば再取得しない。受領時刻とSHAを保持し、原本の本文・表を調べるまでは完了や株数を確定しない。他日の訂正や後続の資本変動の確認は別途必要である。失敗時は通常のarchive ownerの回復手順に従う。
+
 <a id="edinet-metrics-revision"></a>
 指標の抽出・選択の意味が変わるときだけ metric revision を更新する。配置・import・再試行の変更や facts revision とは分ける。[固定した一覧とZIP](#zipscopeの通常取得と固定consumer)で隔離比較し、想定外の差や失敗があれば止める。切替時は[日次の明示受入](#daily)で公開前に照合し、公開後は[現在の正本](#fixed-release-read)を読み戻す。比較用や旧版のDBで本番を上書きしない。
 
