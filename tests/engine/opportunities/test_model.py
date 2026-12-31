@@ -78,6 +78,26 @@ def test_current_discount_and_horizon_return_are_different_quantities():
     assert item["probability_of_gain"] is None
 
 
+def test_value_can_be_supported_without_claiming_an_unknown_distribution_comparison():
+    a = draft(
+        ticker="1234",
+        current_value_per_share="120",
+        report_context={
+            "company_overview": "Sells inspection gear and maintenance.",
+            "finance_and_growth": "Cash supports value even without a distribution estimate.",
+        },
+        rationale="The supported lower bound exceeds the full quote. Distribution PV is unknown.",
+        scenarios=[case("No distribution assumed", "125")],
+    )
+    a.require_new_reviewed_inputs()
+    item = cleared(a).public_view()
+    assert item.conclusion == "supported"
+    assert item.current_value_per_share == "120"
+    assert item.comparison_quote_price is item.value_discount is item.value_upside is None
+    assert item.scenarios[0].price_return_fraction == "0.25"
+    assert item.scenarios[0].return_fraction == "0.25"
+
+
 def test_price_only_return_uses_signed_quote_and_terminal_not_dividend_adjusted_comparison():
     a = draft(
         quote_price="100",

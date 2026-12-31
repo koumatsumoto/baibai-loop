@@ -173,15 +173,15 @@ test('the reviewed comparison removes the same rights without changing trade ret
   // This signed digest is from the native writer before the comparison field existed.
   const oldHash = ok(run('digest')).trim()
   assert.equal(oldHash, 'cc64c2ba2a5543bcb66101376a279c0764a62ccb426a0e0de12be494a4916a0f')
-  const missingComparisonDigest = run('digest', '--for-review')
-  assert.equal(missingComparisonDigest.status, 1)
-  assert.equal(missingComparisonDigest.stdout, '')
-  assert.match(missingComparisonDigest.stderr, /a valued assessment requires ex_distribution_comparison/)
+  const legacyMissingContext = run('digest', '--for-review')
+  assert.equal(legacyMissingContext.status, 1)
+  assert.equal(legacyMissingContext.stdout, '')
+  assert.match(legacyMissingContext.stderr, /a valued assessment requires report_context/)
   const oldDraft = JSON.parse(ok(run('draft')))
   assert.equal(Object.hasOwn(oldDraft, 'ex_distribution_comparison'), false)
   const missing = save(oldHash, newDb)
   assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /a valued assessment requires ex_distribution_comparison/)
+  assert.match(missing.stderr, /a valued assessment requires report_context/)
   assert.equal(existsSync(newDb), false)
   // Open a retained fixture rather than submitting old bytes through the new authoring gate.
   const sqlite = new DatabaseSync(oldDb)
@@ -239,10 +239,11 @@ test('the reviewed comparison removes the same rights without changing trade ret
   assert.match(rawCodeSave.stderr, /ticker must be a 4-character ASCII alphanumeric string/)
   assert.equal(existsSync(rawCodeDb), false)
 
-  for (const [n, pv, price] of [['1234', '0', '1030'], ['156A', '30', '1000']]) {
+  for (const [n, pv, price] of [['1234', '0', '1030'], ['156A', '30', '1000'], ['1235', null, null]]) {
     const db = join(dir, n + '.sqlite')
     writeFileSync(assessment, JSON.stringify({
-      ...legacy, ticker: n, ex_distribution_comparison: comparison(pv), report_context: reportContext,
+      ...legacy, ticker: n,
+      ...(pv == null ? {} : { ex_distribution_comparison: comparison(pv) }), report_context: reportContext,
     }))
     const hash = ok(run('digest', '--for-review')).trim()
     assert.equal(ok(run('digest')).trim(), hash)
@@ -254,9 +255,9 @@ test('the reviewed comparison removes the same rights without changing trade ret
     assert.equal(item.quote_price, '1030')
     assert.equal(item.comparison_quote_price, price)
     assert.equal(item.current_value_per_share, '1100')
-    assert.equal(item.value_discount, pv === '30'
+    assert.equal(item.value_discount, pv == null ? null : pv === '30'
       ? '0.09090909090909090909090909091' : '0.06363636363636363636363636364')
-    assert.equal(item.value_upside, pv === '30' ? '0.1' : '0.06796116504854368932038834951')
+    assert.equal(item.value_upside, pv == null ? null : pv === '30' ? '0.1' : '0.06796116504854368932038834951')
     assert.deepEqual(item.scenarios, oldView.scenarios)
     assert.equal(item.scenarios[0].profit_per_share, '100')
     assert.equal(item.scenarios[0].return_fraction, '0.09708737864077669902912621359')

@@ -84,10 +84,15 @@ def _save(
                     "public_url": "https://example.org/material",
                 },
             ],
-            "ex_distribution_comparison": {
-                "excluded_eligible_distribution_pv_per_share": "20" if ticker == "1001" else "0",
-                "evidence_label": "Public issuer filing",
-            },
+            "ex_distribution_comparison": valuation.get(
+                "ex_distribution_comparison",
+                {
+                    "excluded_eligible_distribution_pv_per_share": "20"
+                    if ticker == "1001"
+                    else "0",
+                    "evidence_label": "Public issuer filing",
+                },
+            ),
             "author": "fixture-author",
             "model_assessments": perspectives,
         },
@@ -110,7 +115,9 @@ def _save(
         "https://www.sec.gov/Archives/edgar/data/123/filing.htm",
         None,
     ]
-    assert engine_main(["opportunity", "digest", "--assessment", str(assessment)]) == 0
+    assert (
+        engine_main(["opportunity", "digest", "--for-review", "--assessment", str(assessment)]) == 0
+    )
     digest = capsys.readouterr().out.strip()
     assert draft_view["assessment_id"] == digest
     review = _write(
@@ -140,8 +147,12 @@ def _save(
     return digest, draft_view
 
 
+@pytest.mark.parametrize("us_comparison_known", [True, False])
 def test_cli_to_serving_both_markets_without_any_app_database(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    us_comparison_known: bool,
 ) -> None:
     # Pin the publication receipt independently of the machine running the test.
     monkeypatch.setattr(
@@ -187,7 +198,12 @@ def test_cli_to_serving_both_markets_without_any_app_database(
             "horizon_end": "2028-12-09",
             "conclusion": "not_supported",
             "current_value_per_share": "80",
-            "rationale": "A large refinancing loss outweighs the likely gain.",
+            **({} if us_comparison_known else {"ex_distribution_comparison": None}),
+            "rationale": (
+                "A large refinancing loss outweighs the likely gain."
+                if us_comparison_known
+                else "A large refinancing loss outweighs the likely gain; distribution PV is unknown."
+            ),
             "countercase": "A new facility could limit the downside.",
             "probability_kind": "subjective",
             "probability_basis": "Synthetic refinancing cases.",
@@ -286,7 +302,11 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     # probability, and even 80% can mean a loss: 0.8 * (104 + 1 - 100) + 0.2 * (70 - 100).
     assert [row.model_dump() for row in us.model_assessments] == _PERSPECTIVES
     assert us.current_value_per_share == "80"
-    assert (us.value_discount, us.value_upside) == ("-0.25", "-0.2")
+    if us_comparison_known:
+        assert (us.value_discount, us.value_upside) == ("-0.25", "-0.2")
+    else:
+        assert us.comparison_quote_price is us.value_discount is us.value_upside is None
+    assert us.quote_price == "100"
     assert us.probability_kind == "subjective"
     assert us.probability_basis == "Synthetic refinancing cases."
     assert us.probability_of_gain == "0.8"
