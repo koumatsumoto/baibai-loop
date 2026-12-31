@@ -528,10 +528,13 @@ def reported_financing_cash_concepts(
             "jppfs_cor:CashDividendsPaidFinCF",
         )
     if accounting_standard == "IFRS" and (not annual or basis == "consolidated"):
-        return tuple(
-            tag
-            for name, tag in _IFRS_FINANCING_CASH_TAGS.items()
-            if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
+        return (
+            *(
+                tag
+                for name, tag in _IFRS_FINANCING_CASH_TAGS.items()
+                if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
+            ),
+            "jpigp_cor:DividendsPaidFinCFIFRS",
         )
     return ()
 

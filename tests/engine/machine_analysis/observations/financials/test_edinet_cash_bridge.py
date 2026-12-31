@@ -1662,6 +1662,7 @@ _SHARE_ISSUANCE = "jppfs_cor:ProceedsFromIssuanceOfCommonStockFinCF"
 _CASH_DIVIDENDS = "jppfs_cor:CashDividendsPaidFinCF"
 _IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 _IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
+_IFRS_DIVIDENDS = "jpigp_cor:DividendsPaidFinCFIFRS"
 
 
 def _financing_fact(concept, context, amount):
@@ -1811,6 +1812,7 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
                 (_TREASURY_SALE, year, "JPY", "5984000000"),
                 (_SHARE_ISSUANCE, year, "JPY", "897000000"),
                 (_CASH_DIVIDENDS, year, "JPY", "-471069000"),
+                (_IFRS_DIVIDENDS, year, "JPY", "-420"),
             ]
         },
         extra_rows=[
@@ -1841,6 +1843,11 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             (_CASH_DIVIDENDS, "InterimDuration" + other_scope, "JPY", "-99"),
             (_CASH_DIVIDENDS, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:CashDividendsPaidFinCF", current, "JPY", "-99"),
+            (_IFRS_DIVIDENDS, current, "JPY", "-210147000000"),
+            (_IFRS_DIVIDENDS, prior, "JPY", "-209026000000"),
+            (_IFRS_DIVIDENDS, "InterimDuration" + other_scope, "JPY", "-99"),
+            (_IFRS_DIVIDENDS, "InterimInstant" + suffix, "JPY", "-99"),
+            ("issuer:DividendsPaidFinCFIFRS", current, "JPY", "-99"),
             (_TREASURY_PURCHASE, "InterimDuration" + other_scope, "JPY", "-99"),
             (_TREASURY_PURCHASE, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:PurchaseOfTreasuryStockFinCF", current, "JPY", "-99"),
@@ -1881,6 +1888,9 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
                 _financing_fact(_CASH_DIVIDENDS, prior, -470_616_000),
             ]
         )
+    else:
+        expected.append(_financing_fact(_IFRS_DIVIDENDS, current, -210_147_000_000))
+        expected_prior.append(_financing_fact(_IFRS_DIVIDENDS, prior, -209_026_000_000))
     assert periods["interim"].pop("reported_financing_cash_facts") == expected
     assert periods["comparative_interim"].pop("reported_financing_cash_facts") == expected_prior
     if standard == "IFRS" and basis == "non_consolidated":
@@ -1896,11 +1906,20 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
                     _financing_fact(_CASH_DIVIDENDS, year, -471_069_000),
                 ]
             )
+        else:
+            expected_annual.append(_financing_fact(_IFRS_DIVIDENDS, year, -420))
         assert periods["annual"].pop("reported_financing_cash_facts") == expected_annual
     assert result == baseline
     assert result["arithmetic_fcf"] == 115
 
 
+@pytest.mark.parametrize(
+    ("standard", "concept", "nci"),
+    [
+        ("Japan GAAP", _LEASE, _NCI_DIVIDEND),
+        ("IFRS", _IFRS_DIVIDENDS, _IFRS_NCI_DIVIDEND),
+    ],
+)
 @pytest.mark.parametrize(
     ("rows", "expected"),
     [
@@ -1912,24 +1931,24 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     ],
 )
 def test_financing_reported_sign_zero_and_exact_fact_conflict(
-    tmp_path, monkeypatch, rows, expected
+    tmp_path, monkeypatch, standard, concept, nci, rows, expected
 ):
     _, _, archives, select = saved(
         tmp_path,
         monkeypatch,
-        standard="Japan GAAP",
+        standard=standard,
         basis="consolidated",
         extra_rows=[
-            *[(_LEASE, "InterimDuration", unit, value) for unit, value in rows],
-            (_NCI_DIVIDEND, "InterimDuration", "JPY", "-99"),
+            *[(concept, "InterimDuration", unit, value) for unit, value in rows],
+            (nci, "InterimDuration", "JPY", "-99"),
         ],
     )
     result = read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
     assert result is not None
     facts = result["periods"]["interim"]["reported_financing_cash_facts"]
     assert facts == (
-        [] if expected is None else [_financing_fact(_LEASE, "InterimDuration", expected)]
-    ) + [_financing_fact(_NCI_DIVIDEND, "InterimDuration", -99)]
+        [] if expected is None else [_financing_fact(concept, "InterimDuration", expected)]
+    ) + [_financing_fact(nci, "InterimDuration", -99)]
     assert result["arithmetic_fcf"] == 115
 
 
