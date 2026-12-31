@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
+from tests.helpers.financial_documents import canonical_financial_document
 
 from baibai_engine.machine_analysis.models.company_financials.earnings import earnings_price
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
@@ -39,9 +40,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
-)
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
@@ -330,7 +328,7 @@ def _jq(**overrides):
         "NP": "204000000",
     }
     raw.update(overrides)
-    row = normalize_financial_summary(raw)
+    row = canonical_financial_document(raw)
     assert row is not None
     return row
 

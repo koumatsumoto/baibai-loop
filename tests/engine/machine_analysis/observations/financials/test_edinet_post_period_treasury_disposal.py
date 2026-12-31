@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
+from tests.helpers.financial_documents import canonical_financial_document
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.edinet.archive_native import (
@@ -53,9 +54,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EDINET_CB_DISPOSAL_ELEMENT,
     EdinetCompletedPostPeriodTreasuryDisposal,
-)
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
@@ -215,7 +213,7 @@ def test_treasury_disposal_unknown_denominator_preserves_dated_financials_and_la
         record, archives(record.reported_ordinary_share_basis), RECEIVED
     )
     assert action is not None
-    old_row = normalize_financial_summary(json.loads((FIXTURES / "S100ZOUH-jq.json").read_text()))
+    old_row = canonical_financial_document(json.loads((FIXTURES / "S100ZOUH-jq.json").read_text()))
     assert old_row is not None
     price = PriceBar(date(2026, 12, 30), 6440, None)
 

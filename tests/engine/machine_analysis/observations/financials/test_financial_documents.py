@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.helpers.financial_documents import document, documents, seed_legacy_financial_sqlite
+from tests.helpers.financial_documents import (
+    canonical_financial_document,
+    document,
+    documents,
+    seed_legacy_financial_sqlite,
+)
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
     _resolve_capital_basis,
@@ -28,7 +33,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     latest_forecast_source,
-    normalize_financial_summary,
     project_financial_documents,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
@@ -48,9 +52,7 @@ ASOF = date(2026, 10, 13)
 
 
 def decode(records: list[dict[str, Any]]) -> list[JQuantsFinancialSummary]:
-    rows = [normalize_financial_summary(record) for record in records]
-    assert all(row is not None for row in rows)
-    return [row for row in rows if row is not None]
+    return [canonical_financial_document(record) for record in records]
 
 
 def snapshot(rows: list[JQuantsFinancialSummary]):
@@ -1065,15 +1067,13 @@ def test_native_primary_financial_values_reach_l2_without_nc_substitution(standa
     assert missing.operating_profit_ttm is None
 
 
-@pytest.mark.parametrize("number", [None, "", "   "])
-def test_native_identity_is_required_in_raw_and_normalized_financial_rows(number):
+@pytest.mark.parametrize("number", [None, "", "   ", "nan", "NaN", "NaT", "<NA>", float("nan")])
+def test_native_financial_source_requires_real_disclosure_number(number):
     record = document("unused", FNCEPS="30")
     if number is None:
         record.pop("DiscNo")
     else:
         record["DiscNo"] = number
-    with pytest.raises(JQuantsProviderError, match="native DiscNo"):
-        normalize_financial_summary(record)
     with pytest.raises(JQuantsProviderError, match="native DiscNo"):
         normalize_financial_summaries([record])
 

@@ -8,9 +8,9 @@ from datetime import date
 
 import pandas as pd
 import pytest
+from tests.helpers.financial_documents import canonical_financial_document
 
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
     project_financial_documents,
     read_canonical_financial_summary,
 )
@@ -22,15 +22,6 @@ from baibai_engine.machine_analysis.observations.prices.jquants_normalization im
 )
 
 
-def _fixed_summary(record):
-    [(ticker, disclosed_at, number, payload)] = normalize_financial_summaries([record]).rows
-    actual = read_canonical_financial_summary(
-        payload, ticker=ticker, disclosed_at=disclosed_at, disclosure_number=number
-    )
-    assert actual.document_payload is payload
-    return actual
-
-
 def test_fixed_financial_summary_retains_one_full_provider_payload():
     record = {
         "将来の項目": {"unknown": [None, 0, "文字列"]},
@@ -39,17 +30,24 @@ def test_fixed_financial_summary_retains_one_full_provider_payload():
         "DiscDate": "2026-04-24",
         "DiscNo": "42",
     }
-    expected = normalize_financial_summary(record)
-    assert expected is not None
-    assert _fixed_summary(record) == expected
+    [(ticker, day, number, payload)] = normalize_financial_summaries([record]).rows
+    assert (ticker, day, number) == ("1301", "2026-04-24", "42")
+    actual = read_canonical_financial_summary(
+        payload, ticker=ticker, disclosed_at=day, disclosure_number=number
+    )
+    assert actual.document_payload is payload
+    assert json.loads(payload) == record
+    assert (
+        actual.ticker,
+        actual.disclosed_at,
+        actual.disclosure_number,
+        actual.cumulative_eps,
+    ) == ("1301", date(2026, 4, 24), "42", 0.0)
 
 
 @pytest.mark.parametrize(
-    ("decode", "disclosed_at"),
-    [
-        pytest.param(normalize_financial_summary, "2026-05-13T00:00:00", id="native"),
-        pytest.param(_fixed_summary, "2026-05-13", id="fixed"),
-    ],
+    "disclosed_at",
+    ["2026-05-13T00:00:00", "2026-05-13"],
 )
 @pytest.mark.parametrize(
     ("fields", "expected"),
@@ -82,8 +80,8 @@ def test_fixed_financial_summary_retains_one_full_provider_payload():
         ),
     ],
 )
-def test_current_forecast_does_not_borrow_next_year(decode, disclosed_at, fields, expected):
-    document = decode(
+def test_current_forecast_does_not_borrow_next_year(disclosed_at, fields, expected):
+    document = canonical_financial_document(
         {
             "DiscNo": "synthetic-97150-2026-05-13",
             "Code": "97150",
@@ -181,7 +179,7 @@ def test_native_daily_prices_exclude_non_common_suffix():
 
 @pytest.mark.parametrize("bad", [10**400, -(10**400)])
 def test_overflowing_numbers_keep_the_current_forecast_period(bad):
-    summary = normalize_financial_summary(
+    summary = canonical_financial_document(
         {
             "DiscNo": "synthetic-overflow",
             "Code": "97150",
@@ -217,9 +215,9 @@ def test_overflowing_numbers_keep_the_current_forecast_period(bad):
 
 
 class JQuantsNativeDecodingTests(unittest.TestCase):
-    def test_normalize_financial_summary_preserves_zero_fields(self) -> None:
+    def test_canonical_financial_summary_preserves_zero_fields(self) -> None:
         # EPS=0 / OP=0 / Sales=0 が None に潰れないこと (損益分岐点ちょうど、赤字転換など)。
-        summary = normalize_financial_summary(
+        summary = canonical_financial_document(
             {
                 "DiscNo": "synthetic-88910-2026-04-01",
                 "Code": "88910",
@@ -238,8 +236,8 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(summary.sales, 0.0)
         self.assertEqual(summary.operating_profit, 0.0)
 
-    def test_normalize_financial_summary_preserves_native_fields(self) -> None:
-        summary = normalize_financial_summary(
+    def test_canonical_financial_summary_preserves_native_fields(self) -> None:
+        summary = canonical_financial_document(
             {
                 "DiscNo": "synthetic-88910-2026-04-01",
                 "Code": "88910",
@@ -272,7 +270,7 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(summary.period_end, date(2026, 6, 30))
 
     def test_projection_selects_next_fiscal_year_by_dates(self) -> None:
-        fy = normalize_financial_summary(
+        fy = canonical_financial_document(
             {
                 "DiscNo": "synthetic-97150-2026-05-13",
                 "CurFYSt": "2025-04-01",
@@ -292,8 +290,8 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(fy.forecast_eps, 360.26)
         self.assertEqual(fy.cumulative_eps, 349.18)
 
-    def test_normalize_financial_summary_keeps_average_shares_separate(self) -> None:
-        summary = normalize_financial_summary(
+    def test_canonical_financial_summary_keeps_average_shares_separate(self) -> None:
+        summary = canonical_financial_document(
             {
                 "DiscNo": "synthetic-41670-2024-08-14",
                 "Code": "41670",
@@ -310,7 +308,7 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(summary.treasury_shares, 352_373.0)
 
     def test_projection_selects_current_fiscal_year_by_dates(self) -> None:
-        q3 = normalize_financial_summary(
+        q3 = canonical_financial_document(
             {
                 "DiscNo": "synthetic-97150-2026-02-13",
                 "CurFYSt": "2025-04-01",
@@ -329,7 +327,7 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(q3.forecast_eps, 300.0)
 
     def test_projection_keeps_current_forecast_profit_pair(self) -> None:
-        summary = normalize_financial_summary(
+        summary = canonical_financial_document(
             {
                 "DiscNo": "synthetic-48490-2026-05-13",
                 "CurFYSt": "2026-04-01",
@@ -353,7 +351,7 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(summary.forecast_ordinary_profit, 3406000000.0)
 
     def test_projection_keeps_next_forecast_profit_pair(self) -> None:
-        summary = normalize_financial_summary(
+        summary = canonical_financial_document(
             {
                 "DiscNo": "synthetic-48490-2026-04-01",
                 "CurFYSt": "2025-04-01",
@@ -377,8 +375,8 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(summary.forecast_profit, 2000000000.0)
         self.assertEqual(summary.forecast_ordinary_profit, 2500000000.0)
 
-    def test_normalize_financial_summary_preserves_fiscal_period_fields(self) -> None:
-        summary = normalize_financial_summary(
+    def test_canonical_financial_summary_preserves_fiscal_period_fields(self) -> None:
+        summary = canonical_financial_document(
             {
                 "DiscNo": "synthetic-88910-2026-04-01",
                 "Code": "88910",
@@ -397,13 +395,16 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         self.assertEqual(summary.period_start, date(2026, 4, 1))
         self.assertEqual(summary.period_end, date(2026, 6, 30))
 
-    def test_normalize_financial_summary_skips_non_common_suffix(self) -> None:
-        summary = normalize_financial_summary(
-            {
-                "DiscNo": "synthetic-25935-2026-04-24",
-                "Code": "25935",
-                "DiscDate": "2026-04-24T00:00:00",
-                "EPS": "10.0",
-            }
+    def test_financial_source_excludes_non_common_suffix(self) -> None:
+        batch = normalize_financial_summaries(
+            [
+                {
+                    "DiscNo": "synthetic-25935-2026-04-24",
+                    "Code": "25935",
+                    "DiscDate": "2026-04-24T00:00:00",
+                    "EPS": "10.0",
+                }
+            ]
         )
-        self.assertIsNone(summary)
+        self.assertEqual(batch.rows, [])
+        self.assertEqual(batch.excluded_count, 1)

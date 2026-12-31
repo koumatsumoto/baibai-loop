@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
-from tests.helpers.financial_documents import document
+from tests.helpers.financial_documents import canonical_financial_document, document
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -17,7 +17,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
     latest_forecast_source,
-    normalize_financial_summary,
     project_financial_documents,
 )
 from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
@@ -70,7 +69,7 @@ def statement(number, day, **updates):
 
 
 def rows(*records):
-    result = [normalize_financial_summary(record) for record in records]
+    result = [canonical_financial_document(record) for record in records]
     assert all(result)
     return result
 

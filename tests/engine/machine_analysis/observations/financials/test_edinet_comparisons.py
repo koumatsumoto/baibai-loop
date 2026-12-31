@@ -13,6 +13,7 @@ from tests.helpers.edinet_comparisons import (
     metadata,
 )
 from tests.helpers.edinet_documents import store_edinet_documents
+from tests.helpers.financial_documents import canonical_financial_document
 from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
@@ -35,9 +36,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparison_re
 from baibai_engine.machine_analysis.observations.financials.edinet_comparisons import (
     extract_comparisons,
     reusable_comparison_seed,
-)
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import PdfStatement
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -361,7 +359,7 @@ def test_financial_model_owns_native_comparison_without_rewriting_jquants_or_ttm
         "Sales": "3000000000",
         "OP": "1000000000",
     }
-    document = normalize_financial_summary(raw)
+    document = canonical_financial_document(raw)
     old = document.document_payload
     kwargs = dict(
         ticker="436A",
@@ -732,7 +730,7 @@ def test_consolidated_comparisons_reach_l3_without_replacing_series_or_ttm(doc):
     native = extract(doc)
     assert native.reason is None
     row = metadata(doc)
-    document = normalize_financial_summary(
+    document = canonical_financial_document(
         {
             "Code": row["secCode"],
             "DiscDate": row["submitDateTime"][:10],

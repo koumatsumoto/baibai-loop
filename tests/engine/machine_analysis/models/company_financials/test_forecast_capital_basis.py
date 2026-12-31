@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from tests.helpers.financial_documents import document
+from tests.helpers.financial_documents import canonical_financial_document, document
 from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGeneration
@@ -22,9 +22,6 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     CapitalAction,
     CompletedOrdinaryIssueDelta,
     CompletedOrdinaryTreasuryPurchase,
-)
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 
@@ -82,7 +79,7 @@ def documents(*, complete_capital=False, forecast_day=None, eps=20):
         records.append(
             document("new-forecast", day=forecast_day, FEPS="12", FNP="1296", FOdP="1200")
         )
-    rows = [normalize_financial_summary(record) for record in records]
+    rows = [canonical_financial_document(record) for record in records]
     assert all(row is not None for row in rows)
     return [row for row in rows if row is not None]
 

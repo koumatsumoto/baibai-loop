@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 
 import pytest
-from tests.helpers.financial_documents import document
+from tests.helpers.financial_documents import canonical_financial_document, document
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -13,7 +13,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
     ForecastBound,
@@ -50,7 +49,7 @@ def quarter(code="78120", **changes):
         FDivFY="24",
     )
     fields.update(changes)
-    row = normalize_financial_summary(document(DISC, day=PUBLICATION.isoformat(), **fields))
+    row = canonical_financial_document(document(DISC, day=PUBLICATION.isoformat(), **fields))
     assert row is not None
     return row
 
@@ -126,7 +125,7 @@ def test_unrelated_issuer_remains_reported_on_its_own_basis():
 
 
 def test_previous_filing_cannot_restate_newer_point_forecast():
-    new = normalize_financial_summary(
+    new = canonical_financial_document(
         document(
             "new", Code="78120", day="2026-12-28", FNP="950000000", FEPS="160.00", FOdP="1500000000"
         )

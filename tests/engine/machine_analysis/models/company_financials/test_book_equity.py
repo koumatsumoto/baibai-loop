@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.financial_documents import canonical_financial_document
 from tests.helpers.model_generation import fixture_plan
 
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -23,9 +24,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
-)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -859,7 +857,7 @@ def test_dated_book_reaches_candidate_with_current_cap_and_its_original_measurem
     trading_day = date(2026, 11, 20)
     evaluation_day = date(2026, 11, 23)
     rows = tuple(
-        normalize_financial_summary(
+        canonical_financial_document(
             {
                 "Code": "94340",
                 "DiscTime": "15:30:00",

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from tests.helpers.financial_documents import canonical_financial_document
 from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
@@ -27,9 +28,6 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
     InputRelease,
 )
 from baibai_engine.machine_analysis.models.company_growth.reading import CompanyGrowthReader
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
-)
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     prior_year_period_matches,
 )
@@ -60,7 +58,7 @@ def document(year, quarter, sales, op=None, profit=None, **updates):
 
 
 def states(records, sector="情報・通信業"):
-    rows = [normalize_financial_summary(r) for r in records]
+    rows = [canonical_financial_document(r) for r in records]
     assert all(row is not None for row in rows)
     return build_period_states(rows, sector=sector)
 
@@ -80,7 +78,7 @@ def change(result, end, metric, measurement="reported"):
 
 
 def company_growth(records, *, ticker, as_of, start=None, end=None):
-    documents = [normalize_financial_summary(record) for record in records]
+    documents = [canonical_financial_document(record) for record in records]
     assert all(item is not None and item.ticker == ticker for item in documents)
     return generate_company_growth(
         documents,
@@ -290,12 +288,12 @@ def test_basis_and_irregular_year_do_not_gain_convenient_ttm():
     assert change(build_changes(result), date(2024, 6, 30), "sales").difference is None
     short = document(2024, 4, 400, CurPerSt="2024-07-01")
     assert amount(states([short])[0], "annual_ttm", "sales").value is None
-    first = normalize_financial_summary(document(2023, 1, 100))
-    second = normalize_financial_summary(document(2024, 1, 120, CurPerEn="2024-07-05"))
+    first = canonical_financial_document(document(2023, 1, 100))
+    second = canonical_financial_document(document(2024, 1, 120, CurPerEn="2024-07-05"))
     assert prior_year_period_matches(
         first, second, length_tolerance_ratio=0.1, end_tolerance_days=45
     )
-    shifted = normalize_financial_summary(
+    shifted = canonical_financial_document(
         document(2024, 1, 120, CurPerSt="2024-07-01", CurPerEn="2024-09-30")
     )
     assert not prior_year_period_matches(

@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.edinet_native import empty_edinet_input
+from tests.helpers.financial_documents import canonical_financial_document
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing
 from tests.helpers.model_generation import materialize_generation
@@ -435,9 +436,6 @@ def test_retained_later_correction_preserves_growth_retrospective_semantics(tmp_
     from baibai_engine.machine_analysis.models.company_growth.generation import (
         generate_company_growth,
     )
-    from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-        normalize_financial_summary,
-    )
 
     evaluation = datetime(2026, 10, 1, tzinfo=UTC)
     as_of = date(2026, 6, 30)
@@ -463,7 +461,7 @@ def test_retained_later_correction_preserves_growth_retrospective_semantics(tmp_
             "CurFYEn": "2026-03-31",
             "Sales": sales,
         }
-        originals.append(normalize_financial_summary(record))
+        originals.append(canonical_financial_document(record))
         page = JQuantsPage(
             "financial_summaries",
             {"date": disclosed},
@@ -485,9 +483,9 @@ def test_retained_later_correction_preserves_growth_retrospective_semantics(tmp_
             input_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
         )
 
-    legacy = growth(originals)
+    expected = growth(originals)
     result = growth(native.documents)
-    assert result.periods == legacy.periods
+    assert result.periods == expected.periods
     assert result.periods[0].observations[0].metrics["sales"].value == 200
     assert result.calculation_method == "company_growth_retrospective_v26"
     assert result.read_semantics == "retained_latest_in_fixed_release_not_point_in_time"
@@ -554,9 +552,6 @@ def test_native_input_summary_limits_disjoint_gaps_without_hiding_their_count(tm
 def test_native_page_clock_guard_preserves_receipts_and_model_payload(
     tmp_path, first_hour, last_hour
 ):
-    from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-        normalize_financial_summary,
-    )
 
     store = MemoryR2Store()
     owner = FinancialL1(store, tmp_path / "native")
@@ -599,10 +594,10 @@ def test_native_page_clock_guard_preserves_receipts_and_model_payload(
             model_input(store, fixed, as_of=DAY, evaluated_at=evaluated_at)
     else:
         within_clock = model_input(store, fixed, as_of=DAY, evaluated_at=evaluated_at)
-        assert within_clock.documents == (normalize_financial_summary(record),)
+        assert within_clock.documents == (canonical_financial_document(record),)
 
     observed = model_input(store, fixed, as_of=DAY, evaluated_at=max(first_at, last_at))
-    assert observed.documents == (normalize_financial_summary(record),)
+    assert observed.documents == (canonical_financial_document(record),)
     assert owner.fixed().payload == fixed.payload
     assert all(store.values[key].body == body for key, body in source_objects.items())
 

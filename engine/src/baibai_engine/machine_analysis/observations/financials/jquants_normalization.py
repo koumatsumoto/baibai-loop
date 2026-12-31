@@ -3,9 +3,6 @@
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    required_disclosure_number,
-)
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQuantsProviderError,
     provider_record_payload,
@@ -15,6 +12,12 @@ from baibai_engine.machine_analysis.observations.normalization import (
     code_quality,
     date_iso,
 )
+
+
+def financial_field_text(value: Any) -> str | None:
+    """Read native financial text using the provider's retained missing markers."""
+    text = str(value).strip() if value is not None else ""
+    return None if text in {"", "nan", "NaN", "NaT", "<NA>"} else text
 
 
 def normalize_financial_summaries(records: Iterable[Mapping[str, Any]]) -> NormalizedRows:
@@ -34,9 +37,8 @@ def normalize_financial_summaries(records: Iterable[Mapping[str, Any]]) -> Norma
             continue
         # Store provider fields, not selected forecasts or a second numeric truth.
         # Source record JSON is not the original HTTP response or Bulk CSV bytes.
-        try:
-            number = required_disclosure_number(record)
-        except JQuantsProviderError:
+        number = financial_field_text(record.get("DiscNo"))
+        if number is None:
             missing_number = True
             rejected_count += 1
             continue
