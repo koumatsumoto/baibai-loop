@@ -69,6 +69,7 @@ NOW = datetime.fromisoformat("2026-09-07T18:00:00+09:00")
         ("ok", "future-listing", "missing", "2026-09-04"),
         ("ok", "future-listing-receipt", "missing", "2026-09-04"),
         ("ok", "wrong-class", "missing", "2026-09-04"),
+        ("ok", "etf-primary", "missing", "2026-09-04"),
     ],
 )
 def test_materialized_holding_distinguishes_a_missing_expected_row_from_no_trade(
@@ -147,9 +148,11 @@ def test_materialized_holding_distinguishes_a_missing_expected_row_from_no_trade
                     ListingMasterRow(
                         ("XTKS", code),
                         "合成企業",
-                        "common_stock",
+                        "etf" if listing_state == "etf-primary" else "common_stock",
                         "scheduled" if listing_state == "scheduled" else "listed",
-                        japan=JapanListingAttributes("011", "プライム", "サービス業"),
+                        japan=JapanListingAttributes("014", "ETF・ETN", "その他")
+                        if listing_state == "etf-primary"
+                        else JapanListingAttributes("011", "プライム", "サービス業"),
                     ),
                 ),
             ),
