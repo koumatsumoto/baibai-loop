@@ -89,7 +89,7 @@ function SystemInfoMenu({ displayed }: SystemInfoProps) {
       <PopoverContent
         align="end"
         aria-label="システム情報"
-        className="max-h-(--radix-popover-content-available-height) w-[23rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
+        className="w-[23rem] max-w-[calc(100vw-1.5rem)]"
         collisionPadding={12}
       >
         <SystemInfoContent displayed={displayed} />
