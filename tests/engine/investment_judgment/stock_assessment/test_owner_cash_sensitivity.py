@@ -117,6 +117,101 @@ def test_forward_reverse_and_holding_discount_are_separate():
     assert "conditional_distribution_return_fraction_after_fees" not in without
 
 
+@pytest.mark.parametrize(
+    ("market", "currency", "distribution", "target", "expected_minimum", "expected_net_proceeds"),
+    [
+        ("JP", "JPY", None, ".006", "1.2018", None),
+        ("US", "USD", "0", ".006", "1.2018", "100.9018"),
+        ("JP", "JPY", "1.2018", ".006", "1.2018", "99.7"),
+        ("US", "USD", "200", ".006", "1.2018", "0"),
+        ("JP", "JPY", "0", "-.1", "0", "90.27"),
+    ],
+)
+def test_unchanged_price_target_distinguishes_unknown_zero_and_price_floor(
+    market, currency, distribution, target, expected_minimum, expected_net_proceeds
+):
+    inputs = _fixture()
+    inputs.update(market=market, currency=currency)
+    inputs["target_period_d0_return_fraction"] = target
+    d0 = _calculate(inputs)["base"]
+    if distribution is not None:
+        inputs["conditional_distribution"] = {
+            "amount_per_original_share": distribution,
+            "eligibility_basis": "explicit receipt assumption, by the same terminal date",
+        }
+    calculated = _calculate(inputs)
+    result = calculated["unchanged_price_target"]
+    assert calculated["currency"] == currency
+    assert all(calculated["base"][key] == val for key, val in d0.items())
+    with localcontext() as ctx:
+        ctx.prec = 50
+        outlay, sale = Decimal("100.3"), Decimal("99.7")
+        assert _d(result, "d0_return_fraction_after_fees") == sale / outlay - 1
+        assert _d(result, "minimum_distribution_per_original_share_at_target") == Decimal(
+            expected_minimum
+        )
+        if distribution is None:
+            assert "conditional_distribution_return_fraction_after_fees" not in result
+            assert "conditional_minimum_terminal_price_per_original_share_at_target" not in result
+            assert "conditional_maximum_terminal_price_decline_fraction_at_target" not in result
+        else:
+            minimum = max(Decimal(0), Decimal(expected_net_proceeds) / Decimal(".997"))
+            assert (
+                _d(result, "conditional_minimum_terminal_price_per_original_share_at_target")
+                == minimum
+            )
+            assert (
+                _d(result, "conditional_maximum_terminal_price_decline_fraction_at_target")
+                == 1 - minimum / 100
+            )
+            assert _d(result, "conditional_distribution_return_fraction_after_fees") == (
+                (sale + Decimal(distribution)) / outlay - 1
+            )
+
+
+def test_unchanged_price_target_matches_retained_7079_flat_case_through_cli(tmp_path, capsys):
+    # Published 12/27 report 8b051bc2..., original 12/25 quote 2598 JPY, explicit
+    # unchanged-price terminal scenario and conditional eligible receipt of 100 JPY.
+    inputs = _fixture()
+    inputs.update(
+        ticker="7079",
+        quote_date="2026-12-25",
+        as_of="2026-12-27",
+        quote_price_per_original_share="2598",
+        quote_basis="published original-share close",
+        terminal_original_share_equivalent_count="2404852",
+        share_basis="published original-share assumptions",
+        target_period_d0_return_fraction=".006",
+        conditional_distribution={
+            "amount_per_original_share": "100",
+            "eligibility_basis": "published conditional receipt by 2027 year-end",
+        },
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash="650000000",
+        terminal_net_capital="2500000000",
+        terminal_required_return_fraction=".115",
+        perpetual_growth_fraction="0",
+    )
+    path = tmp_path / "flat-7079.json"
+    path.write_text(json.dumps(inputs), encoding="utf-8")
+    assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    flat = result["unchanged_price_target"]
+    assert result["currency"] == "JPY"
+    assert result["horizon_end"] == "2027-12-31"
+    assert _d(flat, "minimum_distribution_per_original_share_at_target") == Decimal("31.222764")
+    assert _d(flat, "conditional_distribution_return_fraction_after_fees").quantize(
+        Decimal(".0001")
+    ) == Decimal(".0324")
+    assert _d(flat, "conditional_maximum_terminal_price_decline_fraction_at_target").quantize(
+        Decimal(".0001")
+    ) == Decimal(".0266")
+    assert _d(result["base"], "terminal_value_per_original_share").quantize(
+        Decimal(".01")
+    ) == Decimal("3389.89")
+
+
 def test_current_price_parity_preserves_the_discount_and_ignores_fees_target_and_receipts():
     inputs = _fixture()
     inputs["equity_discount"] = {"annual_fraction": ".20", "basis": "fixed equity discount"}
