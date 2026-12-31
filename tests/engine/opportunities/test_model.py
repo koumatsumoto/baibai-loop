@@ -1,7 +1,7 @@
 """The evaluation at the current price is independent of account or execution state."""
 
 import json
-from decimal import Decimal
+from decimal import ROUND_DOWN, Context, Decimal, Inexact, localcontext
 
 import pytest
 from pydantic import ValidationError
@@ -163,6 +163,99 @@ def test_three_weighted_outcomes_do_not_confuse_bull_case_and_profit_probability
     assert item["scenarios"][0]["probability"] == "0.2"
     assert item["share_class"] == "A"
     assert item["gi_effect"] == a.gi_effect
+
+
+def test_exact_finite_profit_distinguishes_gain_from_break_even_in_real_preview():
+    # Accepted input precision: a tiny eligible distribution changes the sign,
+    # not the economic size of a gain.
+    inputs = dict(
+        quote_price="10000000000",
+        probability_kind="subjective",
+        probability_basis="Synthetic scenario weights",
+    )
+    for distribution, expected in [("0", "0"), ("0.000000000000000001", "0.4")]:
+        a = draft(
+            **inputs,
+            scenarios=[
+                case("First", "10000000000", "0.4", distribution),
+                case("Second", "9999999999", "0.6"),
+            ],
+        )
+        digest = a.digest()
+        view = cleared(a).public_view()
+        assert view.assessment_id == digest
+        assert a.draft_public_view() == view
+        assert view.scenarios[0].profit_per_share == distribution
+        assert view.probability_of_gain == expected
+
+
+def test_exact_weighted_profit_is_not_rounded_to_zero():
+    a = draft(
+        scenarios=[
+            case("Up", "100.999999999999999999", "0.500000000000000001"),
+            case("Down", "98.999999999999999997", "0.499999999999999999"),
+        ],
+        probability_kind="subjective",
+        probability_basis="Synthetic finite weights",
+    )
+    digest = a.digest()
+    view = cleared(a).public_view()
+    assert view.assessment_id == digest
+    assert Decimal(view.expected_profit_per_share) == Decimal("2e-36")
+    assert Decimal(view.expected_return) == Decimal("2e-38")
+    assert view.probability_of_gain == "0.500000000000000001"
+
+
+def test_projection_and_digest_preserve_default_ratio_under_other_decimal_context():
+    a = draft(
+        quote_price="3",
+        current_value_per_share="7",
+        ex_distribution_comparison=_UNCHANGED_COMPARISON_QUOTE,
+        scenarios=[case("Up", "4", "0.4"), case("Equal", "3", "0.6")],
+        probability_kind="subjective",
+        probability_basis="Synthetic ratio",
+    )
+    digest = a.digest()
+    baseline = cleared(a).public_view()
+    # Keep the established repeating decimal serialization, not higher precision.
+    assert baseline.scenarios[0].return_fraction == "0.3333333333333333333333333333"
+    with localcontext(Context(prec=6, rounding=ROUND_DOWN, traps=[Inexact])):
+        assert a.digest() == digest
+        assert a.draft_public_view() == baseline == cleared(a).public_view()
+
+
+@pytest.mark.parametrize("other", ["0.499999999999999999", "0.500000000000000001"])
+def test_weight_validation_is_exact_under_low_precision(other):
+    with (
+        localcontext(Context(prec=6)),
+        pytest.raises(ValidationError, match="weights must be complete and sum to one"),
+    ):
+        draft(
+            scenarios=[case("Up", "110", "0.5"), case("Down", "90", other)],
+            probability_kind="subjective",
+            probability_basis="Synthetic invalid finite weights",
+        )
+
+
+def test_valid_finite_weights_and_amount_carry_survive_ambient_traps():
+    amount = "999999999999999999999999999999.999999999999999999"
+    # The terminal plus distribution carry an integer digit before subtracting
+    # the smallest positive quote. Construction and projection are ambient-independent.
+    with localcontext(Context(prec=6, traps=[Inexact])):
+        a = draft(
+            quote_price="0.000000000000000001",
+            scenarios=[
+                case("Up", amount, "0.999999999999999999", amount),
+                case("Equal", "0.000000000000000001", "0.000000000000000001"),
+            ],
+            probability_kind="subjective",
+            probability_basis="Synthetic valid finite weights",
+        )
+        view = cleared(a).public_view()
+    assert (
+        view.scenarios[0].profit_per_share == "1999999999999999999999999999999.999999999999999997"
+    )
+    assert view.probability_of_gain == "0.999999999999999999"
 
 
 @pytest.mark.parametrize(

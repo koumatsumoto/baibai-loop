@@ -3,7 +3,8 @@
 import hashlib
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 from typing import Annotated, Literal, Self, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -32,6 +33,13 @@ from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
 from baibai_engine.primitives.stocks import PrimaryUSVenue, normalize_ticker
 
+# Each input permits 30 integer and 18 fractional places. Adding a terminal
+# amount and a distribution can carry one integer digit; weighted profit has
+# at most 36 fractional places and its partial sums stay within that magnitude.
+_PUBLIC_FINITE_CONTEXT = Context(prec=31 + 36, rounding=ROUND_HALF_EVEN)
+# Preserve the existing default serialization precision for repeating ratios.
+_PUBLIC_RATIO_CONTEXT = Context(prec=28, rounding=ROUND_HALF_EVEN)
+
 
 def _decimal_input(value: object) -> object:
     if not isinstance(value, (str, Decimal)):
@@ -54,6 +62,11 @@ def _number(value: Decimal) -> str:
     # Do not normalize() through the arithmetic context: it may round the stored input.
     result = format(value, "f")
     return result.rstrip("0").rstrip(".") if "." in result else result
+
+
+def _public_ratio(numerator: Decimal, denominator: Decimal) -> str:
+    with localcontext(_PUBLIC_RATIO_CONTEXT):
+        return _number(numerator / denominator)
 
 
 Text = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
@@ -113,7 +126,8 @@ class Scenario(_Record):
     probability: Probability | None = None
 
     def profit_per_share(self, quote: Decimal) -> Decimal:
-        return self.terminal_value + self.distributions - quote
+        with localcontext(_PUBLIC_FINITE_CONTEXT):
+            return self.terminal_value + self.distributions - quote
 
 
 class ModelAssessment(_Record):
@@ -238,7 +252,10 @@ class OpportunityAssessment(_Record):
                 raise ValueError("comparison_quote_price must be positive")
         weights = [s.probability for s in self.scenarios if s.probability is not None]
         if weights:
-            if len(weights) != len(self.scenarios) or sum(weights) != 1:
+            if (
+                len(weights) != len(self.scenarios)
+                or sum(Fraction(weight) for weight in weights) != 1
+            ):
                 raise ValueError("scenario weights must be complete and sum to one")
             if self.probability_kind is None or self.probability_basis is None:
                 raise ValueError("weighted scenarios require probability kind and basis")
@@ -251,8 +268,7 @@ class OpportunityAssessment(_Record):
         if (basis := self.ex_distribution_comparison) is None:
             return None
         # Both inputs may have 30 integer and 18 fractional places. Keep their difference exact.
-        with localcontext() as context:
-            context.prec = 48
+        with localcontext(_PUBLIC_FINITE_CONTEXT):
             return self.quote_price - basis.excluded_eligible_distribution_pv_per_share
 
     def require_new_reviewed_inputs(self) -> None:
@@ -306,26 +322,30 @@ def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> Opp
     values = []
     weighted_profit = Decimal(0)
     gain_probability = Decimal(0)
-    for scenario in a.scenarios:
-        profit = scenario.profit_per_share(quote)
-        values.append(
-            OpportunityScenario(
-                label=scenario.label,
-                terminal_value=_number(scenario.terminal_value),
-                distributions=_number(scenario.distributions),
-                probability=None if scenario.probability is None else _number(scenario.probability),
-                profit_per_share=_number(profit),
-                return_fraction=_number(profit / quote),
-                price_return_fraction=_number((scenario.terminal_value - quote) / quote),
+    with localcontext(_PUBLIC_FINITE_CONTEXT):
+        for scenario in a.scenarios:
+            profit = scenario.profit_per_share(quote)
+            values.append(
+                OpportunityScenario(
+                    label=scenario.label,
+                    terminal_value=_number(scenario.terminal_value),
+                    distributions=_number(scenario.distributions),
+                    probability=None
+                    if scenario.probability is None
+                    else _number(scenario.probability),
+                    profit_per_share=_number(profit),
+                    return_fraction=_public_ratio(profit, quote),
+                    price_return_fraction=_public_ratio(scenario.terminal_value - quote, quote),
+                )
             )
-        )
-        if scenario.probability is not None:
-            weighted_profit += scenario.probability * profit
-            if profit > 0:  # breaking even is not a gain
-                gain_probability += scenario.probability
-    weighted = a.probability_kind is not None
-    v = a.current_value_per_share
-    comparison = a.comparison_quote_price
+            if scenario.probability is not None:
+                weighted_profit += scenario.probability * profit
+                if profit > 0:  # breaking even is not a gain
+                    gain_probability += scenario.probability
+        weighted = a.probability_kind is not None
+        v = a.current_value_per_share
+        comparison = a.comparison_quote_price
+        value_difference = v - comparison if v is not None and comparison is not None else None
     context = a.report_context
     return OpportunityItem(
         assessment_id=assessment_id,
@@ -370,16 +390,16 @@ def _public_assessment_view(a: OpportunityAssessment, assessment_id: str) -> Opp
         current_value_per_share=_number(v) if v is not None else None,
         comparison_quote_price=_number(comparison) if comparison is not None else None,
         value_discount=(
-            _number((v - comparison) / v)
-            if comparison is not None and v is not None and v > 0
+            _public_ratio(value_difference, v)
+            if value_difference is not None and v is not None and v > 0
             else None
         ),
         value_upside=(
-            _number((v - comparison) / comparison)
-            if comparison is not None and v is not None
+            _public_ratio(value_difference, comparison)
+            if value_difference is not None and comparison is not None
             else None
         ),
         expected_profit_per_share=_number(weighted_profit) if weighted else None,
-        expected_return=_number(weighted_profit / quote) if weighted else None,
+        expected_return=_public_ratio(weighted_profit, quote) if weighted else None,
         probability_of_gain=_number(gain_probability) if weighted else None,
     )
