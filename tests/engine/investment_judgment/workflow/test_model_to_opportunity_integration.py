@@ -15,7 +15,7 @@ from tests.helpers.external_assessment_responses import response
 from tests.helpers.financial_native import fixed_empty_financial_input, seed_financial
 from tests.helpers.master_calendar_native import pinned_jp_listing
 from tests.helpers.native_receipt_fixture import seed_native_receipts
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store, MemoryR2Store
 from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.cli.opportunity import main
@@ -45,9 +45,11 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
     decode_attempt,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
+from baibai_engine.opportunities.collections import read_serving_collection
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_jobs.integration.financial_native import model_input as financial_model_input
+from baibai_jobs.publication.opportunities import publish_staged, stage_reviewed
 
 START = datetime.fromisoformat("2026-10-14T15:45:00+09:00")
 
@@ -239,8 +241,14 @@ def test_daily_observations_and_separately_sourced_gi_reach_reviewed_per_share_v
             "company_overview": "小売業者へ製品を卸し、販売数量で稼ぐ。",
             "finance_and_growth": "売上は伸びたが、原価上昇で利益率は低下した。",
         },
+        "current_value_per_share": "1000",
         "conclusion": "not_supported",
-        "rationale": f"増収でも報告営業利益率は{changes['operating_margin']['margin_points']:.0f}ポイント。外部目標のまま終価を置かない。",
+        "rationale": (
+            f"増収でも報告営業利益率は{changes['operating_margin']['margin_points']:.0f}ポイント。"
+            "観測とは別の合成仮定：翌年から更新投資控除後の一株現金80円が続く。"
+            "成長率0%、要求収益率8%、追加純資本0円と置く現在価値は1,000円。"
+            "外部目標のまま終価を置かない。"
+        ),
         "countercase": "利益率の回復時は上値余地がある。",
         "revisit_when": "次回の四半期決算",
         "gi_effect": "地域雇用と産業の需要増を観測したが、個社粗利への転嫁はまだ確認できない。",
@@ -250,6 +258,7 @@ def test_daily_observations_and_separately_sourced_gi_reach_reviewed_per_share_v
             },
             {"label": "合成産業調査：卸売需要増の報告"},
             {"label": "合成社会調査：人手不足による原価圧力"},
+            {"label": "合成評価仮定：翌年から年80円、成長なし、要求収益率8%、追加純資本なし"},
         ],
         "scenarios": [
             {"label": "回復", "terminal_value": "1200", "distributions": "10"},
@@ -292,6 +301,21 @@ def test_daily_observations_and_separately_sourced_gi_reach_reviewed_per_share_v
     assert [row["label"] for row in saved["evidence"]] == [row["label"] for row in case["evidence"]]
     assert [row["profit_per_share"] for row in saved["scenarios"]] == ["110", "-200"]
     assert saved["expected_return"] is saved["probability_of_gain"] is None
+    assert saved["current_value_per_share"] == "1000"
+    assert (
+        saved["comparison_quote_price"] is saved["value_discount"] is saved["value_upside"] is None
+    )
+
+    # The very same reviewed assessment must cross the Jobs boundary, not merely
+    # remain a saved work item. In-memory stores exercise the real checked readback.
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    source_digest = stage_reviewed(db, "JP", private=private, now=START)
+    generation = publish_staged("JP", source_digest, private=private, serving=serving, now=START)
+    view = read_serving_collection(serving.values["opportunities/jp.json"].body, "JP")
+    assert view.status == "ready"
+    assert view.generation == generation
+    [published] = view.items
+    assert published.model_dump(mode="json") == saved
 
 
 @pytest.mark.parametrize(
