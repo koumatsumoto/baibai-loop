@@ -1,10 +1,10 @@
-"""Read security-class evidence from one fixed, visible SEC inline filing cover."""
+"""Read security-class and explicit scope evidence from one fixed SEC primary filing."""
 
 import io
 import re
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import cached_property
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
@@ -17,7 +17,10 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecPeriodicSubmissionMetadata,
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
-from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecFilingWitness,
+    SecReportedDuration,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.primitives.stocks import PrimaryUSVenue
 
@@ -32,6 +35,10 @@ _XHTML = "{http://www.w3.org/1999/xhtml}"
 _NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 _CIK_SCHEME = "http://www.sec.gov/CIK"
 _DEI = re.compile(r"https?://xbrl\.sec\.gov/dei/[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?")
+_GAAP = re.compile(r"https?://fasb\.org/us-gaap/[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?")
+_OPERATING_SUBTOTAL_HEADING = (
+    "operating profit (loss) (before general and administrative expenses):"
+)
 _INERT_HTML_DOCTYPE = re.compile(r"<!DOCTYPE\s+html\s*>", re.IGNORECASE)
 _DECLARATION = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _NON_VISIBLE = re.compile(
@@ -227,6 +234,141 @@ def _cover_fields(
     return fields
 
 
+def _pre_gna_operating_periods(
+    root: ET.Element, namespaces: dict[str, str], issuer: str
+) -> frozenset[SecReportedDuration]:
+    """Recognize an expressly pre-G&A subtotal, not a general statement parser."""
+    bodies = [node for node in root if node.tag in ("body", f"{_XHTML}body")]
+    if root.tag not in ("html", f"{_XHTML}html") or len(bodies) != 1:
+        return frozenset()
+    contexts = _contexts(root)
+    resources = tuple(root.iter(f"{_IX}resources"))
+    periods: dict[str, SecReportedDuration] = {}
+    for resource in resources:
+        for context in resource.findall(f"{_XBRL}context"):
+            ref = context.get("id", "")
+            entity = context.find(f"{_XBRL}entity")
+            period = context.find(f"{_XBRL}period")
+            if (
+                contexts.get(ref) != issuer
+                or entity is None
+                or [child.tag for child in entity] != [f"{_XBRL}identifier"]
+                or period is None
+                or len(context) != 2
+                or [child.tag for child in period] != [f"{_XBRL}startDate", f"{_XBRL}endDate"]
+            ):
+                continue
+            with suppress(ValueError):
+                periods[ref] = SecReportedDuration(
+                    date.fromisoformat(period[0].text or ""),
+                    date.fromisoformat(period[1].text or ""),
+                )
+    units: dict[str, bool] = {}
+    for resource in resources:
+        for unit in resource.findall(f"{_XBRL}unit"):
+            ref = unit.get("id", "")
+            prefix, _, name = (
+                (unit[0].text or "").partition(":") if len(unit) == 1 else ("", "", "")
+            )
+            units[ref] = (
+                ref not in units
+                and len(unit) == 1
+                and unit[0].tag == f"{_XBRL}measure"
+                and name == "USD"
+                and namespaces.get(prefix) == "http://www.xbrl.org/2003/iso4217"
+            )
+
+    def gaap_fact(node: ET.Element, concept: str) -> bool:
+        prefix, _, local = node.get("name", "").partition(":")
+        return (
+            node.tag == f"{_IX}nonFraction"
+            and local == concept
+            and bool(_GAAP.fullmatch(namespaces.get(prefix, "")))
+        )
+
+    def row_label(row: ET.Element) -> str:
+        for cell in row:
+            if cell.tag.removeprefix(_XHTML) not in ("td", "th") or any(
+                _hidden(node) for node in cell.iter()
+            ):
+                continue
+            if text := " ".join("".join(cell.itertext()).split()).casefold():
+                return text
+        return ""
+
+    # Include hidden occurrences in the set of competing facts. A visible subtotal
+    # establishes scope only when every entity-wide occurrence for its period agrees.
+    all_operating = tuple(
+        node for node in root.iter(f"{_IX}nonFraction") if gaap_fact(node, "OperatingIncomeLoss")
+    )
+    if any(contexts.get(node.get("contextRef", "")) is None for node in all_operating):
+        return frozenset()
+    operating = {
+        node: periods[node.get("contextRef", "")]
+        for node in all_operating
+        if node.get("contextRef", "") in periods
+    }
+    if not operating:
+        return frozenset()
+    visible: set[ET.Element] = set()
+    stack = bodies
+    while stack:
+        node = stack.pop()
+        if _hidden(node):
+            continue
+        if node.tag.removeprefix(_XHTML) in ("table", "tr") or node.tag == f"{_IX}nonFraction":
+            visible.add(node)
+        stack.extend(node)
+
+    subtotal_facts: set[ET.Element] = set()
+    for table in root.iter(f"{_XHTML}table"):
+        if table not in visible:
+            continue
+        rows = [
+            row
+            for child in table
+            for row in (
+                child if child.tag.removeprefix(_XHTML) in ("thead", "tbody", "tfoot") else (child,)
+            )
+            if row.tag.removeprefix(_XHTML) == "tr" and row in visible
+        ]
+        labels = [row_label(row) for row in rows]
+        wanted = (
+            _OPERATING_SUBTOTAL_HEADING,
+            "total operating profit",
+            "general and administrative expenses",
+        )
+        if any(labels.count(label) != 1 for label in wanted):
+            continue
+        heading, total, overhead = (labels.index(label) for label in wanted)
+        if not heading < total < overhead or any(
+            next(rows[i].iter(f"{_XHTML}table"), None) is not None
+            for i in (heading, total, overhead)
+        ):
+            continue
+        overhead_columns = {
+            (node.get("contextRef"), node.get("unitRef"))
+            for node in rows[overhead].iter(f"{_IX}nonFraction")
+            if node in visible
+            and gaap_fact(node, "GeneralAndAdministrativeExpense")
+            and node.get(_NIL) not in ("true", "1")
+            and not node.get("continuedAt")
+        }
+        subtotal_facts.update(
+            node
+            for node in rows[total].iter(f"{_IX}nonFraction")
+            if node in operating
+            and node in visible
+            and units.get(node.get("unitRef", ""), False)
+            and (node.get("contextRef"), node.get("unitRef")) in overhead_columns
+            and node.get(_NIL) not in ("true", "1")
+            and not node.get("continuedAt")
+        )
+    return frozenset(operating[node] for node in subtotal_facts) - frozenset(
+        period for node, period in operating.items() if node not in subtotal_facts
+    )
+
+
 def _venue(label: str) -> PrimaryUSVenue | None:
     return _PRIMARY_MIC.get(label.casefold().replace(",", "").replace(".", ""))
 
@@ -320,7 +462,15 @@ class SecFilingCoverReader:
     listing_keys: frozenset[ListingKey] | None = None
 
     @cached_property
-    def _fields(self) -> dict[str, dict[str, set[str]]] | SecCoverUnavailable:
+    def _has_subtotal_heading(self) -> bool:
+        return b"(before general and administrative expenses)" in self.capture.body
+
+    @cached_property
+    def _evidence(
+        self,
+    ) -> (
+        tuple[dict[str, dict[str, set[str]]], frozenset[SecReportedDuration]] | SecCoverUnavailable
+    ):
         parsed = _read_filing_cover(
             self.capture,
             filing=self.filing,
@@ -331,7 +481,21 @@ class SecFilingCoverReader:
             return parsed
         root, namespaces = parsed
         issuer = SecEdgarQuery("submissions", self.filing.issuer_cik).cik
-        return _cover_fields(root, namespaces, issuer)
+        fields = _cover_fields(root, namespaces, issuer)
+        # Avoid additional traversal for ordinary filings; parse the primary only once.
+        subtotals = (
+            _pre_gna_operating_periods(root, namespaces, issuer)
+            if self._has_subtotal_heading
+            else frozenset()
+        )
+        return fields, subtotals
+
+    @property
+    def operating_income_subtotals(self) -> frozenset[SecReportedDuration]:
+        if not self._has_subtotal_heading:
+            return frozenset()
+        evidence = self._evidence
+        return frozenset() if isinstance(evidence, str) else evidence[1]
 
     def _compact_match(
         self,
@@ -382,9 +546,10 @@ class SecFilingCoverReader:
         candidates = association.filing_cover_symbols
         if association.issuer_cik != issuer or not candidates:
             return "no_matching_context"
-        fields_by_context = self._fields
-        if isinstance(fields_by_context, str):
-            return fields_by_context
+        evidence = self._evidence
+        if isinstance(evidence, str):
+            return evidence
+        fields_by_context, _ = evidence
         matches = []
         bound_token_present = False
         for context, fields in fields_by_context.items():

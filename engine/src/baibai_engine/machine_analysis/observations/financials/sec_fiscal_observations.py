@@ -37,13 +37,14 @@ class SecFiscalQuarterInput:
     current_fiscal_start: date
     prior_fiscal_start: date
     publicly_observed_by: SecPublicFilingObservation | None = None
+    operating_income_subtotals: frozenset[SecReportedDuration] = frozenset()
 
     @property
     def report_end(self) -> date:
         return self.current_quarter.end
 
     def observe(self, *, issuer_cik: str, cutoff: datetime) -> SecComparativeResult:
-        return observe_sec_comparatives(
+        result = observe_sec_comparatives(
             self.capture,
             self.filing,
             expected_cik=issuer_cik,
@@ -55,6 +56,7 @@ class SecFiscalQuarterInput:
             cutoff=cutoff,
             publicly_observed_by=self.publicly_observed_by,
         )
+        return _exclude_subtotal_operating_income(result, self.operating_income_subtotals)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,13 +66,14 @@ class SecFiscalYearInput:
     current_year: SecReportedDuration
     prior_year: SecReportedDuration | None
     publicly_observed_by: SecPublicFilingObservation | None = None
+    operating_income_subtotals: frozenset[SecReportedDuration] = frozenset()
 
     @property
     def report_end(self) -> date:
         return self.current_year.end
 
     def observe(self, *, issuer_cik: str, cutoff: datetime) -> SecComparativeResult:
-        return observe_sec_annual_comparatives(
+        result = observe_sec_annual_comparatives(
             self.capture,
             self.filing,
             expected_cik=issuer_cik,
@@ -79,6 +82,28 @@ class SecFiscalYearInput:
             cutoff=cutoff,
             publicly_observed_by=self.publicly_observed_by,
         )
+        return _exclude_subtotal_operating_income(result, self.operating_income_subtotals)
+
+
+def _exclude_subtotal_operating_income(
+    result: SecComparativeResult, subtotals: frozenset[SecReportedDuration]
+) -> SecComparativeResult:
+    if not subtotals or not isinstance(result, tuple):
+        return result
+    return tuple(
+        replace(
+            row,
+            current="no_fact_for_scope"
+            if row.current_period in subtotals and isinstance(row.current, SecIssuerUsdObservation)
+            else row.current,
+            prior="no_fact_for_scope"
+            if row.prior_period in subtotals and isinstance(row.prior, SecIssuerUsdObservation)
+            else row.prior,
+        )
+        if row.metric == "operating_income"
+        else row
+        for row in result
+    )
 
 
 @dataclass(frozen=True, slots=True)

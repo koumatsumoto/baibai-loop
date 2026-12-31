@@ -95,7 +95,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v50"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v51"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -187,6 +187,20 @@ def _body(store: SecOriginalStore, ref: SecRawReceipt) -> bytes:
     return read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size)
 
 
+def _read_primary_cover(
+    body: Callable[[SecRawReceipt], bytes], ref: SecRawReceipt | None
+) -> SecFilingCoverCapture | None:
+    if ref is None:
+        return None
+    try:
+        original = body(ref)
+    except (OSError, ValueError, LakePublishError):
+        return None  # Optional primary evidence, not a substitute for issuer/index proof.
+    return SecFilingCoverCapture(
+        ref.url, ref.url, ref.received_at, 200, True, False, ref.body_sha256, original
+    )
+
+
 def _eligible(ref: SecRawReceipt | None, cutoff: datetime) -> bool:
     return ref is not None and ref.received_at <= cutoff
 
@@ -272,7 +286,12 @@ def _read_native_periods(
     *,
     cutoff: datetime,
 ) -> (
-    tuple[SecFiscalSelection, SecPeriodicSubmissionMetadata, frozenset[date]]
+    tuple[
+        SecFiscalSelection,
+        SecPeriodicSubmissionMetadata,
+        SecPeriodicSubmissionMetadata | None,
+        frozenset[date],
+    ]
     | Literal["periodic_source_missing", "invalid_periodic_evidence"]
     | None
 ):
@@ -329,7 +348,12 @@ def _read_native_periods(
         if pending:
             return pending  # A failed original reopen keeps its existing incomplete-replay marker.
         raise
-    return (result, current, filings.amended_annual_ends) if result is not None else pending
+    prior_source = native[selected[1]] if len(selected) == 2 else None
+    return (
+        (result, current, prior_source, filings.amended_annual_ends)
+        if result is not None
+        else pending
+    )
 
 
 def _read_selected_periods(
@@ -617,7 +641,7 @@ def _read_fixed(
             return None, {}, {}
         if isinstance(native, str):
             return (replace(initial, periodic=native) if initial is not None else None), {}, {}
-        selected, filing_metadata, amended_years = native
+        selected, filing_metadata, prior_metadata, amended_years = native
         primary = filing_metadata.primary_document
         period, year = selected.periodic, selected.preceding_year
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
@@ -633,24 +657,7 @@ def _read_fixed(
             )
         if year is not None and year.report_end in amended_years:
             year = None  # Quarterly statements and quarter-end equity remain independently valid.
-        cover = refs.filings[period.filing.accession].cover
-        original_cover = None
-        if cover is not None:
-            try:
-                cover_bytes = body(cover)
-            except (OSError, ValueError, LakePublishError):
-                pass  # Exact directory associations can still use verified issuer facts.
-            else:
-                original_cover = SecFilingCoverCapture(
-                    cover.url,
-                    cover.url,
-                    cover.received_at,
-                    200,
-                    True,
-                    False,
-                    cover.body_sha256,
-                    cover_bytes,
-                )
+        original_cover = _read_primary_cover(body, refs.filings[period.filing.accession].cover)
         cover_observations: dict[str, SecCoverSecurity] = {}
         if original_cover is not None:
             cover_reader = SecFilingCoverReader(
@@ -661,6 +668,8 @@ def _read_fixed(
                     cover_match = cover_reader.observe(association)
                     if isinstance(cover_match, SecCoverSecurity):
                         cover_observations[instrument_id] = cover_match
+            if subtotals := cover_reader.operating_income_subtotals:
+                period = replace(period, operating_income_subtotals=subtotals)
         promoted = {
             instrument_id: association
             for instrument_id, association in stocks[cik]
@@ -706,7 +715,28 @@ def _read_fixed(
         )
         eq, ttm = None, None
         annual_amount = None
+        prior_scope_received_at = None
         if isinstance(period, SecFiscalQuarterInput):
+            # Historical annual bridges normally retain only the index. If the
+            # same prior 10-K was already kept as a primary, reuse its negative
+            # scope evidence without acquiring any missing documents.
+            if (
+                year is not None
+                and prior_metadata is not None
+                and prior_metadata.accession == year.filing.accession
+                and (
+                    prior_cover := _read_primary_cover(
+                        body, refs.filings[year.filing.accession].cover
+                    )
+                )
+                is not None
+            ):
+                prior_reader = SecFilingCoverReader(
+                    prior_cover, year.filing, prior_metadata.primary_document, cutoff
+                )
+                if year.current_year in prior_reader.operating_income_subtotals:
+                    year = replace(year, operating_income_subtotals=frozenset({year.current_year}))
+                    prior_scope_received_at = prior_cover.received_at
             derived, margin_applicable = observe_sec_quarter_inputs(
                 period,
                 year,
@@ -773,6 +803,8 @@ def _read_fixed(
         ]
         if industry is not None and industry.sic is not None:
             actual_clocks.append(industry.received_at)
+        if prior_scope_received_at is not None:
+            actual_clocks.append(prior_scope_received_at)
         if observed_issuer.year_end_release is not None:
             actual_clocks.append(observed_issuer.year_end_release.received_at)
         for witness in (period, year):

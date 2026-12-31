@@ -1,7 +1,7 @@
 """A disclosure classifies a real listing only where its three cover facts agree."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from html import escape
 
@@ -9,7 +9,10 @@ import pytest
 
 from baibai_engine.data_collection.providers.sec_edgar import SecReportedTicker
 from baibai_engine.machine_analysis.observations.financials import sec_filing_cover
-from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecFilingWitness,
+    SecReportedDuration,
+)
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
     SecCoverSecurity,
     SecFilingCoverCapture,
@@ -72,6 +75,98 @@ def _capture(rows=None, *, contexts=None, doctype="<!DOCTYPE html>", hidden="", 
     return SecFilingCoverCapture(
         _URL, _URL, _RECEIVED, 200, True, False, sha256(body).hexdigest(), body
     )
+
+
+def subtotal_capture(
+    base,
+    columns,
+    *,
+    extra="",
+    heading="Operating profit (loss) (before general and administrative expenses):",
+):
+    """Reduced structure of BRN 2026 10-K Note 9: distinct post-subtotal G&A."""
+    contexts = "".join(
+        f'<xbrli:context id="{ref}"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">'
+        f"{cik}</xbrli:identifier></xbrli:entity><xbrli:period>"
+        f"<xbrli:startDate>{start}</xbrli:startDate><xbrli:endDate>{end}</xbrli:endDate>"
+        "</xbrli:period></xbrli:context>"
+        for ref, cik, start, end, _ in columns
+    )
+    contexts += '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+    table = (
+        f"<table><tr><td/><td>{heading}</td></tr><tr><td>Segment A</td></tr>"
+        "<tr><td>Total operating profit</td>"
+        + "".join(
+            f'<td><ix:nonFraction contextRef="{ref}" unitRef="usd" '
+            f'name="us-gaap:OperatingIncomeLoss" scale="0">{value}</ix:nonFraction></td>'
+            for ref, _, _, _, value in columns
+        )
+        + "</tr><tr><td/></tr><tr><td>General and administrative expenses</td>"
+        + "".join(
+            f'<td><ix:nonFraction contextRef="{ref}" unitRef="usd" '
+            'name="us-gaap:GeneralAndAdministrativeExpense" scale="0">100</ix:nonFraction></td>'
+            for ref, *_ in columns
+        )
+        + "</tr></table>"
+        + extra
+    )
+    body = (
+        base.body.replace(
+            b"<html ",
+            b'<html xmlns:us-gaap="http://fasb.org/us-gaap/2026" '
+            b'xmlns:iso4217="http://www.xbrl.org/2003/iso4217" ',
+            1,
+        )
+        .replace(b"</ix:resources>", contexts.encode() + b"</ix:resources>", 1)
+        .replace(b"</body>", table.encode() + b"</body>", 1)
+    )
+    return replace(base, body=body, body_sha256=sha256(body).hexdigest())
+
+
+_OP_COLUMNS = (
+    ("current", _CIK, "2025-10-01", "2026-09-30", 1_883_000),
+    ("prior", _CIK, "2024-10-01", "2025-09-30", 30_000),
+)
+
+
+def test_explicit_pre_gna_subtotal_is_not_entity_operating_income():
+    capture = subtotal_capture(_capture(), _OP_COLUMNS)
+    reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
+    assert reader.operating_income_subtotals == frozenset(
+        SecReportedDuration(date.fromisoformat(start), date.fromisoformat(end))
+        for _, _, start, end, _ in _OP_COLUMNS
+    )
+    assert isinstance(_observe(capture), SecCoverSecurity)
+    assert not SecFilingCoverReader(
+        capture, _FILING, _PRIMARY, _RECEIVED - timedelta(microseconds=1)
+    ).operating_income_subtotals
+
+
+@pytest.mark.parametrize(
+    "wrapper", ["<table><tr><td>Operating income", '<div style="display:none">']
+)
+def test_same_period_competing_standard_operating_income_preserves_its_amount(wrapper):
+    fact = (
+        '<ix:nonFraction contextRef="current" unitRef="usd" '
+        'name="us-gaap:OperatingIncomeLoss" scale="0">1883000</ix:nonFraction>'
+    )
+    end = "</td></tr></table>" if wrapper.startswith("<table") else "</div>"
+    capture = subtotal_capture(_capture(), _OP_COLUMNS, extra=wrapper + fact + end)
+    reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
+    assert reader.operating_income_subtotals == frozenset(
+        {SecReportedDuration(date(2024, 10, 1), date(2025, 9, 30))}
+    )
+
+
+def test_pre_gna_words_alone_do_not_exclude_operating_income():
+    capture = subtotal_capture(
+        _capture(),
+        _OP_COLUMNS,
+        heading="Operating profit (loss):",
+        extra="<p>Segment A (before general and administrative expenses)</p>",
+    )
+    reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
+    assert not reader.operating_income_subtotals
 
 
 def _observe(

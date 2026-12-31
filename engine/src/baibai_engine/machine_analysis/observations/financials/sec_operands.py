@@ -234,6 +234,12 @@ def _ttm_operating_income(
     if periods is None:
         return "incomparable_periods"
     current_ytd, prior_ytd, trailing = periods
+    if (
+        current_ytd in quarter.operating_income_subtotals
+        or prior_ytd in quarter.operating_income_subtotals
+        or prior_fy.current_year in prior_fy.operating_income_subtotals
+    ):
+        return "no_fact_for_scope"
     values: list[SecIssuerUsdObservation] = []
     for source, span in (
         (annual, prior_fy.current_year),
