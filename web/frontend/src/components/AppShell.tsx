@@ -6,7 +6,7 @@ import { BrandMark } from './BrandMark'
 import { LoadingIndicator } from './LoadingIndicator'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
-import { readSystemDateSource, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
+import { readSystemDateSource, type DisplayedDates, type SystemDate, type SystemDateFeed, type SystemDates } from '../api/system-dates'
 import { formatJstDateTime } from '../lib/format'
 import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
 
@@ -29,7 +29,9 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
 }
 
 export function SystemInfo({ dates }: { dates: SystemDates }) {
-  const pending = [dates.generated, dates.ledger, dates.valuation, dates.JP, dates.US].some(date => date === undefined)
+  const strategyVisible = Object.hasOwn(dates, 'strategy')
+  const pending = [dates.generated, dates.ledger, dates.valuation, dates.JP, dates.US,
+    ...(strategyVisible ? [dates.strategy] : [])].some(date => date === undefined)
   return (
     <>
       <div className="flex items-center justify-between">
@@ -42,6 +44,7 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
         <DateRow label={dates.mixedPrices ? '保有株の価格基準（銘柄別・最古）' : '保有株の価格基準'} value={dates.valuation} />
         <DateRow label="一覧公開 · 日本株" value={dates.JP} />
         <DateRow label="一覧公開 · 米国株" value={dates.US} />
+        {strategyVisible && <DateRow label="戦略公開" value={dates.strategy} />}
       </dl>
       <div className="mt-3 border-t pt-2">
         <Button asChild variant="ghost">
@@ -56,7 +59,7 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
 
 type SystemInfoProps = { displayed?: DisplayedDates }
 
-function useSystemDateSource(source: DisplayedDates['source'], pageOwnsSource: boolean) {
+function useSystemDateSource(source: SystemDateFeed, pageOwnsSource: boolean) {
   const [dates, setDates] = useState<SystemDates>()
   // Discard any earlier menu value as soon as the page takes over this source.
   if (pageOwnsSource && dates !== undefined) setDates(undefined)
@@ -99,6 +102,8 @@ export function AppShell({ displayed }: SystemInfoProps) {
   const { pathname } = useLocation()
   const portfolioHref = NAV_TABS.portfolio.activeHref(pathname)
   const opportunityHref = NAV_TABS.opportunities.activeHref(pathname)
+  // Do not carry the strategy page's clock into another tab before cleanup runs.
+  const menuDisplayed = displayed?.source === 'strategy' && !NAV_TABS.strategy.activeHref(pathname) ? undefined : displayed
   const [lastMarketHref, setLastMarketHref] = useState<string>(NAV_TABS.opportunities.to)
   // Remember only the market while this shell is mounted, not the report or its fragment.
   if (opportunityHref && pathname.replace(/\/+$/, '') === opportunityHref && opportunityHref !== lastMarketHref) {
@@ -132,7 +137,7 @@ export function AppShell({ displayed }: SystemInfoProps) {
             )
           })}
         </nav>
-        <SystemInfoMenu key={pathname} displayed={displayed} />
+        <SystemInfoMenu key={pathname} displayed={menuDisplayed} />
       </div>
     </header>
   )

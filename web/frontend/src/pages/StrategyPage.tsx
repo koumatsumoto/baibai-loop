@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowRight, ArrowLeftRight, Globe, Search, Scale, ShieldCheck, Target, Workflow, FlaskConical, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link, useLocation, useOutletContext } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
+import { failedDate, strategyDates, type SetDisplayedDates } from '../api/system-dates'
 import { OPPORTUNITY_CONCLUSIONS } from '../api/opportunities'
 import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage } from '../api/strategy'
 import type { StrategyView, TrialReview } from '../api/types'
@@ -278,15 +279,24 @@ export function StrategyLab({ view }: { view: StrategyView }) {
 }
 
 export function StrategyPage() {
+  const setDisplayed = useOutletContext<SetDisplayedDates>()
   const location = useLocation()
   const lab = new URLSearchParams(location.search).get('view') === 'lab'
   const [state, setState] = useState<ReadState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     const { read, cancel } = pageReads()
-    read<unknown>('/api/strategy', body => setState({ status: 'loaded', view: parseStrategyView(body) }), reason => setState({ status: strategyReadFailure(reason) }))
-    return cancel
-  }, [retry])
+    setDisplayed({ source: 'strategy', dates: { strategy: undefined } })
+    read<unknown>('/api/strategy', body => {
+      const view = parseStrategyView(body)
+      setDisplayed({ source: 'strategy', dates: strategyDates(view) })
+      setState({ status: 'loaded', view })
+    }, reason => {
+      setDisplayed({ source: 'strategy', dates: { strategy: failedDate(reason) } })
+      setState({ status: strategyReadFailure(reason) })
+    })
+    return () => { cancel(); setDisplayed() }
+  }, [retry, setDisplayed])
 
   return <PageShell title="戦略" width="reading">
     <StrategyNavigation lab={lab} />
