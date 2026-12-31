@@ -214,7 +214,13 @@ def _expected_listed_tickers(
     except (JQuantsProviderError, ValueError):
         # An optional unavailable listing cannot prove a row was expected.
         return frozenset()
-    return frozenset(master.securities) if master is not None else frozenset()
+    return (
+        frozenset(
+            ticker for ticker, security in master.securities.items() if security.is_common_stock
+        )
+        if master is not None
+        else frozenset()
+    )
 
 
 def current_portfolio(
