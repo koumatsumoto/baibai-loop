@@ -362,6 +362,112 @@ def _reported_cash_balance_comparison(
     }
 
 
+def _reported_cash_timing_comparison(
+    payload: dict[str, JsonValue], financial: dict[str, JsonValue]
+) -> dict[str, object] | None:
+    """Disclose an old cash-equivalents ratio, not a newer cash valuation."""
+    balances, equivalents, price = (
+        financial.get("edinet_reported_balances"),
+        financial.get("cash_eq_source"),
+        payload.get("earnings_price"),
+    )
+    if (
+        not isinstance(balances, dict)
+        or not isinstance(equivalents, dict)
+        or not isinstance(price, dict)
+        or balances.get("amount_unit") != "JPY"
+        or equivalents.get("accounting_standard") != "JP"
+    ):
+        return None
+    # Restrict this comparison to the yen-denominated Japanese-standard source
+    # observed in the actual cohort; a different currency basis is not implied.
+    scope = balances.get("consolidation_basis")
+    if scope == "non_consolidated":
+        scope = "nonconsolidated"
+    measurement, amounts = balances.get("measurement_date"), balances.get("amounts")
+    doc, disclosure = balances.get("source_doc_id"), equivalents.get("disclosure_number")
+    if (
+        scope not in ("consolidated", "nonconsolidated")
+        or scope != equivalents.get("statement_basis")
+        or not isinstance(measurement, dict)
+        or not isinstance(amounts, dict)
+        or not isinstance(doc, str)
+        or not doc
+        or not isinstance(disclosure, str)
+        or not disclosure
+    ):
+        return None
+    observed, expected = price.get("price_date"), payload.get("expected_price_date")
+    dates = (
+        equivalents.get("period_end"),
+        measurement.get("date"),
+        observed,
+        payload.get("as_of"),
+        equivalents.get("disclosed_at"),
+        balances.get("source_submit_datetime"),
+    )
+    if observed != expected or not all(isinstance(value, str) for value in dates):
+        return None
+    try:
+        old_day, new_day, quote_day, as_of, old_disclosed = (
+            date.fromisoformat(cast(str, value)) for value in dates[:5]
+        )
+        submitted = datetime.fromisoformat(cast(str, dates[5]))
+    except ValueError:
+        return None
+    new_disclosed = (
+        submitted.astimezone(JST).date() if submitted.tzinfo is not None else submitted.date()
+    )
+    if not (
+        old_day < new_day <= quote_day <= as_of
+        and old_day <= old_disclosed <= as_of
+        and new_day <= new_disclosed <= as_of
+    ):
+        return None
+    cash_eq, cash, ratio, cap = (
+        financial.get("cash_eq"),
+        amounts.get("cash"),
+        financial.get("cash_to_market_cap"),
+        financial.get("market_cap"),
+    )
+    quote, shares = price.get("price_yen"), price.get("shares_ex_treasury")
+    if (
+        not all(
+            (type(value) is int and value >= 0)
+            or (type(value) is float and isfinite(value) and value >= 0)
+            for value in (cash_eq, cash, ratio)
+        )
+        or cash != financial.get("cash")
+        or not all(_positive_ratio(value) for value in (cap, quote, shares))
+        or cap != price.get("market_cap_yen")
+        or quote != financial.get("market_price_yen")
+        or shares != financial.get("shares_ex_treasury")
+        or cap != cast(float, quote) * cast(float, shares)
+        or ratio != cast(float, cash_eq) / cast(float, cap)
+        or not min(cast(float, cash_eq), cast(float, cash))
+        < cast(float, cap)
+        < max(cast(float, cash_eq), cast(float, cash))
+    ):
+        return None
+    return {
+        "statement_basis": scope,
+        "jquants_cash_equivalents_disclosure_number": disclosure,
+        "jquants_cash_equivalents_measurement_date": old_day.isoformat(),
+        "jquants_cash_equivalents_yen": cash_eq,
+        "edinet_source_doc_id": doc,
+        "edinet_cash_measurement_date": new_day.isoformat(),
+        "edinet_cash_yen": cash,
+        "market_cap_yen": cap,
+        "market_cap_price_date": quote_day.isoformat(),
+        "recorded_cash_to_market_cap": ratio,
+        "interpretation": (
+            "記録された現金比率は以前の短信の現金同等物で計算されています。"
+            "基準終値の時価総額に対する上下関係が、より新しい期末のEDINET報告現金と逆になります。"
+            "現金の区分と測定日が異なり、増減・自由に使える資金・純現金・割安を確定しません。"
+        ),
+    }
+
+
 def _reported_debt_lower_bound_context(financial: dict[str, JsonValue]) -> dict[str, object] | None:
     """A dated debt floor can exceed the same reported cash, without pricing net debt."""
     balances = financial.get("edinet_reported_balances")
@@ -434,6 +540,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
             warnings["reported_balance_filing"] = filing
         if (comparison := _reported_cash_balance_comparison(payload, financial)) is not None:
             warnings["reported_cash_balance_comparison"] = comparison
+        if (timing := _reported_cash_timing_comparison(payload, financial)) is not None:
+            warnings["reported_cash_timing_comparison"] = timing
         if (debt_floor := _reported_debt_lower_bound_context(financial)) is not None:
             warnings["reported_debt_lower_bound_context"] = debt_floor
     return warnings
