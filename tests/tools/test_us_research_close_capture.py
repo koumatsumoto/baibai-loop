@@ -13,10 +13,11 @@ import pytest
 from httpx2 import ByteStream, MockTransport, Response
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 from tools.experiments import us_research_close_capture as job
-from tools.experiments.us_research_report import _calendar_proof, _daily_close_proof
+from tools.experiments.us_research_report import _daily_close_proof
 
 from baibai_engine.data_collection.providers.alpaca import BARS_URL, DailyBarsQuery
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
+from baibai_engine.data_collection.receipts.fixed_us import read_calendar_proof_file
 from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
@@ -214,7 +215,7 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         (tmp_path / name).write_bytes(member.encode())
     assert (tmp_path / "page-01.json").read_bytes() == _PRICE
     assert json.loads((tmp_path / "calendar.json").read_bytes())["body"].encode() == calendar_body
-    verified_calendar = _calendar_proof(tmp_path / "calendar.json")
+    verified_calendar = read_calendar_proof_file(tmp_path / "calendar.json")
     session = verified_calendar.session(_DAY)
     assert session is not None
     assert session.close_at.astimezone(UTC) == _CLOSE

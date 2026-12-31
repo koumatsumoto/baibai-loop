@@ -14,7 +14,6 @@ from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
 from httpx2 import BaseTransport, HTTPTransport
-from tools.experiments.us_research_report import calendar_proof_from_bytes
 
 from baibai_engine.data_collection.providers.alpaca import (
     DailyBarsQuery,
@@ -25,6 +24,7 @@ from baibai_engine.data_collection.providers.alpaca_http import (
     AlpacaCredentials,
     AlpacaHTTPReceipt,
 )
+from baibai_engine.data_collection.receipts.fixed_us import calendar_proof_from_bytes
 from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     check_acquisition_deadline,

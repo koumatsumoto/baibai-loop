@@ -22,11 +22,15 @@ from tests.jobs.integration.test_us_daily_prices import (
     _payload,
 )
 from tests.tools.test_us_research_report import _draft, _write
-from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_capture
-from tools.experiments.us_research_report import _calendar_proof, _daily_close_proof
+from tools.experiments.us_research_report import _daily_close_proof
 from tools.experiments.us_research_report import main as research_cli
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
+from baibai_engine.data_collection.receipts.fixed_us import (
+    adjacent_body_loader,
+    read_calendar_proof_file,
+    read_fixed_alpaca_capture,
+)
 from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
 from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
@@ -194,7 +198,7 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
     assert not list(directory.rglob("*.sqlite*"))
     assert directory.stat().st_mode & 0o077 == 0
     report = json.loads((directory / "result.json").read_text())
-    calendar = _calendar_proof(directory / report["calendar"])
+    calendar = read_calendar_proof_file(directory / report["calendar"])
     assert calendar.session(_FRI).shortened is True
     assert calendar.received_at == _CUTOFF
     for batch in report["batches"]:
@@ -214,10 +218,10 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
             ]
             is None
         )
-        fixed = _fixed_alpaca_capture(
+        fixed = read_fixed_alpaca_capture(
             spec,
             tuple(spec["symbols"]),
-            _adjacent_loader(manifest),
+            adjacent_body_loader(manifest),
             _CUTOFF,
             adjustment="raw",
             feed="sip",
@@ -275,7 +279,7 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
     assert code == 0
     assert len(calls) == 2
     manifest = directory / "batch-001/capture.json"
-    calendar = _calendar_proof(directory / "calendar.json")
+    calendar = read_calendar_proof_file(directory / "calendar.json")
     spec = json.loads(manifest.read_bytes())
     assert spec["start"] == spec["end"] == _FRI.isoformat()
     wire_end_at = datetime.fromisoformat(wire_end) if "T" in wire_end else None
@@ -541,7 +545,7 @@ def test_raw_daily_uses_the_closed_calendar_session_independent_of_the_roster_da
     assert (result["asof"], result["listing_session"]) == (_FRI.isoformat(), master_day.isoformat())
     assert result["status"] == "complete"
     assert result["received"] == result["expected"] == 1
-    calendar = _calendar_proof(directory / "calendar.json")
+    calendar = read_calendar_proof_file(directory / "calendar.json")
     assert calendar.is_open(_FRI + timedelta(days=1)) is False
     assert calendar.session(_FRI).shortened is True
     assert (directory / "batch-001" / "capture.json").is_file()
@@ -572,7 +576,7 @@ def test_research_accepts_the_retained_close_independently_of_acquisition_list_d
     assert (result["asof"], result["listing_session"]) == (str(_FRI), str(observed.date()))
     assert str(observed.date()) in caplog.text
     assert str(_FRI) in caplog.text
-    calendar = _calendar_proof(directory / "calendar.json")
+    calendar = read_calendar_proof_file(directory / "calendar.json")
     close = calendar.session(_FRI).close_at
     fixed, committed = _daily_close_proof(
         SimpleNamespace(expected_session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF),

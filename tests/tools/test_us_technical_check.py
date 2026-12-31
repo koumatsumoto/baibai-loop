@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import socket
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
@@ -240,3 +242,20 @@ def test_wire_and_file_route_stay_bounded(tmp_path):
     committed["batches"] = [_write(proof_path, proof)]
     _write(directory / "result.json", committed)
     assert _invoke(directory, listing) == 2
+
+
+def test_technical_replay_does_not_load_sec_intake_or_report_authoring():
+    code = """
+import sys
+from tools.experiments import us_technical_check
+assert callable(us_technical_check.check_packet)
+for prefix in (
+    'baibai_engine.investment_judgment',
+    'baibai_engine.machine_analysis.observations.financials.sec_periodic_input',
+    'baibai_jobs.integration.us_sec',
+    'tools.experiments.us_research_',
+    'tools.experiments.sec_filing',
+):
+    assert not any(name.startswith(prefix) for name in sys.modules), prefix
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sqlite3
@@ -11,7 +10,6 @@ import sys
 from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,7 +19,6 @@ from zoneinfo import ZoneInfo
 
 from httpx2 import HTTPTransport
 from tools.experiments.sec_filing_fact_fragments import read_fact_fragments
-from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_capture
 
 from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
@@ -31,8 +28,6 @@ from baibai_engine.data_collection.providers.alpaca_auctions import (
 )
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
-    AlpacaCalendarResponse,
-    read_paper_us_calendar,
 )
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
@@ -42,6 +37,14 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
 )
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
+from baibai_engine.data_collection.receipts.fixed_us import (
+    adjacent_body_loader,
+    calendar_proof_from_bytes,
+    decode_fixed_json,
+    read_calendar_proof_file,
+    read_fixed_alpaca_capture,
+    read_transfer_time,
+)
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research import (
     CloseProof,
@@ -77,34 +80,8 @@ from baibai_jobs.integration.us_sec_source import (
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
 
 
-def _unique_fields(fields: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(fields)
-    if len(result) != len(fields):
-        raise ValueError("duplicate JSON field")
-    return result
-
-
-def _decode(body: bytes) -> object:
-    return json.loads(body.decode("utf-8"), object_pairs_hook=_unique_fields, parse_float=Decimal)
-
-
 def _read(path: Path) -> object:
-    return _decode(path.read_bytes())
-
-
-def _transfer_time(stamp: object) -> datetime:
-    if (
-        not isinstance(stamp, str)
-        or stamp.endswith("-00:00")
-        or re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
-            r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
-            stamp,
-        )
-        is None
-    ):
-        raise ValueError("receipt requires an exact transfer time")
-    return datetime.fromisoformat(stamp)
+    return decode_fixed_json(path.read_bytes())
 
 
 def _local_filing_facts(
@@ -137,8 +114,8 @@ def _local_filing_facts(
     ):
         raise ValueError("invalid local SEC filing packet")
     accepted, received = (
-        _transfer_time(packet["accepted_at"]),
-        _transfer_time(packet["received_at"]),
+        read_transfer_time(packet["accepted_at"]),
+        read_transfer_time(packet["received_at"]),
     )
     query = SecFilingDocumentQuery(
         packet["issuer_cik"], packet["accession"], packet["source_url"].rsplit("/", 1)[-1]
@@ -208,7 +185,7 @@ def _sip_proof(draft: ReportDraft, paths: list[Path] | None) -> SipCloseProof | 
             request_url=url,
             response_url=response,
             status_code=status,
-            received_at=_transfer_time(received_at),
+            received_at=read_transfer_time(received_at),
             body_sha256=digest,
             complete=complete,
             redirected=redirected,
@@ -258,17 +235,17 @@ def _is_committed_daily_handoff(
 
 def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture, bool]:
     body = manifest.read_bytes()
-    spec = _decode(body)
+    spec = decode_fixed_json(body)
     if not isinstance(spec, dict) or not isinstance(symbols := spec.get("symbols"), list):
         raise ValueError("daily close manifest requires the fixed request symbols")
     committed = _is_committed_daily_handoff(
         manifest, spec=spec, body=body, price_session=draft.expected_session_et
     )
-    end_at = _transfer_time(spec["end_at"]) if "end_at" in spec else None
-    capture = _fixed_alpaca_capture(
+    end_at = read_transfer_time(spec["end_at"]) if "end_at" in spec else None
+    capture = read_fixed_alpaca_capture(
         spec,
         tuple(symbols),
-        _adjacent_loader(manifest),
+        adjacent_body_loader(manifest),
         draft.cutoff_at,
         feed="sip",
         adjustment="raw",
@@ -287,65 +264,10 @@ def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture,
     return capture, committed
 
 
-CALENDAR_PROOF_MAX_BYTES = 32 * 1024
-
-
-def _calendar_proof(path: Path) -> AlpacaCalendarReading:
-    # This is a run-local capture, not a new live request or a calendar store.
-    with path.open("rb") as stream:
-        return calendar_proof_from_bytes(stream.read(CALENDAR_PROOF_MAX_BYTES + 1))
-
-
-def calendar_proof_from_bytes(data: bytes) -> AlpacaCalendarReading:
-    if len(data) > CALENDAR_PROOF_MAX_BYTES:
-        raise ValueError("US calendar receipt exceeds its size bound")
-    spec = json.loads(data, object_pairs_hook=_unique_fields)
-    if not isinstance(spec, dict) or set(spec) != {
-        "start",
-        "end",
-        "request_url",
-        "response_url",
-        "received_at",
-        "status",
-        "complete",
-        "redirected",
-        "body",
-        "sha256",
-    }:
-        raise ValueError("invalid US calendar receipt fields")
-    if (
-        not isinstance(body := spec["body"], str)
-        or spec["redirected"] is not False
-        or type(spec["status"]) is not int
-        or spec["complete"] is not True
-    ):
-        raise ValueError("unverified US calendar receipt")
-    payload = body.encode("utf-8")
-    if sha256(payload).hexdigest() != spec["sha256"]:
-        raise ValueError("US calendar receipt body differs")
-
-    def fixed_response(url: str) -> AlpacaCalendarResponse:
-        if spec["request_url"] != url:
-            raise ValueError("US calendar receipt request does not match its window")
-        return AlpacaCalendarResponse(
-            response_url=spec["response_url"],
-            status_code=spec["status"],
-            received_at=_transfer_time(spec["received_at"]),
-            body=payload,
-            complete=True,
-        )
-
-    return read_paper_us_calendar(
-        date.fromisoformat(spec["start"]),
-        date.fromisoformat(spec["end"]),
-        get_authorized=fixed_response,
-    )
-
-
 def _current_calendar(args: argparse.Namespace) -> AlpacaCalendarReading:
     if args.calendar_proof is None:
         raise ValueError("US research requires the US trading calendar")
-    return _calendar_proof(args.calendar_proof)
+    return read_calendar_proof_file(args.calendar_proof)
 
 
 def _read_native_day(session: date) -> SavedAlpacaSIPDay:
@@ -543,7 +465,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             _capture_calendar(args.output, checked_time)
         elif args.command == "retained-close":
             stage = "US native daily close"
-            cutoff = _transfer_time(args.cutoff)
+            cutoff = read_transfer_time(args.cutoff)
             if cutoff > checked_time():
                 raise ValueError("use the actual Research cutoff")
             day = (
@@ -606,7 +528,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 )
         elif args.command == "sec-filing":
             stage = "retained SEC filing"
-            cutoff = _transfer_time(args.cutoff)
+            cutoff = read_transfer_time(args.cutoff)
             if cutoff > checked_time():
                 raise ValueError("use the actual Research cutoff")
             if os.path.lexists(args.output):
@@ -662,7 +584,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             # 暦の入力不備を、保存した日足の読取障害と取り違えないようにする。
             current = _current_calendar(args)
             checked_calendar = (
-                _calendar_proof(args.checked_calendar_proof)
+                read_calendar_proof_file(args.checked_calendar_proof)
                 if args.checked_calendar_proof is not None
                 else None
             )
