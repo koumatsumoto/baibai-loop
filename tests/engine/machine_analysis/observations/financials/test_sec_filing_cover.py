@@ -145,6 +145,24 @@ def test_explicit_pre_gna_subtotal_is_not_entity_operating_income():
 
 
 @pytest.mark.parametrize(
+    "heading",
+    [
+        "Operating profit (loss) (before <span>general and administrative</span> expenses):",
+        "Operating Profit (Loss) (BEFORE GENERAL AND ADMINISTRATIVE EXPENSES):",
+        "Operating profit (loss) (before&#160;general and administrative expenses):",
+    ],
+)
+def test_pre_gna_subtotal_uses_displayed_label_not_xml_serialization(heading):
+    capture = subtotal_capture(_capture(), _OP_COLUMNS, heading=heading)
+    reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
+    assert reader.operating_income_subtotals == frozenset(
+        SecReportedDuration(date.fromisoformat(start), date.fromisoformat(end))
+        for _, _, start, end, _ in _OP_COLUMNS
+    )
+    assert isinstance(_observe(capture), SecCoverSecurity)
+
+
+@pytest.mark.parametrize(
     "wrapper", ["<table><tr><td>Operating income", '<div style="display:none">']
 )
 def test_same_period_competing_standard_operating_income_preserves_its_amount(wrapper):
@@ -230,6 +248,38 @@ def test_complete_parent_equity_requires_the_same_visible_instant_and_section():
         ).parent_equity_scope(end)
         is None
     )
+
+
+@pytest.mark.parametrize("mutation", ["alias", "single quote", "prior nci", "other entity nci"])
+def test_parent_equity_scope_uses_resolved_concepts_and_same_instant(mutation):
+    end = date(2026, 9, 30)
+    capture = parent_equity_capture(_capture(), cik=_CIK, end=end)
+    body = capture.body
+    if mutation == "alias":
+        body = body.replace(b"xmlns:us-gaap=", b"xmlns:financial=").replace(
+            b'name="us-gaap:', b'name="financial:'
+        )
+    elif mutation == "single quote":
+        body = body.replace(
+            b'name="us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"',
+            b"name='us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest'",
+        )
+    else:
+        other = (
+            _context("other", _CIK).replace("2026-09-30", "2025-09-30")
+            if mutation == "prior nci"
+            else _context("other", "0000123457")
+        )
+        body = body.replace(b"</ix:resources>", other.encode() + b"</ix:resources>", 1)
+        body = body.replace(
+            b"</body>",
+            b'<div style="display:none"><ix:nonFraction contextRef="other" unitRef="usd" '
+            b'name="us-gaap:MinorityInterest">5</ix:nonFraction></div></body>',
+        )
+    capture = replace(capture, body=body, body_sha256=sha256(body).hexdigest())
+    reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
+    assert reader.parent_equity_scope(end) == SecParentEquityScope(_CIK, _ACCESSION, end)
+    assert reader.parent_equity_scope(end - timedelta(days=1)) is None
 
 
 @pytest.mark.parametrize(

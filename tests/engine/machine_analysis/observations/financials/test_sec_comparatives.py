@@ -57,6 +57,12 @@ _COMMON_REPURCHASE = "PaymentsForRepurchaseOfCommonStock"
 _COMMON_DIVIDENDS = "PaymentsOfDividendsCommonStock"
 _LT_DEBT_REPAYMENTS = "RepaymentsOfLongTermDebt"
 _LT_DEBT_ISSUANCE = "ProceedsFromIssuanceOfLongTermDebt"
+_NET_TAXES_PAID = "IncomeTaxesPaidNet"
+_NET_INTEREST_PAID = "InterestPaidNet"
+_INVESTMENT_PURCHASE = "PaymentsToAcquireInvestments"
+_INVESTMENT_PROCEEDS = "ProceedsFromSaleMaturityAndCollectionsOfInvestments"
+_COMMON_ISSUANCE = "ProceedsFromIssuanceOfCommonStock"
+_EQUITY_ISSUANCE_OR_SALE = "ProceedsFromIssuanceOrSaleOfEquity"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -168,6 +174,12 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("common_stock_dividends_cash_paid", _COMMON_DIVIDENDS),
         ("long_term_debt_repayments_cash_paid", _LT_DEBT_REPAYMENTS),
         ("long_term_debt_issuance_cash_received", _LT_DEBT_ISSUANCE),
+        ("income_taxes_paid_net", _NET_TAXES_PAID),
+        ("interest_paid_excluding_capitalized", _NET_INTEREST_PAID),
+        ("investment_purchase_cash_paid", _INVESTMENT_PURCHASE),
+        ("investment_sale_maturity_collection_cash_received", _INVESTMENT_PROCEEDS),
+        ("common_stock_issuance_cash_received", _COMMON_ISSUANCE),
+        ("equity_issuance_or_sale_cash_received", _EQUITY_ISSUANCE_OR_SALE),
     ],
 )
 def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
@@ -227,6 +239,12 @@ def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_
         ("common_stock_dividends_cash_paid", _COMMON_DIVIDENDS),
         ("long_term_debt_repayments_cash_paid", _LT_DEBT_REPAYMENTS),
         ("long_term_debt_issuance_cash_received", _LT_DEBT_ISSUANCE),
+        ("income_taxes_paid_net", _NET_TAXES_PAID),
+        ("interest_paid_excluding_capitalized", _NET_INTEREST_PAID),
+        ("investment_purchase_cash_paid", _INVESTMENT_PURCHASE),
+        ("investment_sale_maturity_collection_cash_received", _INVESTMENT_PROCEEDS),
+        ("common_stock_issuance_cash_received", _COMMON_ISSUANCE),
+        ("equity_issuance_or_sale_cash_received", _EQUITY_ISSUANCE_OR_SALE),
     ],
 )
 def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
@@ -297,6 +315,29 @@ def test_long_term_financing_flows_are_not_other_debt_or_lease_facts():
         ("long_term_debt_issuance_cash_received", (750, 0)),
     ):
         assert (rows[metric].current.amount, rows[metric].prior.amount) == values
+    assert (
+        rows["operating_cash_flow"].current.amount == baseline["operating_cash_flow"].current.amount
+    )
+    assert rows["ppe_cash_paid"].current.amount == baseline["ppe_cash_paid"].current.amount
+
+
+def test_net_tax_and_excluding_capitalized_interest_have_no_gross_or_accrual_alias():
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    for tag in ("IncomeTaxesPaid", "IncomeTaxExpenseBenefit", "InterestPaid", "InterestExpense"):
+        raw[tag] = [_fact(_YTD, 37), _fact(_PRIOR_YTD, 21)]
+    assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+
+    # Net refunds are distinct from a zero or missing net-tax fact.
+    raw[_NET_TAXES_PAID] = [_fact(_YTD, -35), _fact(_PRIOR_YTD, 267)]
+    raw[_NET_INTEREST_PAID] = [_fact(_YTD, 0)]
+    rows = _by_metric(_observe(_capture(raw)))
+    taxes = rows.pop("income_taxes_paid_net")
+    interest = rows.pop("interest_paid_excluding_capitalized")
+    assert (taxes.current.amount, taxes.prior.amount) == (-35, 267)
+    assert interest.current.amount == 0
+    assert interest.prior == "no_fact_for_scope"
+    assert set(rows) == set(baseline)
     assert (
         rows["operating_cash_flow"].current.amount == baseline["operating_cash_flow"].current.amount
     )
@@ -1168,3 +1209,51 @@ def test_lease_revenue_proof_rejects_incomplete_or_conflicting_columns(sunb_reve
     assert margin is None
     assert result.growth.state == "input_unresolved"
     assert not result.growth.matched_paths
+
+
+def test_generic_investment_cash_flows_are_not_short_term_or_business_acquisition_aliases():
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    for tag in (
+        "PaymentsToAcquireShortTermInvestments",
+        "ProceedsFromMaturitiesPrepaymentsAndCallsOfShortTermInvestments",
+        "ProceedsFromSaleOfShortTermInvestments",
+        "PaymentsToAcquireBusinessesNetOfCashAcquired",
+    ):
+        raw[tag] = [_fact(_YTD, 9), _fact(_PRIOR_YTD, 8)]
+    assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+    raw[_INVESTMENT_PURCHASE] = [_fact(_YTD, 185_117_000), _fact(_PRIOR_YTD, 17_905_000)]
+    raw[_INVESTMENT_PROCEEDS] = [_fact(_YTD, 110_714_000), _fact(_PRIOR_YTD, 59_115_000)]
+    rows = _by_metric(_observe(_capture(raw)))
+    purchase = rows.pop("investment_purchase_cash_paid")
+    proceeds = rows.pop("investment_sale_maturity_collection_cash_received")
+    assert (purchase.current.amount, purchase.prior.amount) == (185_117_000, 17_905_000)
+    assert (proceeds.current.amount, proceeds.prior.amount) == (110_714_000, 59_115_000)
+    assert set(rows) == set(baseline)
+    for metric in ("operating_cash_flow", "ppe_cash_paid"):
+        assert rows[metric].current.amount == baseline[metric].current.amount
+        assert rows[metric].prior.amount == baseline[metric].prior.amount
+
+
+def test_equity_financing_cash_keeps_each_literal_and_excludes_other_share_proceeds():
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    for tag in (
+        "ProceedsFromIssuanceOfPreferredStock",
+        "ProceedsFromStockPlans",
+        "ProceedsFromStockOptionsExercised",
+        "ProceedsFromIssuanceOfSharesUnderIncentiveAndShareBasedCompensationPlansIncludingStockOptions",
+    ):
+        raw[tag] = [_fact(_YTD, 20), _fact(_PRIOR_YTD, 10)]
+    assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+    raw[_COMMON_ISSUANCE] = [_fact(_YTD, 120), _fact(_PRIOR_YTD, 0)]
+    raw[_EQUITY_ISSUANCE_OR_SALE] = [_fact(_YTD, 160), _fact(_PRIOR_YTD, 50)]
+    rows = _by_metric(_observe(_capture(raw)))
+    common = rows.pop("common_stock_issuance_cash_received")
+    equity = rows.pop("equity_issuance_or_sale_cash_received")
+    assert (common.current.amount, common.prior.amount) == (120, 0)
+    assert (equity.current.amount, equity.prior.amount) == (160, 50)
+    assert set(rows) == set(baseline)
+    for metric in ("operating_cash_flow", "ppe_cash_paid"):
+        assert rows[metric].current.amount == baseline[metric].current.amount
+        assert rows[metric].prior.amount == baseline[metric].prior.amount
