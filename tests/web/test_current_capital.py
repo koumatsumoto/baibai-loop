@@ -663,6 +663,63 @@ def test_cash_only_dashboard_keeps_ledger_facts_without_inventing_a_quote_date(t
     assert not market.exists()
 
 
+def test_dashboard_anchors_elapsed_relative_expiry_to_its_known_last_valid_day(tmp_path, mocker):
+    app, market = tmp_path / "app.sqlite", tmp_path / "absent-market.sqlite"
+    payload = load_portfolio_ledger(
+        Path("tests/fixtures/portfolio-ledger/representative.yaml")
+    ).model_dump(mode="json")
+    reservation = payload["events"][2]
+    cases = (
+        ("week", "2331", "今週中", "2026-06-05T15:30:00+09:00"),
+        ("day", "2332", "本日中", "2026-06-03T00:00:00+09:00"),
+        ("label-only", "2333", "今週中", None),
+        ("absolute", "2334", "2026/06/05", "2026-06-05T15:30:00+09:00"),
+    )
+    payload["events"] = payload["events"][:2] + [
+        {
+            **reservation,
+            "event_id": code,
+            "reservation_id": code,
+            "order_id": code,
+            "ticker": ticker,
+            "expiry_label": label,
+            "expires_at": expiry,
+        }
+        for code, ticker, label, expiry in cases
+    ]
+    payload["as_of"] = "2026-06-02T10:00:00+09:00"
+    ledger = PortfolioLedgerDocument.model_validate(payload)
+    seed_ledger(app, ledger)
+    clocks = [mocker.patch.object(module, "datetime") for module in (db_sources, dashboard)]
+
+    def view_at(moment):
+        for clock in clocks:
+            clock.now.return_value = datetime.fromisoformat(moment)
+        return build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource())
+
+    original = app.read_bytes()
+    before = view_at("2026-06-02T12:00:00+09:00")
+    after = view_at("2026-06-08T09:00:00+09:00")
+    assert before.ledger_error is after.ledger_error is None
+    assert {row.reservation_id: row.expiry_label for row in before.reservations} == {
+        code: label for code, _, label, _ in cases
+    }
+    assert {row.reservation_id: row.expiry_label for row in after.reservations} == {
+        "week": "2026-06-05",
+        "day": "2026-06-02",  # Exclusive midnight belongs to the previous JST day.
+        "label-only": "今週中",
+        "absolute": "2026/06/05",
+    }
+    assert [row.model_dump(exclude={"expiry_label"}) for row in before.reservations] == [
+        row.model_dump(exclude={"expiry_label"}) for row in after.reservations
+    ]
+    assert before.reserved_cash_yen == after.reserved_cash_yen == 840_000
+    assert before.available_cash_yen == after.available_cash_yen == 9_560_000
+    assert before.executions == after.executions == []
+    assert app.read_bytes() == original
+    assert not market.exists()
+
+
 @pytest.mark.parametrize(
     ("factor", "kind", "unresolved"),
     [
