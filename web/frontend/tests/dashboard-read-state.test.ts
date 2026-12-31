@@ -362,16 +362,23 @@ describe('dashboard wire and execution history', () => {
   } satisfies DashboardView
   const buy = {
     ticker: '2331', company_name: '合成銘柄', side: 'buy', occurred_on: '2026-10-15',
-    quantity: 100, price_yen: '1150.125', gross_pnl_yen: null, purchase_lots: [],
+    quantity: 100, price_yen: '1150.12', gross_pnl_yen: null, purchase_lots: [],
   } satisfies DashboardView['executions'][number]
   const sale = {
-    ...buy, company_name: null, side: 'sell', occurred_on: '2026-10-16', price_yen: '1234.56789123',
-    gross_pnl_yen: 14_321,
+    ...buy, company_name: null, side: 'sell', occurred_on: '2026-10-16', price_yen: '1234.56',
+    gross_pnl_yen: 30_327,
     purchase_lots: [
-      { occurred_on: '2026-10-01', price_yen: '999.98765', quantity: '40', cost_yen: 30_000, converted: false },
-      { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '60', cost_yen: 45_000, converted: false },
+      { occurred_on: '2026-10-01', price_yen: '999.975', quantity: '40', cost_yen: 39_999, converted: false },
+      { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '60', cost_yen: 53_130, converted: false },
     ],
   } satisfies DashboardView['executions'][number]
+
+  // Ordinary example: each fill is worth an integer number of yen. The sale
+  // proceeds (123,456) minus both matched acquisition costs (93,129) give 30,327.
+  // Holdings/cash in validDashboard are independent display fixtures.
+  const matchingBuys = [...sale.purchase_lots].reverse().map(lot => ({
+    ...buy, occurred_on: lot.occurred_on, price_yen: lot.price_yen, quantity: Number(lot.quantity),
+  }))
 
   it('uses one settled read for the summary and execution detail, and a fresh read after leaving', async () => {
     const settled = { ...validDashboard, executions: [buy] }
@@ -784,14 +791,14 @@ describe('dashboard wire and execution history', () => {
   })
 
   it('shows only the count and newest execution date on assets with a real link to detail', async () => {
-    const html = await loadWire({ ...validDashboard, executions: [sale, buy, buy] })
+    const html = await loadWire({ ...validDashboard, executions: [sale, ...matchingBuys] })
     const link = html.match(/<a\b[^>]*href="\/portfolio\/executions"[^>]*>([\s\S]*?)<\/a>/)?.[1]
     expect(link).toContain('約定履歴')
     expect(link).toContain('3件')
     expect(link).toMatch(/最新 <time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
     expect(html).toContain('合成保有')
     expect(html).toContain('>注文状況</div>')
-    expect(renderedText(html)).not.toMatch(/合成銘柄|売却 100株|1,234\.56789123|買付明細|1,150\.125/)
+    expect(renderedText(html)).not.toMatch(/合成銘柄|売却 100株|1,234\.56|買付明細|1,150\.12/)
   })
 
   it('shows a recorded full fill in history instead of counting it in order status', async () => {
@@ -859,7 +866,7 @@ describe('dashboard wire and execution history', () => {
 
   it('keeps buy and sell fields in producer order with no empty buy P&L cell', async () => {
     const html = await loadWire({ ...validDashboard, executions: [
-      { ...sale, execution_id: 'not-for-the-dom' }, buy, buy,
+      { ...sale, execution_id: 'not-for-the-dom' }, ...matchingBuys,
     ] }, ExecutionHistoryPage)
     expect(html).not.toMatch(/合成保有|注文状況/)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
@@ -882,18 +889,18 @@ describe('dashboard wire and execution history', () => {
     expect(identity).toContain('min-h-11')
     expect(identity).toContain('focus-visible:outline-ring')
     expect(identity).not.toContain('<svg')
-    expect(renderedText(price)).toBe('1,234.56789123円')
-    expect(price).toMatch(/>1,234\.<span class="numeric-fraction">56789123<\/span>円<\/span>$/)
+    expect(renderedText(price)).toBe('1,234.56円')
+    expect(price).toMatch(/>1,234\.<span class="numeric-fraction">56<\/span>円<\/span>$/)
     expect(quantity).toBe('100')
-    expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥14,321<\/span>/)
+    expect(gain).toMatch(/class="[^"]*\btext-profit\b[^"]*">\+￥30,327<\/span>/)
     expect(date).toMatch(/<time[^>]*dateTime="2026-10-16">2026-10-16<\/time>/)
-    for (const row of rows.slice(1)) {
+    for (const [index, row] of rows.slice(1).entries()) {
       expect(row[0][1]).toMatch(/^<span data-slot="badge"[^>]*class="[^"]*\btext-muted-foreground\b[^"]*">買付<\/span><a[^>]*aria-label="2331 の調査レポートを探す"[^>]*href="\/opportunities\/jp\?ticker=2331"[^>]*><span[^>]*>合成銘柄<\/span><span[^>]*>2331<\/span><\/a>$/)
       expect(row.slice(1).every(([, value]) => !value.includes('<a'))).toBe(true)
       expect(row[0][1]).not.toMatch(/<svg|text-(profit|loss)|買う|売る/)
-      expect(renderedText(row[1][1])).toBe('1,150.125円')
-      expect(row[2][1]).toBe('100')
-      expect(row[3][1]).toMatch(/<time[^>]*dateTime="2026-10-15">2026-10-15<\/time>/)
+      expect(renderedText(row[1][1])).toBe(index === 0 ? '885.5円' : '999.975円')
+      expect(row[2][1]).toBe(index === 0 ? '60' : '40')
+      expect(renderedText(row[3][1])).toBe(index === 0 ? '2026-10-08' : '2026-10-01')
     }
     const disclosures = [...list.matchAll(/<details\b([^>]*)>([\s\S]*?)<\/details>/g)]
     expect(disclosures).toHaveLength(1)
@@ -902,10 +909,11 @@ describe('dashboard wire and execution history', () => {
       'min-h-[44px]', 'min-w-[44px]', 'focus-visible:outline-ring',
     ]))
     expect(disclosures[0][2]).toMatch(/^<summary[^>]*>買付明細<span class="sr-only">（2331、2026-10-16）<\/span><\/summary><ul/)
-    expect(renderedText(disclosures[0][2])).toMatch(/2026-10-01数量 40買付単価 999\.98765円2026-10-08数量 60買付単価 885\.5円/)
-    expect(renderedText(disclosures[0][2])).toContain('損益率（取得額比） +19.1%')
+    expect(renderedText(disclosures[0][2])).toMatch(/2026-10-01数量 40買付単価 999\.975円2026-10-08数量 60買付単価 885\.5円/)
+    expect(renderedText(disclosures[0][2])).toContain('損益率（取得額比） +32.6%')
     expect(disclosures[0][2]).toMatch(/損益率（取得額比） <span class="[^"]*text-profit/)
-    expect(renderedText(list.replace(disclosures[0][0], ''))).not.toMatch(/買付明細|999\.98765円|885\.5円|損益率（取得額比）/)
+    expect(renderedText(list.replace(disclosures[0][0], ''))).not.toMatch(/買付明細|損益率（取得額比）/)
+    expect(renderedText(rawRows[0])).not.toMatch(/999\.975円|885\.5円/)
     expect(html).not.toMatch(/not-for-the-dom|株価基準|売却時換算|台帳|FIFO|対象外|円／株/)
     expect(renderedText(list)).not.toMatch(/[0-9]株/)
     expect(list.match(/md:col-span-2/g)).toHaveLength(2)
@@ -961,7 +969,7 @@ describe('dashboard wire and execution history', () => {
 
   it('shows original lot price and sale-time share quantity without using the price to invent the split-adjusted cost', async () => {
     const html = await loadWire({ ...validDashboard, executions: [{
-      ...sale, purchase_lots: [
+      ...sale, gross_pnl_yen: 74_449, purchase_lots: [
         { occurred_on: '2026-10-01', price_yen: '1000.25', quantity: '41/2', cost_yen: 4_007, converted: true },
         { occurred_on: '2026-10-08', price_yen: '885.5', quantity: '79.5', cost_yen: 45_000, converted: true },
       ],
@@ -970,12 +978,12 @@ describe('dashboard wire and execution history', () => {
     expect(html).toMatch(/class="type-numeric">41\/2<\/span>/)
     expect(renderedText(html)).toContain('数量 79.5（売却時換算）買付単価 885.5円（買付時）')
     expect(html).not.toContain('￥20,505')
-    expect(renderedText(html)).toContain('損益率（取得額比） +29.2%')
+    expect(renderedText(html)).toContain('損益率（取得額比） +151.9%')
   })
 
   it('keeps recorded history independent of the market valuation status', async () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
-    expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.125円')
+    expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.12円')
     expect(html).not.toContain('<details')
     expect(html).not.toMatch(/売却損益は税・手数料前|税務上の損益|売却損益の説明/)
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
@@ -983,10 +991,10 @@ describe('dashboard wire and execution history', () => {
 
   it('keeps a known zero and a loss distinct from the two nonnumeric states', async () => {
     const html = await loadWire({ ...validDashboard, executions: [
-      { ...sale, gross_pnl_yen: 0 },
-      { ...sale, ticker: '8929', occurred_on: '2026-10-15', gross_pnl_yen: -1_234 },
+      { ...sale, price_yen: '931.29', gross_pnl_yen: 0 },
+      { ...sale, ticker: '8929', occurred_on: '2026-10-15', price_yen: '918.95', gross_pnl_yen: -1_234 },
       { ...sale, gross_pnl_yen: null, purchase_lots: [] },
-      { ...buy, quantity: 1_234 },
+      { ...buy, price_yen: '1150.5', quantity: 1_234 },
     ] }, ExecutionHistoryPage)
     const rows = executionRows(html)
     const [flat, loss, unresolved] = rows.slice(0, 3).map(row => row[3][1])
@@ -1005,7 +1013,7 @@ describe('dashboard wire and execution history', () => {
     const details = [...html.matchAll(/<details\b[^>]*>([\s\S]*?)<\/details>/g)].map(([, body]) => body)
     expect(details).toHaveLength(2)
     expect(renderedText(details[0])).toContain('損益率（取得額比） 0.0%')
-    expect(renderedText(details[1])).toContain('損益率（取得額比） -1.6%')
+    expect(renderedText(details[1])).toContain('損益率（取得額比） -1.3%')
     expect(details[0]).toMatch(/損益率（取得額比） <span class="[^"]*text-muted-foreground/)
     expect(details[1]).toMatch(/損益率（取得額比） <span class="[^"]*text-loss/)
     const summaries = [...html.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/g)].map(([, name]) => name)
@@ -1025,9 +1033,11 @@ describe('dashboard wire and execution history', () => {
 
   it('keeps recorded gross profit without a fabricated rate when the acquisition cost is zero', async () => {
     const html = await loadWire({ ...validDashboard, executions: [{
-      ...sale, purchase_lots: sale.purchase_lots.map(lot => ({ ...lot, cost_yen: 0 })),
+      // Display-only synthetic converted basis with a zero allocated acquisition cost.
+      ...sale, gross_pnl_yen: 123_456,
+      purchase_lots: sale.purchase_lots.map(lot => ({ ...lot, cost_yen: 0, converted: true })),
     }] }, ExecutionHistoryPage)
-    expect(renderedText(html)).toContain('+￥14,321')
+    expect(renderedText(html)).toContain('+￥123,456')
     expect(html).toContain('買付明細')
     expect(html).not.toMatch(/損益率（取得額比）|Infinity|NaN/)
   })
@@ -1052,6 +1062,7 @@ describe('dashboard wire and execution history', () => {
       expect(renderedText(late[1][1])).toBe('600円')
       expect(renderedText(late[3][1])).toBe('未確定')
       expect(renderedText(early[3][1])).toBe('+￥6,000')
+      expect(renderedText(html)).toContain('損益率（取得額比） +5.8%')
     }
   })
 
@@ -1061,7 +1072,7 @@ describe('dashboard wire and execution history', () => {
     }] }, ExecutionHistoryPage)
     const [identity, price, quantity, pnl] = executionRows(html)[0].map(([, value]) => value)
     expect(identity).toContain('売却')
-    expect(renderedText(price)).toBe('1,234.56789123円')
+    expect(renderedText(price)).toBe('1,234.56円')
     expect(quantity).toBe('100')
     expect(pnl).toContain('未確定')
     expect(pnl).not.toContain('￥')

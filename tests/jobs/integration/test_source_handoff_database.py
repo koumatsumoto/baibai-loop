@@ -42,6 +42,16 @@ def test_replay_fixed_jpx_packet_matches_direct_original_import(tmp_path):
                 "baibai_jobs.integration.source_handoff",
                 "baibai_jobs.integration.market_l1_cycle",
                 "baibai_jobs.acquisition.external_assessments.collection",
+                "baibai_jobs.publication.machine_pull",
+                "baibai_jobs.publication.snapshot_write_cli",
+                "baibai_jobs.publication._snapshot_target",
+            ),
+        ),
+        (
+            "baibai_jobs.integration.models",
+            (
+                "baibai_jobs.publication.snapshot_write_cli",
+                "baibai_jobs.publication._snapshot_target",
             ),
         ),
         (
@@ -50,6 +60,8 @@ def test_replay_fixed_jpx_packet_matches_direct_original_import(tmp_path):
         ),
     ],
 )
-def test_fixed_market_readers_do_not_import_live_collection_entrypoints(module, forbidden):
+def test_fixed_integration_readers_do_not_import_live_collection_or_publication_cli(
+    module, forbidden
+):
     code = f"import {module}, sys; assert not set({forbidden!r}) & sys.modules.keys()"
     subprocess.run([sys.executable, "-c", code], check=True)

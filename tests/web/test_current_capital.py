@@ -957,9 +957,14 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
         assert not late.purchase_lots
     else:
         assert late.gross_pnl_yen == 60_000 - 99_000
-        assert [lot.price_yen for lot in late.purchase_lots] == ["990"]
+        assert view.realized_gross_pnl_yen == -33_000
+        assert [(lot.price_yen, lot.quantity, lot.cost_yen) for lot in late.purchase_lots] == [
+            ("990", "100", 99_000)
+        ]
     assert early.gross_pnl_yen == 6_000
-    assert [lot.price_yen for lot in early.purchase_lots] == ["1040"]
+    assert [(lot.price_yen, lot.quantity, lot.cost_yen) for lot in early.purchase_lots] == [
+        ("1040", "100", 104_000)
+    ]
     # A quote-only error after the unit check must not discard the proven
     # realized match of the earlier sale or mark an independent holding.
     mocker.patch.object(

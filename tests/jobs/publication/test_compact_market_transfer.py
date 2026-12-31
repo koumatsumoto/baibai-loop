@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-import subprocess
-import sys
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -268,22 +266,3 @@ def test_daily_transfer_projects_the_already_checked_model_seal(inputs, tmp_path
             source, tmp_path / "ordinary.sqlite", release=release, mirror=mirror, bucket=None
         )
         assert "PRAGMA src.quick_check" in trace  # arbitrary paths retain full source check
-
-
-@pytest.mark.parametrize(
-    ("module", "forbidden"),
-    [
-        ("baibai_jobs.integration.models", ("snapshot_write_cli", "_snapshot_target")),
-        (
-            "baibai_jobs.integration.sources",
-            ("machine_pull", "snapshot_write_cli", "_snapshot_target"),
-        ),
-    ],
-)
-def test_machine_job_imports_fixed_release_and_transfer_owners_not_cli(module, forbidden):
-    code = (
-        f"import {module}, sys; "
-        f"assert not set({tuple('baibai_jobs.publication.' + name for name in forbidden)!r}) "
-        "& sys.modules.keys()"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
