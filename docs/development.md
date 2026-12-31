@@ -65,6 +65,8 @@ git check-ignore -- .env &&
 
 [責務と変更先](architecture.md#変更する場所)を確認し、移動・削除する関数・型・メソッドや項目、変更する版識別子の参照元を逆引きして、変更したdomainと呼び出すCLI/Jobsを一時DBやfixtureで確かめる。 Pythonを変更したら、lintとは別に、push前に変更ファイルだけを `uv run --locked ruff format --check <変更ファイル...>` で一度確認する（下の `.` は全体を確認する場合）。
 
+六担当の並行作業中は、各担当の対象を絞ったテストを原則 `uv run --locked pytest -n 0 <対象>` で実行する。各担当が `-n auto` を重ねず、広いローカル検証や実原本による受入が必要な場合だけ実行範囲とworker数を調整する。他担当の分析・実装は止めない。通過表示だけでなく終了コード0を確認し、非0の結果は受入済みとしない。全体のテスト・カバレッジは通常CIで確認し、同じ全体検証を担当ごとに繰り返さない。
+
 ```bash
 uv run pytest -n 0 tests/engine/primitives
 uv run ruff format --check .
