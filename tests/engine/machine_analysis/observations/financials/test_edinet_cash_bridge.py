@@ -955,6 +955,7 @@ def _quoted_statement_excerpt(doc, *, identity, periods):
     [
         ("complete", True, True, 2),
         ("annual_absent", True, False, 1),
+        ("selected_interim_only", True, False, 1),
         ("annual_hash_mismatch", True, False, 1),
         ("annual_period_mismatch", True, False, 2),
         ("annual_body_missing", True, False, 2),
@@ -996,7 +997,9 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
         NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
         for doc, raw in ((FY, annual), ("S100ZHOQ", interim))
     ]
-    archives = native.publish(originals[1:] if case == "annual_absent" else originals)
+    archives = native.publish(
+        originals[1:] if case in {"annual_absent", "selected_interim_only"} else originals
+    )
     snapshot = retain_edinet_input(store, lists.freeze(False), archives, selected_at=AT)
     sources = CashBridgeSources(
         annual=Filing(
@@ -1020,7 +1023,21 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
         calculation_revision="retained-fixture",
         payload={
             "financial": {
-                "cash_bridge_sources": sources.model_dump(mode="json"),
+                **(
+                    {
+                        "edinet_document_type": "160",
+                        "edinet_source_doc_id": "S100ZHOQ",
+                        "edinet_source_submit_datetime": "2026-11-13T15:35:00+09:00",
+                        "edinet_reported_flows": {
+                            "source_doc_id": "S100ZHOQ",
+                            "period_kind": "interim",
+                            "consolidation_basis": "non_consolidated",
+                            "filing_fiscal_period": {"start": "2026-04-01", "end": "2027-03-31"},
+                        },
+                    }
+                    if case == "selected_interim_only"
+                    else {"cash_bridge_sources": sources.model_dump(mode="json")}
+                ),
                 "consolidation_basis": "non_consolidated",
             }
         },
@@ -1083,7 +1100,9 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
         assert bounds["measurement_date"] == "2026-09-30"
         assert bounds["filing_date"] == "2026-11-13"
         assert bounds["source_received_at_utc"] == "2026-12-10T00:00:00Z"
-        assert bounds["source_submitted_at"] == "2026-11-13T06:35:00Z"
+        assert datetime.fromisoformat(bounds["source_submitted_at"]) == sources.interim.submitted_at
+        if case != "selected_interim_only":
+            assert bounds["source_submitted_at"] == "2026-11-13T06:35:00Z"
         assert (
             bounds["ordinary_shares_ex_treasury_lower_bound"],
             bounds["ordinary_shares_ex_treasury_upper_bound"],
@@ -1118,6 +1137,11 @@ def test_actual_nalnet_interim_voting_bounds_are_independent_of_cash_flows(
         assert cash == read_cash_bridge(
             "5870", sources, archives, basis="non_consolidated", cutoff=AT
         )
+    elif case == "selected_interim_only":
+        assert after["reported_edinet_interim_cash_flow"]["period"][
+            "reported_financing_cash_facts"
+        ] == [_financing_fact(_LEASE, "InterimDuration_NonConsolidatedMember", -1_478_000)]
+        assert "reported_ordinary_share_bounds" not in after["reported_edinet_interim_cash_flow"]
     elif case.endswith("body_missing"):
         assert after["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
 
@@ -1434,15 +1458,17 @@ def test_noncurrent_acquisitions_are_not_an_additional_cash_operand(
         basis=basis,
         cutoff=AT,
     )
-    interim_only = owner.read_interim_cash_research(
-        "1234",
-        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
-        doc_id=sources.interim.doc_id,
-        submitted_at=sources.interim.submitted_at,
-        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
-        basis=basis,
-        cutoff=AT,
-    )
+    interim_only = dict(
+        owner.read_selected_interim_research(
+            "1234",
+            owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+            doc_id=sources.interim.doc_id,
+            submitted_at=sources.interim.submitted_at,
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis=basis,
+            cutoff=AT,
+        )
+    ).get("interim_cash_flow")
     assert annual_only is not None
     assert interim_only is not None
     for period, context, amount in (
@@ -2491,8 +2517,8 @@ def test_interim_only_research_requires_selected_current_source_scope(tmp_path, 
     item = NativeArchive.from_response(H, 5, EdinetResponse(receipt_at, raw))
     archives = native.publish((item,))
     reader = owner.SelectedEdinetResearchReader(archives, H)
-    assert (
-        owner.read_interim_cash_research(
+    assert not tuple(
+        owner.read_selected_interim_research(
             "1234",
             reader,
             doc_id=H,
@@ -2501,7 +2527,6 @@ def test_interim_only_research_requires_selected_current_source_scope(tmp_path, 
             basis="non_consolidated" if case == "wrong_scope" else "consolidated",
             cutoff=AT,
         )
-        is None
     )
 
 
@@ -3743,15 +3768,17 @@ def test_jgaap_additional_working_capital_preserves_signed_three_period_evidence
         basis=basis,
         cutoff=AT,
     )
-    interim_only = owner.read_interim_cash_research(
-        "1234",
-        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
-        doc_id=sources.interim.doc_id,
-        submitted_at=sources.interim.submitted_at,
-        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
-        basis=basis,
-        cutoff=AT,
-    )
+    interim_only = dict(
+        owner.read_selected_interim_research(
+            "1234",
+            owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+            doc_id=sources.interim.doc_id,
+            submitted_at=sources.interim.submitted_at,
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis=basis,
+            cutoff=AT,
+        )
+    ).get("interim_cash_flow")
     assert annual_only is not None
     assert interim_only is not None
     assert annual_only["period"]["reported_working_capital_facts"] == [
@@ -4044,15 +4071,17 @@ def test_grant_receipts_are_period_evidence_not_an_adjusted_cash_flow(
         basis=basis,
         cutoff=AT,
     )
-    interim_only = owner.read_interim_cash_research(
-        "1234",
-        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
-        doc_id=sources.interim.doc_id,
-        submitted_at=sources.interim.submitted_at,
-        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
-        basis=basis,
-        cutoff=AT,
-    )
+    interim_only = dict(
+        owner.read_selected_interim_research(
+            "1234",
+            owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+            doc_id=sources.interim.doc_id,
+            submitted_at=sources.interim.submitted_at,
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis=basis,
+            cutoff=AT,
+        )
+    ).get("interim_cash_flow")
     assert annual_only is not None
     assert interim_only is not None
     for period, expected in (
@@ -4162,8 +4191,9 @@ def test_jgaap_working_capital_cannot_establish_missing_cfo(tmp_path, monkeypatc
     assert "reported_working_capital_facts" not in result["periods"]["comparative_interim"]
 
 
+@pytest.mark.parametrize("selected_interim_only", [False, True])
 def test_actual_5252_post_period_note_keeps_original_text_without_cash_comparison(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, selected_interim_only
 ):
     # Exact retained source rows only. The fixture ZIP is reconstructed from
     # the restricted excerpt, not the production archive or a new receipt.
@@ -4201,7 +4231,11 @@ def test_actual_5252_post_period_note_keeps_original_text_without_cash_compariso
         calculation_revision="retained-fixture",
         payload={
             "financial": {
-                "cash_bridge_sources": sources.model_dump(mode="json"),
+                **(
+                    {}
+                    if selected_interim_only
+                    else {"cash_bridge_sources": sources.model_dump(mode="json")}
+                ),
                 "consolidation_basis": "consolidated",
                 "edinet_document_type": "160",
                 "edinet_source_doc_id": "S100ZI5K",
@@ -4262,7 +4296,7 @@ def test_actual_5252_post_period_note_keeps_original_text_without_cash_compariso
     assert not reads
     assert main([*args, "--edinet-cash-flow"]) == 0
     after = json.loads(capsys.readouterr().out)
-    assert len(reads) == 1
+    assert len(reads) == len(decodes) == 1
     assert after["reported_post_period_events_note"] == {
         "ticker": "5252",
         "issuer": "E38474",
@@ -4282,7 +4316,13 @@ def test_actual_5252_post_period_note_keeps_original_text_without_cash_compariso
     }
     assert after["observation"] == before["observation"]
     assert after["supplemental_edinet_cash_flow"] is None
-    assert after["edinet_cash_flow_unavailable"] == "incomparable_or_unproven_periods"
+    if selected_interim_only:
+        assert after["reported_edinet_interim_cash_flow"]["read_semantics"] == (
+            "reported_interim_period_not_ttm_or_distributable_cash"
+        )
+        assert "edinet_cash_flow_unavailable" not in after
+    else:
+        assert after["edinet_cash_flow_unavailable"] == "incomparable_or_unproven_periods"
     assert (
         item.metadata.sha256 != "81e150a99a484f4e21cc59d10922092e1a29c04fab9a1e9264e0166bf0c75b67"
     )
@@ -6129,15 +6169,17 @@ def test_investing_ppe_sale_and_deposit_flows_remain_reported_period_facts(
         basis=basis,
         cutoff=AT,
     )
-    interim_only = owner.read_interim_cash_research(
-        "1234",
-        owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
-        doc_id=sources.interim.doc_id,
-        submitted_at=sources.interim.submitted_at,
-        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
-        basis=basis,
-        cutoff=AT,
-    )
+    interim_only = dict(
+        owner.read_selected_interim_research(
+            "1234",
+            owner.SelectedEdinetResearchReader(archives, sources.interim.doc_id),
+            doc_id=sources.interim.doc_id,
+            submitted_at=sources.interim.submitted_at,
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis=basis,
+            cutoff=AT,
+        )
+    ).get("interim_cash_flow")
     assert annual_only is not None
     assert interim_only is not None
     assert annual_only["period"].get(key, []) == facts("CurrentYearDuration", annual)
@@ -6235,15 +6277,17 @@ def test_investment_in_capital_cash_is_reported_separately_in_three_periods(
             old.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
         assert result == read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
 
-    interim = owner.read_interim_cash_research(
-        "1234",
-        owner.SelectedEdinetResearchReader(archives, pair.interim.doc_id),
-        doc_id=pair.interim.doc_id,
-        submitted_at=pair.interim.submitted_at,
-        expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
-        basis="consolidated",
-        cutoff=AT,
-    )
+    interim = dict(
+        owner.read_selected_interim_research(
+            "1234",
+            owner.SelectedEdinetResearchReader(archives, pair.interim.doc_id),
+            doc_id=pair.interim.doc_id,
+            submitted_at=pair.interim.submitted_at,
+            expected_period=(date(2026, 5, 1), date(2027, 4, 30)),
+            basis="consolidated",
+            cutoff=AT,
+        )
+    ).get("interim_cash_flow")
     assert interim is not None
     assert [
         r

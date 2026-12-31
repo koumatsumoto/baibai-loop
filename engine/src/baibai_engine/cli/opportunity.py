@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import sys
+from collections.abc import Iterator
 from contextlib import ExitStack, closing
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -507,8 +508,8 @@ def _edinet_research_evidence(
         SelectedEdinetResearchReader,
         read_annual_cash_research,
         read_edinet_pair_research,
-        read_interim_cash_research,
         read_selected_edinet_fields,
+        read_selected_interim_research,
     )
     from baibai_engine.storage.objects.r2 import (
         LakePublishError,
@@ -632,36 +633,44 @@ def _edinet_research_evidence(
                         )
                         if annual_result is not None:
                             annual_result["source_selection_at"] = fixed.selected_at.isoformat()
-                    elif interim is not None:
-                        doc, submitted, interim_basis, start, end = interim
-                        interim_result = read_interim_cash_research(
-                            model.subject,
-                            reader,
-                            doc_id=doc,
-                            submitted_at=filing_submitted_at(submitted),
-                            expected_period=(date.fromisoformat(start), date.fromisoformat(end)),
-                            basis=interim_basis,
-                            cutoff=scope.evaluation_time,
-                        )
-                        if interim_result is not None:
-                            interim_result["source_selection_at"] = fixed.selected_at.isoformat()
-                    elif pair_eligible and isinstance(basis, str):
-                        for kind, value in read_edinet_pair_research(
-                            model.subject,
-                            CashBridgeSources.model_validate(pair),
-                            fixed.archives,
-                            basis=basis,
-                            cutoff=scope.evaluation_time,
-                            reader=reader,
-                            prior_annual_requests=requests
-                            if include_prior_annual and source_fields is not None
-                            else (),
-                            prior_annual_labels=labels
-                            if include_prior_annual and source_fields is not None
-                            else (),
-                        ):
+                    elif interim is not None or (pair_eligible and isinstance(basis, str)):
+                        research: Iterator[tuple[str, dict[str, object]]]
+                        if interim is not None:
+                            doc, submitted, interim_basis, start, end = interim
+                            research = read_selected_interim_research(
+                                model.subject,
+                                reader,
+                                doc_id=doc,
+                                submitted_at=filing_submitted_at(submitted),
+                                expected_period=(
+                                    date.fromisoformat(start),
+                                    date.fromisoformat(end),
+                                ),
+                                basis=interim_basis,
+                                cutoff=scope.evaluation_time,
+                            )
+                        else:
+                            assert isinstance(basis, str)
+                            research = read_edinet_pair_research(
+                                model.subject,
+                                CashBridgeSources.model_validate(pair),
+                                fixed.archives,
+                                basis=basis,
+                                cutoff=scope.evaluation_time,
+                                reader=reader,
+                                prior_annual_requests=requests
+                                if include_prior_annual and source_fields is not None
+                                else (),
+                                prior_annual_labels=labels
+                                if include_prior_annual and source_fields is not None
+                                else (),
+                            )
+                        for kind, value in research:
                             if kind == "cash_flow":
                                 result = value
+                            elif kind == "interim_cash_flow":
+                                value["source_selection_at"] = fixed.selected_at.isoformat()
+                                interim_result = value
                             elif kind == "ordinary_share_bounds":
                                 bounds = value
                             elif kind == "post_period_events_note":

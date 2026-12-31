@@ -909,6 +909,19 @@ def _period_payload(period: Period) -> dict[str, object]:
     }
 
 
+type _ParsedPeriods = tuple[
+    str,
+    str,
+    tuple[Period, ...] | None,
+    _CashBalanceEvidence | None,
+    ReportedOrdinaryShareBounds | None,
+    dict[str, object] | None,
+]
+type _InterimObservation = tuple[
+    Literal["ordinary_share_bounds", "post_period_events_note"], dict[str, object]
+]
+
+
 def _periods(
     rows: Sequence[Mapping[str, str]],
     ticker: str,
@@ -918,17 +931,7 @@ def _periods(
     basis: str,
     include_comparative_annual: bool = False,
     include_comparative_interim: bool = True,
-) -> (
-    tuple[
-        str,
-        str,
-        tuple[Period, ...] | None,
-        _CashBalanceEvidence | None,
-        ReportedOrdinaryShareBounds | None,
-        dict[str, object] | None,
-    ]
-    | None
-):
+) -> _ParsedPeriods | None:
     def dei(name: str) -> str | None:
         return reported_dei_value(rows, name)
 
@@ -1139,6 +1142,46 @@ def _periods(
     )
 
 
+def _interim_research_observations(
+    parsed: _ParsedPeriods,
+    ticker: str,
+    *,
+    basis: str,
+    source: Filing,
+    receipt: ArchiveMetadata,
+) -> Iterator[_InterimObservation]:
+    """Emit validated interim stock/note evidence independently of annual cash comparison."""
+    if parsed[4] is not None:
+        yield (
+            "ordinary_share_bounds",
+            {
+                **parsed[4].model_dump(mode="json"),
+                "source_doc_id": source.doc_id,
+                "source_archive_sha256": source.sha256,
+                "source_submitted_at": source.model_dump(mode="json")["submitted_at"],
+                "source_received_at_utc": receipt.model_dump(mode="json")["received_at_utc"],
+            },
+        )
+    if parsed[5] is not None and (
+        receipt.received_at_utc is None or receipt.received_at_utc >= source.submitted_at
+    ):
+        yield (
+            "post_period_events_note",
+            {
+                **parsed[5],
+                "source_stored_on": receipt.stored_on.isoformat(),
+                "ticker": ticker,
+                "issuer": parsed[0],
+                "accounting_standard": parsed[1],
+                "consolidation_basis": basis,
+                "source_doc_id": source.doc_id,
+                "source_archive_sha256": source.sha256,
+                "source_submitted_at": source.model_dump(mode="json")["submitted_at"],
+                "source_received_at_utc": receipt.model_dump(mode="json")["received_at_utc"],
+            },
+        )
+
+
 def read_annual_cash_research(
     ticker: str,
     archives: FixedEdinetArchives,
@@ -1202,7 +1245,7 @@ def read_annual_cash_research(
     }
 
 
-def read_interim_cash_research(
+def read_selected_interim_research(
     ticker: str,
     reader: SelectedEdinetResearchReader,
     *,
@@ -1211,8 +1254,8 @@ def read_interim_cash_research(
     expected_period: tuple[date, date],
     basis: str,
     cutoff: datetime,
-) -> dict[str, object] | None:
-    """Current selected half-year facts, without assuming a comparable annual operand."""
+) -> Iterator[_InterimObservation | tuple[Literal["interim_cash_flow"], dict[str, object]]]:
+    """Read the selected half-year original, retaining independent stock and note facts."""
     # Reuse the exact selected-source admission (including dates, amendment,
     # receipt, identity and scope), even when no raw fields were requested.
     selected = read_selected_edinet_fields(
@@ -1227,38 +1270,51 @@ def read_interim_cash_research(
         requests=(),
     )
     if selected is None or selected["reported_current_period_end"] is None:
-        return None
+        return
     receipt = reader.archives.metadata(doc_id, 5)
     assert receipt is not None
+    source = Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at)
     parsed = _periods(
         reader.read(doc_id),
         ticker,
-        Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at),
+        source,
         annual=False,
         basis=basis,
         include_comparative_interim=False,
     )
-    if parsed is None or parsed[2] is None:
-        return None
+    if parsed is None:
+        return
+    yield from _interim_research_observations(
+        parsed, ticker, basis=basis, source=source, receipt=receipt
+    )
+    if parsed[2] is None:
+        return
     period = parsed[2][0]
     details = _period_payload(period)
     # As in the annual-only path, the current L2 amounts are not repeated.
     del details["amounts"], details["reported_cash_facts"]
-    return {
-        "ticker": ticker,
-        "issuer": parsed[0],
-        "accounting_standard": parsed[1],
-        "consolidation_basis": basis,
-        "currency": "JPY",
-        "source": selected["source"],
-        "period": details,
-        **(
-            {"reported_cash_balance_evidence": parsed[3].model_dump(mode="json", exclude_none=True)}
-            if parsed[3] is not None
-            else {}
-        ),
-        "read_semantics": "reported_interim_period_not_ttm_or_distributable_cash",
-    }
+    yield (
+        "interim_cash_flow",
+        {
+            "ticker": ticker,
+            "issuer": parsed[0],
+            "accounting_standard": parsed[1],
+            "consolidation_basis": basis,
+            "currency": "JPY",
+            "source": selected["source"],
+            "period": details,
+            **(
+                {
+                    "reported_cash_balance_evidence": parsed[3].model_dump(
+                        mode="json", exclude_none=True
+                    )
+                }
+                if parsed[3] is not None
+                else {}
+            ),
+            "read_semantics": "reported_interim_period_not_ttm_or_distributable_cash",
+        },
+    )
 
 
 def read_cash_bridge(
@@ -1334,40 +1390,9 @@ def read_edinet_pair_research(
     )
     if h is None:
         return
-    if h[4] is not None:
-        yield (
-            "ordinary_share_bounds",
-            {
-                **h[4].model_dump(mode="json"),
-                "source_doc_id": sources.interim.doc_id,
-                "source_archive_sha256": sources.interim.sha256,
-                "source_submitted_at": sources.interim.model_dump(mode="json")["submitted_at"],
-                "source_received_at_utc": interim_receipt.model_dump(mode="json")[
-                    "received_at_utc"
-                ],
-            },
-        )
-    if h[5] is not None and (
-        interim_receipt.received_at_utc is None
-        or interim_receipt.received_at_utc >= sources.interim.submitted_at
-    ):
-        yield (
-            "post_period_events_note",
-            {
-                **h[5],
-                "source_stored_on": interim_receipt.stored_on.isoformat(),
-                "ticker": ticker,
-                "issuer": h[0],
-                "accounting_standard": h[1],
-                "consolidation_basis": basis,
-                "source_doc_id": sources.interim.doc_id,
-                "source_archive_sha256": sources.interim.sha256,
-                "source_submitted_at": sources.interim.model_dump(mode="json")["submitted_at"],
-                "source_received_at_utc": interim_receipt.model_dump(mode="json")[
-                    "received_at_utc"
-                ],
-            },
-        )
+    yield from _interim_research_observations(
+        h, ticker, basis=basis, source=sources.interim, receipt=interim_receipt
+    )
     if (
         sources.annual.doc_id == sources.interim.doc_id
         or sources.annual.submitted_at >= sources.interim.submitted_at
