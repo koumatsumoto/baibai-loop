@@ -40,6 +40,7 @@ def test_opportunity_cli_exposes_evidence_and_reviewed_assessments() -> None:
         "retained-jp-close",
         "retained-jp-balance-sheet",
         "retained-edinet-own-shares",
+        "retained-edinet-capital-action",
     }
     assert _choices(build_opportunity_parser()) == expected
 

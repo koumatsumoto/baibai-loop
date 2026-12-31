@@ -147,6 +147,18 @@ def build_parser() -> argparse.ArgumentParser:
     own_shares.add_argument("--correction-list-receipt", type=Path)
     own_shares.add_argument("--correction-archive", type=Path)
     own_shares.add_argument("--correction-archive-metadata", type=Path)
+    capital_pair = commands.add_parser(
+        "retained-edinet-capital-action",
+        help="read one explicit retained completed ordinary issuance and treasury disposal report",
+        description=(
+            "Read the supported original EDINET 180 Type 1 filing and its native list receipt. "
+            "No new retrieval or current share adjustment."
+        ),
+    )
+    for source in ("list-body", "list-receipt", "archive", "archive-metadata"):
+        capital_pair.add_argument("--" + source, type=Path, required=True)
+    capital_pair.add_argument("--as-of", type=date.fromisoformat, required=True)
+    capital_pair.add_argument("--known-at", type=datetime.fromisoformat, required=True)
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
@@ -377,6 +389,19 @@ def _read_edinet_report_sources(
         json.dumps(_read_authored_json(archive_metadata, flag="archive metadata"))
     )
     return list_receipt, NativeArchive(metadata, archive_path.read_bytes())
+
+
+def _retained_edinet_capital_action(args: argparse.Namespace) -> dict[str, object]:
+    from baibai_engine.machine_analysis.observations.financials import edinet_capital_action_report
+
+    if args.known_at.utcoffset() is None or args.known_at > datetime.now(UTC):
+        raise ValueError("known-at must be a recorded, nonfuture instant with a timezone")
+    sources = _read_edinet_report_sources(
+        args.list_body, args.list_receipt, args.archive, args.archive_metadata
+    )
+    return edinet_capital_action_report.read_completed_ordinary_pair_report(
+        *sources, as_of=args.as_of, known_at=args.known_at
+    ).model_dump(mode="json")
 
 
 def _retained_edinet_own_shares(args: argparse.Namespace) -> dict[str, object]:
@@ -1042,6 +1067,12 @@ def main(argv: list[str] | None = None, /) -> int:
             print(json.dumps(_retained_jp_close(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "retained-jp-balance-sheet":
             print(json.dumps(_retained_jp_balance_sheet(args), ensure_ascii=False, allow_nan=False))
+        elif args.command == "retained-edinet-capital-action":
+            print(
+                json.dumps(
+                    _retained_edinet_capital_action(args), ensure_ascii=False, allow_nan=False
+                )
+            )
         elif args.command == "retained-edinet-own-shares":
             print(
                 json.dumps(_retained_edinet_own_shares(args), ensure_ascii=False, allow_nan=False)
