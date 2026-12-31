@@ -1,8 +1,8 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { PasswordForm } from '../src/components/PasswordGate'
+import { PasswordForm, PasswordGate } from '../src/components/PasswordGate'
 import {
   PASSWORD_INVALID_NOTICE,
   PASSWORD_REJECTED_NOTICE,
@@ -77,5 +77,40 @@ describe('PasswordForm rendering', () => {
 
   it('renders no alert when there is no notice', () => {
     expect(renderForm(null)).not.toContain('role="alert"')
+  })
+})
+
+describe('PasswordGate initial rendering', () => {
+  it.each([null, ''])('opens the prompt without mounting a protected route for a missing password (%s)', (password) => {
+    vi.stubGlobal('localStorage', { getItem: () => password })
+    const ProtectedRoute = vi.fn(() => createElement('p', null, 'Protected route'))
+    try {
+      const markup = renderToStaticMarkup(createElement(PasswordGate, null, createElement(ProtectedRoute)))
+      expect(markup).toContain('閲覧パスワード')
+      expect(markup).not.toContain('role="alert"')
+      expect(ProtectedRoute).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('leaves a storage access failure to the existing page read failure instead of crashing the gate', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new DOMException('Storage unavailable', 'SecurityError') } })
+    try {
+      expect(renderToStaticMarkup(createElement(PasswordGate, null, createElement('p', null, 'Protected route')))).toContain('Protected route')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('still mounts the route with a stored password for the server to check', () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'synthetic-existing-password' })
+    try {
+      const markup = renderToStaticMarkup(createElement(PasswordGate, null, createElement('p', null, 'Protected route')))
+      expect(markup).toContain('Protected route')
+      expect(markup).not.toContain('閲覧パスワード')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

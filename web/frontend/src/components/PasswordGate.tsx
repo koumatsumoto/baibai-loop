@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { KeyRound } from 'lucide-react'
 
-import { setViewPassword, subscribeAuthRequired } from '../api/auth'
+import { getViewPassword, setViewPassword, subscribeAuthRequired } from '../api/auth'
 import { noticeForAuthRequired, resolveViewPasswordSubmit } from '../lib/password'
 import { BrandMark } from './BrandMark'
 import { Button } from './ui/button'
@@ -52,7 +52,11 @@ interface PasswordGateProps {
 
 // Showing the form unmounts the protected pages; unlocking mounts them with the new password.
 export function PasswordGate({ children }: PasswordGateProps) {
-  const [locked, setLocked] = useState(false)
+  const [locked, setLocked] = useState(() => {
+    // Every protected API requires a bearer password. With none stored, do not
+    // mount a page that can only return 401 and then switch to the prompt.
+    try { return !getViewPassword() } catch { return false }
+  })
   const [value, setValue] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
 
