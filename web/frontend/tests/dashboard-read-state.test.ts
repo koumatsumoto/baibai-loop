@@ -652,6 +652,7 @@ describe('dashboard wire and execution history', () => {
     ['reservations', [{ ...pendingBuy, expires_at: '2026-10-16T15:30:00' }]],
     ['available_cash_yen', undefined], ['cash_pct', '0'], ['valuation_error', undefined],
     ['holdings', [{ ...validDashboard.holdings[0], market_price_yen: '' }]],
+    ['holdings', [{ ...validDashboard.holdings[0], quantity_unresolved: 'true' }]],
     ['reservations', [{ ...pendingBuy, remaining_quantity: undefined }]],
     ['warnings', [{ code: 'sample', scope: 'ticker', key: '2331', actual_pct: null, warning_pct: 10, overridden: false }]],
     ['holdings', undefined], ['holdings', {}], ['holdings', [null]],

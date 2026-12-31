@@ -431,6 +431,7 @@ class HoldingSnapshot:
     market_price_basis: str | None
     market_price_source_ref: str | None
     market_value_yen: ValuationYen | None
+    quantity_unresolved: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -951,9 +952,10 @@ def summarize_portfolio(
     *,
     policy: PolicyConfig = PORTFOLIO_POLICY,
     unresolved_sale_ids: frozenset[str] = frozenset(),
+    unresolved_holding_tickers: frozenset[str] = frozenset(),
 ) -> PortfolioSnapshot:
     """Summarize replay using observed sale-basis evidence, not the last recorded instant."""
-    holdings = _holding_snapshots(state.lots, state.metadata, prices)
+    holdings = _holding_snapshots(state.lots, state.metadata, prices, unresolved_holding_tickers)
     deployed_cost = sum(item.deployed_cost_yen for item in holdings)
     market_value = (
         None
@@ -1034,6 +1036,7 @@ def snapshot_to_payload(snapshot: PortfolioSnapshot) -> dict[str, object]:
                 "sector": holding.sector,
                 "common_factors": list(holding.common_factors),
                 "quantity": holding.quantity,
+                **({"quantity_unresolved": True} if holding.quantity_unresolved else {}),
                 "deployed_cost_yen": holding.deployed_cost_yen,
                 "market_price_yen": None
                 if holding.market_price_yen is None
@@ -1179,6 +1182,7 @@ def _holding_snapshots(
     lots: Mapping[str, list[_Lot]],
     metadata: Mapping[str, tuple[str, tuple[str, ...]]],
     prices: Mapping[str, MarketPrice],
+    unresolved_holding_tickers: frozenset[str],
 ) -> tuple[HoldingSnapshot, ...]:
     holdings: list[HoldingSnapshot] = []
     for ticker, ticker_lots in sorted(lots.items()):
@@ -1190,7 +1194,8 @@ def _holding_snapshots(
             continue
         sector, factors = metadata[ticker]
         deployed = sum(lot.cost_yen for lot in ticker_lots)
-        market_price = prices.get(ticker)
+        quantity_unresolved = ticker in unresolved_holding_tickers
+        market_price = None if quantity_unresolved else prices.get(ticker)
         holdings.append(
             HoldingSnapshot(
                 ticker=ticker,
@@ -1206,6 +1211,7 @@ def _holding_snapshots(
                 market_value_yen=None
                 if market_price is None
                 else _reference_mark(quantity, market_price.price_yen),
+                quantity_unresolved=quantity_unresolved,
             )
         )
     return tuple(holdings)

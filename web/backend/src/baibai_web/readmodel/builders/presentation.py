@@ -25,6 +25,7 @@ def holding_view(holding: HoldingSnapshot, *, security_name: str | None) -> Hold
         company_name=security_name,
         sector=holding.sector,
         quantity=holding.quantity,
+        quantity_unresolved=holding.quantity_unresolved,
         deployed_cost_yen=holding.deployed_cost_yen,
         market_price_yen=None
         if holding.market_price_yen is None

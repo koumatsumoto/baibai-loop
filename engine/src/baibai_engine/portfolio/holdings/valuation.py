@@ -87,6 +87,7 @@ class HoldingBasis:
 
     history: HoldingHistory
     unresolved_sale_ids: frozenset[str]
+    unresolved_open_tickers: frozenset[str]
 
 
 def read_holding_basis(
@@ -97,17 +98,26 @@ def read_holding_basis(
 ) -> HoldingBasis:
     """Detect unresolved sale units even when execution details were not replayed."""
     history = prepare_holding_history(ledger, now=now)
-    return HoldingBasis(
-        history,
-        unresolved_sale_ids(
-            connection,
-            executions=history.executions,
-            closed_sale_ids=frozenset(
-                episode.last_trade.execution_id for episode in history.closed_episodes
-            ),
-            conversions_by_ticker=history.conversions_by_ticker,
+    unresolved = unresolved_sale_ids(
+        connection,
+        executions=history.executions,
+        closed_sale_ids=frozenset(
+            episode.last_trade.execution_id for episode in history.closed_episodes
         ),
+        conversions_by_ticker=history.conversions_by_ticker,
     )
+    # The same sale match makes the remaining lot units uncertain. Start each
+    # open episode at its exact buy ID, not a date that could also name a closed one.
+    unresolved_open: set[str] = set()
+    if unresolved:
+        starts = {episode.first_buy.execution_id for episode in history.open_by_ticker.values()}
+        opened: set[str] = set()
+        for trade in history.executions:
+            if trade.execution_id in starts:
+                opened.add(trade.ticker)
+            if trade.ticker in opened and trade.execution_id in unresolved:
+                unresolved_open.add(trade.ticker)
+    return HoldingBasis(history, unresolved, frozenset(unresolved_open))
 
 
 class UnresolvedHoldingQuantityError(ValueError):
@@ -239,4 +249,7 @@ def current_portfolio(
         state,
         prices,
         unresolved_sale_ids=basis.unresolved_sale_ids if basis is not None else frozenset(),
+        unresolved_holding_tickers=basis.unresolved_open_tickers
+        if basis is not None
+        else frozenset(),
     )

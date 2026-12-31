@@ -38,6 +38,12 @@ def test_reservation_name_uses_the_same_nullable_display_contract_as_holdings():
         assert field["anyOf"] == [{"type": "string"}, {"type": "null"}]
 
 
+def test_only_known_holding_quantity_conflicts_extend_the_serving_contract():
+    definition = build_schema()["$defs"]["HoldingView"]
+    assert "quantity_unresolved" not in definition["required"]
+    assert definition["properties"]["quantity_unresolved"]["type"] == "boolean"
+
+
 def test_opportunity_serialization_does_not_require_unassessed_models():
     schema = build_schema()["$defs"]
     # Jobs may omit an unassessed model chart; this is not a zero or neutral assessment.
@@ -56,7 +62,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 33
+    assert schema["schemaVersion"] == 34
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
     assert set(definitions["StrategyView"]["properties"]) == {

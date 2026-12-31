@@ -314,7 +314,14 @@ def test_confirmed_conversion_revalues_the_current_portfolio(tmp_path):
     assert portfolio.holdings[0].quantity == 200
     assert portfolio.holdings[0].deployed_cost_yen == 100000
     assert portfolio.holdings[0].market_value_yen is not None
-    _sell(service, 200, "full-sale")
+    _sell(service, 100, "partial-sale")
+    partial = current_portfolio(service.load(), sqlite_path=market, now=NOW)
+    assert partial.holdings[0].quantity == 100
+    assert partial.holdings[0].deployed_cost_yen == 50_000
+    assert partial.holdings[0].market_value_yen == 50_000
+    assert not partial.holdings[0].quantity_unresolved
+    assert partial.realized_gross_pnl_yen == 5_000
+    _sell(service, 100, "final-sale")
     assert (
         current_portfolio(service.load(), sqlite_path=market, now=NOW).total_capital_yen == 1010000
     )

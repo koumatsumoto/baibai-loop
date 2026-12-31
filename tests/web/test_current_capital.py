@@ -594,21 +594,22 @@ def test_dashboard_and_current_ledger_bind_the_same_event_identity(
 
 
 @pytest.mark.parametrize(
-    ("kind", "factor", "unmatched"),
+    ("kind", "factor", "unmatched", "other_holding"),
     [
-        ("1", 0.5, True),
-        ("1", 0, True),
-        ("1", None, True),
-        (None, 0.5, True),
-        ("unknown", 1.0, True),
-        ("unknown", None, True),
-        ("3", 0.5, False),
-        ("3", None, False),
-        (None, None, False),
+        ("1", 0.5, True, False),
+        ("1", 0, True, False),
+        ("1", None, True, False),
+        (None, 0.5, True, False),
+        ("unknown", 1.0, True, False),
+        ("unknown", None, True, False),
+        ("3", 0.5, False, False),
+        ("3", None, False, False),
+        (None, None, False, False),
+        pytest.param("1", 0.5, True, True, id="independent-holding"),
     ],
 )
 def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_split(
-    holding_case, tmp_path, mocker, capsys, kind, factor, unmatched
+    holding_case, tmp_path, mocker, capsys, kind, factor, unmatched, other_holding
 ):
     _, market, ledger = holding_case
     db = tmp_path / "partial-sale.sqlite"
@@ -626,7 +627,20 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
             "common_factors": ["labor-automation"],
         }
     )
-    seed_ledger(db, ledger.model_copy(update={"as_of": NOW, "events": (*ledger.events, extra_buy)}))
+    events = (*ledger.events, extra_buy)
+    if other_holding:
+        events += (
+            extra_buy.model_copy(
+                update={
+                    "event_id": "independent-buy",
+                    "execution_id": "independent-buy",
+                    "ticker": "9999",
+                    "price_yen": Decimal("500"),
+                    "occurred_at": datetime(2026, 9, 4, 10, tzinfo=ZoneInfo("Asia/Tokyo")),
+                }
+            ),
+        )
+    seed_ledger(db, ledger.model_copy(update={"as_of": NOW, "events": events}))
     mocker.patch.object(dashboard, "datetime").now.return_value = NOW
     service = LedgerStoreService(db)
     for day, price in ((12, "1100"), (24, "600")):
@@ -647,6 +661,8 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
         )
         # Missing a current close is not itself a reason to hide realized matches.
         connection.execute("UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-09-04'")
+    if other_holding:
+        seed_daily_bars(market, [("9999", "2026-09-04", 520.0, 1.0)])
     before = db.read_bytes(), market.read_bytes()
 
     view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
@@ -655,7 +671,33 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
     assert portfolio_cli.main(["ledger", "--db", str(db)], now=NOW) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
-    assert yaml.safe_load(captured.out)["realized_gross_pnl_yen"] == view.realized_gross_pnl_yen
+    cli = yaml.safe_load(captured.out)
+    assert cli["realized_gross_pnl_yen"] == view.realized_gross_pnl_yen
+    # The reported partial sale does not prove the remaining share units.
+    row = next(item for item in view.holdings if item.ticker == "2331")
+    assert (row.ticker, row.quantity, row.deployed_cost_yen) == ("2331", 100, 95_000)
+    if unmatched:
+        assert row.market_price_yen is None
+    public_holdings = {item["ticker"]: item for item in view.model_dump(mode="json")["holdings"]}
+    cli_holdings = {item["ticker"]: item for item in cli["holdings"]}
+    for recorded in (public_holdings["2331"], cli_holdings["2331"]):
+        if unmatched:
+            assert recorded["quantity_unresolved"] is True
+        else:
+            assert "quantity_unresolved" not in recorded
+    if other_holding:
+        other = next(item for item in view.holdings if item.ticker == "9999")
+        assert (other.quantity, other.deployed_cost_yen, other.market_value_yen) == (
+            100,
+            50_000,
+            52_000,
+        )
+        assert "quantity_unresolved" not in public_holdings["9999"]
+        assert "quantity_unresolved" not in cli_holdings["9999"]
+    assert cli["available_cash_yen"] == view.available_cash_yen
+    assert cli["reserved_cash_yen"] == view.reserved_cash_yen
+    assert view.holding_quantity_unresolved is False  # Separate from an apparently closed holding.
+    assert view.valuation_error is None
     assert (late.occurred_on, late.quantity, late.price_yen) == (date(2026, 7, 24), 100, "600")
     if unmatched:
         assert view.realized_gross_pnl_yen is None

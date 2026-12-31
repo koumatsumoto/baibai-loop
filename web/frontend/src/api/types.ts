@@ -238,6 +238,10 @@ export interface HoldingView {
   company_name: string | null
   sector: string
   quantity: number
+  /**
+   * 株数変更後の売却単位を照合できず、数量・取得額は台帳記録のみ。
+   */
+  quantity_unresolved?: boolean
   deployed_cost_yen: number
   market_price_yen: string | null
   market_price_as_of: string | null
