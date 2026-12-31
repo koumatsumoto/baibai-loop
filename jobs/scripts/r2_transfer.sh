@@ -381,7 +381,7 @@ upload_portfolio_views() {
 }
 
 usage() {
-  printf 'usage: %s {pull-machine [--research DIR|--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--canonical-copy PATH PRIOR_ETAG PRIOR_SHA256] [--recheck-source SOURCE]...|upload-portfolio-views DIR [--require-current-main]}\n' "$0"
+  printf 'usage: %s {pull-machine [--research DIR|--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--canonical-copy PATH PRIOR_ETAG PRIOR_SHA256] [--recheck-source SOURCE]...|upload-portfolio-views DIR}\n' "$0"
   printf 'App publication: jobs/scripts/publish.sh --help\n'
 }
 
@@ -419,7 +419,7 @@ validate_command() {
       done
       ;;
     upload-portfolio-views)
-      [[ $# -ge 2 && -n "$2" && "$2" != -* && ( $# -eq 2 || ( $# -eq 3 && "$3" == --require-current-main ) ) ]]
+      [[ $# -eq 2 && -n "$2" && "$2" != -* ]]
       ;;
     pull-machine)
       [[ $# -eq 1 || ( $# -eq 2 && "$2" == "--daily-preflight" && -n "${PUBLICATION_LEASE_HANDLE:-}" ) || ( $# -eq 3 && "$2" == "--research" && -n "$3" && "$3" != -* ) ]]
@@ -462,8 +462,8 @@ if [[ "$1" == upload-portfolio-views && "${PORTFOLIO_VIEWS_PHASE_LOG:-}" == 1 ]]
   fi
   cleanup_staging' EXIT
 fi
-# Daily pins checkout to GITHUB_SHA. A rerun must not replace views from a newer revision.
-if [[ "$1" == upload-portfolio-views && "${3:-}" == --require-current-main ]]; then
+# Both serving entry points compare their fixed revision with current main.
+if [[ "$1" == upload-portfolio-views ]]; then
   current_sha="$(gh api --hostname github.com --method GET "repos/${GITHUB_REPOSITORY:?}/git/ref/heads/main" --jq '.object.sha')"
   if [[ ! "$current_sha" =~ ^[0-9a-f]{40}$ || ! "${GITHUB_SHA:?}" =~ ^[0-9a-f]{40}$ ]]; then
     printf 'cannot verify current main revision for portfolio views.\n' >&2
