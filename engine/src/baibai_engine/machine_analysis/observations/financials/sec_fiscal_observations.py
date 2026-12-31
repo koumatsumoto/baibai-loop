@@ -9,7 +9,6 @@ from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, Sec
 from baibai_engine.data_collection.providers.sec_year_end_release import SecYearEndRelease
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SEC_CASH_COMPARISON_CONCEPTS,
-    SecCompanyFactsCapture,
     SecComparativeResult,
     SecFilingWitness,
     SecIssuerUsdObservation,
@@ -24,6 +23,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     observe_sec_reported_balance_facts,
     observe_sec_reported_common_shares,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 
 @dataclass(frozen=True, slots=True)

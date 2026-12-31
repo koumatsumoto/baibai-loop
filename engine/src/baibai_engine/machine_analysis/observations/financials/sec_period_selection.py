@@ -8,7 +8,6 @@ from decimal import Decimal
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     _REVENUE_CONCEPTS,
     _TAX_INCLUSIVE_REVENUE,
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
     SecReportedDuration,
@@ -25,6 +24,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalQuarterInput,
     SecFiscalYearInput,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 type SecPeriodicFiling = tuple[SecFilingWitness, SecPublicFilingObservation]
 type _Spans = frozenset[SecReportedDuration]

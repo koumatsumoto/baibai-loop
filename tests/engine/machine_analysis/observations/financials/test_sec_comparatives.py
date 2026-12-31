@@ -10,7 +10,6 @@ from baibai_engine.machine_analysis.models.company_financials.reported_compariso
     sec_reported_change,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
@@ -37,6 +36,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     USTTMOperatingIncome,
     evaluate_us_financial_discovery,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _CIK = "0000000042"
 _ACCESSION = "0000000042-26-000019"

@@ -8,7 +8,6 @@ from hashlib import sha256
 import pytest
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecReportedDuration,
     sec_filing_index_url,
@@ -22,6 +21,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     pin_sec_fiscal_input,
     read_sec_public_filing_index,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _CIK = "0000010789"
 _ACCESSION = "0000123456-26-000001"  # A different filing agent CIK in the accession is valid.

@@ -6,6 +6,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from uuid import UUID
 
@@ -708,3 +709,81 @@ def test_ticker_evidence_requires_canonical_http_status_type() -> None:
         )
         == "unusable_submissions_receipt"
     )
+
+
+def test_companyfacts_capture_is_bound_to_one_exact_receipt_and_keeps_decimal(monkeypatch):
+    query = SecEdgarQuery("companyfacts", "10789")
+    body = b'{"cik":10789,"facts":{"us-gaap":{"Exact":{"units":{"USD":[{"val":1.2300}]}}}}}'
+    original_loads = json.loads
+    decoded = []
+
+    def measured(payload, *args, **kwargs):
+        if payload == body or payload == body.decode("utf-8"):
+            decoded.append(payload)
+        return original_loads(payload, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", measured)
+    receipt = _capture(query, lambda _: _response(body))
+    capture = receipt.companyfacts_capture()
+    assert capture is receipt.companyfacts_capture()
+    assert (capture.receipt_id, capture.received_at, capture.body_sha256, capture.body) == (
+        receipt.receipt_id,
+        receipt.received_at,
+        receipt.body_sha256,
+        body,
+    )
+    assert (
+        capture._document["facts"]["us-gaap"]["Exact"]["units"]["USD"][0]["val"].as_tuple()
+        == Decimal("1.2300").as_tuple()
+    )
+    assert len(decoded) == 1
+    restored = sec_edgar.restore_sec_edgar_receipt(
+        query,
+        received_at=receipt.received_at,
+        attempt_id=receipt.attempt_id,
+        receipt_id=receipt.receipt_id,
+        body=body,
+    )
+    assert restored == receipt
+    assert restored.companyfacts_capture() == capture
+    assert restored.companyfacts_capture() is not capture
+    assert len(decoded) == 2  # Independently restored originals each validate exact bytes.
+    changed = replace(restored, body=body.replace(b"1.2300", b"2.3400"))
+    assert changed.receipt_id != restored.receipt_id
+    assert changed.companyfacts_capture()._document["facts"]["us-gaap"]["Exact"]["units"]["USD"][0][
+        "val"
+    ] == Decimal("2.3400")
+    assert restored.companyfacts_capture() is restored.companyfacts_capture()
+    assert restored.companyfacts_capture()._document == capture._document
+    with pytest.raises(ValueError, match="original JSON identity"):
+        sec_edgar.restore_sec_edgar_receipt(
+            query,
+            received_at=receipt.received_at,
+            attempt_id=receipt.attempt_id,
+            receipt_id=receipt.receipt_id,
+            body=changed.body,
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"body": b'{"cik":10789,"cik":10789,"facts":{}}'},
+        {"body": b'{"cik":10789,"facts":{"bad":NaN}}'},
+        {"body": b'{"cik":10789,"facts":[]}'},
+        {"request": SecEdgarQuery("companyfacts", "10790")},
+        {"request": SecEdgarQuery("submissions", "10789")},
+        {"state": "issuer_mismatch"},
+        {"status_code": 206},
+        {"status_code": 200.0},
+        {"_transfer_failure": "incomplete_transfer"},
+        {"received_at": _TIME.replace(tzinfo=None)},
+    ],
+)
+def test_kept_companyfacts_cache_never_admits_replaced_or_incomplete_receipt(change):
+    receipt = _capture(SecEdgarQuery("companyfacts", "10789"), lambda _: _response(_FACTS))
+    capture = receipt.companyfacts_capture()
+    assert capture.body == _FACTS
+    with pytest.raises(ValueError, match="invalid SEC CompanyFacts receipt"):
+        replace(receipt, **change).companyfacts_capture()
+    assert receipt.companyfacts_capture() is capture

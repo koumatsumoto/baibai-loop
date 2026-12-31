@@ -33,7 +33,6 @@ from baibai_engine.data_collection.providers.sec_sic import (
     observe_sec_issuer_industry,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
@@ -387,9 +386,7 @@ def _read_selected_periods(
             raise ValueError("SEC Submissions and public index disagree on the report period")
         evidence.append((filing, index))
     facts = read_json(refs.companyfacts, SecEdgarQuery("companyfacts", cik))
-    capture = SecCompanyFactsCapture(
-        facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
-    )
+    capture = facts.companyfacts_capture()
     return select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
 
 

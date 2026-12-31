@@ -41,7 +41,6 @@ from baibai_engine.machine_analysis.models.technical_analysis.calculations impor
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SEC_RAW_ONLY_CASH_METRICS,
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
@@ -236,9 +235,7 @@ def _sec(
             return evidence, "sec_period_outside_supported_fiscal_year"
         if not is_annual and not period.fits_regular_quarter:
             return evidence, "sec_period_outside_supported_quarter"
-        capture = SecCompanyFactsCapture(
-            wire.receipt_id, wire.received_at, wire.body_sha256, wire.body
-        )
+        capture = wire.companyfacts_capture()
         observed = _public_index(public_index, load, filing, cutoff)
         if compare is not None:
             selected = pin_sec_fiscal_input(
