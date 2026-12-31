@@ -1,7 +1,6 @@
 import { ArrowLeft } from 'lucide-react'
 import { Link } from 'react-router'
 
-import { parseExecutions } from '../api/executions'
 import { DASHBOARD_UNPUBLISHED_MESSAGE, useDashboard } from '../api/use-dashboard'
 import { DashboardRefreshButton, DashboardRefreshFailure } from '../components/DashboardRefresh'
 import { LoadingIndicator } from '../components/LoadingIndicator'
@@ -13,8 +12,7 @@ import { Button } from '../components/ui/button'
 import { NAV_TABS } from '../lib/nav'
 
 export function ExecutionHistoryPage() {
-  const { data, error } = useDashboard()
-  const executions = parseExecutions(data?.executions)
+  const { data, executions, error } = useDashboard()
   const readError = data === null ? error : null
   const showSaleBasis = data?.ledger_exists === true && data.ledger_error == null
     && executions?.some(item => item.side === 'sell')
