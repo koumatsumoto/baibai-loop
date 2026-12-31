@@ -581,6 +581,79 @@ def test_unknown_time_actual_agreement_is_kept_and_conflict_is_unresolved(revers
     assert {row.cumulative_eps for row in contradictory} == {20, 30}
 
 
+@pytest.mark.parametrize(
+    ("labels", "expected", "reason"),
+    [
+        ("A", 80, None),
+        ("AB", None, "indeterminate_treasury_after_later_issued_observation"),
+        ("AC", 80, None),
+        ("ABC", None, "indeterminate_treasury_after_later_issued_observation"),
+        ("ABCD", 90, None),
+        ("ABCE", None, "indeterminate_treasury_after_later_issued_observation"),
+        ("ACE", 80, None),
+        ("ABDE", 90, None),
+        ("ABF", 80, None),
+        ("ABCG", 100, None),
+        ("ABCH", 99, None),
+    ],
+)
+def test_unknown_clock_cannot_revive_superseded_complete_capital_pair(labels, expected, reason):
+    from baibai_engine.machine_analysis.models.company_financials.earnings import earnings_price
+    from baibai_engine.machine_analysis.observations.financials.financial_documents import (
+        FinancialDocumentsAt,
+    )
+    from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+
+    # All rows are observations of one issuer, same FY and day. B is
+    # certainly after A even if C's clock is missing. C repeats only gross.
+    records = {
+        "A": ("15:30:00", "100", "20"),
+        "B": ("16:00:00", "100", ""),
+        "C": ("", "100", ""),
+        "D": ("16:30:00", "100", "10"),
+        "E": ("16:45:00", "", ""),
+        "F": ("", "100", "20"),
+        "G": ("16:30:00", "100", "0"),
+        "H": ("16:30:00", "100", "1"),
+    }
+    rows = decode(
+        [
+            actual_document(label, DiscTime=clock, ShOutFY=issued, TrShFY=treasury)
+            for label in labels
+            for clock, issued, treasury in (records[label],)
+        ]
+    )
+    for ordering in (rows, list(reversed(rows))):
+        # Exercise the raw reader and the reused generation-local projection.
+        for observed in (ordering, FinancialDocumentsAt(ordering, ASOF)):
+            earnings = earnings_price(
+                observed,
+                adjusted_price=PriceBar(ASOF, 10.0, None),
+                as_of=ASOF,
+                adjustment_events=(),
+                ttm_rules=DEFAULT_TTM_RULES,
+            )
+            financial = build_financial_snapshot(
+                10.0,
+                observed,
+                None,
+                DEFAULT_TTM_RULES,
+                adjustment_events=(),
+                asof_date=ASOF,
+            )
+            assert earnings.shares_ex_treasury == financial.shares_ex_treasury == expected
+            assert (
+                earnings.market_cap_yen
+                == financial.market_cap
+                == (None if expected is None else expected * 10)
+            )
+            assert financial.shares_outstanding == 100
+            assert financial.capital_basis_failure_reason == reason
+            assert earnings.unavailable_reason == reason
+            assert earnings.profit_ttm_yen == 100
+            assert earnings.price_yen == 10
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_new_raw_unknown_time_forecasts_compare_each_field(reverse: bool) -> None:
     records = [
