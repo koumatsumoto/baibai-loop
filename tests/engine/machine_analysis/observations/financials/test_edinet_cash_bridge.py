@@ -6894,3 +6894,77 @@ def test_selected_usgaap_summary_requires_explicit_unsupported_model_and_field_r
             )
             is None
         )
+
+
+@pytest.mark.parametrize("standard", ["IFRS", "Japan GAAP"])
+@pytest.mark.parametrize("ambiguous_purchase", [False, True])
+def test_ifrs_investment_purchase_and_sale_are_separate_reported_cash_lines(
+    tmp_path, monkeypatch, standard, ambiguous_purchase
+):
+    # Actual S100ZDGN current/prior amounts; the other periods/context and
+    # contradictory inputs are synthetic, not additional source observations.
+    purchase = "jpigp_cor:PurchaseOfInvestmentsInvCFIFRS"
+    sale = "jpigp_cor:ProceedsFromSaleOfInvestmentsInvCFIFRS"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis="consolidated",
+        annual_case={"cash_facts": {"CurrentYearDuration": _facts({purchase: "0", sale: "12"})}},
+        cash_facts={
+            "InterimDuration": _facts({purchase: "-432942000000", sale: "267879000000"}),
+            "Prior1InterimDuration": _facts({purchase: "-90702000000", sale: "22512000000"}),
+        },
+        extra_rows=[
+            (purchase, "CurrentYearDuration", "JPY", "-7"),
+            (sale, "InterimDuration_NonConsolidatedMember", "JPY", "999"),
+            (purchase, "InterimInstant", "JPY", "-999"),
+            *([(purchase, "InterimDuration", "USD", "-999")] if ambiguous_purchase else []),
+            (sale.replace("jpigp_cor:", "issuer:"), "InterimDuration", "JPY", "999"),
+            (
+                "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS",
+                "InterimDuration",
+                "JPY",
+                "-9",
+            ),
+        ],
+    )
+
+    def read():
+        return read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+
+    result = read()
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    for name, context, values in (
+        ("annual", "CurrentYearDuration", (0, 12)),
+        ("interim", "InterimDuration", (-432_942_000_000, 267_879_000_000)),
+        ("comparative_interim", "Prior1InterimDuration", (-90_702_000_000, 22_512_000_000)),
+    ):
+        period = result["periods"][name]
+        facts = period.get(key, [])
+        investment = [row for row in facts if row["source_concept"] in (purchase, sale)]
+        if standard == "IFRS":
+            expected = [
+                _allocation_fact(sale, context, values[1], "investment_sale_proceeds", "investing"),
+                _allocation_fact(purchase, context, values[0], "investment_purchase", "investing"),
+            ]
+            if ambiguous_purchase and name == "interim":
+                expected = expected[:1]
+            assert investment == expected
+            remainder = [row for row in facts if row not in investment]
+            if remainder:
+                period[key] = remainder
+            else:
+                period.pop(key)
+        else:
+            assert not investment
+    assert result["arithmetic_fcf"] == 115
+    assert all(
+        row["source_concept"] not in (purchase, sale)
+        for row in result["reported_cash_ttm_evidence"]
+    )
+    with monkeypatch.context() as baseline:
+        baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, purchase)
+        baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, sale)
+        assert result == read()

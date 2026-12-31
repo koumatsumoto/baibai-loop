@@ -558,6 +558,12 @@ _OPERATING_INVESTMENT_ADJUSTMENT_CONCEPTS = (
 # Keep each reported amount per period; do not infer refinancing, recurring
 # or total uses, or infer overlap between a short-term net change and gross lines.
 _CAPITAL_ALLOCATION_CONCEPTS = {
+    "jpigp_cor:PurchaseOfInvestmentsInvCFIFRS": ("IFRS", "investment_purchase", "investing"),
+    "jpigp_cor:ProceedsFromSaleOfInvestmentsInvCFIFRS": (
+        "IFRS",
+        "investment_sale_proceeds",
+        "investing",
+    ),
     "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS": (
         "IFRS",
         "business_acquisition",
