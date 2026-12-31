@@ -528,6 +528,97 @@ def test_recovery_duration_limit_exact_endpoints_and_adjacent_years(price, state
     )
 
 
+@pytest.mark.parametrize(
+    ("price", "complete_years"),
+    [
+        ("999.999999999999999999", 1),
+        ("1000", 1),
+        ("1000.000000000000000001", 0),
+    ],
+)
+def test_repeating_recovery_terms_preserve_integer_boundary_through_cli(
+    tmp_path, capsys, price, complete_years
+):
+    inputs = _recovery_inputs(price, depressed_cash="10000000", trial_years=(1, 2))
+    inputs["terminal_original_share_equivalent_count"] = "1000000"
+    inputs["terms"].update(
+        next_annual_owner_cash="121000000", terminal_required_return_fraction=".11"
+    )
+    path = tmp_path / "recovery-repeating.json"
+    path.write_text(json.dumps(inputs), encoding="utf-8")
+    assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(path)]) == 0
+    result = json.loads(capsys.readouterr().out)["cash_recovery"]
+    limit = result["target_d0_return_duration_limit"]
+    assert limit["maximum_complete_depressed_years"] == complete_years
+    one, two = result["finite_depressed_cash_cases"]
+    assert _d(one, "terminal_value_per_original_share") == Decimal(1000)
+    assert _d(two, "terminal_value_per_original_share") < Decimal(price)
+    change = _d(one, "d0_return_fraction_after_fees")
+    if Decimal(price) == 1000:
+        assert _d(limit, "algebraic_depressed_years_limit") == 1
+        assert change == 0
+        assert _d(one, "target_d0_entry_price_max") == 1000
+    elif Decimal(price) < 1000:
+        assert change > 0
+    else:
+        assert change < 0
+
+
+def test_recovery_exact_boundary_with_other_rate_fees_and_current_discount():
+    inputs = _recovery_inputs("940", depressed_cash="1", trial_years=(1, 2))
+    inputs["terms"].update(next_annual_owner_cash="162", terminal_required_return_fraction=".15")
+    recovery = _calculate(inputs)["cash_recovery"]
+    assert recovery["target_d0_return_duration_limit"]["maximum_complete_depressed_years"] == 1
+    assert (
+        _d(recovery["finite_depressed_cash_cases"][0], "terminal_value_per_original_share") == 940
+    )
+
+    inputs = _recovery_inputs("997", capital="3", depressed_cash="10", trial_years=(1, 2))
+    inputs["terms"].update(next_annual_owner_cash="121", terminal_required_return_fraction=".11")
+    inputs.update(buy_fee_bps="30", sell_fee_bps="30")
+    recovery = _calculate(inputs)["cash_recovery"]
+    limit = recovery["target_d0_return_duration_limit"]
+    assert limit["maximum_complete_depressed_years"] == 1
+    assert _d(limit, "algebraic_depressed_years_limit") == 1
+    one = recovery["finite_depressed_cash_cases"][0]
+    assert _d(one, "terminal_value_per_original_share") == 1003
+    assert _d(one, "d0_return_fraction_after_fees") == 0
+    assert _d(one, "target_d0_entry_price_max") == 997
+
+    inputs["quote_price_per_original_share"] = "800"
+    inputs["terms"]["terminal_net_capital"] = "0"
+    inputs["equity_discount"] = {"annual_fraction": ".25", "basis": "exact one-year discount"}
+    recovery = _calculate(inputs)["cash_recovery"]
+    parity = recovery["current_price_parity_d0_duration_limit"]
+    assert parity["maximum_complete_depressed_years"] == 1
+    assert _d(parity, "algebraic_depressed_years_limit") == 1
+    one = recovery["finite_depressed_cash_cases"][0]
+    assert _d(one, "current_d0_value_per_original_share") == 800
+    assert _d(one, "current_d0_value_difference_per_original_share") == 0
+    assert _d(one, "d0_return_fraction_after_fees") > 0
+
+
+def test_very_long_recovery_limit_and_residual_sign_do_not_expand_giant_powers():
+    # r=10^-18; the zero-equity crossing solves (1+r)^L=2. The target
+    # uses an additional 0.5 per-share hurdle and falls in the same integer year.
+    # ln(2) / ln(1+10^-18) is between 309.76 and 309.77 beyond 693147180559945000,
+    # and the positive 0.5 equity hurdle subtracts just under half a year.
+    year = 693147180559945309
+    inputs = _recovery_inputs(
+        ".5", capital="-1000000000000000000", depressed_cash="0", trial_years=(year, year + 1)
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash="2", terminal_required_return_fraction=".000000000000000001"
+    )
+    recovery = _calculate(inputs)["cash_recovery"]
+    limit = recovery["target_d0_return_duration_limit"]
+    assert limit["maximum_complete_depressed_years"] == year
+    one, two = recovery["finite_depressed_cash_cases"]
+    assert Decimal(".7") < _d(one, "terminal_value_per_original_share") < Decimal(".8")
+    assert _d(one, "d0_return_fraction_after_fees") > 0
+    assert two["unavailable_reason"] == "negative_residual_equity"
+
+
 def test_recovery_starts_mature_growth_after_flat_depressed_years_without_catchup():
     inputs = _recovery_inputs("4")
     inputs["terms"]["perpetual_growth_fraction"] = ".2"

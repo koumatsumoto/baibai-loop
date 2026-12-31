@@ -1,7 +1,7 @@
 """Explicit going-concern owner cash arithmetic; not appraisal, screening or publication."""
 
 from datetime import date
-from decimal import ROUND_FLOOR, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, getcontext, localcontext
 from fractions import Fraction
 from typing import Annotated, Literal, Self
 
@@ -358,23 +358,105 @@ def _case(
     return result
 
 
+def _fraction_decimal(value: Fraction) -> Decimal:
+    return Decimal(value.numerator) / Decimal(value.denominator)
+
+
+def _log_bounds(value: Fraction) -> tuple[Decimal, Decimal]:
+    # Decimal.ln is correctly rounded to nearest; enclose each logarithm
+    # before subtracting, then use directed rounding for the interval.
+    with localcontext() as ctx:
+        ctx.rounding = ROUND_HALF_EVEN
+        numerator = Decimal(value.numerator).ln()
+        denominator = Decimal(value.denominator).ln()
+        ctx.rounding = ROUND_FLOOR
+        lower = numerator.next_minus() - denominator.next_plus()
+        ctx.rounding = ROUND_CEILING
+        upper = numerator.next_plus() - denominator.next_minus()
+    return lower, upper
+
+
+def _power_order(base: Fraction, years: int, ratio: Fraction) -> int:
+    """Compare base**years with ratio, without building an enormous rational."""
+    # The base and ratio are reduced. Equality is impossible if the numerator
+    # of base**years must have more bits than the ratio's numerator. When
+    # equality is possible, exact exponentiation is bounded by the ratio size.
+    if years * (base.numerator.bit_length() - 1) < ratio.numerator.bit_length():
+        power = base**years
+        return (power > ratio) - (power < ratio)
+    # Equality is impossible. Refine enclosed logarithms until ordered.
+    precision = getcontext().prec
+    with localcontext() as ctx:
+        while True:
+            ctx.prec = precision
+            lower, upper = _log_bounds(base)
+            ratio_lower, ratio_upper = _log_bounds(ratio)
+            ctx.rounding = ROUND_FLOOR
+            if lower * years > ratio_upper:
+                return 1
+            ctx.rounding = ROUND_CEILING
+            if upper * years < ratio_lower:
+                return -1
+            precision *= 2
+
+
 def _recovery_equity(
-    normal: Decimal, permanent: Decimal, rate: Decimal, depressed_years: int | None
-) -> Decimal:
+    normal: Fraction,
+    permanent: Fraction,
+    base: Fraction,
+    depressed_years: int | None,
+    targets: tuple[Fraction, ...],
+) -> Fraction | Decimal:
     # Annual owner cash begins the year AFTER the unchanged valuation horizon.
     # Capital is already included in both endpoints and is never added twice.
     if depressed_years is None:
         return permanent
-    if depressed_years == 0:
+    if depressed_years == 0 or normal == permanent:
         return normal
-    return permanent + (normal - permanent) * (1 + rate) ** (-depressed_years)
+    delta = normal - permanent
+    # Small powers can be exact at a cost bounded by the display precision.
+    # Also compute exactly whenever equality to a comparison target (including
+    # zero) is possible, bounded by that target ratio's numerator size.
+    exact_bits = max(
+        (
+            4 * getcontext().prec,
+            *(
+                (delta / (target - permanent)).numerator.bit_length()
+                for target in targets
+                if permanent < target <= normal
+            ),
+        ),
+    )
+    if depressed_years * (base.numerator.bit_length() - 1) < exact_bits:
+        return permanent + delta / base**depressed_years
+    # Very long durations need no giant Fraction power. The total is a
+    # display approximation; the whole-year decision is independently exact.
+    # Refine the forward value if cancellation obscures its nonzero sign.
+    expected_sign = (
+        -_power_order(base, depressed_years, delta / -permanent) if permanent < 0 < normal else None
+    )
+    precision = getcontext().prec
+    with localcontext() as ctx:
+        while True:
+            ctx.prec = precision
+            residual = _fraction_decimal(permanent) + _fraction_decimal(delta) * (
+                _fraction_decimal(base) ** -depressed_years
+            )
+            if expected_sign is None or (residual > 0) - (residual < 0) == expected_sign:
+                break
+            precision *= 2
+    return +residual
+
+
+def _duration_log_ratio(ratio: Fraction, base: Fraction) -> Decimal:
+    return _fraction_decimal(ratio).ln() / _fraction_decimal(base).ln()
 
 
 def _allowable_depressed_years(
-    normal: Decimal,
-    permanent: Decimal,
-    rate: Decimal,
-    required_equity: Decimal,
+    normal: Fraction,
+    permanent: Fraction,
+    base: Fraction,
+    required_equity: Fraction,
     *,
     temporary_loss: bool = False,
 ) -> dict[str, object]:
@@ -391,18 +473,26 @@ def _allowable_depressed_years(
         state, limit, complete_years = "even_immediate_recovery_misses_hurdle", None, None
     else:
         state = "finite_cash_duration_limit"
-        limit = ((normal - permanent) / (required_equity - permanent)).ln() / (1 + rate).ln()
+        ratio = (normal - permanent) / (required_equity - permanent)
+        limit = _duration_log_ratio(ratio, base)
         complete_years = int(limit.to_integral_value(rounding=ROUND_FLOOR))
-        # Correct rounding at an exact whole-year boundary using the forward value.
-        if _recovery_equity(normal, permanent, rate, complete_years) < required_equity:
+        # The logarithm proposes a year; neither the estimate nor a rounded
+        # forward equity decides which whole years actually meet the hurdle.
+        while _power_order(base, complete_years, ratio) > 0:
             complete_years -= 1
-        elif _recovery_equity(normal, permanent, rate, complete_years + 1) >= required_equity:
+        while _power_order(base, complete_years + 1, ratio) <= 0:
             complete_years += 1
-        if _recovery_equity(normal, permanent, rate, complete_years) == required_equity:
+        if _power_order(base, complete_years, ratio) == 0:
             limit = Decimal(complete_years)
+        else:
+            # A rounded displayed limit must not contradict the exact year.
+            with localcontext() as ctx:
+                while int(limit.to_integral_value(rounding=ROUND_FLOOR)) != complete_years:
+                    ctx.prec *= 2
+                    limit = _duration_log_ratio(ratio, base)
     return {
         "state": state,
-        "required_terminal_equity": _decimal(required_equity),
+        "required_terminal_equity": _decimal(_fraction_decimal(required_equity)),
         "algebraic_depressed_years_limit": _decimal(limit) if limit is not None else None,
         "maximum_complete_depressed_years": complete_years,
     }
@@ -420,16 +510,36 @@ def _cash_recovery(
     capital = terms.terminal_net_capital
     shares = inputs.terminal_original_share_equivalent_count
     growth = terms.perpetual_growth_fraction
-    spread = rate - growth if growth else rate
+    exact_rate, exact_growth = Fraction(rate), Fraction(growth)
+    base = 1 + exact_rate
     # Restore C in the first year after the flat low-cash period, then grow at g.
     # No catch-up for growth foregone during the depression.
-    normal = terms.next_annual_owner_cash / spread + capital
+    normal = Fraction(terms.next_annual_owner_cash) / (exact_rate - exact_growth) + Fraction(
+        capital
+    )
     # With temporary negative cash this endpoint is only the algebraic limit
     # for the finite-duration hurdle, not a sustainable going-concern value.
-    permanent = recovery.depressed_annual_owner_cash / rate + capital
+    permanent = Fraction(recovery.depressed_annual_owner_cash) / exact_rate + Fraction(capital)
     temporary_loss = recovery.depressed_annual_owner_cash < 0
     discount = inputs.equity_discount
     discount_factor = (1 + discount.annual_fraction) ** years if discount is not None else None
+    price = Fraction(inputs.quote_price_per_original_share)
+    exact_shares = Fraction(shares)
+    required_equity = (
+        price
+        * Fraction(entry_factor)
+        * (1 + Fraction(inputs.target_period_d0_return_fraction))
+        / Fraction(sale_factor)
+        * exact_shares
+    )
+    parity_equity = (
+        price * Fraction(discount_factor) * exact_shares if discount_factor is not None else None
+    )
+    targets = (
+        (Fraction(0), required_equity, parity_equity)
+        if parity_equity is not None
+        else (Fraction(0), required_equity)
+    )
 
     def case(depressed_years: int | None) -> dict[str, object]:
         result: dict[str, object] = {"depressed_years_after_horizon": depressed_years}
@@ -442,14 +552,39 @@ def _cash_recovery(
             result["nominal_temporary_cash_funding_need"] = _decimal(
                 -recovery.depressed_annual_owner_cash * depressed_years
             )
-        residual = _recovery_equity(normal, permanent, rate, depressed_years)
+        residual = _recovery_equity(normal, permanent, base, depressed_years, targets)
         if residual < 0:
             # A negative residual is not a negative ordinary share price.
             result["unavailable_reason"] = "negative_residual_equity"
             return result
+        if depressed_years == 0 and residual not in targets:
+            # Match the unchanged base projection when no exact hurdle is at stake.
+            terminal = (terms.next_annual_owner_cash / (rate - growth) + capital) / shares
+        else:
+            terminal = (
+                _fraction_decimal(residual / exact_shares)
+                if isinstance(residual, Fraction)
+                else residual / shares
+            )
         period, current, conditional = _valuation_fields(
-            inputs, residual / shares, entry_factor, sale_factor, discount_factor
+            inputs, terminal, entry_factor, sale_factor, discount_factor
         )
+        # Preserve the exact equality in both the whole-year limit and the case
+        # table, even if the per-share terminal is itself a repeating decimal.
+        if isinstance(residual, Fraction) and residual == required_equity:
+            period["d0_return_fraction_after_fees"] = _decimal(
+                inputs.target_period_d0_return_fraction
+            )
+            period["target_d0_entry_price_max"] = _decimal(inputs.quote_price_per_original_share)
+        if (
+            isinstance(residual, Fraction)
+            and parity_equity is not None
+            and residual == parity_equity
+        ):
+            current["current_d0_value_per_original_share"] = _decimal(
+                inputs.quote_price_per_original_share
+            )
+            current["current_d0_value_difference_per_original_share"] = "0"
         return {**result, **period, **current, **conditional}
 
     result: dict[str, object] = {
@@ -462,19 +597,19 @@ def _cash_recovery(
         "target_d0_return_duration_limit": _allowable_depressed_years(
             normal,
             permanent,
-            rate,
-            _required_terminal(inputs, entry_factor, sale_factor) * shares,
+            base,
+            required_equity,
             temporary_loss=temporary_loss,
         ),
     }
     if temporary_loss:
         result["temporary_cash_funding_assumption"] = recovery.temporary_cash_funding_assumption
-    if discount_factor is not None:
+    if parity_equity is not None:
         result["current_price_parity_d0_duration_limit"] = _allowable_depressed_years(
             normal,
             permanent,
-            rate,
-            inputs.quote_price_per_original_share * discount_factor * shares,
+            base,
+            parity_equity,
             temporary_loss=temporary_loss,
         )
     return result
