@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
-from baibai_engine.primitives.json import unique_json_object
+from baibai_engine.primitives.json import require_unicode_scalars, unique_json_object
 
 # Rejected requests also count toward this provider's sliding one-minute quota.
 RATE_LIMIT_WINDOW_SECONDS = 60
@@ -66,21 +66,6 @@ def _finite_float(value: str) -> float:
     return result
 
 
-def _require_unicode_scalars(value: object) -> None:
-    """Reject decoded JSON strings that cannot be represented as UTF-8."""
-    pending = [value]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, str):
-            if not item.isascii():
-                item.encode("utf-8")
-        elif isinstance(item, dict):
-            pending.extend(item)
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
-
-
 def page_envelope(page: JQuantsPage) -> dict[str, Any]:
     """Decode and validate native rows while preserving pagination metadata."""
     try:
@@ -93,7 +78,7 @@ def page_envelope(page: JQuantsPage) -> dict[str, Any]:
         # UTF-8 surrogates require either a JSON escape or a raw 0xED lead byte
         # (json.loads accepts surrogatepass). UTF-16/32 JSON syntax contains NUL.
         if b"\\u" in page.body or b"\xed" in page.body or b"\0" in page.body:
-            _require_unicode_scalars(payload)
+            require_unicode_scalars(payload)
     except (UnicodeDecodeError, ValueError):
         raise JQuantsAcquisitionError("J-Quants response is not JSON") from None
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):

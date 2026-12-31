@@ -36,6 +36,21 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def require_unicode_scalars(value: object) -> None:
+    """Reject decoded JSON strings that cannot be represented as UTF-8."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if not item.isascii():
+                item.encode("utf-8")
+        elif isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
 def _normalize(value: object) -> Any:
     if value is None or isinstance(value, (str, int, bool)):
         return value
@@ -65,4 +80,10 @@ def normalize_json_object[K](value: Mapping[K, object]) -> dict[str, Any]:
     return normalized
 
 
-__all__ = ["canonical_json", "encode_json", "normalize_json_object", "unique_json_object"]
+__all__ = [
+    "canonical_json",
+    "encode_json",
+    "normalize_json_object",
+    "require_unicode_scalars",
+    "unique_json_object",
+]
