@@ -17,7 +17,8 @@ from baibai_engine.machine_analysis.observations.stocks.jquants_listing import n
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     JapanListingAttributes,
     ListingSlice,
-    refresh_listing_slice,
+    ObservedListing,
+    build_jp_listing_slice,
 )
 
 _DAY = date(2026, 11, 27)
@@ -118,14 +119,10 @@ def test_a_metadata_correction_is_current_state_not_a_new_listing_event():
     rows = make_master_records(_DAY)
     rows[0].update(S33="7100", S33Nm="証券・商品先物取引業", Mkt="0112", MktNm="スタンダード")
     before = normalize_jp_listings([_page(rows)], session=_DAY).observations
-    base = refresh_listing_slice(
-        None, market="JP", session=_DAY, observations=before, complete=True
-    )
+    base = build_jp_listing_slice(session=_DAY, observations=before)
     rows[0].update(S33="7200", S33Nm="その他金融業", Mkt="0111", MktNm="プライム")
     after = normalize_jp_listings([_page(rows)], session=_DAY).observations
-    updated = refresh_listing_slice(
-        base, market="JP", session=_DAY, observations=after, complete=True
-    )
+    updated = build_jp_listing_slice(session=_DAY, observations=after)
     assert updated != base
     old = base.rows[0]
     new = updated.rows[0]
@@ -137,14 +134,18 @@ def test_a_metadata_correction_is_current_state_not_a_new_listing_event():
     codec = TypeAdapter(ListingSlice)
     assert codec.validate_json(codec.dump_json(updated)) == updated
 
-    absent = refresh_listing_slice(
-        updated,
-        market="JP",
+    absent = build_jp_listing_slice(
         session=_DAY + timedelta(days=3),
         observations=after[1:],
-        complete=True,
     )
     assert new.key not in {row.key for row in absent.rows}
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_jp_slice_requires_nonempty_unique_rows(duplicate):
+    row = ObservedListing(("XTKS", "10010"), "合成", "common_stock")
+    with pytest.raises(ValueError, match="nonempty unique observations"):
+        build_jp_listing_slice(session=_DAY, observations=(row, row) if duplicate else ())
 
 
 @pytest.mark.parametrize(

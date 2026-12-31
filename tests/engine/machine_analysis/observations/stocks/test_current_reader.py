@@ -17,7 +17,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     JapanListingAttributes,
     ListingMasterRow,
     ListingSlice,
-    refresh_listing_slice,
+    build_jp_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
@@ -244,9 +244,7 @@ def test_current_jp_master_reads_the_published_section_with_its_actual_product_t
         ],
         session=_FRI,
     )
-    new = refresh_listing_slice(
-        None, market="JP", session=_FRI, observations=capture.observations, complete=True
-    )
+    new = build_jp_listing_slice(session=_FRI, observations=capture.observations)
     entry = CurrentListingMarket(new, "jquants", capture.received_at, len(capture.observations))
     pinned = decode_current_listing_master(encode_current_listing_master({"JP": entry}))
     actual = read_current_jp_master(pinned["JP"], as_of=_FRI, evaluation_time=_RECEIVED)

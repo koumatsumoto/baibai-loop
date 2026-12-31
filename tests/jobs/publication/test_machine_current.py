@@ -23,7 +23,7 @@ from tests.helpers.r2_store import MemoryR2Store
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     JapanListingAttributes,
     ObservedListing,
-    refresh_listing_slice,
+    build_jp_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
@@ -1422,9 +1422,7 @@ def test_committed_predecessor_is_recovered_before_any_further_publication(
         JapanListingAttributes("011", "プライム", "水産・農林業"),
     )
     section = CurrentListingMarket(
-        refresh_listing_slice(
-            None, market="JP", session=session, observations=(observation,), complete=True
-        ),
+        build_jp_listing_slice(session=session, observations=(observation,)),
         "jquants-equities-master",
         datetime(2026, 10, 24, tzinfo=UTC),
         1,
