@@ -1,6 +1,7 @@
 """保存済みEDINET抜粋を束ねる入力。実取得やテストmoduleのimportを行わない。"""
 
 import io
+import struct
 import zipfile
 from pathlib import Path
 
@@ -38,3 +39,27 @@ def facts_at_test_clock(doc_id="S100YR5P", replace=None, *, synthetic_ticker=Non
         doc_id=doc_id,
         submitted=_TEST_SUBMITTED,
     )
+
+
+def damaged_xbrl_member(content: bytes, ending: str, *, deflate: bool = True) -> bytes:
+    """Corrupt selected XML's local member, leaving its ZIP directory readable."""
+    output = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(content)) as source,
+        zipfile.ZipFile(
+            output, "w", compression=zipfile.ZIP_DEFLATED if deflate else zipfile.ZIP_STORED
+        ) as target,
+    ):
+        for info in source.infolist():
+            target.writestr(info.filename, source.read(info))
+    damaged = bytearray(output.getvalue())
+    with zipfile.ZipFile(output) as bundle:
+        (member,) = [info for info in bundle.infolist() if info.filename.endswith(ending)]
+    # Local header contains its own name/extra sizes; the directory remains intact.
+    filename_size, extra_size = struct.unpack_from("<HH", damaged, member.header_offset + 26)
+    start = member.header_offset + 30 + filename_size + extra_size
+    if deflate:
+        damaged[start] |= 0b110  # reserved first DEFLATE block type
+    else:
+        damaged[start] ^= 1  # readable stored member with a wrong CRC
+    return bytes(damaged)

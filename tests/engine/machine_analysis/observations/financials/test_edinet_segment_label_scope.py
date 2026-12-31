@@ -1,11 +1,26 @@
 """Resolve each XLink arc using its own labelLink and all matching endpoints."""
 
-import pytest
-from tests.helpers.edinet_research_sources import FIXTURES, facts_at_test_clock
+from unittest.mock import Mock
 
+import pytest
+from tests.helpers.edinet_research_sources import (
+    FIXTURES,
+    damaged_xbrl_member,
+    facts_at_test_clock,
+    source_zip,
+)
+from tests.jobs.acquisition.test_edinet_archive_native_acquisition import DAY, filing, setup
+
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.service import (
+    extract_edinet_facts_command,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.store import (
+    extraction_status,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl import (
     SourceFormatError,
 )
+from baibai_jobs.integration.edinet_list_native import materialize_lists
 
 
 def _locator(member, endpoint):
@@ -96,3 +111,29 @@ def test_identical_labels_at_same_endpoint_and_other_roles_are_not_conflicts():
         ),
     )
     assert actual == facts_at_test_clock()
+
+
+@pytest.mark.parametrize("deflate", [False, True])
+def test_selected_damaged_label_records_failure_then_reads_independent_issuer(tmp_path, deflate):
+    docs = [filing("S100BAD", ticker="18730"), filing("S100GOOD", ticker="54100")]
+    _, _, _, fixed = setup(tmp_path, docs)
+    path = tmp_path / "market.sqlite"
+    materialize_lists(fixed, path)
+    reader = Mock()
+    bodies = {
+        "S100BAD": damaged_xbrl_member(source_zip(), "_lab.xml", deflate=deflate),
+        "S100GOOD": source_zip("S100YCUF"),
+    }
+    reader.read_xbrl_zip.side_effect = bodies.__getitem__
+    assert (
+        extract_edinet_facts_command(asof=DAY, sqlite_path=path, reader=reader, initialize=True)
+        == 1
+    )
+    statuses = extraction_status(path)
+    assert statuses["S100BAD"][0] == "failed"
+    if deflate:
+        assert statuses["S100BAD"][1] == "SourceFormatError: zip_invalid"
+    else:
+        assert "Bad CRC-32" in statuses["S100BAD"][1]
+    assert statuses["S100GOOD"][0] == "ok"
+    assert reader.read_xbrl_zip.call_count == 2

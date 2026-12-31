@@ -6,6 +6,7 @@ import io
 import math
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -47,6 +48,17 @@ def xml_root(content: bytes) -> tuple[ET.Element, dict[str, str]]:
         return parser.root, namespaces  # type: ignore[attr-defined]
     except (UnicodeError, ET.ParseError) as exc:
         raise SourceFormatError("xml_invalid") from exc
+
+
+def read_xml_member(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo
+) -> tuple[ET.Element, dict[str, str]]:
+    """Decode one selected physical entry; a corrupt stream is a source-format failure."""
+    try:
+        content = archive.read(info)
+    except zlib.error as exc:
+        raise SourceFormatError("zip_invalid") from exc
+    return xml_root(content)
 
 
 def expand_qname(value: str, namespaces: dict[str, str]) -> str:
@@ -104,7 +116,7 @@ def read_instance(content: bytes, *, include_labels: bool = True) -> Instance:
         instances = [info for info in selected if info.filename.endswith(".xbrl")]
         if len(instances) != 1:
             raise SourceFormatError("instance_count_unsupported")
-        documents = {info.filename: xml_root(archive.read(info)) for info in selected}
+        documents = {info.filename: read_xml_member(archive, info) for info in selected}
     filename = instances[0].filename
     root, namespaces = documents[filename]
     contexts: dict[str, Context] = {}
