@@ -21,18 +21,25 @@ function ExecutionMetric({ label, children, className }: { label: string; childr
 }
 
 export function ExecutionHistoryCard({ executions }: { executions: ExecutionView[] }) {
+  const disclosureCounts = new Map<string, number>()
+  for (const item of executions) {
+    if (item.side !== 'sell' || item.purchase_lots.length === 0) continue
+    const group = `${item.occurred_on}:${item.ticker}`
+    disclosureCounts.set(group, (disclosureCounts.get(group) ?? 0) + 1)
+  }
   return (
     <Card className="gap-0 overflow-hidden py-0 shadow-sm">
       {executions.length === 0 ? <p className="py-6 text-center type-body text-muted-foreground">約定の記録はありません。</p> : (
         <ol className="divide-y">
           {executions.map((item, index) => {
             const buy = item.side === 'buy'
+            const group = `${item.occurred_on}:${item.ticker}`
             // Consumed lot costs already reflect splits and partial sales.
             const purchaseCost = item.purchase_lots.reduce((total, lot) => total + lot.cost_yen, 0)
             const realizedPnlPct = item.gross_pnl_yen === null || purchaseCost === 0
               ? null : item.gross_pnl_yen * 100 / purchaseCost
             return (
-              <li className="grid min-w-0 gap-1.5 p-3 wrap-anywhere" key={`${item.occurred_on}:${item.ticker}:${index}`}>
+              <li className="grid min-w-0 gap-1.5 p-3 wrap-anywhere" key={`${group}:${index}`}>
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
                   <div>
                     <dt className="sr-only">銘柄</dt>
@@ -58,8 +65,13 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
                   </ExecutionMetric>
                 </dl>
                 {!buy && item.purchase_lots.length > 0 && (
-                  <details className="type-meta text-muted-foreground">
-                    <CardDisclosureSummary>買付明細<span className="sr-only">（{item.ticker}、{item.occurred_on}）</span></CardDisclosureSummary>
+                  // A different sale may replace this position on refresh. Only
+                  // reuse native disclosure state while the shown economics match.
+                  <details className="type-meta text-muted-foreground" key={JSON.stringify([
+                    item.price_yen, item.quantity, item.gross_pnl_yen,
+                    item.purchase_lots.map(lot => [lot.occurred_on, lot.price_yen, lot.quantity, lot.cost_yen, lot.converted]),
+                  ])}>
+                    <CardDisclosureSummary>買付明細<span className="sr-only">（{item.ticker}、{item.occurred_on}{(disclosureCounts.get(group) ?? 0) > 1 && `、一覧${index + 1}件目`}）</span></CardDisclosureSummary>
                     <ul className="grid gap-1 border-l-2 pl-3">
                       {item.purchase_lots.map((lot, lotIndex) => {
                         const quantity = lot.quantity.split('/').map(formatGroupedDecimal).join('/')
