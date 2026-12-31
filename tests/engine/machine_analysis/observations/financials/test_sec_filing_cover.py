@@ -10,7 +10,9 @@ import pytest
 from baibai_engine.data_collection.providers.sec_edgar import SecReportedTicker
 from baibai_engine.machine_analysis.observations.financials import sec_filing_cover
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_PARENT_EQUITY_COMPONENTS,
     SecFilingWitness,
+    SecParentEquityScope,
     SecReportedDuration,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
@@ -167,6 +169,111 @@ def test_pre_gna_words_alone_do_not_exclude_operating_income():
     )
     reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
     assert not reader.operating_income_subtotals
+
+
+def parent_equity_capture(base, *, cik, end, amounts=(0, 70, -2, 12, 80), extra_row=""):
+    """POR's complete parent shareholders' equity section, reduced to its scope."""
+    context = (
+        '<xbrli:context id="equity"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">'
+        f"{cik}</xbrli:identifier></xbrli:entity><xbrli:period>"
+        f"<xbrli:instant>{end}</xbrli:instant></xbrli:period></xbrli:context>"
+        '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+    )
+    labels = (
+        "Preferred stock, no par value, none issued",
+        "Common stock, no par value",
+        "Accumulated other comprehensive loss",
+        "Retained earnings",
+        "Total shareholders’ equity",
+    )
+    tags = (
+        *SEC_PARENT_EQUITY_COMPONENTS,
+        "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    )
+    rows = []
+    for label, tag, amount in zip(labels, tags, amounts, strict=True):
+        sign = ' sign="-"' if amount < 0 else ""
+        rows.append(
+            f'<tr><td>{label}</td><td><ix:nonFraction contextRef="equity" unitRef="usd" '
+            f'name="{tag}" scale="0"{sign}>{abs(amount)}</ix:nonFraction></td></tr>'
+        )
+    table = (
+        "<table><tr><td>Liabilities and shareholders’ equity</td></tr>"
+        "<tr><td>Total liabilities</td></tr><tr><td>Shareholders’ Equity:</td></tr>"
+        + "".join(rows[:-1])
+        + extra_row
+        + rows[-1]
+        + "<tr><td>Total liabilities and shareholders’ equity</td></tr></table>"
+    )
+    body = (
+        base.body.replace(
+            b"<html ",
+            b'<html xmlns:us-gaap="http://fasb.org/us-gaap/2026" '
+            b'xmlns:iso4217="http://www.xbrl.org/2003/iso4217" ',
+            1,
+        )
+        .replace(b"</ix:resources>", context.encode() + b"</ix:resources>", 1)
+        .replace(b"</body>", table.encode() + b"</body>", 1)
+    )
+    return replace(base, body=body, body_sha256=sha256(body).hexdigest())
+
+
+def test_complete_parent_equity_requires_the_same_visible_instant_and_section():
+    end = date(2026, 9, 30)
+    capture = parent_equity_capture(_capture(), cik=_CIK, end=end)
+    reader = SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF)
+    assert reader.parent_equity_scope(end) == SecParentEquityScope(_CIK, _ACCESSION, end)
+    assert reader.parent_equity_scope(end - timedelta(days=1)) is None
+    assert (
+        SecFilingCoverReader(
+            capture, _FILING, _PRIMARY, _RECEIVED - timedelta(microseconds=1)
+        ).parent_equity_scope(end)
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "extra NCI row",
+        "different owner",
+        "missing component",
+        "hidden minority",
+        "unlabeled amount",
+    ],
+)
+def test_incomplete_or_non_parent_equity_section_is_not_scope_proof(mutation):
+    end = date(2026, 9, 30)
+    nci = (
+        '<ix:nonFraction contextRef="equity" unitRef="usd" '
+        'name="us-gaap:MinorityInterest">5</ix:nonFraction>'
+    )
+    extra = {
+        "extra NCI row": f"<tr><td>Noncontrolling interest</td><td>{nci}</td></tr>",
+        "unlabeled amount": (
+            '<tr><td/><td><ix:nonFraction contextRef="equity" unitRef="usd" '
+            'name="us-gaap:OtherStockholdersEquity" format="ixt:fixed-zero"/>'
+            "</td></tr>"
+        ),
+    }.get(mutation, "")
+    capture = parent_equity_capture(
+        _capture(),
+        cik="0000123457" if mutation == "different owner" else _CIK,
+        end=end,
+        extra_row=extra,
+    )
+    body = capture.body
+    if mutation == "missing component":
+        body = body.replace(
+            b'name="us-gaap:RetainedEarningsAccumulatedDeficit"',
+            b'name="us-gaap:OtherLiabilitiesCurrent"',
+        )
+    if mutation == "hidden minority":
+        body = body.replace(b"</body>", f'<div style="display:none">{nci}</div></body>'.encode())
+    capture = replace(capture, body=body, body_sha256=sha256(body).hexdigest())
+    assert (
+        SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF).parent_equity_scope(end) is None
+    )
 
 
 def _observe(

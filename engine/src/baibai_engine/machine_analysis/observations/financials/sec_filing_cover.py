@@ -18,7 +18,9 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_PARENT_EQUITY_COMPONENTS,
     SecFilingWitness,
+    SecParentEquityScope,
     SecReportedDuration,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
@@ -234,17 +236,11 @@ def _cover_fields(
     return fields
 
 
-def _pre_gna_operating_periods(
-    root: ET.Element, namespaces: dict[str, str], issuer: str
-) -> frozenset[SecReportedDuration]:
-    """Recognize an expressly pre-G&A subtotal, not a general statement parser."""
-    bodies = [node for node in root if node.tag in ("body", f"{_XHTML}body")]
-    if root.tag not in ("html", f"{_XHTML}html") or len(bodies) != 1:
-        return frozenset()
-    contexts = _contexts(root)
-    resources = tuple(root.iter(f"{_IX}resources"))
-    periods: dict[str, SecReportedDuration] = {}
-    for resource in resources:
+def _entity_context_periods(
+    root: ET.Element, contexts: dict[str, str | None], issuer: str
+) -> dict[str, SecReportedDuration | date]:
+    periods: dict[str, SecReportedDuration | date] = {}
+    for resource in root.iter(f"{_IX}resources"):
         for context in resource.findall(f"{_XBRL}context"):
             ref = context.get("id", "")
             entity = context.find(f"{_XBRL}entity")
@@ -255,16 +251,23 @@ def _pre_gna_operating_periods(
                 or [child.tag for child in entity] != [f"{_XBRL}identifier"]
                 or period is None
                 or len(context) != 2
-                or [child.tag for child in period] != [f"{_XBRL}startDate", f"{_XBRL}endDate"]
             ):
                 continue
             with suppress(ValueError):
-                periods[ref] = SecReportedDuration(
-                    date.fromisoformat(period[0].text or ""),
-                    date.fromisoformat(period[1].text or ""),
-                )
+                tags = [child.tag for child in period]
+                if tags == [f"{_XBRL}startDate", f"{_XBRL}endDate"]:
+                    periods[ref] = SecReportedDuration(
+                        date.fromisoformat(period[0].text or ""),
+                        date.fromisoformat(period[1].text or ""),
+                    )
+                elif tags == [f"{_XBRL}instant"]:
+                    periods[ref] = date.fromisoformat(period[0].text or "")
+    return periods
+
+
+def _usd_units(root: ET.Element, namespaces: dict[str, str]) -> dict[str, bool]:
     units: dict[str, bool] = {}
-    for resource in resources:
+    for resource in root.iter(f"{_IX}resources"):
         for unit in resource.findall(f"{_XBRL}unit"):
             ref = unit.get("id", "")
             prefix, _, name = (
@@ -277,39 +280,35 @@ def _pre_gna_operating_periods(
                 and name == "USD"
                 and namespaces.get(prefix) == "http://www.xbrl.org/2003/iso4217"
             )
+    return units
 
-    def gaap_fact(node: ET.Element, concept: str) -> bool:
-        prefix, _, local = node.get("name", "").partition(":")
-        return (
-            node.tag == f"{_IX}nonFraction"
-            and local == concept
-            and bool(_GAAP.fullmatch(namespaces.get(prefix, "")))
-        )
 
-    def row_label(row: ET.Element) -> str:
-        for cell in row:
-            if cell.tag.removeprefix(_XHTML) not in ("td", "th") or any(
-                _hidden(node) for node in cell.iter()
-            ):
-                continue
-            if text := " ".join("".join(cell.itertext()).split()).casefold():
-                return text
-        return ""
-
-    # Include hidden occurrences in the set of competing facts. A visible subtotal
-    # establishes scope only when every entity-wide occurrence for its period agrees.
-    all_operating = tuple(
-        node for node in root.iter(f"{_IX}nonFraction") if gaap_fact(node, "OperatingIncomeLoss")
+def _gaap_fact(node: ET.Element, concept: str, namespaces: dict[str, str]) -> bool:
+    prefix, _, local = node.get("name", "").partition(":")
+    return (
+        node.tag == f"{_IX}nonFraction"
+        and local == concept
+        and bool(_GAAP.fullmatch(namespaces.get(prefix, "")))
     )
-    if any(contexts.get(node.get("contextRef", "")) is None for node in all_operating):
-        return frozenset()
-    operating = {
-        node: periods[node.get("contextRef", "")]
-        for node in all_operating
-        if node.get("contextRef", "") in periods
-    }
-    if not operating:
-        return frozenset()
+
+
+def _row_label(row: ET.Element) -> str:
+    for cell in row:
+        if cell.tag.removeprefix(_XHTML) not in ("td", "th") or any(
+            _hidden(node) for node in cell.iter()
+        ):
+            continue
+        if text := " ".join("".join(cell.itertext()).split()).casefold():
+            return text
+    return ""
+
+
+def _visible_statement_rows(
+    root: ET.Element,
+) -> tuple[set[ET.Element], list[list[ET.Element]]]:
+    bodies = [node for node in root if node.tag in ("body", f"{_XHTML}body")]
+    if root.tag not in ("html", f"{_XHTML}html") or len(bodies) != 1:
+        return set(), []
     visible: set[ET.Element] = set()
     stack = bodies
     while stack:
@@ -319,8 +318,7 @@ def _pre_gna_operating_periods(
         if node.tag.removeprefix(_XHTML) in ("table", "tr") or node.tag == f"{_IX}nonFraction":
             visible.add(node)
         stack.extend(node)
-
-    subtotal_facts: set[ET.Element] = set()
+    tables = []
     for table in root.iter(f"{_XHTML}table"):
         if table not in visible:
             continue
@@ -332,7 +330,41 @@ def _pre_gna_operating_periods(
             )
             if row.tag.removeprefix(_XHTML) == "tr" and row in visible
         ]
-        labels = [row_label(row) for row in rows]
+        tables.append(rows)
+    return visible, tables
+
+
+def _pre_gna_operating_periods(
+    root: ET.Element, namespaces: dict[str, str], issuer: str
+) -> frozenset[SecReportedDuration]:
+    """Recognize an expressly pre-G&A subtotal, not a general statement parser."""
+    contexts = _contexts(root)
+    periods = {
+        ref: period
+        for ref, period in _entity_context_periods(root, contexts, issuer).items()
+        if isinstance(period, SecReportedDuration)
+    }
+    units = _usd_units(root, namespaces)
+    # Include hidden occurrences in the set of competing facts. A visible subtotal
+    # establishes scope only when every entity-wide occurrence for its period agrees.
+    all_operating = tuple(
+        node
+        for node in root.iter(f"{_IX}nonFraction")
+        if _gaap_fact(node, "OperatingIncomeLoss", namespaces)
+    )
+    if any(contexts.get(node.get("contextRef", "")) is None for node in all_operating):
+        return frozenset()
+    operating = {
+        node: periods[node.get("contextRef", "")]
+        for node in all_operating
+        if node.get("contextRef", "") in periods
+    }
+    if not operating:
+        return frozenset()
+    visible, tables = _visible_statement_rows(root)
+    subtotal_facts: set[ET.Element] = set()
+    for rows in tables:
+        labels = [_row_label(row) for row in rows]
         wanted = (
             _OPERATING_SUBTOTAL_HEADING,
             "total operating profit",
@@ -350,7 +382,7 @@ def _pre_gna_operating_periods(
             (node.get("contextRef"), node.get("unitRef"))
             for node in rows[overhead].iter(f"{_IX}nonFraction")
             if node in visible
-            and gaap_fact(node, "GeneralAndAdministrativeExpense")
+            and _gaap_fact(node, "GeneralAndAdministrativeExpense", namespaces)
             and node.get(_NIL) not in ("true", "1")
             and not node.get("continuedAt")
         }
@@ -367,6 +399,86 @@ def _pre_gna_operating_periods(
     return frozenset(operating[node] for node in subtotal_facts) - frozenset(
         period for node, period in operating.items() if node not in subtotal_facts
     )
+
+
+def _complete_parent_equity_dates(
+    root: ET.Element, namespaces: dict[str, str], issuer: str
+) -> frozenset[date]:
+    """Prove the complete displayed parent portion; CompanyFacts owns the amounts."""
+    instants = {
+        ref: period
+        for ref, period in _entity_context_periods(root, _contexts(root), issuer).items()
+        if isinstance(period, date)
+    }
+    units = _usd_units(root, namespaces)
+    # A different visible or hidden minority report for this instant defeats the
+    # scope proof. Do not infer a zero from an omitted balance fact.
+    minority_dates = {
+        instants[node.get("contextRef", "")]
+        for node in root.iter(f"{_IX}nonFraction")
+        if node.get("contextRef", "") in instants
+        and any(
+            _gaap_fact(node, concept, namespaces)
+            for concept in (
+                "MinorityInterest",
+                "RedeemableNoncontrollingInterestEquityCarryingAmount",
+            )
+        )
+    }
+    visible, tables = _visible_statement_rows(root)
+    components = tuple(tag.removeprefix("us-gaap:") for tag in SEC_PARENT_EQUITY_COMPONENTS)
+    tags = (*components, "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest")
+    proven: set[date] = set()
+    for table in tables:
+        rows = [(row, _row_label(row).replace("’", "'")) for row in table]
+        # Ignore only spacers, not a displayed but unlabeled numeric fact.
+        rows = [
+            (row, label)
+            for row, label in rows
+            if label or any(node in visible for node in row.iter(f"{_IX}nonFraction"))
+        ]
+        labels = [label for _, label in rows]
+        if labels.count("shareholders' equity:") != 1:
+            continue
+        heading = labels.index("shareholders' equity:")
+        section = rows[heading + 1 : heading + 7]
+        if (
+            len(section) != 6
+            or "liabilities and shareholders' equity" not in labels[:heading]
+            or "total liabilities" not in labels[:heading]
+            or not section[0][1].startswith("preferred stock,")
+            or not section[1][1].startswith("common stock,")
+            or section[2][1]
+            not in (
+                "accumulated other comprehensive loss",
+                "accumulated other comprehensive income",
+            )
+            or section[3][1] != "retained earnings"
+            or section[4][1] != "total shareholders' equity"
+            or section[5][1] != "total liabilities and shareholders' equity"
+            or any(next(row.iter(f"{_XHTML}table"), None) is not None for row, _ in section)
+        ):
+            continue
+
+        def valid_refs(row: ET.Element, concept: str) -> set[tuple[str, str]]:
+            refs: dict[tuple[str, str], list[ET.Element]] = {}
+            for node in row.iter(f"{_IX}nonFraction"):
+                ref, unit = node.get("contextRef", ""), node.get("unitRef", "")
+                if ref in instants and units.get(unit, False):
+                    refs.setdefault((ref, unit), []).append(node)
+            return {
+                key
+                for key, facts in refs.items()
+                if len(facts) == 1
+                and facts[0] in visible
+                and _gaap_fact(facts[0], concept, namespaces)
+                and facts[0].get(_NIL) not in ("true", "1")
+                and not facts[0].get("continuedAt")
+            }
+
+        columns = [valid_refs(row, tag) for (row, _), tag in zip(section[:5], tags, strict=True)]
+        proven.update(instants[ref] for ref, _ in set.intersection(*columns))
+    return frozenset(proven - minority_dates)
 
 
 def _venue(label: str) -> PrimaryUSVenue | None:
@@ -466,10 +578,21 @@ class SecFilingCoverReader:
         return b"(before general and administrative expenses)" in self.capture.body
 
     @cached_property
+    def _may_need_parent_equity_scope(self) -> bool:
+        body = self.capture.body
+        return (
+            b'name="us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"'
+            in body
+            and b'name="us-gaap:StockholdersEquity"' not in body
+            and b'name="us-gaap:MinorityInterest"' not in body
+        )
+
+    @cached_property
     def _evidence(
         self,
     ) -> (
-        tuple[dict[str, dict[str, set[str]]], frozenset[SecReportedDuration]] | SecCoverUnavailable
+        tuple[dict[str, dict[str, set[str]]], frozenset[SecReportedDuration], frozenset[date]]
+        | SecCoverUnavailable
     ):
         parsed = _read_filing_cover(
             self.capture,
@@ -488,7 +611,12 @@ class SecFilingCoverReader:
             if self._has_subtotal_heading
             else frozenset()
         )
-        return fields, subtotals
+        parent_equity = (
+            _complete_parent_equity_dates(root, namespaces, issuer)
+            if self._may_need_parent_equity_scope
+            else frozenset()
+        )
+        return fields, subtotals, parent_equity
 
     @property
     def operating_income_subtotals(self) -> frozenset[SecReportedDuration]:
@@ -496,6 +624,18 @@ class SecFilingCoverReader:
             return frozenset()
         evidence = self._evidence
         return frozenset() if isinstance(evidence, str) else evidence[1]
+
+    def parent_equity_scope(self, report_end: date) -> SecParentEquityScope | None:
+        if not self._may_need_parent_equity_scope:
+            return None
+        evidence = self._evidence
+        if isinstance(evidence, str) or report_end not in evidence[2]:
+            return None
+        return SecParentEquityScope(
+            SecEdgarQuery("submissions", self.filing.issuer_cik).cik,
+            self.filing.accession,
+            report_end,
+        )
 
     def _compact_match(
         self,
@@ -549,7 +689,7 @@ class SecFilingCoverReader:
         evidence = self._evidence
         if isinstance(evidence, str):
             return evidence
-        fields_by_context, _ = evidence
+        fields_by_context, _, _ = evidence
         matches = []
         bound_token_present = False
         for context, fields in fields_by_context.items():

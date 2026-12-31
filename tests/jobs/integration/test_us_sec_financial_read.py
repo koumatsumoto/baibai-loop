@@ -100,6 +100,11 @@ def prior_cover_scope():
 
 
 @pytest.fixture
+def quarter_equity_scope():
+    return None
+
+
+@pytest.fixture
 def originals(
     target,
     annual_columns,
@@ -108,6 +113,7 @@ def originals(
     quarter_registrant_name,
     quarter_operating_subtotal,
     prior_cover_scope,
+    quarter_equity_scope,
 ):
     annual_prior_start, parent_equity = annual_columns
     store = _Store()
@@ -185,6 +191,25 @@ def originals(
         }
         gaap["MinorityInterest"] = {"units": {"USD": [{**current, "val": 15}]}}
 
+    if quarter_equity_scope is not None:
+        gaap = facts["facts"]["us-gaap"]
+        current = gaap["StockholdersEquity"]["units"]["USD"].pop(0)
+        for tag, amount in (
+            ("PreferredStockValue", 0),
+            ("CommonStockValue", 70),
+            ("AccumulatedOtherComprehensiveIncomeLossNetOfTax", -2),
+            ("RetainedEarningsAccumulatedDeficit", 12),
+            ("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", 80),
+        ):
+            if quarter_equity_scope == "component_mismatch" and tag == "CommonStockValue":
+                amount += 1
+            if quarter_equity_scope == "preferred_outstanding" and tag in (
+                "PreferredStockValue",
+                "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+            ):
+                amount += 1
+            gaap[tag] = {"units": {"USD": [{**current, "val": amount}]}}
+
     facts["facts"]["us-gaap"]["OperatingIncomeLoss"] = {
         "units": {
             "USD": [
@@ -234,6 +259,15 @@ def originals(
                 ("y-current", cik, periodic.current_fiscal_start, periodic.report_end, 90),
                 ("y-prior", cik, periodic.prior_fiscal_start, periodic.prior_quarter.end, 70),
             ),
+        )
+    if quarter_equity_scope is not None:
+        cover_capture = cover.parent_equity_capture(
+            cover_capture,
+            cik=cik,
+            end=periodic.report_end,
+            amounts=(1, 70, -2, 12, 81)
+            if quarter_equity_scope == "preferred_outstanding"
+            else (0, 70, -2, 12, 80),
         )
     cover_body = cover_capture.body
 
@@ -438,6 +472,50 @@ def test_native_reuses_only_already_received_prior_primary_scope(
     assert parse.call_count == 1 + int(bool(prior_cover_scope))
 
 
+@pytest.mark.parametrize(
+    "quarter_equity_scope", ["complete", "component_mismatch", "preferred_outstanding"]
+)
+def test_native_parent_equity_scope_recovers_only_exact_same_filing_components(
+    target, originals, quarter_equity_scope, monkeypatch
+):
+    store, _, _, cutoff = originals
+    instrument = "us:alpaca:class-c"
+    with monkeypatch.context() as old:
+        old.setattr(reader, "_NATIVE_REPLAY_SUFFIX", ":recipe:native-fiscal-v51")
+        old.setattr(sec_filing_cover, "_complete_parent_equity_dates", lambda *_: frozenset())
+        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert before is not None
+    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
+    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
+    after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert after is not None
+    assert parse.call_count == 1
+    a = before.operands_by_instrument[instrument]
+    b = after.operands_by_instrument[instrument]
+    assert a.equity is None
+    assert a.annual.amount_usd == 140
+    assert after.sec.by_issuer[sec._CIK] == before.sec.by_issuer[sec._CIK]
+    if quarter_equity_scope == "complete":
+        assert b.equity.amount_usd == 80
+    else:
+        assert b.equity is None
+    assert b == replace(a, equity=b.equity, reference=b.reference)
+    projections = [
+        project_us_listing_financials(
+            instrument,
+            ("XNAS", "GOOG"),
+            price_session=target.price_session,
+            price_ready=False,
+            cutoff=cutoff,
+            sec=result.sec,
+            operands_by_instrument=result.operands_by_instrument,
+        )
+        for result in (before, after)
+    ]
+    assert not projections[0].discovery.admits_research
+    assert projections[1].discovery.admits_research is (quarter_equity_scope == "complete")
+
+
 def test_latest_period_needs_its_own_matching_public_index(target, originals):
     store, period, _, cutoff = originals
     saved = read_sec_intake_current(store)
@@ -528,7 +606,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v51"
+    assert result.reference == bundle + ":recipe:native-fiscal-v52"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -570,7 +648,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v51"
+    assert result.reference == bundle + ":recipe:native-fiscal-v52"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -2069,7 +2147,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v51"
+    assert after.reference == bundle + ":recipe:native-fiscal-v52"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2201,7 +2279,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v51")
+    assert result.reference.endswith(":recipe:native-fiscal-v52")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
