@@ -472,7 +472,12 @@ def test_cash_only_dashboard_keeps_ledger_facts_without_inventing_a_quote_date(t
     ("factor", "kind", "unresolved"),
     [
         (1.0, None, False),
+        (None, None, False),
         (0.8, "3", False),
+        (1.0, "3", False),
+        (None, "3", False),
+        (1.0, "unknown", True),
+        (None, "unknown", True),
         (0.5, "1", True),
         (None, "1", True),
         (0.0, "1", True),
@@ -590,7 +595,17 @@ def test_dashboard_and_current_ledger_bind_the_same_event_identity(
 
 @pytest.mark.parametrize(
     ("kind", "factor", "unmatched"),
-    [("1", 0.5, True), ("1", 0, True), ("1", None, True), (None, 0.5, True), ("3", 0.5, False)],
+    [
+        ("1", 0.5, True),
+        ("1", 0, True),
+        ("1", None, True),
+        (None, 0.5, True),
+        ("unknown", 1.0, True),
+        ("unknown", None, True),
+        ("3", 0.5, False),
+        ("3", None, False),
+        (None, None, False),
+    ],
 )
 def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_split(
     holding_case, tmp_path, mocker, capsys, kind, factor, unmatched

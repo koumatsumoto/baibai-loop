@@ -359,6 +359,8 @@ def test_market_read_failure_is_not_normal_missing_data(tmp_path, operation, sta
         ("2", 2.0, False, False),
         (None, 0.8, False, False),
         ("unknown", 0.8, False, False),
+        ("unknown", 1.0, False, True),
+        ("unknown", None, False, False),
         ("3", None, False, False),
     ],
 )
