@@ -51,7 +51,9 @@ def test_reviewed_and_serving_membership_matches_fixed_source_with_hidden_value(
     assert encode_json(view.model_dump(mode="json")).encode() == public
 
 
-@pytest.mark.parametrize("kind", ["reverse", "duplicate", "market"])
+@pytest.mark.parametrize(
+    "kind", ["reverse", "duplicate", "market", "version_bool", "version_float"]
+)
 def test_reviewed_collection_rejects_noncanonical_membership(kind):
     source, _ = sample()
     obj = json.loads(source)
@@ -59,8 +61,10 @@ def test_reviewed_collection_rejects_noncanonical_membership(kind):
         obj["records"].reverse()
     elif kind == "duplicate":
         obj["records"].append(obj["records"][-1])
-    else:
+    elif kind == "market":
         obj["market"] = "US"
+    else:
+        obj["schema_version"] = True if kind == "version_bool" else 1.0
     with pytest.raises(ValueError, match="reviewed source"):
         read_reviewed_collection(encode_json(obj).encode(), "JP")
 
