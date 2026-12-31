@@ -630,7 +630,7 @@ it('filters by reviewed support without promoting numerical discounts, preserves
     mount(router)
     fixture.toggleSupported!()
     await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('conclusion')).toBe('supported'))
-    expect(mount(router)).toContain('該当する公開レポートはありません。')
+    expect(mount(router)).toContain('支持は0件。「支持のみ」を外すと1件表示されます。')
     expect(click('/opportunities/us', 1)).toBe(true)
     await vi.waitFor(() => expect(router.state.location.pathname).toBe('/opportunities/us'))
     expect(router.state.location.search).toBe('')
@@ -660,5 +660,33 @@ it('keeps pending text and decision filter edits together before the URL transit
     expect(new URLSearchParams(router.state.location.search).has('ticker')).toBe(false)
     expect(settled).toContain('aria-pressed="true"')
     expect(settled).toContain('id="candidate-current"')
+  } finally { router.dispose() }
+})
+
+
+it('distinguishes excluded published reports from no search match without changing the selected detail', async () => {
+  const sameTicker = { ...report, assessment_id: 'alternate', share_class: 'common' }
+  const supported = { ...report, assessment_id: 'support', ticker: '5079', conclusion: 'supported' as const }
+  fixture.view = { ...reportView, items: [report, sameTicker, supported] }
+  const router = makeRouter('/opportunities/jp?ticker=5078&conclusion=supported&assessment=current')
+  try {
+    const filtered = mount(router)
+    expect(filtered).toContain('公開レポート · 0/3件')
+    expect(filtered).toContain('支持は0件。「支持のみ」を外すと2件表示されます。')
+    expect(filtered).not.toContain('該当する公開レポートはありません。')
+    expect(filtered).toContain('5078、普通株（ordinary）の評価詳細')
+    expect(filtered).not.toContain('id="candidate-current"')
+    fixture.toggleSupported!()
+    await vi.waitFor(() => expect(router.state.location.search).toBe('?assessment=current&ticker=5078'))
+    const restored = mount(router)
+    expect(restored).toContain('公開レポート · 2/3件')
+    expect(restored).toContain('id="candidate-current"')
+    expect(restored).toContain('id="candidate-alternate"')
+    expect(restored).not.toContain('支持は0件。')
+    await router.navigate('/opportunities/jp?ticker=5077&conclusion=supported&assessment=current')
+    const missing = mount(router)
+    expect(missing).toContain('該当する公開レポートはありません。')
+    expect(missing).not.toContain('支持は0件。')
+    expect(missing).toContain('5078、普通株（ordinary）の評価詳細')
   } finally { router.dispose() }
 })
