@@ -19,10 +19,13 @@ from pydantic import BaseModel, ConfigDict, JsonValue, model_validator
 from baibai_engine.machine_analysis.generation.contracts import Digest
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
     LakePublishError,
     ObjectMetadataReader,
     ObjectStore,
+    RemoteObject,
     VerifiedObjectReader,
+    ordered_object_heads,
 )
 
 
@@ -134,18 +137,30 @@ def _read(store: ObjectStore, key: str, digest: str, *, after_put: bool = False)
     return value
 
 
-def _retain(
-    store: ObjectStore,
-    kind: str,
-    value: dict[str, Any],
-    directory: Path,
-    contract: FullDayInputContract,
-    *,
-    immediate_full_replay: bool,
-) -> str:
+@dataclass(frozen=True, slots=True)
+class _RetentionObject:
+    key: str
+    digest: str
+    payload: bytes
+
+
+def _prepare_object(
+    kind: str, value: dict[str, Any], contract: FullDayInputContract
+) -> _RetentionObject:
     payload = canonical_json(value).encode()
     digest = hashlib.sha256(payload).hexdigest()
-    key = _key(kind, digest, contract)
+    return _RetentionObject(_key(kind, digest, contract), digest, payload)
+
+
+def _retain(
+    store: ObjectStore,
+    item: _RetentionObject,
+    directory: Path,
+    *,
+    immediate_full_replay: bool,
+    checked_head: tuple[RemoteObject | None] | None = None,
+) -> str:
+    key, digest, payload = item.key, item.digest, item.payload
     cache = _active(store)
     if cache is not None and key in cache.retained:
         return digest
@@ -163,7 +178,7 @@ def _retain(
             cache.remember(key, body)
         present = body is not None
     else:
-        meta = store.head(key)
+        meta = store.head(key) if checked_head is None else checked_head[0]
         if meta is not None and (
             meta.size != len(payload) or meta.metadata.get("sha256") != digest
         ):
@@ -228,9 +243,9 @@ def retain_full_day_input(
             if identity := scope.get(name):
                 block["receipts"][identity] = receipts[identity]
 
-    # Keep one monthly body at a time, including the preview. A matching prior
-    # selection will be fully read to prove reuse or to rebuild; an overlapping
-    # but changed selection need not replay all its months.
+    # Keep monthly serialization incremental. A matching prior selection will
+    # be fully read to prove reuse or to rebuild; an overlapping but changed
+    # selection need not replay all its months.
     def root_value(identities: dict[str, str]) -> dict[str, Any]:
         return _Selection(
             format=contract.selection_format, start=days[0], end=days[-1], months=identities
@@ -248,23 +263,33 @@ def retain_full_day_input(
         )
     with tempfile.TemporaryDirectory(prefix=".full-day-input-") as temporary:
         directory = Path(temporary)
-        identities = {
-            month: _retain(
-                store,
-                "months",
-                block,
-                directory,
-                contract,
-                immediate_full_replay=immediate_full_replay,
-            )
-            for month, block in months.items()
-        }
+        prepared = (
+            (month, _prepare_object("months", block, contract)) for month, block in months.items()
+        )
+        if _active(store) is None and isinstance(store, Boto3R2Store) and store.allows_read_ahead:
+            # With no shared-body replay, only the ordinary HEAD path is needed.
+            # The bounded queue carries the same prepared bytes; PUT/readback and
+            # the root remain ordered on the caller after each verified month.
+            with ordered_object_heads(store, prepared, key=lambda item: item[1].key) as heads:
+                identities = {
+                    month: _retain(
+                        store,
+                        item,
+                        directory,
+                        immediate_full_replay=immediate_full_replay,
+                        checked_head=(meta,),
+                    )
+                    for (month, item), meta in heads
+                }
+        else:
+            identities = {
+                month: _retain(store, item, directory, immediate_full_replay=immediate_full_replay)
+                for month, item in prepared
+            }
         digest = _retain(
             store,
-            "selections",
-            root_value(identities),
+            _prepare_object("selections", root_value(identities), contract),
             directory,
-            contract,
             immediate_full_replay=immediate_full_replay,
         )
     return {

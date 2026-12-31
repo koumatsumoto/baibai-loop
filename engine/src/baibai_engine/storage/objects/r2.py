@@ -10,7 +10,8 @@ import os
 import re
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -210,6 +211,19 @@ class ObjectStore(Protocol):
         if_match: str | None = None,
         if_none_match: bool = False,
     ) -> RemoteObject: ...
+
+
+@contextmanager
+def ordered_object_heads[T](
+    store: ObjectStore, items: Iterable[T], *, key: Callable[[T], str]
+) -> Iterator[Iterator[tuple[T, RemoteObject | None]]]:
+    """Overlap bounded immutable HEADs, in input order; the caller owns writes."""
+
+    def inspect(item: T) -> tuple[T, RemoteObject | None]:
+        return item, store.head(key(item))
+
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        yield workers.map(inspect, items, buffersize=8)
 
 
 class PinnedDownloadStore(ObjectStore, Protocol):
