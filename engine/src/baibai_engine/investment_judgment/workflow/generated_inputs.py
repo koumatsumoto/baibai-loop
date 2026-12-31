@@ -93,14 +93,8 @@ def _reported_forecast_per_field(
     return None
 
 
-def _reported_forecast_period_basis(financial: dict[str, JsonValue]) -> dict[str, object] | None:
-    forecast = financial.get("earnings_forecast_source")
-    if (
-        not isinstance(forecast, dict)
-        or (affected := _reported_forecast_per_field(financial, forecast)) is None
-    ):
-        return None
-    start, end = forecast.get("period_start"), forecast.get("period_end")
+def _nonannual_reported_period(source: dict[str, JsonValue]) -> dict[str, object] | None:
+    start, end = source.get("period_start"), source.get("period_end")
     if not isinstance(start, str) or not isinstance(end, str):
         return None
     try:
@@ -113,10 +107,64 @@ def _reported_forecast_period_basis(financial: dict[str, JsonValue]) -> dict[str
         "period_start": start_day.isoformat(),
         "period_end": end_day.isoformat(),
         "period_days": (end_day - start_day).days + 1,
+    }
+
+
+def _reported_forecast_period_basis(financial: dict[str, JsonValue]) -> dict[str, object] | None:
+    forecast = financial.get("earnings_forecast_source")
+    if (
+        not isinstance(forecast, dict)
+        or (affected := _reported_forecast_per_field(financial, forecast)) is None
+        or (period := _nonannual_reported_period(forecast)) is None
+    ):
+        return None
+    return {
+        **period,
         "affected_ratios": [affected],
         "interpretation": (
             "会社予想の変則決算期間のEPSを分母とした倍率。"
             "12か月の利益倍率ではなく、通常の通期・TTMのPERと直接比較しない。年率換算は行わない。"
+        ),
+    }
+
+
+def _reported_dividend_period_basis(financial: dict[str, JsonValue]) -> dict[str, object] | None:
+    """Keep actual and forecast reported dividend periods separate from the annual label."""
+    periods: dict[str, object] = {}
+    for role in ("actual", "forecast"):
+        source_field = f"dividend_{role}_source"
+        amount_field = f"dps_{role}_annual"
+        source, amount = financial.get(source_field), financial.get(amount_field)
+        if (
+            not isinstance(source, dict)
+            or source.get("basis") != "issuer_dividend"
+            or not (
+                (type(amount) is int and amount >= 0)
+                or (type(amount) is float and isfinite(amount) and amount >= 0)
+            )
+        ):
+            continue
+        if role == "actual":
+            if (
+                financial.get("dividend_actual_basis") != "actual_reported"
+                or source.get("period_type") != "FY"
+            ):
+                continue
+        elif source.get("status") != "confirmed" or source.get("target_basis") != "issuer_dividend":
+            continue
+        if (period := _nonannual_reported_period(source)) is not None:
+            periods[role] = {
+                **period,
+                "reported_field": amount_field,
+                "source_field": source_field,
+            }
+    if not periods:
+        return None
+    return {
+        **periods,
+        "interpretation": (
+            "ここに示す配当実績・会社予想は変則決算期間の報告額。通常の1年分とはしない。"
+            "期間や株式単位の違いを無視した配当比較・年率換算・権利や入金・将来配当の推定は行わない。"
         ),
     }
 
@@ -338,6 +386,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     if isinstance(financial, dict):
         if (period := _reported_forecast_period_basis(financial)) is not None:
             warnings["reported_forecast_period_basis"] = period
+        if (dividends := _reported_dividend_period_basis(financial)) is not None:
+            warnings["reported_dividend_period_basis"] = dividends
         if (filing := reported_balance_filing(financial)) is not None:
             warnings["reported_balance_filing"] = filing
         if (comparison := _reported_cash_balance_comparison(financial)) is not None:
