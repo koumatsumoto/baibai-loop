@@ -31,7 +31,7 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
 from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.time import JST
 
-CAPITAL_ACTION_REVISION = "capital-actions-v4-completed-issue-delta"
+CAPITAL_ACTION_REVISION = "capital-actions-v5-preferred-conversion-table"
 _DATE = r"(20\d{2})年(\d{1,2})月(\d{1,2})日"
 
 if TYPE_CHECKING:
@@ -269,6 +269,96 @@ def _subsequent_conversion(texts: Sequence[str], *, issuer: str | None) -> tuple
     return candidates[0] if len(candidates) == 1 else None
 
 
+_REIWA_DATE = r"令和([1-9][0-9]?)年([0-9]{1,2})月([0-9]{1,2})日"
+
+
+def _reiwa_date(parts: Sequence[str]) -> date:
+    year, month, day = map(int, parts)
+    return date(2018 + year, month, day)
+
+
+def _subsequent_full_preferred_conversion(
+    texts: Sequence[str],
+) -> tuple[int, date, date] | None:
+    """Read the dated H1 full 1:1 conversion table, not a scheduled resolution."""
+    header = texts[0]
+    cover = re.match(
+        r"令和([1-9][0-9]?)年([0-9]{1,2})月期第2四半期\(中間期\)決算短信〔日本基準〕"
+        r"\((?:連結|非連結)\)" + _REIWA_DATE + r"上場会社名(.+?)上場取引所",
+        header,
+    )
+    dates = re.findall(
+        r"第2四半期\(中間期\)の業績\(" + _REIWA_DATE + r"~" + _REIWA_DATE + r"\)",
+        header,
+    )
+    events = [
+        text.split("(重要な後発事象)", 1)[1] for text in texts if "(重要な後発事象)当社は、" in text
+    ]
+    if cover is None or len(dates) != 1 or len(events) != 1:
+        return None
+    event = events[0]
+    accepted = re.match(
+        r"当社は、" + _REIWA_DATE + r"付で当社定款第[0-9]+条に基づき、親会社の[^。]+より"
+        r"優先株式の全部を、1株につき普通株式1株の割合で普通株式に転換する請求を受理しました。",
+        event,
+    )
+    if accepted is None:
+        return None
+    try:
+        start, end = _reiwa_date(dates[0][:3]), _reiwa_date(dates[0][3:])
+        published = _reiwa_date(cover.groups()[2:5])
+        effective = _reiwa_date(accepted.groups())
+    except ValueError:
+        return None
+    if not start <= end < effective < published or any(
+        term in event for term in ("予定", "見込", "未定")
+    ):
+        return None
+    # Independently reported period-end ordinary issued count must reconcile
+    # the delivered shares with the final ordinary total. Treasury is not part
+    # of this witness, and the cancellation's future wording is not execution.
+    issuer = re.escape(cover[6])
+    share_rows = re.findall(
+        r"発行済株式数\(普通株式\)1期末発行済株式数\(自己株式を含む\)"
+        + re.escape(f"{cover[1]}年{cover[2]}月期中間期")
+        + r"("
+        + _ISSUE_SHARES
+        + r")株",
+        "".join(texts),
+    )
+    tables = event.split("2.転換状況")
+    if len(share_rows) != 1 or len(tables) != 2:
+        return None
+    day = re.escape(f"令和{accepted[1]}年{accepted[2]}月{accepted[3]}日")
+    match = re.fullmatch(
+        r"1\.銘柄名:" + issuer + r"(?P<kind>[A-Z]種優先株式)"
+        r"2\.転換請求前の交付株式数:(?P<shares>" + _ISSUE_SHARES + r")株"
+        r"3\.転換請求による転換株式数:(?P=shares)株"
+        r"4\.転換請求前の未転換株式数:(?P=shares)株5\.転換請求後の未転換株式数:0株"
+        r"6\.交付株式数:普通株式(?P=shares)株"
+        r"3\.自己株式\(優先株式\)の消却優先株式の普通株式への転換請求により取得した"
+        r"優先株式の消却を実施いたします。1\.消却する株式の銘柄名:"
+        + issuer
+        + r"(?P=kind)2\.消却する株式数:(?P=shares)株"
+        r"4\.普通株式への転換および自己株式消却後の発行済株式の総数"
+        r"普通株式数(?P<issued>" + _ISSUE_SHARES + r")株(?P=kind)数0株発行済株式総数(?P=issued)株"
+        r"5\.日程転換請求受理日"
+        + day
+        + r"転換実施日"
+        + day
+        + r"自己株式消却日"
+        + day
+        + r"\(転換実施日と同日\)",
+        tables[1],
+    )
+    if match is None:
+        return None
+    issued, shares = (int(match[key].replace(",", "")) for key in ("issued", "shares"))
+    if int(share_rows[0].replace(",", "")) + shares != issued:
+        return None
+    return issued, effective, published
+
+
 def _capital_pdf_texts(content: bytes, *, layout: bool = False) -> list[str]:
     try:
         return [
@@ -296,41 +386,47 @@ def _extract_completed_conversion(
     if not texts:
         return None
     header = texts[0]
+    if not re.search(r"コード(?:番号|:)" + re.escape(ticker) + r"(?:URL|[^0-9A-Z]|$)", header):
+        return None
     match = re.search(_DATE, header)
-    if match is None or not re.search(
-        r"コード(?:番号|:)" + re.escape(ticker) + r"(?:URL|[^0-9A-Z]|$)", header
-    ):
-        return None
-    try:
-        published = date(*(int(part) for part in match.groups()))
-    except ValueError:
-        return None
-    # A later disclosure cannot enter an earlier price date merely because it
-    # describes an earlier effective date. Receipt vintage is checked separately.
-    if published > min(as_of, received_at.astimezone(JST).date()):
-        return None
-    text = "".join(texts)
-    issuers = re.findall(r"上場会社名(.+?)上場取引所", header)
-    subsequent = _subsequent_conversion(texts, issuer=issuers[0] if len(issuers) == 1 else None)
-    same_day = re.findall(
-        r"本日、本株式交付の効力が発生(?:し[、,]|しました[。.]|いたしました[。.])", text
-    )
-    if same_day:
-        values = re.findall(
-            r"本転換の結果、当(?:行|社)普通株式の発行済株式数は([\d,]+)株となり", text
-        )
-        # The overview and results can repeat completion of the same share
-        # delivery. Count final totals, not mentions of that completion.
-        if len(values) != 1 or "重要な後発事象" in text:
+    if match is None:
+        subsequent_full = _subsequent_full_preferred_conversion(texts)
+        if subsequent_full is None:
             return None
-        issued, effective = int(values[0].replace(",", "")), published
-        description = "completed_common_share_conversion_total"
-    elif subsequent is not None:
-        issued, effective = subsequent
+        issued, effective, published = subsequent_full
         description = "completed_post_period_common_share_conversion_total"
     else:
-        return None
-    if issued <= 0 or effective > published:
+        try:
+            published = date(*(int(part) for part in match.groups()))
+        except ValueError:
+            return None
+        text = "".join(texts)
+        issuers = re.findall(r"上場会社名(.+?)上場取引所", header)
+        subsequent = _subsequent_conversion(texts, issuer=issuers[0] if len(issuers) == 1 else None)
+        same_day = re.findall(
+            r"本日、本株式交付の効力が発生(?:し[、,]|しました[。.]|いたしました[。.])", text
+        )
+        if same_day:
+            values = re.findall(
+                r"本転換の結果、当(?:行|社)普通株式の発行済株式数は([\d,]+)株となり", text
+            )
+            # The overview and results can repeat completion of the same share
+            # delivery. Count final totals, not mentions of that completion.
+            if len(values) != 1 or "重要な後発事象" in text:
+                return None
+            issued, effective = int(values[0].replace(",", "")), published
+            description = "completed_common_share_conversion_total"
+        elif subsequent is not None:
+            issued, effective = subsequent
+            description = "completed_post_period_common_share_conversion_total"
+        else:
+            return None
+    # Disclosure-day and actual receipt vintage are separate cutoffs.
+    if (
+        published > min(as_of, received_at.astimezone(JST).date())
+        or issued <= 0
+        or effective > published
+    ):
         return None
     return CapitalAction(
         ticker=ticker,
