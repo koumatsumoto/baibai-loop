@@ -439,10 +439,17 @@ def build_financial_snapshot(
     equity_yen = None
     book_source = None
     if common_equity_row is not None and (
-        bps_row is None
+        (
+            bps_row is None
+            and not any(
+                row.bps is not None or "bps" in row.unresolved_actual_fields for row in summaries
+            )
+        )
         or (
-            _accounting_observation_key(common_equity_row) >= _accounting_observation_key(bps_row)
-            and _reported_equity_matches_bps(historical_capital)
+            bps_row is not None
+            and _accounting_observation_key(common_equity_row)
+            >= _accounting_observation_key(bps_row)
+            and _reported_equity_matches_bps(historical_capital, bps_row, common_equity_row)
         )
     ):
         equity_yen = same_state_equity_yen

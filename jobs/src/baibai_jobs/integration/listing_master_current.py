@@ -15,7 +15,7 @@ from typing import Literal, Protocol
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMarket,
     ObservedListing,
-    refresh_listing_slice,
+    build_jp_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
@@ -133,13 +133,7 @@ def refresh_current_jp_listing_master(
         prior_clock = (prior.slice.session, prior.received_at) if prior is not None else None
         if prior_clock is not None and clock < prior_clock:
             return None
-        updated_slice = refresh_listing_slice(
-            prior.slice if prior is not None else None,
-            market="JP",
-            session=session,
-            observations=rows,
-            complete=complete,
-        )
+        updated_slice = build_jp_listing_slice(session=session, observations=rows)
         replacement = CurrentListingMarket(
             updated_slice, "jquants-equities-master", received_at, len(rows)
         )
