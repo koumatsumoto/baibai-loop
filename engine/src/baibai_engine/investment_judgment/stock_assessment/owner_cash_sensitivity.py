@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal, localcontext
+from fractions import Fraction
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
@@ -148,10 +149,24 @@ class OwnerCashSensitivityInput(_Record):
         if len({case.label for case in self.alternatives}) != len(self.alternatives):
             raise ValueError("alternative labels must be unique")
         if recovery := self.cash_recovery:
-            if self.terms.perpetual_growth_fraction < 0:
-                raise ValueError("cash recovery sensitivity requires nonnegative mature growth")
             if recovery.depressed_annual_owner_cash >= self.terms.next_annual_owner_cash:
                 raise ValueError("depressed cash must be lower than recovered base cash")
+            # The duration comparison assumes a non-increasing value as recovery is delayed.
+            # With negative mature growth, a larger annual C need not yield a larger
+            # perpetuity than flat depressed cash. Compare the exact endpoints, allowing equality.
+            cash, depressed, rate, mature_growth = map(
+                Fraction,
+                (
+                    self.terms.next_annual_owner_cash,
+                    recovery.depressed_annual_owner_cash,
+                    self.terms.terminal_required_return_fraction,
+                    self.terms.perpetual_growth_fraction,
+                ),
+            )
+            if cash * rate < depressed * (rate - mature_growth):
+                raise ValueError(
+                    "recovered cash value must not be below permanent depressed cash value"
+                )
             if len(set(recovery.depressed_years)) != len(recovery.depressed_years):
                 raise ValueError("depressed years must be unique")
         if growth := self.finite_growth:
