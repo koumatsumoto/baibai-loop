@@ -165,6 +165,7 @@ def _financial_input(
             ("CommercialPaper", 0),
             ("RedeemableNoncontrollingInterestEquityCarryingAmount", 187080000),
             ("MinorityInterest", 282546000),
+            ("LongTermDebt", 17),
         ):
             concepts[tag] = {
                 "units": {
@@ -506,6 +507,7 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:CommercialPaper": "0",
         "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount": "187080000",
         "us-gaap:MinorityInterest": "282546000",
+        "us-gaap:LongTermDebt": "17",
     }
     before = reported_issuer_cash_notes(prior_payload)
     after = reported_issuer_cash_notes(payload)

@@ -29,6 +29,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 CASH = "CashAndCashEquivalentsAtCarryingValue"
 DEBT_C = "LongTermDebtCurrent"
 DEBT_NC = "LongTermDebtNoncurrent"
+LONG_TERM_DEBT = "LongTermDebt"
 CURRENT_DEBT = "DebtCurrent"
 CP = "CommercialPaper"
 REDEEMABLE_NCI = "RedeemableNoncontrollingInterestEquityCarryingAmount"
@@ -176,10 +177,35 @@ def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end,
         ),
         # NDSN: newly reported commercial paper with explicit zero in the previous column.
         (date(2026, 10, 31), ((DEBT_C, 36598000, 315000000), (CP, 218500000, 0))),
+        # ADBE-like separate generic long-term debt and current debt.
+        (
+            date(2026, 10, 31),
+            ((CURRENT_DEBT, 1597000000, 0), (LONG_TERM_DEBT, 4766000000, 6210000000)),
+        ),
+        # CSL-like aggregate overlap, and MGM-like equality with the
+        # noncurrent line. Neither establishes disjoint debt components.
+        (
+            date(2026, 10, 31),
+            (
+                (DEBT_C, 5300000, 5300000),
+                (DEBT_NC, 2887400000, 2887400000),
+                (LONG_TERM_DEBT, 2892700000, 2892700000),
+            ),
+        ),
+        (
+            date(2026, 10, 31),
+            ((DEBT_NC, 5668986000, 5668986000), (LONG_TERM_DEBT, 5668986000, 5668986000)),
+        ),
     ],
-    ids=["de-current-aggregate-overlap", "ndsn-commercial-paper"],
+    ids=[
+        "de-current-aggregate-overlap",
+        "ndsn-commercial-paper",
+        "adbe-generic-long-term-debt",
+        "csl-debt-aggregate-overlap",
+        "mgm-debt-noncurrent-overlap",
+    ],
 )
-def test_current_debt_and_commercial_paper_remain_separate_report_end_facts(end, observed):
+def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
     source = _annual(end)
     source = _with_facts(
         source,
@@ -209,7 +235,7 @@ def test_current_debt_and_commercial_paper_remain_separate_report_end_facts(end,
     ]
 
 
-@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI])
+@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, LONG_TERM_DEBT])
 def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
     source = _annual(date(2026, 10, 31))
     source = _with_facts(
