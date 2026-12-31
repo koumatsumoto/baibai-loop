@@ -487,6 +487,18 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         "amount_unit": "JPY",
         "operating_cash_flow": ocf,
     }
+    # 財務CFに別掲の同じ原本・報告範囲の実支払額だけを併記する。
+    nci = amounts.get("financing_noncontrolling_dividends_cash_effect")
+    if (
+        flows["consolidation_basis"] == "consolidated"
+        and (type(nci) is int or (type(nci) is float and isfinite(nci)))
+        and nci <= 0
+    ):
+        basis["financing_noncontrolling_dividends_cash_effect"] = nci
+        period_note += (
+            "非支配株主への配当実支払は財務CFの報告符号のまま併記する。"
+            "以下の部分額には未控除で、親会社普通株主への帰属額や将来の支払額ではない。"
+        )
     # A filing year is not the interim cash-flow interval. Carry the saved source
     # clock and fiscal metadata without borrowing the model/price date.
     fiscal = flows.get("filing_fiscal_period")
