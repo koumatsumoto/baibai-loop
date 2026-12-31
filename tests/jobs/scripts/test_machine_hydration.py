@@ -110,10 +110,18 @@ def test_daily_preflight_gates_economic_but_hydration_only_gates_market_consumer
     assert "workflow_inputs daily-effective" in pull
     assert '<<< "$pulled"' in pull
     assert "PUBLICATION_LEASE_HANDLE" in indexed["pull"][1]["env"]
+    hydrate = indexed["hydrate"][1]["run"].strip()
+    cutover, ordinary = hydrate.split("\nelse\n")
+    assert ordinary.strip() == "jobs/scripts/r2_transfer.sh hydrate-market-for-daily\nfi"
+    assert cutover.startswith('if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then')
+    assert 'cd "$GITHUB_WORKSPACE/.cache/edinet-v42-cutover"' in cutover
     assert (
-        indexed["hydrate"][1]["run"].strip()
-        == "jobs/scripts/r2_transfer.sh hydrate-market-for-daily"
+        "uv run --offline --no-sync python -m baibai_jobs.publication.machine_pull hydrate-daily"
+        in cutover
     )
+    assert '--market "$GITHUB_WORKSPACE/stores/market/market.sqlite"' in cutover
+    assert '--mirror "$GITHUB_WORKSPACE/stores"' in cutover
+    assert '--lease-handle "$PUBLICATION_LEASE_HANDLE"' in cutover
     assert "PUBLICATION_LEASE_HANDLE" in indexed["hydrate"][1]["env"]
     for stage in ("source-integration", "edinet-metrics-acceptance"):
         assert indexed[stage][1]["env"]["EDINET_METRICS_ACCEPTANCE"] == (
