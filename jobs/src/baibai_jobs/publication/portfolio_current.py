@@ -22,12 +22,14 @@ from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
     PinnedDownloadStore,
+    R2Error,
     R2OperationStopped,
 )
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, reject_noncanonical_store_paths
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.objects import (
     LakeObjectCache,
+    LakeObjectRejected,
     LakeObjectSource,
     open_lake_source,
 )
@@ -50,6 +52,20 @@ class PortfolioStore(PinnedDownloadStore, CheckedObjectMetadataReader, Protocol)
 
 class PortfolioListingReadError(Exception):
     """Unlike optional absence, a failed listing pin must stop the output."""
+
+
+def _raise_market_rejection(error: BaseException) -> None:
+    if isinstance(error, R2OperationStopped):
+        raise error
+    if isinstance(error, LakeObjectRejected) or (
+        isinstance(error, R2Error) and error.http_status in {403, 429}
+    ):
+        # A confirmed rejection must cross the dashboard builder's ordinary
+        # ledger-error fallback and stop before any serving output is written.
+        raise R2OperationStopped(
+            "portfolio market read rejected",
+            http_status=error.http_status if isinstance(error, R2Error) else None,
+        ) from None
 
 
 class CurrentPortfolioSource:
@@ -116,6 +132,7 @@ class CurrentPortfolioSource:
                     )
                 )
             except (Exception, R2OperationStopped) as error:
+                _raise_market_rejection(error)
                 # Preserve the former pull-portfolio-market failure behavior:
                 # App-only output plus a failed Market outcome, never a partial
                 # Market or a failed optional listing treated as a success.
@@ -152,6 +169,7 @@ def materialize_current(
                 store = reads.enter_context(closing(Boto3R2Store(bucket=bucket)))
                 source = reads.enter_context(open_lake_source(mirror=mirror, bucket=bucket))
             except (Exception, R2OperationStopped) as error:
+                _raise_market_rejection(error)
                 _LOGGER.warning("portfolio market read failed (%s)", type(error).__name__)
                 dashboard = build_dashboard(DbLedgerSource(app, None), CurrentJpMarketSource())
                 market_failed = True
