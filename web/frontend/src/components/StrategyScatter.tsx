@@ -1,9 +1,11 @@
 import { useId } from 'react'
+import { Link } from 'react-router'
 
 import type { StrategyExperiment, StrategyRow } from '../api/strategy'
 import { formatComparisonFraction, formatPct } from '../lib/format'
-import { STRATEGY_GROUPS, strategyScatterData } from '../lib/strategy-presentation'
+import { STRATEGY_GROUPS, strategyReportHref, strategyScatterData } from '../lib/strategy-presentation'
 import { SvgNumericContent } from './NumericText'
+import { CardDisclosureSummary } from './ui/card'
 
 // A square, zero-centered common scale lets the two return axes be compared.
 // Coordinates are presentation only; the engine owns every condition verdict.
@@ -27,7 +29,7 @@ function Point({ row, x, y }: { row: StrategyRow; x: number; y: number }) {
 }
 
 export function StrategyScatter({ experiment }: { experiment: StrategyExperiment }) {
-  const { points, usualMinimum, recessionMinimum, limit, missing } = strategyScatterData(experiment)
+  const { points, usualMinimum, recessionMinimum, limit, missingRows } = strategyScatterData(experiment)
   const id = useId()
   if (points.length === 0) return <p className="py-3 type-body text-muted-foreground" role="status">通常・景気悪化の両方を確認できる銘柄がありません。</p>
   const x = (value: number) => PLOT.left + PLOT.size * (value + limit) / (2 * limit)
@@ -63,7 +65,17 @@ export function StrategyScatter({ experiment }: { experiment: StrategyExperiment
         })}
         <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-3 border border-dashed border-primary-ink bg-primary-soft" />変更案の適合範囲</span>
       </div>
-      <p className="text-center">両想定を確認 {points.length}/{experiment.rows.length}件{missing > 0 && `（未確認 ${missing}件はグラフに含めない）`}</p>
+      {missingRows.length > 0 ? <details className="text-left">
+        <CardDisclosureSummary>両想定を確認 {points.length}/{experiment.rows.length}件（未確認 {missingRows.length}件はグラフに含めない）{missingRows.length === 1 && `：${missingRows[0].ticker}`}</CardDisclosureSummary>
+        <ul className="grid gap-2 border-t pt-2">
+          {missingRows.map(row => <li className="grid gap-0.5" key={row.assessment_id}>
+            <Link className="inline-flex min-h-11 items-center type-body font-medium underline focus-visible:outline-2 focus-visible:outline-ring" to={strategyReportHref(row, experiment.source.market)}>
+              {row.company_name ? `${row.company_name} · ${row.ticker}` : row.ticker}
+            </Link>
+            <p className="report-prose">{row.usual_return === null && '通常想定は未確認。'}{row.recession_return === null && (row.recession_unavailable_reason ?? '景気悪化想定は未確認。')}</p>
+          </li>)}
+        </ul>
+      </details> : <p className="text-center">両想定を確認 {points.length}/{experiment.rows.length}件</p>}
     </figcaption>
   </figure>
 }
