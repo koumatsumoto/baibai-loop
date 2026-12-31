@@ -61,9 +61,9 @@ def row(**changes):
     )
 
 
-def snapshot(*rows, edinet=None, capital_actions=(), adjustment_events=()):
+def snapshot(*rows, edinet=None, capital_actions=(), adjustment_events=(), price=10.0):
     return build_financial_snapshot(
-        10.0,
+        price,
         rows,
         edinet,
         DEFAULT_TTM_RULES,
@@ -318,6 +318,128 @@ def test_effective_day_capital_reconciles_before_adjusting_for_later_splits(
     else:
         assert financial["book_equity"]["amount_yen"] == 2400
         assert financial["pbr"] == pytest.approx(expected / 2400)
+
+
+@pytest.mark.parametrize(("price", "bps"), [(10, 8), (15, 20), (10, 0), (10, -5)])
+def test_bps_correction_replaces_an_old_agreement_even_if_yen_pair_is_repeated(price, bps):
+    initial = later_capital(bps=13.85, total_assets=6000, equity_to_asset_ratio=0.3)
+    corrected = replace(
+        initial,
+        disclosure_number="bps-correction",
+        disclosed_time="16:00:00",
+        bps=bps,
+        total_assets=None,
+        equity_to_asset_ratio=None,
+    )
+    repeated = replace(initial, disclosure_number="yen-repeat", disclosed_time="16:30:00", bps=None)
+    for result in (
+        snapshot(initial, corrected, repeated, price=price),
+        snapshot(repeated, corrected, initial, price=price),
+        snapshot(replace(initial, bps=None), corrected, repeated, price=price),
+    ):
+        assert result.market_cap == 130 * price
+        assert result.same_state_equity_yen == 1800
+        assert result.same_state_equity_source["disclosure_number"] == "yen-repeat"
+        assert result.book_equity["amount_yen"] == 130 * bps
+        assert result.book_equity["disclosure_number"] == "bps-correction"
+        assert result.book_equity["method"] == "bps_times_reported_period_shares"
+        if bps > 0:
+            assert result.pbr == pytest.approx(price / bps)
+        else:
+            assert result.pbr is None
+
+
+def test_earlier_period_does_not_certify_a_newer_bps_with_incomplete_equity_route():
+    current = later_capital(bps=8)
+    repeated = replace(
+        current,
+        disclosure_number="yen-only",
+        disclosed_time="16:00:00",
+        bps=None,
+        total_assets=6000,
+        equity_to_asset_ratio=0.3,
+    )
+    result = snapshot(row(), current, repeated)
+    assert result.book_equity["disclosure_number"] == "h1-capital"
+    assert result.book_equity["amount_yen"] == 1040
+    assert result.pbr == 1.25
+    assert result.same_state_equity_source["disclosure_number"] == "yen-only"
+
+
+def test_stale_agreement_does_not_certify_changed_equity_until_complete_reconciliation():
+    initial = later_capital(bps=13.85, total_assets=6000, equity_to_asset_ratio=0.3)
+    changed = replace(
+        initial,
+        disclosure_number="assets-correction",
+        disclosed_time="16:00:00",
+        total_assets=5000,
+        bps=None,
+    )
+    result = snapshot(initial, changed)
+    assert result.same_state_equity_yen == 1500
+    assert result.book_equity["disclosure_number"] == "h1-capital"
+    assert result.book_equity["amount_yen"] == pytest.approx(13.85 * 130)
+    reconciled = replace(
+        changed,
+        disclosure_number="complete-correction",
+        disclosed_time="17:00:00",
+        equity_to_asset_ratio=0.52,
+        bps=20,
+    )
+    result = snapshot(initial, changed, reconciled)
+    assert result.book_equity["method"] == "assets_times_equity_ratio"
+    assert result.book_equity["disclosure_number"] == "complete-correction"
+    assert result.book_equity["amount_yen"] == 2600
+    assert result.pbr == 0.5
+
+
+@pytest.mark.parametrize("correction_time", ["16:00:00", None])
+def test_unresolved_same_day_bps_conflict_cannot_be_treated_as_an_omission(correction_time):
+    original = row()
+    correction = replace(
+        original,
+        disclosure_number="correction-a",
+        disclosed_time="16:00:00",
+        total_assets=None,
+        equity_to_asset_ratio=None,
+        bps=5,
+    )
+    conflict = replace(
+        correction, disclosure_number="correction-b", disclosed_time=correction_time, bps=50
+    )
+    for result in (
+        snapshot(original, correction, conflict),
+        snapshot(conflict, correction, original),
+    ):
+        assert result.same_state_equity_yen == 2400
+        assert result.same_state_equity_source["disclosure_number"] == "q1"
+        assert result.market_cap == 800
+        assert result.book_equity is None
+        assert result.pbr is None
+
+
+@pytest.mark.parametrize(
+    "document_type",
+    ["2QFinancialStatements_NonConsolidated_JP", "2QFinancialStatements_Consolidated_IFRS"],
+)
+def test_earlier_bps_agreement_does_not_certify_equity_of_a_different_reporting_basis(
+    document_type,
+):
+    current = later_capital(
+        document_type=document_type, total_assets=6000, equity_to_asset_ratio=0.6
+    )
+    result = snapshot(row(), current)
+    assert result.same_state_equity_source["disclosure_number"] == "h1-capital"
+    assert result.book_equity["disclosure_number"] == "q1"
+    assert result.book_equity["amount_yen"] == 2400
+    assert result.pbr == pytest.approx(1300 / 2400)
+
+
+def test_reported_precision_can_reconcile_small_equity_ratios():
+    result = snapshot(row(total_assets=1_000_000, equity_to_asset_ratio=0.001, bps=7.5))
+    assert result.book_equity["method"] == "assets_times_equity_ratio"
+    assert result.book_equity["amount_yen"] == 1000
+    assert result.pbr == 0.8
 
 
 def test_same_effective_day_issued_mismatch_prevents_bps_book_despite_later_valid_cap():
