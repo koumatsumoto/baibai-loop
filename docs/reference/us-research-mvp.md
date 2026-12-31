@@ -38,7 +38,7 @@ SECのCIKは発行体の識別子で、株式クラスは特定しない。日�
 買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。現金と株数の変化を終価にどう反映したかを示す。保有を続ける株主への分配に買戻し額を加えない。
 集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
 
-固定した選抜で銘柄だけを探すときは、`selection-context --market US --scope discover_new --request "selected US listing" --discovery-question universe --screening-selection-id "$SELECTION_ID" --ticker "$TICKER"` を使う。複数のティッカーは `--ticker` を繰り返す。同じ記号で主上場市場が異なる行も別に出るので、原典と合う `primary_mic` の `instrument_id` を読む。探索候補に入れ直したり、無調整の終値を読み出したりする操作ではない。
+固定した選抜で銘柄だけを探すときは、`selection-context --market US --scope discover_new --request "selected US listing" --discovery-question universe --screening-selection-id "$SELECTION_ID" --ticker "$TICKER"` を使う。複数のティッカーは `--ticker` を繰り返す。同じ記号で主上場市場が異なる行も別に出るので、原典と合う `primary_mic` の `instrument_id` を読む。銘柄指定時の `outside_universe` は、固定選抜に完全一致する記号の行がない指定。入力欠測・上場廃止・銘柄や株式クラスの置換を示すものではない。探索候補に入れ直したり、無調整の終値を読み出したりする操作ではない。
 
 金利・信用・需要を調べるときは、US世代の株価・ETF観測とは別に、[固定公開版](../../jobs/OPERATIONS.md#fixed-release-read)のJP世代が保持する日米・世界の[経済Reading](model-observations.md#reading)を一度読む。 `JP_GENERATION_ID` はその公開版のJP世代、`PINNED_RUNS` は照合済みRunsの作業コピー。
 

@@ -269,6 +269,11 @@ def _read_page(
             ),
             **({"reported_cash_inspection_scope": cash_scope} if cash_scope is not None else {}),
             "subject_count": len(matched),
+            **(
+                {"outside_universe": sorted(inspection_symbols - {row.symbol for row in matched})}
+                if inspection_symbols
+                else {}
+            ),
             "subjects": [
                 {
                     **row.model_dump(mode="json"),
