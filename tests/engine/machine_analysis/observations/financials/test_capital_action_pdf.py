@@ -403,3 +403,162 @@ def test_completed_classification_extracts_pages_once(monkeypatch):
     )
     assert isinstance(value, subject.CompletedOrdinaryIssueDelta)
     assert count == 1
+
+
+# Selected exact wording of the completed 6086 issuer notice and the signed
+# joint legal-post forms of 2689 and 6533. Actual PDF bytes are independently
+# checked at the source handoff, not embedded in this text fixture.
+EXCHANGE_NOTICE = (
+    "2026年12月1日株式交換の完了、商号変更及び新コーポレートロゴの決定"
+    "本日2026年12月1日を効力発生日として、当社を会社法767条の定める"
+    "「発行済株式の全部を取得する株式会社」(株式交換完全親会社)、株式会社三機サービスを"
+    "会社法768条第1項第1号の定める「株式交換をする株式会社」(株式交換完全子会社)"
+    "とする株式交換(以下「本株式交換」といいます。)を完了いたしました。"
+    "新たに株式会社三機サービスを連結子会社とし、3社を中核事業会社とする新たなグループ体制へ移行いたしました。"
+    "会社名三機シンメンテホールディングス株式会社代表者名代表取締役社長(コード番号:6086東証グロース)"
+)
+EXCHANGE_URL = "https://www2.jpx.co.jp/disc/60860/140120261201589271.pdf"
+EXCHANGE_CLOCK = datetime(2026, 12, 31, 4, 29, 41, 815443, tzinfo=UTC)
+
+
+def exchange_post(*, orchestra=False):
+    if orchestra:
+        parent, child = "株式会社OrchestraHoldings", "株式会社SharingInnovations"
+        p, c = "OrchestraHoldings", "SharingInnovations"
+        day, n = "2026年11月30日", "510,790"
+        quantity = f"{p}が割当交付した普通株式の数の合計は{n}株です。"
+        url = "https://www2.jpx.co.jp/disc/65330/140120261124585467.pdf"
+        ticker = "6533"
+        roles = f"{p}を株式交換完全親会社とし、{c}を株式交換完全子会社"
+    else:
+        parent, child = "オルバディーブイエックスヘルスケア株式会社", "ディーブイエックス株式会社"
+        p, c = "オルバ", "ディーブイエックス"
+        day, n = "2026年9月1日", "4,403,178"
+        quantity = f"{p}が割当交付した普通株式の総数は{n}株です。"
+        url = "https://www2.jpx.co.jp/disc/26890/140120260831528400.pdf"
+        ticker = "2689"
+        roles = f"{p}を株式交換完全親会社、{c}を株式交換完全子会社"
+    return (
+        [
+            f"株式交換に関する事後開示書類(会社法第791条第1項第2号){day}{parent}{child}",
+            (
+                f"{parent}(以下「{p}」といいます。)及び{child}(以下「{c}」といいます。)"
+                f"は、株式交換契約に基づき、{day}を効力発生日として、{roles}"
+                "とする株式交換(以下「本株式交換」といいます。)を行いました。"
+                f"本株式交換が効力を生じた日(会社法施行規則第190条第1号){day}"
+            ),
+            quantity,
+        ],
+        url,
+        ticker,
+        parent,
+        int(n.replace(",", "")),
+    )
+
+
+def test_completed_exchange_observes_legal_boundary_not_share_quantity(monkeypatch):
+    monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _: [EXCHANGE_NOTICE])
+    action = subject.extract_capital_action_observation(
+        b"%PDF-synthetic",
+        source_url=EXCHANGE_URL,
+        received_at=EXCHANGE_CLOCK,
+        as_of=EXCHANGE_CLOCK.date(),
+        known_at=EXCHANGE_CLOCK,
+    )
+    assert isinstance(action, subject.CompletedStockExchange)
+    assert action.effective_date == date(2026, 12, 1)
+    assert action.published_on == date(2026, 12, 1)
+    assert action.new_consolidation is True
+    assert action.ordinary_shares_delivered is None
+    assert not hasattr(action, "issued_shares")
+    assert (
+        subject.extract_capital_action_observation(
+            b"%PDF-synthetic",
+            source_url=EXCHANGE_URL,
+            received_at=EXCHANGE_CLOCK,
+            as_of=EXCHANGE_CLOCK.date(),
+            known_at=EXCHANGE_CLOCK.replace(day=30),
+        )
+        is None
+    )
+    assert (
+        subject.extract_capital_action_observation(
+            b"%PDF-synthetic",
+            source_url=EXCHANGE_URL,
+            received_at=EXCHANGE_CLOCK,
+            as_of=date(2026, 11, 30),
+            known_at=EXCHANGE_CLOCK,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        ("株式交換の完了", "株式交換契約の締結"),
+        ("を完了いたしました。", "を予定しています。"),
+        ("本日2026年12月1日", "本日2026年12月2日"),
+        ("コード番号:6086", "コード番号:6044"),
+    ],
+)
+def test_exchange_notice_not_completed_by_title_date_or_other_issuer(monkeypatch, replacement):
+    monkeypatch.setattr(
+        subject, "_capital_pdf_texts", lambda _: [EXCHANGE_NOTICE.replace(*replacement)]
+    )
+    assert (
+        subject.extract_capital_action_observation(
+            b"%PDF-synthetic",
+            source_url=EXCHANGE_URL,
+            received_at=EXCHANGE_CLOCK,
+            as_of=EXCHANGE_CLOCK.date(),
+            known_at=EXCHANGE_CLOCK,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("orchestra", [False, True])
+def test_joint_legal_post_requires_exact_parent_identity_and_keeps_delivered_only(
+    tmp_path, monkeypatch, orchestra
+):
+    texts, url, ticker, parent, delivered = exchange_post(orchestra=orchestra)
+    monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _: texts)
+    action = subject.extract_capital_action_observation(
+        b"%PDF-synthetic",
+        source_url=url,
+        received_at=EXCHANGE_CLOCK,
+        as_of=EXCHANGE_CLOCK.date(),
+        known_at=EXCHANGE_CLOCK,
+    )
+    assert isinstance(action, subject.CompletedStockExchange)
+    assert action.ordinary_shares_delivered == delivered
+    assert action.new_consolidation is None
+    assert not hasattr(action, "issued_shares")
+    resource = "pdf:" + action.disclosure_number
+    with closing(open_connection(tmp_path / "joint-market.sqlite")) as conn, conn:
+        bundle = create_bundle(
+            conn, "capital_actions", EXCHANGE_CLOCK.date(), EXCHANGE_CLOCK, ((resource, url),)
+        )
+        retain_bundle_response(
+            conn,
+            bundle,
+            resource,
+            JPXResponse(url, EXCHANGE_CLOCK, "application/pdf", b"%PDF-synthetic"),
+        )
+        complete_bundle(conn, bundle)
+        for names in (None, {ticker: action.child_legal_name}):
+            assert not subject.read_capital_action_observations(
+                conn,
+                as_of=EXCHANGE_CLOCK.date(),
+                tickers=[ticker],
+                known_at=EXCHANGE_CLOCK,
+                issuer_names=names,
+            ).completed
+        assert subject.read_capital_action_observations(
+            conn,
+            as_of=EXCHANGE_CLOCK.date(),
+            tickers=[ticker],
+            known_at=EXCHANGE_CLOCK,
+            issuer_names={ticker: parent.removeprefix("株式会社").removesuffix("株式会社")},
+        ).completed[ticker] == (action,)

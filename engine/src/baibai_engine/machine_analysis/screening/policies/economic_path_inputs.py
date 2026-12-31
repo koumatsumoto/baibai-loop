@@ -97,6 +97,7 @@ def project_economic_coordinates(
                 "missing_capital_basis",
                 "indeterminate_treasury_after_later_issued_observation",
                 "indeterminate_treasury_after_capital_action",
+                "post_exchange_ordinary_attribution_unobserved",
             }
             and earnings_read.shares_ex_treasury is None
             and earnings_read.market_cap_yen is None
@@ -119,6 +120,9 @@ def project_economic_coordinates(
             else price_input_reason
         )
 
+    scope_on = earnings_read.consolidation_scope_boundary_on if earnings_read else None
+    scope_reason = earnings_read.consolidation_scope_reason if earnings_read else None
+    exchange_on = earnings_read.stock_exchange_effective_on if earnings_read else None
     anchor = growth.latest_period
     annual = growth.observation(anchor, "annual_ttm")
     full_fy = growth.latest_full_fy
@@ -127,6 +131,27 @@ def project_economic_coordinates(
     if use_full_fy:
         annual = full_fy
     quarter = growth.observation(anchor, "quarter")
+    if scope_on is not None and (
+        annual is None
+        or annual.period_start < scope_on
+        or (earnings_read is not None and earnings_read.unavailable_reason == scope_reason)
+    ):
+        # Independent exact post-boundary annual reported cash is usable even
+        # when the growth/earnings coordinates are not. It must still pass
+        # the saved yield, cap, period, and receipt checks.
+        if reported_cash_cutoff is not None:
+            cash, _ = _reported_cash_coordinate(
+                financial,
+                sector=sector,
+                cap=cap,
+                as_of=as_of,
+                cutoff=reported_cash_cutoff,
+                price_review=None,
+                scope_on=scope_on,
+            )
+            if cash is not None:
+                return [cash], scope_reason
+        return [], scope_reason
     # 保存した回顧Growth自体は変更せず、価格座標の根拠だけ基準日で確かめる。
     cutoff = as_of
 
@@ -157,7 +182,11 @@ def project_economic_coordinates(
         )
         income_aligned = annual is not None and annual.statement_basis == "consolidated"
         profit = metric_value(annual, "parent_profit", disclosed_by=as_of)
-        profit_yield = _ratio(profit, cap)
+        profit_yield = (
+            _ratio(profit, cap)
+            if exchange_on is None or (annual is not None and annual.period_start >= exchange_on)
+            else None
+        )
     else:
         adverse = False
         income_aligned = (
@@ -193,9 +222,16 @@ def project_economic_coordinates(
             )
 
     # 既知の四半期悪化を、もう一つの指標の欠測や好調な年次で隠さない。
-    quarter_changes = {
-        metric: _change(growth, quarter, metric, disclosed_by=cutoff) for metric in _PATH_METRICS
-    }
+    def relevant_change(observation: Observation | None, metric: Metric) -> dict[str, JsonValue]:
+        change = _change(growth, observation, metric, disclosed_by=cutoff)
+        if scope_on is not None and any(
+            (day := _date(change.get(key))) is None or day < scope_on
+            for key in ("from_start", "to_start")
+        ):
+            return {"reason": scope_reason}
+        return change
+
+    quarter_changes = {metric: relevant_change(quarter, metric) for metric in _PATH_METRICS}
     quarter_issues = {
         metric: _unconfirmed_quarter_source(growth, quarter, metric, as_of=as_of)
         or _comparison_cutoff_issue(quarter_changes[metric])
@@ -221,9 +257,7 @@ def project_economic_coordinates(
     for variant in ("quarter", annual_variant):
         if variant == expansion_variant and expansion_issue is None:
             sale_change = (
-                quarter_sales
-                if variant == "quarter"
-                else _change(growth, annual, "sales", disclosed_by=cutoff)
+                quarter_sales if variant == "quarter" else relevant_change(annual, "sales")
             )
             if sale_change.get("reason") == _COMPARISON_AFTER_AS_OF:
                 expansion_issue = _AFTER_AS_OF
@@ -247,10 +281,7 @@ def project_economic_coordinates(
         if variant == recovery_variant and recovery_issue is None:
             changes = quarter_changes
             if variant != "quarter":
-                changes = {
-                    metric: _change(growth, annual, metric, disclosed_by=cutoff)
-                    for metric in _RECOVERY_METRICS
-                }
+                changes = {metric: relevant_change(annual, metric) for metric in _RECOVERY_METRICS}
                 recovery = _recovery_pair(changes)
             if any(change.get("reason") == _COMPARISON_AFTER_AS_OF for change in changes.values()):
                 recovery_issue = _AFTER_AS_OF
@@ -316,6 +347,7 @@ def project_economic_coordinates(
             as_of=as_of,
             cutoff=reported_cash_cutoff,
             price_review=independent_price_reason if review_independent_price_gap else None,
+            scope_on=scope_on,
         )
         if cash is not None:
             coordinates.append(cash)
@@ -331,6 +363,7 @@ def _reported_cash_coordinate(
     as_of: date,
     cutoff: datetime,
     price_review: str | None,
+    scope_on: date | None = None,
 ) -> tuple[EconomicCoordinate | None, str | None]:
     """同じ年次の設備取得後報告CF。持続的な普通株主CFではない。"""
     flows = _object(financial.get("edinet_reported_flows"))
@@ -352,6 +385,7 @@ def _reported_cash_coordinate(
         or not doc_id
         or flows.get("source_doc_id") != doc_id
         or start is None
+        or (scope_on is not None and start < scope_on)
         or end is None
         or end > as_of
         or not is_annual_period(start, end)

@@ -1,8 +1,14 @@
 """資本異動後の自己株未確認は事業否定ではなく、既存の入力確認へ残す。"""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
+from tests.engine.machine_analysis.screening.test_economic_path_inputs import (
+    _reported_cash_payload,
+    active,
+    project,
+)
 from tests.engine.machine_analysis.screening.test_financial_input_review import (
     case,
     current,
@@ -23,6 +29,7 @@ from baibai_engine.machine_analysis.models.company_growth.models import InputRel
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CapitalAction,
     CompletedOrdinaryIssueDelta,
+    CompletedStockExchange,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
@@ -98,7 +105,7 @@ def test_complete_share_basis_does_not_stay_in_input_review(expansion):
     assert not any(k.startswith("financial:") for k in after["missing"])
 
 
-def native_generation(*, completed_action, delta=False):
+def native_generation(*, completed_action, delta=False, exchange=None, company_documents=None):
     action = CapitalAction(
         ticker="1001",
         issued_shares=130,
@@ -122,6 +129,8 @@ def native_generation(*, completed_action, delta=False):
             source_sha256=action.source_sha256,
             disclosure_number=action.disclosure_number,
         )
+    if exchange is not None:
+        action = exchange
     release = InputRelease(release_id="capital-review-fixture", manifest_sha256="b" * 64)
     return materialize_generation(
         generate_models(
@@ -140,7 +149,9 @@ def native_generation(*, completed_action, delta=False):
             companies=(
                 CompanyModelInputs(
                     ticker="1001",
-                    financial_documents=documents(),
+                    financial_documents=documents()
+                    if company_documents is None
+                    else company_documents,
                     adjusted_bars=(PriceBar(AS_OF, 10.0, None),),
                     adjustment_events=(),
                     sector="情報・通信業",
@@ -194,3 +205,165 @@ def test_normal_generation_exposes_delta_source_without_inventing_new_basis():
     assert source["paid_on"] == "2025-07-01"
     assert source["source_period_end"] == "2025-03-31"
     assert "issued_shares" not in source
+
+
+def completed_exchange(*, effective, new_group):
+    return CompletedStockExchange(
+        ticker="1001",
+        effective_date=effective,
+        received_at=datetime(2025, 8, 20, tzinfo=UTC),
+        source_url="https://example.invalid/synthetic",
+        source_sha256="a" * 64,
+        disclosure_number="synthetic-completed-stock-exchange",
+        published_on=effective,
+        parent_legal_name="親株式会社",
+        child_legal_name="子株式会社",
+        ordinary_shares_delivered=30,
+        new_consolidation=new_group,
+        description="completed_stock_exchange_notice"
+        if new_group
+        else "completed_stock_exchange_legal_post",
+    )
+
+
+def positive_growth_documents():
+    rows = []
+    for row in documents(prior_quarter=True):
+        edits = {"equity": 800.0, "total_assets": 2000.0, "equity_to_asset_ratio": 0.4}
+        if row.fiscal_period == "1Q" and row.period_end == date(2024, 6, 30):
+            edits.update(sales=300.0, operating_profit=45.0, profit=30.0)
+        rows.append(replace(row, **edits))
+    return rows
+
+
+@pytest.mark.parametrize("observed_scope_flag", [False, True])
+def test_exchange_keeps_real_price_and_history_but_not_old_scope_growth_or_ratios(
+    observed_scope_flag,
+):
+    rows = positive_growth_documents()
+    effective = date(2025, 5, 1) if observed_scope_flag else date(2025, 7, 1)
+    if observed_scope_flag:
+        # Post-event reporting of an actual new capital pair, with the filing's
+        # explicit changed-consolidation flag. Annual operands still belong to
+        # the old group, as in the 2689 balance-only first consolidation.
+        rows = [
+            replace(
+                row,
+                shares_outstanding=140.0,
+                treasury_shares=20.0,
+                document_payload='{"SigChgInC":"true"}',
+            )
+            if row.period_end == date(2025, 6, 30)
+            else row
+            for row in rows
+        ]
+    action = completed_exchange(
+        effective=effective, new_group=None if observed_scope_flag else True
+    )
+    control = native_generation(completed_action=False, company_documents=rows)
+    fixed = native_generation(completed_action=True, exchange=action, company_documents=rows)
+    before = project_discovery_row("1001", models=control.models, metadata=control)
+    after = project_discovery_row("1001", models=fixed.models, metadata=fixed)
+    assert before["financial_state"] == "research_candidate"
+    assert after["financial_state"] == "input_unresolved"
+    assert after["screening_lane"] == "input_review"
+    assert after["matched_paths"] == {"financial": [], "growth": []}
+    assert after["coordinates"] == []
+    assert "financial:post_combination_scope_unobserved" in after["missing"]
+    assert after["price"] == before["price"]
+    assert after["price_ready"] == before["price_ready"]
+    assert fixed.result("company_growth", "1001") == control.result("company_growth", "1001")
+    cf = fixed.result("company_financials", "1001").payload
+    baseline = control.result("company_financials", "1001").payload
+    assert cf["earnings_price"]["profit_ttm_yen"] == baseline["earnings_price"]["profit_ttm_yen"]
+    assert cf["earnings_price"]["earnings_yield"] is None
+    assert cf["financial"]["per_trailing"] is None
+    assert cf["financial"]["p_s"] is None
+    assert cf["financial"]["sales_ttm"] == baseline["financial"]["sales_ttm"]
+    if observed_scope_flag:
+        assert cf["earnings_price"]["market_cap_yen"] == 1200.0
+        assert cf["financial"]["pbr"] is not None
+    else:
+        assert cf["earnings_price"]["market_cap_yen"] is None
+
+
+def test_existing_consolidated_exchange_does_not_invent_new_operating_scope():
+    rows = positive_growth_documents()
+    action = completed_exchange(effective=date(2025, 5, 1), new_group=False)
+    # Explicit prior group witness is not overridden by an unrelated native
+    # change flag within the interval.
+    rows = [
+        replace(row, document_payload='{"SigChgInC":"true"}')
+        if row.period_end == date(2025, 6, 30)
+        else row
+        for row in rows
+    ]
+    control = native_generation(completed_action=False, company_documents=rows)
+    fixed = native_generation(completed_action=True, exchange=action, company_documents=rows)
+    before = project_discovery_row("1001", models=control.models, metadata=control)
+    after = project_discovery_row("1001", models=fixed.models, metadata=fixed)
+    assert after["financial_state"] == before["financial_state"] == "research_candidate"
+    cf = fixed.result("company_financials", "1001").payload
+    assert (
+        cf["earnings_price"]["unavailable_reason"]
+        == "post_exchange_ordinary_attribution_unobserved"
+    )
+    assert cf["earnings_price"]["market_cap_yen"] == 800.0
+    assert cf["earnings_price"]["earnings_yield"] is None
+    assert cf["financial"]["per_trailing"] is None
+    assert "consolidation_scope_boundary_on" not in cf["earnings_price"]
+    assert cf["financial"]["p_s"] is not None
+    assert "financial:post_exchange_ordinary_attribution_unobserved" in after["missing"]
+
+
+def test_legal_completion_without_prior_group_witness_is_not_known_existing_scope():
+    rows = positive_growth_documents()
+    action = completed_exchange(effective=date(2025, 5, 1), new_group=None)
+    control = native_generation(completed_action=False, company_documents=rows)
+    fixed = native_generation(completed_action=True, exchange=action, company_documents=rows)
+    row = project_discovery_row("1001", models=fixed.models, metadata=fixed)
+    cf = fixed.result("company_financials", "1001").payload
+    assert row["financial_state"] == "input_unresolved"
+    assert row["coordinates"] == []
+    assert "financial:post_exchange_consolidation_scope_unconfirmed" in row["missing"]
+    assert cf["earnings_price"]["market_cap_yen"] == 800.0
+    assert (
+        cf["earnings_price"]["unavailable_reason"]
+        == "post_exchange_consolidation_scope_unconfirmed"
+    )
+    assert cf["financial"]["p_s"] is None
+    assert fixed.result("company_growth", "1001") == control.result("company_growth", "1001")
+
+
+def test_complete_post_exchange_scope_and_comparators_recover_current_paths():
+    rows = positive_growth_documents()
+    action = completed_exchange(effective=date(2022, 6, 30), new_group=True)
+    control = native_generation(completed_action=False, company_documents=rows)
+    fixed = native_generation(completed_action=True, exchange=action, company_documents=rows)
+    before = project_discovery_row("1001", models=control.models, metadata=control)
+    after = project_discovery_row("1001", models=fixed.models, metadata=fixed)
+    assert after["financial_state"] == before["financial_state"] == "research_candidate"
+    assert after["coordinates"] == before["coordinates"]
+    assert after["matched_paths"] == before["matched_paths"]
+    assert after["missing"] == before["missing"]
+
+
+def test_verified_post_scope_annual_cash_does_not_require_current_growth_or_profit():
+    data = _reported_cash_payload()
+    coordinate = active(project(data), "reported_cash_generation")
+    assert coordinate is not None
+    data.pop("company_growth")
+    data["company_financials"]["earnings_price"].update(
+        earnings_yield=None,
+        profit_ttm_yen=None,
+        profit_components=[],
+        unavailable_reason="post_combination_scope_unobserved",
+        stock_exchange_effective_on="2024-12-31",
+        consolidation_scope_boundary_on="2025-01-01",
+        consolidation_scope_reason="post_combination_scope_unobserved",
+    )
+    row = project(data)
+    assert row["coordinates"] == [coordinate]
+    assert row["matched_paths"]["financial"] == ["reported_cash_generation"]
+    data["company_financials"]["earnings_price"]["consolidation_scope_boundary_on"] = "2025-02-01"
+    assert project(data)["coordinates"] == []

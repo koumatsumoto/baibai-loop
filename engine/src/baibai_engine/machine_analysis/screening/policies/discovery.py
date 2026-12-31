@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from datetime import date
 from typing import cast
 
 from pydantic import JsonValue
@@ -92,8 +93,16 @@ def project_discovery_row(
         source.get("technical_analysis", {}), market, as_of=metadata.as_of
     )
     # 財務による独立発見をTAの合否・欠測で止めない。
+    earnings = _object(financial.get("earnings_price"))
+    scope_value = _text(earnings.get("consolidation_scope_boundary_on"))
+    scope_reason = _text(earnings.get("consolidation_scope_reason"))
+    scope_on = date.fromisoformat(scope_value) if scope_value is not None else None
     gate, path_growth = read_growth_discovery(
-        ticker, source.get("company_growth"), as_of=metadata.as_of
+        ticker,
+        source.get("company_growth"),
+        as_of=metadata.as_of,
+        scope_on=scope_on,
+        scope_reason=scope_reason,
     )
     master = _object(market.get("master"))
     sector = sector_33_peer_key(master.get("sector_33"))
@@ -111,7 +120,6 @@ def project_discovery_row(
     price = _object(market.get("price"))
     close = price.get("close")
     amount = close if isinstance(close, (int, float)) and not isinstance(close, bool) else None
-    earnings = _object(financial.get("earnings_price"))
     book = _object(financial.get("financial")).get("book_equity")
     actions = financial.get("capital_action_evidence")
     adjustments = earnings.get("share_basis_adjustments")
@@ -123,6 +131,10 @@ def project_discovery_row(
         and not any(path != REPORTED_CASH_GENERATION for path in f_routes)
         else None
     )
+    if scope_on is not None and scope_reason in gate.missing:
+        financial_gap = scope_reason
+    if earnings.get("unavailable_reason") == "post_exchange_ordinary_attribution_unobserved":
+        financial_gap = "post_exchange_ordinary_attribution_unobserved"
     missing = {"growth:" + item for item in gate.missing}
     if technical.expected_session_no_trade:
         missing.add("price:no_trade")
