@@ -21,9 +21,9 @@ from baibai_engine.storage.sqlite.read import connect_read_only
 from baibai_jobs.integration.us_history_current import CurrentSplitArchive
 from baibai_jobs.integration.us_history_projection import (
     _activity,
-    _write_projection,
     read_archive_marks,
 )
+from baibai_jobs.integration.us_history_seed import _write_projection
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,

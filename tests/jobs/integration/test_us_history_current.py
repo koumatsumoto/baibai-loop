@@ -33,9 +33,9 @@ from baibai_jobs.integration.us_history_current import (
 from baibai_jobs.integration.us_history_projection import (
     ArchiveActivity,
     ArchiveMark,
-    _write_projection,
     advance_current_history,
 )
+from baibai_jobs.integration.us_history_seed import _write_projection
 from baibai_jobs.integration.us_sec_prepared import (
     PreparedUSFinancialPin,
     prepare_us_financial,
