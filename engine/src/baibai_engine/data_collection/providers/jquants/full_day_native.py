@@ -315,8 +315,17 @@ def prefetch_fixed_packs(
             if last is not None and digest == last[0]:
                 return last[1]
             # Refill only after the caller has successfully consumed the previous pack.
-            # A refused/corrupt pack cannot schedule work beyond its existing lookahead.
-            while len(pending) < width and (next_digest := next(order, None)) is not None:
+            # An already completed failure anywhere in the pending window stops
+            # admission, but the leftmost Future still owns ordered error delivery.
+            while len(pending) < width:
+                if any(
+                    future.done() and (future.cancelled() or future.exception() is not None)
+                    for _, future in pending
+                ):
+                    break
+                next_digest = next(order, None)
+                if next_digest is None:
+                    break
                 future = pool.submit(
                     _verified_pack, store, contract, next_digest, max_bytes=max_bytes
                 )
