@@ -6324,6 +6324,127 @@ def test_investment_in_capital_conflicts_do_not_infer_an_amount_or_erase_other_r
     assert result["arithmetic_fcf"] == 115
 
 
+_LONG_TERM_PREPAID_EXPENSES = "jppfs_cor:PurchaseOfLongTermPrepaidExpensesInvCF"
+_LONG_TERM_PREPAID_KIND = "long_term_prepaid_expenses_purchase"
+
+
+def test_369a_annual_long_term_prepayments_are_separate_reported_period_facts(
+    tmp_path, monkeypatch
+):
+    # Retained S100ZK71 standalone JPY reported amounts; other statement
+    # metadata and core cash inputs are fixture values.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    current = "CurrentYearDuration_NonConsolidatedMember"
+    prior = "Prior1YearDuration_NonConsolidatedMember"
+    concept = _LONG_TERM_PREPAID_EXPENSES
+    raw = body(
+        True,
+        standard="Japan GAAP",
+        basis="non_consolidated",
+        deis={
+            "SecurityCode": "369A0",
+            "CurrentFiscalYearStartDate": "2025-09-01",
+            "CurrentFiscalYearEndDate": "2026-08-31",
+            "PreviousFiscalYearStartDate": "2024-09-01",
+            "PreviousFiscalYearEndDate": "2025-08-31",
+        },
+        extra_rows=[
+            (concept, current, "JPY", "-809849000"),
+            (concept, prior, "JPY", "-817062000"),
+            (concept, "CurrentYearDuration", "JPY", "-999"),
+            (concept, "CurrentYearInstant_NonConsolidatedMember", "JPY", "-999"),
+            (concept.replace("jppfs_cor:", "issuer:"), current, "JPY", "-999"),
+            ("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", prior, "JPY", "50"),
+        ],
+    )
+    original = NativeArchive.from_response("S100ZK71", 5, EdinetResponse(AT, raw))
+    archives = native.publish([original])
+
+    def read():
+        return owner.read_annual_cash_research(
+            "369A",
+            archives,
+            doc_id=original.metadata.doc_id,
+            submitted_at=datetime(2026, 11, 26, tzinfo=UTC),
+            expected_period=(date(2025, 9, 1), date(2026, 8, 31)),
+            basis="non_consolidated",
+            cutoff=AT,
+        )
+
+    result = read()
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    for name, context, amount in (
+        ("period", current, -809_849_000),
+        ("comparative_annual", prior, -817_062_000),
+    ):
+        assert result[name].pop(key) == [
+            _allocation_fact(concept, context, amount, _LONG_TERM_PREPAID_KIND, "investing")
+        ]
+    with monkeypatch.context() as old:
+        old.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read()
+
+
+@pytest.mark.parametrize("standard", ["Japan GAAP", "IFRS"])
+def test_6848_long_term_prepayments_do_not_change_fcf_or_create_a_ttm(
+    tmp_path, monkeypatch, standard
+):
+    # Retained S100YFF9 / S100ZDB8 consolidated JPY investment cash payments.
+    # The remaining statement rows, periods and identities are synthetic.
+    concept = _LONG_TERM_PREPAID_EXPENSES
+    existing = "jppfs_cor:PaymentsForGuaranteeDepositsInvCF"
+    annual, current, prior = -379_000_000, -217_000_000, -78_000_000
+
+    def rows(amount):
+        return [(concept, "JPY", str(amount)), (existing, "JPY", "-7")]
+
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis="consolidated",
+        annual_case={"cash_facts": {"CurrentYearDuration": rows(annual)}},
+        deis={"CurrentFiscalYearEndDate": "2027-04-30"},
+        cash_facts={
+            "InterimDuration": rows(current),
+            "Prior1InterimDuration": rows(prior),
+        },
+        extra_rows=[
+            (concept, "InterimDuration", "JPY", str(current)),
+            (concept, "InterimDuration_NonConsolidatedMember", "JPY", "-999"),
+            (concept, "InterimInstant", "JPY", "-999"),
+            (concept.replace("jppfs_cor:", "issuer:"), "InterimDuration", "JPY", "-999"),
+        ],
+    )
+    pair = select()["1234"]
+    result = read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    for name, context, value in (
+        ("annual", "CurrentYearDuration", annual),
+        ("interim", "InterimDuration", current),
+        ("comparative_interim", "Prior1InterimDuration", prior),
+    ):
+        period = result["periods"][name]
+        facts = period.get(key, [])
+        if standard == "Japan GAAP":
+            assert [r for r in facts if r["source_concept"] == concept] == [
+                _allocation_fact(concept, context, value, _LONG_TERM_PREPAID_KIND, "investing")
+            ]
+            period[key] = [r for r in facts if r["source_concept"] != concept]
+            assert period[key] == [
+                _allocation_fact(existing, context, -7, "guarantee_deposit_payment", "investing")
+            ]
+        else:
+            assert key not in period
+    assert result["arithmetic_fcf"] == 115
+    assert all(r["source_concept"] != concept for r in result["reported_cash_ttm_evidence"])
+    with monkeypatch.context() as old:
+        old.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, concept)
+        assert result == read_cash_bridge("1234", pair, archives, basis="consolidated", cutoff=AT)
+
+
 _OPERATING_INVESTMENT_SECURITIES = "jppfs_cor:DecreaseIncreaseInInvestmentSecuritiesForSaleOpeCF"
 _INVESTMENT_PARTNERSHIP_RESULT = "jppfs_cor:LossGainOnInvestmentsInPartnershipOpeCF"
 _OPERATING_INVESTMENT_FACTS_KEY = "reported_operating_investment_adjustment_facts"

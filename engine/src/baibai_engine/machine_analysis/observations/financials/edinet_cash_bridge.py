@@ -529,6 +529,11 @@ _CAPITAL_ALLOCATION_CONCEPTS = {
         "ppe_sale_proceeds",
         "investing",
     ),
+    "jppfs_cor:PurchaseOfLongTermPrepaidExpensesInvCF": (
+        "Japan GAAP",
+        "long_term_prepaid_expenses_purchase",
+        "investing",
+    ),
     "jppfs_cor:PaymentsForGuaranteeDepositsInvCF": (
         "Japan GAAP",
         "guarantee_deposit_payment",
