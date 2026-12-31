@@ -45,6 +45,9 @@ def _source(
 ):
     clock = [target.price_close_at - timedelta(minutes=20)]
     starts = []
+    if catalogs is None:
+        first, _ = _days(target)
+        catalogs = {SecIndexQuarter.for_day(first): (f"master.{first:%Y%m%d}.idx",)}
 
     def server(request):
         url = str(request.url)
@@ -146,23 +149,67 @@ def test_declares_contact_and_reopens_exact_native_receipts_without_a_second_pro
     assert len(starts) == 2
 
 
-def test_daily_original_cursor_and_queue_stop_at_first_unpublished_day(target):
+def test_cold_catalog_latest_unverified_does_not_advance_to_older_master(target):
     store = _Store()
     first, missing = _days(target)
-    source, starts = _source(store, target, missing_day=missing)
-    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
-    saved, plan = source.queue_periodic_filings(
+    quarter = SecIndexQuarter.for_day(first)
+    source, starts = _source(
+        store,
         target,
-        deadline=target.price_close_at,
-        expected_index_days=[first, missing],
-        max_filings=1,
+        missing_day=missing,
+        catalogs={quarter: (f"master.{first:%Y%m%d}.idx", f"master.{missing:%Y%m%d}.idx")},
     )
-    assert starts[-2:] == [sec_daily_index_url(first), sec_daily_index_url(missing)]
-    assert saved.checkpoint.scanned_through == first
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    before = read_sec_intake_current(store)
+    writes = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert starts[2:] == [quarter.directory_url, sec_daily_index_url(missing)]
+    assert result.discovery_status == "index_not_verified"
+    assert result.checkpoint == before
+    assert result.plan.scanned_through is None
+    assert result.plan.requested == result.plan.deferred == ()
+    assert result.outcomes == {}
+    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == writes
+    assert read_sec_intake_current(store) == before
+
+
+def test_resumed_catalog_keeps_verified_prefix_at_first_unreadable_master(target):
+    store = _Store()
+    first, missing = _days(target)
+    prior = first - timedelta(days=1)
+    quarter = SecIndexQuarter.for_day(first)
+    catalogs = {quarter: (f"master.{prior:%Y%m%d}.idx",)}
+    source, starts = _source(
+        store,
+        target,
+        missing_day=missing,
+        catalogs=catalogs,
+        native_days=(prior, first, missing),
+    )
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    previous = source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=0
+    )
+    assert previous.checkpoint.checkpoint.scanned_through == prior
+    assert previous.checkpoint.checkpoint.last_daily_index.url == sec_daily_index_url(prior)
+    catalogs[quarter] += (f"master.{first:%Y%m%d}.idx", f"master.{missing:%Y%m%d}.idx")
+    start = len(starts)
+    writes = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert starts[start:] == [
+        quarter.directory_url,
+        sec_daily_index_url(first),
+        sec_daily_index_url(missing),
+    ]
+    assert result.discovery_status == "index_not_verified"
+    assert result.plan.scanned_through == first
     key = (sec_fixture._CIK, _ACCESSION)
-    assert plan.requested == (key,)
-    assert saved.checkpoint.pending == (key,)  # Found, not yet acquired.
-    assert saved.checkpoint.last_daily_index.url == sec_daily_index_url(first)
+    assert result.plan.requested == ()
+    assert result.checkpoint.checkpoint.pending == (key,)
+    assert result.checkpoint.checkpoint.last_daily_index.url == sec_daily_index_url(first)
+    assert result.outcomes == {}
+    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == writes + 1
+    assert read_sec_intake_current(store) == result.checkpoint
 
 
 def test_annual_amendment_index_metadata_is_pending_not_qualified_or_acquired(target):
@@ -170,14 +217,15 @@ def test_annual_amendment_index_metadata_is_pending_not_qualified_or_acquired(ta
     first, _ = _days(target)
     source, _ = _source(store, target, index_form="10-K/A")
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
-    saved, plan = source.queue_periodic_filings(
-        target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
-    )
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
     key = (sec_fixture._CIK, _ACCESSION)
-    assert plan.requested == saved.checkpoint.pending == (key,)
-    assert saved.checkpoint.scanned_through == first
-    assert saved.checkpoint.last_daily_index.received_at.date() > first
-    assert not saved.checkpoint.issuers
+    assert result.plan.requested == ()
+    saved = result.checkpoint.checkpoint
+    assert saved.pending == (key,)
+    assert saved.scanned_through == first
+    assert saved.last_daily_index.received_at.date() > first
+    assert not saved.issuers
+    assert result.outcomes == {}
 
 
 @pytest.mark.parametrize("denied_status", [403, 429])
@@ -192,12 +240,10 @@ def test_identity_rejection_blocks_further_provider_starts_even_in_the_filing_st
     saved = read_sec_intake_current(store)
     assert not saved.checkpoint.identity.submissions
 
-    first, _ = _days(target)
-    observed, plan = source.queue_periodic_filings(
-        target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
-    )
-    assert observed == saved
-    assert not plan.requested
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert result.checkpoint == saved
+    assert not result.plan.requested
+    assert result.outcomes == {}
     assert source.capture_identity(target, deadline=target.price_close_at) == "partial"
     assert len(starts) == 2
 
@@ -213,13 +259,13 @@ def test_successful_identity_and_filings_share_one_sec_pacer_across_hosts(target
     source, starts = _source(store, target, request_times=times)
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
     first, _ = _days(target)
-    _, plan = source.queue_periodic_filings(
-        target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
-    )
-    assert plan.scanned_through == first
-    assert urlsplit(starts[-2]).hostname == "data.sec.gov"
-    assert urlsplit(starts[-1]).hostname == "www.sec.gov"
-    assert times[-1] - times[-2] == timedelta(seconds=0.25)
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert result.plan.scanned_through == first
+    assert urlsplit(starts[-3]).hostname == "data.sec.gov"
+    assert starts[-2:] == [SecIndexQuarter.for_day(first).directory_url, sec_daily_index_url(first)]
+    assert urlsplit(starts[-2]).hostname == urlsplit(starts[-1]).hostname == "www.sec.gov"
+    assert times[-2] - times[-3] == times[-1] - times[-2] == timedelta(seconds=0.25)
+    assert result.outcomes == {}
 
 
 def test_cursor_cannot_be_published_after_deadline_even_if_the_original_arrived(
@@ -237,14 +283,10 @@ def test_cursor_cannot_be_published_after_deadline_even_if_the_original_arrived(
         return original
 
     monkeypatch.setattr(us_sec_source, "write_sec_original", slow_write)
-    saved, plan = source.queue_periodic_filings(
-        target,
-        deadline=target.price_close_at,
-        expected_index_days=_days(target),
-        max_filings=1,
-    )
-    assert saved == before
-    assert not plan.requested
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert result.checkpoint == before
+    assert not result.plan.requested
+    assert result.outcomes == {}
     assert read_sec_intake_current(store) == before
 
 
@@ -271,22 +313,24 @@ def test_default_discovery_uses_ny_month_boundary_and_one_pacer_for_catalog_and_
     # UTC December 1 is still November 30 in New York: only its latest prior
     # observed file is admissible and the form-only date is not scheduled.
     clock[0] = datetime(2026, 12, 1, 0, 30, tzinfo=UTC)
-    saved, plan = source.queue_periodic_filings(
-        target,
-        deadline=clock[0] + timedelta(minutes=20),
-        max_filings=5,
+    result = source.advance_periodic_filings(
+        target, deadline=clock[0] + timedelta(minutes=20), max_filings=0
     )
+    saved, plan = result.checkpoint, result.plan
+    assert result.outcomes == {}
+    assert plan.requested == ()
     assert starts[-2:] == [quarter.directory_url, sec_daily_index_url(nov27)]
     assert times[-1] - times[-2] == timedelta(seconds=0.25)
     assert saved.checkpoint.scanned_through == plan.scanned_through == nov27
     # Once the NY date has actually changed, the published November 30 file
     # advances the old cursor; December 1 is not relabelled a completed index.
     clock[0] = datetime(2026, 12, 1, 16, tzinfo=UTC)
-    saved, plan = source.queue_periodic_filings(
-        target,
-        deadline=clock[0] + timedelta(minutes=20),
-        max_filings=5,
+    result = source.advance_periodic_filings(
+        target, deadline=clock[0] + timedelta(minutes=20), max_filings=0
     )
+    saved, plan = result.checkpoint, result.plan
+    assert result.outcomes == {}
+    assert plan.requested == ()
     assert starts[-2:] == [quarter.directory_url, sec_daily_index_url(nov30)]
     assert saved.checkpoint.scanned_through == plan.scanned_through == nov30
     assert saved.checkpoint.last_daily_index.url == sec_daily_index_url(nov30)
@@ -298,11 +342,9 @@ def test_missing_catalog_cannot_change_cursor_or_fall_back_to_a_guessed_master_d
     source, starts = _source(store, target, catalogs={quarter: None})
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
     before = read_sec_intake_current(store)
-    saved, plan = source.queue_periodic_filings(
-        target,
-        deadline=target.price_close_at,
-        max_filings=5,
-    )
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    saved, plan = result.checkpoint, result.plan
+    assert result.discovery_status == "directory_http_not_found"
     assert starts[2:] == [quarter.directory_url]
     assert saved == before
     assert plan.scanned_through is None
@@ -314,29 +356,30 @@ def test_unreadable_master_stops_before_loading_a_later_quarter(target):
     store = _Store()
     prev, current = SecIndexQuarter(2026, 3), SecIndexQuarter(2026, 4)
     sep29, sep30, nov25 = date(2026, 9, 29), date(2026, 9, 30), date(2026, 11, 25)
+    # Cold discovery can use the previous quarter when the current catalog is empty.
+    catalogs = {prev: ("master.20260929.idx",), current: ()}
     source, starts = _source(
         store,
         target,
-        catalogs={prev: ("master.20260930.idx",), current: ("master.20261125.idx",)},
+        catalogs=catalogs,
         native_days=(sep29, sep30, nov25),
         missing_day=sep30,
     )
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
-    before, _ = source.queue_periodic_filings(
-        target,
-        deadline=target.price_close_at,
-        expected_index_days=(sep29,),
-        max_filings=1,
+    original = source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=0
     )
-    saved, plan = source.queue_periodic_filings(
-        target,
-        deadline=target.price_close_at,
-        max_filings=1,
-    )
-    assert starts[-2:] == [prev.directory_url, sec_daily_index_url(sep30)]
-    assert current.directory_url not in starts
-    assert saved == before
-    assert plan.scanned_through == sep29
+    before = original.checkpoint
+    assert before.checkpoint.scanned_through == sep29
+    assert before.checkpoint.last_daily_index.url == sec_daily_index_url(sep29)
+    catalogs[prev] += ("master.20260930.idx",)
+    catalogs[current] = ("master.20261125.idx",)
+    start = len(starts)
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert starts[start:] == [prev.directory_url, sec_daily_index_url(sep30)]
+    assert result.checkpoint == before
+    assert result.plan.scanned_through == sep29
+    assert result.discovery_status == "index_not_verified"
 
 
 def test_an_already_expired_source_window_starts_no_store_or_sec_io(target, monkeypatch):
@@ -389,12 +432,10 @@ def test_close_before_checkpoint_does_not_start_new_r2_io_or_change_cursor(
         if stage == "identity":
             assert source.capture_identity(target, deadline=deadline) == "unavailable"
         else:
-            first, _ = _days(target)
-            saved, plan = source.queue_periodic_filings(
-                target, deadline=deadline, expected_index_days=[first], max_filings=1
-            )
-            assert saved == before
-            assert not plan.requested
+            result = source.advance_periodic_filings(target, deadline=deadline, max_filings=0)
+            assert result.checkpoint == before
+            assert not result.plan.requested
+            assert result.outcomes == {}
 
     assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == writes
     assert read_sec_intake_current(store) == before
@@ -438,9 +479,7 @@ def test_optional_source_uses_the_existing_single_attempt_boto_paths(target, mon
 
 
 @pytest.mark.parametrize(("mic", "generic"), [("XASE", "NYSE"), ("BATS", "CBOE")])
-def test_family_directory_hint_uses_existing_identity_and_periodic_request_budget(
-    monkeypatch, mic, generic
-):
+def test_family_directory_hint_uses_existing_identity_and_daily_catalog(monkeypatch, mic, generic):
     target = USSecDailyTarget(
         sec_fixture._master(listings=((mic, "FAMX", "hint"),)), sec_fixture._CLOSE
     )
@@ -452,11 +491,8 @@ def test_family_directory_hint_uses_existing_identity_and_periodic_request_budge
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
     assert len(starts) == 2  # One directory and one issuer submission, not a new source.
     first, _ = _days(target)
-    saved, plan = source.queue_periodic_filings(
-        target,
-        deadline=target.price_close_at,
-        expected_index_days=[first],
-        max_filings=1,
-    )
-    assert plan.requested == ((sec_fixture._CIK, _ACCESSION),)
-    assert saved.checkpoint.pending == plan.requested
+    result = source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=0)
+    assert starts[2:] == [SecIndexQuarter.for_day(first).directory_url, sec_daily_index_url(first)]
+    assert result.plan.requested == ()
+    assert result.checkpoint.checkpoint.pending == ((sec_fixture._CIK, _ACCESSION),)
+    assert result.outcomes == {}
