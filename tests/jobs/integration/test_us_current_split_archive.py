@@ -1,22 +1,35 @@
 """Current ticker enrichment from normalized SIP archives, without provider requests."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import replace
+from datetime import timedelta
+from functools import partial
 from hashlib import sha256
 
 import pytest
+from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.jobs.integration.test_us_split_starter import capture as capture
 from tests.jobs.integration.test_us_technical_input import _DAYS, _capture
 
+from baibai_engine.data_collection.providers.alpaca import capture_daily_bars
+from baibai_engine.machine_analysis.generation.query import read_model_inputs
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.sqlite.read import connect_read_only
 from baibai_jobs.integration.us_history_projection import (
     _activity,
     _write_projection,
     read_archive_marks,
 )
+from baibai_jobs.integration.us_split_current import (
+    SPLIT_CURRENT_KEY,
+    read_current_us_technical,
+    save_current_us_split,
+)
 from baibai_jobs.integration.us_technical_input import _admit_models
+from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
 def _previous_prices(*, count=253, until=-2, fields=None):
@@ -130,6 +143,123 @@ def _rising_series(capture):
         request_id=capture[2].captures[0].request_id,
     )
     return fields, split
+
+
+def test_admitted_price_history_binds_model_and_selection_identity(capture, project, tmp_path):
+    # The saved source must replay the exact producer's closed-session request, including limit.
+    fields, split = _rising_series(capture)
+    _, raw, source, *_ = capture
+    responses = iter(page.response for page in split.pages)
+    original = source.captures[0]
+    fixed = capture_daily_bars(
+        original.query,
+        request_id=original.request_id,
+        transport=lambda _url: next(responses),
+    )
+    store = CheckedMemoryR2Store()
+    assert (
+        save_current_us_split(store, replace(source, captures=(fixed,)), raw_day=raw) == "updated"
+    )
+    cutoff = source.cutoff_at
+
+    @contextmanager
+    def archive(rows):
+        with closing(connect_read_only(project(rows))) as db:
+            yield partial(read_archive_marks, db)
+
+    def ready(rows):
+        result = read_current_us_technical(store, cutoff=cutoff, open_archive=lambda: archive(rows))
+        assert result is not None
+        return result
+
+    def publish(name, admitted, previous=None):
+        path = tmp_path / f"{name}.sqlite"
+        disposition = seed_us_publication(
+            path, previous=previous, ready=admitted, source_key=SPLIT_CURRENT_KEY, cutoff=cutoff
+        )
+        saved = read_publication(path=path, market="US")
+        assert saved is not None
+        assert read_publication(path=path, market="JP") is None
+        (row,) = (r for r in saved.selection.result.rows if r.symbol == "AAPL")
+        models = read_model_inputs(
+            saved.generation.generation_id, subjects=(row.instrument_id,), path=path, market="US"
+        )
+        assert models is not None
+        (model,) = models.models
+        assert model.payload["price_path"]["current_price"] == 352
+        assert model.payload["moving_averages"]["sma_20bar"]["value"] == 342.5
+        descriptor = saved.generation.inputs["split"].descriptor
+        assert descriptor is not None
+        assert (
+            descriptor["split_sha256"] == sha256(store.values[SPLIT_CURRENT_KEY].body).hexdigest()
+        )
+        assert descriptor["raw_day_sha256"] == raw.sha256
+        return (
+            path,
+            disposition,
+            saved,
+            model.payload["price_momentum"]["value"],
+            row.technical_state,
+        )
+
+    rows = _previous_prices(fields=fields)
+    base = ready(rows)
+    prior, status, saved, momentum, state = publish("base", base)
+    assert (status, momentum, state) == ("published", 2.31, "matched")
+
+    # Changing just the oldest admitted price flips the real candidate membership.
+    changed = ready(
+        _previous_prices(fields={**fields, _DAYS[0]: dict.fromkeys(("o", "h", "l", "c"), 400)})
+    )
+    _, status, different, momentum, state = publish("changed", changed)
+    assert (status, momentum, state) == ("published", -0.1725, "not_matched")
+    assert different.generation.generation_id != saved.generation.generation_id
+    assert different.selection_id != saved.selection_id
+    assert (
+        different.generation.inputs["split"].descriptor["admitted_history_sha256"]
+        != saved.generation.inputs["split"].descriptor["admitted_history_sha256"]
+    )
+
+    # A later correction in overlap is tolerated but that period belongs to the fixed daily
+    # request, not the archive. A future price, unrelated symbol and storage row order
+    # do not enter this generation's actual history.
+    overlap = _DAYS[-3]
+    overlap_values = dict.fromkeys(("o", "h", "l", "c"), fields[overlap]["c"] + 1)
+    ignored = _previous_prices(fields={**fields, overlap: overlap_values})
+    same = ready(
+        (
+            *reversed(ignored),
+            replace(rows[0], trade_date=_DAYS[-1] + timedelta(days=1)),
+            replace(rows[0], returned_symbol="NOTLISTED"),
+        )
+    )
+    _, status, repeated, momentum, state = publish("same", same)
+    assert (status, momentum, state) == ("published", 2.31, "matched")
+    assert repeated.generation == saved.generation
+    assert repeated.selection_id == saved.selection_id
+
+    no_history = ready(())
+    _, status, short, momentum, state = publish("daily-only", no_history)
+    assert (status, momentum, state) == ("published", None, "unavailable")
+    assert "admitted_history_sha256" not in short.generation.inputs["split"].descriptor
+    assert short.generation.generation_id != saved.generation.generation_id
+
+    # These derived archive rows have no per-row receipt clock. A same-split change
+    # alone must not masquerade as a newer observation or repeat the retained one.
+    @contextmanager
+    def no_replay():
+        pytest.fail("unchanged split unexpectedly reopened the mutable archive")
+        yield None
+
+    assert (
+        read_current_us_technical(
+            store, cutoff=cutoff, previous_sha256=base.sha256, open_archive=no_replay
+        )
+        is None
+    )
+    _, status, retained, momentum, state = publish("retained", changed, previous=prior)
+    assert (status, momentum, state) == ("retained", 2.31, "matched")
+    assert retained == saved
 
 
 @pytest.mark.parametrize(
