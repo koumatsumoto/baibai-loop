@@ -894,10 +894,9 @@ def test_waiting_date_only_close_requires_a_timely_cited_retrieval(
         ([], False, "unknown or missing source reference"),
         (["missing"], False, "unknown or missing source reference"),
         (["price", "missing"], False, "unknown or missing source reference"),
-        (["price", "price"], False, "duplicate source reference"),
         (["price"], True, "source_id must be unique"),
     ],
-    ids=["empty", "unknown-only", "mixed-known-unknown", "repeated-reference", "ambiguous-source"],
+    ids=["empty", "unknown-only", "mixed-known-unknown", "ambiguous-source"],
 )
 def test_waiting_requires_unique_resolved_price_evidence(
     tmp_path, capsys, observed_at, source_ids, duplicate_source, message
@@ -909,9 +908,6 @@ def test_waiting_requires_unique_resolved_price_evidence(
     if duplicate_source:
         # A duplicate source record must not overwrite the earlier receipt with a later one.
         snapshot["sources"].append({**source, "retrieved_at": "2026-09-07T06:30:00Z"})
-    if source_ids == ["price", "price"]:
-        # Even a timely retrieval does not make repeated references distinct evidence.
-        source["retrieved_at"] = "2026-09-07T06:30:00Z"
     snapshot["facts"][0].update(as_of="2026-09-07", observed_at=observed_at, source_ids=source_ids)
     path = tmp_path / "invalid-reference.json"
     path.write_text(json.dumps(raw), encoding="utf-8")
@@ -922,6 +918,35 @@ def test_waiting_requires_unique_resolved_price_evidence(
     assert not captured.out
     assert message in captured.err
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "observed_at", [None, "2026-09-07T06:30:00Z"], ids=["date-only", "timestamped"]
+)
+@pytest.mark.parametrize(("retrieved_at", "expected"), [("06:29:59", 2), ("06:30:00", 0)])
+def test_waiting_repeated_resolved_reference_keeps_clock_result(
+    tmp_path, capsys, observed_at, retrieved_at, expected
+):
+    raw = _waiting_input()
+    snapshot = raw["input_snapshot"]
+    source = next(item for item in snapshot["sources"] if item["source_id"] == "price")
+    source.update(as_of="2026-09-07", retrieved_at=f"2026-09-07T{retrieved_at}Z")
+    snapshot["facts"][0].update(as_of="2026-09-07", observed_at=observed_at)
+    path = tmp_path / "inputs.json"
+    outputs = []
+    for refs in (["price"], ["price", "price"]):
+        snapshot["facts"][0]["source_ids"] = refs
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        before = path.read_bytes()
+        assert workspace_cli.main(["calculate", str(path)]) == expected
+        outputs.append(capsys.readouterr())
+        assert path.read_bytes() == before
+    assert outputs[0] == outputs[1]
+    if expected == 0:
+        assert "waiting_paths" in json.loads(outputs[0].out)
+    else:
+        assert not outputs[0].out
+        assert "waiting reference" in outputs[0].err
 
 
 def test_waiting_price_date_is_the_japanese_session_date_not_the_utc_date():
