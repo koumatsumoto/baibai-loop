@@ -569,6 +569,7 @@ def _reported_cash_payment_note(
         "interpretation": interpretation,
     }
     prior_period = cash.prior_period
+    prior: dict[str, int | None] | None = None
     if prior_period == paid.prior_period and prior_period.end < period.start:
         prior = _reported_cash_amounts(
             cash.prior,
@@ -585,6 +586,38 @@ def _reported_cash_payment_note(
                 "period_end": prior_period.end.isoformat(),
                 **prior,
             }
+    continuing_rows = [
+        row for row in comparisons if row.metric == "operating_cash_flow_continuing_operations"
+    ]
+    if len(continuing_rows) == 1:
+        (continuing,) = continuing_rows
+        if (continuing.basis, continuing.current_period, continuing.prior_period) == (
+            cash.basis,
+            cash.current_period,
+            cash.prior_period,
+        ):
+            different = []
+            for label, reported, fact, span in (
+                ("当期", current, continuing.current, period),
+                ("比較期", prior, continuing.prior, prior_period),
+            ):
+                total = reported["operating_cash_flow"] if reported is not None else None
+                amount = _reported_cash_fact_amount(
+                    fact,
+                    span,
+                    source=source,
+                    concept="us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+                )
+                if total is not None and amount is not None and total != amount:
+                    different.append(label)
+            if different:
+                result["interpretation"] = (
+                    interpretation
+                    + f"{'・'.join(different)}の発行体全体の営業CFと継続事業の営業CFは"
+                    "報告額が異なる。"
+                    "設備取得・売上と継続事業の範囲の一致は未確認であり、"
+                    "継続事業の設備取得後CFや対売上比とみなさない。"
+                )
     return result
 
 

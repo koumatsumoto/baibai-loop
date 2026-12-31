@@ -874,9 +874,17 @@ def test_continuing_operating_cash_reaches_research_without_filling_total(
     notes = reported_issuer_cash_notes(payload)
     before_notes = reported_issuer_cash_notes(before)
     software_key = "reported_software_development_cash_facts"
-    assert {k: v for k, v in notes.items() if k != software_key} == {
-        k: v for k, v in before_notes.items() if k != software_key
-    }
+    expected_notes = {k: v for k, v in before_notes.items() if k != software_key}
+    checked_notes = {k: dict(v) for k, v in notes.items() if k != software_key}
+    if total_cash == (-2, 14):
+        for key, note in checked_notes.items():
+            assert note["interpretation"] == expected_notes[key]["interpretation"] + (
+                "当期・比較期の発行体全体の営業CFと継続事業の営業CFは報告額が異なる。"
+                "設備取得・売上と継続事業の範囲の一致は未確認であり、"
+                "継続事業の設備取得後CFや対売上比とみなさない。"
+            )
+            note["interpretation"] = expected_notes[key]["interpretation"]
+    assert checked_notes == expected_notes
     # Adding the distinctly reported continuing CFO changes the original JSON's
     # digest, not the software amount, period or fact paths.
     software = notes[software_key]
@@ -1833,6 +1841,84 @@ def test_us_annual_cash_inspection_keeps_exact_revenue_and_capitalization_basis(
     capital["price_session"] = (session - timedelta(days=1)).isoformat()
     result = _reported_annual_cash_detail(changed, price_session=session)
     assert result["issuer_capitalization_usd"] is None
+    assert model.payload == original
+
+
+@pytest.mark.parametrize("preceding", [False, True])
+def test_reported_cash_scope_warning_preserves_raw_revenue_and_comparison(tmp_path, preceding):
+    ready = _financial_input(
+        annual_cash=not preceding,
+        preceding_cash=preceding,
+        continuing_cash=True,
+        total_cash=(25, 14),
+    )
+    ready = _with_price(ready, ready.technical.rows[0].target)
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, ready) == "published"
+    saved = read_publication(path=path, market="US")
+    generation = read_generation(saved.selection.generation_id, path=path, market="US")
+    model = generation.result("company_financials", ready.technical.rows[0].target.instrument_id)
+    session = ready.technical.price_session
+    original = model.payload
+    field = "preceding_annual_cash" if preceding else "periodic"
+    for current, prior, invalid, expected in (
+        ("0", "-3", None, "当期・比較期"),
+        ("25", "-3", None, "比較期"),
+        ("0", "14", None, "当期"),
+        ("25", "14", None, None),
+        ("0", "14", "receipt", None),
+        ("0", "14", "filing", None),
+        ("0", "14", "date", None),
+        ("0", "14", "row_period", None),
+        ("0", "14", "missing", None),
+        ("0", "14", "duplicate", None),
+        ("25", "-3", "receipt", "比較期"),
+    ):
+        payload = loads(dumps(original))
+        comparisons = payload["issuer_observations"][field]
+        continuing = next(
+            r for r in comparisons if r["metric"] == "operating_cash_flow_continuing_operations"
+        )
+        continuing["current"]["amount"] = current
+        continuing["prior"]["amount"] = prior
+        if invalid == "receipt":
+            continuing["current"]["companyfacts_receipt_id"] = "other:receipt"
+        elif invalid == "filing":
+            continuing["current"]["filing"]["accession"] = "different"
+        elif invalid == "date":
+            continuing["current"]["period_start"] = "2025-10-02"
+        elif invalid == "row_period":
+            continuing["current_period"]["start"] = "2025-10-02"
+        elif invalid == "missing":
+            continuing["current"] = "no_fact_for_scope"
+        elif invalid == "duplicate":
+            comparisons.append(continuing)
+        detail = _reported_annual_cash_detail(payload, price_session=session)
+        # For a preceding annual pair, a changed source receipt/date also fails
+        # that broader existing fiscal-source validation rather than creating data.
+        if detail is None:
+            assert preceding
+            assert invalid in ("receipt", "filing", "date", "row_period")
+            continue
+        note = reported_issuer_cash_notes(payload)
+        if preceding:
+            note = note["reported_preceding_annual_cash"]
+        note = note["reported_cash_after_ppe"]
+        assert detail["interpretation"] == note["interpretation"]
+        assert detail["operating_cash_flow"] == 25
+        assert detail["capex_ppe_reported"] == 15
+        assert detail["operating_cash_flow_after_ppe"] == 10
+        assert detail["prior"]["operating_cash_flow"] == 14
+        assert detail["prior"]["operating_cash_flow_after_ppe"] == 11
+        assert detail["revenue_usd"] == (1200 if preceding else 120)
+        if expected is None:
+            assert "継続事業の営業CFは報告額が異なる" not in note["interpretation"]
+        else:
+            assert note["interpretation"].endswith(
+                f"{expected}の発行体全体の営業CFと継続事業の営業CFは報告額が異なる。"
+                "設備取得・売上と継続事業の範囲の一致は未確認であり、"
+                "継続事業の設備取得後CFや対売上比とみなさない。"
+            )
     assert model.payload == original
 
 
