@@ -201,7 +201,7 @@ def build_broker_fact_draft(
         raise ValueError("specify exactly one of occurred_at and occurred_on")
     if occurred_on is not None:
         occurred_at = date_only_replay_key(
-            source, occurred_on, requested_ids[0] if requested_ids else None
+            source, occurred_on, requested_ids[0] if requested_ids and status != "open" else None
         )
     assert occurred_at is not None
 

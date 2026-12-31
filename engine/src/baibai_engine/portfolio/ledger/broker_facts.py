@@ -200,6 +200,18 @@ def record_broker_fact(
         if len(matches) > 1:
             raise BrokerFactRecordingError("multiple orders match; provide order_id")
         saved_order = matches[0] if matches else None
+        if saved_order is None and reservation_id is None and order_id is None:
+            _require_distinct_idless_mixed_precision_order(
+                document,
+                decision_reference=decision_reference,
+                side=side,
+                ticker=ticker,
+                quantity=quantity,
+                price_guard_yen=price_guard_yen,
+                occurred_at=occurred_at,
+                occurred_on=occurred_on,
+                reported_at=reported_at,
+            )
         suffix = _event_suffix(
             decision_reference,
             f"sell-{status}" if side == "sell" else status,
@@ -625,6 +637,41 @@ def _require_distinct_broker_fill(
             raise BrokerFactRecordingError(
                 "cannot distinguish new execution_id from a matching fill previously reported "
                 "without a broker ID; verify the broker record and retry with the original identity"
+            )
+
+
+def _require_distinct_idless_mixed_precision_order(
+    document: PortfolioLedgerDocument,
+    *,
+    decision_reference: str,
+    side: Literal["buy", "sell"],
+    ticker: str,
+    quantity: int | None,
+    price_guard_yen: Decimal,
+    occurred_at: datetime,
+    occurred_on: date | None,
+    reported_at: datetime,
+) -> None:
+    """Different clock precision alone does not identify another matching order."""
+    day = occurred_on or occurred_at.astimezone(JST).date()
+    for event in document.events:
+        if (
+            isinstance(event, ReservationEvent)
+            and event.side == side
+            and event.ticker == ticker
+            and event.decision_reference == decision_reference
+            and event.quantity == quantity
+            and event.price_guard_yen == price_guard_yen
+            and (event.occurred_on is None) != (occurred_on is None)
+            and (event.occurred_on or event.occurred_at.astimezone(JST).date()) == day
+            and (
+                event.occurred_on is not None
+                or event.occurred_at.astimezone(UTC) <= reported_at.astimezone(UTC)
+            )
+        ):
+            raise BrokerFactRecordingError(
+                "ambiguous date-only and timed order without order_id or reservation_id; "
+                "retry with the original reported occurrence or identify a separate order"
             )
 
 
