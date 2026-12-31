@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import urlparse
+
+from baibai_engine.primitives.jpx_disclosure import parse_disclosure_identity
 
 
 class JPXAcquisitionError(RuntimeError):
@@ -22,11 +23,7 @@ class JPXResponse:
 
 def validate_jpx_url(url: str) -> None:
     parsed = urlparse(url)
-    disclosure = (
-        parsed.netloc == "www2.jpx.co.jp"
-        and re.fullmatch(r"/disc/[0-9A-Z]{4}0/1401\d{14}\.pdf", parsed.path) is not None
-        and not parsed.query
-        and not parsed.fragment
-    )
-    if parsed.scheme != "https" or (parsed.netloc != "www.jpx.co.jp" and not disclosure):
+    if parsed.scheme != "https" or (
+        parsed.netloc != "www.jpx.co.jp" and parse_disclosure_identity(parsed) is None
+    ):
         raise JPXAcquisitionError("JPX source must use https://www.jpx.co.jp/")

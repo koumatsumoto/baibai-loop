@@ -118,7 +118,7 @@ describe('strategy publication display', () => {
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
       const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...synthetic, experiment }) }))
-      const start = html.indexOf('銘柄別の比較（配当抜き）')
+      const start = html.indexOf('銘柄別の比較（配当抜き・費用後）')
       expect(start).toBeGreaterThan(-1)
       const detail = html.slice(start)
       const visible = detail.replace(/<[^>]*>/g, '')
@@ -126,7 +126,7 @@ describe('strategy publication display', () => {
       expect(visible).toContain('-2.6%弱気例（予想配当受領）')
       expect(visible).toContain('ケースの対応付け未確認')
       expect(detail).toContain('/opportunities/jp?ticker=TEST1&amp;assessment=' + first.assessment_id)
-      const hints = info.mock.calls.filter(([props]) => props.label === '銘柄別の比較（配当抜き）')
+      const hints = info.mock.calls.filter(([props]) => props.label === '銘柄別の比較（配当抜き・費用後）')
         .map(([props]) => renderToStaticMarkup(createElement('div', null, props.children))).join('')
       expect(hints).toContain('条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。')
       expect(hints).toContain('同じ銘柄コードの公開レポートだけを一覧に示します。')
@@ -379,19 +379,18 @@ describe('strategy publication display', () => {
     expect(chart.match(/bg-foreground/g) ?? []).toHaveLength(prior < 0 ? 3 : 0)
   })
 
-  it.each([null, undefined])('keeps the two-row chart if the previous reference amount is absent locally (%s)', prior => {
+  it.each([null, undefined, 1.5])('rejects an invalid prior adjustment when a research case is supplied (%s)', prior => {
     const comparison = {
       ...discovery,
       research_case: {
         ...discovery.research_case,
-        interpretation: { ...discovery.research_case.interpretation, prior_year_cash_after_adjustments_yen: prior as unknown as number },
+        interpretation: { ...discovery.research_case.interpretation, prior_year_cash_after_adjustments_yen: prior },
       },
     }
-    const html = render(createElement(StrategyDiscoveryCard, { comparison, review: discoveryReview }))
-    const chart = html.match(/<figure[^>]*><figcaption[^>]*>[^<]*調整感応<\/figcaption>[\s\S]*?<\/figure>/)?.[0] ?? ''
-    expect(chart).toContain('同じ年度の報告額と分析上の調整感応')
-    expect(chart).not.toContain('調整後の参考額（前年度）')
-    expect(chart.match(/width:/g)).toHaveLength(2)
+    const reviews = { ...synthetic.reviews, discovery: discoveryReview }
+    // Undefined is omitted from the actual JSON wire body, not a valid missing amount.
+    const wire = JSON.parse(JSON.stringify({ ...synthetic, reviews, discovery_comparison: comparison }))
+    expect(() => parseStrategyView(wire)).toThrow('Invalid strategy view')
   })
 
   it('keeps the three nested discovery measures distinct, explaining the change beside its count', () => {
@@ -450,6 +449,34 @@ describe('strategy publication display', () => {
     expect(render(createElement(StrategyScatter, { experiment: { ...experiment, rows: [unknown] } }))).toContain('両方を確認できる銘柄がありません。')
     const noWeakCutoff = { ...experiment, proposal: { ...experiment.proposal, recession_minimum_return: null } }
     expect(render(createElement(StrategyScatter, { experiment: noWeakCutoff }))).not.toContain('data-strategy-threshold="recession"')
+  })
+
+  it('counts only plotted rows in each scatter legend group', () => {
+    const neutral = {
+      ...first, assessment_id: '1'.repeat(64), ticker: 'TEST4',
+      usual_terminal_value: '108', usual_return: '0.07353', recession_terminal_value: '90', recession_return: '-0.10538',
+      baseline_status: 'not_meet', proposal_status: 'not_meet', cohort: 'neither',
+      proposal_entry_bound: { status: 'bounded', maximum_price: '97' },
+    } satisfies StrategyRow
+    const missingNeutral = {
+      ...neutral, assessment_id: '2'.repeat(64), ticker: 'TEST5',
+      recession_label: null, recession_terminal_value: null, recession_return: null,
+      recession_unavailable_reason: '景気悪化の試算なし',
+      proposal_entry_bound: { status: 'unavailable', maximum_price: null },
+    } satisfies StrategyRow
+    const experiment = {
+      ...synthetic.experiment, rows: [first, dropped, neutral, missingNeutral],
+      counts: { both: 1, baseline_only: 1, proposal_only: 0, neither: 2, unknown: 0 },
+      coverage: { total: 4, usual_bound: 4, recession_bound: 3, paired_decidable: 4 },
+    }
+    const html = render(createElement(StrategyScatter, { experiment }))
+    const legend = html.match(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/)?.[1]
+    expect(legend).toContain('変更後も適合 · 1件')
+    expect(legend).toContain('変更で外れた · 1件')
+    expect(legend).toContain('両方で非適合 · 1件')
+    expect(legend).not.toMatch(/両方で非適合 · 2件|比較不能|変更で追加/)
+    expect(legend).toContain('両想定を確認 3/4件（未確認 1件はグラフに含めない）')
+    expect(html.match(/data-strategy-point=/g)).toHaveLength(3)
   })
 
   it('keeps map readable and shows an unpublished lab instead of fabricated results', () => {

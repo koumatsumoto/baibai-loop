@@ -19,6 +19,8 @@ def financial_observation_payload(
 ) -> dict[str, object]:
     """報告値を残し、12か月が成立しない額を年間倍率の分母・分子にしない。"""
     result: dict[str, object] = asdict(snapshot)
+    if snapshot.reported_jquants_cash_currency is None:
+        result.pop("reported_jquants_cash_currency")
     if snapshot.earnings_forecast_ranges is None:
         result.pop("earnings_forecast_ranges")
     if snapshot.capital_basis_source is None:

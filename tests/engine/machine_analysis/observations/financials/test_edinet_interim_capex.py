@@ -1,6 +1,7 @@
 """中間の報告CFを、完全FCF・年次・別scopeへ昇格せず保持する。"""
 
 from datetime import date
+from math import copysign
 from pathlib import Path
 
 import pytest
@@ -143,11 +144,20 @@ def test_interim_parts_do_not_borrow_or_broaden(element, context, unit, value):
 
 @pytest.mark.parametrize(
     ("values", "expected"),
-    [(["-10", "-10"], 10), (["-10", "-11"], None), (["-10", "－"], None), (["-"], 0)],
+    [
+        (["-10", "-10"], 10),
+        (["-10", "-11"], None),
+        (["-10", "－"], None),
+        (["-"], 0),
+        (["10"], None),
+    ],
 )
 def test_interim_component_duplicates_and_zero_remain_explicit(values, expected):
     record = parse([(PPE, "InterimDuration", "JPY", value) for value in values])
     assert record.capex_ppe_reported == expected
+    if expected == 0:
+        assert record.capex_ppe_reported is not None
+        assert copysign(1, record.capex_ppe_reported) == 1
     assert record.capex_intangible_reported is None
     assert record.fcf_ttm is None
 
@@ -185,6 +195,32 @@ def test_ifrs_parts_do_not_double_count_total_or_upgrade_interim(combined):
     assert record.capex_ttm == (90 if combined else 85)
     assert record.fcf_ttm == (10 if combined else 15)
     assert record.ttm_quality_fcf == "approximated"
+
+
+@pytest.mark.parametrize("standard", ["Japan GAAP", "IFRS"])
+def test_positive_intangible_is_not_spend_but_known_ppe_remains(standard):
+    prefix, suffix = ("jpigp_cor:", "IFRS") if standard == "IFRS" else ("jppfs_cor:", "")
+    rows = [
+        (
+            prefix + "NetCashProvidedByUsedInOperatingActivities" + suffix,
+            "InterimDuration",
+            "JPY",
+            "100",
+        ),
+        (
+            prefix + "PurchaseOfPropertyPlantAndEquipmentInvCF" + suffix,
+            "InterimDuration",
+            "JPY",
+            "-80",
+        ),
+        (prefix + "PurchaseOfIntangibleAssetsInvCF" + suffix, "InterimDuration", "JPY", "5"),
+    ]
+    record = parse(rows, standard=standard)
+    assert record.ocf_ttm == 100
+    assert record.capex_ppe_reported == 80
+    assert record.capex_intangible_reported is None
+    assert record.capex_ttm is None
+    assert record.fcf_ttm is None
 
 
 def test_native_interim_working_capital_is_a_breakdown_not_annual_fcf():

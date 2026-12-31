@@ -4,7 +4,9 @@ from datetime import date
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
+from tests.helpers.edinet_metrics import _edinet_document
 
+from baibai_engine.data_collection.providers.edinet.selection import select_document_candidates
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
 )
@@ -40,6 +42,16 @@ DEI = {
     "CurrentFiscalYearStartDate": START.isoformat(),
     "CurrentFiscalYearEndDate": END.isoformat(),
     "CurrentPeriodEndDate": MEASURED.isoformat(),
+}
+# Some original Type160 list periods end at the HY date, not the fiscal-year end.
+# These explicit DEI cells bind the independently selected statement to that period.
+HY_ENDPOINT_DEI = DEI | {
+    "SecurityCode": "52520",
+    "EDINETCode": "E00000",
+    "TypeOfCurrentPeriod": "HY",
+    "AmendmentFlag": "false",
+    "ReportAmendmentFlag": "false",
+    "XBRLAmendmentFlag": "false",
 }
 # Synthetic restricted rows use proved source concepts, not complete original filings.
 AMOUNTS = {
@@ -216,3 +228,223 @@ def test_quarterly_date_uses_current_instant_not_year_to_date_duration():
         ).balance_sheet_date
         is None
     )
+
+
+@pytest.mark.parametrize("consolidated", [True, False])
+def test_original_hy_selected_current_endpoint_retains_balance_date(tmp_path, consolidated):
+    dei = HY_ENDPOINT_DEI | {
+        "WhetherConsolidatedFinancialStatementsArePrepared": str(consolidated).lower()
+    }
+    context = "InterimInstant" + ("" if consolidated else "_NonConsolidatedMember")
+    expected = _parse(dei=dei, context=context)
+    record = _parse(dei=dei, context=context, period_end=MEASURED)
+    assert (record.balance_sheet_date, record.source_period_end) == (MEASURED, MEASURED)
+    assert (record.cash, record.debt, record.investment_securities, record.net_cash) == (
+        expected.cash,
+        expected.debt,
+        expected.investment_securities,
+        expected.net_cash,
+    )
+    path = tmp_path / "market.sqlite"
+    payload = _metric_record_payload(
+        record, extractor_revision=EDINET_METRIC_REVISION, source_document_revision="a" * 64
+    )
+    assert store_edinet_metrics(path, ASOF, [payload]) == 1
+    baseline = read_edinet_metric_baseline(path, ASOF)
+    assert baseline is not None
+    assert baseline.rows["5252"].record == record
+
+
+@pytest.mark.parametrize(
+    "dei_change",
+    [
+        {"CurrentFiscalYearEndDate": MEASURED.isoformat()},
+        {"CurrentFiscalYearEndDate": "2026-09-29"},
+        {"CurrentFiscalYearEndDate": "20270331"},
+        {"CurrentFiscalYearEndDate": ""},
+        {"CurrentFiscalYearStartDate": "2026-04-02"},
+        {"CurrentPeriodEndDate": "2026-09-29"},
+        {"TypeOfCurrentPeriod": "Q2"},
+        {"SecurityCode": "99990"},
+        {"EDINETCode": ""},
+        {"AccountingStandards": ""},
+        {"WhetherConsolidatedFinancialStatementsArePrepared": ""},
+        {"AmendmentFlag": "true"},
+        {"ReportAmendmentFlag": "true"},
+        {"XBRLAmendmentFlag": "true"},
+    ],
+)
+def test_current_endpoint_requires_matching_original_hy_dei(dei_change):
+    # Empty additions represent an absent DEI field, not an alternate truth value.
+    dei = {k: v for k, v in (HY_ENDPOINT_DEI | dei_change).items() if v}
+    record = _parse(dei=dei, period_end=MEASURED)
+    assert record.balance_sheet_date is None
+    assert (record.cash, record.debt) == (721_760_000, 363_746_000)
+
+
+def test_alternate_hy_endpoint_preserves_context_and_filing_clock_requirements():
+    assert (
+        _parse(
+            dei=HY_ENDPOINT_DEI,
+            period_end=MEASURED,
+            overrides={"CashAndDeposits": "InterimDuration"},
+        ).balance_sheet_date
+        is None
+    )
+    assert (
+        _parse(
+            dei=HY_ENDPOINT_DEI,
+            period_end=MEASURED,
+            submit_datetime="2026-09-29 15:53",
+        ).balance_sheet_date
+        is None
+    )
+    assert (
+        _parse(
+            dei=HY_ENDPOINT_DEI,
+            period_end=MEASURED,
+            extra=(
+                ("jpdei_cor:CurrentFiscalYearEndDateDEI", "FilingDateInstant", "－", "2027-02-28"),
+            ),
+        ).balance_sheet_date
+        is None
+    )
+    # The new endpoint cannot admit an individual statement as consolidated.
+    mismatched = _parse(
+        dei=HY_ENDPOINT_DEI, period_end=MEASURED, context="InterimInstant_NonConsolidatedMember"
+    )
+    assert mismatched.balance_sheet_date is None
+
+
+@pytest.mark.parametrize(
+    ("doc_type", "context"),
+    [
+        ("120", "CurrentYearInstant"),
+        ("130", "CurrentYearInstant"),
+        ("140", "CurrentQuarterInstant"),
+        ("150", "CurrentQuarterInstant"),
+        ("170", "InterimInstant"),
+    ],
+)
+def test_hy_endpoint_does_not_relax_other_filing_types(doc_type, context):
+    record = _parse(
+        dei=HY_ENDPOINT_DEI,
+        period_end=MEASURED,
+        doc_type_code=doc_type,
+        context=context,
+    )
+    assert (record.cash, record.debt) == (721_760_000, 363_746_000)
+    assert record.balance_sheet_date is None
+
+
+CORRECTED_HY_ENDPOINT_DEI = HY_ENDPOINT_DEI | {
+    "AmendmentFlag": "true",
+    "ReportAmendmentFlag": "true",
+    "IdentificationOfDocumentSubjectToAmendment": "S100ORIGINAL",
+}
+
+
+def _hy_correction_selection(*, parent_changes=None, correction_changes=None, omit_parent=False):
+    original = _edinet_document(ticker="52520", doc_id="S100ORIGINAL", doc_type="160") | {
+        "periodStart": START.isoformat(),
+        "periodEnd": MEASURED.isoformat(),
+        "submitDateTime": "2026-11-13 16:06",
+        "edinetCode": "E00000",
+    }
+    correction = _edinet_document(ticker="52520", doc_id="S100TEST", doc_type="170") | {
+        "periodStart": START.isoformat(),
+        "periodEnd": MEASURED.isoformat(),
+        "submitDateTime": "2026-12-08 17:09",
+        "edinetCode": "E00000",
+        "parentDocID": "S100ORIGINAL",
+    }
+    documents = [
+        *([] if omit_parent else [original | (parent_changes or {})]),
+        correction | (correction_changes or {}),
+    ]
+    return select_document_candidates(documents).candidates["5252"]
+
+
+@pytest.mark.parametrize(
+    ("parent_changes", "correction_changes", "omit_parent"),
+    [
+        ({"edinetCode": "E99999"}, None, False),
+        ({"secCode": "99990"}, None, False),
+        ({"edinetCode": None}, None, False),
+        ({"periodStart": "2026-04-02"}, None, False),
+        ({"periodEnd": None}, None, False),
+        ({"docTypeCode": "120"}, None, False),
+        ({"legalStatus": "0"}, None, False),
+        ({"submitDateTime": "2026-11-13"}, None, False),
+        ({"submitDateTime": "2026-09-29 16:06"}, None, False),
+        (None, {"parentDocID": "S100OTHER"}, False),
+        (None, None, True),
+    ],
+)
+def test_corrected_hy_requires_exact_independent_original_metadata(
+    parent_changes, correction_changes, omit_parent
+):
+    expected = _hy_correction_selection()
+    assert expected.doc_id == "S100TEST"
+    assert expected.hy_amendment_parent == ("S100ORIGINAL", "E00000")
+    candidate = _hy_correction_selection(
+        parent_changes=parent_changes,
+        correction_changes=correction_changes,
+        omit_parent=omit_parent,
+    )
+    assert candidate.hy_amendment_parent is None
+    # Loss or correction of the supporting parent invalidates old date-only reuse.
+    assert candidate.source_document_revision != expected.source_document_revision
+
+
+@pytest.mark.parametrize(
+    ("dei_change", "parent", "expected"),
+    [
+        ({}, ("S100ORIGINAL", "E00000"), MEASURED),
+        (
+            {"ReportAmendmentFlag": "false", "XBRLAmendmentFlag": "true"},
+            ("S100ORIGINAL", "E00000"),
+            MEASURED,
+        ),
+        ({}, None, None),
+        ({}, ("S100OTHER", "E00000"), None),
+        ({}, ("S100ORIGINAL", "E99999"), None),
+        ({"EDINETCode": "E99999"}, ("S100ORIGINAL", "E00000"), None),
+        (
+            {"IdentificationOfDocumentSubjectToAmendment": "S100OTHER"},
+            ("S100ORIGINAL", "E00000"),
+            None,
+        ),
+        ({"AmendmentFlag": "false"}, ("S100ORIGINAL", "E00000"), None),
+        ({"XBRLAmendmentFlag": "true"}, ("S100ORIGINAL", "E00000"), None),
+        ({"ReportAmendmentFlag": "false"}, ("S100ORIGINAL", "E00000"), None),
+        ({"TypeOfCurrentPeriod": "FY"}, ("S100ORIGINAL", "E00000"), None),
+        ({"CurrentPeriodEndDate": "2026-09-29"}, ("S100ORIGINAL", "E00000"), None),
+        ({"SecurityCode": "99990"}, ("S100ORIGINAL", "E00000"), None),
+        (
+            {"IdentificationOfDocumentSubjectToAmendment": "S100TEST"},
+            ("S100TEST", "E00000"),
+            None,
+        ),
+        ({"CurrentFiscalYearEndDate": MEASURED.isoformat()}, ("S100ORIGINAL", "E00000"), None),
+    ],
+)
+def test_corrected_hy_endpoint_requires_matching_amendment_proof(dei_change, parent, expected):
+    record = _parse(
+        dei=CORRECTED_HY_ENDPOINT_DEI | dei_change,
+        doc_type_code="170",
+        period_end=MEASURED,
+        submit_datetime="2026-12-08 17:09",
+        hy_amendment_parent=parent,
+    )
+    assert record.balance_sheet_date == expected
+    assert (record.cash, record.debt, record.investment_securities) == (
+        721_760_000,
+        363_746_000,
+        37_949_000,
+    )
+
+
+def test_existing_corrected_fiscal_endpoint_does_not_require_new_parent_proof():
+    record = _parse(dei=CORRECTED_HY_ENDPOINT_DEI, doc_type_code="170")
+    assert record.balance_sheet_date == MEASURED

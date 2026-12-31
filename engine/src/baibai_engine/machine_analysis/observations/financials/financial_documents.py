@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, time
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
@@ -370,7 +371,7 @@ def _forecast_pdf_matches(
         or item.ticker != row.ticker
         or item.disclosure_number != row.disclosure_number
         or item.published_on != row.disclosed_at
-        or item.kind is None
+        or (item.kind is None and item.dividend_split_basis is None)
     ):
         return False
     if item.kind in {"reaffirmed", "supplemental"}:
@@ -499,19 +500,23 @@ def _point_from_pdf(
             merged.append(shown)
             continue
         # 表示の精度を保ち、矛盾しない精密原値だけを優先する。
+        # Compare decimal display boundaries without changing the native numeric value.
+        displayed = Decimal(str(bound.lower)) * unit
+        reported = Decimal(str(original))
+        display_unit = Decimal("0.01") if metric == "eps" else Decimal(unit)
         margin = (
-            (0.005 if metric == "eps" else unit / 2)
+            display_unit / 2
             if item.rounding == "round_to_unit"
-            else (0.01 if metric == "eps" else unit)
+            else display_unit
             if item.rounding == "truncate_below_unit"
-            else 0.0
+            else Decimal(0)
         )
         matches = (
-            abs(original - shown) <= margin
+            abs(reported - displayed) <= margin
             if item.rounding != "truncate_below_unit"
-            else original == shown
-            or (shown >= 0 and shown <= original < shown + margin)
-            or (shown < 0 and shown - margin < original <= shown)
+            else reported == displayed
+            or (displayed >= 0 and displayed <= reported < displayed + margin)
+            or (displayed < 0 and displayed - margin < reported <= displayed)
         )
         merged.append(original if matches else None)
         conflict |= not matches
@@ -721,10 +726,13 @@ def project_financial_documents(
             pdf_items = tuple(
                 item
                 for item in matched_pdfs.get(i, ())
-                if item.kind not in {"point", "range", "withdrawn", "not_disclosed"}
-                or (
-                    item.statement_basis == target_basis
-                    and (scope_start is None or row.disclosed_at >= scope_start)
+                if item.kind is not None
+                and (
+                    item.kind not in {"point", "range", "withdrawn", "not_disclosed"}
+                    or (
+                        item.statement_basis == target_basis
+                        and (scope_start is None or row.disclosed_at >= scope_start)
+                    )
                 )
             )
             pdf_sha = pdf_kind = None
@@ -1103,6 +1111,21 @@ def latest_forecast_source(
         if conflicts:
             return replace(source, dividend_forecast_status="unresolved")
     else:
+        if len(latest) > 1:
+            earnings_proofs = {
+                (row.forecast_pdf_kind, row.forecast_pdf_sha256)
+                for row in latest
+                if row.forecast_pdf_kind is not None
+            }
+            pdf_kinds = {kind for kind, _ in earnings_proofs}
+            source = replace(
+                source,
+                forecast_pdf_kind=next(iter(pdf_kinds)) if len(pdf_kinds) == 1 else None,
+                forecast_pdf_sha256=next(iter(earnings_proofs))[1]
+                if len(earnings_proofs) == 1
+                else None,
+                forecast_pdf_conflict=any(row.forecast_pdf_conflict for row in latest),
+            )
         # Equal reported EPS does not resolve conflicting share units from simultaneous filings.
         eps_bases = {
             row.forecast_eps_split_basis

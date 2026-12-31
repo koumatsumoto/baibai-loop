@@ -35,7 +35,7 @@ PILLAR = (
 )
 
 
-def pdf(note: str, *, plan: str = PLAN) -> ForecastPdfEvidence:
+def pdf(note: str, *, plan: str = PLAN, eps: str = "239.05") -> ForecastPdfEvidence:
     base = ForecastPdfEvidence(
         ticker="9999",
         disclosure_number="latest",
@@ -54,7 +54,7 @@ def pdf(note: str, *, plan: str = PLAN) -> ForecastPdfEvidence:
         + "\n3.2027年3月期の連結業績予想(2026年4月1日～2027年3月31日)\n"
         "売上高 営業利益 経常利益 親会社株主に帰属する当期純利益 1株当たり当期純利益\n"
         "百万円 % 百万円 % 百万円 % 百万円 % 円 銭\n"
-        "通期 90,000 51.3 23,500 94.1 23,500 81.5 16,400 83.4 239.05\n"
+        f"通期 90,000 51.3 23,500 94.1 23,500 81.5 16,400 83.4 {eps}\n"
     )
     return extract_forecast_pages(base, [first])
 
@@ -266,3 +266,23 @@ def test_unknown_ex_rights_factor_before_legal_date_does_not_create_new_unit_div
     )
     assert result.dps_forecast_annual is None
     assert result.dividend_forecast_source["status"] == "unresolved"
+
+
+def test_malformed_annual_dividend_note_does_not_suppress_sound_earnings():
+    item = pdf(PILLAR.replace("287円00銭", "2,87円00銭"))
+    assert item.kind == "point"
+    assert item.bounds[-1].lower == 239.05
+    assert item.dividend_split_basis is None
+
+
+def test_malformed_earnings_cell_does_not_discard_independent_dividend_note():
+    item = pdf(PILLAR, eps="2,39.05")
+    assert item.kind is None
+    assert item.dividend_split_basis is not None
+    raw = [stmt("old", "2026-08-06", annual="245"), stmt("latest", "2026-11-12", annual="")]
+    result = snapshot(raw, [item])
+    baseline = snapshot(raw, ())
+    assert result.dps_forecast_annual == 287
+    assert result.dividend_forecast_source["pdf_source_sha256"] == item.source_sha256
+    assert result.earnings_forecast_source == baseline.earnings_forecast_source
+    assert result.per_forward == baseline.per_forward

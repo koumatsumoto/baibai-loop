@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -113,6 +114,20 @@ def test_both_starter_and_archive_obey_only_explicit_noninheritance(project, siz
     packet, read_digest = read_history_boundaries(store, cutoff=read_at)
     assert packet.events == (item,)
     assert read_digest == digest
+    # A newly proved security boundary must not require the previously admitted
+    # history, even if the archive is currently absent.
+    prior_history = Mock(return_value=original.technical.admitted_history_sha256)
+    daily_only = read_current_us_technical(
+        store,
+        cutoff=read_at,
+        previous_sha256=original.sha256,
+        read_prior_admitted_history=prior_history,
+    )
+    assert daily_only is not None
+    assert daily_only.history_boundaries_sha256 == digest
+    daily_model = next(m.payload for m in daily_only.technical.models if m.subject == subject)
+    assert daily_model["bar_count"] == min(size, 21)
+    prior_history.assert_not_called()
     # Receipt is newer than the previously sealed split; no vendor read or mutation.
     ready = read_current_us_technical(
         store, cutoff=read_at, previous_sha256=original.sha256, open_archive=history

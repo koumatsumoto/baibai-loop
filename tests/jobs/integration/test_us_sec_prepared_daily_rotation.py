@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from json import dumps
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -355,13 +356,18 @@ def test_new_same_session_split_publishes_without_finance_evaluated_before_it(tm
         save_current_us_split(store, replace(source_from_wire(wire), cutoff_at=later), raw_day=raw)
         == "updated"
     )
+    # A different split version has its own price basis; an old admitted
+    # history proof must not gate even a daily-only replay.
+    prior_history = Mock(return_value="1" * 64)
     current = read_current_us_technical(
         store,
         cutoff=later,
         previous_sha256=pin.split_sha256,
         previous_financial_reference=finance.reference,
+        read_prior_admitted_history=prior_history,
         use_prepared_financial=True,
     )
+    prior_history.assert_not_called()
     assert current is not None
     assert current.sha256 != pin.split_sha256
     assert current.raw_sha256 == pin.raw_day_sha256

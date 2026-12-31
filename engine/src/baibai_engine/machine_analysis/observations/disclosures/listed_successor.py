@@ -15,9 +15,7 @@ from typing import Literal
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
-    disclosure_identity,
-)
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 _DATE = r"(20\d{2})年(\d{1,2})月(\d{1,2})日"

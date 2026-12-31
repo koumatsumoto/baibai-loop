@@ -94,7 +94,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v54"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v56"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -311,6 +311,14 @@ def _read_native_periods(
     current = native[latest]
     pending: Literal["periodic_source_missing"] | None = None
     if current.form != "10-K":
+        # The indexed selection already has the greatest eligible report end.
+        # A later ordinary period known by the same Submissions can only be
+        # missing its usable index. Do not reissue a superseded quarter as current.
+        if any(
+            row.form in {"10-Q", "10-K"} and row.report_end > current.report_end
+            for row in filings.periodic.values()
+        ):
+            return "periodic_source_missing"
         # Submissions can advance one capture before the new index/CompanyFacts.
         # An old accession cannot establish the current facts for the same quarter.
         if any(
@@ -716,26 +724,31 @@ def _read_fixed(
             # Historical annual bridges normally retain only the index. If the
             # same prior 10-K was already kept as a primary, reuse its negative
             # scope evidence without acquiring any missing documents.
+            year_for_ttm = year
             if (
                 year is not None
                 and prior_metadata is not None
                 and prior_metadata.accession == year.filing.accession
-                and (
-                    prior_cover := _read_primary_cover(
-                        body, refs.filings[year.filing.accession].cover
-                    )
-                )
-                is not None
+                and (prior_ref := refs.filings[year.filing.accession].cover) is not None
             ):
-                prior_reader = SecFilingCoverReader(
-                    prior_cover, year.filing, prior_metadata.primary_document, cutoff
-                )
-                if year.current_year in prior_reader.operating_income_subtotals:
-                    year = replace(year, operating_income_subtotals=frozenset({year.current_year}))
-                    prior_scope_received_at = prior_cover.received_at
+                prior_cover = _read_primary_cover(body, prior_ref)
+                if prior_cover is None:
+                    # A retained primary that failed to reopen may carry contrary
+                    # scope evidence. Keep the independent annual cash and current
+                    # quarter, but do not use this annual operand until it is readable.
+                    year_for_ttm = None
+                else:
+                    prior_reader = SecFilingCoverReader(
+                        prior_cover, year.filing, prior_metadata.primary_document, cutoff
+                    )
+                    if year.current_year in prior_reader.operating_income_subtotals:
+                        year_for_ttm = replace(
+                            year, operating_income_subtotals=frozenset({year.current_year})
+                        )
+                        prior_scope_received_at = prior_cover.received_at
             derived, margin_applicable = observe_sec_quarter_inputs(
                 period,
-                year,
+                year_for_ttm,
                 expected_cik=cik,
                 cutoff=cutoff,
                 operating_margin_applicable=margin_applicable,
@@ -823,8 +836,23 @@ def _read_fixed(
                 listing_cover_witness=observed if instrument_id in promoted else None,
             )
         if balance_only and not any(stock.equity is not None for stock in operands.values()):
-            # No comparable statements or usable balance independently worth publishing.
-            return None, {}, {}
+            # A proved non-common class remains excluded even when there are no
+            # comparable statements or usable ordinary equity. Do not promote
+            # otherwise unusable ordinary or family-hint operands on that basis.
+            operands = {
+                uid: stock for uid, stock in operands.items() if stock.common_stock is False
+            }
+            if not operands:
+                return None, {}, {}
+            observed_issuer = replace(
+                observed_issuer,
+                symbols=tuple(
+                    sorted(
+                        binding.listing_key[1] for uid, binding in admitted if uid not in promoted
+                    )
+                ),
+            )
+            promoted = {}
         return observed_issuer, operands, promoted
 
     work = (

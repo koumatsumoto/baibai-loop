@@ -57,7 +57,10 @@ export function StrategyScatter({ experiment }: { experiment: StrategyExperiment
     </svg>
     <figcaption className="grid gap-2 type-meta text-muted-foreground">
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-        {STRATEGY_GROUPS.filter(group => points.some(point => point.row.cohort === group.id)).map(group => <span key={group.id} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={`size-2.5 shrink-0 ${group.id === 'neither' ? 'rounded-sm' : group.id === 'proposal_only' ? 'rotate-45' : 'rounded-full'} border ${group.swatch}`} />{group.label}</span>)}
+        {STRATEGY_GROUPS.map(group => {
+          const count = points.filter(point => point.row.cohort === group.id).length
+          return count > 0 && <span key={group.id} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={`size-2.5 shrink-0 ${group.id === 'neither' ? 'rounded-sm' : group.id === 'proposal_only' ? 'rotate-45' : 'rounded-full'} border ${group.swatch}`} />{group.label} · {count}件</span>
+        })}
         <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-3 border border-dashed border-primary-ink bg-primary-soft" />変更案の適合範囲</span>
       </div>
       <p className="text-center">両想定を確認 {points.length}/{experiment.rows.length}件{missing > 0 && `（未確認 ${missing}件はグラフに含めない）`}</p>

@@ -362,6 +362,112 @@ def _reported_cash_balance_comparison(
     }
 
 
+def _reported_cash_timing_comparison(
+    payload: dict[str, JsonValue], financial: dict[str, JsonValue]
+) -> dict[str, object] | None:
+    """Disclose an old cash-equivalents ratio, not a newer cash valuation."""
+    balances, equivalents, price = (
+        financial.get("edinet_reported_balances"),
+        financial.get("cash_eq_source"),
+        payload.get("earnings_price"),
+    )
+    if (
+        not isinstance(balances, dict)
+        or not isinstance(equivalents, dict)
+        or not isinstance(price, dict)
+        or balances.get("amount_unit") != "JPY"
+        or equivalents.get("accounting_standard") != "JP"
+    ):
+        return None
+    # Restrict this comparison to the yen-denominated Japanese-standard source
+    # observed in the actual cohort; a different currency basis is not implied.
+    scope = balances.get("consolidation_basis")
+    if scope == "non_consolidated":
+        scope = "nonconsolidated"
+    measurement, amounts = balances.get("measurement_date"), balances.get("amounts")
+    doc, disclosure = balances.get("source_doc_id"), equivalents.get("disclosure_number")
+    if (
+        scope not in ("consolidated", "nonconsolidated")
+        or scope != equivalents.get("statement_basis")
+        or not isinstance(measurement, dict)
+        or not isinstance(amounts, dict)
+        or not isinstance(doc, str)
+        or not doc
+        or not isinstance(disclosure, str)
+        or not disclosure
+    ):
+        return None
+    observed, expected = price.get("price_date"), payload.get("expected_price_date")
+    dates = (
+        equivalents.get("period_end"),
+        measurement.get("date"),
+        observed,
+        payload.get("as_of"),
+        equivalents.get("disclosed_at"),
+        balances.get("source_submit_datetime"),
+    )
+    if observed != expected or not all(isinstance(value, str) for value in dates):
+        return None
+    try:
+        old_day, new_day, quote_day, as_of, old_disclosed = (
+            date.fromisoformat(cast(str, value)) for value in dates[:5]
+        )
+        submitted = datetime.fromisoformat(cast(str, dates[5]))
+    except ValueError:
+        return None
+    new_disclosed = (
+        submitted.astimezone(JST).date() if submitted.tzinfo is not None else submitted.date()
+    )
+    if not (
+        old_day < new_day <= quote_day <= as_of
+        and old_day <= old_disclosed <= as_of
+        and new_day <= new_disclosed <= as_of
+    ):
+        return None
+    cash_eq, cash, ratio, cap = (
+        financial.get("cash_eq"),
+        amounts.get("cash"),
+        financial.get("cash_to_market_cap"),
+        financial.get("market_cap"),
+    )
+    quote, shares = price.get("price_yen"), price.get("shares_ex_treasury")
+    if (
+        not all(
+            (type(value) is int and value >= 0)
+            or (type(value) is float and isfinite(value) and value >= 0)
+            for value in (cash_eq, cash, ratio)
+        )
+        or cash != financial.get("cash")
+        or not all(_positive_ratio(value) for value in (cap, quote, shares))
+        or cap != price.get("market_cap_yen")
+        or quote != financial.get("market_price_yen")
+        or shares != financial.get("shares_ex_treasury")
+        or cap != cast(float, quote) * cast(float, shares)
+        or ratio != cast(float, cash_eq) / cast(float, cap)
+        or not min(cast(float, cash_eq), cast(float, cash))
+        < cast(float, cap)
+        < max(cast(float, cash_eq), cast(float, cash))
+    ):
+        return None
+    return {
+        "statement_basis": scope,
+        "jquants_cash_equivalents_disclosure_number": disclosure,
+        "jquants_cash_equivalents_measurement_date": old_day.isoformat(),
+        "jquants_cash_equivalents_yen": cash_eq,
+        "edinet_source_doc_id": doc,
+        "edinet_cash_measurement_date": new_day.isoformat(),
+        "edinet_cash_yen": cash,
+        "market_cap_yen": cap,
+        "market_cap_price_date": quote_day.isoformat(),
+        "recorded_cash_to_market_cap": ratio,
+        "interpretation": (
+            "記録された現金比率は以前の短信の現金同等物で計算されています。"
+            "基準終値の時価総額に対する上下関係が、より新しい期末のEDINET報告現金と逆になります。"
+            "現金の区分と測定日が異なり、増減・自由に使える資金・純現金・割安を確定しません。"
+        ),
+    }
+
+
 def _reported_debt_lower_bound_context(financial: dict[str, JsonValue]) -> dict[str, object] | None:
     """A dated debt floor can exceed the same reported cash, without pricing net debt."""
     balances = financial.get("edinet_reported_balances")
@@ -434,6 +540,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
             warnings["reported_balance_filing"] = filing
         if (comparison := _reported_cash_balance_comparison(payload, financial)) is not None:
             warnings["reported_cash_balance_comparison"] = comparison
+        if (timing := _reported_cash_timing_comparison(payload, financial)) is not None:
+            warnings["reported_cash_timing_comparison"] = timing
         if (debt_floor := _reported_debt_lower_bound_context(financial)) is not None:
             warnings["reported_debt_lower_bound_context"] = debt_floor
     return warnings
@@ -612,44 +720,53 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         period_note += (
             "短信との総資産規模の照合不成立で現行財務の倍率に不採用。原本の報告額として読む。"
         )
-    if ppe is None and intangible is None:
-        capex, after_capex = amounts.get("capex"), amounts.get("free_cash_flow")
-        # EDINET's aggregate is a combined line or a sum of both components, never PPE alone.
-        if (
-            {"capex_ppe_reported", "capex_intangible_reported"} <= amounts.keys()
-            and values.get("edinet_source_doc_id") == flows["source_doc_id"]
-            and values.get("edinet_capex_source") == "purchase_of_fixed_assets"
-            and all(
-                type(value) is int or (type(value) is float and isfinite(value))
-                for value in (ocf, capex, after_capex)
-            )
-            and cast(float, capex) >= 0
-            and after_capex == cast(float, ocf) - cast(float, capex)
-        ):
-            lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
-            timing = _reported_three_wc_timing_sensitivity(amounts, cast(float, after_capex))
-            scope = (
-                "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
-                "借入金・社債の元本は含めない。"
-                if lease
-                else "取得の内訳、リース・借入返済を示すものではない。"
-            )
-            return {
-                "reported_cash_after_capex": {
-                    **basis,
-                    "capex_ppe_and_intangible_reported": capex,
-                    _AFTER_PPE_AND_INTANGIBLE: after_capex,
-                    **lease,
-                    **timing,
-                    "interpretation": (
-                        f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
-                        f"{scope}"
-                        "維持投資額の推定・年率換算・FCF・分配余力ではない。"
-                        + (_WC_TIMING_NOTE if timing else "")
-                    ),
-                },
-            }
-        return {}
+    # The saved same-filing aggregate is the owner of total acquisition and
+    # its cash difference. A rejected/absent total cannot be rebuilt from parts.
+    capex, after_capex = amounts.get("capex"), amounts.get("free_cash_flow")
+    aggregate_valid = (
+        {"capex_ppe_reported", "capex_intangible_reported"} <= amounts.keys()
+        and values.get("edinet_source_doc_id") == flows["source_doc_id"]
+        and values.get("edinet_capex_source") == "purchase_of_fixed_assets"
+        and all(
+            type(value) is int or (type(value) is float and isfinite(value))
+            for value in (ocf, capex, after_capex)
+        )
+        and cast(float, capex) >= 0
+        and after_capex == cast(float, ocf) - cast(float, capex)
+    )
+    components_explain_total = aggregate_valid and (
+        (type(ppe) is int or (type(ppe) is float and isfinite(ppe)))
+        and (type(intangible) is int or (type(intangible) is float and isfinite(intangible)))
+        and ppe >= 0
+        and intangible >= 0
+        and capex == ppe + intangible
+    )
+    if aggregate_valid and not components_explain_total:
+        lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
+        timing = _reported_three_wc_timing_sensitivity(amounts, cast(float, after_capex))
+        scope = (
+            "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
+            "借入金・社債の元本は含めない。"
+            if lease
+            else "取得の内訳、リース・借入返済を示すものではない。"
+        )
+        if ppe is not None or intangible is not None:
+            scope = "個別の取得科目から採用合計は説明せず、採用額を使う。" + scope
+        return {
+            "reported_cash_after_capex": {
+                **basis,
+                "capex_ppe_and_intangible_reported": capex,
+                _AFTER_PPE_AND_INTANGIBLE: after_capex,
+                **lease,
+                **timing,
+                "interpretation": (
+                    f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
+                    f"{scope}"
+                    "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                    + (_WC_TIMING_NOTE if timing else "")
+                ),
+            },
+        }
     if (
         ppe is None
         and {"capex_ppe_reported", "capex", "free_cash_flow"} <= amounts.keys()
@@ -711,7 +828,16 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         and (isinstance(intangible, int) or isfinite(intangible))
         and intangible >= 0
     ):
-        after_capex = ocf - ppe - intangible
+        result["capex_intangible_reported"] = intangible
+        if not components_explain_total:
+            result["interpretation"] = (
+                cast(str, result["interpretation"])
+                + "無形の個別報告額も併記するが、採用合計との一致は確認できないため"
+                "合算控除後は示さない。"
+            )
+            return {"reported_cash_after_ppe": result}
+        # Use the existing aggregate's adopted difference, not a second calculation.
+        after_capex = cast(float, after_capex)
         measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
         excluded = "リース・借入金・社債の返済は未控除。"
         lease = _reported_lease_adjustment(amounts, after_capex)
@@ -723,7 +849,6 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         result.update(timing)
         result.update(
             {
-                "capex_intangible_reported": intangible,
                 _AFTER_PPE_AND_INTANGIBLE: after_capex,
                 "interpretation": (
                     f"{period_note}{measures}を同じ原本から示す。{excluded}"

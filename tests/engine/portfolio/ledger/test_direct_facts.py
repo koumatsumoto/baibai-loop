@@ -1,4 +1,4 @@
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 
@@ -603,3 +603,88 @@ def test_direct_fill_does_not_consume_unidentified_same_ticker_orders(tmp_path, 
     assert state.available_cash_yen == 250_000 - 50_000 * open_order_count
     assert sum(lot.quantity for lot in state.lots["1234"]) == 100
     assert build_broker_fact_draft(service, unavailable, **report) == (None, ())
+
+
+@pytest.mark.parametrize(
+    ("date_only", "deadline", "valid"),
+    [
+        (True, "2026-10-13T14:59:59.999999Z", False),
+        (True, "2026-10-13T15:00:00Z", False),
+        (True, "2026-10-14T00:00:00+09:00", False),
+        (True, "2026-10-14T00:00:00.000001+09:00", True),
+        (True, "2026-10-14T08:59:59+09:00", True),
+        (True, "2026-10-14T15:30:00+09:00", True),
+        (True, "2026-10-15T00:00:00+09:00", True),
+        (True, None, True),
+        (False, "2026-10-14T08:59:59.999999+09:00", False),
+        (False, "2026-10-14T00:00:00Z", False),  # 09:00 JST
+        (False, "2026-10-14T09:00:00.000001+09:00", True),
+        (False, "2026-10-15T00:00:00+09:00", True),
+        (False, None, True),
+    ],
+)
+def test_reported_order_must_have_nonempty_validity_interval(
+    tmp_path, capsys, date_only, deadline, valid
+):
+    service, path = _service(tmp_path)
+    source, head = service.load_with_head()
+    before = path.read_bytes()
+    # The opening balance supplies a same-day replay key at 09:00 JST.
+    replay_key = source.events[0].occurred_at
+    args = [
+        "broker-fact-draft",
+        "--root",
+        str(tmp_path),
+        "--db",
+        str(path),
+        "--direct-fact",
+        "--status",
+        "open",
+        "--ticker",
+        "1234",
+        "--quantity",
+        "100",
+        "--sector",
+        "食料品",
+        "--price-guard-yen",
+        "1190",
+        "--order-id",
+        "interval-order",
+        *(
+            ["--occurred-on", NOW.date().isoformat()]
+            if date_only
+            else ["--occurred-at", replay_key.isoformat()]
+        ),
+        *(["--expires-at", deadline] if deadline is not None else []),
+        "--out",
+        "interval.yaml",
+    ]
+    result = main(args, now=NOW)
+    output = capsys.readouterr()
+    assert service.load_with_head() == (source, head)
+    assert path.read_bytes() == before
+    assert _binding_count(path) == 0
+    draft_file = tmp_path / "interval.yaml"
+    if not valid:
+        assert result == 2
+        assert "expires_at must be later than the earliest possible order time" in output.err
+        assert not draft_file.exists()
+        return
+
+    assert result == 0
+    draft = load_draft(draft_file)
+    order = draft.replacement.events[-1]
+    assert isinstance(order, ReservationEvent)
+    assert order.occurred_at == replay_key
+    assert order.occurred_on == (NOW.date() if date_only else None)
+    assert order.expires_at == (None if deadline is None else datetime.fromisoformat(deadline))
+    assert main(["apply-draft", str(draft_file), "--db", str(path), "--confirmed"], now=NOW) == 0
+    stored = service.load()
+    assert stored.events == (*source.events, order)
+    # Even after a real deadline, only a confirmed broker report releases the order.
+    after = max(NOW, order.expires_at or NOW) + timedelta(microseconds=1)
+    state = replay_events_through(stored.events, after)
+    assert state.available_cash_yen == 181_000
+    assert state.reserved_cash_yen == 119_000
+    assert state.active_reservations[order.reservation_id].remaining_quantity == 100
+    assert not state.executions

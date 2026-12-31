@@ -1,10 +1,12 @@
 """Fixed portfolio scope and full retained Market read produce the same result."""
 
+import json
 import shutil
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from tests.helpers.jp_portfolio_inputs import seed_portfolio_inputs
@@ -20,7 +22,9 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.portfolio.holdings import fixed_market_read
 from baibai_engine.portfolio.holdings.fixed_market_read import fixed_portfolio_market
 from baibai_engine.portfolio.holdings.valuation import current_portfolio
+from baibai_engine.portfolio.ledger.drafts import apply_draft, build_sell_execution_draft
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
+from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key, release_manifest_key
 from baibai_engine.storage.snapshots.models import NativeL1SourceRef, canonical_lake_model_bytes
@@ -411,7 +415,9 @@ def test_current_operation_reuses_dashboard_and_failure_boundary(
     assert before == (case.app.read_bytes(), case.market.read_bytes(), compact.read_bytes())
 
 
-@pytest.mark.parametrize("mode", ["fixed", "missing_body", "bad_listing", "blocked_output"])
+@pytest.mark.parametrize(
+    "mode", ["fixed", "missing_body", "store_init", "bad_listing", "blocked_output"]
+)
 def test_materialize_current_cli_uses_private_scope_and_keeps_status(
     portfolio_lake, tmp_path, monkeypatch, mocker, mode, caplog
 ):
@@ -446,7 +452,10 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
         with open_lake(mirror=mirror, bucket=None) as (_, cache):
             yield cache.source
 
-    mocker.patch.object(portfolio_current, "Boto3R2Store", return_value=store)
+    if mode == "store_init":
+        mocker.patch.object(portfolio_current, "Boto3R2Store", side_effect=OSError("synthetic"))
+    else:
+        mocker.patch.object(portfolio_current, "Boto3R2Store", return_value=store)
     mocker.patch.object(portfolio_current, "open_lake_source", source)
     root = tmp_path / "application"
     (root / "engine/src/baibai_engine").mkdir(parents=True)
@@ -454,6 +463,18 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
     app = root / APPLICATION_DB_PATH
     app.parent.mkdir(parents=True)
     shutil.copyfile(case.app, app)
+    if mode in {"missing_body", "store_init"}:
+        service = LedgerStoreService(app)
+        draft = build_sell_execution_draft(
+            service,
+            occurred_at=NOW,
+            ticker="1234",
+            quantity=100,
+            price_yen=Decimal("1100"),
+            execution_id="synthetic-market-failure-sale",
+            now=NOW,
+        )
+        apply_draft(service, draft, human_confirmed=True, now=NOW)
     # A stale local Market must never be read or moved by the single operation.
     market = root / MARKET_DB_PATH
     market.parent.mkdir(parents=True)
@@ -473,7 +494,12 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
     code = portfolio_current.main(
         ["--root", str(root), "--output-dir", str(output), "--scratch", str(tmp_path)]
     )
-    assert code == {"fixed": 0, "missing_body": 3, "bad_listing": 1, "blocked_output": 1}[mode]
+    assert (
+        code
+        == {"fixed": 0, "missing_body": 3, "store_init": 3, "bad_listing": 1, "blocked_output": 1}[
+            mode
+        ]
+    )
     generated = output / "views/portfolio-dashboard.json"
     if code in (0, 3):
         expected = dashboard.build_dashboard(
@@ -481,6 +507,13 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
             CurrentJpMarketSource(),
         )
         assert generated.read_text() == expected.model_dump_json() + "\n"
+        if code == 3:
+            data = json.loads(generated.read_text())
+            assert data["holding_quantity_unresolved"] is True
+            assert data["total_capital_yen"] is data["realized_gross_pnl_yen"] is None
+            assert data["available_cash_yen"] == 320000
+            assert data["executions"][0]["gross_pnl_yen"] is None
+            assert data["executions"][0]["purchase_lots"] == []
     else:
         assert not generated.exists()
     assert "synthetic stale Market" not in caplog.text

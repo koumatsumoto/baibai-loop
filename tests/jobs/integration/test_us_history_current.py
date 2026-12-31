@@ -9,7 +9,7 @@ from compression import zstd
 from tests.helpers.r2_store import CheckedMemoryR2Store, MemoryR2Store
 from tests.jobs.integration.test_us_current_split_archive import _previous_prices, _rising_series
 from tests.jobs.integration.test_us_current_split_archive import project as project
-from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
+from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
 from tests.jobs.integration.test_us_split_starter import capture as capture
 from tests.jobs.integration.test_us_technical_input import _DAYS, _capture
 
@@ -18,7 +18,12 @@ from baibai_engine.machine_analysis.generation.query import read_model_inputs
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
-from baibai_engine.storage.objects.r2 import LakeCASConflict, RemoteObject
+from baibai_engine.storage.objects.r2 import (
+    LakeCASConflict,
+    R2Error,
+    R2OperationStopped,
+    RemoteObject,
+)
 from baibai_jobs.integration import us_history_current
 from baibai_jobs.integration.us_history_current import (
     CURRENT_US_SPLIT_HISTORY,
@@ -44,6 +49,10 @@ from baibai_jobs.integration.us_split_current import (
 )
 from baibai_jobs.integration.us_technical_publication import (
     previous_admitted_history_sha256,
+    previous_financial_cutoff,
+    previous_financial_reference,
+    previous_history_boundaries_sha256,
+    previous_source_sha256,
     seed_us_publication,
 )
 
@@ -311,6 +320,174 @@ def test_late_archive_changes_cannot_enter_the_fixed_common_cutoff(
     assert short_model["bar_count"] == 21
     assert short_model["price_momentum"]["value"] is None
     assert short_row.technical_state == "unavailable"
+
+
+@pytest.mark.parametrize("failure", ["absent", "head", "download", "initial_short", "stopped"])
+def test_same_split_new_finance_retries_after_lost_admitted_archive(
+    capture, project, tmp_path, monkeypatch, failure
+):
+    # These are retained exact synthetic source packets; no external data.
+    fields, split = _rising_series(capture)
+    _, raw, source, *_ = capture
+    responses = iter(page.response for page in split.pages)
+    original = source.captures[0]
+    fixed = capture_daily_bars(
+        original.query, request_id=original.request_id, transport=lambda _url: next(responses)
+    )
+    store = CheckedMemoryR2Store()
+    assert (
+        save_current_us_split(store, replace(source, captures=(fixed,)), raw_day=raw) == "updated"
+    )
+    wire, digest, body = read_current_us_split_wire(store)
+    pin = PreparedUSFinancialPin.from_split(wire, sha256=digest, body=body)
+    compressed = zstd.compress(project(_previous_prices(fields=fields)).read_bytes())
+    had_history = failure != "initial_short"
+    archive = _SavedArchive(
+        compressed if had_history else None, last_modified=source.cutoff_at + timedelta(seconds=10)
+    )
+    first_freeze = source.cutoff_at + timedelta(minutes=1)
+    freeze = first_freeze + timedelta(minutes=1)
+    old_finance = _with_finance_reference(
+        _saved_finance(pin.target, first_freeze - timedelta(seconds=10)), "fixture:old"
+    )
+    new_finance = _with_finance_reference(
+        _saved_finance(pin.target, freeze - timedelta(seconds=10)), "fixture:new"
+    )
+
+    class FixtureClock(datetime):
+        stamp = first_freeze - timedelta(seconds=1)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.stamp.astimezone(tz) if tz is not None else cls.stamp.replace(tzinfo=None)
+
+    monkeypatch.setattr(selection_store, "datetime", FixtureClock)
+
+    def save_finance(finance, at):
+        prepared = prepare_us_financial(pin, finance, prepared_at=at)
+        assert save_prepared_us_financial(store, prepared, before_write=lambda: True) == "updated"
+
+    def read(at, previous=None):
+        previous_split = previous_source_sha256(previous, SPLIT_CURRENT_KEY)
+        return read_current_us_technical(
+            store,
+            cutoff=at,
+            previous_sha256=previous_split,
+            previous_financial_reference=previous_financial_reference(previous),
+            previous_financial_cutoff=previous_financial_cutoff(previous),
+            previous_history_boundaries_sha256=previous_history_boundaries_sha256(previous),
+            read_prior_admitted_history=lambda boundary_sha256: (
+                previous_admitted_history_sha256(
+                    previous,
+                    source_key=SPLIT_CURRENT_KEY,
+                    split_sha256=previous_split,
+                    boundary_sha256=boundary_sha256,
+                    known_at=at,
+                )
+                if previous_split is not None
+                else None
+            ),
+            use_prepared_financial=True,
+            open_archive=lambda: open_current_us_split_archive(archive, cutoff=at),
+        )
+
+    def publish(name, ready, at, previous=None):
+        runs = tmp_path / f"{name}.sqlite"
+        disposition = seed_us_publication(
+            runs, previous=previous, ready=ready, source_key=SPLIT_CURRENT_KEY, cutoff=at
+        )
+        saved = read_publication(path=runs, market="US")
+        assert saved is not None
+        row = next(r for r in saved.selection.result.rows if r.symbol == "AAPL")
+        models = read_model_inputs(
+            saved.generation.generation_id, subjects=(row.instrument_id,), path=runs, market="US"
+        )
+        assert models is not None
+        model = next(m.payload for m in models.models if m.model_id == "technical_analysis")
+        return disposition, runs, saved, model, row
+
+    save_finance(old_finance, first_freeze - timedelta(seconds=5))
+    baseline = read(first_freeze)
+    assert baseline is not None
+    assert baseline.financial == old_finance
+    disposition, prior, accepted, old_model, old_row = publish("original", baseline, first_freeze)
+    assert disposition == "published"
+    history_digest = previous_admitted_history_sha256(
+        prior,
+        source_key=SPLIT_CURRENT_KEY,
+        split_sha256=digest,
+        boundary_sha256=None,
+        known_at=freeze,
+    )
+    assert history_digest == baseline.technical.admitted_history_sha256
+    assert (history_digest is not None) == had_history
+    assert old_model["bar_count"] == (253 if had_history else 21)
+    assert old_row.technical_state == ("matched" if had_history else "unavailable")
+
+    save_finance(new_finance, freeze - timedelta(seconds=5))
+    FixtureClock.stamp = freeze - timedelta(seconds=1)
+
+    def unavailable(*args, **kwargs):
+        raise R2Error("archive unavailable")
+
+    def stopped(*args, **kwargs):
+        raise R2OperationStopped("archive read stopped")
+
+    with monkeypatch.context() as broken:
+        if failure in {"absent", "initial_short"}:
+            broken.setattr(archive, "data", None)
+        elif failure == "stopped":
+            broken.setattr(archive, "head", stopped)
+        else:
+            broken.setattr(archive, "head" if failure == "head" else "download_file", unavailable)
+        if failure == "stopped":
+            with pytest.raises(R2OperationStopped):
+                read(freeze, prior)
+            retained = prior
+        else:
+            attempted = read(freeze, prior)
+            disposition, retained, saved, model, row = publish(
+                "unavailable", attempted, freeze, prior
+            )
+            if had_history:
+                assert disposition == "retained"
+                assert attempted is None
+                assert saved == accepted
+                assert model == old_model
+                assert row == old_row
+                assert previous_financial_reference(retained) == old_finance.reference
+            else:
+                # A legitimate daily-only prior has no long-history proof to require.
+                assert disposition == "published"
+                assert attempted is not None
+                assert attempted.financial == new_finance
+                assert model == old_model
+                assert row.technical_state == "unavailable"
+                assert previous_financial_reference(retained) == new_finance.reference
+
+    archive.data = compressed
+    recovered_at = freeze + timedelta(seconds=2)
+    FixtureClock.stamp = recovered_at - timedelta(seconds=1)
+    if had_history:
+        recovered = read(recovered_at, retained)
+        assert recovered is not None
+        assert recovered.financial == new_finance
+        disposition, current, saved, model, row = publish(
+            "recovered", recovered, recovered_at, retained
+        )
+        assert disposition == "published"
+        assert previous_financial_reference(current) == new_finance.reference
+        assert saved.generation.evaluation_time == new_finance.sec.cutoff
+        assert recovered.technical.admitted_history_sha256 == history_digest
+        assert saved.generation.generation_id != accepted.generation.generation_id
+        assert saved.selection_id != accepted.selection_id
+        assert model == old_model
+        assert row.technical_state == "matched"
+    else:
+        current = retained
+    count = len(archive.calls)
+    assert read(recovered_at, current) is None
+    assert len(archive.calls) == count
 
 
 @pytest.mark.parametrize("expired", [False, True])

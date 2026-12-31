@@ -45,6 +45,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     SecFilingIndexCapture,
     read_sec_public_filing_index,
 )
+from baibai_engine.machine_analysis.screening.contracts import USFinancialSelection, USSelectionRow
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
@@ -448,20 +449,23 @@ def test_native_reuses_only_already_received_prior_primary_scope(
     store, _, current_cover, cutoff = originals
     instrument = "us:alpaca:class-c"
     prior_received_at = current_cover.received_at + timedelta(seconds=1)
+    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
+    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
     before = read_fixed_us_sec_financial(
         store, target, cutoff=prior_received_at - timedelta(microseconds=1)
     )
     assert before is not None
     a = before.operands_by_instrument[instrument]
     assert a.annual.amount_usd == 140
-    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
-    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
+    assert parse.call_count == 1
+    parse.reset_mock()
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     b = after.operands_by_instrument[instrument]
     excludes_ttm = prior_cover_scope is True
-    # Same current quarter, cash, shares and equity; a distinct prior original is
-    # parsed only if the explicit scope marker can be present, never fetched anew.
+    # Same current quarter, cash, shares and equity. A distinct prior original
+    # already received by cutoff is parsed once even if the display marker is
+    # not present; XML serialization cannot establish its absence. No new fetch.
     assert after.sec.by_issuer[sec._CIK] == before.sec.by_issuer[sec._CIK]
     assert b == replace(
         a,
@@ -469,7 +473,7 @@ def test_native_reuses_only_already_received_prior_primary_scope(
         annual=None if excludes_ttm else a.annual,
         available_at=prior_received_at if excludes_ttm else a.available_at,
     )
-    assert parse.call_count == 1 + int(bool(prior_cover_scope))
+    assert parse.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -606,7 +610,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v54"
+    assert result.reference == bundle + ":recipe:native-fiscal-v56"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -648,7 +652,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v54"
+    assert result.reference == bundle + ":recipe:native-fiscal-v56"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1189,6 +1193,15 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
     [
         ("Common Stock", "available", True, "input_unresolved", ("quarter_comparatives_missing",)),
         ("Preferred Stock", "available", False, "not_selected", ()),
+        ("2.600% Junior Subordinated Notes due 2028", "available", False, "not_selected", ()),
+        ("Preferred Stock", "too_late", None, "input_unresolved", ("common_stock_unverified",)),
+        (
+            "Preferred Stock",
+            "wrong_document",
+            None,
+            "input_unresolved",
+            ("common_stock_unverified",),
+        ),
         ("Common Stock", "too_late", None, "input_unresolved", ("common_stock_unverified",)),
         ("Common Stock", "wrong_document", None, "input_unresolved", ("common_stock_unverified",)),
         ("Common Stock", "mixed", True, "input_unresolved", ("quarter_comparatives_missing",)),
@@ -1235,7 +1248,61 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     prior_start, parent_equity = annual_columns
     balance_only = prior_start.month == 2
     if balance_only and (expected_stock is not True or parent_equity is None):
-        assert result is None  # No comparable flow or covered ordinary equity to publish.
+        excluded = (
+            {"us:alpaca:class-c"}
+            if expected_stock is False
+            else {"us:alpaca:class-a"}
+            if cover_state == "mixed"
+            else set()
+        )
+        if not excluded:
+            assert result is None  # No comparable flow, covered equity or disproved common class.
+            return
+        assert result is not None
+        assert result.sec.by_issuer[cik].periodic == ()
+        assert result.sec.by_issuer[cik].periodic_accession == accession
+        assert set(result.operands_by_instrument) == excluded
+        for index, (instrument, symbol) in enumerate(
+            (("us:alpaca:class-c", "GOOG"), ("us:alpaca:class-a", "GOOGL"))
+        ):
+            operands = result.operands_by_instrument.get(instrument)
+            is_excluded = instrument in excluded
+            if is_excluded:
+                assert operands is not None
+                assert operands.common_stock is False
+                assert operands.available_at == annual_cover.received_at
+                assert operands.equity is operands.annual is operands.capitalization is None
+                assert operands.listing_cover_witness is None
+            else:
+                assert operands is None
+            projected = project_us_listing_financials(
+                instrument,
+                ("XNAS", symbol),
+                price_session=target.price_session,
+                price_ready=True,
+                cutoff=cutoff,
+                sec=result.sec,
+                operands_by_instrument=result.operands_by_instrument,
+            )
+            assert projected.common_stock is (False if is_excluded else None)
+            assert projected.discovery.growth.state == (
+                "not_selected" if is_excluded else "input_unresolved"
+            )
+            assert not projected.discovery.admits_research
+            row = USSelectionRow(
+                instrument_id=f"us:alpaca:{UUID(int=index + 1)}",
+                primary_mic="XNAS",
+                symbol=symbol,
+                technical_state="matched",
+                price_ready=True,
+                missing_current=False,
+                financial=USFinancialSelection(
+                    common_stock=projected.common_stock,
+                    growth=projected.discovery.growth,
+                    operating_recovery=None,
+                ),
+            )
+            assert row.admits_research is (not is_excluded)
         return
     assert result is not None
     assert result.sec.by_issuer[cik].periodic_accession == accession
@@ -2078,6 +2145,234 @@ def test_unused_historical_index_does_not_block_current_financials(
     assert not any(key.endswith(older.body_sha256) for key in opened)
 
 
+@pytest.mark.parametrize("arrival", ["missing", "late", "ambiguous_missing", "ready"])
+def test_newer_regular_quarter_without_public_index_does_not_reissue_older_growth(
+    target, originals, arrival
+):
+    # Synthetic source receipts for two complete regular quarters, same issuer.
+    # With the September index withheld, June's growth is no longer current.
+    store, period, front_page, cutoff = originals
+    saved = read_sec_intake_current(store)
+    cik = period.filing.issuer_cik
+    newer = period.filing.accession
+    older = f"{cik}-26-000009"
+    refs = saved.checkpoint.issuers[cik]
+    recent = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
+    native = json.loads(recent.body)
+    native["sic"] = "7370"
+    for key, val in {
+        "accessionNumber": older,
+        "form": "10-Q",
+        "acceptanceDateTime": "2026-07-30T20:10:00Z",
+        "reportDate": "2026-06-30",
+        "primaryDocument": "older-10q.htm",
+    }.items():
+        native["filings"]["recent"][key].append(val)
+    if arrival == "ambiguous_missing":
+        fields = native["filings"]["recent"]
+        # A second later period at the same acceptance time cannot make June current.
+        newest = fields["accessionNumber"].index(newer)
+        for key, column in fields.items():
+            column.append(f"{cik}-26-000019" if key == "accessionNumber" else column[newest])
+    submission = _save_sec_original(
+        store, replace(recent, body=json.dumps(native).encode(), attempt_id=UUID(int=940))
+    )
+    identity = saved.checkpoint.identity
+    assert identity is not None
+    identity = identity.model_copy(
+        update={"submissions": {**identity.submissions, cik: submission}}
+    )
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    revenues = gaap["Revenues"]["units"]["USD"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    revenues[0]["val"] = 90
+    operating[0]["val"] = -5
+    operating[2]["val"] = 55
+    for rows, amounts in ((revenues, (120, 100, 220, 200)), (operating, (30, 20, 60, 50))):
+        rows.extend(
+            {
+                "accn": older,
+                "form": "10-Q",
+                "start": start,
+                "end": end,
+                "val": amount,
+            }
+            for (start, end), amount in zip(
+                (
+                    ("2026-04-01", "2026-06-30"),
+                    ("2025-04-01", "2025-06-30"),
+                    ("2026-01-01", "2026-06-30"),
+                    ("2025-01-01", "2025-06-30"),
+                ),
+                amounts,
+                strict=True,
+            )
+        )
+    revenues.extend(
+        {**row, "val": amount} for row, amount in zip(operating[2:4], (310, 300), strict=True)
+    )
+    annual_rows = [row for row in operating if row["form"] == "10-K"]
+    for tag, amounts in (
+        ("NetCashProvidedByUsedInOperatingActivities", (44, 40)),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", (12, 11)),
+    ):
+        gaap[tag] = {
+            "units": {
+                "USD": [
+                    {**row, "val": amount} for row, amount in zip(annual_rows, amounts, strict=True)
+                ]
+            }
+        }
+    gaap["StockholdersEquity"]["units"]["USD"].append(
+        {"end": "2026-06-30", "accn": older, "form": "10-Q", "val": 80}
+    )
+    current_facts = read_saved_sec_json(
+        store, refs.companyfacts, SecEdgarQuery("companyfacts", cik)
+    )
+    companyfacts = _save_sec_original(
+        store, replace(current_facts, body=json.dumps(facts).encode(), attempt_id=UUID(int=941))
+    )
+    new_index = refs.filings[newer].index
+    assert new_index is not None
+    old_body = (
+        reader._body(store, new_index)
+        .replace(newer.encode(), older.encode())
+        .replace(str(period.report_end).encode(), b"2026-06-30")
+    )
+    old_index = new_index.model_copy(
+        update={
+            "url": sec_filing_index_url(cik, older),
+            "body_sha256": sha256(old_body).hexdigest(),
+            "size": len(old_body),
+        }
+    )
+    write_sec_original(store, old_index, old_body)
+    old_cover = front_page.model_copy(
+        update={"url": old_index.url.rsplit("/", 1)[0] + "/older-10q.htm"}
+    )
+    cover_body = reader._body(store, front_page)
+    write_sec_original(store, old_cover, cover_body)
+    new_filing = refs.filings[newer]
+    if arrival in {"missing", "ambiguous_missing"}:
+        new_filing = new_filing.model_copy(update={"index": None})
+    elif arrival == "late":
+        new_index = new_index.model_copy(update={"received_at": cutoff + timedelta(seconds=1)})
+        new_filing = new_filing.model_copy(update={"index": new_index})
+    filings = {
+        **refs.filings,
+        older: SecFilingReceipts(index=old_index, cover=old_cover),
+        newer: new_filing,
+    }
+    amended = refs.model_copy(
+        update={"submissions": submission, "companyfacts": companyfacts, "filings": filings}
+    )
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(update={"identity": identity, "issuers": {cik: amended}}),
+        previous=saved,
+    )
+
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert result is not None
+    observation = result.sec.by_issuer[cik]
+
+    def check_historic_annual_cash(issuer):
+        assert issuer.preceding_annual_cash is not None
+        history = {row.metric: row for row in issuer.preceding_annual_cash}
+        for metric, amounts in (
+            ("operating_cash_flow", (44, 40)),
+            ("ppe_cash_paid", (12, 11)),
+        ):
+            annual = history[metric]
+            assert (annual.current.amount, annual.prior.amount) == amounts
+            assert annual.current.companyfacts_body_sha256 == companyfacts.body_sha256
+            assert annual.current.filing.accession != newer
+            assert annual.current.filing.accession != older
+
+    # A missing index changes current-period availability, not retained bytes.
+    assert sha256(reader._body(store, companyfacts)).hexdigest() == companyfacts.body_sha256
+    instrument = "us:alpaca:class-c"
+    projection = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.price_session,
+        price_ready=True,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    if arrival == "ready":
+        assert observation.periodic_accession == newer
+        assert projection.discovery.growth.state == "not_selected"
+        assert result.operands_by_instrument[instrument].common_stock is True
+        check_historic_annual_cash(observation)
+    else:
+        assert observation.periodic == "periodic_source_missing"
+        assert observation.periodic_accession is None
+        assert instrument not in result.operands_by_instrument
+        assert projection.discovery.growth.state == "input_unresolved"
+        assert "periodic_source_missing" in projection.discovery.growth.missing
+    assert not projection.discovery.admits_research
+
+    # Exactly the same saved future index becomes available at its receipt,
+    # not earlier. Normal September columns, not June, then determine selection.
+    if arrival == "late":
+        after = read_fixed_us_sec_financial(store, target, cutoff=new_index.received_at)
+        assert after is not None
+        assert after.sec.by_issuer[cik].periodic_accession == newer
+        check_historic_annual_cash(after.sec.by_issuer[cik])
+        outcome = project_us_listing_financials(
+            instrument,
+            ("XNAS", "GOOG"),
+            price_session=target.price_session,
+            price_ready=True,
+            cutoff=new_index.received_at,
+            sec=after.sec,
+            operands_by_instrument=after.operands_by_instrument,
+        )
+        assert outcome.discovery.growth.state == "not_selected"
+
+
+@pytest.mark.parametrize(
+    ("form", "older_end"), [("10-Q", date(2026, 6, 30)), ("10-K", date(2024, 12, 31))]
+)
+def test_older_late_regular_submission_without_index_keeps_the_current_quarter(
+    target, originals, form, older_end
+):
+    store, period, _, cutoff = originals
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert before is not None
+    observed_at = cutoff + timedelta(minutes=1)
+    _observe_amendment(store, older_end, received_at=observed_at, form=form, document="older.htm")
+    after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
+    assert after is not None
+    assert after.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
+    old = before.operands_by_instrument["us:alpaca:class-c"]
+    new = after.operands_by_instrument["us:alpaca:class-c"]
+    assert new == replace(old, reference=new.reference, available_at=observed_at)
+
+
+def test_newer_regular_annual_without_index_does_not_reissue_current_quarter(target, originals):
+    store, period, _, cutoff = originals
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert before is not None
+    assert before.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
+    observed_at = datetime(2027, 2, 1, 21, tzinfo=UTC)
+    _observe_amendment(
+        store, date(2026, 12, 31), received_at=observed_at, form="10-K", document="newer-10k.htm"
+    )
+    # The later Submissions wasn't available at the earlier fixed cutoff.
+    early = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert early is None
+    after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
+    assert after is not None
+    issuer = after.sec.by_issuer[sec._CIK]
+    assert issuer.periodic == "periodic_source_missing"
+    assert issuer.periodic_accession is None
+    assert not after.operands_by_instrument
+
+
 @pytest.mark.parametrize("required", ["quarter", "baseline"])
 def test_unavailable_required_index_never_falls_back(target, originals, monkeypatch, required):
     store, period, _, cutoff = originals
@@ -2177,7 +2472,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v54"
+    assert after.reference == bundle + ":recipe:native-fiscal-v56"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2309,7 +2604,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v54")
+    assert result.reference.endswith(":recipe:native-fiscal-v56")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
@@ -2417,3 +2712,245 @@ def test_shared_issuer_companyfacts_decode_once_per_exact_reopen(target, origina
     # A later invocation re-verifies the exact body, not a cross-issuer or process cache.
     assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == expected
     assert len(decodes) == 2
+
+
+@pytest.mark.parametrize("annual_columns", [(date(2024, 2, 1), None)])
+def test_balance_only_noncommon_proof_does_not_promote_unusable_ordinary_family_hint(
+    target, originals
+):
+    store, quarter, front_page, cutoff = originals
+    target, _ = _family_replay_fixture(
+        store, target, quarter, front_page, cutoff, "valid", "XASE", "NYSE", "NYSE American"
+    )
+    saved = read_sec_intake_current(store)
+    cik = quarter.filing.issuer_cik
+    refs = saved.checkpoint.issuers[cik]
+    (accession,) = refs.filings.keys() - {quarter.filing.accession}
+    original = refs.filings[accession]
+    assert original.index is not None
+    rows = cover._row("Preferred Stock", symbol="GOOG", venue="Nasdaq")
+    rows += cover._row("Common Stock", symbol="FAMX", venue="NYSE American", ref="family")
+    contexts = cover._context(cik=cik) + cover._context(ref="family", cik=cik)
+    raw = cover._capture(rows, contexts=contexts).body
+    annual_cover = front_page.model_copy(
+        update={
+            "url": original.index.url.rsplit("/", 1)[0] + "/example-10k.htm",
+            "body_sha256": sha256(raw).hexdigest(),
+            "size": len(raw),
+        }
+    )
+    write_sec_original(store, annual_cover, raw)
+    annual_only = refs.model_copy(
+        update={"filings": {accession: original.model_copy(update={"cover": annual_cover})}}
+    )
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": {cik: annual_only}}), previous=saved
+    )
+
+    before = read_fixed_us_sec_financial(
+        store, target, cutoff=annual_cover.received_at - timedelta(microseconds=1)
+    )
+    assert before is None
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert result is not None
+    assert result.sec.by_issuer[cik].periodic_accession == accession
+    assert result.sec.by_issuer[cik].periodic == ()
+    assert result.sec.by_issuer[cik].symbols == ("GOOG", "GOOGL")
+    assert set(result.sec.by_instrument) == {"us:alpaca:class-c", "us:alpaca:class-a"}
+    assert result.sec.unbound["hint"] == "precise_cover_unverified"
+    assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
+    known = result.operands_by_instrument["us:alpaca:class-c"]
+    assert known.common_stock is False
+    assert (
+        known.equity is known.annual is known.capitalization is known.listing_cover_witness is None
+    )
+
+
+def _prior_primary_cash_fixture(store, period, received_at, *, recovery):
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    current_sales, prior_sales = (160, 155) if recovery else (240, 155)
+    for tag, amounts in (
+        ("Revenues", (current_sales, prior_sales, 600, 470, 800, 700)),
+        ("CostOfRevenue", (current_sales - 50, prior_sales - 40)),
+        ("GrossProfit", (50, 40)),
+        ("NetCashProvidedByUsedInOperatingActivities", (150, 110, 220, 200)),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", (50, 40, 80, 75)),
+    ):
+        columns = (
+            operating[2:]
+            if tag
+            in (
+                "NetCashProvidedByUsedInOperatingActivities",
+                "PaymentsToAcquirePropertyPlantAndEquipment",
+            )
+            else operating[: len(amounts)]
+        )
+        gaap[tag] = {
+            "units": {
+                "USD": [
+                    {**column, "val": value} for column, value in zip(columns, amounts, strict=True)
+                ]
+            }
+        }
+    _replace_companyfacts(store, period.filing.issuer_cik, facts, received_at)
+
+
+def _prior_primary_projection(result, target, cutoff):
+    return project_us_listing_financials(
+        "us:alpaca:class-c",
+        ("XNAS", "GOOG"),
+        price_session=target.price_session,
+        price_ready=False,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    ).discovery
+
+
+@pytest.mark.parametrize("prior_cover_scope", [True])
+@pytest.mark.parametrize(
+    ("failure", "recovery"),
+    [
+        ("io", False),
+        ("invalid", False),
+        ("missing", False),
+        ("integrity", False),
+        ("timeout", False),
+        ("io", True),
+    ],
+)
+def test_prior_primary_reopen_failure_cannot_restore_pre_gna_ttm(
+    target, originals, monkeypatch, failure, recovery
+):
+    store, period, current_cover, cutoff = originals
+    cik = period.filing.issuer_cik
+    instrument = "us:alpaca:class-c"
+    _prior_primary_cash_fixture(store, period, current_cover.received_at, recovery=recovery)
+    refs = read_sec_intake_current(store).checkpoint.issuers[cik]
+    prior_cover = next(
+        ref.cover for acc, ref in refs.filings.items() if acc != period.filing.accession
+    )
+    assert prior_cover is not None
+    # Same source capture is accepted before this optional historical primary exists.
+    early = read_fixed_us_sec_financial(
+        store, target, cutoff=prior_cover.received_at - timedelta(microseconds=1)
+    )
+    assert early is not None
+    assert early.operands_by_instrument[instrument].annual.amount_usd == 140
+    assert reader.incomplete_sec_replay_base(early.reference) is None
+
+    complete = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert complete is not None
+    issuer = complete.sec.by_issuer[cik]
+    known = complete.operands_by_instrument[instrument]
+    assert known.annual is None
+    assert known.equity.amount_usd == 80
+    assert known.common_stock is True
+    assert known.operating_margin_applicable is True
+    cash = next(row for row in issuer.preceding_annual_cash if row.metric == "operating_cash_flow")
+    paid = next(row for row in issuer.preceding_annual_cash if row.metric == "ppe_cash_paid")
+    current = next(row for row in issuer.periodic if row.metric == "operating_cash_flow")
+    assert (cash.current.amount, cash.prior.amount, paid.current.amount, paid.prior.amount) == (
+        220,
+        200,
+        80,
+        75,
+    )
+    assert cash.current.amount - paid.current.amount == 140
+    assert (current.current.amount, current.prior.amount) == (150, 110)
+    assert complete.sec.by_issuer[cik] == early.sec.by_issuer[cik]
+
+    expected = ("operating_recovery",) if recovery else ()
+    complete_discovery = _prior_primary_projection(complete, target, cutoff)
+    assert complete_discovery.growth.matched_paths == expected
+    assert complete_discovery.admits_research is recovery
+    read = store.get_verified_object
+    failed = []
+    transient = []
+
+    def fail_once(key, **kwargs):
+        if key.endswith(prior_cover.body_sha256) and not failed:
+            failed.append(key)
+            if failure == "io":
+                raise OSError("prior primary unavailable")
+            if failure == "invalid":
+                raise ValueError("prior primary read invalid")
+            if failure == "integrity":
+                raise LakePublishError("prior primary integrity failure")
+            if failure == "timeout":
+                raise R2Error("prior primary transport timeout") from ReadTimeoutError(
+                    endpoint_url="https://fixture.invalid"
+                )
+            assert failure == "missing"
+            return None
+        return read(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", fail_once)
+    partial = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, on_partial_transport=lambda: transient.append(True)
+    )
+    assert partial is not None
+    assert len(failed) == 1
+    assert transient == ([True] if failure == "timeout" else [])
+    assert reader.incomplete_sec_replay_base(partial.reference) == complete.reference
+    assert partial.sec.by_issuer[cik] == issuer
+    attempted = partial.operands_by_instrument[instrument]
+    assert attempted.equity == known.equity
+    assert attempted.common_stock is known.common_stock
+    assert attempted.operating_margin_applicable is known.operating_margin_applicable
+
+    recovered = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert recovered == complete
+    assert reader.incomplete_sec_replay_base(recovered.reference) is None
+    partial_discovery = _prior_primary_projection(partial, target, cutoff)
+    assert attempted.annual is None, (attempted.annual, partial_discovery)
+    assert attempted == replace(
+        early.operands_by_instrument[instrument], annual=None, reference=partial.reference
+    )
+    assert partial_discovery == complete_discovery
+
+
+@pytest.mark.parametrize("prior_cover_scope", [None, False, "comparison_only"])
+def test_prior_primary_available_or_not_retained_preserves_existing_ttm(target, originals):
+    store, period, current_cover, cutoff = originals
+    _prior_primary_cash_fixture(store, period, current_cover.received_at, recovery=False)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert result is not None
+    instrument = "us:alpaca:class-c"
+    known = result.operands_by_instrument[instrument]
+    assert known.annual.amount_usd == 140
+    assert known.equity.amount_usd == 80
+    assert known.common_stock is True
+    assert reader.incomplete_sec_replay_base(result.reference) is None
+    discovery = _prior_primary_projection(result, target, cutoff)
+    assert discovery.growth.matched_paths == ("profit_growth",)
+    assert discovery.admits_research
+
+
+@pytest.mark.parametrize("prior_cover_scope", [True])
+def test_prior_primary_reopen_stop_is_not_an_optional_missing_original(
+    target, originals, monkeypatch
+):
+    store, period, current_cover, cutoff = originals
+    _prior_primary_cash_fixture(store, period, current_cover.received_at, recovery=False)
+    refs = read_sec_intake_current(store).checkpoint.issuers[period.filing.issuer_cik]
+    prior_cover = next(
+        ref.cover for acc, ref in refs.filings.items() if acc != period.filing.accession
+    )
+    assert prior_cover is not None
+    read = store.get_verified_object
+    complete = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert complete is not None
+    with monkeypatch.context() as stopping:
+
+        def stop(key, **kwargs):
+            if key.endswith(prior_cover.body_sha256):
+                raise R2OperationStopped("fixture stop on prior primary")
+            return read(key, **kwargs)
+
+        stopping.setattr(store, "get_verified_object", stop)
+        with pytest.raises(R2OperationStopped, match="fixture stop on prior primary"):
+            read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == complete

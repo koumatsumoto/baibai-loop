@@ -34,6 +34,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     csv_amount_text,
+    equipment_cash_paid,
     exact_jpy_amounts,
     read_csv_zip_rows,
     reported_dei_value,
@@ -69,12 +70,15 @@ class CashBridgeSources(BaseModel):
     interim: Filing
 
 
-def _archive_available(receipt: ArchiveMetadata, cutoff: datetime) -> bool:
-    # The fixed manifest establishes availability by its selected_at. Old native
-    # objects need not have a precise receipt timestamp, but an explicitly later
-    # storage day/receipt cannot belong to this cutoff.
-    return receipt.stored_on <= cutoff.astimezone(UTC).date() and (
-        receipt.received_at_utc is None or receipt.received_at_utc <= cutoff
+def _archive_available(receipt: ArchiveMetadata, submitted_at: datetime, cutoff: datetime) -> bool:
+    # The fixed manifest establishes availability; a known clock cannot precede
+    # submission or follow the cutoff. Legacy storage days retain day precision.
+    return (
+        submitted_at <= cutoff
+        and submitted_at.astimezone(UTC).date()
+        <= receipt.stored_on
+        <= cutoff.astimezone(UTC).date()
+        and (receipt.received_at_utc is None or submitted_at <= receipt.received_at_utc <= cutoff)
     )
 
 
@@ -207,12 +211,9 @@ def read_selected_edinet_fields(
         or document_type not in {"120", "130", "160", "170"}
         or (correction and (not (requests or labels) or pinned_source is not None))
         or (not usgaap_summary and basis not in {"consolidated", "non_consolidated"})
-        or submitted_at > cutoff
         or receipt is None
-        or not _archive_available(receipt, cutoff)
-        or receipt.stored_on < submitted_at.astimezone(UTC).date()
+        or not _archive_available(receipt, submitted_at, cutoff)
         or (usgaap_summary and receipt.received_at_utc is None)
-        or (receipt.received_at_utc is not None and receipt.received_at_utc < submitted_at)
         or (
             pinned_source is not None
             and (pinned_source.doc_id, pinned_source.sha256, pinned_source.submitted_at)
@@ -461,7 +462,7 @@ def select_cash_bridge_sources(
         except ValueError:
             return None
         receipt = archives.metadata(doc_id, 5)
-        if stamp > cutoff or receipt is None or not _archive_available(receipt, cutoff):
+        if receipt is None or not _archive_available(receipt, stamp, cutoff):
             return None
         return Filing(doc_id=doc_id, submitted_at=stamp, sha256=receipt.sha256)
 
@@ -1052,8 +1053,8 @@ def _periods(
         for key, concept in concepts.items():
             amount = raw.get(concept)
             # 原表は負の取得支出。符号反転を相殺やゼロへ読み替えない。
-            if key != "operating_cash_flow" and amount is not None:
-                amount = -amount if amount <= 0 else None
+            if key != "operating_cash_flow":
+                amount = equipment_cash_paid(amount)
             amounts[key] = amount
         return Period(
             start=begin,
@@ -1157,7 +1158,9 @@ def _periods(
                     "reported_text": text,
                     "read_semantics": "reported_note_not_verified_event_status_or_cash",
                 }
-    if not all(values):
+    # A missing comparative period must not erase a verified current period.
+    # The pair consumer separately requires both periods before any arithmetic.
+    if current is None:
         return (
             (issuer, standard, None, None, bounds, note)
             if bounds is not None or note is not None
@@ -1264,14 +1267,10 @@ def read_annual_cash_research(
     reader: SelectedEdinetResearchReader | None = None,
 ) -> dict[str, object] | None:
     """Read one already selected annual filing, separate from a cash-flow bridge."""
-    if (
-        basis not in {"consolidated", "non_consolidated"}
-        or submitted_at > cutoff
-        or not is_annual_period(*expected_period)
-    ):
+    if basis not in {"consolidated", "non_consolidated"} or not is_annual_period(*expected_period):
         return None
     receipt = archives.metadata(doc_id, 5)
-    if receipt is None or not _archive_available(receipt, cutoff):
+    if receipt is None or not _archive_available(receipt, submitted_at, cutoff):
         return None
     source = Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at)
     reader = reader or SelectedEdinetResearchReader(archives)
@@ -1359,32 +1358,31 @@ def read_selected_interim_research(
     )
     if parsed[2] is None:
         return
-    period = parsed[2][0]
-    details = _period_payload(period)
+    yield "interim_cash_flow", _interim_cash_payload(parsed, ticker, basis, selected["source"])
+
+
+def _interim_cash_payload(
+    parsed: _ParsedPeriods, ticker: str, basis: str, source: object
+) -> dict[str, object]:
+    assert parsed[2] is not None
+    details = _period_payload(parsed[2][0])
     # As in the annual-only path, the current L2 amounts are not repeated.
     del details["amounts"], details["reported_cash_facts"]
-    yield (
-        "interim_cash_flow",
-        {
-            "ticker": ticker,
-            "issuer": parsed[0],
-            "accounting_standard": parsed[1],
-            "consolidation_basis": basis,
-            "currency": "JPY",
-            "source": selected["source"],
-            "period": details,
-            **(
-                {
-                    "reported_cash_balance_evidence": parsed[3].model_dump(
-                        mode="json", exclude_none=True
-                    )
-                }
-                if parsed[3] is not None
-                else {}
-            ),
-            "read_semantics": "reported_interim_period_not_ttm_or_distributable_cash",
-        },
-    )
+    return {
+        "ticker": ticker,
+        "issuer": parsed[0],
+        "accounting_standard": parsed[1],
+        "consolidation_basis": basis,
+        "currency": "JPY",
+        "source": source,
+        "period": details,
+        **(
+            {"reported_cash_balance_evidence": parsed[3].model_dump(mode="json", exclude_none=True)}
+            if parsed[3] is not None
+            else {}
+        ),
+        "read_semantics": "reported_interim_period_not_ttm_or_distributable_cash",
+    }
 
 
 def read_cash_bridge(
@@ -1414,11 +1412,13 @@ def read_edinet_pair_research(
     reader: SelectedEdinetResearchReader | None = None,
     prior_annual_requests: tuple[SourceFieldRequest, ...] = (),
     prior_annual_labels: tuple[SourceLabelRequest, ...] = (),
+    selected_interim_period: tuple[date, date] | None = None,
 ) -> Iterator[
     tuple[
         Literal[
             "ordinary_share_bounds",
             "post_period_events_note",
+            "interim_cash_flow",
             "cash_flow",
             "prior_annual_source_fields",
         ],
@@ -1439,13 +1439,14 @@ def read_edinet_pair_research(
         if (
             receipt is None
             or receipt.sha256 != src.sha256
-            or src.submitted_at > cutoff
-            or not _archive_available(receipt, cutoff)
+            or not _archive_available(receipt, src.submitted_at, cutoff)
         ):
             return None
         return receipt
 
-    reader = reader or SelectedEdinetResearchReader(archives)
+    reader = reader or SelectedEdinetResearchReader(
+        archives, sources.interim.doc_id if selected_interim_period is not None else None
+    )
     if reader.archives is not archives:
         raise ValueError("research reader must use the same fixed EDINET archive")
     interim_receipt = verified(sources.interim)
@@ -1463,10 +1464,28 @@ def read_edinet_pair_research(
     yield from _interim_research_observations(
         h, ticker, basis=basis, source=sources.interim, receipt=interim_receipt
     )
+    if selected_interim_period is not None and h[2] is not None:
+        # Independently establish the currently selected original before the
+        # preceding annual read can fail. The decoded current ZIP is shared.
+        selected = read_selected_edinet_fields(
+            ticker,
+            reader,
+            doc_id=sources.interim.doc_id,
+            document_type="160",
+            submitted_at=sources.interim.submitted_at,
+            expected_period=selected_interim_period,
+            basis=basis,
+            cutoff=cutoff,
+            requests=(),
+            pinned_source=sources.interim,
+        )
+        if selected is not None and selected["reported_current_period_end"] is not None:
+            yield "interim_cash_flow", _interim_cash_payload(h, ticker, basis, selected["source"])
     if (
         sources.annual.doc_id == sources.interim.doc_id
         or sources.annual.submitted_at >= sources.interim.submitted_at
         or h[2] is None
+        or len(h[2]) != 2
         or verified(sources.annual) is None
     ):
         return
@@ -1504,14 +1523,21 @@ def read_edinet_pair_research(
         )
     ):
         return
-    totals = {}
+    totals: dict[str, int | None] = {}
     for key in _TAGS:
         x, y, z = fy.amounts[key], cur.amounts[key], prior.amounts[key]
-        amount = x + y - z if x is not None and y is not None and z is not None else None
+        if x is None or y is None or z is None:
+            totals[key] = None
+            continue
+        # Gross acquisition payments cannot be established by a negative
+        # preceding half masked by positive current-period acquisition.
+        preceding_half = x - z
         totals[key] = (
-            None if key != "operating_cash_flow" and amount is not None and amount < 0 else amount
+            None if key != "operating_cash_flow" and preceding_half < 0 else preceding_half + y
         )
-    cfo, ppe, intangible = (totals[k] for k in _TAGS)
+    cfo = totals["operating_cash_flow"]
+    ppe = totals["ppe_acquisitions"]
+    intangible = totals["intangible_acquisitions"]
     # Same exact standard concept, and known in all three periods. In particular
     # net tax is not inferred from paid/refund and ambiguous JGAAP roles stay so.
     common = (

@@ -13,6 +13,7 @@ from typing import Any
 
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
     decode_ordinary_share_basis,
+    encode_cash_currency_contrast,
     encode_ordinary_share_basis,
     normalize_metric_record,
 )
@@ -69,8 +70,8 @@ def store_edinet_metrics(
             "financing_lease_repayments_cash_effect, "
             "financing_noncontrolling_dividends_cash_effect, reported_ordinary_share_basis, "
             "ocf_unearned_revenue_cash_effect, ocf_construction_advances_cash_effect, "
-            "reported_cash_flow_evidence, balance_sheet_date"
-            ") VALUES (" + ", ".join("?" for _ in range(45)) + ")",
+            "reported_cash_flow_evidence, balance_sheet_date, reported_cash_currency_contrast"
+            ") VALUES (" + ", ".join("?" for _ in range(46)) + ")",
             rows,
         )
         persisted_count = date_range_row_count(
@@ -146,6 +147,7 @@ def _edinet_metric_rows(
             normalize_metric_record(record)
             if record.get("reported_cash_flow_evidence") is not None
             or record.get("balance_sheet_date") is not None
+            or record.get("reported_cash_currency_contrast") is not None
             or isinstance(
                 ordinary_basis,
                 EdinetCompletedPostPeriodIssue | EdinetCompletedPostPeriodTreasuryDisposal,
@@ -205,6 +207,12 @@ def _edinet_metric_rows(
                 else None,
                 normalized.balance_sheet_date.isoformat()
                 if normalized is not None and normalized.balance_sheet_date is not None
+                else None,
+                json.dumps(
+                    encode_cash_currency_contrast(normalized.reported_cash_currency_contrast),
+                    ensure_ascii=False,
+                )
+                if normalized is not None and normalized.reported_cash_currency_contrast is not None
                 else None,
             )
         )

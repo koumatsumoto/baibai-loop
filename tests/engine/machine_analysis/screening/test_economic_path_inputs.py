@@ -1494,3 +1494,137 @@ def test_special_caution_is_financial_research_evidence_not_a_route_or_score():
     ):
         data["market_context"]["special_caution_designation"] = {**assertion, **altered}
         assert project(data) == before
+
+
+@pytest.mark.parametrize(
+    ("sales_rows", "coordinate_kind", "boundary"),
+    [
+        (("4000", "4000"), "full", None),
+        ((), "price_only", None),
+        (("4000", "4001"), "none", None),
+        (("0",), "none", None),
+        (("4000",), "full", "2025-01-01"),
+        ((), "price_only", "2025-01-01"),
+        (("4000", "4001"), "none", "2025-01-01"),
+        (("4000",), "full", "2025-01-02"),
+        ((), "price_only", "2025-01-02"),
+    ],
+)
+def test_native_sales_conflict_must_not_use_missing_annual_sales_exception(
+    tmp_path, sales_rows, coordinate_kind, boundary
+):
+    import json
+
+    from tests.helpers.edinet_csv_zip import csv_archive
+    from tests.helpers.financial_metrics import _summary
+
+    from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
+        build_financial_snapshot,
+    )
+    from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
+        DEFAULT_TTM_RULES,
+    )
+    from baibai_engine.machine_analysis.models.company_financials.reported_flows import (
+        financial_observation_payload,
+    )
+    from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
+        parse_csv_zip_metric_record,
+    )
+
+    ctx = "CurrentYearDuration"
+    rows = [
+        ("jpdei_cor:AccountingStandardsDEI", "FilingDateInstant", "－", "Japan GAAP"),
+        (
+            "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI",
+            "FilingDateInstant",
+            "－",
+            "true",
+        ),
+        *(("jppfs_cor:NetSales", ctx, "JPY", value) for value in sales_rows),
+        ("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", ctx, "JPY", "1000"),
+        ("jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF", ctx, "JPY", "-150"),
+        ("jppfs_cor:PurchaseOfIntangibleAssetsInvCF", ctx, "JPY", "-50"),
+    ]
+    raw = csv_archive(
+        "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(row) for row in rows)
+    )
+    start, end, asof = date(2025, 1, 1), date(2025, 12, 31), date(2026, 1, 5)
+    record = parse_csv_zip_metric_record(
+        ticker="1234",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=raw,
+        period_start=start,
+        period_end=end,
+        submit_datetime="2026-01-05 09:00",
+    )
+    if sales_rows == ("4000", "4001") and boundary is None:
+        from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
+            EDINET_METRIC_REVISION,
+        )
+        from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
+            _metric_record_payload,
+        )
+        from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
+            read_edinet_metric_baseline,
+        )
+        from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
+            store_edinet_metrics,
+        )
+
+        path = tmp_path / "market.sqlite"
+        payload = _metric_record_payload(
+            record, extractor_revision=EDINET_METRIC_REVISION, source_document_revision="a" * 64
+        )
+        assert store_edinet_metrics(path, asof, [payload]) == 1
+        stored = read_edinet_metric_baseline(path, asof).rows["1234"].record
+        assert stored == record
+        record = stored
+    snapshot = build_financial_snapshot(
+        100.0,
+        [
+            _summary(
+                "1234",
+                asof,
+                fiscal_period="FY",
+                fiscal_year_end=end,
+                period_start=start,
+                period_end=end,
+                shares_outstanding=100,
+                treasury_shares=0,
+                sales=4000,
+            )
+        ],
+        record,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=asof,
+    )
+    data = _reported_cash_payload()
+    financial = json.loads(canonical_json(financial_observation_payload(snapshot, record)))
+    assert financial["fcf_yield"] == 0.08
+    assert financial["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 800
+    data["company_financials"]["financial"] = financial
+    if boundary is not None:
+        # Force the actual early independent cash route after a reporting
+        # scope boundary; no synthetic prior sales is allowed in that route.
+        data["company_financials"]["earnings_price"].update(
+            consolidation_scope_boundary_on=boundary,
+            consolidation_scope_reason="scope_boundary_fixture",
+            unavailable_reason="scope_boundary_fixture",
+        )
+    result = project(data)
+    coordinate = active(result, "reported_cash_generation")
+    if boundary == "2025-01-02" or coordinate_kind == "none":
+        assert coordinate is None
+    else:
+        assert coordinate["price_value"] == 0.08
+        assert coordinate["business_value"] == (0.2 if coordinate_kind == "full" else None)
+        if coordinate_kind == "price_only":
+            assert coordinate["business_value_reason"] == "reported_annual_sales_unavailable"
+    if boundary is None:
+        # Independent price/profit/growth coordinates were built from the same
+        # other observations, not withheld by an EDINET sales defect.
+        assert {"earning_power", "operating_recovery", "capital_productivity"} <= {
+            x["path_id"] for x in result["coordinates"]
+        }

@@ -15,9 +15,9 @@ from baibai_engine.machine_analysis.observations.financials.forecast_pdf import 
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     PdfStatement,
-    disclosure_identity,
     extract_pdf,
 )
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 
 
 def read_pdf_statements(
