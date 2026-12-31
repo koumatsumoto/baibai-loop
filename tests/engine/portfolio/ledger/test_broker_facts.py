@@ -676,3 +676,33 @@ def test_date_only_order_retry_uses_its_saved_classification_after_reentry() -> 
     assert not order(new.document, occurred_at=_at(10)).changed
     with pytest.raises(BrokerFactRecordingError, match="conflicting human report"):
         order(new.document, occurred_at=_at(10), sector="new")
+
+
+@pytest.mark.parametrize("first_date_only", [True, False])
+def test_matching_sell_order_precision_cannot_reserve_same_shares_again(first_date_only):
+    report = partial(
+        record_broker_fact,
+        decision_reference=PROPOSAL,
+        status="open",
+        side="sell",
+        occurred_at=_at(9),
+        ticker="2331",
+        quantity=100,
+        price_guard_yen=Decimal(1000),
+        now=_at(12),
+    )
+    first = report(
+        load_portfolio_ledger(FIXTURE), occurred_on=_at(9).date() if first_date_only else None
+    )
+    before = portfolio_snapshot(first.document)
+    assert (
+        sum(
+            row.remaining_quantity
+            for row in before.active_reservations
+            if row.ticker == "2331" and row.side == "sell"
+        )
+        == 100
+    )
+    with pytest.raises(BrokerFactRecordingError, match="ambiguous date-only and timed order"):
+        report(first.document, occurred_on=None if first_date_only else _at(9).date())
+    assert portfolio_snapshot(first.document) == before

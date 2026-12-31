@@ -748,3 +748,147 @@ def test_sell_order_id_consumes_shares_and_retries_after_full_fill(tmp_path: Pat
         assert build_broker_fact_draft(
             service, unavailable_reference, **report, execution_id=f"synthetic-sell-{index}"
         ) == (None, ())
+
+
+@pytest.mark.parametrize("first_date_only", [True, False])
+def test_matching_order_with_only_precision_changed_cannot_reserve_twice(tmp_path, first_date_only):
+    service = _service(tmp_path)
+    now = AT + timedelta(hours=2)
+    report = {
+        "decision_reference": REFERENCE,
+        "status": "open",
+        "ticker": "1234",
+        "quantity": 100,
+        "sector": "合成業種",
+        "price_guard_yen": Decimal(1000),
+        "expires_at": AT + timedelta(days=1),
+        "now": now,
+    }
+
+    def draft(date_only: bool, **extra):
+        return build_broker_fact_draft(
+            service,
+            lambda _: "1234",
+            **report,
+            **({"occurred_on": AT.date()} if date_only else {"occurred_at": AT}),
+            **extra,
+        )
+
+    first, _ = draft(first_date_only)
+    assert first is not None
+    apply_draft(service, first, human_confirmed=True, now=now)
+    before = service.load_with_head()
+    prior_state = replay_events_through(before[0].events, now)
+    assert prior_state.reserved_cash_yen == 100_000
+    assert prior_state.available_cash_yen == 900_000
+    assert draft(first_date_only) == (None, ())
+
+    with pytest.raises(ValueError, match="ambiguous date-only and timed order"):
+        draft(not first_date_only)
+    assert service.load_with_head() == before
+
+
+@pytest.mark.parametrize("identity", ["order_id", "reservation_id"])
+@pytest.mark.parametrize("first_date_only", [True, False])
+def test_matching_order_terms_can_describe_two_explicitly_identified_orders(
+    tmp_path, identity, first_date_only
+):
+    service = _service(tmp_path)
+    now = AT + timedelta(hours=2)
+
+    def report(ordinal, date_only):
+        return build_broker_fact_draft(
+            service,
+            lambda _: "1234",
+            decision_reference=REFERENCE,
+            status="open",
+            ticker="1234",
+            quantity=100,
+            sector="合成業種",
+            price_guard_yen=Decimal(1000),
+            expires_at=AT + timedelta(days=1),
+            now=now,
+            **(
+                {"occurred_on": AT.date()}
+                if date_only
+                else {"occurred_at": AT + timedelta(minutes=ordinal)}
+            ),
+            **{identity: f"confirmed-order-{ordinal}"},
+        )
+
+    for ordinal, date_only in enumerate((first_date_only, not first_date_only)):
+        draft, _ = report(ordinal, date_only)
+        assert draft is not None
+        apply_draft(service, draft, human_confirmed=True, now=now)
+        assert report(ordinal, date_only) == (None, ())
+    assert report(0, first_date_only) == (None, ())
+    state = replay_events_through(service.load().events, now)
+    assert state.reserved_cash_yen == 200_000
+    assert state.available_cash_yen == 800_000
+
+
+def test_matching_order_terms_can_describe_distinct_recorded_times(tmp_path):
+    service = _service(tmp_path)
+    now = AT + timedelta(hours=2)
+    for occurred_at in (AT, AT + timedelta(minutes=1)):
+        draft, _ = build_broker_fact_draft(
+            service,
+            lambda _: "1234",
+            decision_reference=REFERENCE,
+            status="open",
+            ticker="1234",
+            quantity=100,
+            sector="合成業種",
+            price_guard_yen=Decimal(1000),
+            expires_at=AT + timedelta(days=1),
+            occurred_at=occurred_at,
+            now=now,
+        )
+        assert draft is not None
+        apply_draft(service, draft, human_confirmed=True, now=now)
+    state = replay_events_through(service.load().events, now)
+    assert state.reserved_cash_yen == 200_000
+    assert state.available_cash_yen == 800_000
+
+
+def test_date_only_new_order_identity_does_not_relax_fill_or_saved_order_date(tmp_path):
+    service = _service(tmp_path)
+    now = AT + timedelta(hours=2)
+    report = {
+        "decision_reference": REFERENCE,
+        "ticker": "1234",
+        "quantity": 100,
+        "sector": "合成業種",
+        "reservation_id": "new-reservation",
+        "now": now,
+    }
+    with pytest.raises(ValueError, match="date-only fill requires a saved reservation"):
+        build_broker_fact_draft(
+            service,
+            lambda _: "1234",
+            status="filled",
+            occurred_on=AT.date(),
+            price_yen=Decimal(1000),
+            **report,
+        )
+    draft, _ = build_broker_fact_draft(
+        service,
+        lambda _: "1234",
+        status="open",
+        occurred_on=AT.date(),
+        price_guard_yen=Decimal(1000),
+        **report,
+    )
+    assert draft is not None
+    apply_draft(service, draft, human_confirmed=True, now=now)
+    before = service.load_with_head()
+    with pytest.raises(ValueError, match="conflicting human report"):
+        build_broker_fact_draft(
+            service,
+            lambda _: "1234",
+            status="open",
+            occurred_on=AT.date() - timedelta(days=1),
+            price_guard_yen=Decimal(1000),
+            **report,
+        )
+    assert service.load_with_head() == before
