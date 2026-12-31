@@ -7,8 +7,19 @@ from io import BytesIO
 
 import openpyxl
 import pytest
+from tests.engine.data_collection.providers.test_cao_consumer_confidence import (
+    INFID,
+    MONTH,
+    PUBLICATION,
+    RECEIPT,
+    SOURCE,
+    workbook,
+)
 from tests.engine.data_collection.providers.test_mlit_existing_housing import workbook_bytes
 
+from baibai_engine.data_collection.providers import (
+    cao_consumer_confidence_document as confidence_document,
+)
 from baibai_engine.data_collection.providers import mlit_existing_housing as mlit
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
@@ -138,7 +149,9 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     assert snapshot.us_bank_delinquency is None
     assert "renovation_orders" not in snapshot.model_dump(mode="json")
     assert "us_bank_delinquency" not in snapshot.model_dump(mode="json")
-    consumption, call, jgb = snapshot.series
+    consumption, call, jgb = snapshot.series[:3]
+    assert all(not item.points for item in snapshot.series[3:])
+    assert snapshot.us_real_consumption is None
     assert snapshot.household_consumption is None
     assert [point.observed_at for point in consumption.points] == [
         date(2025, 11, 1),
@@ -1081,3 +1094,108 @@ def test_us_bank_delinquency_rejects_nonquarter_or_invalid_rate(tmp_path, day, a
         _put_credit(connection, source, code, day, amount, receipt=receipt)
     with pytest.raises(ValueError, match="quarterly percentages"):
         read_market_observation(path, as_of=_CREDIT_AS_OF)
+
+
+def test_strategy_reads_direct_confidence_and_retained_us_demand_rates_fx(economic_copy):
+    day = date(2026, 12, 28)
+    current_receipt = datetime(2026, 12, 30, 9, 54, tzinfo=UTC)
+    with closing(initialize_database(economic_copy)) as conn, conn:
+        store_document(
+            conn,
+            SourceDocument(
+                source_id=SOURCE,
+                request_key=confidence_document.REQUEST_KEY,
+                source_url=confidence_document.download_url(INFID),
+                content_type=confidence_document.CONTENT_TYPE,
+                fetched_at=RECEIPT,
+                payload=workbook(MONTH),
+                metadata={
+                    "published_on": PUBLICATION.isoformat(),
+                    "latest_observed_month": MONTH.isoformat(),
+                    "stat_infid": INFID,
+                    "listing_url": confidence_document.LANDING,
+                    "estat_metadata_url": confidence_document.metadata_url(INFID),
+                },
+            ),
+        )
+        for source, key, value in (
+            ("fred-dfedtaru", "DFEDTARU", "4.25"),
+            ("fred-dfedtarl", "DFEDTARL", "4.00"),
+            ("fred-bamlh0a0hym2", "BAMLH0A0HYM2", "3.51"),
+            ("fred-bamlh0a3hyc", "BAMLH0A3HYC", "13.35"),
+        ):
+            confirm_source_response(
+                conn,
+                source_id=source,
+                fetched_at=current_receipt,
+                records_by_day={day: [{key: value}]},
+            )
+        confirm_source_response(
+            conn,
+            source_id="fred-pcec96",
+            fetched_at=current_receipt,
+            records_by_day={
+                date(2025, 11, 1): [{"PCEC96": "16615.4"}],
+                date(2026, 11, 1): [{"PCEC96": "17037.7"}],
+            },
+        )
+        store_snapshot(
+            conn,
+            source_id="fed-h15",
+            fetched_at=current_receipt,
+            observed_at=day,
+            records=[
+                {"row": {"Time Period": day.isoformat(), "RIFLGFCY10_N.B": "5.04"}, "preamble": []}
+            ],
+        )
+        store_snapshot(
+            conn,
+            source_id="ecb-fx",
+            fetched_at=current_receipt,
+            observed_at=day,
+            records=[{"Date": day.isoformat(), "JPY": "180", "USD": "1.2"}],
+        )
+    before = economic_copy.read_bytes()
+    observation = read_market_observation(economic_copy, as_of=date(2026, 12, 31))
+    series = {item.series_id: item for item in observation.series}
+    for key, value, unit in (
+        ("jp.consumer_confidence", 34.5, "pt"),
+        ("us.fed_funds.lower", 4, "percent"),
+        ("us.fed_funds.upper", 4.25, "percent"),
+        ("us.10y", 5.04, "percent"),
+        ("credit.us_hy_oas", 3.51, "percent"),
+        ("credit.us_ccc_oas", 13.35, "percent"),
+        ("usd_jpy", 150, "jpy-per-usd"),
+    ):
+        assert series[key].unit == unit
+        assert series[key].points[-1].value == value
+    assert series["jp.consumer_confidence"].points[-1].observed_at == MONTH
+    assert series["jp.consumer_confidence"].points[-1].received_at == RECEIPT
+    assert observation.us_real_consumption.latest.value == 17037.7
+    assert observation.us_real_consumption.previous_year.value == 16615.4
+    assert observation.us_real_consumption.year_on_year_pct == pytest.approx(2.5416180170)
+    assert economic_copy.read_bytes() == before
+    # Neither the fixed experiment nor valuation logic is altered by this projection.
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=observation
+    )
+    assert decode_artifact(artifact_bytes(artifact)).market_observation == observation
+    wrong = observation.model_dump(mode="python")
+    wrong["us_real_consumption"]["previous_year"]["received_at"] = current_receipt - timedelta(
+        days=1
+    )
+    with pytest.raises(ValueError, match="same receipt edition"):
+        MarketObservation.model_validate(wrong)
+    # A later complete FRED response without the year-earlier observation
+    # supersedes the old receipt; never calculate the difference from mixed editions.
+    with closing(initialize_database(economic_copy)) as conn, conn:
+        confirm_source_response(
+            conn,
+            source_id="fred-pcec96",
+            fetched_at=current_receipt + timedelta(hours=1),
+            records_by_day={date(2026, 11, 1): [{"PCEC96": "17038"}]},
+        )
+    incomplete = read_market_observation(economic_copy, as_of=date(2026, 12, 31))
+    assert incomplete.us_real_consumption.latest.value == 17038
+    assert incomplete.us_real_consumption.previous_year is None
+    assert incomplete.us_real_consumption.year_on_year_pct is None

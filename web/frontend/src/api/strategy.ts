@@ -240,9 +240,12 @@ function usBankDelinquency(value: unknown): boolean {
 
 function marketObservation(value: unknown): boolean {
   if (!record(value) || !isCalendarDay(value.as_of) || !digest(value.economic_sha256)
-    || !Array.isArray(value.series) || value.series.length !== 3) return false
+    || !Array.isArray(value.series)) return false
   const series = value.series
-  const expected = [['jp.real_consumption', 'index'], ['jp.policy_rate', 'percent'], ['jp.10y', 'percent']]
+  const expected = [['jp.real_consumption', 'index'], ['jp.policy_rate', 'percent'], ['jp.10y', 'percent'],
+    ['jp.consumer_confidence', 'pt'], ['jp.real_wage_index', 'index'], ['jp.unemployment', 'percent'], ['us.fed_funds.lower', 'percent'], ['us.fed_funds.upper', 'percent'], ['us.10y', 'percent'], ['credit.us_hy_oas', 'percent'], ['credit.us_ccc_oas', 'percent'], ['usd_jpy', 'jpy-per-usd'],
+  ] as const
+  if (series.length !== expected.length) return false
   return series.every((series, index) => record(series) && series.series_id === expected[index][0]
     && series.unit === expected[index][1] && Array.isArray(series.points) && series.points.length <= 12
     && series.points.every(marketPoint))
@@ -251,12 +254,13 @@ function marketObservation(value: unknown): boolean {
     && nullable(value.existing_housing_volume, existingHousingVolume)
     && nullable(value.residential_price, item => annualComparison(item, 'nominal_index_2010_100', 'year_on_year_pct'))
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
+    && nullable(value.us_real_consumption, item => annualComparison(item, 'real_billions_2017_usd_saar', 'year_on_year_pct'))
     && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
     && (value.us_bank_delinquency === undefined || nullable(value.us_bank_delinquency, usBankDelinquency))
 }
 
 export function parseStrategyView(value: unknown): StrategyView {
-  if (!record(value) || value.schema_version !== 7
+  if (!record(value) || value.schema_version !== 8
     || !nullable(value.market_observation, marketObservation) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)

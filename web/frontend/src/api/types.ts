@@ -287,6 +287,7 @@ export interface MarketObservation {
   existing_housing_volume: ExistingHousingVolumeComparison | null
   residential_price: ResidentialPriceComparison | null
   new_long_term_loan_rate: NewLongTermLoanRateComparison | null
+  us_real_consumption: UsRealConsumptionComparison | null
   renovation_orders?: RenovationOrdersComparison | null
   us_bank_delinquency?: UsBankDelinquencyObservation | null
 }
@@ -309,9 +310,9 @@ export interface MarketSeries {
   points: MarketPoint[]
 }
 
-export type MarketSeriesId = 'jp.real_consumption' | 'jp.policy_rate' | 'jp.10y' | 'estat-dashboard-cti-household-real-2025'
+export type MarketSeriesId = 'jp.real_consumption' | 'jp.policy_rate' | 'jp.10y' | 'estat-dashboard-cti-household-real-2025' | 'jp.consumer_confidence' | 'jp.real_wage_index' | 'jp.unemployment' | 'us.fed_funds.lower' | 'us.fed_funds.upper' | 'us.10y' | 'credit.us_hy_oas' | 'credit.us_ccc_oas' | 'usd_jpy'
 
-export type MarketSeriesUnit = 'index' | 'percent'
+export type MarketSeriesUnit = 'index' | 'percent' | 'pt' | 'jpy-per-usd'
 
 /**
  * BOJ weighted average annual rate of new long-term loans, not issuer debt costs.
@@ -565,7 +566,7 @@ export interface StrategyStage {
  * The current authenticated view, without the private reduced inputs.
  */
 export interface StrategyView {
-  schema_version: 7
+  schema_version: 8
   map_revision: string
   objective: string
   map: StrategyStage[]
@@ -608,6 +609,16 @@ export interface UsBankDelinquencySeries {
 }
 
 export type UsBankDelinquencySeriesId = 'fred-drblacbs' | 'fred-drcclacbs'
+
+/**
+ * BEA real personal consumption, monthly chained 2017 dollar annual rate.
+ */
+export interface UsRealConsumptionComparison {
+  unit: 'real_billions_2017_usd_saar'
+  latest: MarketPoint
+  previous_year: MarketPoint | null
+  year_on_year_pct: number | null
+}
 
 export interface WarningView {
   code: string

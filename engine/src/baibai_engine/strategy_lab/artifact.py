@@ -74,7 +74,7 @@ class _StrategyContent(BaseModel):
         extra="forbid", frozen=True, json_schema_serialization_defaults_required=True
     )
 
-    schema_version: Literal[7]
+    schema_version: Literal[8]
     map_revision: str
     objective: str
     map: tuple[StrategyStage, ...]
@@ -245,7 +245,7 @@ def build_strategy_artifact(
         else StrategyReviews(policy=None, discovery=None, price_observation=None)
     )
     content = {
-        "schema_version": 7,
+        "schema_version": 8,
         "map_revision": strategy_map.revision,
         "objective": strategy_map.objective,
         "map": [stage.model_dump(mode="json") for stage in strategy_map.stages],

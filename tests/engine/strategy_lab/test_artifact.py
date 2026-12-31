@@ -52,7 +52,7 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert "source_input" not in view.model_json_schema()["properties"]
     assert "discovery_input" not in view.model_json_schema()["properties"]
     assert "price_observation_input" not in view.model_json_schema()["properties"]
-    assert view.schema_version == 7
+    assert view.schema_version == 8
     assert decode_strategy_view(artifact_bytes(view)) == view
 
 
@@ -275,7 +275,7 @@ def test_current_requires_explicit_nullable_discovery_slot_and_schema_version():
     missing_review = {**wire, "reviews": {"policy": None, "discovery": None}}
     with pytest.raises(ValidationError):
         decode_strategy_view(encode_json(missing_review).encode())
-    for wrong in (3, 2, 1, None):
+    for wrong in (7, 3, 2, 1, None):
         payload = dict(wire)
         if wrong is None:
             payload.pop("schema_version")
