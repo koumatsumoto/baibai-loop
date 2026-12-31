@@ -401,7 +401,7 @@ def test_selected_book_survives_generation_serialization_and_l3_projection(ratio
     )
     saved = ModelGeneration.model_validate_json(generation.model_dump_json())
     saved_financial = saved.result("company_financials", "1001")
-    assert "-book-source-v5-" in saved_financial.calculation_revision
+    assert "-book-source-v6-" in saved_financial.calculation_revision
     financial = saved_financial.payload["financial"]
     book = financial["book_equity"]
     assert book["amount_yen"] == 2400.0
