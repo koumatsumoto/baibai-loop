@@ -57,6 +57,8 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 
 `common_stock_repurchases_cash_paid`（`us-gaap:PaymentsForRepurchaseOfCommonStock`）は普通株の自己株取得に報告された現金支出。同じ提出書・期間で設備投資後の現金や非現金株式報酬と別に確認し、株式報酬の源泉税、他の株式取得、実際の株数減少、将来の買戻し枠と混同しない。既報の買戻しは資本配分の証拠であり、継続現金からの自動控除や期中現金留保との二重加算はしない。
 
+`common_stock_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsCommonStock`）は同じ提出書・期間に報告された普通株配当の実支払であり、全株種の配当合計、配当決議や一株当たり配当で代用せず、未確認を0とみなさない。将来配当・配当利回り・評価額の推算や継続現金からの自動控除には使わない。
+
 `finance_lease_principal_paid`（`us-gaap:FinanceLeasePrincipalPayments`）、`noncontrolling_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsMinorityInterest`）と `preferred_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsPreferredStockAndPreferenceStock`）は同じ提出書・期間の報告原値。ファイナンスリースの元本支払と利息・営業リースの支払、売却後リースバック等の他の金融債務を区別し、営業CFに既に含まれる支払を重ねて引かない。非支配株主への通常配当の実支払は利益帰属・配当決議額・出資受入・持分取得/償還・借入返済とは区別する。優先株への配当実支払も配当決議、利益配分上の控除、買戻しや償還とは区別する。未確認を0とせず、原表と契約で確認し、自動控除や総FCF・分配余力の推定を行わない。
 
 給与代行などの営業上の受取利息が売上に含まれる場合は、サービス収益と売上合計を区別する。当期・前年同期の同一提出書類・期間・USDの両列で「サービス収益＋明示された営業受取利息＝報告済み売上合計」かつ「その売上合計－報告済み費用合計＝営業利益」が厳密に一致し、粗利益の別掲がなく、収益税区分にも矛盾がない場合だけ、直接報告された売上合計の原値を比較に使う。合算値は代用せず、営業利益率の適用可否や割安判定は別に判断する。
