@@ -164,9 +164,9 @@ function ExistingHousingVolume({ observation }: { observation: NonNullable<Marke
       <span className="type-meta text-muted-foreground">前年同期比</span>
     </div>
     <dl className="grid gap-1">
-      {observation.series.filter(item => item.latest !== null).map(item => <div key={item.series_id} className="flex min-w-0 items-baseline justify-between gap-x-3 type-meta">
+      {observation.series.map(item => <div key={item.series_id} className="flex min-w-0 items-baseline justify-between gap-x-3 type-meta">
         <dt className="min-w-0 text-muted-foreground">{HOUSING_VOLUME_LABELS[item.series_id]}</dt>
-        <dd className="shrink-0 text-right">{item.year_on_year_pct === null ? <span>未確認</span> : <NumericText className="type-heading text-foreground" text={formatPct(item.year_on_year_pct, { sign: true })} />}</dd>
+        <dd className="shrink-0 text-right">{item.latest === null ? <span>未観測</span> : item.year_on_year_pct === null ? <span>未確認</span> : <NumericText className="type-heading text-foreground" text={formatPct(item.year_on_year_pct, { sign: true })} />}</dd>
       </div>)}
     </dl>
   </div>
