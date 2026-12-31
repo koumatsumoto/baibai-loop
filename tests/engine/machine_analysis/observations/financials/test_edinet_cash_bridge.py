@@ -193,6 +193,57 @@ def test_distinct_prior_year_edit_preserves_the_cash_bridge(tmp_path, monkeypatc
     assert result["arithmetic_fcf"] == 115
 
 
+def test_conflicting_latest_annual_family_does_not_create_old_cash_bridge(tmp_path, monkeypatch):
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    older_id = "S100FI00"
+    fixed = native.publish(
+        [
+            NativeArchive.from_response(doc, 5, EdinetResponse(AT, body(annual)))
+            for doc, annual in ((older_id, True), (FY, True), (H, False))
+        ]
+    )
+    annual = {
+        **_edinet_document(ticker="12340", doc_id=FY),
+        "docInfoEditStatus": "0",
+        "periodStart": "2025-05-01",
+        "periodEnd": "2026-04-30",
+        "submitDateTime": "2026-07-01 15:00",
+        "edinetCode": "E1234",
+    }
+    older = {
+        **annual,
+        "docID": older_id,
+        "periodStart": "2024-05-01",
+        "periodEnd": "2025-04-30",
+        "submitDateTime": "2025-07-01 15:00",
+    }
+    conflicting = {
+        **annual,
+        "docID": "S100FI03",
+        "docTypeCode": "130",
+        "parentDocID": FY,
+        "submitDateTime": "2026-07-02 15:00",
+        "secCode": "56780",
+        "edinetCode": "E5678",
+    }
+    record = EdinetMetricRecord(
+        ticker="1234",
+        source_doc_id=H,
+        document_type="160",
+        source_submit_datetime="2026-12-05 15:00",
+        consolidation_basis="non_consolidated",
+    )
+
+    def select(*docs):
+        history = ObservedFilingHistory(AT.date(), list(docs), ())
+        return select_cash_bridge_sources(history, {"1234": record}, fixed, AT)
+
+    # Both archives can genuinely be selected when each is the latest input.
+    assert select(older)["1234"].annual.doc_id == older_id
+    assert select(older, annual)["1234"].annual.doc_id == FY
+    assert select(older, annual, conflicting) == {}
+
+
 def test_multi_subject_cash_reuses_fixed_metadata_and_preserves_each_issuer(
     tmp_path, monkeypatch, capsys
 ):

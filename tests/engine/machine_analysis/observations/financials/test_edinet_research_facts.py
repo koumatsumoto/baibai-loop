@@ -16,6 +16,7 @@ from baibai_engine.data_collection.providers.edinet.annual_filings import (
     annual_documents,
     usable_document,
 )
+from baibai_engine.data_collection.providers.edinet.archive_plan import prepare_fact_acquisition
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
 from baibai_engine.data_collection.providers.edinet.facts_scope import (
     FactsScope,
@@ -769,6 +770,117 @@ def test_correction_inherits_parent_identity_and_period(tmp_path):
     selected = annual_documents([old, correction])
     assert selected[-1]["secCode"] == "18730"
     assert selected[-1]["_research_period_known"]
+
+
+def _identity_families(child_code, child_issuer):
+    old = document("S100ROLD", "2025-06-24 10:00")
+    old.update(secCode="18110", edinetCode="E00069", periodEnd="2025-03-31")
+    parent = document("S100R001", "2026-06-24 10:00")
+    parent.update(secCode="18110", edinetCode="E00069")
+    child = document("S100R002", "2026-06-25 10:00", parentDocID=parent["docID"])
+    child.update(docTypeCode="130", secCode=child_code, edinetCode=child_issuer)
+    independent = document("S100R003", "2026-06-25 11:00")
+    independent.update(secCode="54100", edinetCode="E01235")
+    return old, parent, child, independent
+
+
+@pytest.mark.parametrize(
+    ("child_code", "child_issuer"),
+    [("54100", "E01235"), (None, "E01235"), ("18110", "E01235"), ("54100", "E00069")],
+)
+def test_foreign_annual_correction_does_not_store_parent_facts_or_restore_old_year(
+    tmp_path, child_code, child_issuer
+):
+    """Actual two-issuer tables, intentionally false list links; not an actual bad filing."""
+    docs = _identity_families(child_code, child_issuer)
+    _, _, _, fixed = setup(tmp_path, docs)
+    path = tmp_path / "market.sqlite"
+    materialize_lists(fixed, path)
+    raw = document_inventory(path, DAY)
+    child = next(doc for doc in raw if doc["docID"] == "S100R002")
+    assert (child["secCode"], child["edinetCode"]) == (child_code, child_issuer)
+    bodies = {
+        "S100ROLD": source_zip("S100YJ24"),
+        "S100R001": source_zip("S100YJ24"),
+        "S100R002": source_zip("S100YCUF"),
+        "S100R003": source_zip("S100YCUF"),
+    }
+    reader = Mock()
+    reader.read_xbrl_zip.side_effect = bodies.__getitem__
+    assert (
+        extract_edinet_facts_command(asof=DAY, sqlite_path=path, reader=reader, initialize=True)
+        == 0
+    )
+    with closing(sqlite3.connect(path)) as conn:
+        for table in ("edinet_segment_facts", "edinet_debt_schedule"):
+            assert conn.execute(
+                f"SELECT DISTINCT ticker,issuer_id,source_doc_id FROM {table} ORDER BY 1,2,3"
+            ).fetchall() == [("5410", "E01235-000", "S100R003")]
+    reader.read_xbrl_zip.assert_called_once_with("S100R003")
+    assert (
+        prepare_fact_acquisition(raw, FactsScope(), initialize=True, tickers=("1811",)).documents
+        == []
+    )
+    assert [d["docID"] for d in annual_documents(raw, retained={"S100ROLD"})] == [
+        "S100ROLD",
+        "S100R003",
+    ]
+
+
+def test_conflicting_annual_correction_does_not_reuse_previously_misattributed_facts(tmp_path):
+    docs = _identity_families("54100", "E01235")
+    _, _, _, fixed = setup(tmp_path, docs)
+    path = tmp_path / "market.sqlite"
+    materialize_lists(fixed, path)
+    for doc, source in ((docs[1], "S100YJ24"), (docs[2], "S100YCUF")):
+        identity = filing_identity("1811", doc["docID"], doc["submitDateTime"])
+        store_facts(
+            path,
+            identity=identity,
+            facts=extract_facts(
+                content=source_zip(source),
+                ticker=identity.ticker,
+                doc_id=identity.source_doc_id,
+                submitted=doc["submitDateTime"],
+            ),
+        )
+    # Prior immutable facts stay physically retained; they cannot prove current selection.
+    old_status = extraction_status(path)
+    reader = Mock()
+    reader.read_xbrl_zip.return_value = source_zip("S100YCUF")
+    out = io.StringIO()
+    assert (
+        extract_edinet_facts_command(
+            asof=DAY, sqlite_path=path, reader=reader, initialize=True, stdout=out
+        )
+        == 0
+    )
+    assert json.loads(out.getvalue().splitlines()[-1])["edinet_research_facts"] == {
+        "selected": 1,
+        "extracted": 1,
+        "segments": 40,
+        "debt": 11,
+    }
+    reader.read_xbrl_zip.assert_called_once_with("S100R003")
+    assert {key: extraction_status(path)[key] for key in old_status} == old_status
+
+
+def test_sparse_and_normalized_annual_identity_keeps_legitimate_family():
+    for child_code, child_issuer in ((None, None), ("18110", "E00069"), ("1811", None)):
+        _, parent, child, independent = _identity_families(child_code, child_issuer)
+        selected = annual_documents([parent, child, independent])
+        assert [(d["docID"], d["secCode"]) for d in selected] == [
+            ("S100R001", "18110"),
+            ("S100R002", "18110"),
+            ("S100R003", "54100"),
+        ]
+    # Different children cannot each silently fill a missing identity of the same root.
+    _, parent, child, independent = _identity_families(None, "E00069")
+    parent["edinetCode"] = None
+    sibling = {**child, "docID": "S100R004", "edinetCode": "E01235"}
+    assert [d["docID"] for d in annual_documents([parent, child, sibling, independent])] == [
+        "S100R003"
+    ]
 
 
 @pytest.mark.parametrize(
