@@ -351,3 +351,128 @@ def test_no_older_annual_balance_filing_is_inferred(period_end, book_date, doc_t
         )
         is None
     )
+
+
+def test_reported_cash_comparison_is_research_only_and_same_period(tmp_path):
+    # 6186 FY2027 H1 actual statements: S100ZGXT and 20261109569537.
+    model = _financial_model("6186", edinet_scope="consolidated", book_scope="consolidated")
+    financial = model.payload["financial"]
+    financial.update(
+        cash=4_636_481_000,
+        debt=4_184_471_000,
+        net_cash=452_010_000,
+        net_cash_to_market_cap=0.22100835363268895,
+        cash_eq=547_262_000,
+        edinet_reported_balances={
+            "amount_unit": "JPY",
+            "consolidation_basis": "consolidated",
+            "source_doc_id": "S100ZGXT",
+            "measurement_date": {"date": "2026-09-30", "reason": None},
+            "amounts": {"cash": 4_636_481_000, "debt": 4_184_471_000, "net_cash": 452_010_000},
+        },
+        cash_eq_source={
+            "period_end": "2026-09-30",
+            "statement_basis": "consolidated",
+            "disclosure_number": "20261109569537",
+        },
+    )
+    path = tmp_path / "runs.sqlite"
+    saved = _saved_models(path, model.subject, model)
+    before = path.read_bytes()
+    comparison = generated_inputs.evidence_notes(saved, model)["reported_cash_balance_comparison"]
+    assert comparison["measurement_date"] == "2026-09-30"
+    assert comparison["statement_basis"] == "consolidated"
+    assert comparison["edinet_source_doc_id"] == "S100ZGXT"
+    assert comparison["jquants_cash_equivalents_disclosure_number"] == "20261109569537"
+    assert comparison["edinet_cash_minus_reported_debt_yen"] == 452_010_000
+    assert comparison["jquants_cash_equivalents_minus_reported_debt_yen"] == -3_637_209_000
+    assert comparison["edinet_cash_yen"] == 4_636_481_000
+    assert comparison["jquants_cash_equivalents_yen"] == 547_262_000
+    assert comparison["reported_debt_yen"] == 4_184_471_000
+    detail = _model_context(saved, {model.subject})["securities"][model.subject]
+    assert detail["reported_cash_balance_comparison"] == comparison
+    projected = detail["models"]["company_financials"]["financial"]
+    for field in (
+        "cash",
+        "cash_eq",
+        "debt",
+        "net_cash",
+        "net_cash_to_market_cap",
+        "edinet_reported_balances",
+        "cash_eq_source",
+    ):
+        assert projected[field] == financial[field]
+    assert (
+        "reported_cash_balance_comparison"
+        not in _model_context(saved, set())["securities"][model.subject]
+    )
+    assert path.read_bytes() == before
+
+    # Opposite directions are both real, not grounds for choosing the smaller
+    # amount automatically (7840, S100ZG2R and 20261104563921).
+    opposite = model.model_copy(deep=True, update={"subject": "7840"})
+    financial = opposite.payload["financial"]
+    financial["edinet_reported_balances"]["source_doc_id"] = "S100ZG2R"
+    financial["cash_eq_source"]["disclosure_number"] = "20261104563921"
+    financial["edinet_reported_balances"]["amounts"].update(
+        cash=6_700_000_000, debt=12_139_000_000, net_cash=-5_439_000_000
+    )
+    financial.update(
+        cash=6_700_000_000,
+        cash_eq=13_600_000_000,
+        debt=12_139_000_000,
+        net_cash=-5_439_000_000,
+        net_cash_to_market_cap=-0.12614534794676102,
+    )
+    reverse = generated_inputs.valuation_warnings(opposite.payload)[
+        "reported_cash_balance_comparison"
+    ]
+    assert reverse["edinet_cash_minus_reported_debt_yen"] == -5_439_000_000
+    assert reverse["jquants_cash_equivalents_minus_reported_debt_yen"] == 1_461_000_000
+
+
+@pytest.mark.parametrize(
+    ("change", "value"),
+    [
+        ("period_end", "2026-03-31"),
+        ("statement_basis", "consolidated"),
+        ("disclosure_number", None),
+        ("cash_eq", 130),
+        ("cash_eq", 100),
+        ("debt", None),
+        ("net_cash_to_market_cap", None),
+        ("measurement_date", {"date": None, "reason": "fact_date_not_retained"}),
+    ],
+)
+def test_cash_comparison_does_not_promote_incomparable_or_same_sign_amounts(change, value):
+    financial = {
+        "net_cash_to_market_cap": 0.2,
+        "cash_eq": 80,
+        "cash_eq_source": {
+            "period_end": "2026-09-30",
+            "statement_basis": "nonconsolidated",
+            "disclosure_number": "financial",
+        },
+        "edinet_reported_balances": {
+            "amount_unit": "JPY",
+            "consolidation_basis": "non_consolidated",
+            "source_doc_id": "edinet",
+            "measurement_date": {"date": "2026-09-30"},
+            "amounts": {"cash": 120, "debt": 100},
+        },
+    }
+    # Nonconsolidated spelling differences are the same reporting scope.
+    assert "reported_cash_balance_comparison" in generated_inputs.valuation_warnings(
+        {"financial": financial}
+    )
+    if change in financial["cash_eq_source"]:
+        financial["cash_eq_source"][change] = value
+    elif change == "measurement_date":
+        financial["edinet_reported_balances"][change] = value
+    elif change == "debt":
+        financial["edinet_reported_balances"]["amounts"][change] = value
+    else:
+        financial[change] = value
+    assert "reported_cash_balance_comparison" not in generated_inputs.valuation_warnings(
+        {"financial": financial}
+    )

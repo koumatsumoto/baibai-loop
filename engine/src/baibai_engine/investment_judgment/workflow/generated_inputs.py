@@ -101,6 +101,68 @@ def _valuation_scope_warning(model: dict[str, JsonValue]) -> dict[str, object] |
     }
 
 
+def _reported_cash_balance_comparison(financial: dict[str, JsonValue]) -> dict[str, object] | None:
+    """Expose a source-backed change of sign, not a new net-cash valuation."""
+    balances, equivalents = (
+        financial.get("edinet_reported_balances"),
+        financial.get("cash_eq_source"),
+    )
+    if (
+        not isinstance(balances, dict)
+        or not isinstance(equivalents, dict)
+        or "net_cash_to_market_cap" not in _edinet_balance_ratios(financial)
+        or balances.get("amount_unit") != "JPY"
+    ):
+        return None
+    scope = balances.get("consolidation_basis")
+    if scope == "non_consolidated":
+        scope = "nonconsolidated"
+    measurement, amounts = balances.get("measurement_date"), balances.get("amounts")
+    day = measurement.get("date") if isinstance(measurement, dict) else None
+    doc, disclosure = balances.get("source_doc_id"), equivalents.get("disclosure_number")
+    if (
+        scope not in ("consolidated", "nonconsolidated")
+        or scope != equivalents.get("statement_basis")
+        or not isinstance(day, str)
+        or day != equivalents.get("period_end")
+        or not isinstance(doc, str)
+        or not doc
+        or not isinstance(disclosure, str)
+        or not disclosure
+        or not isinstance(amounts, dict)
+    ):
+        return None
+    cash, debt, cash_eq = amounts.get("cash"), amounts.get("debt"), financial.get("cash_eq")
+    if not all(
+        type(value) in (int, float) and isfinite(cast(float, value)) and cast(float, value) >= 0
+        for value in (cash, debt, cash_eq)
+    ):
+        return None
+    reported_difference = cast(float, cash) - cast(float, debt)
+    equivalents_difference = cast(float, cash_eq) - cast(float, debt)
+    if not (
+        reported_difference > 0 > equivalents_difference
+        or equivalents_difference > 0 > reported_difference
+    ):
+        return None
+    return {
+        "measurement_date": day,
+        "statement_basis": scope,
+        "edinet_source_doc_id": doc,
+        "jquants_cash_equivalents_disclosure_number": disclosure,
+        "edinet_cash_yen": cash,
+        "jquants_cash_equivalents_yen": cash_eq,
+        "reported_debt_yen": debt,
+        "edinet_cash_minus_reported_debt_yen": reported_difference,
+        "jquants_cash_equivalents_minus_reported_debt_yen": equivalents_difference,
+        "interpretation": (
+            "同じ期末・連単表示でも、現金の区分を変えると抽出債務との差の正負が反転します。"
+            "原本の現預金・現金同等物の調整注記と債務範囲を確認してください。"
+            "いずれも全債務の確認や自由に配れる現金ではありません。"
+        ),
+    }
+
+
 def annual_flow_basis(values: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
     flows = values.get("edinet_reported_flows")
     if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
@@ -123,8 +185,11 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     if (scope := _valuation_scope_warning(payload)) is not None:
         warnings["valuation_scope_warning"] = scope
     financial = payload.get("financial")
-    if isinstance(financial, dict) and (filing := reported_balance_filing(financial)) is not None:
-        warnings["reported_balance_filing"] = filing
+    if isinstance(financial, dict):
+        if (filing := reported_balance_filing(financial)) is not None:
+            warnings["reported_balance_filing"] = filing
+        if (comparison := _reported_cash_balance_comparison(financial)) is not None:
+            warnings["reported_cash_balance_comparison"] = comparison
     return warnings
 
 
