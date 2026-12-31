@@ -478,6 +478,113 @@ def test_cash_comparison_does_not_promote_incomparable_or_same_sign_amounts(chan
     )
 
 
+def _cash_cover_model():
+    # 7368 actual retained 9/30 balances and market-cap amounts; the test generation clock is synthetic.
+    model = _financial_model("7368", edinet_scope="consolidated", book_scope="consolidated")
+    model.payload.update(
+        as_of=_DAY.isoformat(),
+        expected_price_date=_DAY.isoformat(),
+        earnings_price={
+            "price_date": _DAY.isoformat(),
+            "price_yen": 1784,
+            "shares_ex_treasury": 4_720_166,
+            "market_cap_yen": 8_420_776_144,
+        },
+    )
+    model.payload["financial"].update(
+        market_cap=8_420_776_144,
+        market_price_yen=1784,
+        cash=8_638_102_000,
+        cash_eq=3_099_754_000,
+        debt=74_059_000,
+        net_cash=8_564_043_000,
+        net_cash_to_market_cap=1.0170134977524703,
+        edinet_reported_balances={
+            "amount_unit": "JPY",
+            "consolidation_basis": "consolidated",
+            "source_doc_id": "S100ZEV4",
+            "measurement_date": {"date": "2026-09-30"},
+            "amounts": {"cash": 8_638_102_000, "debt": 74_059_000, "net_cash": 8_564_043_000},
+        },
+        cash_eq_source={
+            "period_end": "2026-09-30",
+            "statement_basis": "consolidated",
+            "disclosure_number": "20261110572197",
+        },
+    )
+    return model
+
+
+def test_cash_comparison_crosses_price_cover_without_changing_financial_model(tmp_path):
+    model = _cash_cover_model()
+    path = tmp_path / "runs.sqlite"
+    saved = _saved_models(path, model.subject, model)
+    before = path.read_bytes()
+    comparison = generated_inputs.evidence_notes(saved, model)["reported_cash_balance_comparison"]
+    assert comparison["measurement_date"] == "2026-09-30"
+    assert comparison["market_cap_price_date"] == _DAY.isoformat()
+    assert comparison["market_cap_yen"] == 8_420_776_144
+    assert comparison["edinet_cash_minus_reported_debt_yen"] == 8_564_043_000
+    assert comparison["jquants_cash_equivalents_minus_reported_debt_yen"] == 3_025_695_000
+    assert "時価総額" in comparison["interpretation"]
+    detail = _model_context(saved, {model.subject})["securities"][model.subject]
+    assert detail["reported_cash_balance_comparison"] == comparison
+    assert detail["models"]["company_financials"]["financial"]["net_cash_to_market_cap"] == (
+        1.0170134977524703
+    )
+    assert (
+        "reported_cash_balance_comparison"
+        not in _model_context(saved, set())["securities"][model.subject]
+    )
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("change", "value"),
+    [
+        ("price_date", "2026-11-28"),
+        ("expected_price_date", None),
+        ("market_cap_yen", None),
+        ("market_cap_yen", 8_421_776_144),
+        ("shares_ex_treasury", None),
+        ("price_yen", None),
+        ("market_price_yen", 1785),
+        ("as_of", "2026-11-30"),
+        ("cash_eq", 8_638_102_000),
+        ("cash_eq", 8_494_835_144),
+    ],
+)
+def test_cash_price_cover_needs_known_current_cap_and_strict_crossing(change, value):
+    model = _cash_cover_model()
+    payload = model.payload
+    if change in payload["earnings_price"]:
+        payload["earnings_price"][change] = value
+    elif change in payload:
+        payload[change] = value
+    else:
+        payload["financial"][change] = value
+    assert "reported_cash_balance_comparison" not in generated_inputs.valuation_warnings(payload)
+
+
+def test_cash_price_cover_can_cross_in_the_other_direction():
+    model = _cash_cover_model()
+    financial = model.payload["financial"]
+    financial["edinet_reported_balances"]["amounts"].update(
+        cash=3_099_754_000, net_cash=3_025_695_000
+    )
+    financial.update(
+        cash=3_099_754_000,
+        net_cash=3_025_695_000,
+        net_cash_to_market_cap=0.3593130785403764,
+        cash_eq=8_638_102_000,
+    )
+    comparison = generated_inputs.valuation_warnings(model.payload)[
+        "reported_cash_balance_comparison"
+    ]
+    assert comparison["edinet_cash_minus_reported_debt_yen"] == 3_025_695_000
+    assert comparison["jquants_cash_equivalents_minus_reported_debt_yen"] == 8_564_043_000
+
+
 def _debt_lower_bound_model(*, ticker="5940", cash=13_438_000_000, floor=34_143_000_000):
     return GeneratedModel(
         model_id="company_financials",
