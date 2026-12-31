@@ -31,6 +31,7 @@ from baibai_engine.machine_analysis.models.technical_analysis.generation import 
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CAPITAL_ACTION_REVISION,
     CompletedCapitalAction,
+    CompletedStockExchange,
     EdinetCompletedOrdinaryIssueAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
@@ -152,6 +153,15 @@ def generate_financial_and_price_models(
         ),
         edinet,
     )
+    capital_action_payloads = []
+    for action in capital_actions:
+        payload = asdict(action)
+        if (
+            isinstance(action, CompletedStockExchange)
+            and action.existing_consolidation_evidence is None
+        ):
+            payload.pop("existing_consolidation_evidence")
+        capital_action_payloads.append(payload)
     growth = generate_company_growth(
         documents,
         ticker=ticker,
@@ -205,6 +215,15 @@ def generate_financial_and_price_models(
                 else ""
             )
             + ("-completed-stock-exchange-v2" if earnings.stock_exchange_effective_on else "")
+            + (
+                "-edinet-existing-consolidation-v1"
+                if any(
+                    isinstance(action, CompletedStockExchange)
+                    and action.existing_consolidation_evidence is not None
+                    for action in capital_actions
+                )
+                else ""
+            )
             + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
             + ("-edinet-comparisons-v2" if reported else "")
             + ("-edinet-cash-bridge-sources-v2" if cash_bridge_sources else "")
@@ -218,7 +237,7 @@ def generate_financial_and_price_models(
                     "as_of": as_of,
                     "read_semantics": "retained_disclosures_through_as_of_not_receipt_vintage",
                     "earnings_price": earnings_payload,
-                    "capital_action_evidence": [asdict(action) for action in capital_actions],
+                    "capital_action_evidence": capital_action_payloads,
                     "earnings_basis": REPORTED_PROFIT_BASIS,
                     "earnings_composition_basis": (
                         "selected_retained_pdf_restated_display_amounts"
