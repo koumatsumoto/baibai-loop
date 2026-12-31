@@ -544,7 +544,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
     return {"reported_cash_after_ppe": result}
 
 
-def reported_cash_flow_notes(
+def _reported_cash_flow_notes(
     scope: GenerationMetadata,
     model: GeneratedModel,
     values: dict[str, JsonValue],
@@ -663,6 +663,28 @@ def market_context_evidence_roles(
     return {"market_context_evidence_roles": roles}
 
 
+def reported_jp_financial_notes(
+    scope: GenerationMetadata,
+    model: GeneratedModel,
+    *,
+    issuer_market_context: GeneratedModel | None = None,
+) -> dict[str, object]:
+    """Common interpretation for named JP financial research, without duplicating raw facts."""
+    notes = valuation_warnings(model.payload)
+    if reliability := _issuer_financial_reliability_role(
+        issuer_market_context, subject=model.subject
+    ):
+        notes["issuer_financial_reliability_observation"] = reliability
+    values = model.payload.get("financial")
+    if isinstance(values, dict):
+        notes.update(
+            _reported_cash_flow_notes(
+                scope, model, values, issuer_market_context=issuer_market_context
+            )
+        )
+    return notes
+
+
 def evidence_notes(
     scope: GenerationMetadata,
     model: GeneratedModel | None,
@@ -684,23 +706,17 @@ def evidence_notes(
         )
 
         return reported_issuer_cash_notes(model.payload)
-    warnings = valuation_warnings(model.payload)
-    # The direct financial query already reads this exact issuer market model.
-    # The full query carries it in the model list and the shared evidence role.
-    if reliability := _issuer_financial_reliability_role(
-        issuer_market_context, subject=model.subject
-    ):
+    warnings = reported_jp_financial_notes(
+        scope, model, issuer_market_context=issuer_market_context
+    )
+    # Selected-model evidence retains its inline market fact. Full and named
+    # selection-detail views carry the original market model separately.
+    if isinstance(reliability := warnings.get("issuer_financial_reliability_observation"), dict):
         assert issuer_market_context is not None
-        warnings["issuer_financial_reliability_observation"] = {
-            **reliability,
-            "observation": issuer_market_context.payload["special_caution_designation"],
-        }
+        reliability["observation"] = issuer_market_context.payload["special_caution_designation"]
     values = model.payload.get("financial")
     if not isinstance(values, dict):
         return warnings
-    warnings.update(
-        reported_cash_flow_notes(scope, model, values, issuer_market_context=issuer_market_context)
-    )
     if (basis := annual_flow_basis(values)) is not None:
         ratios = [k for k in ("fcf_yield", "ev_ebitda") if values.get(k) is not None]
         if ratios:

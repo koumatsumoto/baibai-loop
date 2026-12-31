@@ -306,8 +306,7 @@ def _validate_model_cutoff(models: ModelInputSlice, as_of: date, known_at: datet
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import (
         project_generated_inputs,
-        reported_cash_flow_notes,
-        valuation_warnings,
+        reported_jp_financial_notes,
     )
 
     model_inputs = cast(
@@ -321,8 +320,11 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            security.update(valuation_warnings(model.payload))
-            values = model.payload.get("financial")
-            if isinstance(values, dict):
-                security.update(reported_cash_flow_notes(models, model, values))
+            security.update(
+                reported_jp_financial_notes(
+                    models,
+                    model,
+                    issuer_market_context=models.result("market_context", model.subject),
+                )
+            )
     return model_inputs

@@ -323,6 +323,41 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
         **roles["issuer_financial_reliability_observation"],
         "observation": stock.payload["special_caution_designation"],
     }
+    # The selected full detail carries the same financial interpretation,
+    # with the original market observation only in its own model.
+    assert (
+        judgment_main(
+            [
+                "selection-context",
+                "--market",
+                "JP",
+                "--scope",
+                "specified_stocks",
+                "--request",
+                "財務開示の根拠を確認",
+                "--ticker",
+                stock.subject,
+                "--generation-id",
+                fixed.generation_id,
+                "--runs-path",
+                str(runs),
+                "--db",
+                str(tmp_path / "app.sqlite"),
+            ],
+            now=fixed.evaluation_time,
+        )
+        == 0
+    )
+    selected = json.loads(capsys.readouterr().out)["model_inputs"]["securities"][stock.subject]
+    assert (
+        selected["issuer_financial_reliability_observation"]
+        == roles["issuer_financial_reliability_observation"]
+    )
+    assert (
+        selected["models"]["market_context"]["special_caution_designation"]
+        == stock.payload["special_caution_designation"]
+    )
+    assert not (tmp_path / "app.sqlite").exists()
     assert runs.read_bytes() == original
 
 
