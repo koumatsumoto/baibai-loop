@@ -422,8 +422,10 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(
 
     follow_up = later + timedelta(days=1)
     # AAA sorts before OLD / ZZZ; a valid update must not leak through a rejected stage.
-    _save_finding(db, market="US", ticker="AAA", when=follow_up, current_value_per_share="90")
-    _save_finding(
+    updated = _save_finding(
+        db, market="US", ticker="AAA", when=follow_up, current_value_per_share="90"
+    )
+    unknown = _save_finding(
         db,
         market="US",
         ticker=unvalued_ticker,
@@ -432,14 +434,26 @@ def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(
         current_value_per_share=legacy_value,
         has_ex_comparison=False,
     )
-    missing = "current_value_per_share" if legacy_value is None else "ex_distribution_comparison"
-    with pytest.raises(ValueError, match=f"requires {missing}"):
-        stage_reviewed(db, "US", private=private, now=follow_up)
-    assert private.put_keys == [source_key, source_key]
-    assert private.values[source_key].body == staged
-    publish_staged("US", digest, private=private, serving=serving, now=follow_up)
-    assert serving.put_keys == [serving_key, serving_key]
-    assert serving.values[serving_key].body == served
+    if legacy_value is None:
+        with pytest.raises(ValueError, match="requires current_value_per_share"):
+            stage_reviewed(db, "US", private=private, now=follow_up)
+        assert private.put_keys == [source_key, source_key]
+        assert private.values[source_key].body == staged
+        publish_staged("US", digest, private=private, serving=serving, now=follow_up)
+        assert serving.put_keys == [serving_key, serving_key]
+        assert serving.values[serving_key].body == served
+    else:
+        follow_digest = stage_reviewed(db, "US", private=private, now=follow_up)
+        publish_staged("US", follow_digest, private=private, serving=serving, now=follow_up)
+        assert unknown["comparison_quote_price"] is unknown["value_discount"] is None
+        assert unknown["value_upside"] is None
+        assert json.loads(serving.values[serving_key].body)["items"] == [
+            updated,
+            *([] if unvalued_ticker == "OLD" else old_items),
+            unknown,
+        ]
+        if unvalued_ticker == "ZZZ":
+            assert json.loads(private.values[source_key].body)["records"][1] == records[1]
 
 
 def test_withdrawn_weights_and_neutral_mark_do_not_leak_into_a_revised_report(tmp_path):

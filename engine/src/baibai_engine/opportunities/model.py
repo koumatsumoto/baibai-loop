@@ -258,11 +258,9 @@ class OpportunityAssessment(_Record):
     def require_new_reviewed_inputs(self) -> None:
         if self.market == "JP":
             normalize_ticker(self.ticker)
-        if self.current_value_per_share is not None:
-            if self.ex_distribution_comparison is None:
-                raise ValueError("a valued assessment requires ex_distribution_comparison")
-            if self.report_context is None:
-                raise ValueError("a valued assessment requires report_context")
+        # A supportable current value does not establish the PV of eligible distributions.
+        if self.current_value_per_share is not None and self.report_context is None:
+            raise ValueError("a valued assessment requires report_context")
 
     def digest(self) -> str:
         canonical = encode_json(self.model_dump(mode="json"))
