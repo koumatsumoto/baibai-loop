@@ -127,6 +127,19 @@ def record_broker_fact(
                 price_yen=price_yen,
                 reservation_id=reservation_id,
             )
+        else:
+            _require_distinct_idless_mixed_precision_fill(
+                document,
+                decision_reference=decision_reference,
+                side=side,
+                ticker=ticker,
+                quantity=quantity,
+                price_yen=price_yen,
+                reservation_id=reservation_id,
+                occurred_at=occurred_at,
+                occurred_on=occurred_on,
+                reported_at=reported_at,
+            )
     if status in {"cancelled", "expired"} and reservation_id is not None:
         release_reason: Literal["cancelled", "expired"] = (
             "cancelled" if status == "cancelled" else "expired"
@@ -612,6 +625,44 @@ def _require_distinct_broker_fill(
             raise BrokerFactRecordingError(
                 "cannot distinguish new execution_id from a matching fill previously reported "
                 "without a broker ID; verify the broker record and retry with the original identity"
+            )
+
+
+def _require_distinct_idless_mixed_precision_fill(
+    document: PortfolioLedgerDocument,
+    *,
+    decision_reference: str | None,
+    side: Literal["buy", "sell"],
+    ticker: str,
+    quantity: int | None,
+    price_yen: Decimal | None,
+    reservation_id: str | None,
+    occurred_at: datetime,
+    occurred_on: date | None,
+    reported_at: datetime,
+) -> None:
+    """Different clock precision is not proof of a separate matching fill."""
+    for event in document.events:
+        if (
+            isinstance(event, ExecutionEvent)
+            and event.side == side
+            and event.ticker == ticker
+            and event.decision_reference == decision_reference
+            and event.reservation_id == reservation_id
+            and event.quantity == quantity
+            and event.price_yen == price_yen
+            and (event.occurred_on is None) != (occurred_on is None)
+            and event.overlaps_reported_occurrence(occurred_on or occurred_at)
+            # A date-only report made before a known later fill cannot be
+            # that later fill. Its replay key may still follow that record.
+            and (
+                event.occurred_on is not None
+                or event.occurred_at.astimezone(UTC) <= reported_at.astimezone(UTC)
+            )
+        ):
+            raise BrokerFactRecordingError(
+                "ambiguous date-only and timed fill without execution_id; "
+                "retry with the original reported occurrence or verify a separate broker fill"
             )
 
 

@@ -700,8 +700,9 @@ def test_retained_buy_reference_reads_ticker_without_writing(tmp_path: Path) -> 
     "broker_first", [False, True], ids=["sale-then-broker", "broker-then-sale"]
 )
 @pytest.mark.parametrize("first_has_broker_id", [False, True], ids=["id-less", "identified"])
+@pytest.mark.parametrize("first_date_only", [False, True])
 def test_both_sell_recorders_distinguish_identified_fills_on_one_order(
-    tmp_path: Path, broker_first: bool, first_has_broker_id: bool
+    tmp_path: Path, broker_first: bool, first_has_broker_id: bool, first_date_only: bool
 ) -> None:
     service, resolve = _services(tmp_path)
     shared = dict(ticker="2331", decision_reference="reported-sale")
@@ -755,14 +756,18 @@ def test_both_sell_recorders_distinguish_identified_fills_on_one_order(
     first = prepare(
         broker=broker_first,
         identity="first-reported-id" if first_has_broker_id else None,
-        date_only=False,
+        date_only=first_date_only,
     )
     assert first is not None
     apply_draft(service, first, human_confirmed=True, now=at)
     before, head = service.load_with_head()
     before_bytes = (tmp_path / "app.sqlite").read_bytes()
+    with pytest.raises(ValueError, match="ambiguous date-only and timed fill without execution_id"):
+        prepare(broker=not broker_first, identity=None, date_only=not first_date_only)
     if first_has_broker_id:
-        second = prepare(broker=not broker_first, identity="second-reported-id", date_only=True)
+        second = prepare(
+            broker=not broker_first, identity="second-reported-id", date_only=not first_date_only
+        )
         assert second is not None
         additions = [
             event.type for event in second.replacement.events if event not in before.events
@@ -772,7 +777,11 @@ def test_both_sell_recorders_distinguish_identified_fills_on_one_order(
         )
     else:
         with pytest.raises(ValueError, match="cannot distinguish new execution_id"):
-            prepare(broker=not broker_first, identity="second-reported-id", date_only=True)
+            prepare(
+                broker=not broker_first,
+                identity="second-reported-id",
+                date_only=not first_date_only,
+            )
     # Merely preparing at either entrance never applies a second trade or its charges.
     assert service.load_with_head() == (before, head)
     assert (tmp_path / "app.sqlite").read_bytes() == before_bytes

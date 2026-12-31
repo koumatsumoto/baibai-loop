@@ -20,6 +20,7 @@ from baibai_engine.portfolio.ledger.broker_facts import (
     _provided_execution_suffix,
     _require_date_only_expiry_reached,
     _require_distinct_broker_fill,
+    _require_distinct_idless_mixed_precision_fill,
     _validate_execution_id,
     _validate_report_time,
     find_reported_execution,
@@ -536,8 +537,21 @@ def build_sell_execution_draft(
             raise ValueError("conflicting human report for existing execution_id")
         return None
     # Only a new sell needs a clock check; a date-only replay key is not its fill time.
-    _validate_report_time(occurred_on or occurred_at, now=now)
-    if execution_id is not None:
+    reported_at = _validate_report_time(occurred_on or occurred_at, now=now)
+    if execution_id is None:
+        _require_distinct_idless_mixed_precision_fill(
+            source,
+            decision_reference=decision_reference,
+            side="sell",
+            ticker=ticker,
+            quantity=quantity,
+            price_yen=price_yen,
+            reservation_id=reservation_id,
+            occurred_at=occurred_at,
+            occurred_on=occurred_on,
+            reported_at=reported_at,
+        )
+    else:
         _require_distinct_sell_execution(
             source,
             ticker=ticker,
