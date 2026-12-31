@@ -454,7 +454,7 @@ def test_valid_unicode_keeps_content_hash_and_raw_identity(owner, body, monkeypa
     original = replace(original, pages=(replace(original.pages[0], body=body),))
     raw = original.value()
     with monkeypatch.context() as baseline:
-        baseline.setattr(contracts, "_require_unicode_scalars", lambda value: None)
+        baseline.setattr(contracts, "require_unicode_scalars", lambda value: None)
         previous = full_day_content_facts(original, owner.contract)
     assert full_day_content_facts(original, owner.contract) == previous
     assert original.value() == raw
