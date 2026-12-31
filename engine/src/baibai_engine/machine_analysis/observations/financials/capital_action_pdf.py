@@ -13,7 +13,7 @@ from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -158,8 +158,40 @@ class CompletedStockExchange:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class CompletedOrdinaryTreasuryPurchase:
+    """Reported completed buyback, not a settlement-date share balance or cancellation."""
+
+    ticker: str
+    purchased_on: date
+    documented_on: date
+    ordinary_shares_purchased: int
+    reported_unit_price_yen: int
+    reported_consideration_amount: int
+    reported_consideration_unit: Literal["円", "千円"]
+    received_at: datetime
+    source_url: str
+    source_sha256: str
+    disclosure_number: str
+    description: str = "completed_ordinary_treasury_purchase"
+
+    @property
+    def effective_date(self) -> date:
+        return self.purchased_on
+
+    def after_as_of(self, as_of: date) -> bool:
+        return (
+            self.purchased_on > as_of
+            or self.documented_on > as_of
+            or self.received_at.astimezone(JST).date() > as_of
+        )
+
+
 type JpxCompletedCapitalAction = (
-    CapitalAction | CompletedOrdinaryIssueDelta | CompletedStockExchange
+    CapitalAction
+    | CompletedOrdinaryIssueDelta
+    | CompletedStockExchange
+    | CompletedOrdinaryTreasuryPurchase
 )
 type CompletedCapitalAction = JpxCompletedCapitalAction | EdinetCompletedOrdinaryIssueAction
 
@@ -237,10 +269,18 @@ def _subsequent_conversion(texts: Sequence[str], *, issuer: str | None) -> tuple
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _capital_pdf_texts(content: bytes) -> list[str]:
+def _capital_pdf_texts(content: bytes, *, layout: bool = False) -> list[str]:
     try:
         return [
-            re.sub(r"\s+", "", unicodedata.normalize("NFKC", page.extract_text() or ""))
+            re.sub(
+                r"\s+",
+                "",
+                unicodedata.normalize(
+                    "NFKC",
+                    (page.extract_text(extraction_mode="layout") if layout else page.extract_text())
+                    or "",
+                ),
+            )
             for page in PdfReader(io.BytesIO(content)).pages
         ]
     except (PdfReadError, ValueError):
@@ -615,6 +655,115 @@ def _extract_completed_stock_exchange(
     )
 
 
+_TREASURY_PURCHASE_TITLE = re.compile(
+    r"(?:自己株式の取得及び)?自己株式立会外買付取引\(ToSTNeT-3\)による"
+    r"自己株式の取得結果(?:及び取得終了並びに自己株式の消却)?に関するお知らせ"
+)
+
+
+def _extract_completed_treasury_purchase(
+    content: bytes, *, texts: Sequence[str], source_url: str, received_at: datetime, as_of: date
+) -> CompletedOrdinaryTreasuryPurchase | None:
+    # The two observed one-page formats contain an actual purchase table and
+    # a separately marked cancellation plan or prior authorization table.
+    if len(texts) != 1 or not content.startswith(b"%PDF-"):
+        return None
+    text = texts[0]
+    title = _TREASURY_PURCHASE_TITLE.search(text)
+    if title is None:
+        return None
+    if title[0].startswith("自己株式の取得及び"):
+        # The 3153 form's PDF text stream places the actual quantity/amount/date
+        # after the authorization's cells. Only the visual table preserves rows.
+        layout = _capital_pdf_texts(content, layout=True)
+        if len(layout) != 1:
+            return None
+        text = layout[0]
+        title = _TREASURY_PURCHASE_TITLE.search(text)
+        if title is None:
+            return None
+
+    ticker, disclosure_number = disclosure_identity(source_url)
+    header = text[: title.start()]
+    dates = re.findall(_DATE, header)
+    if len(dates) != 1 or not re.search(
+        r"コード(?:番号|:)?:?" + re.escape(ticker) + r"(?:[^0-9A-Z]|$)", header
+    ):
+        return None
+    body = text[title.end() :]
+    completed = re.match(
+        r"当社は、" + _DATE + r"にお知らせしました自己株式の取得について、"
+        r"(?:下記のとおり買付けを行いましたのでお知らせいたします。"
+        r"|本日実施いたしましたので、下記のとおりお知らせいたします。)",
+        body,
+    )
+    sections = re.findall(
+        r"2\.(?:自己株式の取得の内容|取得の内容)(.*?)"
+        r"(?=3\.消却に関する事項の内容|\(ご参考\)自己株式の取得に関する決議内容)",
+        body,
+    )
+    if completed is None or len(sections) != 1:
+        return None
+    method = (
+        r"\(5\)取得方法東京証券取引所の自己株式立会外買付取引"
+        r"\(ToSTNeT-3\)による買付け"
+    )
+    separate = re.fullmatch(
+        r"\(1\)取得対象株式の種類普通株式"
+        r"\(2\)取得した株式の総数([\d,]+)株"
+        r"\(3\)1株当たりの取得価額([\d,]+)円"
+        r"\(4\)株式の取得価額の総額([\d,]+)千円\(4\)取得日" + _DATE + method,
+        sections[0],
+    )
+    combined = re.fullmatch(
+        r"\(1\)取得した株式の種類当社普通株式"
+        r"\(2\)取得した株式の総数([\d,]+)株"
+        r"\(3\)株式取得価額の総額([\d,]+)円\(1株につき([\d,]+)円\)"
+        r"\(4\)取得日" + _DATE + method,
+        sections[0],
+    )
+    if separate is not None:
+        quantity, price, amount = separate.groups()[:3]
+        purchased_parts = separate.groups()[3:]
+        unit: Literal["円", "千円"] = "千円"
+    elif combined is not None:
+        quantity, amount, price = combined.groups()[:3]
+        purchased_parts = combined.groups()[3:]
+        unit = "円"
+    else:
+        return None
+    try:
+        documented = date(*map(int, dates[0]))
+        prior = date(*map(int, completed.groups()))
+        purchased = date(*map(int, purchased_parts))
+        count, unit_price, consideration = (
+            int(value.replace(",", "")) for value in (quantity, price, amount)
+        )
+    except ValueError:
+        return None
+    scale = 1000 if unit == "千円" else 1
+    if (
+        not prior < purchased == documented <= received_at.astimezone(JST).date() <= as_of
+        or not 0 < count <= 2**53
+        or unit_price <= 0
+        or not consideration * scale <= count * unit_price < (consideration + 1) * scale
+    ):
+        return None
+    return CompletedOrdinaryTreasuryPurchase(
+        ticker=ticker,
+        purchased_on=purchased,
+        documented_on=documented,
+        ordinary_shares_purchased=count,
+        reported_unit_price_yen=unit_price,
+        reported_consideration_amount=consideration,
+        reported_consideration_unit=unit,
+        received_at=received_at,
+        source_url=source_url,
+        source_sha256=hashlib.sha256(content).hexdigest(),
+        disclosure_number=disclosure_number,
+    )
+
+
 def _compact_legal_name(name: str) -> str:
     # Preserve legal affixes between two signed names; normalize only the
     # observed punctuation glyph and display spacing/width.
@@ -650,6 +799,11 @@ def extract_capital_action_observation(
     )
     if exchange is not None:
         return exchange
+    purchase = _extract_completed_treasury_purchase(
+        content, texts=texts, source_url=source_url, received_at=received_at, as_of=as_of
+    )
+    if purchase is not None:
+        return purchase
     return extract_listed_successor_plan(
         content,
         source_url=source_url,
@@ -781,7 +935,10 @@ def read_capital_action_observations(
                     continue
                 if ticker in selected and not observation.after_as_of(as_of):
                     completed.setdefault(ticker, []).append(observation)
-            elif isinstance(observation, (CapitalAction, CompletedOrdinaryIssueDelta)):
+            elif isinstance(
+                observation,
+                (CapitalAction, CompletedOrdinaryIssueDelta, CompletedOrdinaryTreasuryPurchase),
+            ):
                 if ticker in selected and not observation.after_as_of(as_of):
                     completed.setdefault(ticker, []).append(observation)
             elif observation is not None:

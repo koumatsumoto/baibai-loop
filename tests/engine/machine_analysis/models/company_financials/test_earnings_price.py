@@ -1,6 +1,6 @@
 import json
 from dataclasses import asdict, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -15,6 +15,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CapitalAction,
     CompletedOrdinaryIssueDelta,
+    CompletedOrdinaryTreasuryPurchase,
 )
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
@@ -607,3 +608,65 @@ def test_delta_never_participates_in_same_day_total_conflict():
         capital_actions=[total, ISSUE_DELTA],
     )
     assert result.market_cap_yen == 1100
+
+
+PURCHASE = CompletedOrdinaryTreasuryPurchase(
+    ticker="1001",
+    purchased_on=date(2026, 7, 1),
+    documented_on=date(2026, 7, 1),
+    ordinary_shares_purchased=5,
+    reported_unit_price_yen=10,
+    reported_consideration_amount=50,
+    reported_consideration_unit="円",
+    received_at=datetime(2026, 7, 3, tzinfo=UTC),
+    source_url="https://example.invalid/buyback.pdf",
+    source_sha256="c" * 64,
+    disclosure_number="synthetic-purchase",
+)
+
+
+@pytest.mark.parametrize("period_end", [date(2026, 3, 31), date(2026, 7, 1), date(2026, 7, 31)])
+def test_treasury_purchase_preserves_dated_book_and_only_blocks_old_denominator(period_end):
+    row = replace(
+        annual(),
+        period_end=period_end,
+        period_start=period_end.replace(year=period_end.year - 1) + timedelta(days=1),
+        fiscal_year_end=period_end,
+        disclosed_at=date(2026, 8, 15),
+        treasury_shares=22.0,
+        operating_profit=200.0,
+        bps=10.0,
+    )
+    control = build_financial_snapshot(
+        10.0, [row], None, RULES, adjustment_events=(), asof_date=ASOF
+    )
+    result = earnings_price(
+        [row],
+        adjusted_price=PriceBar(ASOF, 10.0, None),
+        adjustment_events=(),
+        as_of=ASOF,
+        ttm_rules=RULES,
+        capital_actions=[PURCHASE, replace(PURCHASE, source_sha256="d" * 64)],
+    )
+    snapshot = build_financial_snapshot(
+        10.0, [row], None, RULES, adjustment_events=(), asof_date=ASOF, capital_actions=[PURCHASE]
+    )
+    assert result.profit_ttm_yen == observation([row]).profit_ttm_yen
+    assert result.price_yen == 10
+    assert result.stock_exchange_effective_on is None
+    assert result.consolidation_scope_boundary_on is None
+    assert snapshot.book_equity == control.book_equity
+    assert snapshot.book_equity is not None
+    assert snapshot.book_equity["amount_yen"] == 780
+    assert snapshot.sales_ttm == control.sales_ttm
+    assert snapshot.operating_profit_ttm == control.operating_profit_ttm
+    if period_end < PURCHASE.purchased_on:
+        assert result.market_cap_yen is snapshot.market_cap is None
+        assert snapshot.shares_ex_treasury is result.shares_ex_treasury is None
+        assert snapshot.pbr is snapshot.per_trailing is None
+        assert result.unavailable_reason == "indeterminate_treasury_after_capital_action"
+    else:
+        # The reported pair, not purchase delta + earlier treasury, is the basis.
+        assert result.shares_ex_treasury == snapshot.shares_ex_treasury == 78
+        assert snapshot.market_cap == result.market_cap_yen == 780
+        assert result.unavailable_reason is None

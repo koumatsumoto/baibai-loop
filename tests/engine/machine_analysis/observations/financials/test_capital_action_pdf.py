@@ -706,3 +706,117 @@ def test_completed_exchange_as_of_receipt_day_is_jst(monkeypatch):
         ),
         subject.CompletedStockExchange,
     )
+
+
+PURCHASE_RESULT = (
+    "2026年12月1日（証券コード3933東証スタンダード市場）"
+    "自己株式立会外買付取引(ToSTNeT-3)による自己株式の取得結果及び取得終了"
+    "並びに自己株式の消却に関するお知らせ"
+    "当社は、2026年11月30日にお知らせしました自己株式の取得について、"
+    "下記のとおり買付けを行いましたのでお知らせいたします。"
+    "2.自己株式の取得の内容(1)取得対象株式の種類普通株式"
+    "(2)取得した株式の総数237,100株(3)1株当たりの取得価額469円"
+    "(4)株式の取得価額の総額111,199千円(4)取得日2026年12月1日"
+    "(5)取得方法東京証券取引所の自己株式立会外買付取引(ToSTNeT-3)による買付け"
+    "3.消却に関する事項の内容(2)消却する株式の総数237,100株"
+    "(3)消却予定日2026年12月15日"
+)
+PURCHASE_LAYOUT = (
+    "2026年12月17日（コード:3153東証プライム市場）"
+    "自己株式の取得及び自己株式立会外買付取引(ToSTNeT-3)による"
+    "自己株式の取得結果に関するお知らせ"
+    "当社は、2026年12月16日にお知らせしました自己株式の取得について、"
+    "本日実施いたしましたので、下記のとおりお知らせいたします。"
+    "2.取得の内容(1)取得した株式の種類当社普通株式"
+    "(2)取得した株式の総数60,000株(3)株式取得価額の総額162,360,000円(1株につき2,706円)"
+    "(4)取得日2026年12月17日"
+    "(5)取得方法東京証券取引所の自己株式立会外買付取引(ToSTNeT-3)による買付け"
+    "(ご参考)自己株式の取得に関する決議内容(2026年12月16日公表分)"
+    "(2)取得する株式の総数80,000株(上限)(3)株式取得価額の総額216,480,000円(上限)"
+)
+BUYBACK_CLOCK = datetime(2026, 12, 31, 6, tzinfo=UTC)
+BUYBACK_AS_OF = BUYBACK_CLOCK.date()
+BUYBACK_URL = "https://www2.jpx.co.jp/disc/39330/140120261201589578.pdf"
+
+
+def buyback(
+    monkeypatch,
+    text,
+    *,
+    url=BUYBACK_URL,
+    layout=None,
+    as_of=date(2026, 12, 31),
+    cutoff=BUYBACK_CLOCK,
+):
+    reads = []
+
+    def extract(content, *, layout=False):
+        reads.append(layout)
+        return [layout_text if layout else text]
+
+    layout_text = layout
+    monkeypatch.setattr(subject, "_capital_pdf_texts", extract)
+    result = subject.extract_capital_action_observation(
+        b"%PDF-synthetic",
+        source_url=url,
+        received_at=BUYBACK_CLOCK,
+        as_of=as_of,
+        known_at=cutoff,
+    )
+    return result, reads
+
+
+def test_completed_treasury_purchase_does_not_include_cancellation_or_reconstruct_shares(
+    monkeypatch,
+):
+    value, reads = buyback(monkeypatch, PURCHASE_RESULT)
+    assert isinstance(value, subject.CompletedOrdinaryTreasuryPurchase)
+    assert value.ticker == "3933"
+    assert value.purchased_on == value.documented_on == date(2026, 12, 1)
+    assert value.ordinary_shares_purchased == 237_100
+    assert value.reported_unit_price_yen == 469
+    assert value.reported_consideration_amount == 111_199
+    assert value.reported_consideration_unit == "千円"
+    assert value.received_at == BUYBACK_CLOCK
+    assert value.source_url == BUYBACK_URL
+    assert not hasattr(value, "issued_shares")
+    assert not hasattr(value, "treasury_shares")
+    assert reads == [False]
+
+
+def test_layout_purchase_uses_actual_row_not_authorized_maximum(monkeypatch):
+    value, reads = buyback(
+        monkeypatch,
+        "崩れた原本の文字順" + PURCHASE_LAYOUT.split("当社は")[0],
+        url="https://www2.jpx.co.jp/disc/31530/140120261216597937.pdf",
+        layout=PURCHASE_LAYOUT,
+    )
+    assert isinstance(value, subject.CompletedOrdinaryTreasuryPurchase)
+    assert value.ordinary_shares_purchased == 60_000
+    assert value.reported_consideration_amount == 162_360_000
+    assert value.reported_consideration_unit == "円"
+    assert value.purchased_on == date(2026, 12, 17)
+    assert reads == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("取得結果及び取得終了", "買付け"),
+        ("下記のとおり買付けを行いました", "買付けを行う予定です"),
+        ("取得対象株式の種類普通株式", "取得対象株式の種類優先株式"),
+        ("取得した株式の総数237,100株", "取得した株式の総数0株"),
+        ("取得した株式の総数237,100株", "取得した株式の総数250,000株(上限)"),
+        ("111,199千円", "111,200千円"),
+        ("取得日2026年12月1日", "取得日2026年12月2日"),
+        ("証券コード3933", "証券コード9999"),
+    ],
+)
+def test_plans_or_contradictory_purchase_fields_remain_unclassified(monkeypatch, before, after):
+    value, _ = buyback(monkeypatch, PURCHASE_RESULT.replace(before, after))
+    assert value is None
+
+
+def test_purchase_does_not_backdate_source_receipt_or_cutoff(monkeypatch):
+    assert buyback(monkeypatch, PURCHASE_RESULT, as_of=date(2026, 12, 30))[0] is None
+    assert buyback(monkeypatch, PURCHASE_RESULT, cutoff=BUYBACK_CLOCK.replace(hour=5)) == (None, [])

@@ -29,6 +29,7 @@ from baibai_engine.machine_analysis.models.company_growth.models import InputRel
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CapitalAction,
     CompletedOrdinaryIssueDelta,
+    CompletedOrdinaryTreasuryPurchase,
     CompletedStockExchange,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
@@ -105,7 +106,9 @@ def test_complete_share_basis_does_not_stay_in_input_review(expansion):
     assert not any(k.startswith("financial:") for k in after["missing"])
 
 
-def native_generation(*, completed_action, delta=False, exchange=None, company_documents=None):
+def native_generation(
+    *, completed_action, delta=False, exchange=None, purchase=None, company_documents=None
+):
     action = CapitalAction(
         ticker="1001",
         issued_shares=130,
@@ -131,6 +134,8 @@ def native_generation(*, completed_action, delta=False, exchange=None, company_d
         )
     if exchange is not None:
         action = exchange
+    if purchase is not None:
+        action = purchase
     release = InputRelease(release_id="capital-review-fixture", manifest_sha256="b" * 64)
     return materialize_generation(
         generate_models(
@@ -367,3 +372,43 @@ def test_verified_post_scope_annual_cash_does_not_require_current_growth_or_prof
     assert row["matched_paths"]["financial"] == ["reported_cash_generation"]
     data["company_financials"]["earnings_price"]["consolidation_scope_boundary_on"] = "2025-02-01"
     assert project(data)["coordinates"] == []
+
+
+def test_completed_treasury_purchase_keeps_independent_growth_and_price_in_normal_generation():
+    rows = positive_growth_documents()
+    purchase = CompletedOrdinaryTreasuryPurchase(
+        ticker="1001",
+        purchased_on=date(2025, 7, 1),
+        documented_on=date(2025, 7, 1),
+        ordinary_shares_purchased=5,
+        reported_unit_price_yen=10,
+        reported_consideration_amount=50,
+        reported_consideration_unit="円",
+        received_at=datetime(2025, 7, 2, tzinfo=UTC),
+        source_url="https://example.invalid/buyback.pdf",
+        source_sha256="a" * 64,
+        disclosure_number="synthetic-purchase",
+    )
+    control = native_generation(completed_action=False, company_documents=rows)
+    fixed = native_generation(completed_action=True, purchase=purchase, company_documents=rows)
+    before = project_discovery_row("1001", models=control.models, metadata=control)
+    after = project_discovery_row("1001", models=fixed.models, metadata=fixed)
+    assert before["screening_lane"] == after["screening_lane"] == "growth_research"
+    assert before["coordinates"]
+    assert after["coordinates"] == []
+    assert after["matched_paths"]["growth"] == before["matched_paths"]["growth"]
+    assert after["price"] == before["price"]
+    assert after["technical_state"] == before["technical_state"]
+    assert fixed.result("company_growth", "1001") == control.result("company_growth", "1001")
+    assert fixed.result("technical_analysis", "1001") == control.result(
+        "technical_analysis", "1001"
+    )
+    model = fixed.result("company_financials", "1001")
+    baseline = control.result("company_financials", "1001")
+    assert "completed-ordinary-treasury-purchase-v1" in model.calculation_revision
+    assert "completed-ordinary-treasury-purchase-v1" not in baseline.calculation_revision
+    assert model.payload["capital_action_evidence"][0]["ordinary_shares_purchased"] == 5
+    assert model.payload["financial"]["book_equity"] == baseline.payload["financial"]["book_equity"]
+    assert model.payload["earnings_price"]["unavailable_reason"] == REASON
+    assert "financial:" + REASON not in before["missing"]
+    assert after["missing"] == [*before["missing"], "financial:" + REASON]

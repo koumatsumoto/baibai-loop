@@ -31,6 +31,7 @@ from baibai_engine.machine_analysis.models.technical_analysis.generation import 
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CAPITAL_ACTION_REVISION,
     CompletedCapitalAction,
+    CompletedOrdinaryTreasuryPurchase,
     CompletedStockExchange,
     EdinetCompletedOrdinaryIssueAction,
 )
@@ -210,6 +211,14 @@ def generate_financial_and_price_models(
                 "-edinet-completed-post-period-ordinary-issue-v1"
                 if any(
                     isinstance(action, EdinetCompletedOrdinaryIssueAction)
+                    for action in capital_actions
+                )
+                else ""
+            )
+            + (
+                "-completed-ordinary-treasury-purchase-v1"
+                if any(
+                    isinstance(action, CompletedOrdinaryTreasuryPurchase)
                     for action in capital_actions
                 )
                 else ""
