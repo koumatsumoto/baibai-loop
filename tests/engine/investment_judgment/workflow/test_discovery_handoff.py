@@ -846,3 +846,73 @@ def test_named_cash_views_never_borrow_other_filing_clocks_or_rejection(tmp_path
         assert "source_submit_datetime" not in note
         assert "filing_fiscal_period" not in note
         assert "総資産規模の照合不成立" not in note["interpretation"]
+
+
+@pytest.mark.parametrize(
+    ("period", "scope", "ocf", "ppe", "intangible", "capex", "nci", "observed"),
+    [
+        # 7313: S100YCXB annual, equipment payments independently observed.
+        (
+            "annual",
+            "consolidated",
+            22_607_000_000,
+            19_246_000_000,
+            2_958_000_000,
+            22_204_000_000,
+            -5_861_000_000,
+            True,
+        ),
+        # 9543: S100YUT7 interim, only combined acquisition payments observed.
+        ("interim", "consolidated", 5_891_000_000, None, None, 5_631_000_000, -535_000_000, True),
+        ("interim", "consolidated", 20, 4, None, None, 0, True),
+        ("annual", "consolidated", 20, 4, 3, 7, None, False),
+        ("annual", "consolidated", 20, 4, 3, 7, 1, False),
+        ("annual", "consolidated", 20, 4, 3, 7, False, False),
+        ("annual", "non_consolidated", 20, 4, 3, 7, -5, False),
+    ],
+)
+def test_named_cash_views_retain_reported_nci_dividend_without_changing_subtotals(
+    tmp_path, capsys, period, scope, ocf, ppe, intangible, capex, nci, observed
+):
+    financial = {
+        "financial": {
+            "edinet_source_doc_id": "same-report",
+            "edinet_capex_source": "purchase_of_fixed_assets" if capex is not None else None,
+            "edinet_reported_flows": {
+                "source_doc_id": "same-report",
+                "amount_unit": "JPY",
+                "period_kind": period,
+                "consolidation_basis": scope,
+                "amounts": {
+                    "operating_cash_flow": ocf,
+                    "capex_ppe_reported": ppe,
+                    "capex_intangible_reported": intangible,
+                    "capex": capex,
+                    "free_cash_flow": ocf - capex if capex is not None else None,
+                    "financing_noncontrolling_dividends_cash_effect": nci,
+                    "financing_lease_repayments_cash_effect": -1,
+                },
+            },
+        },
+    }
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial)
+    field = "financing_noncontrolling_dividends_cash_effect"
+    key = "reported_cash_after_capex" if ppe is None else "reported_cash_after_ppe"
+    for view in [evidence, *packets]:
+        note = view[key]
+        assert (field in note) is observed
+        assert ("非支配株主への配当実支払" in note["interpretation"]) is observed
+        if observed:
+            assert note[field] == nci
+        assert note["source_doc_id"] == "same-report"
+        assert note["period_kind"] == period
+        assert note["consolidation_basis"] == scope
+        if ppe is not None:
+            assert note["operating_cash_flow_after_ppe"] == ocf - ppe
+        if capex is not None:
+            assert note["operating_cash_flow_after_ppe_and_intangible"] == ocf - capex
+            assert (
+                note["operating_cash_flow_after_ppe_intangible_and_lease_repayments"]
+                == ocf - capex - 1
+            )
+        assert not any("after_nci" in name for name in note)
