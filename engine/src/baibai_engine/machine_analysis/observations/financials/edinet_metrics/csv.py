@@ -26,6 +26,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import to_float
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share_basis import (
     completed_post_period_issue_basis,
+    completed_post_period_treasury_disposal_basis,
     ordinary_share_basis,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
@@ -252,6 +253,16 @@ def parse_csv_zip_metric_record(
         )
         or (
             completed_post_period_issue_basis(
+                native_rows,
+                ticker=ticker,
+                content=content,
+                doc_type=doc_type_code,
+                period_start=period_start,
+                period_end=period_end,
+                submit_datetime=submit_datetime,
+                archive_received_at_utc=archive_received_at_utc,
+            )
+            or completed_post_period_treasury_disposal_basis(
                 native_rows,
                 ticker=ticker,
                 content=content,

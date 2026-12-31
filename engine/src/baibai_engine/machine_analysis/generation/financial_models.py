@@ -34,6 +34,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     CompletedOrdinaryTreasuryPurchase,
     CompletedStockExchange,
     EdinetCompletedOrdinaryIssueAction,
+    EdinetCompletedTreasuryDisposalAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     CashBridgeSources,
@@ -219,6 +220,14 @@ def generate_financial_and_price_models(
                 "-completed-ordinary-treasury-purchase-v1"
                 if any(
                     isinstance(action, CompletedOrdinaryTreasuryPurchase)
+                    for action in capital_actions
+                )
+                else ""
+            )
+            + (
+                "-edinet-completed-post-period-treasury-disposal-v1"
+                if any(
+                    isinstance(action, EdinetCompletedTreasuryDisposalAction)
                     for action in capital_actions
                 )
                 else ""

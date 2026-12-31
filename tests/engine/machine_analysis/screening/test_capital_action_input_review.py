@@ -31,6 +31,10 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     CompletedOrdinaryIssueDelta,
     CompletedOrdinaryTreasuryPurchase,
     CompletedStockExchange,
+    EdinetCompletedTreasuryDisposalAction,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedPostPeriodTreasuryDisposal,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
@@ -107,7 +111,7 @@ def test_complete_share_basis_does_not_stay_in_input_review(expansion):
 
 
 def native_generation(
-    *, completed_action, delta=False, exchange=None, purchase=None, company_documents=None
+    *, completed_action, delta=False, exchange=None, treasury_event=None, company_documents=None
 ):
     action = CapitalAction(
         ticker="1001",
@@ -134,8 +138,8 @@ def native_generation(
         )
     if exchange is not None:
         action = exchange
-    if purchase is not None:
-        action = purchase
+    if treasury_event is not None:
+        action = treasury_event
     release = InputRelease(release_id="capital-review-fixture", manifest_sha256="b" * 64)
     return materialize_generation(
         generate_models(
@@ -374,7 +378,8 @@ def test_verified_post_scope_annual_cash_does_not_require_current_growth_or_prof
     assert project(data)["coordinates"] == []
 
 
-def test_completed_treasury_purchase_keeps_independent_growth_and_price_in_normal_generation():
+@pytest.mark.parametrize("disposal", [False, True], ids=["purchase", "disposal"])
+def test_completed_treasury_event_keeps_independent_growth_and_price_in_normal_generation(disposal):
     rows = positive_growth_documents()
     purchase = CompletedOrdinaryTreasuryPurchase(
         ticker="1001",
@@ -389,8 +394,33 @@ def test_completed_treasury_purchase_keeps_independent_growth_and_price_in_norma
         source_sha256="a" * 64,
         disclosure_number="synthetic-purchase",
     )
+    event = (
+        EdinetCompletedTreasuryDisposalAction(
+            ticker="1001",
+            source_doc_id="SYNTHETIC",
+            source_submit_datetime="2025-07-10 15:30",
+            disposal=EdinetCompletedPostPeriodTreasuryDisposal(
+                period_start=date(2024, 4, 1),
+                period_end=date(2025, 3, 31),
+                filed_on=date(2025, 7, 10),
+                delivered_on=date(2025, 7, 1),
+                period_end_ordinary_shares=100,
+                filing_date_ordinary_shares=100,
+                period_end_treasury_shares=20,
+                reported_subsequent_treasury_shares=15,
+                ordinary_shares_delivered=5,
+                cash_consideration_yen=50,
+                reported_disposal_amount_yen=30,
+                treasury_acquisitions_excluded_from=date(2025, 6, 1),
+                archive_sha256="a" * 64,
+                archive_received_at_utc=datetime(2025, 7, 11, tzinfo=UTC),
+            ),
+        )
+        if disposal
+        else purchase
+    )
     control = native_generation(completed_action=False, company_documents=rows)
-    fixed = native_generation(completed_action=True, purchase=purchase, company_documents=rows)
+    fixed = native_generation(completed_action=True, treasury_event=event, company_documents=rows)
     before = project_discovery_row("1001", models=control.models, metadata=control)
     after = project_discovery_row("1001", models=fixed.models, metadata=fixed)
     assert before["screening_lane"] == after["screening_lane"] == "growth_research"
@@ -405,9 +435,19 @@ def test_completed_treasury_purchase_keeps_independent_growth_and_price_in_norma
     )
     model = fixed.result("company_financials", "1001")
     baseline = control.result("company_financials", "1001")
-    assert "completed-ordinary-treasury-purchase-v1" in model.calculation_revision
-    assert "completed-ordinary-treasury-purchase-v1" not in baseline.calculation_revision
-    assert model.payload["capital_action_evidence"][0]["ordinary_shares_purchased"] == 5
+    revision = (
+        "edinet-completed-post-period-treasury-disposal-v1"
+        if disposal
+        else "completed-ordinary-treasury-purchase-v1"
+    )
+    assert revision in model.calculation_revision
+    assert revision not in baseline.calculation_revision
+    source = model.payload["capital_action_evidence"][0]
+    if disposal:
+        assert source["disposal"]["ordinary_shares_delivered"] == 5
+        assert source["description"] == "completed_post_period_treasury_disposal"
+    else:
+        assert source["ordinary_shares_purchased"] == 5
     assert model.payload["financial"]["book_equity"] == baseline.payload["financial"]["book_equity"]
     assert model.payload["earnings_price"]["unavailable_reason"] == REASON
     assert "financial:" + REASON not in before["missing"]
