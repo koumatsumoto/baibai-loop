@@ -873,21 +873,28 @@ describe('published opportunities', () => {
     expect(hint).toContain('価格収益率：配当抜き、現地通貨、投資家の税・売買費用控除前')
   })
 
-  it('makes a conditional distribution gain discoverable without changing the price-only chart', () => {
+  it('keeps the price loss separate from a conditional distribution gain and the adjusted comparison', () => {
+    // Same economics as the engine's signed-quote, dividend-adjusted comparison fixture.
     const scenarios = [
-      { label: '株価横ばい・分配実施の場合', terminal_value: '100', distributions: '3',
-        profit_per_share: '3', return_fraction: '0.03', price_return_fraction: '0' },
-      { label: '弱い需要・分配なしの場合', terminal_value: '80', distributions: '0',
-        profit_per_share: '-20', return_fraction: '-0.2', price_return_fraction: '-0.2' },
+      { label: '分配を受け取る場合', terminal_value: '96', distributions: '6',
+        profit_per_share: '2', return_fraction: '0.02', price_return_fraction: '-0.04' },
+      { label: '分配なしの場合', terminal_value: '96', distributions: '0',
+        profit_per_share: '-4', return_fraction: '-0.04', price_return_fraction: '-0.04' },
     ]
     const render = (entry: OpportunityItem) => renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
-    const report = { ...item, scenarios }
+    const report = { ...item, comparison_quote_price: '95', current_value_per_share: '120',
+      value_discount: '0.2083333333333333333333333333', value_upside: '0.2631578947368421052631578947', scenarios }
     const noDistributions = render({ ...report, scenarios: scenarios.map(s => ({ ...s, distributions: '0',
-      profit_per_share: String(Number(s.terminal_value) - 100), return_fraction: s.price_return_fraction })) })
+      profit_per_share: '-4', return_fraction: s.price_return_fraction })) })
     const detail = render(report)
-    expect(detail.split('</figure>')[0]).toEqual(noDistributions.split('</figure>')[0])
+    const chart = detail.match(/<figure\b[\s\S]*?<\/figure>/)?.[0] ?? ''
+    expect(chart).toContain('分配を受け取る場合')
+    expect(chart).toContain('分配なしの場合')
+    expect(chart.match(/-4 USD（-4\.0%）/g)).toHaveLength(1)
+    expect(chart).not.toMatch(/2 USD（2\.0%）|1\.1%|利益確率|発生確率/)
+    expect(noDistributions.match(/<figure\b[\s\S]*?<\/figure>/)?.[0].match(/-4 USD（-4\.0%）/g)).toHaveLength(2)
     expect(detail).toContain('試算の内訳（1株・分配込み）</summary>')
-    expect(detail).toContain('分配込みの損益 3 USD（3.0%）')
+    expect(detail).toContain('分配込みの損益 2 USD（2.0%）')
     expect(noDistributions).toContain('試算の内訳（1株）</summary>')
     expect(noDistributions).not.toContain('分配込みの損益')
     expect(render({ ...report, probability_basis: '条件別の仮定。' })).toContain('試算の内訳（1株・分配込み）・確率の根拠</summary>')
