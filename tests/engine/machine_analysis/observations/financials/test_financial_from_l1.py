@@ -239,7 +239,7 @@ def test_verified_financial_rows_defer_rejected_receipt_errors_until_selection()
     from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
         normalize_financial_summaries,
     )
-    from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+    from baibai_engine.machine_analysis.observations.prepared_day_rows import PreparedDayRows
 
     at = datetime(2026, 11, 2, tzinfo=UTC)
 

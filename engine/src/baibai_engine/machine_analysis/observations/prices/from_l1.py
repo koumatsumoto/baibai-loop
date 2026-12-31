@@ -13,7 +13,7 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     RetainedRequest,
 )
 from baibai_engine.data_collection.providers.jquants.day_selection import select_full_days
-from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+from baibai_engine.machine_analysis.observations.prepared_day_rows import PreparedDayRows
 from baibai_engine.machine_analysis.observations.prices.jquants_normalization import (
     normalize_daily_bars,
 )

@@ -17,7 +17,7 @@ from baibai_engine.data_collection.providers.jquants.day_selection import select
 from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
     normalize_financial_summaries,
 )
-from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+from baibai_engine.machine_analysis.observations.prepared_day_rows import PreparedDayRows
 
 
 @dataclass(frozen=True, slots=True)

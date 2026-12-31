@@ -601,9 +601,9 @@ forbidden_modules = ["baibai_engine.machine_analysis.screening", "baibai_engine.
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "models cannot choose candidates or orchestrate their generation"
+name = "models and pure observation normalization do not depend on acquisition or execution"
 type = "forbidden"
-source_modules = ["baibai_engine.machine_analysis.models"]
+source_modules = ["baibai_engine.machine_analysis.models", "baibai_engine.machine_analysis.observations.normalization"]
 forbidden_modules = [
   "baibai_engine.storage", "baibai_engine.data_collection",
   "baibai_engine.machine_analysis.generation", "baibai_engine.machine_analysis.screening",

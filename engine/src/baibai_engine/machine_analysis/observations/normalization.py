@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from baibai_engine.data_collection.providers.jquants.contracts import JQuantsRequest, JQuantsSource
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.jquants_decode import to_float as to_float
 from baibai_engine.primitives.missing import is_missing_scalar
@@ -29,33 +28,6 @@ class NormalizedRows:
         if not self.rejected_count:
             return None
         return f"{self.rejected_count} rejected records during normalization"
-
-
-@dataclass(slots=True)
-class PreparedDayRows:
-    """Reuse normalized rows from a verified, bounded native receipt within one projection."""
-
-    source: JQuantsSource
-    normalize: Callable[[Iterable[Mapping[str, Any]]], NormalizedRows]
-    _prepared: dict[str, tuple[JQuantsRequest, NormalizedRows]] = field(
-        default_factory=dict, init=False
-    )
-
-    def consume(
-        self, identity: str, request: JQuantsRequest, records: list[dict[str, Any]]
-    ) -> None:
-        if request.source != self.source or set(request.params) != {"date"}:
-            return
-        try:
-            rows = self.normalize(records)
-        except (JQuantsProviderError, ValueError, TypeError, OverflowError, RecursionError):
-            # Raise a normalization error only if this receipt actually wins selection.
-            return
-        self._prepared[identity] = request, rows
-
-    def get(self, identity: str, request: JQuantsRequest) -> NormalizedRows | None:
-        pair = self._prepared.get(identity)
-        return pair[1] if pair is not None and pair[0] is request else None
 
 
 def code_quality(value: object, *, require_text: bool = False) -> tuple[str | None, str]:
