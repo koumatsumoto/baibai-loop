@@ -546,6 +546,12 @@ def reported_financing_cash_concepts(
                 if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
             ),
             "jpigp_cor:DividendsPaidFinCFIFRS",
+            "jpigp_cor:ProceedsFromIssuanceOfSharesFinCFIFRS",
+            *(
+                ("jpigp_cor:CapitalContributionFromNonControllingInterestsFinCFIFRS",)
+                if basis == "consolidated"
+                else ()
+            ),
         )
     return ()
 
