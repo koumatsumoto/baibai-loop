@@ -103,6 +103,7 @@ EDINET_METRICS_DDL = """CREATE TABLE IF NOT EXISTS edinet_metrics(
   ocf_construction_advances_cash_effect REAL,
   reported_cash_flow_evidence TEXT,
   balance_sheet_date TEXT,
+  reported_cash_currency_contrast TEXT,
   PRIMARY KEY (asof_date, ticker)
 );
 

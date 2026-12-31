@@ -613,10 +613,12 @@ def test_missing_or_invalid_price_keeps_financial_observations_and_only_nulls_pr
 def reported_edinet(*, kind, start, end, ocf, capex, doc_id="S100SYNTHETIC", detail_rows=()):
     context = "CurrentYearDuration" if kind in {"120", "130"} else "InterimDuration"
     instant = "CurrentYearInstant" if kind in {"120", "130"} else "InterimInstant"
+    # capex is the positive paid amount; the source payment row carries its negative sign.
+    capex_raw = -capex if capex is not None else None
     rows = [
         "要素ID\tコンテキストID\tユニットID\t値",
         f"jppfs_cor:NetCashProvidedByUsedInOperatingActivities\t{context}\tJPY\t{ocf}",
-        f"jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF\t{context}\tJPY\t{capex}",
+        f"jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF\t{context}\tJPY\t{capex_raw}",
         f"jppfs_cor:CashAndDeposits\t{instant}\tJPY\t100",
         f"jppfs_cor:ShortTermLoansPayable\t{instant}\tJPY\t100",
         f"jppfs_cor:OperatingIncome\t{context}\tJPY\t100000000",

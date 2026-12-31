@@ -19,14 +19,16 @@ FINANCIAL_SECTOR_INAPPLICABLE = "not_applicable_to_financial_sector"
 COHORT_COMPARISON_REVISION = "company_growth_retrospective_v26"
 COHORT_PDF_COMPARISON_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-interim"
 COHORT_PDF_PRESENTATION_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-presentation"
+CASH_CURRENCY_SUFFIX = "-cash-currency-v1"
 
 
 def is_current_calculation_method(calculation_method: object) -> bool:
-    return calculation_method in (
+    bases = (
         COHORT_COMPARISON_REVISION,
         COHORT_PDF_COMPARISON_REVISION,
         COHORT_PDF_PRESENTATION_REVISION,
     )
+    return calculation_method in (*bases, *(base + CASH_CURRENCY_SUFFIX for base in bases))
 
 
 type Metric = Literal[
@@ -73,6 +75,12 @@ class Value(Contract):
     value: FiniteFloat | None = None
     reason: str | None = None
     documents: tuple[SourceDocument, ...] = ()
+    raw_reporting_amount: FiniteFloat | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    raw_reporting_unit: Literal["USD", "unconfirmed"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Observation(Contract):

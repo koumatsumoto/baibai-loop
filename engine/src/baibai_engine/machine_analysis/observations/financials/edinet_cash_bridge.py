@@ -34,6 +34,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     csv_amount_text,
+    equipment_cash_paid,
     exact_jpy_amounts,
     read_csv_zip_rows,
     reported_dei_value,
@@ -69,12 +70,15 @@ class CashBridgeSources(BaseModel):
     interim: Filing
 
 
-def _archive_available(receipt: ArchiveMetadata, cutoff: datetime) -> bool:
-    # The fixed manifest establishes availability by its selected_at. Old native
-    # objects need not have a precise receipt timestamp, but an explicitly later
-    # storage day/receipt cannot belong to this cutoff.
-    return receipt.stored_on <= cutoff.astimezone(UTC).date() and (
-        receipt.received_at_utc is None or receipt.received_at_utc <= cutoff
+def _archive_available(receipt: ArchiveMetadata, submitted_at: datetime, cutoff: datetime) -> bool:
+    # The fixed manifest establishes availability; a known clock cannot precede
+    # submission or follow the cutoff. Legacy storage days retain day precision.
+    return (
+        submitted_at <= cutoff
+        and submitted_at.astimezone(UTC).date()
+        <= receipt.stored_on
+        <= cutoff.astimezone(UTC).date()
+        and (receipt.received_at_utc is None or submitted_at <= receipt.received_at_utc <= cutoff)
     )
 
 
@@ -207,12 +211,9 @@ def read_selected_edinet_fields(
         or document_type not in {"120", "130", "160", "170"}
         or (correction and (not (requests or labels) or pinned_source is not None))
         or (not usgaap_summary and basis not in {"consolidated", "non_consolidated"})
-        or submitted_at > cutoff
         or receipt is None
-        or not _archive_available(receipt, cutoff)
-        or receipt.stored_on < submitted_at.astimezone(UTC).date()
+        or not _archive_available(receipt, submitted_at, cutoff)
         or (usgaap_summary and receipt.received_at_utc is None)
-        or (receipt.received_at_utc is not None and receipt.received_at_utc < submitted_at)
         or (
             pinned_source is not None
             and (pinned_source.doc_id, pinned_source.sha256, pinned_source.submitted_at)
@@ -461,7 +462,7 @@ def select_cash_bridge_sources(
         except ValueError:
             return None
         receipt = archives.metadata(doc_id, 5)
-        if stamp > cutoff or receipt is None or not _archive_available(receipt, cutoff):
+        if receipt is None or not _archive_available(receipt, stamp, cutoff):
             return None
         return Filing(doc_id=doc_id, submitted_at=stamp, sha256=receipt.sha256)
 
@@ -1052,8 +1053,8 @@ def _periods(
         for key, concept in concepts.items():
             amount = raw.get(concept)
             # 原表は負の取得支出。符号反転を相殺やゼロへ読み替えない。
-            if key != "operating_cash_flow" and amount is not None:
-                amount = -amount if amount <= 0 else None
+            if key != "operating_cash_flow":
+                amount = equipment_cash_paid(amount)
             amounts[key] = amount
         return Period(
             start=begin,
@@ -1264,14 +1265,10 @@ def read_annual_cash_research(
     reader: SelectedEdinetResearchReader | None = None,
 ) -> dict[str, object] | None:
     """Read one already selected annual filing, separate from a cash-flow bridge."""
-    if (
-        basis not in {"consolidated", "non_consolidated"}
-        or submitted_at > cutoff
-        or not is_annual_period(*expected_period)
-    ):
+    if basis not in {"consolidated", "non_consolidated"} or not is_annual_period(*expected_period):
         return None
     receipt = archives.metadata(doc_id, 5)
-    if receipt is None or not _archive_available(receipt, cutoff):
+    if receipt is None or not _archive_available(receipt, submitted_at, cutoff):
         return None
     source = Filing(doc_id=doc_id, sha256=receipt.sha256, submitted_at=submitted_at)
     reader = reader or SelectedEdinetResearchReader(archives)
@@ -1439,8 +1436,7 @@ def read_edinet_pair_research(
         if (
             receipt is None
             or receipt.sha256 != src.sha256
-            or src.submitted_at > cutoff
-            or not _archive_available(receipt, cutoff)
+            or not _archive_available(receipt, src.submitted_at, cutoff)
         ):
             return None
         return receipt

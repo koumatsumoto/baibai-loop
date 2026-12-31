@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, timedelta
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from baibai_engine.machine_analysis.models.company_growth.models import (
     FINANCIAL_SECTOR_INAPPLICABLE,
@@ -373,7 +373,11 @@ def _derived(
 
 
 def build_period_states(
-    documents: Sequence[JQuantsFinancialSummary], *, sector: str | None
+    documents: Sequence[JQuantsFinancialSummary],
+    *,
+    sector: str | None,
+    unqualified_cfo_unit: Callable[[JQuantsFinancialSummary], Literal["USD", "unconfirmed"] | None]
+    | None = None,
 ) -> tuple[PeriodState, ...]:
     valid: list[JQuantsFinancialSummary] = []
     scope_only: list[JQuantsFinancialSummary] = []
@@ -413,6 +417,18 @@ def build_period_states(
         standards = {accounting_standard(r) for r in latest_basis}
         standard = next(iter(standards)) if len(standards) == 1 else None
         reported = {m: _value(group, m, f, selected[f]) for m, f in _REPORTED_FIELDS}
+        cfo_row = selected["cfo"]
+        if (
+            cfo_row is not None
+            and unqualified_cfo_unit is not None
+            and (unit := unqualified_cfo_unit(cfo_row)) is not None
+        ):
+            reported["operating_cash_flow"] = Value(
+                reason="currency_basis_unconfirmed",
+                documents=(_document(cfo_row),),
+                raw_reporting_amount=cfo_row.cfo,
+                raw_reporting_unit=unit,
+            )
         _margin(reported, sector)
         balances = {m: _value(group, m, f, selected[f]) for m, f in _BALANCE_FIELDS}
         observations = [
@@ -500,6 +516,11 @@ def _missing_change_reason(current: Value, *priors: Value | None) -> str:
         for item in (current, *priors)
     ):
         return FINANCIAL_SECTOR_INAPPLICABLE
+    if any(
+        item is not None and item.reason == "currency_basis_unconfirmed"
+        for item in (current, *priors)
+    ):
+        return "currency_basis_unconfirmed"
     return "operand_unavailable"
 
 
