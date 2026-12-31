@@ -53,6 +53,7 @@ _SBC = "ShareBasedCompensation"
 _FINANCE_LEASE_PRINCIPAL = "FinanceLeasePrincipalPayments"
 _NCI_DIVIDENDS = "PaymentsOfDividendsMinorityInterest"
 _PREFERRED_DIVIDENDS = "PaymentsOfDividendsPreferredStockAndPreferenceStock"
+_COMMON_REPURCHASE = "PaymentsForRepurchaseOfCommonStock"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -160,6 +161,7 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("finance_lease_principal_paid", _FINANCE_LEASE_PRINCIPAL),
         ("noncontrolling_dividends_cash_paid", _NCI_DIVIDENDS),
         ("preferred_dividends_cash_paid", _PREFERRED_DIVIDENDS),
+        ("common_stock_repurchases_cash_paid", _COMMON_REPURCHASE),
     ],
 )
 def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
@@ -215,6 +217,7 @@ def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_
         ("finance_lease_principal_paid", _FINANCE_LEASE_PRINCIPAL),
         ("noncontrolling_dividends_cash_paid", _NCI_DIVIDENDS),
         ("preferred_dividends_cash_paid", _PREFERRED_DIVIDENDS),
+        ("common_stock_repurchases_cash_paid", _COMMON_REPURCHASE),
     ],
 )
 def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
@@ -231,6 +234,21 @@ def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
     for metric in ("operating_cash_flow", "ppe_cash_paid"):
         assert rows[metric].current.amount == baseline[metric].current.amount
         assert rows[metric].prior.amount == baseline[metric].prior.amount
+
+
+def test_common_repurchase_cash_is_literal_not_other_equity_or_tax_withholding():
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    raw["PaymentsForRepurchaseOfEquity"] = [_fact(_YTD, 200), _fact(_PRIOR_YTD, 100)]
+    raw["PaymentsRelatedToTaxWithholdingForShareBasedCompensation"] = [
+        _fact(_YTD, 10),
+        _fact(_PRIOR_YTD, 5),
+    ]
+    assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+
+    raw[_COMMON_REPURCHASE] = [_fact(_YTD, 80), _fact(_PRIOR_YTD, 100)]
+    row = _by_metric(_observe(_capture(raw)))["common_stock_repurchases_cash_paid"]
+    assert (row.current.amount, row.prior.amount) == (80, 100)
 
 
 def test_preferred_dividend_cash_payment_is_literal_reported_amount_not_accrual_or_alias():

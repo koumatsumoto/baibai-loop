@@ -197,6 +197,7 @@ type SecReportedConcept = (
         "us-gaap:FinanceLeasePrincipalPayments",
         "us-gaap:PaymentsOfDividendsMinorityInterest",
         "us-gaap:PaymentsOfDividendsPreferredStockAndPreferenceStock",
+        "us-gaap:PaymentsForRepurchaseOfCommonStock",
     ]
 )
 
@@ -237,6 +238,7 @@ type _Metric = Literal[
     "finance_lease_principal_paid",
     "noncontrolling_dividends_cash_paid",
     "preferred_dividends_cash_paid",
+    "common_stock_repurchases_cash_paid",
 ]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
@@ -259,6 +261,7 @@ SEC_CASH_COMPARISON_CONCEPTS: tuple[tuple[_Metric, SecReportedConcept], ...] = (
         "preferred_dividends_cash_paid",
         "us-gaap:PaymentsOfDividendsPreferredStockAndPreferenceStock",
     ),
+    ("common_stock_repurchases_cash_paid", "us-gaap:PaymentsForRepurchaseOfCommonStock"),
 )
 SEC_SUPPLEMENTAL_CASH_CONCEPTS = tuple(
     (metric, concept)
