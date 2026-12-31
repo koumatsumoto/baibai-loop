@@ -1689,6 +1689,8 @@ _CASH_DIVIDENDS = "jppfs_cor:CashDividendsPaidFinCF"
 _IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 _IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
 _IFRS_DIVIDENDS = "jpigp_cor:DividendsPaidFinCFIFRS"
+_IFRS_SHARE_ISSUANCE = "jpigp_cor:ProceedsFromIssuanceOfSharesFinCFIFRS"
+_IFRS_NCI_CONTRIBUTION = "jpigp_cor:CapitalContributionFromNonControllingInterestsFinCFIFRS"
 
 
 def _financing_fact(concept, context, amount):
@@ -1839,6 +1841,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
                 (_SHARE_ISSUANCE, year, "JPY", "897000000"),
                 (_CASH_DIVIDENDS, year, "JPY", "-471069000"),
                 (_IFRS_DIVIDENDS, year, "JPY", "-420"),
+                (_IFRS_SHARE_ISSUANCE, year, "JPY", "0"),
+                (_IFRS_NCI_CONTRIBUTION, year, "JPY", "18"),
             ]
         },
         extra_rows=[
@@ -1874,6 +1878,14 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             (_IFRS_DIVIDENDS, "InterimDuration" + other_scope, "JPY", "-99"),
             (_IFRS_DIVIDENDS, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:DividendsPaidFinCFIFRS", current, "JPY", "-99"),
+            # 9434 selected consolidated interim original, with opposite-scope controls.
+            (_IFRS_SHARE_ISSUANCE, current, "JPY", "12840000000"),
+            (_IFRS_SHARE_ISSUANCE, prior, "JPY", "18770000000"),
+            (_IFRS_NCI_CONTRIBUTION, current, "JPY", "16885000000"),
+            (_IFRS_NCI_CONTRIBUTION, prior, "JPY", "53591000000"),
+            (_IFRS_SHARE_ISSUANCE, "InterimDuration" + other_scope, "JPY", "99"),
+            (_IFRS_NCI_CONTRIBUTION, "InterimInstant" + suffix, "JPY", "99"),
+            ("issuer:ProceedsFromIssuanceOfSharesFinCFIFRS", current, "JPY", "99"),
             (_TREASURY_PURCHASE, "InterimDuration" + other_scope, "JPY", "-99"),
             (_TREASURY_PURCHASE, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:PurchaseOfTreasuryStockFinCF", current, "JPY", "-99"),
@@ -1917,6 +1929,11 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     else:
         expected.append(_financing_fact(_IFRS_DIVIDENDS, current, -210_147_000_000))
         expected_prior.append(_financing_fact(_IFRS_DIVIDENDS, prior, -209_026_000_000))
+        expected.append(_financing_fact(_IFRS_SHARE_ISSUANCE, current, 12_840_000_000))
+        expected_prior.append(_financing_fact(_IFRS_SHARE_ISSUANCE, prior, 18_770_000_000))
+        if basis == "consolidated":
+            expected.append(_financing_fact(_IFRS_NCI_CONTRIBUTION, current, 16_885_000_000))
+            expected_prior.append(_financing_fact(_IFRS_NCI_CONTRIBUTION, prior, 53_591_000_000))
     assert periods["interim"].pop("reported_financing_cash_facts") == expected
     assert periods["comparative_interim"].pop("reported_financing_cash_facts") == expected_prior
     if standard == "IFRS" and basis == "non_consolidated":
@@ -1934,6 +1951,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             )
         else:
             expected_annual.append(_financing_fact(_IFRS_DIVIDENDS, year, -420))
+            expected_annual.append(_financing_fact(_IFRS_SHARE_ISSUANCE, year, 0))
+            expected_annual.append(_financing_fact(_IFRS_NCI_CONTRIBUTION, year, 18))
         assert periods["annual"].pop("reported_financing_cash_facts") == expected_annual
     assert result == baseline
     assert result["arithmetic_fcf"] == 115
@@ -1944,6 +1963,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     [
         ("Japan GAAP", _LEASE, _NCI_DIVIDEND),
         ("IFRS", _IFRS_DIVIDENDS, _IFRS_NCI_DIVIDEND),
+        ("IFRS", _IFRS_SHARE_ISSUANCE, _IFRS_NCI_DIVIDEND),
+        ("IFRS", _IFRS_NCI_CONTRIBUTION, _IFRS_NCI_DIVIDEND),
     ],
 )
 @pytest.mark.parametrize(
@@ -1954,6 +1975,7 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
         ([("JPY", "-9"), ("JPY", "-10")], None),
         ([("JPY", "-9"), ("USD", "-9")], None),
         ([("JPY", "10")], 10),
+        ([("JPY", "-10")], -10),
     ],
 )
 def test_financing_reported_sign_zero_and_exact_fact_conflict(
