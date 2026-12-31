@@ -34,8 +34,12 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.service
 )
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.acquisition.edinet_archive_native import acquire_archives
+from baibai_jobs.acquisition.edinet_archive_native import (
+    acquire_archives,
+    acquire_capital_action_candidate,
+)
 from baibai_jobs.integration.edinet_list_native import materialize_lists
+from baibai_jobs.maintenance import edinet_archive_native as archive_cli
 
 DAY = date(2026, 11, 5)
 AT = datetime(2026, 11, 5, 12, 34, 56, tzinfo=UTC)
@@ -75,6 +79,153 @@ def setup(tmp_path, documents):
     client = Mock()
     client.fetch_archive.return_value = EdinetResponse(AT, source_zip())
     return owner, client, lists, fixed
+
+
+def candidate_filing(doc_id="S100CAND", **changes):
+    return filing(
+        doc_id,
+        ticker="37960",
+        **{
+            "docTypeCode": "180",
+            "ordinanceCode": "010",
+            "formCode": "053000",
+            "currentReportReason": "第19条第2項第4号",
+            "edinetCode": "E05551",
+            "submitDateTime": "2026-11-05 15:31",
+            "periodStart": None,
+            "periodEnd": None,
+            "parentDocID": None,
+            **changes,
+        },
+    )
+
+
+def test_one_capital_candidate_cli_preserves_native_archive_and_scope(
+    tmp_path, monkeypatch, capsys
+):
+    owner, client, _, lists = setup(
+        tmp_path, [candidate_filing(), candidate_filing("S100OTHER"), filing("S100FY")]
+    )
+    original = NativeArchive.from_response("S100FY", 1, EdinetResponse(AT, source_zip()))
+    before = owner.publish((original,), scope=FactsScope(since=DAY, doc_ids=frozenset({"S100FY"})))
+    client.fetch_archive.return_value = EdinetResponse(AT + timedelta(seconds=2), source_zip())
+    monkeypatch.setattr(archive_cli, "Boto3R2Store", lambda **_: owner.store)
+    monkeypatch.setattr(archive_cli, "EDINETHTTP", lambda _: client)
+    args = [
+        "acquire-capital-action",
+        "--directory",
+        str(owner.directory),
+        "--bucket",
+        "isolated",
+        "--doc-id",
+        "S100CAND",
+        "--list-day",
+        DAY.isoformat(),
+        "--list-receipt-id",
+        UUID(int=1).hex,
+    ]
+    # Reject an ambiguous explicit request before constructing a source client.
+    assert archive_cli.main([*args, "--doc-id", "S100OTHER"]) == 1
+    client.fetch_archive.assert_not_called()
+    capsys.readouterr()
+    assert archive_cli.main(args) == 0
+    received = json.loads(capsys.readouterr().out)
+    client.fetch_archive.assert_called_once_with("S100CAND", 1)
+    after = owner.freeze()
+    assert after.archive_keys == before.archive_keys | {("S100CAND", 1)}
+    assert after.scope == before.scope
+    assert after.metadata("S100FY", 1) == original.metadata
+    assert received["archive_metadata"] == after.metadata("S100CAND", 1).model_dump(mode="json")
+    assert received["list_identity"] == lists.identity
+    assert received["list_receipt_id"] == UUID(int=1).hex
+    assert received["list_sha256"] == lists.value()["receipts"][0]["sha256"]
+    assert received["downloaded"] == 1
+    assert (
+        received["read_semantics"]
+        == "major_shareholder_report_candidate_not_completed_capital_action"
+    )
+    client.reset_mock()
+    assert archive_cli.main(args) == 0
+    repeated = json.loads(capsys.readouterr().out)
+    client.fetch_archive.assert_not_called()
+    assert repeated["downloaded"] == 0
+    assert repeated["retained_archives_reused"] == 1
+    assert repeated["archive_metadata"] == received["archive_metadata"]
+    assert owner.freeze().identity == after.identity
+
+
+@pytest.mark.parametrize(
+    ("changes", "receipt_id", "extra"),
+    [
+        ({"docTypeCode": "190"}, 1, ()),
+        ({"formCode": "170000"}, 1, ()),
+        ({"currentReportReason": "第19条第2項第3号"}, 1, ()),
+        ({"withdrawalStatus": "1"}, 1, ()),
+        ({"docInfoEditStatus": "1"}, 1, ()),
+        ({"xbrlFlag": "0"}, 1, ()),
+        ({"edinetCode": None}, 1, ()),
+        ({"submitDateTime": "2026-11-06 15:31"}, 1, ()),
+        ({}, 2, ()),
+        ({}, 1, (candidate_filing(),)),
+        ({}, 1, (candidate_filing("S100CORR", docTypeCode="190", parentDocID="S100CAND"),)),
+    ],
+)
+def test_capital_candidate_rejects_unsupported_list_before_fetch(
+    tmp_path, changes, receipt_id, extra
+):
+    owner, client, _, lists = setup(tmp_path, [candidate_filing(**changes), *extra])
+    before = owner.freeze()
+    with pytest.raises(ValueError, match="capital action candidate"):
+        acquire_capital_action_candidate(
+            owner,
+            client,
+            lists,
+            doc_id="S100CAND",
+            list_day=DAY,
+            list_receipt_id=UUID(int=receipt_id).hex,
+        )
+    client.fetch_archive.assert_not_called()
+    assert owner.freeze().identity == before.identity
+
+
+def test_capital_candidate_does_not_use_previous_valid_list_when_latest_failed(tmp_path):
+    owner, client, list_owner, _ = setup(tmp_path, [candidate_filing()])
+    failed = list_owner.publish(
+        [NativeListReceipt.from_response(DAY, EdinetResponse(AT + timedelta(seconds=2), b"{}"))]
+    )
+    before = owner.freeze()
+    with pytest.raises(ValueError, match="selected usable list receipt"):
+        acquire_capital_action_candidate(
+            owner,
+            client,
+            failed,
+            doc_id="S100CAND",
+            list_day=DAY,
+            list_receipt_id=UUID(int=1).hex,
+        )
+    client.fetch_archive.assert_not_called()
+    assert owner.freeze().identity == before.identity
+
+
+@pytest.mark.parametrize(
+    "response",
+    [EdinetResponse(AT, source_zip()), EdinetResponse(AT + timedelta(seconds=2), b"not ZIP")],
+)
+def test_capital_candidate_rejects_unproven_archive_receipt(tmp_path, response):
+    owner, client, _, lists = setup(tmp_path, [candidate_filing()])
+    before = owner.freeze()
+    client.fetch_archive.return_value = response
+    with pytest.raises(ValueError, match="archive response is invalid"):
+        acquire_capital_action_candidate(
+            owner,
+            client,
+            lists,
+            doc_id="S100CAND",
+            list_day=DAY,
+            list_receipt_id=UUID(int=1).hex,
+        )
+    client.fetch_archive.assert_called_once_with("S100CAND", 1)
+    assert owner.freeze().identity == before.identity
 
 
 def test_metrics_gets_ignore_l2_and_do_not_retrieve_retained_zip_bodies(tmp_path):
