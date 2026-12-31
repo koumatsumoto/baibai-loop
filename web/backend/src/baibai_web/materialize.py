@@ -19,6 +19,7 @@ from baibai_engine.storage.paths import (
     reject_noncanonical_store_paths,
 )
 from baibai_web.readmodel.builders.dashboard import build_dashboard
+from baibai_web.readmodel.models import DashboardView
 from baibai_web.sources.db_sources import CurrentJpMarketSource, DbLedgerSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,12 +32,15 @@ def export_read_models(
     market_path = root / MARKET_DB_PATH
     ledger = DbLedgerSource(app, market_path, listing=current_jp_listing)
     market = CurrentJpMarketSource(listing=current_jp_listing)
-    dashboard = build_dashboard(ledger, market)
+    return [write_dashboard(output_dir, build_dashboard(ledger, market))]
+
+
+def write_dashboard(output_dir: Path, dashboard: DashboardView) -> Path:
     directory = output_dir / "views"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "portfolio-dashboard.json"
     write_text_atomic(path, dashboard.model_dump_json() + "\n")
-    return [path]
+    return path
 
 
 def build_parser() -> argparse.ArgumentParser:

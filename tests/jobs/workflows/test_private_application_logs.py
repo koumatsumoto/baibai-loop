@@ -20,7 +20,15 @@ ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.fixture(params=["daily", "materialize"])
 def application_workflow(request):
-    name = request.param
+    return _private_workflow(request.param)
+
+
+@pytest.fixture
+def local_writer_workflow():
+    return _private_workflow("daily")
+
+
+def _private_workflow(name):
     filename = "cloud-daily-batch-current.yml" if name == "daily" else f"cloud-{name}.yml"
     path = ROOT / ".github/workflows" / filename
     workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
@@ -76,7 +84,7 @@ def _portfolio_commands(tmp_path, *, real_materialize=False):
         "PATH": str(binary) + os.pathsep + os.environ["PATH"],
         "RUNNER_TEMP": str(tmp_path),
         "TEST_PYTHON": sys.executable,
-        "MARKET_OUTCOME": "success",
+        "GITHUB_OUTPUT": str(tmp_path / "step-output"),
         # These fragments exercise the ordinary call: Actions supplies empty input strings.
         "MARKET_RELEASE_ID": "",
         "MARKET_MANIFEST_SHA256": "",
@@ -133,9 +141,9 @@ def test_command_output_stays_private_and_failure_stops_later_commands(
 
 @pytest.mark.parametrize("invalid_outcome", [False, True])
 def test_real_materialize_protects_private_validation_and_preserves_success(
-    tmp_path, application_workflow, invalid_outcome
+    tmp_path, local_writer_workflow, invalid_outcome
 ):
-    name, steps, logs = application_workflow
+    name, steps, logs = local_writer_workflow
     canary = "SYNTHETIC_PRIVATE_OUTCOME_PAYLOAD_12345"
     (tmp_path / "pyproject.toml").write_text("")
     (tmp_path / "engine/src/baibai_engine").mkdir(parents=True)
@@ -196,9 +204,9 @@ def test_real_materialize_protects_private_validation_and_preserves_success(
 
 
 def test_real_materialize_write_failure_stays_private_and_stops_upload(
-    tmp_path, application_workflow
+    tmp_path, local_writer_workflow
 ):
-    name, steps, logs = application_workflow
+    name, steps, logs = local_writer_workflow
     canary = "SYNTHETIC_PRIVATE_OUTPUT_PATH_12345"
     root = tmp_path / canary
     root.mkdir()
