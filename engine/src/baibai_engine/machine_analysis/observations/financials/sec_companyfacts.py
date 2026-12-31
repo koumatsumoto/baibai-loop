@@ -923,6 +923,8 @@ def _read_amount(
         "us-gaap:InterestIncomeOperating",
         "us-gaap:OperatingLeaseLeaseIncome",
         "us-gaap:CostsAndExpenses",
+        "us-gaap:IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest",
+        "us-gaap:IncomeLossFromDiscontinuedOperationsNetOfTax",
     ],
 ) -> tuple[Decimal, tuple[str, ...]] | _MissingAmount:
     tag = concept.removeprefix("us-gaap:")

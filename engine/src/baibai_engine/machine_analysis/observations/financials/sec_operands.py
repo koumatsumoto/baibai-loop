@@ -7,6 +7,7 @@ from decimal import Context, Decimal, Inexact, localcontext
 from typing import Literal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    _REVENUE_CONCEPTS,
     SEC_PARENT_EQUITY_COMPONENTS,
     SecFilingWitness,
     SecIssuerUsdObservation,
@@ -285,10 +286,14 @@ def _ttm_operating_income(
         annual_bridge = _observe(annual, prior_ytd, ("us-gaap:OperatingIncomeLoss",))
     except (ValueError, ArithmeticError):
         return "invalid_fact"
-    if (
-        isinstance(annual_bridge, SecIssuerUsdObservation)
-        and annual_bridge.amount != previous.amount
+    if isinstance(annual_bridge, SecIssuerUsdObservation):
+        if annual_bridge.amount != previous.amount:
+            return "incomparable_periods"
+    elif annual_bridge in ("no_fact_for_scope", "unmapped_concept_or_unit") and (
+        _confirmed_continuing_scope_recut(annual, quarterly, quarter.prior_quarter)
     ):
+        # Without the direct YTD bridge, do not mix an old annual basis with
+        # a prior column expressly reallocated between continuing/discontinued operations.
         return "incomparable_periods"
     with localcontext(_AMOUNT_CONTEXT) as context:
         try:
@@ -297,6 +302,49 @@ def _ttm_operating_income(
         except ArithmeticError:
             return "inexact_ttm"
     return SecTTMOperatingIncome(amount, trailing, year, current, previous)
+
+
+def _confirmed_continuing_scope_recut(
+    annual: _PinnedCompanyFacts, quarterly: _PinnedCompanyFacts, prior_quarter: SecReportedDuration
+) -> bool:
+    """Require direct same-column evidence of a changed continuing business scope.
+
+    A change in revenue alone, an unconfirmed concept, or a discontinued result
+    alone is not a reason to reject the existing trailing bridge. The two
+    exact continuing/discontinued amounts must reallocate an unchanged total.
+    """
+    try:
+        old_sales = _observe(annual, prior_quarter, _REVENUE_CONCEPTS)
+        if not isinstance(old_sales, SecIssuerUsdObservation):
+            return False
+        new_sales = _observe(quarterly, prior_quarter, _REVENUE_CONCEPTS)
+        if (
+            not isinstance(new_sales, SecIssuerUsdObservation)
+            or old_sales.concept != new_sales.concept
+            or old_sales.amount == new_sales.amount
+        ):
+            return False
+        parts = []
+        for source in (annual, quarterly):
+            continuing = _read_amount(
+                source,
+                prior_quarter,
+                "us-gaap:IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest",
+            )
+            discontinued = _read_amount(
+                source, prior_quarter, "us-gaap:IncomeLossFromDiscontinuedOperationsNetOfTax"
+            )
+            if isinstance(continuing, str) or isinstance(discontinued, str):
+                return False
+            parts.append((continuing[0], discontinued[0]))
+        (old_continuing, old_discontinued), (new_continuing, new_discontinued) = parts
+        with localcontext(_AMOUNT_CONTEXT) as context:
+            return old_continuing != new_continuing and context.add(
+                old_continuing, old_discontinued
+            ) == context.add(new_continuing, new_discontinued)
+    except (ValueError, ArithmeticError):
+        # Unverified optional evidence does not reject an otherwise valid TTM.
+        return False
 
 
 def _ttm_periods(
