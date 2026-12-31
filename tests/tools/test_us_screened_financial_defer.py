@@ -263,3 +263,139 @@ def test_screened_report_checks_only_the_exact_year_end_release_acceptance(retai
     _check_selected_filing_clock(
         issuer.issuer_cik, raw, (("https://investor.analog.com/earnings", before),)
     )
+
+
+@pytest.mark.parametrize(
+    ("balance", "shares"), [(True, True), (True, False), (False, True), (False, False)]
+)
+def test_selected_annual_without_comparatives_uses_independent_filing_clock(
+    tmp_path, capsys, monkeypatch, balance, shares
+):
+    class SelectionClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _PUBLISHED.astimezone(tz)
+
+    monkeypatch.setattr(selection_store, "datetime", SelectionClock)
+    # Same valid native shape as a fiscal transition: current 12 months, prior
+    # 11 months, no comparable annual columns. All amounts and clocks are synthetic.
+    ready = financial._financial_input(
+        annual_cash=True,
+        short_annual_comparison=True,
+        reported_balance=balance,
+        reported_shares=shares,
+    )
+    ready = financial._with_price(ready, ready.technical.rows[0].target, rebound=True)
+    runs = tmp_path / "runs.sqlite"
+    assert financial._publish(runs, ready) == "published"
+    original = sha256(runs.read_bytes()).hexdigest()
+    session = ready.technical.price_session
+    context = read_us_discovery_context(
+        path=runs,
+        as_of=session,
+        known_at=_PUBLISHED,
+        generation_id=None,
+        selection_id=None,
+        page=0,
+    )
+    (candidate,) = context["candidates"]
+    assert candidate["technical_state"] == "matched"
+    assert candidate["financial_screening"]["growth"]["state"] == "input_unresolved"
+    issuer = candidate["financial_model"]["payload"]["issuer_observations"]
+    assert issuer["periodic"] == []
+    assert (issuer.get("reported_balance_facts") is not None) is balance
+    assert (issuer.get("reported_common_shares") is not None) is shares
+    cik, accession = issuer["issuer_cik"], issuer["periodic_accession"]
+    filing = financial.sec_fixture._filing().filing
+    accepted = filing.accepted_at
+    url = sec_filing_index_url(cik, accession)
+    for key in ("reported_balance_facts", "reported_common_shares"):
+        witness = issuer.get(key)
+        if witness is not None:
+            assert datetime.fromisoformat(witness["filing"]["accepted_at"]) == accepted
+            assert witness["publicly_observed_by"]["index_url"] == url
+            assert accepted < datetime.fromisoformat(witness["companyfacts_received_at"])
+    if shares:
+        assert issuer["reported_common_shares"]["measurement_date"] != issuer["periodic_period_end"]
+    calendar = write_calendar_capture(
+        tmp_path / "pinned-calendar.json",
+        start=session,
+        end=session + timedelta(days=1),
+        sessions={session: "13:00"},
+        received_at=_PUBLISHED,
+    )
+    flags = ["--runs-path", str(runs), *calendar_flags(calendar)]
+    raw = _draft(ticker=candidate["symbol"])
+    raw.update(
+        report_id="us-report-annual-balance-clock-synthetic",
+        screening_basis={name: context[name] for name in _BASIS_FIELDS},
+        thesis="合成の年次貸借報告を確認。",
+        strongest_countercase="合成の継続利益は未確認。",
+        iex_band=None,
+        official_close=None,
+        daily_close=None,
+        comparison=None,
+        unresolved=["単独の報告貸借で利益や分配余力を確定しない。"],
+    )
+    prepared = datetime.fromisoformat(raw["prepared_at"])
+    # Independent observation at acceptance is allowed; receipt time is not a floor.
+    for cite, at, status in (
+        (url, accepted - timedelta(seconds=1), 2 if balance or shares else 0),
+        (url + "#balance", accepted - timedelta(seconds=1), 2 if balance or shares else 0),
+        (url, accepted, 0),
+        (url, accepted + timedelta(seconds=1), 0),
+        (url + "#balance", accepted, 0),
+        (sec_filing_index_url("0000123456", accession), accepted - timedelta(seconds=1), 0),
+        (sec_filing_index_url(cik, "0000000001-25-000001"), accepted - timedelta(seconds=1), 0),
+        ("https://issuer.example/ir", accepted - timedelta(seconds=1), 0),
+    ):
+        raw["financial_evidence"] = [
+            {
+                "source_url": cite,
+                "period_end": issuer["periodic_period_end"],
+                "observed_at": at.isoformat(),
+                "fact_and_scope": "合成の選択済み10-K報告範囲の確認。",
+            }
+        ]
+        draft = _write(tmp_path / "citation.json", raw)
+        assert main(["draft-digest", draft, *flags], now=prepared) == status
+        output = capsys.readouterr()
+        assert output.err == ("FAIL draft\n" if status else "")
+        if status:
+            assert not output.out
+    assert sha256(runs.read_bytes()).hexdigest() == original
+    # An unrelated/mismatched instant, ticker issuer, accession, or index is
+    # not a clock witness; report acceptance may not be inferred from it.
+    before = accepted - timedelta(seconds=1)
+    for field, value in (
+        ("issuer_cik", "0000123456"),
+        ("accession", "0000000001-25-000001"),
+        ("index_url", "https://issuer.example/not-index"),
+        ("report_end", "2025-09-30"),
+        ("receipt_id", ""),
+    ):
+        changed = deepcopy(issuer)
+        for key in ("reported_balance_facts", "reported_common_shares"):
+            if changed.get(key) is not None:
+                changed[key]["publicly_observed_by"][field] = value
+        _check_selected_filing_clock(cik, changed, ((url, before),))
+    if balance:
+        changed = {**issuer, "reported_common_shares": None}
+        changed = deepcopy(changed)
+        changed["reported_balance_facts"]["measurement_date"] = "2025-09-30"
+        _check_selected_filing_clock(cik, changed, ((url, before),))
+    for field, value in (
+        ("issuer_cik", "0000123456"),
+        ("accession", "0000000001-25-000001"),
+        ("receipt_id", ""),
+    ):
+        changed = deepcopy(issuer)
+        for key in ("reported_balance_facts", "reported_common_shares"):
+            if changed.get(key) is not None:
+                changed[key]["filing"][field] = value
+        _check_selected_filing_clock(cik, changed, ((url, before),))
+    if balance and shares:
+        changed = deepcopy(issuer)
+        changed["reported_balance_facts"]["publicly_observed_by"]["receipt_id"] = ""
+        with pytest.raises(ValueError, match="SEC filing citation precedes EDGAR acceptance"):
+            _check_selected_filing_clock(cik, changed, ((url, before),))
