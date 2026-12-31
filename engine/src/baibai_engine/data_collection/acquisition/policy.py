@@ -69,6 +69,14 @@ def acquisition_group_sources(group: str) -> tuple[SourceDefinition, ...]:
     )
 
 
+def selected_sources(group: str, source_id: str = "") -> list[str]:
+    """Resolve an ordinary acquisition group or one explicitly named member."""
+    members = [source.source_id for source in acquisition_group_sources(group)]
+    if not members or (source_id and source_id not in members):
+        raise ValueError("source must belong to the selected acquisition group")
+    return [source_id] if source_id else members
+
+
 def recent_start(source: SourceDefinition, end: date) -> date:
     """The revision-check window never implicitly resumes a failed history rebuild."""
     policy = source_policy(source)

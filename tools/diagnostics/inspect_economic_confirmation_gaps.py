@@ -21,6 +21,7 @@ from baibai_engine.data_collection.receipts.native_sources.confirmations import 
     scoped_record_sources,
     validate_collection_confirmations,
 )
+from baibai_engine.data_collection.receipts.native_sources.handoff import validate_handoff
 from baibai_engine.data_collection.receipts.native_sources.records import (
     decode_records,
     read_snapshot_rows,
@@ -31,7 +32,6 @@ from baibai_engine.storage.objects.r2 import RemoteObject
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_jobs.acquisition.economic_staging import stage_prefix
 from baibai_jobs.acquisition.receipts import _integration_marker, download_fixed
-from baibai_jobs.integration.economic_handoff import validate_handoff
 from baibai_jobs.integration.economic_sources import _read
 
 

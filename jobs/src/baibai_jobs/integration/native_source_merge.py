@@ -10,7 +10,6 @@ from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from baibai_engine.data_collection.acquisition.refresh import SourceRefreshSuccess, refresh_sources
 from baibai_engine.data_collection.catalog import load_sources
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
@@ -276,6 +275,11 @@ def _recheck_fresh_copy(candidate: Path, received: Path, source_ids: tuple[str, 
         for source_id in source_ids
     ):
         raise ValueError("explicit confirmation recovery requires named FRED sources")
+    from baibai_engine.data_collection.acquisition.refresh import (
+        SourceRefreshSuccess,
+        refresh_sources,
+    )
+
     # Compare the actual response with fresh canonical BEFORE local originals
     # are preserved. A late local body must never become the adopted baseline.
     outcomes = refresh_sources(
