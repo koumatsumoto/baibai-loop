@@ -6,14 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
+from tests.helpers.legacy_us_listing import legacy_us_listing_bytes
+from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.jobs.integration.test_listing_master_current import (
     _JP,
     _US,
     _refresh,
-    _Store,
     read_current_listing_master,
 )
-from tests.jobs.integration.test_listing_master_rakuten import _fixed_packet
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
@@ -31,10 +31,9 @@ from baibai_jobs.integration.listing_master_current import (
 )
 
 
-def _mixed() -> _Store:
-    store = _Store()
-    _, body = _fixed_packet()
-    store.store_object(LISTING_MASTER_CURRENT_KEY, body)
+def _mixed() -> CheckedMemoryR2Store:
+    store = CheckedMemoryR2Store()
+    store.store_object(LISTING_MASTER_CURRENT_KEY, legacy_us_listing_bytes("mixed"))
     return store
 
 

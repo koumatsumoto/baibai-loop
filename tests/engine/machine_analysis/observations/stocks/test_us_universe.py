@@ -2,7 +2,6 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from baibai_engine.data_collection.providers.nasdaq_symbols import read_us_symbol_directory
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingMasterRow
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RakutenOrdinaryRow,
@@ -11,28 +10,6 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     parse_rakuten_ordinary_snapshot,
     rakuten_listing_key,
 )
-
-_NASDAQ = b"""Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares
-MSTA|Mesa Group Inc. - Class A Common Stock|Q|N|N|100|N|N
-MSTB|Mesa Group Inc. - Class B Common Stock|Q|N|N|100|N|N
-FUND|Mesa ETF|G|N|N|100|Y|N
-PMF|Mesa NextShares|S|N|N|100|N|Y
-TEST|Market Test Issue|Q|Y|N|100|N|N
-File Creation Time: 1127202618:01|||||||
-"""
-_OTHER = b"""ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol
-ACTP|Prairie Inc. Common Stock|N|PR.B|N|100|N|PRB
-CT|Capital Technologies, Inc.|N|CT|N|100|N|CT
-ARC|Plains ETF|P|ARC|Y|100|N|ARC
-UNIQCTRL|Synthetic American Common Stock|A|QUALA|N|100|N|ACTLA
-QUALP|Synthetic Arca Common Stock|P|QUALP|N|100|N|QUALP
-QUALZ|Synthetic BZX Common Stock|Z|QUALZ|N|100|N|QUALZ
-RDEPO|Synthetic American Depositary Shares|Z|RDEPO|N|100|N|RDEPO
-ATST|Test Issue|A|ATST|N|100|Y|ATST
-OUT|Unsupported equity listing|V|OUT|N|100|N|OUT
-NTST|Test Issue|N|NTST|N|100|Y|NTST
-File Creation Time: 1127202618:01||||||
-"""
 
 
 @pytest.mark.parametrize(
@@ -54,62 +31,6 @@ File Creation Time: 1127202618:01||||||
 )
 def test_rakuten_listing_key_only_applies_supported_native_aliases(ticker, exchange, expected):
     assert rakuten_listing_key(ticker, exchange) == expected
-
-
-def _directories():
-    return (
-        read_us_symbol_directory(_NASDAQ, file="nasdaqlisted.txt"),
-        read_us_symbol_directory(_OTHER, file="otherlisted.txt"),
-    )
-
-
-def test_native_directories_keep_separate_share_classes_and_choose_the_nyse_quote_alias():
-    nasdaq, nyse = _directories()
-    assert nasdaq.creation_stamp == nyse.creation_stamp == "1127202618:01"
-    listings = {row.ticker: row for row in (*nasdaq.listings, *nyse.listings)}
-    assert set(listings) == {
-        "MSTA",
-        "MSTB",
-        "FUND",
-        "PMF",
-        "PR.B",
-        "CT",
-        "QUALA",
-        "QUALP",
-        "QUALZ",
-        "ARC",
-        "RDEPO",
-    }
-    assert (listings["QUALA"].venue, listings["QUALP"].venue, listings["QUALZ"].venue) == (
-        "XASE",
-        "ARCX",
-        "BATS",
-    )
-    assert listings["ARC"].fund_flag
-    assert not listings["RDEPO"].fund_flag
-    assert listings["RDEPO"].declared_depositary
-    assert listings["MSTA"].security_name.endswith("Class A Common Stock")
-    assert listings["MSTB"].security_name.endswith("Class B Common Stock")
-    assert listings["PR.B"].venue == "XNYS"
-    assert not listings["CT"].fund_flag  # The NYSE name need not say "Common Stock".
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        _NASDAQ.split(b"File Creation Time:")[0],
-        _NASDAQ.replace(b"1127202618:01", b"1131202618:01"),
-        _NASDAQ.replace(b"|ETF|NextShares", b"|Fund|NextShares"),
-        _NASDAQ.replace(b"|Q|N|N|100|N|N", b"|Q|N|N|100|"),
-        _NASDAQ.replace(b"|Q|N|N|100|N|N", b"|P|N|N|100|N|N"),
-        _NASDAQ.replace(b"|Q|N|N|100|N|N", b"|Q|N|N|100|?|N"),
-        _NASDAQ.replace(b"MSTB|", b"MSTA|"),
-        _OTHER,
-    ],
-)
-def test_bad_or_wrong_native_directory_is_not_interpreted_as_an_empty_universe(body):
-    with pytest.raises(ValueError, match=r"Nasdaq Trader|Nasdaq listing tier"):
-        read_us_symbol_directory(body, file="nasdaqlisted.txt")
 
 
 def test_bound_broker_targets_require_unique_ordinary_listing_and_exact_price_symbol():

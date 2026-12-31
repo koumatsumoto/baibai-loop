@@ -59,7 +59,7 @@ def read_current_listing_master(
 
 
 def _refresh(
-    store: _Store,
+    store: CheckedMemoryR2Store,
     market: ListingMarket,
     observations: Iterable[ObservedListing],
     *,

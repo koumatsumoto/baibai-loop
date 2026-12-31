@@ -41,7 +41,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMasterRow,
     ListingSlice,
     ObservedListing,
-    refresh_listing_slice,
+    build_jp_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -57,7 +57,11 @@ from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.cli import main as jobs_cli
 from baibai_jobs.integration.financial_native import model_input
-from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
+from baibai_jobs.integration.listing_master_current import (
+    LISTING_MASTER_CURRENT_KEY,
+    read_current_listing_market,
+    refresh_current_jp_listing_master,
+)
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_technical_input import (
     ReadyUSSplit,
@@ -86,9 +90,7 @@ def _populate_listing(path, *, day=_DAY, received_at=_RECEIVED, rename=None, com
         )
         for ticker, name, market, sector, category in companies
     )
-    listing = refresh_listing_slice(
-        None, market="JP", session=day, observations=observations, complete=True
-    )
+    listing = build_jp_listing_slice(session=day, observations=observations)
     section = CurrentListingMarket(listing, "jquants-jpx", received_at, len(observations))
     path.write_bytes(encode_current_listing_master({"JP": section}))
 
@@ -797,17 +799,28 @@ def test_latest_native_roster_changes_research_targets_without_changing_current_
         )
         for ticker, name, market, sector, category in _COLS
     )
-    previous = refresh_listing_slice(
-        None, market="JP", session=_PRIOR, observations=previous_rows, complete=True
-    )
     generated = []
-    for prior in (previous, None):
-        latest = refresh_listing_slice(
-            prior, market="JP", session=_DAY, observations=observations, complete=True
+    for with_previous in (True, False):
+        store = CheckedMemoryR2Store()
+        if with_previous:
+            assert (
+                refresh_current_jp_listing_master(
+                    store,
+                    session=_PRIOR,
+                    received_at=_RECEIVED - (_DAY - _PRIOR),
+                    observations=previous_rows,
+                    complete=True,
+                )
+                == "updated"
+            )
+        assert (
+            refresh_current_jp_listing_master(
+                store, session=_DAY, received_at=_RECEIVED, observations=observations, complete=True
+            )
+            == "updated"
         )
-        section = CurrentListingMarket(
-            latest, "jquants-equities-master", _RECEIVED, len(observations)
-        )
+        section = read_current_listing_market(store, "JP")
+        assert section is not None
         pin = generation.PinnedGenerationMaster(section, "fixture:jp-current")
         stream = generation.read_and_generate_models(**run_inputs, current_master=pin)
         assert stream.subjects == ("1001", "1002")
