@@ -17,6 +17,7 @@ from tests.engine.machine_analysis.generation.test_company_models import (
 from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 
 from baibai_engine.cli.investment_judgment import main
+from baibai_engine.cli.opportunity import main as evidence_main
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationSubject,
@@ -142,5 +143,115 @@ def test_jp_selection_context_warns_only_for_two_different_observed_and_expected
         securities["1001"]["models"]["company_financials"]["earnings_price"]["unavailable_reason"]
         == "unavailable_annual_profit"
     )
+    assert path.read_bytes() == before
+    assert not (tmp_path / "app.sqlite").exists()
+
+
+def test_forecast_price_warning_uses_known_publication_clock_without_changing_prices(
+    tmp_path, capsys
+):
+    previous = ASOF - timedelta(days=3)
+    # As in year-end holidays, the last eligible close may itself not be stale.
+    cases = (
+        ("1001", ASOF, ASOF, "15:40:00", "confirmed", "same", 5.0, None, True),
+        ("1002", ASOF, ASOF, "15:30:00", "confirmed", "same", 5.0, None, False),
+        ("1003", ASOF, ASOF, "15:29:59", "confirmed", "same", 5.0, None, False),
+        ("1004", ASOF, ASOF, None, "confirmed", "same", 5.0, None, False),
+        ("1005", ASOF, ASOF, "invalid", "confirmed", "same", 5.0, None, False),
+        ("1006", previous, ASOF, None, "confirmed", "same", 5.0, None, True),
+        ("1007", ASOF, previous, "15:40:00", "confirmed", "same", 5.0, None, False),
+        ("1008", ASOF, ASOF, "15:40:00", "confirmed", "other", 5.0, None, False),
+        ("1009", ASOF, ASOF, "15:40:00", "confirmed", "same", None, None, False),
+        ("1010", ASOF, ASOF, "15:40:00", "range", "same", None, [4.0, 6.0], True),
+        ("1011", ASOF, ASOF, "15:40:00", "range", "same", None, [0.0, 6.0], False),
+        ("1012", previous, ASOF, "invalid", "confirmed", "same", 5.0, None, True),
+    )
+    models = []
+    for ticker, price_day, disclosed_day, clock, status, eps_record, ratio, bounds, _ in cases:
+        model = financial_model(ticker, price_day, price_day)
+        financial = model.payload["financial"]
+        assert isinstance(financial, dict)
+        financial["per_forward"] = ratio
+        financial["earnings_forecast_ranges"] = {"per_forward": bounds} if bounds else None
+        financial["earnings_forecast_source"] = {
+            "status": status,
+            "disclosure_number": "same",
+            "forecast_eps_source_records": eps_record,
+            "disclosed_at": disclosed_day.isoformat(),
+            "disclosed_time": clock,
+        }
+        models.append(model)
+    generation = ModelGeneration(
+        schema_version=2,
+        generation_id="valuation-forecast-fixture",
+        as_of=ASOF,
+        evaluation_time=datetime(2026, 8, 31, 9, tzinfo=UTC),
+        inputs={"market": InputSnapshot(kind="lake_release", reference="fixed", sha256="a" * 64)},
+        models=tuple(models),
+        subject_plan={
+            model.subject: GenerationSubject(scope="stock", model_ids=("company_financials",))
+            for model in models
+        },
+    )
+    path = tmp_path / "runs.sqlite"
+    publish_generation(generation, path=path)
+    before = path.read_bytes()
+    common = [
+        "--market",
+        "JP",
+        "--generation-id",
+        generation.generation_id,
+        "--runs-path",
+        str(path),
+    ]
+
+    def warning_from(row):
+        return row.get("valuation_forecast_price_warning")
+
+    args = ["evidence", *common, "--model", "company_financials"]
+    for model in models:
+        args += ["--subject", model.subject]
+    assert evidence_main(args) == 0
+    rows = json.loads(capsys.readouterr().out)["observations"]
+    assert len(rows) == len(models)
+    direct = {row["subject"]: warning_from(row) for row in rows}
+    for row, model in zip(rows, models, strict=True):
+        assert row["observation"] == model.model_dump(mode="json")
+    for ticker, price_day, disclosed_day, clock, _, _, ratio, _, expected in cases:
+        warning = direct[ticker]
+        assert (warning is not None) == expected
+        if expected:
+            assert warning["observed_price_date"] == price_day.isoformat()
+            assert warning["forecast_disclosed_at"] == disclosed_day.isoformat()
+            assert warning["forecast_disclosed_time"] == (None if clock == "invalid" else clock)
+            assert warning["forecast_disclosure_number"] == "same"
+            assert warning["affected_ratios"] == [
+                "per_forward" if ratio is not None else "earnings_forecast_ranges.per_forward"
+            ]
+    args = [
+        "selection-context",
+        *common,
+        "--scope",
+        "specified_stocks",
+        "--request",
+        "予想倍率比較",
+        "--ticker",
+        models[0].subject,
+        "--research-asof",
+        ASOF.isoformat(),
+        "--db",
+        str(tmp_path / "app.sqlite"),
+    ]
+    for model in models[1:]:
+        args += ["--compare-ticker", model.subject]
+    assert main(args, now=NOW) == 0
+    securities = json.loads(capsys.readouterr().out)["model_inputs"]["securities"]
+    assert {ticker: warning_from(row) for ticker, row in securities.items()} == direct
+    for model in models:
+        shown = securities[model.subject]["models"]["company_financials"]
+        assert "valuation_forecast_price_warning" not in shown
+        assert shown["earnings_price"] == model.payload["earnings_price"]
+        for field in ("per_forward", "earnings_forecast_ranges", "earnings_forecast_source"):
+            assert shown["financial"][field] == model.payload["financial"][field]
     assert path.read_bytes() == before
     assert not (tmp_path / "app.sqlite").exists()

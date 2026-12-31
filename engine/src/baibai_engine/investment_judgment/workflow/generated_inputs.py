@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence, Set
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date, datetime, time
 from math import isfinite
 from typing import cast
 
@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
     ENTITY_SCALE_MISMATCH,
 )
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_time
 from baibai_engine.primitives.time import JST
 
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
@@ -63,6 +64,79 @@ def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | No
         "expected_price_date": expected_day.isoformat(),
         "interpretation": "The recorded price is from the observed session, not the expected one; "
         "do not compare any price-based valuation metrics as same-session ratios.",
+    }
+
+
+def _positive_ratio(value: JsonValue) -> bool:
+    return (type(value) is int and value > 0) or (
+        type(value) is float and isfinite(value) and value > 0
+    )
+
+
+def _valuation_forecast_price_warning(model: dict[str, JsonValue]) -> dict[str, object] | None:
+    price, financial = model.get("earnings_price"), model.get("financial")
+    if not isinstance(price, dict) or not isinstance(financial, dict):
+        return None
+    forecast = financial.get("earnings_forecast_source")
+    if not isinstance(forecast, dict):
+        return None
+    observed, disclosed = price.get("price_date"), forecast.get("disclosed_at")
+    number = forecast.get("disclosure_number")
+    if (
+        not isinstance(observed, str)
+        or not isinstance(disclosed, str)
+        or not isinstance(number, str)
+        or not number
+        or forecast.get("forecast_eps_source_records") != number
+        or not _positive_ratio(price.get("price_yen"))
+        or price.get("price_yen") != financial.get("market_price_yen")
+    ):
+        return None
+    affected: str
+    if forecast.get("status") == "confirmed" and _positive_ratio(financial.get("per_forward")):
+        affected = "per_forward"
+    elif forecast.get("status") == "range":
+        ranges = financial.get("earnings_forecast_ranges")
+        bounds = ranges.get("per_forward") if isinstance(ranges, dict) else None
+        if not (
+            isinstance(bounds, list)
+            and len(bounds) == 2
+            and all(_positive_ratio(value) for value in bounds)
+        ):
+            return None
+        affected = "earnings_forecast_ranges.per_forward"
+    else:
+        return None
+    try:
+        price_day, disclosure_day = date.fromisoformat(observed), date.fromisoformat(disclosed)
+    except ValueError:
+        return None
+    if disclosure_day < price_day:
+        return None
+    # J-Quants discloses a local Japanese time. A later disclosure day is
+    # enough evidence by itself, but an unknown clock cannot prove same-day
+    # publication after the close.
+    clock = forecast.get("disclosed_time")
+    try:
+        disclosed_time = time.fromisoformat(clock) if isinstance(clock, str) else None
+    except ValueError:
+        disclosed_time = None
+    if disclosed_time is not None and disclosed_time.tzinfo is not None:
+        disclosed_time = None
+    if disclosure_day == price_day and (
+        disclosed_time is None or disclosed_time <= cash_equity_close_time(price_day)
+    ):
+        return None
+    return {
+        "observed_price_date": observed,
+        "forecast_disclosed_at": disclosed,
+        "forecast_disclosed_time": clock if disclosed_time is not None else None,
+        "forecast_disclosure_number": number,
+        "affected_ratios": [affected],
+        "interpretation": (
+            "会社予想の公表前の終値で計算した参考PER。"
+            "公表後の株価で成立した倍率とはみなさず、次の立会の価格を確認する。"
+        ),
     }
 
 
@@ -182,6 +256,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     warnings: dict[str, object] = {}
     if (price := _valuation_price_warning(payload)) is not None:
         warnings["valuation_price_warning"] = price
+    if (forecast := _valuation_forecast_price_warning(payload)) is not None:
+        warnings["valuation_forecast_price_warning"] = forecast
     if (scope := _valuation_scope_warning(payload)) is not None:
         warnings["valuation_scope_warning"] = scope
     financial = payload.get("financial")
