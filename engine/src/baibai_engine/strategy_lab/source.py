@@ -13,8 +13,13 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.opportunities.collections import (
+    read_reviewed_collection,
+    read_serving_collection,
+    valued_records,
+)
 from baibai_engine.opportunities.model import ReviewedOpportunity, Scenario, Text
-from baibai_engine.opportunities.public_view import OpportunityItem, OpportunityView
+from baibai_engine.opportunities.public_view import OpportunityItem
 from baibai_engine.primitives.json import encode_json, unique_json_object
 
 from .comparison import BoundScenario, Count, Digest, Market, StrategyScope, StrategySubject
@@ -157,46 +162,6 @@ def scenario_sha256(scenario: Scenario) -> str:
     return _digest(encode_json(scenario.model_dump(mode="json")).encode("utf-8"))
 
 
-def _reviewed_collection(content: bytes, market: Market) -> tuple[ReviewedOpportunity, ...]:
-    try:
-        obj = json.loads(content, object_pairs_hook=unique_json_object)
-        if (
-            not isinstance(obj, dict)
-            or obj.get("schema_version") != 1
-            or obj.get("market") != market
-            or not isinstance(rows := obj.get("records"), list)
-            or not rows
-        ):
-            raise ValueError("invalid reviewed source collection")
-        reviewed = tuple(ReviewedOpportunity.model_validate(row) for row in rows)
-    except ValueError:
-        raise ValueError("invalid reviewed source collection") from None
-    keys = [(r.assessment.ticker, r.assessment.share_class) for r in reviewed]
-    if (
-        any(r.assessment.market != market for r in reviewed)
-        or keys != sorted(set(keys))
-        or len({r.assessment_id for r in reviewed}) != len(reviewed)
-    ):
-        raise ValueError("reviewed source membership differs")
-    return reviewed
-
-
-def _serving_collection(content: bytes) -> OpportunityView:
-    try:
-        obj = json.loads(content, object_pairs_hook=unique_json_object)
-        if not isinstance(obj, dict):
-            raise ValueError("invalid serving collection")
-        view = OpportunityView.model_validate(obj)
-        # Same generation meaning as the existing publication owner. Use the
-        # original wire bytes' fields, not a projection that drops new fields.
-        core = {k: v for k, v in obj.items() if k not in {"generation", "published_at"}}
-        if _digest(encode_json(core).encode("utf-8")) != view.generation:
-            raise ValueError("serving generation does not match its content")
-        return view
-    except ValueError:
-        raise ValueError("invalid serving collection") from None
-
-
 def _same_reviewed_projection(reviewed: ReviewedOpportunity, item: OpportunityItem) -> bool:
     source = reviewed.assessment.model_dump(mode="json")
     public = item.model_dump(mode="json")
@@ -257,11 +222,10 @@ def bind_strategy_input(
         or receipt.market != scope.market
     ):
         raise ValueError("strategy source does not match the fixed receipt")
-    reviewed = _reviewed_collection(reviewed_source, scope.market)
-    serving = _serving_collection(serving_source)
+    reviewed = read_reviewed_collection(reviewed_source, scope.market)
+    serving = read_serving_collection(serving_source, scope.market)
     if (
         serving.status != "ready"
-        or serving.market != scope.market
         or serving.generation != receipt.published_generation
         or serving.published_at != receipt.published_at
         or len(serving.items) != receipt.public_report_count
@@ -270,7 +234,7 @@ def bind_strategy_input(
         raise ValueError("strategy serving receipt does not match reviewed source")
     # The existing publisher excludes unvalued reports. Do not quietly select
     # a favourable subset or admit results not present in the verified view.
-    valued = tuple(r for r in reviewed if r.assessment.current_value_per_share is not None)
+    valued = valued_records(reviewed)
     if len(valued) != len(serving.items) or not all(
         _same_reviewed_projection(r, item) for r, item in zip(valued, serving.items, strict=True)
     ):
