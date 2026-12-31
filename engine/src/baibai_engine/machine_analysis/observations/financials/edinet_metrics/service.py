@@ -5,15 +5,21 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from collections.abc import Generator
 from contextlib import closing
 from dataclasses import asdict
 from datetime import date, timedelta
+from itertools import chain
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
-from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
+from baibai_engine.data_collection.providers.edinet.archive_native import (
+    FixedEdinetArchives,
+    read_archive_batches,
+)
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.data_collection.providers.edinet.selection import (
+    EdinetDocumentCandidate,
     select_document_candidates,
 )
 from baibai_engine.machine_analysis.observations.disclosures.edinet_document_store import (
@@ -180,6 +186,50 @@ def prepare_edinet_metric_plan(
     )
 
 
+def _metric_candidate_reads(
+    plan: MetricExtractionPlan,
+    reader: EdinetMetricArchiveReader,
+    unavailable_doc_ids: frozenset[str],
+) -> Generator[tuple[EdinetDocumentCandidate, bytes | Exception | None]]:
+    candidates = sorted(plan.selection.candidates.values(), key=lambda item: item.ticker)
+    if not isinstance(reader, FixedEdinetArchives) or not reader.allows_read_ahead:
+        for candidate in candidates:
+            yield candidate, None
+        return
+
+    retained = reader.archive_keys
+    available = {
+        candidate.ticker
+        for candidate in plan.archive_candidates
+        if candidate.doc_id not in unavailable_doc_ids and (candidate.doc_id, 5) in retained
+    }
+
+    def read(doc_id: str) -> bytes | Exception:
+        # Keep every result in original issuer order. The metric owner alone
+        # knows whether the original exception is a per-filing failure or fatal.
+        try:
+            return reader.read_csv_zip(doc_id)
+        except Exception as error:
+            return error
+
+    with closing(
+        read_archive_batches(
+            reader,
+            (candidate.doc_id for candidate in candidates if candidate.ticker in available),
+            source_type=5,
+            read=read,
+        )
+    ) as batches:
+        bodies = chain.from_iterable(batches)
+        for candidate in candidates:
+            if candidate.ticker not in available:
+                yield candidate, None
+                continue
+            doc_id, result = next(bodies)
+            assert doc_id == candidate.doc_id
+            yield candidate, result
+
+
 def extract_edinet_metrics_from_plan(
     *,
     asof_date: date,
@@ -286,74 +336,88 @@ def extract_edinet_metrics_from_plan(
         quality_issue_count += 1
     processable_count = len(candidates) - len(quarantined_tickers & candidates.keys())
     processed_count = 0
-    for candidate in sorted(candidates.values(), key=lambda item: item.ticker):
-        if candidate.ticker in quarantined_tickers:
-            continue
-        processed_count += 1
-        if (record := plan.reusable_records.get(candidate.ticker)) is not None:
-            reused_count += 1
-            if record.failure_reasons:
-                quality_issue_count += 1
-            records.append(record)
-            continue
-        if candidate.doc_id in unavailable_doc_ids:
-            records.append(
-                EdinetMetricRecord(
+    with closing(_metric_candidate_reads(plan, reader, unavailable_doc_ids)) as selected:
+        for candidate, prefetched in selected:
+            if candidate.ticker in quarantined_tickers:
+                continue
+            processed_count += 1
+            if (record := plan.reusable_records.get(candidate.ticker)) is not None:
+                reused_count += 1
+                if record.failure_reasons:
+                    quality_issue_count += 1
+                records.append(record)
+                continue
+            if candidate.doc_id in unavailable_doc_ids:
+                records.append(
+                    EdinetMetricRecord(
+                        ticker=candidate.ticker,
+                        source_doc_id=candidate.doc_id,
+                        document_type=candidate.doc_type_code,
+                        source_submit_datetime=candidate.submit_datetime,
+                        source_period_start=candidate.period_start,
+                        source_period_end=candidate.period_end,
+                        failure_reasons=(DEFERRED_CSV_REASON,),
+                    )
+                )
+                continue
+            parse_failed = False
+            parsed_count += 1
+            try:
+                if isinstance(prefetched, Exception):
+                    raise prefetched
+                content = (
+                    prefetched if prefetched is not None else reader.read_csv_zip(candidate.doc_id)
+                )
+                receipt = (
+                    reader.metadata(candidate.doc_id, 5)
+                    if isinstance(reader, FixedEdinetArchives)
+                    else None
+                )
+                record = parse_csv_zip_metric_record(
+                    ticker=candidate.ticker,
+                    doc_id=candidate.doc_id,
+                    doc_type_code=candidate.doc_type_code,
+                    content=content,
+                    submit_datetime=candidate.submit_datetime,
+                    period_start=candidate.period_start,
+                    period_end=candidate.period_end,
+                    archive_received_at_utc=receipt.received_at_utc
+                    if receipt is not None
+                    else None,
+                    hy_amendment_parent=candidate.hy_amendment_parent,
+                )
+            except (
+                EDINETProviderError,
+                SQLiteSchemaError,
+                sqlite3.Error,
+                OSError,
+                ValueError,
+            ) as exc:
+                hard_failure_count += 1
+                error_text = str(exc).replace("\n", " ").replace("\r", " ")[:160]
+                record = EdinetMetricRecord(
                     ticker=candidate.ticker,
                     source_doc_id=candidate.doc_id,
                     document_type=candidate.doc_type_code,
                     source_submit_datetime=candidate.submit_datetime,
                     source_period_start=candidate.period_start,
                     source_period_end=candidate.period_end,
-                    failure_reasons=(DEFERRED_CSV_REASON,),
+                    failure_reasons=(f"csv_parse_failed:{type(exc).__name__}:{error_text}",),
                 )
-            )
-            continue
-        parse_failed = False
-        parsed_count += 1
-        try:
-            content = reader.read_csv_zip(candidate.doc_id)
-            receipt = (
-                reader.metadata(candidate.doc_id, 5)
-                if isinstance(reader, FixedEdinetArchives)
-                else None
-            )
-            record = parse_csv_zip_metric_record(
-                ticker=candidate.ticker,
-                doc_id=candidate.doc_id,
-                doc_type_code=candidate.doc_type_code,
-                content=content,
-                submit_datetime=candidate.submit_datetime,
-                period_start=candidate.period_start,
-                period_end=candidate.period_end,
-                archive_received_at_utc=receipt.received_at_utc if receipt is not None else None,
-            )
-        except (EDINETProviderError, SQLiteSchemaError, sqlite3.Error, OSError, ValueError) as exc:
-            hard_failure_count += 1
-            error_text = str(exc).replace("\n", " ").replace("\r", " ")[:160]
-            record = EdinetMetricRecord(
-                ticker=candidate.ticker,
-                source_doc_id=candidate.doc_id,
-                document_type=candidate.doc_type_code,
-                source_submit_datetime=candidate.submit_datetime,
-                source_period_start=candidate.period_start,
-                source_period_end=candidate.period_end,
-                failure_reasons=(f"csv_parse_failed:{type(exc).__name__}:{error_text}",),
-            )
-            parse_failed = True
-        if has_hard_metric_failure(record.failure_reasons) and not parse_failed:
-            hard_failure_count += 1
-            parse_failed = True
-        if record.failure_reasons and not parse_failed:
-            quality_issue_count += 1
-        records.append(record)
-        if processed_count % 50 == 0 or processed_count == processable_count:
-            print(
-                f"parsed EDINET CSV metrics: {processed_count}/{processable_count} filing(s); "
-                f"{hard_failure_count} hard failure(s)",
-                file=out,
-                flush=True,
-            )
+                parse_failed = True
+            if has_hard_metric_failure(record.failure_reasons) and not parse_failed:
+                hard_failure_count += 1
+                parse_failed = True
+            if record.failure_reasons and not parse_failed:
+                quality_issue_count += 1
+            records.append(record)
+            if processed_count % 50 == 0 or processed_count == processable_count:
+                print(
+                    f"parsed EDINET CSV metrics: {processed_count}/{processable_count} filing(s); "
+                    f"{hard_failure_count} hard failure(s)",
+                    file=out,
+                    flush=True,
+                )
 
     if hard_failure_count:
         _record_edinet_extraction_failure(

@@ -26,10 +26,8 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
 )
-from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
-    disclosure_identity,
-)
 from baibai_engine.primitives.dates import add_months_clamped
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 CAPITAL_ACTION_REVISION = "capital-actions-v5-preferred-conversion-table"

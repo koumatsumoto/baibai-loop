@@ -10,7 +10,6 @@ from calendar import monthrange
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Literal
-from urllib.parse import urlparse
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -19,6 +18,7 @@ from baibai_engine.machine_analysis.observations.financials.financial_periods im
     prior_year_dates_match,
 )
 from baibai_engine.primitives.dates import add_months_clamped
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 REVISION = "pdf-restated-display-statements-v7-ifrs-presentation"
@@ -126,20 +126,6 @@ class PdfSupplement(Contract):
     comparisons: tuple[DisplayArithmetic, ...] = ()
     ttm: tuple[DisplayArithmetic, ...] = ()
     unresolved: tuple[str, ...] = ()
-
-
-def disclosure_identity(url: str) -> tuple[str, str]:
-    parsed = urlparse(url)
-    match = re.fullmatch(r"/disc/([0-9A-Z]{4})0/1401(\d{14})\.pdf", parsed.path)
-    if (
-        parsed.scheme != "https"
-        or parsed.netloc != "www2.jpx.co.jp"
-        or parsed.query
-        or parsed.fragment
-        or match is None
-    ):
-        raise ValueError("unsupported JPX financial PDF URL")
-    return match[1], match[2]
 
 
 def _compact(text: str) -> str:

@@ -6,9 +6,12 @@ import hashlib
 import io
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal
+from itertools import pairwise
+from math import isfinite
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
@@ -16,12 +19,13 @@ from baibai_engine.machine_analysis.observations.financials.forecast_units impor
     ForecastDividendSplitBasis,
     ForecastEpsSplitBasis,
 )
-from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
-    disclosure_identity,
-)
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
-REVISION = "issuer-forecast-pdf-v3"
+if TYPE_CHECKING:
+    from pypdf import PageObject
+
+REVISION = "issuer-forecast-pdf-v4"
 type ForecastKind = Literal[
     "point",
     "range",
@@ -117,29 +121,189 @@ def _annual_period(match: re.Match[str]) -> tuple[date, date]:
     return start, end
 
 
+@dataclass(frozen=True, slots=True)
+class _PositionedText:
+    text: str
+    x: float
+    y: float
+
+
+def _positioned_text(page: PageObject) -> tuple[_PositionedText, ...]:
+    """Use only upright first-page visitor fragments, not a layout-reordered text stream."""
+    from pypdf.errors import PdfReadError
+
+    try:
+        if page.rotation != 0:
+            return ()
+        left, bottom, right, top = map(float, page.cropbox)
+    except (PdfReadError, ValueError, KeyError, IndexError, TypeError):
+        return ()
+    if not all(map(isfinite, (left, bottom, right, top))) or not (left < right and bottom < top):
+        return ()
+    fragments: list[_PositionedText] = []
+    invalid = False
+
+    def visit(text: str, cm: list[float], tm: list[float], font: object, size: float) -> None:
+        nonlocal invalid
+        compact = _compact(text)
+        if not compact:
+            return
+        if len(cm) != 6 or len(tm) != 6:
+            invalid = True
+            return
+        # Compose the text and current transformation matrices. Raw tm offsets
+        # are local to the text object and need not be page coordinates.
+        a, b = tm[0] * cm[0] + tm[1] * cm[2], tm[0] * cm[1] + tm[1] * cm[3]
+        c, d = tm[2] * cm[0] + tm[3] * cm[2], tm[2] * cm[1] + tm[3] * cm[3]
+        x, y = tm[4] * cm[0] + tm[5] * cm[2] + cm[4], tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+        if (
+            not all(map(isfinite, (a, b, c, d, x, y, size)))
+            or not (a > 0 and d > 0 and b == c == 0 and size > 0)
+            or not (left <= x <= right and bottom <= y <= top)
+        ):
+            invalid = True
+            return
+        fragments.append(_PositionedText(compact, x, y))
+
+    try:
+        page.extract_text(visitor_text=visit)
+    except (PdfReadError, ValueError, KeyError, IndexError, TypeError):
+        # A failed optional positional witness cannot discard the independent note.
+        return ()
+    return () if invalid else tuple(fragments)
+
+
+def _reordered_annual_table(
+    compact: str,
+    heading: str,
+    columns: tuple[str, ...],
+    units: tuple[str, ...],
+    cells: tuple[str, ...],
+    fragments: tuple[_PositionedText, ...],
+) -> bool:
+    # One valid table may be serialized before its heading (7812 original).
+    # Only establish its physical association; do not reorder or extract new values.
+    words = tuple(fragment.text for fragment in fragments)
+    if "".join(words) != compact or words.count(heading) != 1:
+        return False
+    table = (*columns, *units, "通期", *map(_compact, cells))
+    tables = [i for i in range(len(words)) if words[i : i + len(table)] == table]
+    title_i = words.index(heading)
+    if len(tables) != 1 or tables[0] + len(table) > title_i:
+        return False
+    start = tables[0]
+    labels = fragments[start : start + len(columns)]
+    unit_row = fragments[start + len(columns) : start + len(columns) + len(units)]
+    row = fragments[start + len(columns) + len(units) : start + len(table)]
+    title = fragments[title_i]
+    unit_y, row_y = unit_row[0].y, row[0].y
+    if not (
+        title.y > max(label.y for label in labels)
+        and min(label.y for label in labels) > unit_y > row_y
+        and all(item.y == unit_y for item in unit_row)
+        and all(item.y == row_y for item in row)
+        and title.x <= row[0].x < min(unit_row[0].x, row[1].x)
+        and all(a.x < b.x for a, b in pairwise(labels))
+        and all(
+            max(unit.x, value.x) < min(next_unit.x, next_value.x)
+            for unit, value, next_unit, next_value in zip(
+                unit_row, row[1:], unit_row[1:], row[2:], strict=False
+            )
+        )
+    ):
+        return False
+    # The column headings must occupy their own ordered unit/value groups.
+    for i, label in enumerate(labels):
+        lower = row[0].x if i == 0 else max(unit_row[2 * i - 1].x, row[2 * i].x)
+        if i + 1 < len(labels):
+            upper = min(unit_row[2 * i + 2].x, row[2 * i + 3].x)
+            if not lower < label.x < upper:
+                return False
+        elif not lower < label.x <= max(unit_row[-1].x, row[-1].x):
+            return False
+    # No other section may intervene, including text serialized before this
+    # title but physically below it. The template's rate legend is independent.
+    table_indices = range(start, start + len(table))
+    rate_legend_seen = False
+    for i, item in enumerate(fragments):
+        if i == title_i or i in table_indices:
+            continue
+        if (
+            not rate_legend_seen
+            and item.text == "(%表示は、対前期増減率)"
+            and title.y > item.y > max(label.y for label in labels)
+        ):
+            rate_legend_seen = True
+            continue
+        if row_y <= item.y <= title.y or (i < title_i and item.y < title.y):
+            return False
+    # This recognized same-table format has its own forecast revision note
+    # immediately below the row, not an unrelated section's table.
+    below = [(i, item) for i, item in enumerate(fragments) if item.y < row_y]
+    if not below:
+        return False
+    note_y = max(item.y for _, item in below)
+    notes = [(i, item) for i, item in below if item.y == note_y]
+    return (
+        len(notes) == 1
+        and notes[0][0] > title_i
+        and bool(
+            re.fullmatch(
+                r"\(注\)直近に公表されている業績予想からの修正の有無:[有無]", notes[0][1].text
+            )
+        )
+    )
+
+
 def _annual_table(
-    first: str, heading_end: int, standard: Standard
+    first: str,
+    heading: re.Match[str],
+    standard: Standard,
+    positioned: Callable[[], tuple[_PositionedText, ...]] | None,
 ) -> tuple[ForecastBound, ...] | None:
     # 表見出し・額と増減率の列順が明示された定型短信に限定する。
-    headers = {
-        "JP": "売上高営業利益経常利益親会社株主に帰属する当期純利益1株当たり当期純利益",
-        "IFRS": "売上収益営業利益親会社の所有者に帰属する当期利益基本的1株当たり当期利益",
-    }
+    columns = {
+        "JP": (
+            "売上高",
+            "営業利益",
+            "経常利益",
+            "親会社株主に帰属する当期純利益",
+            "1株当たり当期純利益",
+        ),
+        "IFRS": (
+            "売上収益",
+            "営業利益",
+            "親会社の所有者に帰属する当期利益",
+            "基本的1株当たり当期利益",
+        ),
+    }[standard]
     fields = _JP_FIELDS if standard == "JP" else _IFRS_FIELDS
+    units = ("百万円", "%") * (len(fields) - 1) + ("円銭",)
+    header = "".join((*columns, *units))
     pattern = (
         r"(?m)^\s*通期\s+"
         + r"\s+".join(rf"({_CELL}|[―−-])" for _ in range(2 * len(fields) - 1))
         + r"(?=\s*(?:\(注\)|$|\n[123]\.))"
     )
     rows = list(re.finditer(pattern, first))
-    if len(rows) != 1 or (
-        headers[standard] + "百万円%" * (len(fields) - 1) + "円銭"
-        not in _compact(first[: rows[0].start()])[heading_end:]
-    ):
+    if len(rows) != 1:
         return None
-    cells = rows[0].groups()
+    row = rows[0]
+    cells = row.groups()
     if any(value not in {"―", "−", "-"} and not _VALID_CELL.fullmatch(value) for value in cells):
         return None
+    prefix = _compact(first[: row.start()])
+    if header not in prefix[heading.end() :]:
+        compact = _compact(first)
+        if not (
+            positioned is not None
+            and prefix.endswith(header)
+            and compact.count(header) == 1
+            and len(_compact(first[: row.end()])) <= heading.start()
+            and not re.search(r"予想は(?:次頁|次ページ)", compact[heading.end() :])
+            and _reordered_annual_table(compact, heading[0], columns, units, cells, positioned())
+        ):
+            return None
     values = cells[::2]
     return tuple(
         _bound(metric, text)
@@ -436,7 +600,16 @@ def _annual_dividend_split(
 
 def extract_forecast_pages(base: ForecastPdfEvidence, pages: Sequence[str]) -> ForecastPdfEvidence:
     """Read the earnings table and the independent, explicit annual dividend note."""
-    evidence = _extract_earnings_forecast_pages(base, pages)
+    return _extract_forecast_pages(base, pages)
+
+
+def _extract_forecast_pages(
+    base: ForecastPdfEvidence,
+    pages: Sequence[str],
+    *,
+    positioned: Callable[[], tuple[_PositionedText, ...]] | None = None,
+) -> ForecastPdfEvidence:
+    evidence = _extract_earnings_forecast_pages(base, pages, positioned=positioned)
     dividend = (
         _annual_dividend_split(
             _compact(pages[0]), published=evidence.published_on, end=evidence.period_end
@@ -448,7 +621,10 @@ def extract_forecast_pages(base: ForecastPdfEvidence, pages: Sequence[str]) -> F
 
 
 def _extract_earnings_forecast_pages(
-    base: ForecastPdfEvidence, pages: Sequence[str]
+    base: ForecastPdfEvidence,
+    pages: Sequence[str],
+    *,
+    positioned: Callable[[], tuple[_PositionedText, ...]] | None,
 ) -> ForecastPdfEvidence:
     """明示された通期の表・撤回・予想対象変更のみを観測する。未知の文面は推測しない。"""
     try:
@@ -529,7 +705,7 @@ def _extract_earnings_forecast_pages(
                 return current.model_copy(update={"kind": "withdrawn"})
             if re.search(r"(?:連結)?業績予想は(?:開示|記載)しておりません", section):
                 return current.model_copy(update={"kind": "not_disclosed"})
-            values = _annual_table(first, match.end(), standard)
+            values = _annual_table(first, match, standard, positioned)
             if values:
                 kind = "range" if any(v.lower != v.upper for v in values) else "point"
                 return current.model_copy(
@@ -659,7 +835,9 @@ def extract_forecast_pdf(
             pages.extend(page.extract_text() for page in reader.pages[1:])
         elif pages and len(reader.pages) > 1 and "株式分割" in _compact(pages[0]):
             pages.append(reader.pages[1].extract_text())
-        return extract_forecast_pages(base, pages)
+        return _extract_forecast_pages(
+            base, pages, positioned=lambda: _positioned_text(reader.pages[0])
+        )
     except (PdfReadError, ValueError, KeyError) as error:
         return base.model_copy(
             update={"reason": "forecast_pdf_read_failed:" + type(error).__name__}

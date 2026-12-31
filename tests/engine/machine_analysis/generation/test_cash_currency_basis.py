@@ -31,14 +31,14 @@ SOURCE = FIX / "edinet" / "S100YUQZ-cash-currency.tsv"
 JQ = FIX / "research" / "jp-cash-currency-6269.json"
 
 
-def record(text=None, *, document_type="160", ticker="6269"):
+def record(text=None, *, document_type="160", ticker="6269", period_end=ASOF):
     return parse_csv_zip_metric_record(
         ticker=ticker,
         doc_id="S100YUQZ",
         doc_type_code=document_type,
         content=csv_archive(SOURCE.read_text() if text is None else text, encoding="utf-16-le"),
         period_start=date(2026, 1, 1),
-        period_end=ASOF,
+        period_end=period_end,
         submit_datetime="2026-08-07 12:44",
     )
 
@@ -113,6 +113,21 @@ def test_currency_contrast_uses_exact_original_main_and_summary_fields(case):
         1326950000,
         207707000000,
     )
+
+
+def test_currency_contrast_still_requires_distinct_actual_end_before_fiscal_end():
+    source = record()
+    contrast = source.reported_cash_currency_contrast
+    assert contrast is not None
+    assert (
+        record(
+            SOURCE.read_text().replace('"2026-12-31"', '"2026-06-30"'),
+            period_end=contrast.interim_end,
+        ).reported_cash_currency_contrast
+        is None
+    )
+    with pytest.raises(ValueError, match="cash currency contrast is outside"):
+        replace(source, source_period_end=contrast.interim_end)
 
 
 def test_actual_mixed_jq_cash_source_never_labels_unknown_q3_as_yen_or_usd():

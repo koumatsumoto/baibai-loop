@@ -808,3 +808,87 @@ def test_prefetch_bounded_at_first_failed_pack_and_rolls_back(tmp_path, monkeypa
     assert bad in touched
     assert rows_at(market) == before
     assert not store.put_keys
+
+
+@pytest.mark.parametrize("width", [2, 3])
+def test_known_later_pack_failure_does_not_admit_more_reads(tmp_path, monkeypatch, width):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from baibai_engine.data_collection.providers.jquants import full_day_native
+    from baibai_engine.data_collection.providers.jquants import price_native as price_source
+
+    store = MemoryR2Store()
+    fixed, _, _ = _fixed_pack_boundaries(store, tmp_path, "ABCDE")
+    head = fixed.value()
+    days = [date.fromisoformat(day) for day in sorted(head["scopes"])]
+    order = price_pack_read_order(
+        scopes=head["scopes"], receipts=head["receipts"], batches=[(day,) for day in days]
+    )
+    keys = tuple(PREFIX + "packs/" + digest + ".json.gz" for digest in order)
+    assert len(set(keys)) == 5
+    first_wave = Barrier(width, timeout=3)
+    release_left = Event()
+    futures = []
+    touched = []
+    lock = Lock()
+    get = store.get_bytes_with_metadata
+
+    def read(key):
+        with lock:
+            touched.append(key)
+        if key in keys[:width]:
+            first_wave.wait()
+        if key == keys[1]:
+            if width == 3:
+                assert release_left.wait(timeout=3)
+            raise R2Error("leftmost pending refusal")
+        if width == 3 and key == keys[2]:
+            raise R2Error("later refusal already completed")
+        return get(key)
+
+    # Keep real Futures and worker execution. Pause a speculative refill until
+    # its read completes, so an incorrectly scheduled read is observable even
+    # when the immediately following ordered error would cancel pending work.
+    class ObservedExecutor(ThreadPoolExecutor):
+        def submit(self, fn, /, *args, **kwargs):
+            future = super().submit(fn, *args, **kwargs)
+            futures.append(future)
+            if len(futures) > width:
+                future.result(timeout=3)
+            return future
+
+    monkeypatch.setattr(full_day_native, "ThreadPoolExecutor", ObservedExecutor)
+    monkeypatch.setattr(store, "get_bytes_with_metadata", read)
+    original = {key: obj.body for key, obj in store.values.items()}
+    store.get_keys.clear()
+    store.put_keys.clear()
+
+    def consume_with_failure():
+        with full_day_native.prefetch_fixed_packs(
+            store,
+            price_source._CONTRACT,
+            digests=order,
+            width=width,
+            max_bytes=MAX_PACK_BYTES + 128 * 1024,
+        ) as read_pack:
+            assert read_pack(order[0]) == original[keys[0]]
+            # The later failure is definitely complete before the next call.
+            with pytest.raises(R2Error):
+                futures[width - 1].result(timeout=3)
+            assert futures[width - 1].done()
+            if width == 3:
+                assert not futures[1].done()
+            release_left.set()
+            read_pack(order[1])
+
+    try:
+        with pytest.raises(R2Error, match="leftmost pending refusal"):
+            consume_with_failure()
+    finally:
+        release_left.set()
+    assert len(futures) == width
+    assert set(touched) == set(keys[:width])
+    assert len(touched) == width
+    assert not store.put_keys
+    assert {key: obj.body for key, obj in store.values.items()} == original

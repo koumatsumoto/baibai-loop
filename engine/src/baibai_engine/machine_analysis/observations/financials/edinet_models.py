@@ -27,7 +27,11 @@ def balance_date_matches_filing(
     period_end: date | None,
     submitted: str | None,
 ) -> bool:
-    """A known statement instant must agree with its fiscal period and filing clock."""
+    """Bound a measured instant by the selected filing period and filing clock.
+
+    Half-year filings may identify their current half-year endpoint
+    rather than the fiscal-year end; the source parser proves that distinction.
+    """
     if (
         document_type not in {"120", "130", "140", "150", "160", "170"}
         or period_start is None
@@ -41,9 +45,11 @@ def balance_date_matches_filing(
         return False
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=JST)
-    return period_start < measured <= min(period_end, stamp.astimezone(JST).date()) and (
-        measured == period_end
-    ) == (document_type in {"120", "130"})
+    if not period_start < measured <= min(period_end, stamp.astimezone(JST).date()):
+        return False
+    return document_type in {"160", "170"} or (measured == period_end) == (
+        document_type in {"120", "130"}
+    )
 
 
 @dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
@@ -274,6 +280,8 @@ class EdinetMetricRecord:
             or self.consolidation_basis != "consolidated"
             or not self.source_doc_id
             or self.source_period_start is None
+            or self.source_period_end is None
+            or currencies.interim_end >= self.source_period_end
             or currencies.prior_fiscal_end != self.source_period_start - timedelta(days=1)
             or not balance_date_matches_filing(
                 currencies.interim_end,
