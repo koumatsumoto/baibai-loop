@@ -689,15 +689,17 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const changed = {
       ...market,
       series: market.series.map(series => values[series.series_id] === undefined ? series : {
-        ...series, points: [point('2029-11-01', values[series.series_id])],
+        ...series, points: [point(series.series_id === 'usd_jpy' ? '2029-11-28' : '2029-11-01', values[series.series_id])],
       }),
-      us_real_consumption: { unit: 'real_billions_2017_usd_saar', latest: point('2029-11-01', 17037.7), previous_year: point('2028-11-01', 16615.4), year_on_year_pct: 2.541 },
+      us_real_consumption: { unit: 'real_billions_2017_usd_saar', collection_checked_at: received, collection_sha256: 'e'.repeat(64), latest: point('2029-11-01', 17037.7), previous_year: point('2028-11-01', 16615.4), year_on_year_pct: 2.541 },
     }
     const view = parseStrategyView({ ...synthetic, market_observation: changed })
     const html = render(createElement(StrategyMap, { view }))
     for (const label of ['消費者態度指数', '実質賃金指数', '失業率', '実質個人消費', 'FF目標下限', 'FF目標上限', 'HY全体 OAS', 'CCC以下 OAS', 'USD/JPY', '借換必要額', '受取・支払通貨']) {
       expect(html).toContain(label)
     }
+    expect(html).toMatch(/<time[^>]+dateTime="2029-11-28"[^>]*>2029-11-28<\/time>/)
+    expect(html).toMatch(/<time[^>]+dateTime="2029-11-01"[^>]*>2029\/11<\/time>/)
     expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: synthetic })))
     const incorrect = { ...changed, series: changed.series.map(item => item.series_id === 'usd_jpy' ? { ...item, unit: 'percent' } : item) }
     expect(() => parseStrategyView({ ...synthetic, market_observation: incorrect })).toThrow('Invalid strategy view')
@@ -850,7 +852,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       const html = render(createElement(StrategyMap, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
-      expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('現行の戦略'))
+      expect(html.indexOf('現行の戦略')).toBeLessThan(html.indexOf('国内景気の観測'))
       expect(html).toMatch(/観測基準日 <time dateTime="2029-12-31">2029-12-31<\/time> · 2027年の悪化は想定/i)
       expect(hints).toContain('観測期間・公表時期は系列ごとに異なり')
       expect(hints).toContain('当時の公表版の再現を意味しません')

@@ -1180,22 +1180,68 @@ def test_strategy_reads_direct_confidence_and_retained_us_demand_rates_fx(econom
         current_strategy_map(), None, None, market_observation=observation
     )
     assert decode_artifact(artifact_bytes(artifact)).market_observation == observation
+    assert observation.us_real_consumption.collection_checked_at == current_receipt
+    assert len(observation.us_real_consumption.collection_sha256) == 64
     wrong = observation.model_dump(mode="python")
-    wrong["us_real_consumption"]["previous_year"]["received_at"] = current_receipt - timedelta(
+    wrong["us_real_consumption"]["previous_year"]["received_at"] = current_receipt + timedelta(
         days=1
     )
-    with pytest.raises(ValueError, match="same receipt edition"):
+    with pytest.raises(ValueError, match="after its complete confirmation"):
         MarketObservation.model_validate(wrong)
-    # A later complete FRED response without the year-earlier observation
-    # supersedes the old receipt; never calculate the difference from mixed editions.
+    # Complete reconfirmation keeps the physical anchor of unchanged data.
+    next_receipt = current_receipt + timedelta(hours=1)
     with closing(initialize_database(economic_copy)) as conn, conn:
         confirm_source_response(
             conn,
             source_id="fred-pcec96",
-            fetched_at=current_receipt + timedelta(hours=1),
-            records_by_day={date(2026, 11, 1): [{"PCEC96": "17038"}]},
+            fetched_at=next_receipt,
+            records_by_day={
+                date(2025, 11, 1): [{"PCEC96": "16615.4"}],
+                date(2026, 11, 1): [{"PCEC96": "17038"}],
+            },
+        )
+    updated = read_market_observation(economic_copy, as_of=date(2026, 12, 31))
+    assert updated.us_real_consumption.latest.received_at == next_receipt
+    assert updated.us_real_consumption.previous_year.received_at == current_receipt
+    assert updated.us_real_consumption.collection_checked_at == next_receipt
+    assert (
+        updated.us_real_consumption.collection_sha256
+        != observation.us_real_consumption.collection_sha256
+    )
+    assert updated.us_real_consumption.year_on_year_pct == pytest.approx(
+        (17038 / 16615.4 - 1) * 100
+    )
+    # A later complete response omitting the comparison period must not mix editions.
+    with closing(initialize_database(economic_copy)) as conn, conn:
+        confirm_source_response(
+            conn,
+            source_id="fred-pcec96",
+            fetched_at=next_receipt + timedelta(hours=1),
+            records_by_day={date(2026, 11, 1): [{"PCEC96": "17039"}]},
         )
     incomplete = read_market_observation(economic_copy, as_of=date(2026, 12, 31))
-    assert incomplete.us_real_consumption.latest.value == 17038
+    assert incomplete.us_real_consumption.latest.value == 17039
     assert incomplete.us_real_consumption.previous_year is None
     assert incomplete.us_real_consumption.year_on_year_pct is None
+    with closing(initialize_database(economic_copy)) as conn, conn:
+        conn.execute(
+            "UPDATE economic_source_collection_confirmations SET content_sha256 = ? WHERE source_id = ?",
+            ("0" * 64, "fred-pcec96"),
+        )
+    with pytest.raises(ValueError, match=r"(?i)confirmation"):
+        read_market_observation(economic_copy, as_of=date(2026, 12, 31))
+
+
+def test_us_real_consumption_requires_complete_collection_confirmation(tmp_path):
+    path = tmp_path / "unconfirmed.sqlite"
+    receipt = datetime(2026, 12, 30, 9, 54, tzinfo=UTC)
+    with closing(initialize_database(path)) as conn, conn:
+        for day, value in ((date(2025, 11, 1), "16615.4"), (date(2026, 11, 1), "17037.7")):
+            store_snapshot(
+                conn,
+                source_id="fred-pcec96",
+                fetched_at=receipt,
+                observed_at=day,
+                records=[{"PCEC96": value}],
+            )
+    assert read_market_observation(path, as_of=date(2026, 12, 31)).us_real_consumption is None

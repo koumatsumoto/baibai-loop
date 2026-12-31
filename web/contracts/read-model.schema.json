@@ -3120,6 +3120,16 @@
           "title": "Unit",
           "type": "string"
         },
+        "collection_checked_at": {
+          "format": "date-time",
+          "title": "Collection Checked At",
+          "type": "string"
+        },
+        "collection_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Collection Sha256",
+          "type": "string"
+        },
         "latest": {
           "$ref": "#/$defs/MarketPoint"
         },
@@ -3147,6 +3157,8 @@
       },
       "required": [
         "unit",
+        "collection_checked_at",
+        "collection_sha256",
         "latest",
         "previous_year",
         "year_on_year_pct"

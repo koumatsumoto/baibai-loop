@@ -615,6 +615,8 @@ export type UsBankDelinquencySeriesId = 'fred-drblacbs' | 'fred-drcclacbs'
  */
 export interface UsRealConsumptionComparison {
   unit: 'real_billions_2017_usd_saar'
+  collection_checked_at: string
+  collection_sha256: string
   latest: MarketPoint
   previous_year: MarketPoint | null
   year_on_year_pct: number | null

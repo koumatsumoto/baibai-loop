@@ -254,7 +254,8 @@ function marketObservation(value: unknown): boolean {
     && nullable(value.existing_housing_volume, existingHousingVolume)
     && nullable(value.residential_price, item => annualComparison(item, 'nominal_index_2010_100', 'year_on_year_pct'))
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
-    && nullable(value.us_real_consumption, item => annualComparison(item, 'real_billions_2017_usd_saar', 'year_on_year_pct'))
+    && nullable(value.us_real_consumption, item => record(item) && annualComparison(item, 'real_billions_2017_usd_saar', 'year_on_year_pct')
+      && isZonedTimestamp(item.collection_checked_at) && digest(item.collection_sha256))
     && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
     && (value.us_bank_delinquency === undefined || nullable(value.us_bank_delinquency, usBankDelinquency))
 }

@@ -89,13 +89,13 @@ function LineChart({ series, name, unit, baseMonth, quarterly = false }: {
   </figure>
 }
 
-function Value({ label, series, rate = false, color }: { label: string, series: MarketSeries, rate?: boolean, color?: string }) {
+function Value({ label, series, rate = false, daily = false, color }: { label: string, series: MarketSeries, rate?: boolean, daily?: boolean, color?: string }) {
   const point = latest(series)
   return <div className="grid min-w-0 gap-0.5">
     <p className="flex items-center gap-1.5 type-meta text-muted-foreground">{color && <span aria-hidden="true" className={`h-0.5 w-4 shrink-0 rounded-full ${color}`} />}{label}</p>
     {point ? <>
       <NumericText className="type-heading" text={rate ? formatPct(point.value) : indexNumber.format(point.value)} />
-      <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{rate ? point.observed_at : monthLabel(point.observed_at)}</time>
+      <time className="type-meta text-muted-foreground" dateTime={point.observed_at}>{daily ? point.observed_at : monthLabel(point.observed_at)}</time>
     </> : <span className="type-body text-muted-foreground">未観測</span>}
   </div>
 }
@@ -313,7 +313,7 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
       {(hasRates || loans) && <div className="grid min-w-0 gap-2">
         <div><h3 className="type-heading">金利</h3><p className="type-meta text-muted-foreground">企業で確認：変動借入、固定満期・借換時期、利息と必要投資後の現金</p></div>
         {hasRates && <>
-          <div className="grid grid-cols-2 gap-3"><Value label="無担保コールO/N" series={call} rate color="bg-chart-1" /><Value label="10年国債利回り" series={jgb} rate color="bg-chart-3" /></div>
+          <div className="grid grid-cols-2 gap-3"><Value label="無担保コールO/N" series={call} rate daily color="bg-chart-1" /><Value label="10年国債利回り" series={jgb} rate daily color="bg-chart-3" /></div>
           <LineChart series={[call, jgb]} name="短期実効金利と10年国債利回りの観測推移" unit="percent" />
         </>}
         {loans && <NewLoanRate observation={loans} />}
@@ -336,7 +336,7 @@ export function StrategyUsFundingCard({ observation }: { observation: MarketObse
     <p>FFは政策目標レンジ、国債は市場利回り。債券OASは国債に対するオプション調整後スプレッドで、CCC以下とHY全体では構成が異なります。個社借入金利・民間融資の損失を示すものではありません。</p>
     <p>為替はECB同一日の参考レートから得た円/ドル。実際の約定・将来予測ではありません。いずれも月内の最終観測値で、観測日が異なる場合は同時点の比較ではありません。</p>
     {series.map(sourceReceipt)}
-    {consumption && <p>BEA・<a className="underline" href="https://fred.stlouisfed.org/series/PCEC96" target="_blank" rel="noreferrer">実質個人消費（FRED）</a>：季調済み年率・2017年連鎖価格（十億ドル）。同じ保存受領版、同じ月の前年値だけを比較します。保存受領 <time dateTime={consumption.latest.received_at}>{formatJstDateTime(consumption.latest.received_at)}</time>。</p>}
+    {consumption && <p>BEA・<a className="underline" href="https://fred.stlouisfed.org/series/PCEC96" target="_blank" rel="noreferrer">実質個人消費（FRED）</a>：季調済み年率・2017年連鎖価格（十億ドル）。同じ完全取得確認の採用原値、同じ月の前年値だけを比較します。完全確認 <time dateTime={consumption.collection_checked_at}>{formatJstDateTime(consumption.collection_checked_at)}</time>。最新値の実保存受領 <time dateTime={consumption.latest.received_at}>{formatJstDateTime(consumption.latest.received_at)}</time>。</p>}
   </div>}>
     <div className="grid min-w-0 gap-4 divide-y">
       {consumption && <div className="grid gap-1 pb-3">
@@ -348,18 +348,18 @@ export function StrategyUsFundingCard({ observation }: { observation: MarketObse
       </div>}
       {[lower, upper, treasury].some(item => item.points.length > 0) && <div className="grid gap-2 pb-3">
         <h3 className="type-heading">米国金利</h3>
-        <div className="grid grid-cols-2 gap-3"><Value label="FF目標下限" series={lower} rate /><Value label="FF目標上限" series={upper} rate color="bg-chart-1" /></div>
-        <Value label="10年国債利回り" series={treasury} rate color="bg-chart-3" />
+        <div className="grid grid-cols-2 gap-3"><Value label="FF目標下限" series={lower} rate daily /><Value label="FF目標上限" series={upper} rate daily color="bg-chart-1" /></div>
+        <Value label="10年国債利回り" series={treasury} rate daily color="bg-chart-3" />
         <LineChart series={[upper, treasury]} name="米FF目標上限と10年国債利回りの観測推移" unit="percent" />
       </div>}
       {[hy, ccc].some(item => item.points.length > 0) && <div className="grid gap-2 pb-3">
         <div><h3 className="type-heading">企業信用</h3><p className="type-meta text-muted-foreground">企業で確認：借換必要額、固定・変動金利、利払・税・投資・元本後の普通株主現金</p></div>
-        <div className="grid grid-cols-2 gap-3"><Value label="HY全体 OAS" series={hy} rate color="bg-chart-1" /><Value label="CCC以下 OAS" series={ccc} rate color="bg-chart-3" /></div>
+        <div className="grid grid-cols-2 gap-3"><Value label="HY全体 OAS" series={hy} rate daily color="bg-chart-1" /><Value label="CCC以下 OAS" series={ccc} rate daily color="bg-chart-3" /></div>
         <LineChart series={[hy, ccc]} name="米国HY全体とCCC以下の信用スプレッド観測推移" unit="percent" />
       </div>}
       {fx.points.length > 0 && <div className="grid gap-2">
         <div><h3 className="type-heading">USD/JPY</h3><p className="type-meta text-muted-foreground">企業で確認：受取・支払通貨、価格転嫁・ヘッジ。円換算の見返りは別に比べる</p></div>
-        <Value label="円/ドル" series={fx} />
+        <Value label="円/ドル" series={fx} daily />
         <LineChart series={[fx]} name="USD/JPYの参考為替レート観測推移" unit="jpy-per-usd" />
       </div>}
     </div>

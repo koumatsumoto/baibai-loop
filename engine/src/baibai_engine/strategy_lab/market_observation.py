@@ -18,6 +18,9 @@ from baibai_engine.data_collection.providers.estat.dashboard import source_url_s
 from baibai_engine.data_collection.providers.mlit_existing_housing import (
     read_latest_saved_volume_series,
 )
+from baibai_engine.data_collection.receipts.native_sources.confirmations import (
+    validate_collection_confirmations,
+)
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -421,6 +424,8 @@ class UsRealConsumptionComparison(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     unit: Literal["real_billions_2017_usd_saar"]
+    collection_checked_at: AwareDatetime
+    collection_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
     latest: MarketPoint
     previous_year: MarketPoint | None
     year_on_year_pct: float | None
@@ -431,11 +436,12 @@ class UsRealConsumptionComparison(BaseModel):
             if point is not None and (point.observed_at.day != 1 or point.value <= 0):
                 raise ValueError("US real consumption requires positive monthly values")
         _require_previous_year(self.latest, self.previous_year)
-        if (
-            self.previous_year is not None
-            and self.latest.received_at != self.previous_year.received_at
+        if any(
+            point.received_at > self.collection_checked_at
+            for point in (self.latest, self.previous_year)
+            if point is not None
         ):
-            raise ValueError("US real consumption requires the same receipt edition")
+            raise ValueError("US real consumption receipt is after its complete confirmation")
         if self.year_on_year_pct != _percent_change(
             self.latest.value, self.previous_year.value if self.previous_year is not None else None
         ):
@@ -880,6 +886,42 @@ def _year_pair(
     return latest, next((point for point in points if point.observed_at == prior_day), None)
 
 
+def _us_real_consumption(
+    connection: sqlite3.Connection, source: SourceDefinition, *, as_of: date
+) -> UsRealConsumptionComparison | None:
+    # FRED retains only changed physical payloads. The complete-response
+    # confirmation is the shared edition, not equality of receive times.
+    confirmation = connection.execute(
+        "SELECT checked_at,content_sha256 FROM economic_source_collection_confirmations "
+        "WHERE source_id=?",
+        (source.source_id,),
+    ).fetchone()
+    if confirmation is None:
+        return None
+    validate_collection_confirmations(connection, source_ids=frozenset({source.source_id}))
+    pair = _year_pair(
+        connection,
+        source,
+        provider="fred_csv",
+        code="PCEC96",
+        frequency="monthly",
+        unit="real_billions_2017_usd_saar",
+        as_of=as_of,
+        geography="US",
+    )
+    if pair is None:
+        return None
+    current, previous = pair
+    return UsRealConsumptionComparison(
+        unit="real_billions_2017_usd_saar",
+        collection_checked_at=datetime.fromisoformat(confirmation[0]),
+        collection_sha256=confirmation[1],
+        latest=current,
+        previous_year=previous,
+        year_on_year_pct=_percent_change(current.value, previous.value if previous else None),
+    )
+
+
 def _us_bank_delinquency(
     connection: sqlite3.Connection, sources: Mapping[str, SourceDefinition], *, as_of: date
 ) -> UsBankDelinquencyObservation | None:
@@ -1079,29 +1121,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             if loan_pair is not None
             else None
         )
-        pce_pair = _year_pair(
-            connection,
-            sources["fred-pcec96"],
-            provider="fred_csv",
-            code="PCEC96",
-            frequency="monthly",
-            unit="real_billions_2017_usd_saar",
-            as_of=as_of,
-            geography="US",
-        )
-        real_consumption = None
-        if pce_pair is not None:
-            current, previous = pce_pair
-            if previous is not None and previous.received_at != current.received_at:
-                previous = None
-            real_consumption = UsRealConsumptionComparison(
-                unit="real_billions_2017_usd_saar",
-                latest=current,
-                previous_year=previous,
-                year_on_year_pct=_percent_change(
-                    current.value, previous.value if previous else None
-                ),
-            )
+        real_consumption = _us_real_consumption(connection, sources["fred-pcec96"], as_of=as_of)
         renovation = _renovation_orders(connection, sources, as_of=as_of)
         us_delinquency = _us_bank_delinquency(connection, sources, as_of=as_of)
     return MarketObservation(

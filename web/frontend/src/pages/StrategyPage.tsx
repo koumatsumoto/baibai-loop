@@ -84,9 +84,6 @@ export function StrategyMap({ view }: { view: StrategyView }) {
     <Target aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary-ink" />
     <p className="type-body report-prose">{view.objective}</p>
   </div>
-  {view.market_observation && <StrategyMarketObservationCard observation={view.market_observation} />}
-  {view.market_observation && <StrategyUsFundingCard observation={view.market_observation} />}
-  {view.market_observation?.us_bank_delinquency && <StrategyUsBankDelinquencyCard observation={view.market_observation.us_bank_delinquency} />}
   <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
       <ol className="grid gap-3">
@@ -113,6 +110,9 @@ export function StrategyMap({ view }: { view: StrategyView }) {
       </div>}
     </div>
   </SectionCard>
+  {view.market_observation && <StrategyMarketObservationCard observation={view.market_observation} />}
+  {view.market_observation && <StrategyUsFundingCard observation={view.market_observation} />}
+  {view.market_observation?.us_bank_delinquency && <StrategyUsBankDelinquencyCard observation={view.market_observation.us_bank_delinquency} />}
   </>
 }
 
