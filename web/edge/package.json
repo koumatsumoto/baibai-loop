@@ -19,6 +19,7 @@
   },
   "overrides": {
     "@cloudflare/vitest-plugin": { "zod": "4.6.6" },
+    "miniflare": { "ws": "8.23.4" },
     "undici": "^7.30.2",
     "sharp": "0.35.5",
     "vite": "8.3.8"
