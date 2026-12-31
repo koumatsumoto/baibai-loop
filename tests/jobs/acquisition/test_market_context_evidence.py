@@ -450,6 +450,7 @@ def test_capture_count_bound_does_not_create_partial_directory(tmp_path):
 def test_receipt_id_reuse_in_another_packet_cannot_ambiguate_canonical(tmp_path):
     from baibai_engine.data_collection.providers.tradingview.market_receipts import (
         retain_market_capture,
+        validate_market_handoff,
     )
 
     old = capture(receipt_id="reused")
@@ -459,7 +460,7 @@ def test_receipt_id_reuse_in_another_packet_cannot_ambiguate_canonical(tmp_path)
         retain_market_capture(conn, old)
     before = canonical.read_bytes()
     with pytest.raises(ValueError, match="digest differs"):
-        evidence.validate_packet(directory, canonical=canonical)
+        validate_market_handoff(directory, canonical=canonical)
     assert canonical.read_bytes() == before
     assert old.digest() != later.digest()
 

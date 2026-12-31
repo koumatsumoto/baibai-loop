@@ -10,7 +10,6 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import cast
 from urllib.parse import quote
 
 from baibai_engine.data_collection.providers.tradingview.market_models import (
@@ -21,6 +20,7 @@ from baibai_engine.data_collection.providers.tradingview.market_models import (
 from baibai_engine.data_collection.providers.tradingview.market_receipts import (
     read_market_capture,
     retain_market_capture,
+    validate_market_handoff,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import (
     initialize_database,
@@ -130,49 +130,6 @@ def read_exact(database: Path, receipt_id: str, digest: str) -> dict[str, object
     }
 
 
-def validate_packet(directory: Path, *, canonical: Path | None = None) -> dict[str, object]:
-    """Only the explicit finite documents belong in a manual market handoff."""
-    report = json.loads((directory / "result.json").read_text())
-    references = report["market_receipts"]
-    if (
-        report["group"] != MARKET_GROUP
-        or not isinstance(references, list)
-        or not 1 <= len(references) <= 3
-        or [item["source_id"] for item in report["sources"]] != [MARKET_SOURCE_ID]
-    ):
-        raise ValueError("market capture handoff scope changed")
-    expected = {ref["receipt_id"] for ref in references}
-    if len(expected) != len(references):
-        raise ValueError("market handoff repeats receipt identity")
-    with closing(
-        sqlite3.connect((directory / "receipts.sqlite").resolve().as_uri() + "?mode=ro", uri=True)
-    ) as conn:
-        validate_current_schema(conn)
-        for table in (
-            "economic_source_records",
-            "economic_source_runs",
-            "economic_source_record_confirmations",
-            "economic_source_collection_confirmations",
-        ):
-            if conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]:  # nosec B608
-                raise ValueError("market packet contains unrelated source rows")
-        actual = set(conn.execute("SELECT source_id,request_key FROM economic_source_documents"))
-        if actual != {(MARKET_SOURCE_ID, identity) for identity in expected}:
-            raise ValueError("market handoff contains unrelated documents")
-        for ref in references:
-            read_market_capture(conn, ref["receipt_id"], expected_sha256=ref["sha256"])
-    if canonical is not None:
-        with closing(sqlite3.connect(canonical.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-            for ref in references:
-                if conn.execute(
-                    "SELECT 1 FROM economic_source_documents WHERE source_id=? AND request_key=?",
-                    (MARKET_SOURCE_ID, ref["receipt_id"]),
-                ).fetchone():
-                    # 別packで同じIDを別時刻へ再利用しても、旧引用を曖昧にしない。
-                    read_market_capture(conn, ref["receipt_id"], expected_sha256=ref["sha256"])
-    return cast("dict[str, object]", report)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="baibai-jobs market-evidence", description=__doc__)
     parser.add_argument("command", choices=("prepare", "stage", "download", "read"))
@@ -218,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         store = Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
         key = stage_prefix(args.stage_id) + "/handoff.json"
         if args.command == "stage":
-            validate_packet(args.directory)
+            validate_market_handoff(args.directory)
             save_handoff(store, args.stage_id, args.directory)
         else:
             saved = read_private(store, key)
@@ -230,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.directory,
                 expected_manifest_sha256=args.manifest_sha256,
             )
-            validate_packet(args.directory)
+            validate_market_handoff(args.directory)
         saved = read_private(store, key)
         assert saved is not None
         if (
