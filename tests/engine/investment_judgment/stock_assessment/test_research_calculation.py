@@ -885,6 +885,45 @@ def test_waiting_date_only_close_requires_a_timely_cited_retrieval(
         assert "waiting_paths" not in json.loads(capsys.readouterr().out)
 
 
+@pytest.mark.parametrize(
+    "observed_at", [None, "2026-09-07T06:30:00Z"], ids=["date-only", "timestamped"]
+)
+@pytest.mark.parametrize(
+    ("source_ids", "duplicate_source", "message"),
+    [
+        ([], False, "unknown or missing source reference"),
+        (["missing"], False, "unknown or missing source reference"),
+        (["price", "missing"], False, "unknown or missing source reference"),
+        (["price", "price"], False, "duplicate source reference"),
+        (["price"], True, "source_id must be unique"),
+    ],
+    ids=["empty", "unknown-only", "mixed-known-unknown", "repeated-reference", "ambiguous-source"],
+)
+def test_waiting_requires_unique_resolved_price_evidence(
+    tmp_path, capsys, observed_at, source_ids, duplicate_source, message
+):
+    raw = _waiting_input()
+    snapshot = raw["input_snapshot"]
+    source = next(item for item in snapshot["sources"] if item["source_id"] == "price")
+    source.update(as_of="2026-09-07", retrieved_at="2026-09-07T06:29:59Z")
+    if duplicate_source:
+        # A duplicate source record must not overwrite the earlier receipt with a later one.
+        snapshot["sources"].append({**source, "retrieved_at": "2026-09-07T06:30:00Z"})
+    if source_ids == ["price", "price"]:
+        # Even a timely retrieval does not make repeated references distinct evidence.
+        source["retrieved_at"] = "2026-09-07T06:30:00Z"
+    snapshot["facts"][0].update(as_of="2026-09-07", observed_at=observed_at, source_ids=source_ids)
+    path = tmp_path / "invalid-reference.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    before = path.read_bytes()
+
+    assert workspace_cli.main(["calculate", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert message in captured.err
+    assert path.read_bytes() == before
+
+
 def test_waiting_price_date_is_the_japanese_session_date_not_the_utc_date():
     raw = _waiting_input()
     raw["input_snapshot"]["facts"][0].update(

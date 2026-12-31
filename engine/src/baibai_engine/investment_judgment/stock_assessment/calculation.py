@@ -209,6 +209,12 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
         }
         if terms := comparison.waiting_terms:
             sources = {source.source_id: source for source in snapshot.sources}
+            if len(sources) != len(snapshot.sources):
+                raise ValueError("source_id must be unique")
+            if not price_fact.source_ids or not set(price_fact.source_ids) <= sources.keys():
+                raise ValueError("waiting reference price has unknown or missing source reference")
+            if len(set(price_fact.source_ids)) != len(price_fact.source_ids):
+                raise ValueError("waiting reference price has duplicate source reference")
             if price_fact.observed_at is not None and (
                 price_fact.observed_at.astimezone(JST).date() != price_fact.as_of
                 or price_fact.postdates_cited_retrievals(sources)
