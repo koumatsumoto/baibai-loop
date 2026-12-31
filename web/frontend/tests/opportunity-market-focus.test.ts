@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
 import type { OpportunityView } from '../src/api/types'
 
 import { AppShell } from '../src/components/AppShell'
@@ -34,6 +35,12 @@ const fixture = vi.hoisted(() => ({
   panelTop: 144,
   router: null as ReturnType<typeof createMemoryRouter> | null,
   status: 'unpublished',
+  actualRead: false,
+  readState: undefined as unknown,
+  requestState: undefined as { lastPrimaryKey: string, retry: number } | undefined,
+  pageRefIndex: -1,
+  pageRefs: [] as { current: unknown }[],
+  displayed: vi.fn(),
 }))
 vi.mock('react', async original => {
   const react = await original<typeof import('react')>()
@@ -41,11 +48,26 @@ vi.mock('react', async original => {
     ...react,
     useRef: (initial: unknown) => {
       const ref = react.useRef(initial)
+      if (fixture.actualRead && fixture.pageRefIndex >= 0 && fixture.pageRefIndex < 4) {
+        const index = fixture.pageRefIndex++
+        fixture.pageRefs[index] ??= ref
+        return fixture.pageRefs[index]
+      }
       if (!fixture.selectionRefNext) return ref
       fixture.selectionRefNext = false
       return fixture.selection ?? ref
     },
     useState: (initial: unknown) => {
+      if (fixture.actualRead && typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading') {
+        fixture.readState ??= initial
+        return [fixture.readState, (value: unknown) => { fixture.readState = typeof value === 'function' ? value(fixture.readState) : value }]
+      }
+      if (fixture.actualRead && typeof initial === 'object' && initial !== null && 'lastPrimaryKey' in initial && 'retry' in initial) {
+        fixture.requestState ??= initial as NonNullable<typeof fixture.requestState>
+        return [fixture.requestState, (value: NonNullable<typeof fixture.requestState> | ((previous: NonNullable<typeof fixture.requestState>) => NonNullable<typeof fixture.requestState>)) => {
+          fixture.requestState = typeof value === 'function' ? value(fixture.requestState!) : value
+        }]
+      }
       if (initial === 'kept-report-list' || initial === 'deferred-report-list') {
         // Keep the pane's state across snapshots of this one router.
         const pair = react.useState(fixture.listMount ?? initial)
@@ -97,6 +119,7 @@ vi.mock('react/jsx-dev-runtime', async original => {
     return runtime.jsxDEV(...args)
   } }
 })
+vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
 vi.mock('../src/components/ui/input', async original => {
   const real = await original<typeof import('../src/components/ui/input')>()
   return {
@@ -134,6 +157,7 @@ vi.mock('react-router', async original => {
     ...router,
     useOutletContext: () => {
       fixture.selectionRefNext = fixture.selection !== null
+      if (fixture.actualRead) { fixture.pageRefIndex = 0; return fixture.displayed }
       return router.useOutletContext()
     },
     useLinkClickHandler: dispatch,
@@ -177,7 +201,7 @@ function mount(router: ReturnType<typeof createMemoryRouter>, runFocus = true) {
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(RouterProvider, { router })))
   const path = router.state.location.pathname
   const focusEffect = fixture.effects.find(({ deps }) => (
-    (deps?.[0] as { pathname?: string } | undefined)?.pathname === path &&
+    deps?.length === 5 && (deps?.[0] as { pathname?: string } | undefined)?.pathname === path &&
       deps?.[1] === router.state.historyAction
   ))
   if (!focusEffect) throw new Error('Missing market navigation effect')
@@ -209,6 +233,13 @@ beforeEach(() => {
   fixture.pendingQuery = null
   fixture.selectionRefNext = false
   fixture.status = 'unpublished'
+  fixture.actualRead = false
+  fixture.readState = undefined
+  fixture.requestState = undefined
+  fixture.pageRefIndex = -1
+  fixture.pageRefs = []
+  fixture.displayed.mockClear()
+  vi.mocked(fetchJson).mockReset()
   fixture.view = null
   fixture.wide = true
   fixture.panelTop = 144
@@ -689,4 +720,147 @@ it('distinguishes excluded published reports from no search match without changi
     expect(missing).not.toContain('支持は0件。')
     expect(missing).toContain('5078、普通株（ordinary）の評価詳細')
   } finally { router.dispose() }
+})
+
+// Retain mounted hook state across static renders and run actual read effects
+// only when their dependencies change, just as React does on this route.
+function actualReadRenderer(router: ReturnType<typeof createMemoryRouter>) {
+  const active = new Map<number, { deps?: readonly unknown[]; cleanup?: () => void }>()
+  return {
+    render() {
+      fixture.pageRefIndex = -1
+      const html = mount(router)
+      for (const [index, effect] of fixture.effects.entries()) {
+        if (!effect.deps || effect.deps[0] !== 'jp' && effect.deps[0] !== fixture.displayed) continue
+        const previous = active.get(index)
+        if (previous?.deps?.length === effect.deps.length && effect.deps.every((value, i) => Object.is(value, previous.deps![i]))) continue
+        previous?.cleanup?.()
+        const cleanup = effect.run()
+        active.set(index, { deps: effect.deps, cleanup: typeof cleanup === 'function' ? cleanup as () => void : undefined })
+      }
+      return html
+    },
+    dispose() { for (const effect of active.values()) effect.cleanup?.(); router.dispose() },
+  }
+}
+
+it('refreshes the current market once on explicit primary tab reselect, retaining A until validated B', async () => {
+  fixture.actualRead = true
+  const base = '/opportunities/jp'
+  const a = { ...reportView, items: [report] }
+  const b = { ...reportView, generation: 'b'.repeat(64), published_at: '2026-12-22T12:00:00Z', items: [...a.items, { ...report, assessment_id: 'newer', as_of: '2026-12-22' }] }
+  let resolve!: (value: OpportunityView) => void
+  vi.mocked(fetchJson).mockResolvedValueOnce(a).mockReturnValueOnce(new Promise(finish => { resolve = finish }))
+  const router = makeRouter(base + '?assessment=current', true)
+  const page = actualReadRenderer(router)
+  try {
+    page.render()
+    await vi.waitFor(() => expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: a.published_at } } }))
+    expect(page.render()).toContain('id="candidate-current"')
+    expect(fetchJson).toHaveBeenCalledTimes(1)
+    expect(click('primary-assessment', 1)).toBe(true)
+    await vi.waitFor(() => expect(router.state.location.search).toBe(''))
+    page.render()
+    page.render()
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+    const pending = page.render()
+    expect(pending).toContain('id="candidate-current"')
+    expect(pending).not.toContain('id="candidate-newer"')
+    expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: a.published_at } } })
+    resolve(b)
+    await vi.waitFor(() => expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: b.published_at } } }))
+    const current = page.render()
+    expect(current.indexOf('id="candidate-newer"')).toBeLessThan(current.indexOf('id="candidate-current"'))
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+    await router.navigate(-1)
+    expect(page.render()).toContain('id="countercase"')
+    await router.navigate(1)
+    page.render()
+    fixture.editQuery?.('5078')
+    await vi.waitFor(() => expect(router.state.location.search).toContain('q=5078'))
+    page.render()
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+  } finally { page.dispose() }
+})
+
+it.each(['network', 'unpublished', 'unauthorized'] as const)('preserves only permitted prior publication after refresh failure (%s)', async kind => {
+  fixture.actualRead = true
+  const previous = { ...reportView, items: [report] }
+  vi.mocked(fetchJson).mockResolvedValueOnce(previous).mockRejectedValueOnce(
+    kind === 'network' ? new ApiError(503, 'fixture') :
+      kind === 'unpublished' ? new UnpublishedViewError(404, 'fixture') : new ApiError(401, 'fixture'),
+  )
+  const router = makeRouter('/opportunities/jp', true)
+  const page = actualReadRenderer(router)
+  try {
+    page.render()
+    await vi.waitFor(() => expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: previous.published_at } } }))
+    page.render()
+    click('primary-assessment', 0)
+    await vi.waitFor(() => expect(router.state.historyAction).toBe('REPLACE'))
+    page.render()
+    page.render()
+    await vi.waitFor(() => expect(page.render()).toContain(kind === 'network' ? '更新できません。前回の表示です。' :
+      kind === 'unpublished' ? 'この市場の評価は未公開です。' : '認証が必要です。'))
+    const html = page.render()
+    if (kind === 'network') {
+      expect(html).toContain('id="candidate-current"')
+      expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: previous.published_at } } })
+    } else {
+      expect(html).not.toContain('id="candidate-current"')
+      expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: kind === 'unpublished' ? 'unpublished' : 'error' } })
+    }
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+    const recovered = { ...reportView, generation: 'b'.repeat(64), published_at: '2026-12-22T12:00:00Z', items: [{ ...report, assessment_id: 'recovered' }] }
+    vi.mocked(fetchJson).mockResolvedValueOnce(recovered)
+    const before = router.state.location.key
+    click('primary-assessment', 0)
+    await vi.waitFor(() => expect(router.state.location.key).not.toBe(before))
+    page.render()
+    page.render()
+    await vi.waitFor(() => expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: recovered.published_at } } }))
+    expect(page.render()).toContain('id="candidate-recovered"')
+    expect(fetchJson).toHaveBeenCalledTimes(3)
+  } finally { page.dispose() }
+})
+
+it('does not let an aborted earlier reselect replace the newer generation and clock', async () => {
+  fixture.actualRead = true
+  const a = { ...reportView, items: [report] }
+  const b = { ...reportView, generation: 'b'.repeat(64), published_at: '2026-12-22T10:00:00Z', items: [{ ...report, assessment_id: 'old-response' }] }
+  const c = { ...reportView, generation: 'c'.repeat(64), published_at: '2026-12-22T12:00:00Z', items: [{ ...report, assessment_id: 'new-response' }] }
+  let resolveB!: (value: OpportunityView) => void
+  let resolveC!: (value: OpportunityView) => void
+  vi.mocked(fetchJson).mockResolvedValueOnce(a)
+    .mockReturnValueOnce(new Promise(finish => { resolveB = finish }))
+    .mockReturnValueOnce(new Promise(finish => { resolveC = finish }))
+  const router = makeRouter('/opportunities/jp', true)
+  const page = actualReadRenderer(router)
+  const reselect = async () => {
+    const before = router.state.location.key
+    click('primary-assessment', 0)
+    await vi.waitFor(() => expect(router.state.location.key).not.toBe(before))
+    page.render()
+    page.render()
+  }
+  try {
+    page.render()
+    await vi.waitFor(() => expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: a.published_at } } }))
+    page.render()
+    await reselect()
+    const oldSignal = vi.mocked(fetchJson).mock.calls[1][1]?.signal
+    await reselect()
+    expect(fetchJson).toHaveBeenCalledTimes(3)
+    expect(oldSignal?.aborted).toBe(true)
+    resolveC(c)
+    await vi.waitFor(() => expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: c.published_at } } }))
+    resolveB(b)
+    await Promise.resolve()
+    await Promise.resolve()
+    const html = page.render()
+    expect(html).toContain('id="candidate-new-response"')
+    expect(html).not.toContain('id="candidate-old-response"')
+    expect(fixture.displayed).toHaveBeenLastCalledWith({ source: 'JP', dates: { JP: { dateTime: c.published_at } } })
+    expect(fetchJson).toHaveBeenCalledTimes(3)
+  } finally { page.dispose() }
 })

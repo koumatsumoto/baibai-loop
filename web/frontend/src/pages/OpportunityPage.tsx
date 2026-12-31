@@ -26,7 +26,7 @@ import { cn } from '../lib/utils'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
-  | { status: 'loaded', view: OpportunityView }
+  | { status: 'loaded', view: OpportunityView, refreshing?: boolean, refreshFailed?: boolean }
 
 const CONCLUSION_MARKS = {
   supported: { Icon: CircleCheck, color: 'text-positive', label: '割安を支持' },
@@ -356,23 +356,44 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const previousSelection = useRef(selected)
   const detailPanel = useRef<HTMLElement>(null)
   const activeMarketLink = useRef<HTMLAnchorElement>(null)
+  const accepted = useRef<OpportunityView | undefined>(undefined)
   const [state, setState] = useState<ReadState>({ status: 'loading' })
-  const [retry, setRetry] = useState(0)
+  const [request, setRequest] = useState({ lastPrimaryKey: location.key, retry: 0 })
+  // Treat an explicit primary-tab reselect as a refresh, not ordinary report navigation.
+  if (request.lastPrimaryKey !== location.key && startsMarketListAtTop(location, navigation)) {
+    setRequest({ lastPrimaryKey: location.key, retry: request.retry + 1 })
+  }
+  const { retry } = request
   const current = OPPORTUNITY_MARKETS[market]
   const view = state.status === 'loaded' ? state.view : undefined
 
+  useEffect(() => () => { setDisplayed() }, [setDisplayed])
+
   useEffect(() => {
     const { read, cancel } = pageReads()
-    setDisplayed({ source: current.market, dates: {} })
+    const previous = accepted.current
+    // Keep the last accepted report list and its clock while an explicit refresh is pending.
+    if (previous) setState({ status: 'loaded', view: previous, refreshing: true })
+    else {
+      setDisplayed({ source: current.market, dates: {} })
+      setState(state => state.status === 'loading' ? state : { status: 'loading' })
+    }
     read<unknown>(current.path, body => {
       const view = parseOpportunityView(body, market)
+      accepted.current = view
       setDisplayed({ source: current.market, dates: marketDates(current.market, view) })
       setState({ status: 'loaded', view })
     }, reason => {
+      const status = opportunityReadFailure(reason)
+      if (previous && status === 'error') {
+        setState({ status: 'loaded', view: previous, refreshFailed: true })
+        return
+      }
+      accepted.current = undefined
       setDisplayed({ source: current.market, dates: { [current.market]: failedDate(reason) } })
-      setState({ status: opportunityReadFailure(reason) })
+      setState({ status })
     })
-    return () => { cancel(); setDisplayed() }
+    return cancel
   }, [market, current, retry, setDisplayed])
 
   const detail = selected === null ? undefined : view?.items.find(item => item.assessment_id === selected)
@@ -402,11 +423,17 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
 
   return (
     <PageShell title={`割安評価 · ${current.label}`} width="reading">
-      <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
-        {(Object.keys(OPPORTUNITY_MARKETS) as OpportunityMarket[]).map(id => (
-          <MarketLink activeLink={activeMarketLink} current={id === market} key={id} market={id} />
-        ))}
-      </nav>
+      <div className="flex items-center gap-2">
+        <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
+          {(Object.keys(OPPORTUNITY_MARKETS) as OpportunityMarket[]).map(id => (
+            <MarketLink activeLink={activeMarketLink} current={id === market} key={id} market={id} />
+          ))}
+        </nav>
+        <span className="inline-grid size-4 shrink-0 place-items-center">
+          {state.status === 'loaded' && state.refreshing && <LoadingIndicator compact fromRouteStart={false} label="評価を更新しています" />}
+        </span>
+      </div>
+      {state.status === 'loaded' && state.refreshFailed && <p className="type-body text-muted-foreground" role="alert">更新できません。前回の表示です。</p>}
       {state.status === 'loading' && <LoadingIndicator fromRouteStart={retry === 0} label="評価を読み込んでいます" />}
       {state.status === 'unpublished' && <p className="type-body" role="status">この市場の評価は未公開です。</p>}
       {state.status === 'unauthorized' && <p className="type-body" role="alert">認証が必要です。</p>}
@@ -414,8 +441,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
         <div className="space-y-3">
           <p className="type-body" role="alert">評価を読み込めませんでした。</p>
           <Button onClick={() => {
-            setState({ status: 'loading' })
-            setRetry(value => value + 1)
+            setRequest(value => ({ ...value, retry: value.retry + 1 }))
           }} type="button" variant="outline">再読み込み</Button>
         </div>
       )}
