@@ -171,11 +171,29 @@ def test_us_named_universe_preserves_each_listing_and_read_only(mixed, capsys, t
     assert _run(db, *inspect, "--ticker", "BRK.B", "--ticker", "RUSHA", "--ticker", "ABSENT") == 0
     rows_only = json.loads(capsys.readouterr().out)
     expected = [universe["subjects"][i] for i in (0, 2, 3)]
-    assert rows_only == {**universe, "subject_count": 3, "subjects": expected}
+    assert rows_only == {
+        **universe,
+        "subject_count": 3,
+        "subjects": expected,
+        "outside_universe": ["ABSENT"],
+    }
     assert "candidates" not in rows_only
+    assert "outside_universe" not in universe
 
-    assert _run(db, *inspect, "--ticker", "ABSENT") == 0
-    assert json.loads(capsys.readouterr().out) == {**universe, "subject_count": 0, "subjects": []}
+    assert _run(db, *inspect, "--ticker", "RUSHA", "--ticker", "BRK.B") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        **universe,
+        "subject_count": 3,
+        "subjects": expected,
+        "outside_universe": [],
+    }
+    assert _run(db, *inspect, "--ticker", "BRK", "--ticker", "ABSENT") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        **universe,
+        "subject_count": 0,
+        "subjects": [],
+        "outside_universe": ["ABSENT", "BRK"],
+    }
 
     for flags in (
         (*pin, "--ticker", "RUSHA"),
