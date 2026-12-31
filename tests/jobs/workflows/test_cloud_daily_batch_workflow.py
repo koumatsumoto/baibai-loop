@@ -358,7 +358,7 @@ def test_main_dispatch_only_offers_scope_and_edinet_cutover(workflow, by_id):
     assert "jp-input-probe" not in by_id
     scope = inputs["scope"]
     assert (scope["type"], scope["required"], scope["default"]) == ("choice", "true", "daily")
-    assert scope["options"] == ["daily", "saved-inputs"]
+    assert scope["options"] == ["daily", "saved-inputs", "edinet-v43-cutover"]
     for step in ("validate-input", "batch"):
         assert "--preserve-existing-generations" not in by_id[step]["run"]
 
@@ -424,7 +424,7 @@ def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(s
         assert ids.index("economic-l1") < ids.index(later)
     hydrate = by_id["hydrate"]
     assert ids.index("market-plan") < ids.index("hydrate") < ids.index("source-integration")
-    assert hydrate["run"] == "jobs/scripts/r2_transfer.sh hydrate-market-for-daily"
+    assert "else\n  jobs/scripts/r2_transfer.sh hydrate-market-for-daily\nfi" in hydrate["run"]
     assert (
         hydrate["env"]["PUBLICATION_LEASE_HANDLE"]
         == (by_id["pull"]["env"]["PUBLICATION_LEASE_HANDLE"])
@@ -478,6 +478,9 @@ def _admits(
         ("schedule", "", "refs/heads/main", True, False),
         ("workflow_dispatch", None, "refs/heads/main", True, True),
         ("workflow_dispatch", "saved-inputs", "refs/heads/main", True, False),
+        ("workflow_dispatch", "edinet-v43-cutover", "refs/heads/main", True, False),
+        ("workflow_dispatch", "edinet-v43-cutover", "refs/heads/topic", False, False),
+        ("schedule", "edinet-v43-cutover", "refs/heads/main", True, False),
         ("workflow_dispatch", "receipt-storage-cutover", "refs/heads/main", False, False),
         ("workflow_dispatch", "unknown", "refs/heads/main", False, False),
         ("workflow_dispatch", "daily", "refs/heads/topic", False, False),
@@ -708,3 +711,170 @@ def test_pulled_generation_is_the_floor_not_the_lake_watermark(
     else:
         assert result.returncode == 0, result.stderr
         assert output.read_text() == f"asof={expected}\n"
+
+
+def test_v43_cutover_is_explicit_one_lease_and_ordinary_owner_unmodified(workflow, steps, by_id):
+    daily = workflow["jobs"]["daily"]
+    mode = "github.event_name == 'workflow_dispatch' && inputs.scope == 'edinet-v43-cutover'"
+    assert daily["env"]["EDINET_V43_CUTOVER"] == "${{ " + mode + " }}"
+    checkout = next(
+        step for step in steps if step.get("with", {}).get("path") == ".cache/edinet-v42-cutover"
+    )
+    setup = next(
+        step
+        for step in steps
+        if step.get("name") == "Prepare the exact old environment before accessing the stores"
+    )
+    assert checkout["if"] == setup["if"] == "${{ " + mode + " }}"
+    assert checkout["with"]["ref"] == "${{ env.EDINET_V43_OLD_COMMIT }}"
+    assert checkout["with"]["persist-credentials"] == "false"
+    assert "git -C" in setup["run"]
+    assert "EDINET_V43_OLD_COMMIT" in setup["run"]
+    assert (
+        steps.index(by_id["validate-input"])
+        < steps.index(checkout)
+        < steps.index(setup)
+        < steps.index(by_id["lease-acquire"])
+    )
+    assert sum("publication.lease acquire" in step.get("run", "") for step in steps) == 1
+    assert sum("publication.lease release" in step.get("run", "") for step in steps) == 1
+    assert "machine_pull pull --mode daily" in by_id["pull"]["run"]
+    assert "machine_pull hydrate-daily" in by_id["hydrate"]["run"]
+    assert "require-incumbent" in by_id["pull"]["run"]
+    assert "pull-indicators\nelse\n" in by_id["economic-l1"]["run"]
+    assert "inputs.scope != 'edinet-v43-cutover'" in by_id["economic-check"]["if"]
+    apply = by_id["source-integration"]["run"]
+    assert (
+        apply.index('python "$cutover" preflight')
+        < apply.index('python "$cutover" transform')
+        < apply.index('python "$cutover" apply')
+    )
+    assert 'python "$cutover" preflight "${args[@]}"' in apply
+    assert 'python "$cutover" transform "${args[@]}"' in apply
+    assert 'python "$cutover" apply "${args[@]}"' in apply
+    assert '--lease-handle "$RUNNER_TEMP/publication-lease-handle.json"' in apply
+    assert "--old-release" in apply
+    assert "integration.sources apply --summary" in apply
+    assert "continue-on-error" not in by_id["source-integration"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (None, 0),
+        ("unfilled-pin", 2),
+        ("no-conditions", 2),
+        ("old-revision", 2),
+        ("wrong-date", 2),
+        ("schedule", 2),
+    ],
+)
+def test_v43_cutover_dispatch_must_have_exact_review_before_credentials(
+    tmp_path, by_id, failure, expected
+):
+    import json
+
+    date = "2026-10-25"
+    revision = "edinet-metrics-v43-currency-capex-sign-operating-revenue-zip-isolation"
+    data = {
+        "as_of": date,
+        "extractor_revision": revision
+        if failure != "old-revision"
+        else "edinet-metrics-v42-completed-treasury-disposal",
+        "list_sha256": "a" * 64,
+        "archive_sha256": "b" * 64,
+        "samples": [
+            {
+                "ticker": "7203",
+                "source_doc_id": "S100TEST",
+                "source_document_revision": "c" * 64,
+                "archive_sha256": "d" * 64,
+                "metric_sha256": "e" * 64,
+            }
+        ],
+    }
+    output = tmp_path / "outputs"
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", by_id["validate-input"]["run"]],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(ROOT / "jobs/src"),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_EVENT_NAME": "schedule" if failure == "schedule" else "workflow_dispatch",
+            "EDINET_V43_CUTOVER": "true",
+            "EDINET_V43_OLD_COMMIT": "UNPINNED" if failure == "unfilled-pin" else "1" * 40,
+            "EDINET_V43_OLD_RELEASE": "old-v60-fixture",
+            "EDINET_V43_OLD_MANIFEST": "2" * 64,
+            "EDINET_V43_OLD_ASOF": "2026-10-26" if failure == "wrong-date" else date,
+            "EDINET_METRICS_ACCEPTANCE": "" if failure == "no-conditions" else json.dumps(data),
+        },
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == expected
+    if expected == 0:
+        assert output.read_text() == f"asof={date}\n"
+    else:
+        assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("cutover", "stop", "expected"),
+    [
+        (True, "preflight", ["preflight"]),
+        (True, "transform", ["preflight", "transform"]),
+        (True, "apply", ["preflight", "transform", "apply"]),
+        (True, "", ["preflight", "transform", "apply"]),
+        (False, "", ["normal"]),
+    ],
+)
+def test_v43_source_step_stops_before_later_stage(tmp_path, by_id, cutover, stop, expected):
+    old = tmp_path / ".cache" / "edinet-v42-cutover"
+    old.mkdir(parents=True)
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    uv = binary / "uv"
+    uv.write_text(
+        "#!/bin/bash\n"
+        'if [[ "$*" == *integration.sources* ]]; then stage=normal; else '
+        'for arg in "$@"; do case "$arg" in preflight|transform|apply) stage="$arg"; break;; esac; done; fi\n'
+        'test -n "${stage:-}" || exit 97\n'
+        'printf "%s|%s|%s\\n" "$stage" "$PWD" "$*" >> "$RUNNER_TEMP/calls"\n'
+        'if [[ "$stage" == "$STOP" ]]; then exit 47; fi\n'
+    )
+    uv.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", by_id["source-integration"]["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+            "GITHUB_WORKSPACE": str(tmp_path),
+            "RUNNER_TEMP": str(tmp_path),
+            "ASOF": "2026-10-25",
+            "EDINET_METRICS_ACCEPTANCE": "{}",
+            "EDINET_V43_CUTOVER": "true" if cutover else "false",
+            "EDINET_V43_OLD_RELEASE": "old",
+            "EDINET_V43_OLD_MANIFEST": "2" * 64,
+            "STOP": stop,
+        },
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == (47 if stop else 0)
+    calls = [line.split("|", 2) for line in (tmp_path / "calls").read_text().splitlines()]
+    assert [stage for stage, _, _ in calls] == expected
+    # Only the old preflight runs in the triple-checked old project. The three
+    # stages share exact paths, incumbent and lease, never different writers.
+    for stage, cwd, command in calls:
+        assert cwd == str(old if stage == "preflight" else tmp_path)
+        if cutover:
+            assert f"--market {tmp_path}/stores/market/market.sqlite" in command
+            assert f"--runs {tmp_path}/stores/screening/runs.sqlite" in command
+            assert f"--mirror {tmp_path}/stores" in command
+            assert f"--lease-handle {tmp_path}/publication-lease-handle.json" in command
+            assert f"--proof {tmp_path}/edinet-v43-preflight.json" in command
+    if cutover:
+        assert (tmp_path / "edinet-metrics-acceptance.json").read_text() == "{}"
+    else:
+        assert not (tmp_path / "edinet-metrics-acceptance.json").exists()

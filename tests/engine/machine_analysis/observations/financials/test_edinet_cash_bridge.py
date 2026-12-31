@@ -668,6 +668,7 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         ({"prior": ("50", "-7", "-"), "prior_intangible_unit": "USD"}, True),
         ({"prior": ("50", "-7", "-"), "prior_intangible_unit": "-"}, True),
         ({"prior": ("50", "-7", "-80")}, True),
+        ({"prior": ("50", "-7", "3")}, True),
     ],
 )
 def test_unproven_period_entity_scope_or_component_never_becomes_fcf(
@@ -4545,7 +4546,11 @@ def test_post_period_note_scope_and_cash_arithmetic_are_independent(tmp_path, mo
         receipt_at=AT - timedelta(days=6) if case == "earlier_than_submission" else AT,
         receipt_time_known=case != "legacy_receipt",
     )
-    sources = select()["1234"]
+    if case == "earlier_than_submission":
+        assert select() == {}
+        sources = _synthetic_pinned_pair(archives)
+    else:
+        sources = select()["1234"]
     if case == "wrong_source":
         sources = sources.model_copy(
             update={"interim": sources.interim.model_copy(update={"sha256": "f" * 64})}
@@ -4563,7 +4568,7 @@ def test_post_period_note_scope_and_cash_arithmetic_are_independent(tmp_path, mo
             None if case == "legacy_receipt" else "2026-12-10T00:00:00Z"
         )
     assert "post_period_events_note" not in results
-    if case in {"later_receipt", "wrong_source"}:
+    if case in {"later_receipt", "earlier_than_submission", "wrong_source"}:
         assert not results
         return
     cf = results["cash_flow"]
@@ -4657,7 +4662,11 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
             (extension, "InterimDuration_NonConsolidatedMember", "JPY", "99"),
         ],
     )
-    pair = select()["1234"]
+    if case == "annual_early_receipt":
+        assert select() == {}
+        pair = _synthetic_pinned_pair(archives)
+    else:
+        pair = select()["1234"]
     real_pair = pair
     if case == "bad_pair_sha":
         pair = pair.model_copy(
@@ -4822,9 +4831,14 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         assert fields["reported_current_period_end"] == "2026-10-31"
         assert fields["filing_fiscal_period"]["end"] == metadata_end
         assert fields["source"]["sha256"] == real_pair.interim.sha256
-        assert len(reads) == (1 if case in {"pair_missing", "bad_annual_sha"} else 2)
+        assert len(reads) == (
+            1 if case in {"pair_missing", "bad_annual_sha", "annual_early_receipt"} else 2
+        )
         assert len(decodes) == (
-            1 if case in {"pair_missing", "bad_annual_sha", "annual_missing_body"} else 2
+            1
+            if case
+            in {"pair_missing", "bad_annual_sha", "annual_missing_body", "annual_early_receipt"}
+            else 2
         )
     else:
         assert fields is None
@@ -4926,9 +4940,12 @@ def test_exact_selected_fields_share_one_current_read_with_existing_cash(
         reason = paired.pop("edinet_prior_annual_source_fields_unavailable")
         if case == "pair_missing":
             assert reason == "no_eligible_retained_source_pair"
-        elif case in {"annual_amendment", "annual_wrong_type", "annual_early_receipt"}:
+        elif case in {"annual_amendment", "annual_wrong_type"}:
             assert reason == "unproven_prior_annual_source_scope"
             assert cash_only["supplemental_edinet_cash_flow"] is not None
+        elif case == "annual_early_receipt":
+            assert reason == "incomparable_or_unproven_periods"
+            assert cash_only["supplemental_edinet_cash_flow"] is None
         elif case == "annual_missing_body":
             assert reason == "retained_source_read_failed"
         elif case in {"bad_annual_sha", "wrong_annual_issuer", "annual_wrong_period"}:
@@ -7019,3 +7036,95 @@ def test_ifrs_investment_purchase_and_sale_are_separate_reported_cash_lines(
         baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, purchase)
         baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, sale)
         assert result == read()
+
+
+def _synthetic_pinned_pair(archives):
+    # Deliberately bypass selection to exercise older saved pair references at
+    # the read boundary; never a claim that an impossible receipt was observed.
+    return CashBridgeSources(
+        annual=Filing(
+            doc_id=FY,
+            sha256=archives.metadata(FY, 5).sha256,
+            submitted_at=datetime(2026, 7, 1, 6, tzinfo=UTC),
+        ),
+        interim=Filing(
+            doc_id=H,
+            sha256=archives.metadata(H, 5).sha256,
+            submitted_at=datetime(2026, 12, 5, 6, tzinfo=UTC),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("which", "delta", "known", "accepted"),
+    [
+        ("annual", timedelta(days=-1), True, False),
+        ("annual", timedelta(days=-1), False, False),
+        ("annual", timedelta(hours=-1), True, False),
+        ("annual", timedelta(hours=-1), False, True),
+        ("annual", timedelta(0), True, True),
+        ("annual", timedelta(hours=1), True, True),
+        ("interim", timedelta(days=-1), False, False),
+        ("interim", timedelta(hours=-1), True, False),
+        ("interim", timedelta(hours=-1), False, True),
+        ("interim", timedelta(0), True, True),
+    ],
+)
+def test_cash_source_receipt_cannot_precede_known_submission(
+    tmp_path, monkeypatch, which, delta, known, accepted
+):
+    submitted = (
+        datetime(2026, 7, 1, 6, tzinfo=UTC)
+        if which == "annual"
+        else datetime(2026, 12, 5, 6, tzinfo=UTC)
+    )
+    store, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard="Japan GAAP",
+        basis="consolidated",
+        receipt_at=submitted + delta if which == "interim" else AT,
+        annual_receipt_at=submitted + delta if which == "annual" else AT,
+        receipt_time_known=known,
+        deis={"TypeOfCurrentPeriod": "HY"},
+        extra_rows=[(EDINET_POST_PERIOD_ISSUE_ELEMENT, "InterimDuration", "－", "決議済。")],
+    )
+    references = select()
+    assert bool(references) is accepted
+    pair = _synthetic_pinned_pair(archives)
+    reads = []
+    get = store.get_bytes
+
+    def tracked(key):
+        if key.endswith(".zip"):
+            reads.append(key)
+        return get(key)
+
+    monkeypatch.setattr(store, "get_bytes", tracked)
+    result = dict(
+        owner.read_edinet_pair_research("1234", pair, archives, basis="consolidated", cutoff=AT)
+    )
+    if accepted:
+        assert result["cash_flow"]["arithmetic_fcf"] == 115
+        assert result["post_period_events_note"]["reported_text"] == "決議済。"
+        assert len(reads) == 2
+    elif which == "annual":
+        assert "cash_flow" not in result
+        assert result["post_period_events_note"]["reported_text"] == "決議済。"
+        assert len(reads) == 1
+    else:
+        assert not result
+        assert not reads
+    reads.clear()
+    annual = owner.read_annual_cash_research(
+        "1234",
+        archives,
+        doc_id=FY,
+        submitted_at=pair.annual.submitted_at,
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis="consolidated",
+        cutoff=AT,
+    )
+    valid_annual = accepted or which == "interim"
+    assert (annual is not None) == valid_annual
+    assert len(reads) == int(valid_annual)

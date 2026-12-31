@@ -23,22 +23,34 @@ def _validate_optional_date(value: str, *, label: str) -> None:
         raise WorkflowInputError(f"{label} must use YYYY-MM-DD")
 
 
-def daily_acceptance_date(raw: str) -> str:
+def daily_acceptance_date(raw: str, *, required_revision: str | None = None) -> str:
     """Use the already validated comparison date; normal dispatch has no date."""
     if not raw:
+        if required_revision is not None:
+            raise WorkflowInputError("EDINET cutover acceptance is required")
         return ""
     from baibai_jobs.integration.edinet_metric_acceptance import decode_acceptance
 
     try:
-        return str(decode_acceptance(raw)["as_of"])
+        expected = decode_acceptance(raw)
+        if required_revision is not None and expected["extractor_revision"] != required_revision:
+            raise ValueError("cutover revision differs")
+        return str(expected["as_of"])
     except (ValueError, TypeError) as exc:
         raise WorkflowInputError("EDINET metric acceptance input is invalid") from exc
 
 
-def daily_effective_date(requested: str, manual: str, pulled: str) -> str:
+def daily_effective_date(
+    requested: str,
+    manual: str,
+    pulled: str,
+    *,
+    required_incumbent: tuple[str, str] | None = None,
+) -> str:
     """Use the verified current paired model date, not a Lake data watermark."""
     try:
-        value = json.loads(pulled)["model_as_of"]
+        pair = json.loads(pulled)
+        value = pair["model_as_of"]
         if not isinstance(value, str):
             raise ValueError
         _validate_optional_date(requested, label="requested")
@@ -47,6 +59,11 @@ def daily_effective_date(requested: str, manual: str, pulled: str) -> str:
             raise ValueError
     except (TypeError, KeyError, ValueError) as exc:
         raise WorkflowInputError("invalid current paired model date") from exc
+    if required_incumbent is not None and (
+        (pair.get("release_id"), pair.get("release_manifest_sha256")) != required_incumbent
+        or value != manual
+    ):
+        raise WorkflowInputError("EDINET cutover incumbent differs from the reviewed pair")
     if manual:
         from baibai_jobs.integration.edinet_metric_acceptance import validate_acceptance_asof
 
@@ -70,10 +87,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     daily = subparsers.add_parser("daily")
     daily.add_argument("--edinet-metrics-acceptance", default="")
+    # Temporary one-use v43 workflow; remove with the cutover route.
+    daily.add_argument("--require-edinet-revision")
 
     effective = subparsers.add_parser("daily-effective")
     effective.add_argument("--requested-asof", required=True)
     effective.add_argument("--manual-asof", default="")
+    effective.add_argument("--require-incumbent", nargs=2, metavar=("RELEASE", "MANIFEST_SHA256"))
 
     watchdog = subparsers.add_parser("watchdog")
     watchdog.add_argument("--check-date", default="")
@@ -84,9 +104,24 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "daily":
-            print(daily_acceptance_date(args.edinet_metrics_acceptance))
+            print(
+                daily_acceptance_date(
+                    args.edinet_metrics_acceptance, required_revision=args.require_edinet_revision
+                )
+            )
         elif args.command == "daily-effective":
-            print(daily_effective_date(args.requested_asof, args.manual_asof, sys.stdin.read()))
+            print(
+                daily_effective_date(
+                    args.requested_asof,
+                    args.manual_asof,
+                    sys.stdin.read(),
+                    required_incumbent=(
+                        (args.require_incumbent[0], args.require_incumbent[1])
+                        if args.require_incumbent is not None
+                        else None
+                    ),
+                )
+            )
         else:
             validate_watchdog_input(check_date=args.check_date)
     except WorkflowInputError as exc:

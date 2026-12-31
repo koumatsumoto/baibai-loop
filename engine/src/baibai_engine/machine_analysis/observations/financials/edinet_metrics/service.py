@@ -20,6 +20,7 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
     read_observed_documents,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
+    encode_cash_currency_contrast,
     encode_ordinary_share_basis,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
@@ -470,6 +471,11 @@ def _metric_record_payload(
         if record.reported_cash_flow_evidence is not None
         else None,
         "balance_sheet_date": _date_iso(record.balance_sheet_date),
+        "reported_cash_currency_contrast": encode_cash_currency_contrast(
+            record.reported_cash_currency_contrast
+        )
+        if record.reported_cash_currency_contrast is not None
+        else None,
         "extractor_revision": extractor_revision,
         "source_document_revision": source_document_revision,
     }

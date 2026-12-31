@@ -59,6 +59,7 @@ from baibai_engine.storage.snapshots.objects import (
     LocalMirrorSource,
     open_lake_source,
 )
+from baibai_engine.storage.snapshots.reader import FixedRelease
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retained_rows import take_proof
 from baibai_engine.storage.sqlite.merge import MergeError
@@ -184,24 +185,38 @@ def _apply_external(
     market: Path,
     mirror: Path,
     receipt_source: LakeObjectSource | None = None,
+    migration_predecessor: FixedRelease | None = None,
 ) -> tuple[dict[str, Any] | None, ReceiptSetHandoff | None]:
     """Use the verified hot Market, including when no external plan is pending."""
     with closing(sqlite3.connect(market.resolve().as_uri() + "?mode=rw", uri=True)) as conn:
         origin = read_lake_store_origin_from_connection(conn)
         if origin is None:
+            if migration_predecessor is not None:
+                raise LakePublishError("EDINET cutover requires its verified Market origin")
             # Fresh whole-Market bootstrap without source adoption is the only
             # initial state that has not yet published a fixed origin.
             if references or receipt_header_identity(conn)[0]:
                 raise LakePublishError("native receipt integration requires a fixed Market origin")
             return None, None
-        fixed = resolve_machine_lake(
-            LocalMirrorSource(mirror),
-            LakeReleasePointer(
-                release_id=origin.release_id,
-                manifest_key=release_manifest_key(release_id=origin.release_id),
-                manifest_sha256=origin.release_manifest_sha256,
-            ),
+        pointer = LakeReleasePointer(
+            release_id=origin.release_id,
+            manifest_key=release_manifest_key(release_id=origin.release_id),
+            manifest_sha256=origin.release_manifest_sha256,
         )
+        # One-time EDINET v43 cutover: the old reader verified and hydrated this
+        # exact predecessor under the daily lease.  The cutover helper binds that
+        # proof before source application.  Ordinary runs still resolve the full
+        # current production policy; this is not a fallback for an old contract.
+        if migration_predecessor is not None:
+            if (
+                migration_predecessor.release_id != pointer.release_id
+                or migration_predecessor.manifest_key != pointer.manifest_key
+                or migration_predecessor.manifest_sha256 != pointer.manifest_sha256
+            ):
+                raise LakePublishError("EDINET cutover predecessor differs from the Market origin")
+            fixed = migration_predecessor
+        else:
+            fixed = resolve_machine_lake(LocalMirrorSource(mirror), pointer)
         raw = fixed_receipt_set(fixed)
         if raw is None and receipt_header_identity(conn)[0]:
             raise LakePublishError("empty native receipt graph contains unbound headers")
@@ -247,6 +262,7 @@ def _apply_plan(
     raw_acceptance: str | None = None,
     mirror: Path = Path("stores"),
     receipt_source: LakeObjectSource | None = None,
+    migration_predecessor: FixedRelease | None = None,
 ) -> dict[str, object]:
     if any(
         entry.get("source") in {"jquants-market", "jquants-financial"} for entry in plan["handoffs"]
@@ -333,6 +349,7 @@ def _apply_plan(
         market=market,
         mirror=mirror,
         receipt_source=receipt_source,
+        migration_predecessor=migration_predecessor,
     )
     extractions = extract_saved_edinet(
         market,

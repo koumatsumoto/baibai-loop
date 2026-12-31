@@ -9,6 +9,9 @@ from datetime import date
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.models.company_financials import REPORTED_PROFIT_BASIS
 from baibai_engine.machine_analysis.models.company_financials.earnings import earnings_price
+from baibai_engine.machine_analysis.models.company_financials.metrics.cash_currency import (
+    select_cash_currency_basis,
+)
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     VALUATION_CALCULATION_REVISION,
     build_financial_snapshot,
@@ -115,6 +118,9 @@ def generate_financial_and_price_models(
         item for item in forecast_pdfs if item.published_on is None or item.published_on <= as_of
     )
     financial_documents = FinancialDocumentsAt(documents, as_of, forecast_pdfs=forecast_pdfs)
+    cash_currency_basis = select_cash_currency_basis(
+        FinancialDocumentsAt.rows_for(financial_documents, as_of), edinet
+    )
     earnings = earnings_price(
         financial_documents,
         adjusted_price=latest,
@@ -152,6 +158,7 @@ def generate_financial_and_price_models(
             asof_date=as_of,
             pdf_selection=pdf_selection,
             capital_actions=capital_actions,
+            cash_currency_basis=cash_currency_basis,
         ),
         edinet,
     )
@@ -172,6 +179,9 @@ def generate_financial_and_price_models(
         input_release=input_release,
         start=growth_start,
         pdf_input=pdf_input,
+        unqualified_cfo_unit=cash_currency_basis.unqualified_cfo_unit
+        if cash_currency_basis
+        else None,
     )
     reported = reported_filing_comparisons(comparisons, ticker=ticker, as_of=as_of)
     if reported:
@@ -249,6 +259,9 @@ def generate_financial_and_price_models(
                 "-edinet-reported-cash-evidence-v1"
                 if edinet is not None and edinet.reported_cash_flow_evidence
                 else ""
+            )
+            + (
+                "-mixed-cash-currency-v1" if financial.get("reported_jquants_cash_currency") else ""
             ),
             payload=normalize_json_object(
                 {
