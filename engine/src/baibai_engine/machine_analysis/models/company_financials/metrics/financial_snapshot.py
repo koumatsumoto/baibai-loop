@@ -43,6 +43,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.ratios imp
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CompletedCapitalAction,
+    CompletedOrdinaryTreasuryPurchase,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
@@ -309,8 +310,13 @@ def build_financial_snapshot(
         forecast_eps = None
         per_forward = None
     earnings_source = forecast_source_trace(forecast)
+    purchase_after_forecast = forecast is not None and any(
+        isinstance(action, CompletedOrdinaryTreasuryPurchase)
+        and action.effective_date > forecast.disclosed_at
+        for action in capital_actions
+    )
     if (
-        exchange_on is not None
+        (exchange_on is not None or purchase_after_forecast)
         and forecast is not None
         and forecast.forecast_eps is not None
         and forecast_eps is None
@@ -319,7 +325,11 @@ def build_financial_snapshot(
         # Keep the issuer-reported EPS; it is not a verified comparable current
         # price-basis EPS even when a post-event forecast was already published.
         earnings_source["reported_eps_yen"] = str(forecast.forecast_eps)
-        earnings_source["eps_price_basis"] = "post_exchange_basis_unconfirmed"
+        earnings_source["eps_price_basis"] = (
+            "post_exchange_basis_unconfirmed"
+            if exchange_on is not None
+            else "post_treasury_purchase_basis_unconfirmed"
+        )
     elif eps_price_basis is not None and earnings_source is not None:
         earnings_source["eps_price_basis"] = (
             eps_price_basis if forecast_eps is not None else "unresolved_split_basis"
@@ -443,7 +453,8 @@ def build_financial_snapshot(
         and bps_row.bps is not None
         and (bps_period_shares := _book_period_shares(historical_capital, bps_row)) is not None
         and not any(
-            action.supersedes(bps_row.period_end, bps_row.shares_outstanding)
+            not isinstance(action.source, CompletedOrdinaryTreasuryPurchase)
+            and action.supersedes(bps_row.period_end, bps_row.shares_outstanding)
             for action in action_units
         )
     ):

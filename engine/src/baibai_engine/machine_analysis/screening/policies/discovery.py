@@ -131,6 +131,15 @@ def project_discovery_row(
         and not any(path != REPORTED_CASH_GENERATION for path in f_routes)
         else None
     )
+    if (
+        review_reason == "indeterminate_treasury_after_capital_action"
+        and isinstance(actions, list)
+        and any(
+            _object(action).get("description") == "completed_ordinary_treasury_purchase"
+            for action in actions
+        )
+    ):
+        financial_gap = review_reason
     if scope_on is not None and scope_reason in gate.missing:
         financial_gap = scope_reason
     if earnings.get("unavailable_reason") == "post_exchange_ordinary_attribution_unobserved":

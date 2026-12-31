@@ -21,6 +21,7 @@ from baibai_engine.machine_analysis.models.company_growth.models import InputRel
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CapitalAction,
     CompletedOrdinaryIssueDelta,
+    CompletedOrdinaryTreasuryPurchase,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     normalize_financial_summary,
@@ -208,3 +209,30 @@ def test_post_period_issue_delta_does_not_mutate_reported_profit_or_revive_pre_e
     assert later.market_cap == 10800
     assert later.forecast_eps_yen == 12
     assert later.forecast_profit_yen == 1296
+
+
+def test_completed_purchase_retains_pre_event_eps_as_source_evidence():
+    purchase = CompletedOrdinaryTreasuryPurchase(
+        ticker=ACTION.ticker,
+        purchased_on=ACTION.effective_date,
+        documented_on=ACTION.effective_date,
+        ordinary_shares_purchased=8,
+        reported_unit_price_yen=100,
+        reported_consideration_amount=800,
+        reported_consideration_unit="円",
+        received_at=ACTION.received_at,
+        source_url=ACTION.source_url,
+        source_sha256=ACTION.source_sha256,
+        disclosure_number=ACTION.disclosure_number,
+    )
+    result = snapshot(documents(), [purchase])
+    assert result.market_cap is result.forecast_eps_yen is result.per_forward is None
+    assert result.forecast_profit_yen == 1600
+    assert result.earnings_forecast_source["reported_eps_yen"] == "20.0"
+    assert (
+        result.earnings_forecast_source["eps_price_basis"]
+        == "post_treasury_purchase_basis_unconfirmed"
+    )
+    recovered = snapshot(documents(complete_capital=True, forecast_day="2026-10-11"), [purchase])
+    assert recovered.market_cap == 10800
+    assert recovered.forecast_eps_yen == 12
