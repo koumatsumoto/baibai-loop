@@ -61,6 +61,8 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 
 `finance_lease_principal_paid`（`us-gaap:FinanceLeasePrincipalPayments`）、`noncontrolling_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsMinorityInterest`）と `preferred_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsPreferredStockAndPreferenceStock`）は同じ提出書・期間の報告原値。ファイナンスリースの元本支払と利息・営業リースの支払、売却後リースバック等の他の金融債務を区別し、営業CFに既に含まれる支払を重ねて引かない。非支配株主への通常配当の実支払は利益帰属・配当決議額・出資受入・持分取得/償還・借入返済とは区別する。優先株への配当実支払も配当決議、利益配分上の控除、買戻しや償還とは区別する。未確認を0とせず、原表と契約で確認し、自動控除や総FCF・分配余力の推定を行わない。
 
+`long_term_debt_repayments_cash_paid`（`us-gaap:RepaymentsOfLongTermDebt`）と `long_term_debt_issuance_cash_received`（`us-gaap:ProceedsFromIssuanceOfLongTermDebt`）は、同じ提出書・期間の長期債務返済・発行による現金の報告原値。借換による返済・調達も含み得るため、返済全額を反復的な元本負担とせず、調達額との差も維持投資や分配可能額とみなさない。短期債務、他の借入科目、リース元本、非現金の借換、手数料等は別に原表・契約で確認する。明示0と未確認を区別し、訂正等の符号も原値のまま保持する。総借入返済、純借入、FCF・評価額や選抜を自動算出・変更しない。
+
 給与代行などの営業上の受取利息が売上に含まれる場合は、サービス収益と売上合計を区別する。当期・前年同期の同一提出書類・期間・USDの両列で「サービス収益＋明示された営業受取利息＝報告済み売上合計」かつ「その売上合計－報告済み費用合計＝営業利益」が厳密に一致し、粗利益の別掲がなく、収益税区分にも矛盾がない場合だけ、直接報告された売上合計の原値を比較に使う。合算値は代用せず、営業利益率の適用可否や割安判定は別に判断する。
 
 設備貸出などで契約収益（ASC 606）が総収益（Revenues）の一部の場合、同一提出書類・期間・USDの当期・前年同期の各列で、契約収益と明示された営業リース収益（OperatingLeaseLeaseIncome）がともに正で、両者の和が報告済み総収益に一致し、その総収益－報告済み売上原価＝粗利益も厳密に成立する場合のみ、総収益の直接報告値を比較に使う。営業利益の原値も必要で、契約収益の税区分に矛盾があれば採用しない。片期の欠測・他の収益範囲・推測値では補完しない。

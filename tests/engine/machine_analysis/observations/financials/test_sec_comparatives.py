@@ -55,6 +55,8 @@ _NCI_DIVIDENDS = "PaymentsOfDividendsMinorityInterest"
 _PREFERRED_DIVIDENDS = "PaymentsOfDividendsPreferredStockAndPreferenceStock"
 _COMMON_REPURCHASE = "PaymentsForRepurchaseOfCommonStock"
 _COMMON_DIVIDENDS = "PaymentsOfDividendsCommonStock"
+_LT_DEBT_REPAYMENTS = "RepaymentsOfLongTermDebt"
+_LT_DEBT_ISSUANCE = "ProceedsFromIssuanceOfLongTermDebt"
 _Q = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
 _PRIOR_Q = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
 _YTD = SecReportedDuration(date(2026, 1, 1), _Q.end)
@@ -164,6 +166,8 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("preferred_dividends_cash_paid", _PREFERRED_DIVIDENDS),
         ("common_stock_repurchases_cash_paid", _COMMON_REPURCHASE),
         ("common_stock_dividends_cash_paid", _COMMON_DIVIDENDS),
+        ("long_term_debt_repayments_cash_paid", _LT_DEBT_REPAYMENTS),
+        ("long_term_debt_issuance_cash_received", _LT_DEBT_ISSUANCE),
     ],
 )
 def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_or_ppe(metric, tag):
@@ -221,6 +225,8 @@ def test_supplemental_period_facts_use_exact_native_scope_without_replacing_cfo_
         ("preferred_dividends_cash_paid", _PREFERRED_DIVIDENDS),
         ("common_stock_repurchases_cash_paid", _COMMON_REPURCHASE),
         ("common_stock_dividends_cash_paid", _COMMON_DIVIDENDS),
+        ("long_term_debt_repayments_cash_paid", _LT_DEBT_REPAYMENTS),
+        ("long_term_debt_issuance_cash_received", _LT_DEBT_ISSUANCE),
     ],
 )
 def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
@@ -269,6 +275,32 @@ def test_common_dividend_cash_payment_excludes_aggregate_and_per_share_facts():
     raw[_COMMON_DIVIDENDS] = [_fact(_YTD, 0), _fact(_PRIOR_YTD, 3)]
     row = _by_metric(_observe(_capture(raw)))["common_stock_dividends_cash_paid"]
     assert (row.current.amount, row.prior.amount) == (0, 3)
+
+
+def test_long_term_financing_flows_are_not_other_debt_or_lease_facts():
+    raw = _sample()
+    baseline = _by_metric(_observe(_capture(raw)))
+    for tag in (
+        "RepaymentsOfSeniorDebt",
+        "RepaymentsOfLongTermLinesOfCredit",
+        "ProceedsFromLinesOfCredit",
+    ):
+        raw[tag] = [_fact(_YTD, 200), _fact(_PRIOR_YTD, 100)]
+    assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+    raw[_FINANCE_LEASE_PRINCIPAL] = [_fact(_YTD, 4), _fact(_PRIOR_YTD, 3)]
+    raw[_LT_DEBT_REPAYMENTS] = [_fact(_YTD, 1150), _fact(_PRIOR_YTD, 500)]
+    raw[_LT_DEBT_ISSUANCE] = [_fact(_YTD, 750), _fact(_PRIOR_YTD, 0)]
+    rows = _by_metric(_observe(_capture(raw)))
+    for metric, values in (
+        ("finance_lease_principal_paid", (4, 3)),
+        ("long_term_debt_repayments_cash_paid", (1150, 500)),
+        ("long_term_debt_issuance_cash_received", (750, 0)),
+    ):
+        assert (rows[metric].current.amount, rows[metric].prior.amount) == values
+    assert (
+        rows["operating_cash_flow"].current.amount == baseline["operating_cash_flow"].current.amount
+    )
+    assert rows["ppe_cash_paid"].current.amount == baseline["ppe_cash_paid"].current.amount
 
 
 def test_preferred_dividend_cash_payment_is_literal_reported_amount_not_accrual_or_alias():

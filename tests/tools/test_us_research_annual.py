@@ -126,7 +126,7 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
             "FinanceLeasePrincipalPayments",
             "finance_lease_principal_paid",
             (3841000, 3825000),
-            ("OperatingLeasePayments", "FinanceLeaseInterestPayments", "RepaymentsOfLongTermDebt"),
+            ("OperatingLeasePayments", "FinanceLeaseInterestPayments", "RepaymentsOfSeniorDebt"),
         ),
         (
             "PaymentsOfDividendsMinorityInterest",
@@ -143,6 +143,18 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
             "preferred_dividends_cash_paid",
             (10675000, 10675000),
             ("DividendsPreferredStockCash", "PreferredStockDividendsAndOtherAdjustments"),
+        ),
+        (
+            "RepaymentsOfLongTermDebt",
+            "long_term_debt_repayments_cash_paid",
+            (3801000000, 3205200000),
+            ("RepaymentsOfSeniorDebt", "RepaymentsOfLongTermLinesOfCredit"),
+        ),
+        (
+            "ProceedsFromIssuanceOfLongTermDebt",
+            "long_term_debt_issuance_cash_received",
+            (4052000000, 3111100000),
+            ("ProceedsFromLinesOfCredit", "ProceedsFromIssuanceOfCommonStock"),
         ),
         (
             "PaymentsForRepurchaseOfCommonStock",
