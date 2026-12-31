@@ -55,7 +55,11 @@ from baibai_engine.investment_judgment.us_research import (
     render_reviewed_report,
     require_close_receipt,
     retained_sip_daily_close,
+    retained_sip_daily_observation,
     reviewed_report,
+)
+from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
+    valid_alpaca_daily_range,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.filesystem import write_private_bytes_new
@@ -565,14 +569,30 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 for instrument_id, venue, ticker in args.listing:
                     row = {"instrument_id": instrument_id, "venue": venue, "ticker": ticker}
                     try:
-                        quote = retained_sip_daily_close(
+                        quote, bar = retained_sip_daily_observation(
                             day,
                             instrument_id=instrument_id,
                             venue=venue,
                             ticker=ticker,
                             cutoff=cutoff,
                         )
-                        observations.append({**row, "quote": quote.model_dump(mode="json")})
+                        # Research context only: retain the exact raw day's opening,
+                        # range and share volume separately from the signed price.
+                        valid_range = valid_alpaca_daily_range(
+                            bar.open, bar.high, bar.low, bar.close
+                        )
+                        observations.append(
+                            {
+                                **row,
+                                "quote": quote.model_dump(mode="json"),
+                                "reported_daily_aggregate": {
+                                    "open_usd": bar.open if valid_range else None,
+                                    "low_usd": bar.low if valid_range else None,
+                                    "high_usd": bar.high if valid_range else None,
+                                    "volume_shares": bar.volume,
+                                },
+                            }
+                        )
                     except SIPRetainedCloseUnavailable as error:
                         observations.append({**row, "quote": None, "reason": error.reason})
                 print(

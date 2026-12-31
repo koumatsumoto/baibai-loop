@@ -14,7 +14,7 @@
 
 **通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。同じ立会の固定Runsが手元にあれば、[銘柄・主上場市場が一致する `subjects[].instrument_id`](../../jobs/OPERATIONS.md#reviewed-opportunities) を指定する。このコマンドは指定日が最新かを判定しない。`--cutoff` には評価締切を指定する。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
 
-同じ保存立会・締切の複数銘柄を比較する場合は、単銘柄の3引数に代えて `--listing "INSTRUMENT_ID" "VENUE" "TICKER"` を繰り返す。一度の固定日足から `observations` に指定順で各銘柄の `quote` または `quote: null` と既存の欠測理由を返す。取得済みの同じL1日足を手元に置いている場合は `--retained-day "PATH" "SHA256"` を足し、確認済みの全day原本を固定してR2を再読取しない。単銘柄の出力と原値採用・査読の条件は変わらない。
+同じ保存立会・締切の複数銘柄を比較する場合は、単銘柄の3引数に代えて `--listing "INSTRUMENT_ID" "VENUE" "TICKER"` を繰り返す。一度の固定日足から `observations` に指定順で各銘柄の `quote` または `quote: null` と既存の欠測理由を返す。取得済みの同じL1日足を手元に置いている場合は `--retained-day "PATH" "SHA256"` を足し、確認済みの全day原本を固定してR2を再読取しない。この比較出力では `quote.price_usd`（無調整の日足終値）と同じ原本行の `reported_daily_aggregate` も返す。`open_usd`・`low_usd`・`high_usd` は米ドル／株、`volume_shares` は無調整の原報告株数（小数も保持）で、日中の価格域・流動性を調べる材料。範囲が不整合なら3価格はnullとし、終値を置き換えない。未返却・欠測を0にせず、日足集計だけから指値の成立、この注文の約定数量、将来の約定確率を推定しない。単一銘柄の比較でも `--listing` を一件指定できる。単銘柄の3引数で返す価格証跡の出力と原値採用・査読の条件は変わらない。
 
 日次ログの `sip_prices.status=already_saved` や `sip_prices.unverified=0` は保存範囲の状態で、その銘柄の終値があるとは限らない。個社評価に使う原値は上のコマンドで確認し、選抜への採用を待たない。無調整・調整済みの両方が選抜で使えるかは[同じRuns・世代の選抜確認](../../jobs/OPERATIONS.md#reviewed-opportunities)で別に調べる。
 

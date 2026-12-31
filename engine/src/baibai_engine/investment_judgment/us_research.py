@@ -37,7 +37,10 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     CALENDAR_URL,
     AlpacaCalendarReading,
 )
-from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    AlpacaSIPDayBar,
+    SavedAlpacaSIPDay,
+)
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
@@ -549,6 +552,20 @@ def retained_sip_daily_close(
     cutoff: datetime,
 ) -> _RetainedAlpacaSipDailyClose:
     """Project one exact saved listing's nonzero post-close observation available at cutoff."""
+    return retained_sip_daily_observation(
+        proof, instrument_id=instrument_id, venue=venue, ticker=ticker, cutoff=cutoff
+    )[0]
+
+
+def retained_sip_daily_observation(
+    proof: SavedAlpacaSIPDay,
+    *,
+    instrument_id: str,
+    venue: PrimaryUSVenue,
+    ticker: str,
+    cutoff: datetime,
+) -> tuple[_RetainedAlpacaSipDailyClose, AlpacaSIPDayBar]:
+    """Return the unchanged close proof and its very same retained aggregate."""
     day = proof.day
     if cutoff < day.closed_at:
         raise ValueError("retained SIP session had not closed by the research cutoff")
@@ -561,16 +578,19 @@ def retained_sip_daily_close(
             raise ValueError("retained SIP close was not received by the draft cutoff")
         if bar.volume == 0:
             raise SIPRetainedCloseUnavailable("zero_volume")
-        return _RetainedAlpacaSipDailyClose(
-            origin="alpaca_sip_daily_close",
-            basis="retained_l1_daily_aggregate_unadjusted",
-            symbol=bar.symbol,
-            session_et=day.session,
-            price_usd=bar.close,
-            observed_at=bar.received_at,
-            native_response_sha256=bar.receipt_sha256,
-            venue=venue,
-            instrument_id=bar.instrument_id,
+        return (
+            _RetainedAlpacaSipDailyClose(
+                origin="alpaca_sip_daily_close",
+                basis="retained_l1_daily_aggregate_unadjusted",
+                symbol=bar.symbol,
+                session_et=day.session,
+                price_usd=bar.close,
+                observed_at=bar.received_at,
+                native_response_sha256=bar.receipt_sha256,
+                venue=venue,
+                instrument_id=bar.instrument_id,
+            ),
+            bar,
         )
     if instrument_id in {f"us:alpaca:{item}" for item in day.missing}:
         raise SIPRetainedCloseUnavailable("not_returned")

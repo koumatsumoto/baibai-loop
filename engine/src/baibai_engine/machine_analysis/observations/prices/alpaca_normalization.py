@@ -151,6 +151,11 @@ def _ohlcv(row: dict[str, object]) -> tuple[Decimal, Decimal, Decimal, Decimal, 
         return finite_decimal(raw)
 
     o, h, low, c, volume = (number(key) for key in ("o", "h", "l", "c", "v"))
-    if not 0 < low <= min(o, c) <= max(o, c) <= h or volume < 0:
+    if not valid_alpaca_daily_range(o, h, low, c) or volume < 0:
         raise ValueError("invalid Alpaca OHLCV bounds")
     return o, h, low, c, volume
+
+
+def valid_alpaca_daily_range(opening: Decimal, high: Decimal, low: Decimal, close: Decimal) -> bool:
+    """The same positive, consistent vendor range at normalization and research read."""
+    return 0 < low <= min(opening, close) <= max(opening, close) <= high
