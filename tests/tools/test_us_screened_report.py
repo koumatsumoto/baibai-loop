@@ -362,7 +362,18 @@ def test_retained_close_batch_shares_one_day_and_preserves_single_quote_and_miss
     tmp_path, capsys, monkeypatch, screening
 ):
     _, raw, day, bar = _retained_sip_fixture(screening)
-    day["bars"].append({**bar, "asset_id": str(UUID(int=2)), "symbol": "GOOG", "close": "119.9"})
+    day["bars"].append(
+        {
+            **bar,
+            "asset_id": str(UUID(int=2)),
+            "symbol": "GOOG",
+            "close": "119.9",
+            "open": "120",
+            "high": "120.1",
+            "low": "118.0001",
+            "volume": "305.5",
+        }
+    )
     day["zero_volume"] = [{**bar, "asset_id": str(UUID(int=3)), "symbol": "ZERO", "volume": "0"}]
     day["missing"] = [str(UUID(int=4))]
     day["unverified"] = [str(UUID(int=5))]
@@ -384,7 +395,18 @@ def test_retained_close_batch_shares_one_day_and_preserves_single_quote_and_miss
         output = capsys.readouterr()
         value = {"instrument_id": instrument, "venue": "XNAS", "ticker": ticker}
         if status == 0:
-            singles.append({**value, "quote": json.loads(output.out)})
+            singles.append(
+                {
+                    **value,
+                    "quote": json.loads(output.out),
+                    "reported_daily_aggregate": {
+                        "open_usd": "117" if number == 1 else "120",
+                        "low_usd": "116" if number == 1 else "118.0001",
+                        "high_usd": "121" if number == 1 else "120.1",
+                        "volume_shares": "200" if number == 1 else "305.5",
+                    },
+                }
+            )
         else:
             assert status == 2
             singles.append({**value, "quote": None, "reason": output.err.strip().split(": ")[-1]})
@@ -432,6 +454,44 @@ def test_retained_close_batch_shares_one_day_and_preserves_single_quote_and_miss
     )
     assert json.loads(capsys.readouterr().out) == singles[0]["quote"]
     assert not store.get_keys
+    assert local.read_bytes() == body
+
+
+def test_retained_close_comparison_keeps_close_when_reported_range_is_inconsistent(
+    tmp_path, capsys, monkeypatch, screening
+):
+    _, raw, day, bar = _retained_sip_fixture(screening)
+    bar["open"] = (
+        "122"  # Deliberately inconsistent stored aggregate; not an observed provider defect.
+    )
+    body = canonical_json(day).encode()
+    digest = sha256(body).hexdigest()
+    local = tmp_path / "retained-day.json"
+    local.write_bytes(body)
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda **_: pytest.fail("R2 read"))
+    args = [
+        "retained-close",
+        "--session",
+        _DAY.isoformat(),
+        "--cutoff",
+        raw["cutoff_at"],
+        "--listing",
+        raw["daily_close"]["instrument_id"],
+        raw["venue"],
+        raw["ticker"],
+        "--retained-day",
+        str(local),
+        digest,
+    ]
+    assert author(args, now=_PUBLISHED + timedelta(days=1)) == 0
+    (row,) = json.loads(capsys.readouterr().out)["observations"]
+    assert row["quote"] == raw["daily_close"]
+    assert row["reported_daily_aggregate"] == {
+        "open_usd": None,
+        "low_usd": None,
+        "high_usd": None,
+        "volume_shares": "200",
+    }
     assert local.read_bytes() == body
 
 
