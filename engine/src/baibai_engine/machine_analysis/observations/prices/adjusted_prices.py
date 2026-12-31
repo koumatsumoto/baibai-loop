@@ -5,12 +5,16 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import date
 from itertools import batched, groupby
 from pathlib import Path
 
 import baibai_engine.machine_analysis.observations.prices.price_models as price_models
 from baibai_engine.machine_analysis.observations.prices.price_basis import asof_basis_prices
+from baibai_engine.machine_analysis.observations.prices.price_reader import (
+    _adjustment_events_from_rows,
+)
 from baibai_engine.storage.sqlite.read import read_store_if_written
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 
@@ -39,21 +43,40 @@ def price_ticker_batches(tickers: Sequence[str]) -> Iterator[tuple[str, ...]]:
     return batched(sorted(set(tickers)), _PRICE_BATCH_TICKERS, strict=False)
 
 
+@dataclass(frozen=True, slots=True)
+class PriceBarBatch:
+    tickers: tuple[str, ...]
+    bars: dict[str, list[price_models.PriceBar]]
+    adjustment_events: dict[str, list[price_models.JQuantsAdjustmentFactorEvent]]
+
+
 def iter_price_bar_batches(
-    path: Path, *, start: date, end: date, tickers: Sequence[str]
-) -> Iterator[tuple[tuple[str, ...], dict[str, list[price_models.PriceBar]]]]:
+    path: Path,
+    *,
+    start: date,
+    end: date,
+    tickers: Sequence[str],
+    include_adjustment_events: bool = False,
+) -> Iterator[PriceBarBatch]:
     """Read an inclusive price window in fixed ticker batches from a held Market seal.
 
     A ticker predicate lets SQLite use the `(ticker,traded_at)` primary key in
     order, rather than sorting the global date-index scan. Close each reader
     before delivering its batch; the caller owns the immutable seal throughout.
     Explicitly requested missing prices remain in the batch's planned subjects.
+    Full issuer history also supplies independent actions from the same raw rows.
     """
     for batch in price_ticker_batches(tickers):
         with closing(connect_read_only(path)) as connection:
             connection.execute("BEGIN")
-            bars = read_adjusted_bars(connection, tickers=batch, start=start, end=end)
-        yield batch, bars
+            bars, events = _read_price_history(
+                connection,
+                tickers=batch,
+                start=start,
+                end=end,
+                include_adjustment_events=include_adjustment_events,
+            )
+        yield PriceBarBatch(batch, bars, events)
 
 
 def read_adjusted_bars(
@@ -64,24 +87,55 @@ def read_adjusted_bars(
     end: date,
 ) -> dict[str, list[price_models.PriceBar]]:
     """Adjust each security's raw closes on the caller's read snapshot."""
+    bars, _ = _read_price_history(connection, tickers=tickers, start=start, end=end)
+    return bars
+
+
+def _read_price_history(
+    connection: sqlite3.Connection,
+    *,
+    tickers: Sequence[str] | None,
+    start: date,
+    end: date,
+    include_adjustment_events: bool = False,
+) -> tuple[
+    dict[str, list[price_models.PriceBar]],
+    dict[str, list[price_models.JQuantsAdjustmentFactorEvent]],
+]:
     clause = ""
+    # Full history includes every retained action before the cutoff, even a malformed
+    # pre-minimum date that the independent action reader would have rejected.
+    date_scope = "traded_at >= ? AND traded_at <= ?"
     parameters: tuple[object, ...] = (start.isoformat(), end.isoformat())
+    if include_adjustment_events and start == date.min:
+        date_scope = (
+            "traded_at <= ? AND (traded_at >= ? OR "
+            "adjustment_factor != 1.0 OR ex_right_type IS NOT NULL)"
+        )
+        parameters = (end.isoformat(), start.isoformat())
     if tickers is not None:
         clause = " AND ticker IN (" + ",".join("?" for _ in tickers) + ")"
         parameters += tuple(tickers)
     query = (
         "SELECT ticker, traded_at, close, adjustment_factor, turnover_value, ex_right_type, "  # nosec B608
         "high, low, volume "
-        "FROM jquants_daily_bars WHERE traded_at >= ? AND traded_at <= ?"
-        + clause
-        + " ORDER BY ticker, traded_at"
+        "FROM jquants_daily_bars WHERE " + date_scope + clause + " ORDER BY ticker, traded_at"
     )
     bars: dict[str, list[price_models.PriceBar]] = {}
+    events: dict[str, list[price_models.JQuantsAdjustmentFactorEvent]] = {}
     dates: dict[str, date] = {}
     rows = connection.execute(query, parameters)
     for ticker, group in groupby(rows, key=lambda row: row[0]):
         entries: list[tuple[date, float | None, float | None, float | None]] = []
         for _, traded_at, close, factor, turnover, action, high, low, volume in group:
+            if include_adjustment_events and (
+                action is not None or (factor is not None and factor != 1.0)
+            ):
+                # Actions belong to the raw row, not the usable/adjusted price path.
+                # Retain them before an unknown conversion discards earlier closes.
+                events.setdefault(str(ticker), []).extend(
+                    _adjustment_events_from_rows([(ticker, traded_at, factor, action)])
+                )
             if not isinstance(traded_at, str):
                 continue
             day = dates.get(traded_at)
@@ -118,4 +172,4 @@ def read_adjusted_bars(
             price_models.PriceBar(traded_at=day, price=price, turnover_value=turnover)
             for (day, _, turnover), price in zip(valued, adjusted, strict=True)
         ]
-    return bars
+    return bars, events

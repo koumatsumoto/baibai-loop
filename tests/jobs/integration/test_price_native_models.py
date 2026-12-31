@@ -400,9 +400,9 @@ def test_ordinary_integration_fixes_head_once_and_models_use_native_prices(tmp_p
     consumed_prices = []
 
     def read_prices(*args, **kwargs):
-        for subjects, prices in original_reader(*args, **kwargs):
-            consumed_prices.append((subjects, [bar.price for bar in prices["1301"]]))
-            yield subjects, prices
+        for batch in original_reader(*args, **kwargs):
+            consumed_prices.append((batch.tickers, [bar.price for bar in batch.bars["1301"]]))
+            yield batch
 
     monkeypatch.setattr(generation, "iter_price_bar_batches", read_prices)
     store.get_keys.clear()

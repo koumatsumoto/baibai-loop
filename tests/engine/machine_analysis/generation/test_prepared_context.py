@@ -18,6 +18,7 @@ from baibai_engine.machine_analysis.generation.runners.security_context import (
 )
 from baibai_engine.machine_analysis.models.market_context.activity import MarketConditions
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import (
+    PriceBarBatch,
     price_ticker_batches,
     read_price_bars,
 )
@@ -185,7 +186,6 @@ def test_issuer_batches_reuse_only_the_current_sector_window(tmp_path, monkeypat
     calendar = price_calendar({}, as_of=ASOF)
     shared = generation_inputs._MarketPriceInputs(
         calendar=calendar,
-        adjustment_events={},
         day_states={},
         turnover_values={},
         prepared=prepared,
@@ -197,7 +197,9 @@ def test_issuer_batches_reuse_only_the_current_sector_window(tmp_path, monkeypat
     monkeypatch.setattr(
         generation_inputs,
         "iter_price_bar_batches",
-        lambda *_args, **_kwargs: ((batch, {key: bars[key] for key in batch}) for batch in batches),
+        lambda *_args, **_kwargs: (
+            PriceBarBatch(batch, {key: bars[key] for key in batch}, {}) for batch in batches
+        ),
     )
     series_type = type(next(iter(prepared.series_by_ticker.values())))
     original_price_on = series_type.price_on
