@@ -1019,6 +1019,18 @@ def test_main_alerts_once_on_weekends_when_no_run_succeeded_in_the_window(
     assert "alert delivered" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("mode", [None, "--economic", "--market"])
+def test_main_valid_empty_history_still_alerts(tmp_path, monkeypatch, mode):
+    code, transport = _run_main(
+        tmp_path,
+        monkeypatch,
+        _listing(),
+        argv=["--check-date", "2026-08-03", *([mode] if mode else [])],
+    )
+    assert code == 0
+    assert "[MISSING]" in _delivered_message(transport)
+
+
 def test_main_fails_when_the_alert_cannot_be_delivered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1037,6 +1049,37 @@ def test_main_fails_without_alerting_when_the_listing_is_unreadable(
 
     assert exit_code == 1
     assert transport.calls == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "title"),
+    [(None, "daily"), ("--economic", "economic all all"), ("--market", "market-acquisition all")],
+)
+@pytest.mark.parametrize("malformed", [None, {"display_title": "unselected", "run_number": 2}])
+def test_main_rejects_malformed_history_before_filtering(
+    tmp_path, monkeypatch, capsys, mode, title, malformed
+):
+    check = ACQUISITION_CHECK if mode else FIRED_AT
+    selected = _run(created_at=check - timedelta(hours=1), display_title=title)
+    path = _write_listing(tmp_path, {"workflow_runs": [selected, malformed]})
+    transport = FakeTransport()
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", WEBHOOK)
+    code = main(
+        [
+            "--runs-json",
+            str(path),
+            "--check-date",
+            "2026-08-03",
+            "--read-run-results",
+            *([mode] if mode else []),
+        ],
+        transport=transport,
+        read_jobs=lambda *_: pytest.fail("invalid history must not reach the result reader"),
+    )
+    assert code == 1
+    assert transport.calls == []
+    assert "cannot evaluate the batch window" in capsys.readouterr().err
 
 
 def test_main_fails_without_alerting_when_the_listing_file_is_missing(

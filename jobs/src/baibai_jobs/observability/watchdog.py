@@ -590,7 +590,6 @@ def main(
     env = os.environ
     try:
         payload = json.loads(args.runs_json.read_text(encoding="utf-8"))
-        history = payload.copy() if isinstance(payload, dict) else payload
         window_end = resolve_window_end(
             args.check_date,
             now=datetime.now(UTC),
@@ -598,30 +597,20 @@ def main(
             if args.economic or args.market
             else SCHEDULED_FIRE_TIME,
         )
+        runs = parse_runs(payload, jp_daily=not (args.economic or args.market))
         if args.economic:
-            if not isinstance(payload, dict) or not isinstance(payload.get("workflow_runs"), list):
-                raise WatchdogInputError("run listing must carry a workflow_runs array")
             # A limited successful rerun cannot stand in for all scheduled providers.
-            payload["workflow_runs"] = [
-                row
-                for row in payload["workflow_runs"]
-                if isinstance(row, dict)
-                and str(row.get("display_title", "")).startswith("economic all all")
-            ]
+            runs = tuple(run for run in runs if run.display_title.startswith("economic all all"))
         scopes = {}
         if args.market:
-            if not isinstance(payload, dict) or not isinstance(payload.get("workflow_runs"), list):
-                raise WatchdogInputError("market run listing is missing")
             retained = []
-            for row in payload["workflow_runs"]:
-                title = str(row.get("display_title", ""))
+            for run in runs:
                 for scope in (*MARKET_SCOPE_TIMES, "all"):
-                    if title.startswith("market-acquisition " + scope):
-                        scopes[row["id"]] = scope
-                        retained.append(row)
+                    if run.display_title.startswith("market-acquisition " + scope):
+                        scopes[run.run_id] = scope
+                        retained.append(run)
                         break
-            payload["workflow_runs"] = retained
-        runs = parse_runs(payload, jp_daily=not (args.economic or args.market))
+            runs = tuple(retained)
         if args.read_run_results:
             runs = resolve_run_results(
                 runs,
@@ -670,7 +659,7 @@ def main(
             )
         if args.check_date and verdict.alerting:
             # Use the unfiltered page: source selection is not history coverage.
-            _require_historical_window(history, window_start=verdict.window_start)
+            _require_historical_window(payload, window_start=verdict.window_start)
     except (OSError, json.JSONDecodeError, WatchdogInputError) as exc:
         print(f"error: cannot evaluate the batch window: {exc}", file=sys.stderr)
         return 1
