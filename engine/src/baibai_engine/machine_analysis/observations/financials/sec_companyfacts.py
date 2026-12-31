@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, Inexact, localcontext
-from functools import cached_property
-from hashlib import sha256
 from typing import Literal
 
 from baibai_engine.primitives.numbers import finite_decimal
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 
@@ -28,21 +26,6 @@ _REVENUE_CONCEPTS: tuple[SecRevenueConcept, ...] = (
     "us-gaap:Revenues",
     "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
 )
-
-
-@dataclass(frozen=True)
-class SecCompanyFactsCapture:
-    """Original bytes and a source-qualified immutable receipt reference."""
-
-    receipt_id: str
-    received_at: datetime
-    body_sha256: str
-    body: bytes = field(repr=False)
-
-    @cached_property
-    def _document(self) -> dict[str, object]:
-        """Decode immutable bytes once per capture; filing and cutoff checks stay per use."""
-        return _read_companyfacts(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1083,30 +1066,3 @@ def _object(value: object, label: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError(f"invalid SEC CompanyFacts {label}")
     return value
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate object key")
-    return result
-
-
-def _reject_constant(raw: str) -> object:
-    raise ValueError(f"non-JSON number: {raw}")
-
-
-def _read_companyfacts(capture: SecCompanyFactsCapture) -> dict[str, object]:
-    body: object = capture.body
-    if not isinstance(body, bytes) or sha256(body).hexdigest() != capture.body_sha256:
-        raise ValueError("CompanyFacts body does not match its receipt SHA-256")
-    try:
-        document = json.loads(
-            body.decode("utf-8"),
-            parse_float=Decimal,
-            parse_constant=_reject_constant,
-            object_pairs_hook=_unique_object,
-        )
-    except (ValueError, ArithmeticError) as exc:
-        raise ValueError("invalid SEC CompanyFacts JSON") from exc
-    return _object(document, "document")

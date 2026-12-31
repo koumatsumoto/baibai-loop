@@ -10,7 +10,6 @@ from httpx2 import Headers
 from baibai_engine.data_collection.providers.sec_edgar import SecPeriodicSubmissionMetadata
 from baibai_engine.data_collection.providers.sec_filing_index import SecIndexDocument
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
     SecReportedDuration,
@@ -20,6 +19,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalQuarterInput,
     SecFiscalYearInput,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 
 @dataclass(frozen=True, slots=True)

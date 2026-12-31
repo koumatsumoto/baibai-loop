@@ -9,7 +9,6 @@ from json import dumps, loads
 import pytest
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
     SecReportedDuration,
@@ -28,6 +27,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
     select_sec_fiscal_periods,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _CIK = "0001652044"
 _Q_ACCESSION = "0001652044-26-000030"

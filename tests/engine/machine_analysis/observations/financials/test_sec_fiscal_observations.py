@@ -19,7 +19,6 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 )
 from baibai_engine.machine_analysis.observations.financials import sec_fiscal_observations
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecReportedDuration,
@@ -28,6 +27,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalQuarterInput,
     observe_sec_issuer_financials,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _NVDA = "0001045810"
 _ALPHABET = "0001652044"

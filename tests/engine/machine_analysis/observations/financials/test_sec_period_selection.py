@@ -9,9 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from baibai_engine.machine_analysis.observations.financials import sec_companyfacts
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
     SecReportedDuration,
@@ -32,6 +30,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
     select_sec_fiscal_periods,
 )
+from baibai_engine.primitives import sec_companyfacts
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _CIK = "0000123456"
 _CUTOFF = datetime(2027, 1, 31, 23, tzinfo=UTC)

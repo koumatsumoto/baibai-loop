@@ -12,11 +12,11 @@ import pytest
 
 from baibai_engine.machine_analysis.observations.financials import sec_companyfacts
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     observe_sec_revenue,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _CIK = "0000320193"
 _ORIGINAL = "0000320193-25-000073"

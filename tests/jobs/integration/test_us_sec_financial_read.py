@@ -39,7 +39,6 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.observations.financials import sec_filing_cover
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_periodic_input import (
@@ -50,6 +49,7 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
 from baibai_jobs.integration import us_sec_financial_read as reader
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
@@ -2363,3 +2363,27 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
             replace(direct, reference=exact.reference)
             == exact.operands_by_instrument["us:alpaca:class-c"]
         )
+
+
+def test_shared_issuer_companyfacts_decode_once_per_exact_reopen(target, originals, monkeypatch):
+    store, period, _, cutoff = originals
+    original = period.capture.body.decode("utf-8")
+    expected = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert expected is not None
+    assert expected.sec.by_issuer[sec._CIK].symbols == ("GOOG", "GOOGL")
+    assert set(expected.sec.by_instrument) == {"us:alpaca:class-a", "us:alpaca:class-c"}
+    assert set(expected.operands_by_instrument) == {"us:alpaca:class-c"}
+    loads = json.loads
+    decodes = []
+
+    def measured(body, *args, **kwargs):
+        if body == original or body == period.capture.body:
+            decodes.append(body)
+        return loads(body, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", measured)
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == expected
+    assert len(decodes) == 1
+    # A later invocation re-verifies the exact body, not a cross-issuer or process cache.
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == expected
+    assert len(decodes) == 2

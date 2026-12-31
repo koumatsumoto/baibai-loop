@@ -17,7 +17,6 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     capture_sec_ticker_exchange,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecReportedDuration,
@@ -38,6 +37,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _SESSION = date(2026, 11, 27)
 _CLOSE = datetime(2026, 11, 27, 18, tzinfo=UTC)

@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from contextlib import closing, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import cached_property
@@ -19,6 +19,7 @@ from httpx2 import BaseTransport, Request, Response, StreamError, TransportError
 
 from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _ACCEPT = "application/json"
 _ENCODING = "identity"
@@ -130,6 +131,28 @@ class SecEdgarReceipt:
             ]
         )
         object.__setattr__(self, "receipt_id", f"sec-edgar:{identity}")
+
+    @cached_property
+    def _companyfacts_capture(self) -> SecCompanyFactsCapture:
+        # Retain one decoded document only with this exact Company's original receipt.
+        # Submissions continue to keep only the small label witness when reused.
+        return SecCompanyFactsCapture(
+            self.receipt_id, self.received_at, self.body_sha256, self.body
+        )
+
+    def companyfacts_capture(self) -> SecCompanyFactsCapture:
+        """Return the same verified original, not caller-supplied decoded facts."""
+        if (
+            self.request.endpoint != "companyfacts"
+            or self.state != "received"
+            or type(self.status_code) is not int
+            or self.status_code != 200
+            or self._transfer_failure is not None
+            or self.received_at.utcoffset() is None
+            or _companyfacts_state(self) != "received"
+        ):
+            raise ValueError("invalid SEC CompanyFacts receipt")
+        return self._companyfacts_capture
 
     @cached_property
     def _submission_labels(self) -> _SubmissionLabels:
@@ -325,8 +348,7 @@ def restore_sec_edgar_receipt(
     """Re-validate complete native JSON and the immutable original receipt identity."""
     if received_at.utcoffset() is None or attempt_id.int == 0:
         raise ValueError("invalid saved SEC receipt clock or attempt")
-    state, older = _payload_state(query, _read_payload(body))
-    receipt = SecEdgarReceipt(query, attempt_id, received_at, 200, body, state, older, None)
+    receipt = _complete_json_receipt(query, attempt_id, received_at, 200, body)
     if receipt.state != "received" or receipt.receipt_id != receipt_id:
         raise ValueError("saved SEC receipt differs from the original JSON identity")
     return receipt
@@ -643,19 +665,18 @@ def capture_sec_edgar(
     if isinstance(wire, str):
         return wire
     transfer_failure = wire.transfer_failure
-    state, older = (
-        (transfer_failure, None)
-        if transfer_failure is not None
-        else _payload_state(query, _read_payload(wire.body))
-    )
+    if transfer_failure is None:
+        return _complete_json_receipt(
+            query, attempt_id, wire.received_at, wire.status_code, wire.body
+        )
     return SecEdgarReceipt(
         request=query,
         attempt_id=attempt_id,
         received_at=wire.received_at,
         status_code=wire.status_code,
         body=wire.body,
-        state=state,
-        older_submissions_advertised=older,
+        state=transfer_failure,
+        older_submissions_advertised=None,
         _transfer_failure=transfer_failure,
     )
 
@@ -800,6 +821,30 @@ def _transfer_failure(
     if media is not None and media.split(";", 1)[0].strip().lower() not in response_media:
         return "invalid_response"
     return None
+
+
+def _complete_json_receipt(
+    query: SecEdgarQuery, attempt_id: UUID, received_at: datetime, status_code: int, body: bytes
+) -> SecEdgarReceipt:
+    if query.endpoint == "companyfacts":
+        # The receipt identity is independent of its envelope interpretation. Build
+        # it once so that the verified body belongs to the exact receipt returned.
+        receipt = SecEdgarReceipt(
+            query, attempt_id, received_at, status_code, body, "received", None, None
+        )
+        state = _companyfacts_state(receipt)
+        return receipt if state == "received" else replace(receipt, state=state)
+    state, older = _payload_state(query, _read_payload(body))
+    return SecEdgarReceipt(query, attempt_id, received_at, status_code, body, state, older, None)
+
+
+def _companyfacts_state(receipt: SecEdgarReceipt) -> SecEdgarState:
+    try:
+        document = receipt._companyfacts_capture._document
+    except (ArithmeticError, RecursionError, ValueError):
+        document = None
+    state, _ = _payload_state(receipt.request, document)
+    return state
 
 
 def _read_payload(body: bytes) -> dict[str, object] | None:

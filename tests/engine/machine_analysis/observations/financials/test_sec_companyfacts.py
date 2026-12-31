@@ -9,12 +9,12 @@ from hashlib import sha256
 import pytest
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
     observe_sec_revenue,
 )
+from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 
 _CIK = "0000123456"
 _ACCESSION = "0000999999-26-000001"  # The accession prefix is not the issuer CIK.

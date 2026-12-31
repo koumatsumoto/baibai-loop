@@ -15,7 +15,6 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarReceipt,
     SecPeriodicSubmissionMetadata,
     _capture_sec_response,
-    _read_payload,
 )
 from baibai_engine.primitives.json import canonical_json
 
@@ -130,8 +129,10 @@ def available_sec_companyfacts_accessions(
         or receipt.received_at > cutoff
     ):
         return frozenset()
-    data = _read_payload(receipt.body)
-    facts = data.get("facts") if data else None
+    try:
+        facts = receipt.companyfacts_capture()._document.get("facts")
+    except ValueError:
+        return frozenset()
     seen: set[str] = set()
     if not isinstance(facts, dict):
         return frozenset()
