@@ -149,7 +149,7 @@ def _retain(
     cache = _active(store)
     if cache is not None and key in cache.retained:
         return digest
-    # Only the two callers which will read every selected block immediately opt in.
+    # Only callers which will read every selected block immediately opt in.
     # Without room to carry its checked body the GET would be paid for twice.
     if (
         immediate_full_replay
@@ -204,6 +204,7 @@ def retain_full_day_input(
     *,
     contract: FullDayInputContract,
     immediate_full_replay: bool = False,
+    replay_selection_sha256: str | None = None,
 ) -> dict[str, JsonValue]:
     """月別metadataを共有し、日々の全履歴複写を避ける。
 
@@ -226,6 +227,25 @@ def retain_full_day_input(
         for name in contract.receipt_fields:
             if identity := scope.get(name):
                 block["receipts"][identity] = receipts[identity]
+
+    # Keep one monthly body at a time, including the preview. A matching prior
+    # selection will be fully read to prove reuse or to rebuild; an overlapping
+    # but changed selection need not replay all its months.
+    def root_value(identities: dict[str, str]) -> dict[str, Any]:
+        return _Selection(
+            format=contract.selection_format, start=days[0], end=days[-1], months=identities
+        ).model_dump(mode="json")
+
+    if replay_selection_sha256 is not None and not immediate_full_replay:
+        planned = root_value(
+            {
+                month: hashlib.sha256(canonical_json(block).encode()).hexdigest()
+                for month, block in months.items()
+            }
+        )
+        immediate_full_replay = (
+            hashlib.sha256(canonical_json(planned).encode()).hexdigest() == replay_selection_sha256
+        )
     with tempfile.TemporaryDirectory(prefix=".full-day-input-") as temporary:
         directory = Path(temporary)
         identities = {
@@ -239,13 +259,10 @@ def retain_full_day_input(
             )
             for month, block in months.items()
         }
-        root = _Selection(
-            format=contract.selection_format, start=days[0], end=days[-1], months=identities
-        )
         digest = _retain(
             store,
             "selections",
-            root.model_dump(mode="json"),
+            root_value(identities),
             directory,
             contract,
             immediate_full_replay=immediate_full_replay,

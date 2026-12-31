@@ -23,8 +23,12 @@ from baibai_engine.machine_analysis.generation.full_day_inputs import (
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import ObjectStore
+from baibai_engine.storage.snapshots.models import DatasetManifest
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.integration.native_projection_cache import require_current_saved_projection
+from baibai_jobs.integration.native_projection_cache import (
+    projection_selection_sha256,
+    require_current_saved_projection,
+)
 
 
 def calendar_days(start: date, end: date) -> tuple[date, ...]:
@@ -47,6 +51,7 @@ class TradingActivitySelection:
         head_sha256: str,
         days: tuple[date, ...],
         evaluated_at: datetime,
+        previous: DatasetManifest | None = None,
     ) -> tuple[dict[str, JsonValue], dict[str, Any]]:
         """Keep raw coverage separate from projection quality, including valid empty days."""
         scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
@@ -77,6 +82,7 @@ class TradingActivitySelection:
                 "summary": summary,
             },
             contract=self.contract,
+            replay_selection_sha256=projection_selection_sha256(previous, namespace=self.namespace),
         )
         return descriptor, scopes
 
