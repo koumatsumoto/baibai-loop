@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import ReadTimeoutError
 from compression import zstd
-from httpx2 import Request
+from httpx2 import MockTransport, Request
 from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.helpers.alpaca_assets import asset as _asset
@@ -73,6 +73,26 @@ from baibai_jobs.integration.us_split_current import (
 from baibai_jobs.integration.us_split_wire import decode_wire
 
 _CONTACT = "system@baibai-loop.dev"
+
+
+def _use_native_sec_source(monkeypatch):
+    def source(store, config, transport, *, clock):
+        assert isinstance(transport, MockTransport)
+        # The CLI fixture fixes or explicitly advances the evidence clock.
+        # Advance only the pacer's own clock here instead of waiting on wall time.
+        # The source/budget tests separately advance both clocks to verify real delays.
+        elapsed = 0.0
+
+        def wait(seconds):
+            nonlocal elapsed
+            assert seconds >= 0
+            elapsed += seconds
+
+        return USSecDailySource(
+            store, config, transport, clock=clock, wait=wait, monotonic_clock=lambda: elapsed
+        )
+
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", source)
 
 
 @pytest.fixture
@@ -149,7 +169,7 @@ def test_sec_cli_uses_current_targets_without_changing_the_prior_sip_close(
 def test_monday_sec_queries_only_the_latest_received_roster(
     run, monkeypatch, assets_status, add_issuer, expected
 ):
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     symbols = {1: "FIRST", 2: "SECOND"}
     requests = []
 
@@ -367,7 +387,7 @@ def test_missing_raw_close_leaves_remaining_time_for_new_identity(run, configure
     [(1, 401), (1, 403), (1, 429), (2, 403), (1, None), (1, 404), (2, 503)],
 )
 def test_sec_phases_do_not_repeat_a_storage_rejection(run, monkeypatch, failed_at, status):
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     reads = 0
 
     def reject_checkpoint(store):
@@ -485,7 +505,7 @@ def _seed_received_sec_archive(store):
 
 @pytest.mark.parametrize("status", [401, 403, 429])
 def test_original_put_server_error_does_not_hide_rejected_readback(run, monkeypatch, status):
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     archive, original_ops, later_checkpoint_reads = [], [], []
 
     def seed(store):
@@ -541,7 +561,7 @@ def test_original_put_server_error_does_not_hide_rejected_readback(run, monkeypa
 
 @pytest.mark.parametrize("status", [401, 403, 429, 503])
 def test_prepared_ack_readback_controls_remaining_identity_traffic(run, monkeypatch, status):
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     archive, operations, identity_reads = [], [], []
 
     def seed(store):
@@ -607,7 +627,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     # No hand-authored preparation or L2 fixture: current targets, native
     # split, EDGAR archives, CompanyFacts and packet all travel their owners.
     monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     clock = [_MON_ORIGIN]
     archive = []
     busy = injected in {"busy_filings", "busy_first_manual"}
@@ -819,7 +839,7 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
         return archive[0].request(request)
 
     options = {} if saved_periods else {"capture_sec_identity": lambda *_, **__: "checked"}
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     code, first, _, store = run(
         assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
         bars_reply=lambda request, _: _whole(request, _payload(("GOOG",))),
@@ -959,7 +979,7 @@ def test_manual_private_latest_request_is_only_a_named_sec_source(
         "_prepare_sec_financial",
     ):
         monkeypatch.setattr(us_market_daily, name, forbidden)
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     body = canonical_json(
         {
             "nonce": "12345678-abcd-4123-8abc-1234567890ab",
@@ -1155,7 +1175,7 @@ def test_manual_saved_prepare_replays_only_exact_retained_inputs(
     run, monkeypatch, capsys, case, expected
 ):
     # The ordinary default first acquires the real-shaped native originals and split.
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     archive = []
     code, report, _, store = run(
         assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
@@ -1322,7 +1342,7 @@ def test_manual_saved_sec_scope_advances_only_the_exact_saved_identity(run, monk
     ):
         monkeypatch.setattr(us_market_daily, name, forbidden)
     monkeypatch.delenv("SEC_RESEARCH_REQUEST", raising=False)
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    _use_native_sec_source(monkeypatch)
     archive = []
     before = {}
 
