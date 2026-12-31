@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 import pytest
 from tests.helpers.financial_documents import document
@@ -23,6 +24,7 @@ from baibai_engine.machine_analysis.observations.financials.forecast_pdf import 
     ForecastBound,
     ForecastPdfEvidence,
     extract_forecast_pages,
+    extract_forecast_pdf,
 )
 
 ASOF = date(2026, 12, 24)
@@ -333,7 +335,7 @@ def test_company_model_keeps_forecast_scope_and_unchanged_growth_technical():
     assert payload["forecast_pdf_evidence"] == [item.model_dump(mode="json")]
     assert payload["earnings_forecast_source"]["status"] == "range"
     assert payload["per_forward"] is None
-    assert "issuer-forecast-pdf-v3" in new["company_financials"].calculation_revision
+    assert "issuer-forecast-pdf-v4" in new["company_financials"].calculation_revision
     future = item.model_copy(update={"published_on": date(2026, 12, 25)})
     assert generate([future]) == old
     with pytest.raises(ValueError, match="different ticker"):
@@ -682,3 +684,195 @@ def test_valid_title_preserves_explicit_nonpoint_annual_evidence(note, state):
     item = extract_forecast_pages(evidence(), [JP_HEADER + note])
     assert item.kind == state
     assert item.period_end == END
+
+
+# 7812 20261112576678 SHA47cbf52d921638608b756b427a7a4d0d3cc2d2444e9932c63e311a576d4b9854.
+# The real first page is stored table-first, title-last, with this spatial order.
+# A compact visitor fixture avoids bundling an entire issuer PDF with the tests.
+class _ReorderedPage:
+    rotation = 0
+    cropbox = (0, 0, 595, 842)
+
+    def __init__(self, case):
+        self.visits = 0
+        cover, title = JP_HEADER.split("3.", 1)
+        cover += (
+            "2.配当の状況\n直近に公表されている配当予想からの修正の有無:有\n"
+            + _EPS_PLAN
+            + "2027年6月期(予想)の1株当たり期末配当金については、"
+            "株式分割の影響を考慮した金額を記載し、年間配当金合計は「－」として記載しております。"
+            "なお、株式分割の影響を考慮しない場合の期末配当金の金額は48円00銭、"
+            "年間配当金合計の金額は96円00銭となります。\n"
+        )
+        self.heading = ("3." + title, 54, 184)
+        labels = (
+            ("売上高", 171, 151),
+            (" 営業利益", 248, 151),
+            (" 経常利益", 328, 151),
+            (" 親会社株主に帰属する当期純利益", 391, 156),
+            (" 1株当たり当期純利益\n", 481, 156),
+        )
+        unit_x = (157, 211, 238, 292, 319, 373, 400, 453, 512)
+        units = tuple(
+            (label, x, 134)
+            for label, x in zip(
+                ("百万円", " %", " 百万円", " %", " 百万円", " %", " 百万円", " %", " 円 銭\n"),
+                unit_x,
+                strict=True,
+            )
+        )
+        row = tuple(
+            (label, x, 124)
+            for label, x in zip(
+                (
+                    "通期",
+                    " 19,304",
+                    " 5.6",
+                    " 1,509",
+                    " 12.4",
+                    " 1,469",
+                    " △3.6",
+                    " 933",
+                    " △5.0",
+                    " 157.39\n",
+                ),
+                (91, 157, 207, 243, 283, 323, 359, 413, 440, 507),
+                strict=True,
+            )
+        )
+        table = [*labels, *units, *row]
+        if case == "foreign_above_title":
+            table = [(text, x, y + 100) for text, x, y in table]
+        elif case == "misaligned_units":
+            table[5] = (table[5][0], 260, 134)
+        elif case == "malformed_cell":
+            table[-1] = (" 1,57.39\n", 507, 124)
+        elif case == "duplicate_row":
+            table.extend(row)
+        self.fragments = [(cover, 54, 720), ("(%表示は、対前期増減率)\n", 422, 171)]
+        self.fragments.extend(table)
+        if case == "foreign_section":
+            self.fragments.append(("2.別の予想表\n", 54, 160))
+        elif case == "moved_withdrawal":
+            self.fragments.append(("通期業績予想を取り下げることといたします。\n", 54, 105))
+        elif case == "second_header":
+            self.fragments.extend((*labels, *units))
+        heading = self.heading
+        if case == "wrong_year":
+            heading = (heading[0].replace("2027年6月期", "2026年6月期"), *heading[1:])
+        self.fragments.append(heading)
+        note = "(注)直近に公表されている業績予想からの修正の有無:無\n"
+        if case == "next_page":
+            note += "予想は次頁。\n"
+        elif case == "wrong_note":
+            note = "(注)別の参考値\n"
+        elif case == "withdrawn":
+            note += "通期業績予想を取り下げることといたします。\n"
+        elif case == "not_disclosed":
+            note += "連結業績予想は開示しておりません。\n"
+        self.fragments.extend(((note, 54, 111), (_EPS_PLAN + _EPS_NOTE, 68, 96)))
+        if case == "rotated":
+            self.rotation = 90
+        if case == "malformed_cropbox":
+            self.cropbox = None
+        if case == "wrong_issuer":
+            self.fragments[0] = (cover.replace("9999", "9998"), 54, 720)
+        self.case = case
+
+    def extract_text(self, *, visitor_text=None):
+        if visitor_text is not None:
+            self.visits += 1
+            if self.case == "missing_positions":
+                return "".join(text for text, _, _ in self.fragments)
+            if self.case == "visitor_error":
+                raise ValueError("position unavailable")
+            if self.case == "visitor_type_error":
+                raise TypeError("position unavailable")
+            for i, (text, x, y) in enumerate(self.fragments):
+                cm = [1, 0, 0, -1, 54, 200] if 2 <= i <= 25 else [1, 0, 0, 1, 0, 0]
+                if i == 2 and self.case == "nonfinite":
+                    x = float("nan")
+                if i == 2 and self.case == "sheared":
+                    cm[1] = 1
+                if i == 2 and self.case == "mismatched_stream":
+                    text = "異なる文字"
+                tm = [1, 0, 0, -1, x - 54, 200 - y] if 2 <= i <= 25 else [1, 0, 0, 1, x, y]
+                visitor_text(text, cm, tm, None, 9)
+        return "".join(text for text, _, _ in self.fragments)
+
+
+@pytest.mark.parametrize(
+    ("case", "state", "visits"),
+    [
+        ("actual_geometry", "point", 1),
+        ("foreign_above_title", None, 1),
+        ("foreign_section", None, 1),
+        ("misaligned_units", None, 1),
+        ("moved_withdrawal", None, 1),
+        ("second_header", None, 0),
+        ("malformed_cell", None, 0),
+        ("duplicate_row", None, 0),
+        ("wrong_year", None, 0),
+        ("wrong_issuer", None, 0),
+        ("next_page", None, 0),
+        ("wrong_note", None, 1),
+        ("rotated", None, 0),
+        ("nonfinite", None, 1),
+        ("sheared", None, 1),
+        ("mismatched_stream", None, 1),
+        ("missing_positions", None, 1),
+        ("visitor_error", None, 1),
+        ("visitor_type_error", None, 1),
+        ("malformed_cropbox", None, 0),
+        ("withdrawn", "withdrawn", 0),
+        ("not_disclosed", "not_disclosed", 0),
+    ],
+)
+def test_annual_pdf_reordered_table_requires_native_physical_evidence(
+    monkeypatch, case, state, visits
+):
+    page = _ReorderedPage(case)
+    monkeypatch.setattr("pypdf.PdfReader", lambda _: SimpleNamespace(pages=[page]))
+    item = extract_forecast_pdf(
+        content=b"%PDF-fixture",
+        source_url="https://www2.jpx.co.jp/disc/99990/140120261112576678.pdf",
+        received_at=datetime(2026, 12, 24, tzinfo=UTC),
+        bundle_id="bundle",
+        resource_name="forecast:20261112576678",
+    )
+    assert item.kind == state
+    assert page.visits == visits
+    if case in {
+        "actual_geometry",
+        "visitor_error",
+        "visitor_type_error",
+        "malformed_cropbox",
+        "missing_positions",
+        "mismatched_stream",
+    }:
+        assert item.dividend_split_basis
+        assert item.dividend_split_basis.annual_before_split_yen == 96
+    if state == "point":
+        assert [bound.lower for bound in item.bounds] == [19304, 1509, 1469, 933, 157.39]
+        assert item.eps_split_basis
+        assert item.eps_split_basis.before_eps_yen == 314.77
+        assert item.eps_split_basis.after_eps_yen == 157.39
+        # The identical text alone is not proof of a table belonging to that heading.
+        assert extract_forecast_pages(evidence(), [page.extract_text()]).kind is None
+    else:
+        assert not item.bounds
+
+
+def test_native_correctly_ordered_annual_table_does_not_read_positions(monkeypatch):
+    page = _ReorderedPage("actual_geometry")
+    page.fragments.insert(1, page.fragments.pop(page.fragments.index(page.heading)))
+    monkeypatch.setattr("pypdf.PdfReader", lambda _: SimpleNamespace(pages=[page]))
+    item = extract_forecast_pdf(
+        content=b"%PDF-fixture",
+        source_url="https://www2.jpx.co.jp/disc/99990/140120261112576678.pdf",
+        received_at=datetime(2026, 12, 24, tzinfo=UTC),
+        bundle_id="bundle",
+        resource_name="forecast:20261112576678",
+    )
+    assert item.kind == "point"
+    assert page.visits == 0
