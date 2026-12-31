@@ -1188,16 +1188,31 @@ def test_named_cash_views_never_borrow_other_filing_clocks_or_rejection(tmp_path
             -5_861_000_000,
             True,
         ),
+        # 4242: S100ZEN7 interim, consolidated cash after total equipment acquisition
+        # turns negative after an actual distribution to noncontrolling owners.
+        ("interim", "consolidated", 1_385_000_000, None, None, 678_000_000, -772_000_000, True),
+        # 1951: S100ZCIM interim, strictly positive after the actual distribution.
+        (
+            "interim",
+            "consolidated",
+            50_857_000_000,
+            3_225_000_000,
+            1_491_000_000,
+            4_716_000_000,
+            -152_000_000,
+            True,
+        ),
         # 9543: S100YUT7 interim, only combined acquisition payments observed.
         ("interim", "consolidated", 5_891_000_000, None, None, 5_631_000_000, -535_000_000, True),
         ("interim", "consolidated", 20, 4, None, None, 0, True),
+        ("interim", "consolidated", 20, 4, None, None, -5, True),
         ("annual", "consolidated", 20, 4, 3, 7, None, False),
         ("annual", "consolidated", 20, 4, 3, 7, 1, False),
         ("annual", "consolidated", 20, 4, 3, 7, False, False),
         ("annual", "non_consolidated", 20, 4, 3, 7, -5, False),
     ],
 )
-def test_named_cash_views_retain_reported_nci_dividend_without_changing_subtotals(
+def test_named_cash_views_retain_reported_nci_dividend_and_separate_subtotal(
     tmp_path, capsys, period, scope, ocf, ppe, intangible, capex, nci, observed
 ):
     financial = {
@@ -1241,4 +1256,11 @@ def test_named_cash_views_retain_reported_nci_dividend_without_changing_subtotal
                 note["operating_cash_flow_after_ppe_intangible_and_lease_repayments"]
                 == ocf - capex - 1
             )
-        assert not any("after_nci" in name for name in note)
+        subtotal = "operating_cash_flow_after_ppe_intangible_and_nci_dividends"
+        eligible = observed and nci < 0 and capex is not None
+        assert (subtotal in note) is eligible
+        if eligible:
+            assert note[subtotal] == ocf - capex + nci  # separate from lease; never subtract twice
+            assert "親会社普通株主への帰属額や将来の支払額ではない" in note["interpretation"]
+            if "cash_flow_warning" in view:
+                assert subtotal in view["cash_flow_warning"]["affected_amounts"]

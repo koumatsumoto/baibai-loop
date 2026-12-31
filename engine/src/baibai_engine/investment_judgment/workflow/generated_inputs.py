@@ -32,6 +32,7 @@ from baibai_engine.primitives.time import JST
 
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
 _AFTER_REPORTED_LEASE = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
+_AFTER_CAPEX_AND_NCI = "operating_cash_flow_after_ppe_intangible_and_nci_dividends"
 _AFTER_PPE_REPORTED_LEASE = "operating_cash_flow_after_ppe_and_lease_repayments"
 _AFTER_INTANGIBLE = "operating_cash_flow_after_intangible"
 _AFTER_INTANGIBLE_REPORTED_LEASE = "operating_cash_flow_after_intangible_and_lease_repayments"
@@ -823,6 +824,21 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         and cast(float, capex) >= 0
         and after_capex == cast(float, ocf) - cast(float, capex)
     )
+    nci_cash: dict[str, float] = {}
+    if (
+        aggregate_valid
+        and "financing_noncontrolling_dividends_cash_effect" in basis
+        and cast(float, nci) < 0
+    ):
+        after_nci = cast(float, after_capex) + cast(float, nci)
+        if isfinite(after_nci):
+            nci_cash[_AFTER_CAPEX_AND_NCI] = after_nci
+            period_note = period_note.replace(
+                "以下の部分額には未控除", "設備・リース返済控除後の額には未控除"
+            ) + (
+                "設備控除後の額から非支配株主への配当実支払も控除した別の部分額を示す。"
+                "この額にはリース・借入金・社債の元本返済を含めない。"
+            )
     components_explain_total = aggregate_valid and (
         (type(ppe) is int or (type(ppe) is float and isfinite(ppe)))
         and (type(intangible) is int or (type(intangible) is float and isfinite(intangible)))
@@ -847,6 +863,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
                 "capex_ppe_and_intangible_reported": capex,
                 _AFTER_PPE_AND_INTANGIBLE: after_capex,
                 **lease,
+                **nci_cash,
                 **timing,
                 "interpretation": (
                     f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
@@ -934,6 +951,7 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
             measures += "と、財務CFに別掲のリース返済後の額"
             excluded = "借入金・社債の元本は含めない。"
         result.update(lease)
+        result.update(nci_cash)
         result.update(timing)
         result.update(
             {
@@ -1007,6 +1025,7 @@ def _reported_cash_flow_notes(
                         _AFTER_INTANGIBLE_REPORTED_LEASE,
                         _AFTER_PPE_AND_INTANGIBLE,
                         _AFTER_REPORTED_LEASE,
+                        _AFTER_CAPEX_AND_NCI,
                         _AFTER_CAPEX_EXCLUDING_THREE_WC,
                         _AFTER_PPE_EXCLUDING_THREE_WC,
                         _AFTER_CAPEX_EXCLUDING_CONSTRUCTION_WC,
