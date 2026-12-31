@@ -44,39 +44,61 @@ class DbLedgerSource:
         self._market_path = market_db_path
         self._listing = listing
 
-    def _document(self) -> PortfolioLedgerDocument | None:
+    @staticmethod
+    def read_document(path: Path) -> PortfolioLedgerDocument | None:
         def load() -> PortfolioLedgerDocument | None:
-            with closing(connect_read_only(self._path)) as connection:
+            with closing(connect_read_only(path)) as connection:
                 connection.execute("BEGIN")
                 return load_ledger_document(connection)
 
-        return read_store_if_written(self._path, load)
+        return read_store_if_written(path, load)
 
     def snapshot(self, *, now: datetime) -> PortfolioRead | None:
-        document = self._document()
+        return self.snapshot_document(
+            self.read_document(self._path),
+            now=now,
+            market_db_path=self._market_path,
+            listing=self._listing,
+        )
+
+    @staticmethod
+    def snapshot_document(
+        document: PortfolioLedgerDocument | None,
+        *,
+        now: datetime,
+        market_db_path: Path | None,
+        listing: CurrentListingSection | None = None,
+        market_connection: sqlite3.Connection | None = None,
+    ) -> PortfolioRead | None:
+        """One replay/valuation owner for full local and fixed scoped market reads."""
         if document is None:
             return None
         state = replay_events_through(document.events, now, include_executions=True)
+        if market_db_path is None:
+            return PortfolioRead(
+                summarize_portfolio(document, state, {}), executions=state.executions
+            )
         unresolved = frozenset[str]()
         unresolved_open = frozenset[str]()
         try:
             with ExitStack() as reads:
-                connection = None
+                connection = market_connection
                 basis = None
-                if state.executions and self._market_path.exists():
-                    connection = reads.enter_context(closing(connect_market(self._market_path)))
-                    connection.execute("BEGIN")
+                if state.executions and (connection is not None or market_db_path.exists()):
+                    if connection is None:
+                        connection = reads.enter_context(closing(connect_market(market_db_path)))
+                        connection.execute("BEGIN")
                     basis = read_holding_basis(document, now=now, connection=connection)
                     unresolved = basis.unresolved_sale_ids
                     unresolved_open = basis.unresolved_open_tickers
                 snapshot = current_portfolio(
                     document,
-                    sqlite_path=self._market_path,
+                    sqlite_path=market_db_path,
                     now=now,
                     state=state,
                     connection=connection,
                     basis=basis,
-                    listing=self._listing,
+                    listing=listing,
                 )
         except UnresolvedHoldingQuantityError as error:
             snapshot = replace(

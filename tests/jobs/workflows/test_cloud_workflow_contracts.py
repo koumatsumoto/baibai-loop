@@ -179,7 +179,8 @@ def test_every_setup_uv_step_resolves_one_exact_root_version() -> None:
 def test_retained_web_reads_only_portfolio_sources_after_core_persistence():
     steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
     commands = "\n".join(str(step.get("run", "")) for step in steps)
-    assert "pull-portfolio-market" in commands
+    assert "baibai_jobs.publication.portfolio_current" in commands
+    assert "pull-portfolio-market" not in commands
     assert "pull-app" in commands
     assert "r2_transfer.sh pull-market" not in commands
     assert "hydrate-portfolio" not in commands
@@ -227,36 +228,29 @@ def test_shared_transfer_callers_pass_the_acquired_publication_handle():
 def test_materialize_keeps_verified_application_independent_of_market_failure():
     steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
     by_id = {step.get("id"): step for step in steps}
-    app, market, pin, materialize = (
-        by_id[name] for name in ("pull-app", "market", "listing-master", "materialize")
-    )
+    app, materialize = (by_id[name] for name in ("pull-app", "materialize"))
     upload = next(step for step in steps if step.get("name") == "Upload serving objects")
-    ordered = [steps.index(step) for step in (app, market, pin, materialize, upload)]
-    assert ordered == sorted(ordered)
-    assert pin["if"] == "${{ steps.market.outcome == 'success' }}"
-    assert "continue-on-error" not in pin
-    assert pin["env"]["R2_STOP_ON_REJECTION"] == "1"
-    assert (
-        sum(
-            "baibai_jobs.integration.listing_master_current --output" in step.get("run", "")
-            for step in steps
-        )
-        == 1
+    failure = next(
+        step
+        for step in steps
+        if step.get("name") == "Report retained portfolio market read failure"
     )
-    assert '--output "$RUNNER_TEMP/current-listing-master.json"' in pin["run"]
+    ordered = [
+        steps.index(step) for step in (app, materialize, upload, failure, by_id["lease-release"])
+    ]
+    assert ordered == sorted(ordered)
     assert "jobs/scripts/r2_transfer.sh pull-app" in app["run"]
-    assert market["run"].splitlines() == ["jobs/scripts/r2_transfer.sh pull-portfolio-market"]
-    assert "continue-on-error" not in market
     assert materialize["if"] == (
         "${{ !cancelled() && steps.lease-acquire.outputs.acquired == 'true' "
-        "&& steps.pull-app.outcome == 'success' "
-        "&& (steps.market.outcome != 'success' || steps.listing-master.outcome == 'success') }}"
+        "&& steps.pull-app.outcome == 'success' }}"
     )
-    assert materialize["env"]["MARKET_OUTCOME"] == "${{ steps.market.outcome }}"
-    assert materialize["env"]["LISTING_MASTER_AVAILABLE"] == (
-        "${{ steps.listing-master.outputs.available }}"
+    assert "continue-on-error" not in materialize
+    assert "baibai_jobs.publication.portfolio_current" in materialize["run"]
+    assert (
+        failure["if"]
+        == "${{ !cancelled() && steps.materialize.outputs.market_outcome == 'failure' }}"
     )
-    assert "R2_SECRET_ACCESS_KEY" not in materialize["env"]
+    assert failure["run"].strip() == "exit 1"
     current_revision = by_id["current-revision"]
     assert upload["env"]["GH_TOKEN"] == current_revision["env"]["GH_TOKEN"] == "${{ github.token }}"
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
@@ -337,110 +331,42 @@ def test_materialize_rechecks_main_at_transfer_start(tmp_path, advanced):
     assert result.returncode == (1 if advanced else 0)
 
 
-@pytest.mark.parametrize("pin_exit", [0, 1, 3, 41])
-def test_standalone_view_publish_marks_only_known_listing_gap_optional(tmp_path, pin_exit):
+@pytest.mark.parametrize("materialize_exit", [0, 1, 3, 41])
+def test_standalone_operation_marks_only_completed_app_fallback_uploadable(
+    tmp_path, materialize_exit
+):
     steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
-    pin = next(step for step in steps if step.get("id") == "listing-master")
+    step = next(step for step in steps if step.get("id") == "materialize")
     output = tmp_path / "step-output"
     stubs = """
 uv() {
-    [[ "$*" == "run python -m baibai_jobs.integration.listing_master_current --output $RUNNER_TEMP/current-listing-master.json" ]] || return 98
-    return "$PIN_EXIT"
+    [[ "$*" == "run python -m baibai_jobs.publication.portfolio_current --output-dir $RUNNER_TEMP/serving --scratch $RUNNER_TEMP" ]] || return 98
+    echo "synthetic-private-diagnostic"
+    return "$MATERIALIZE_EXIT"
 }
 """
     result = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", stubs + pin["run"]],
+        ["bash", "-euo", "pipefail", "-c", stubs + step["run"]],
         cwd=tmp_path,
         env={
             **os.environ,
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_OUTPUT": str(output),
-            "PIN_EXIT": str(pin_exit),
+            "MATERIALIZE_EXIT": str(materialize_exit),
         },
         check=False,
         capture_output=True,
         text=True,
     )
-    assert result.returncode == (0 if pin_exit == 3 else pin_exit)
-    assert ("::warning::" in result.stdout) == (pin_exit == 3)
-    if pin_exit in (0, 3):
-        assert output.read_text() == ("available=true\n" if pin_exit == 0 else "available=false\n")
+    assert result.returncode == (0 if materialize_exit == 3 else materialize_exit)
+    assert result.stdout == result.stderr == ""
+    assert (tmp_path / "materialize-private.log").read_text() == "synthetic-private-diagnostic\n"
+    if materialize_exit in (0, 3):
+        assert output.read_text() == (
+            "market_outcome=success\n" if materialize_exit == 0 else "market_outcome=failure\n"
+        )
     else:
         assert not output.exists()
-
-
-@pytest.mark.parametrize(
-    ("market_outcome", "market_present", "listing_available"),
-    [
-        ("success", True, "true"),
-        ("success", True, "false"),
-        ("failure", True, ""),
-        ("failure", False, ""),
-    ],
-)
-def test_materialize_excludes_unverified_market_copies_but_keeps_application(
-    tmp_path, market_outcome, market_present, listing_available
-):
-    steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
-    materialize = next(step for step in steps if step.get("id") == "materialize")
-    app = tmp_path / "stores/application/baibai.sqlite"
-    app.parent.mkdir(parents=True)
-    app.write_bytes(b"verified application")
-    market = tmp_path / "stores/market/market.sqlite"
-    if market_present:
-        market.parent.mkdir(parents=True)
-        market.write_bytes(b"downloaded market")
-    binary = tmp_path / "bin"
-    binary.mkdir()
-    uv = binary / "uv"
-    (tmp_path / "current-listing-master.json").write_bytes(b"would be unsafe after a failed pin")
-    uv.write_text(
-        """#!/bin/sh
-set -eu
-if test -f stores/market/market.sqlite; then echo market-present; else echo market-absent; fi
-test "$1" = run && test "$2" = python && test "$3" = -m
-test "$4" = baibai_web.materialize && test "$5" = --output-dir
-test "$6" = "$RUNNER_TEMP/serving"
-shift 6
-if test "$LISTING_MASTER_AVAILABLE" = true; then
-    test "$1" = --current-listing-master
-    test "$2" = "$RUNNER_TEMP/current-listing-master.json"
-    test -f "$2"
-    echo listing-pinned
-else
-    test "$#" = 0
-    echo listing-unavailable
-fi
-"""
-    )
-    uv.chmod(0o755)
-
-    result = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", materialize["run"]],
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-            "RUNNER_TEMP": str(tmp_path),
-            "MARKET_OUTCOME": market_outcome,
-            "LISTING_MASTER_AVAILABLE": listing_available,
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0
-    verified = market_outcome == "success"
-    assert result.stdout == ""
-    assert (tmp_path / "materialize-private.log").read_text().splitlines() == [
-        "market-present" if verified else "market-absent",
-        "listing-pinned" if listing_available == "true" else "listing-unavailable",
-    ]
-    assert app.read_bytes() == b"verified application"
-    if market_present:
-        retained = market if verified else tmp_path / "unverified-market/market.sqlite"
-        assert retained.read_bytes() == b"downloaded market"
 
 
 def test_standalone_materialize_job_runs_only_on_main() -> None:
@@ -457,18 +383,14 @@ def test_manual_display_uses_only_current_and_preserves_transfer_outcome(tmp_pat
     steps = _steps(workflow, "materialize")
     assert "machine_bundle" not in str(steps)
     by_id = {step.get("id", step.get("name")): step for step in steps}
-    assert steps.index(by_id["lease-acquire"]) < steps.index(by_id["market"])
+    assert steps.index(by_id["lease-acquire"]) < steps.index(by_id["materialize"])
     scripts = tmp_path / "jobs/scripts"
     scripts.mkdir(parents=True)
     transfer = scripts / "r2_transfer.sh"
     transfer.write_text(f'#!/bin/sh\nprintf "%s\n" "$@" >> calls\nexit {transfer_exit}\n')
     transfer.chmod(0o755)
     for id_, expected in (
-        ("market", ["pull-portfolio-market"]),
-        (
-            "Upload serving objects",
-            ["upload-portfolio-views", str(tmp_path / "serving")],
-        ),
+        ("Upload serving objects", ["upload-portfolio-views", str(tmp_path / "serving")]),
     ):
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", by_id[id_]["run"]],

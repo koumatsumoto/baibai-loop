@@ -64,63 +64,26 @@ jobs:
           umask 077
           jobs/scripts/r2_transfer.sh pull-app > "$RUNNER_TEMP/materialize-pull-app-private.log" 2>&1
 
-      # Market data enriches application facts; hydrate only its display inputs.
-      # Keep acquisition failure visible while still publishing independent portfolio views.
-      - name: Pull market store and hydrate portfolio inputs from its lake release
-        id: market
-        env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          jobs/scripts/r2_transfer.sh pull-portfolio-market
-
-      # Only verified Market supplies the calendar used to read the current Japanese names.
-      # A missing optional roster is a warning, not a failed serving run.
-      - name: Pin the current listing master
-        id: listing-master
-        if: ${{ steps.market.outcome == 'success' }}
-        env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_STOP_ON_REJECTION: '1'
-        run: |
-          umask 077
-          status=0
-          uv run python -m baibai_jobs.integration.listing_master_current --output "$RUNNER_TEMP/current-listing-master.json" || status=$?
-          case "$status" in
-            0) echo "available=true" >> "$GITHUB_OUTPUT" ;;
-            3)
-              echo "::warning::Current listing master unavailable; using ticker labels for verified application views."
-              echo "available=false" >> "$GITHUB_OUTPUT"
-              ;;
-            *) exit "$status" ;;
-          esac
-
-      # Market hydration can fall back to App-only. After verified hydration,
-      # a failed pin is not the optional absence already handled by exit 3.
+      # The fixed Market and App clock stay in one operation; only rows needed by
+      # this portfolio are read. A failed Market still permits App-only output.
       - name: Materialize read models
         id: materialize
         if: >-
           ${{ !cancelled() && steps.lease-acquire.outputs.acquired == 'true'
-          && steps.pull-app.outcome == 'success'
-          && (steps.market.outcome != 'success' || steps.listing-master.outcome == 'success') }}
+          && steps.pull-app.outcome == 'success' }}
         env:
-          MARKET_OUTCOME: ${{ steps.market.outcome }}
-          LISTING_MASTER_AVAILABLE: ${{ steps.listing-master.outputs.available }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           umask 077
-          {
-            if [[ "$MARKET_OUTCOME" != "success" && -d stores/market ]]; then
-              mv stores/market "$RUNNER_TEMP/unverified-market"
-            fi
-            args=(--output-dir "$RUNNER_TEMP/serving")
-            if [[ "${LISTING_MASTER_AVAILABLE:-false}" == true ]]; then
-              args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
-            fi
-            uv run python -m baibai_web.materialize "${args[@]}"
-          } > "$RUNNER_TEMP/materialize-private.log" 2>&1
+          code=0
+          uv run python -m baibai_jobs.publication.portfolio_current --output-dir "$RUNNER_TEMP/serving" --scratch "$RUNNER_TEMP" > "$RUNNER_TEMP/materialize-private.log" 2>&1 || code=$?
+          case "$code" in
+            0) echo "market_outcome=success" >> "$GITHUB_OUTPUT" ;;
+            3) echo "market_outcome=failure" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
 
       - name: Upload serving objects
         if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
@@ -133,6 +96,10 @@ jobs:
         run: |
           umask 077
           jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" > "$RUNNER_TEMP/materialize-upload-private.log" 2>&1
+
+      - name: Report retained portfolio market read failure
+        if: ${{ !cancelled() && steps.materialize.outputs.market_outcome == 'failure' }}
+        run: exit 1
 
       - name: Release publication lease
         id: lease-release

@@ -306,7 +306,17 @@ def prefetching_hydration_cache(
     one run whichever cache served it.
     """
 
-    if bucket is None:
+    objects = hydration_order(release, dataset_names) if bucket is not None else ()
+    with prefetching_object_cache(cache, objects=objects, bucket=bucket) as prefetched:
+        yield prefetched
+
+
+@contextmanager
+def prefetching_object_cache(
+    cache: LakeObjectCache, *, objects: Sequence[LakeObject], bucket: str | None
+) -> Iterator[LakeObjectCache]:
+    """Use the same bounded prefetch for an already fixed subset of objects."""
+    if bucket is None or not objects:
         yield cache
         return
     credentials = R2ReadCredentials.from_env(bucket=bucket)
@@ -318,7 +328,7 @@ def prefetching_hydration_cache(
 
     source = PrefetchingSource(
         base=cache.source,
-        objects=hydration_order(release, dataset_names),
+        objects=objects,
         source_factory=worker_source,
         mirror=cache.root,
     )
