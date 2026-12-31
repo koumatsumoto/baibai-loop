@@ -1,9 +1,10 @@
 """The existing SEC source settles a bounded queue from immutable original responses."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from json import loads
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -632,6 +633,280 @@ def test_full_daily_queue_leaves_one_cold_inspection_and_deferred_filing_in_orde
     assert resumed.outcomes == {(_CIK, _ACC_B): "ready"}
     assert resumed.checkpoint.checkpoint.pending == ()
     assert store.get_keys.count(cold_key) == before + 1
+
+
+@pytest.mark.parametrize("exact_listing", [False, True])
+@pytest.mark.parametrize("case", ["new", "same", "changed-empty", "partial", "queued"])
+def test_returning_issuer_reopens_only_new_submissions_after_empty_inspection(
+    monkeypatch, exact_listing, case
+):
+    # Native roster+catalog+stored receipts, not a manually supplied cold plan.
+    # The same issuer's first filing arrives while it is outside scope.
+    old_day = date(2026, 11, 24)
+    absent_day = date(2026, 11, 27)
+    return_day = date(2026, 11, 30)
+    initial_index = date(2026, 11, 23)
+    old_accession = f"{sec._OTHER}-26-000034"
+    accession = f"{sec._OTHER}-26-000035"
+    key = (sec._OTHER, accession)
+    listing = ("XNAS", "OTHER", "us:alpaca:other")
+    submissions_url = SecEdgarQuery("submissions", sec._OTHER).url
+    facts_url = SecEdgarQuery("companyfacts", sec._OTHER).url
+    index_url = SecFilingDocumentQuery(*key).url
+    primary_url = SecFilingDocumentQuery(*key, "year.htm").url
+    old_index_url = SecFilingDocumentQuery(sec._OTHER, old_accession).url
+    old_cover_url = SecFilingDocumentQuery(sec._OTHER, old_accession, "older.htm").url
+    store = _Store()
+    archives_ready = False
+    now = datetime.combine(old_day, datetime.min.time(), UTC) + timedelta(hours=17)
+    sent = []
+    index_fixture = SimpleNamespace(bad_end=None)
+    old_index_body = _ExpectedArchive.index(index_fixture, old_accession, "2025-12-31")
+    new_index_body = _ExpectedArchive.index(index_fixture, accession, "2026-09-30")
+    new_cover_body = cover._capture(
+        cover._row("Common Stock", symbol="OTHER", venue="Nasdaq"),
+        contexts=cover._context(cik=sec._OTHER),
+    ).body
+
+    def roster(day, included):
+        nonlocal now
+        now = datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=17)
+        listings = (*sec._STANDARD_LISTINGS, listing) if included else sec._STANDARD_LISTINGS
+        return USSecIdentityTarget(
+            sec._master(
+                session=day,
+                seen=now - timedelta(minutes=2),
+                received=now - timedelta(minutes=1),
+                listings=listings,
+            )
+        )
+
+    def wait(seconds):
+        nonlocal now
+        now += timedelta(seconds=seconds)
+
+    def respond(request):
+        url = str(request.url)
+        sent.append(url)
+        if url == SEC_TICKER_EXCHANGE_URL:
+            return _whole(
+                request,
+                {
+                    "fields": ["cik", "name", "ticker", "exchange"],
+                    "data": [*sec._ALPHABET, [int(sec._OTHER), "Other", "OTHER", "Nasdaq"]],
+                },
+            )
+        if url == _SUBMISSIONS:
+            return _whole(request, loads(sec._submissions("GOOG", "GOOGL").body))
+        if url == submissions_url:
+            payload = loads(sec._submissions("OTHER", cik=sec._OTHER).body)
+            rows = []
+            if case == "partial":
+                rows.append(
+                    (old_accession, "10-K", "2026-02-03T20:00:00Z", "2025-12-31", "older.htm")
+                )
+            if now.date() >= return_day and case != "same":
+                # A newly observed body can still lack any eligible periodic filing.
+                form = "8-K" if case == "changed-empty" else "10-K"
+                rows.append((accession, form, _ACCEPTED, "2026-09-30", "year.htm"))
+            if rows:
+                payload["filings"]["recent"] = {
+                    name: [row[i] for row in rows]
+                    for i, name in enumerate(
+                        (
+                            "accessionNumber",
+                            "form",
+                            "acceptanceDateTime",
+                            "reportDate",
+                            "primaryDocument",
+                        )
+                    )
+                }
+            return _whole(request, payload)
+        if url == _QUARTER.directory_url:
+            days = [initial_index] if now.date() == old_day else [initial_index, _FILING_DAY]
+            return _whole(
+                request,
+                {
+                    "directory": {
+                        "name": _QUARTER.path,
+                        "item": [{"name": f"master.{day:%Y%m%d}.idx"} for day in days],
+                    }
+                },
+            )
+        if url in (sec_daily_index_url(initial_index), sec_daily_index_url(_FILING_DAY)):
+            day = initial_index if url == sec_daily_index_url(initial_index) else _FILING_DAY
+            row = (
+                ""
+                if day == initial_index
+                else (
+                    f"{int(sec._OTHER)}|Other|10-K|{day}|edgar/data/{int(sec._OTHER)}/{accession}.txt\n"
+                )
+            )
+            body = (
+                f"Description: Master Index\nLast Data Received: {day:%B %d, %Y}\n"
+                "CIK|Company Name|Form Type|Date Filed|Filename\n--------------\n" + row
+            ).encode()
+            return _text(request, body, media="text/plain")
+        if url == old_index_url and case == "partial":
+            return _text(request, old_index_body)
+        if url == old_cover_url and case == "partial":
+            return _whole(request, {}, status=404)
+        if url == index_url:
+            return (
+                _text(request, new_index_body)
+                if archives_ready
+                else _whole(request, {}, status=404)
+            )
+        if url == primary_url and archives_ready:
+            return _text(request, new_cover_body)
+        if url == facts_url and archives_ready:
+            return _whole(
+                request,
+                {
+                    "cik": int(sec._OTHER),
+                    "facts": {
+                        "us-gaap": {
+                            "StockholdersEquity": {
+                                "units": {
+                                    "USD": [
+                                        {
+                                            "accn": accession,
+                                            "end": "2026-09-30",
+                                            "form": "10-K",
+                                            "val": 80,
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                },
+            )
+        pytest.fail(f"unexpected returning-issuer SEC request: {url}")
+
+    source = USSecDailySource(
+        store,
+        USSecSourceConfig(contact_email="team@baibai.test"),
+        MockTransport(respond),
+        clock=lambda: now,
+        wait=wait,
+        monotonic_clock=lambda: now.timestamp(),
+    )
+
+    def capture(target):
+        assert source.capture_identity(target, deadline=now + timedelta(minutes=2)) == "updated"
+        return read_sec_intake_current(store)
+
+    def advance(target, maximum=2):
+        return source.advance_periodic_filings(
+            target,
+            deadline=now + timedelta(minutes=2),
+            max_filings=maximum,
+            exact_listing=exact_listing,
+        )
+
+    initial = roster(old_day, True)
+    first_identity = capture(initial)
+    marker_ref = first_identity.checkpoint.identity.submissions[sec._OTHER]
+    first = advance(initial)
+    marker = first.checkpoint.checkpoint.issuers[sec._OTHER]
+    assert marker.submissions == marker_ref
+    assert marker.companyfacts is None
+    assert first.plan.scanned_through == initial_index
+    if case == "partial":
+        assert marker.filings[old_accession].index.body_sha256 == sha256(old_index_body).hexdigest()
+        assert first.checkpoint.checkpoint.pending == ((sec._OTHER, old_accession),)
+    else:
+        assert marker.filings == {}
+        assert not first.checkpoint.checkpoint.pending
+    absent = roster(absent_day, False)
+    absent_identity = capture(absent)
+    assert sec._OTHER not in absent_identity.checkpoint.identity.submissions
+    missed = advance(absent)
+    assert missed.plan.scanned_through == _FILING_DAY
+    assert missed.checkpoint.checkpoint.pending == ()
+    assert missed.plan.requested == ()
+    assert missed.checkpoint.checkpoint.issuers[sec._OTHER] == marker
+    assert sent.count(sec_daily_index_url(_FILING_DAY)) == 1
+    returned = roster(return_day, True)
+    returned_identity = capture(returned)
+    new_ref = returned_identity.checkpoint.identity.submissions[sec._OTHER]
+    assert new_ref.received_at > marker_ref.received_at
+    assert (new_ref.body_sha256 == marker_ref.body_sha256) is (case == "same")
+    assert sent.count(submissions_url) == 2
+    new_key = SEC_ORIGINAL_OBJECT_PREFIX + new_ref.body_sha256
+    reads = store.get_keys.count(new_key)
+    limited = advance(returned, maximum=0)
+    assert limited.checkpoint.checkpoint.issuers[sec._OTHER] == marker
+    assert limited.plan.requested == ()
+    assert store.get_keys.count(new_key) == reads
+    if case in {"same", "partial"}:
+        skipped = advance(returned)
+        assert skipped.plan.requested == ()
+        assert not skipped.outcomes
+        assert skipped.checkpoint.checkpoint.issuers[sec._OTHER] == marker
+        assert store.get_keys.count(new_key) == reads
+        return
+    if case == "changed-empty":
+        inspected = advance(returned)
+        assert inspected.plan.requested == ()
+        assert not inspected.outcomes
+        assert inspected.checkpoint.checkpoint.issuers[sec._OTHER] == marker.model_copy(
+            update={"submissions": new_ref}
+        )
+        assert store.get_keys.count(new_key) == reads + 1
+        repeated = advance(returned)
+        assert repeated.checkpoint == inspected.checkpoint
+        assert store.get_keys.count(new_key) == reads + 1
+        assert sent.count(index_url) == 0
+        return
+    if case == "queued":
+        # Already pending at return: the regular queue remains sole owner.
+        write_sec_intake_current(
+            store,
+            limited.checkpoint.checkpoint.model_copy(update={"pending": (key,)}),
+            previous=limited.checkpoint,
+        )
+    else:
+        # Failure reopening this exact new body must not overwrite the old marker.
+        original_read = store.get_verified_object
+
+        def missing_body(object_key, **kwargs):
+            return None if object_key == new_key else original_read(object_key, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "get_verified_object", missing_body)
+            lost = advance(returned)
+            assert lost.checkpoint.checkpoint.issuers[sec._OTHER] == marker
+            assert lost.plan.requested == ()
+            assert not lost.outcomes
+    reads = store.get_keys.count(new_key)
+    pending = advance(returned)
+    assert pending.plan.requested == (key,)
+    assert pending.outcomes == {key: "index_unavailable"}
+    assert pending.checkpoint.checkpoint.pending == (key,)
+    assert pending.checkpoint.checkpoint.issuers[sec._OTHER].submissions == new_ref
+    assert store.get_keys.count(new_key) == reads + 1
+    assert sent.count(index_url) == 1
+    assert sent.count(submissions_url) == 2
+    archives_ready = True
+    ready = advance(returned)
+    assert ready.plan.requested == (key,)
+    assert ready.outcomes == {key: "ready"}
+    assert ready.checkpoint.checkpoint.pending == ()
+    acquired = ready.checkpoint.checkpoint.issuers[sec._OTHER].filings[accession]
+    assert acquired.index.body_sha256 == sha256(new_index_body).hexdigest()
+    assert acquired.cover.body_sha256 == sha256(new_cover_body).hexdigest()
+    assert read_sec_original(store, body_sha256=acquired.index.body_sha256) == new_index_body
+    assert read_sec_original(store, body_sha256=acquired.cover.body_sha256) == new_cover_body
+    final = advance(returned)
+    assert final.checkpoint == ready.checkpoint
+    assert final.plan.requested == ()
+    assert sent.count(index_url) == 2
+    assert sent.count(submissions_url) == 2
+    assert sent.count(facts_url) == sent.count(primary_url) == 1
+    assert sent.count(sec_daily_index_url(_FILING_DAY)) == 1
 
 
 @pytest.mark.parametrize("exact_listing", [False, True])
