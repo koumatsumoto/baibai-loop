@@ -168,6 +168,11 @@ def _financial_input(
             ("RedeemableNoncontrollingInterestEquityCarryingAmount", 187080000),
             ("MinorityInterest", 282546000),
             ("LongTermDebt", 17),
+            ("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", 55),
+            ("RestrictedCashAndCashEquivalents", 11),
+            ("RestrictedCashAndCashEquivalentsAtCarryingValue", 0),
+            ("RestrictedCashCurrent", 5),
+            ("RestrictedCashNoncurrent", 6),
         ):
             concepts[tag] = {
                 "units": {
@@ -512,6 +517,11 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount": "187080000",
         "us-gaap:MinorityInterest": "282546000",
         "us-gaap:LongTermDebt": "17",
+        "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": "55",
+        "us-gaap:RestrictedCashAndCashEquivalents": "11",
+        "us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue": "0",
+        "us-gaap:RestrictedCashCurrent": "5",
+        "us-gaap:RestrictedCashNoncurrent": "6",
     }
     before = reported_issuer_cash_notes(prior_payload)
     after = reported_issuer_cash_notes(payload)
