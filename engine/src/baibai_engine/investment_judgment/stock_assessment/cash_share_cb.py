@@ -216,6 +216,19 @@ class CashShareCBInput(BaseModel):
             for event in self.special_dividend_adjustments
         ):
             raise ValueError("dividend adjustment takes effect after assumed settlement")
+        # A missing effective date cannot exceed the next dated adjustment or settlement.
+        latest_effective = self.settlement_on
+        for event in reversed(self.special_dividend_adjustments):
+            if event.effective_on is not None:
+                latest_effective = event.effective_on
+            elif latest_effective is not None and (
+                (event.final_record_date and event.final_record_date >= latest_effective)
+                or (
+                    event.reference_window_end
+                    and (latest_effective - event.reference_window_end).days < 2
+                )
+            ):
+                raise ValueError("dividend adjustment dates cannot fit by later effective bound")
         return self
 
 

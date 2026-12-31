@@ -240,7 +240,7 @@
 
 決算後の株数を調べるため、EDINETの自己株券買付状況報告書（書類種別220）を読む場合は、保存したType 1 XBRL ZIPと対応する一覧原受領を使う。`opportunity retained-edinet-own-shares --list-body 一覧.body.gz --list-receipt 一覧entry.json --archive 原本.zip --archive-metadata 原本metadata.json --as-of 評価日 --known-at 受領締切` はローカルの原本を照合するだけで、新規取得・財務モデル・台帳の更新は行わない。一覧entryは固定一覧headの一件（receipt_id、doc_date、received_at_utc、sha256）、原本metadataは既存archive headの一件（doc_id、source_type=1、stored_on、received_at_utc、sha256、size）を渡す。本文の月末株数と取得日別の買付数量・金額を分け、取得限度や累計を当月実績と二重に数えない。受渡日基準を明記していない原本の明示月末株数は報告月末値として読み、受渡・約定の別を補わない。月末残高はその時点の報告値であり、評価日現在の残高や最新訂正の不存在を保証しない。Type 5 CSVの平坦化テキストから表の数量を推測しない。原本と直接対応する訂正報告書230（処分状況だけを訂正した原本形式）を読む場合に限り、同じ締切で `--correction-list-body`・`--correction-list-receipt`・`--correction-archive`・`--correction-archive-metadata` の4ファイルも明示する。原本と訂正の発行体・親書類ID・対象月・保有/取得の原文一致を確かめ、原本の処分有無（`original_disposals_reported_none`）を保持し、訂正した処分状況（`correction.disposals`）だけを別の出典・受領時刻で示す。原本の月末株数を計算し直さず、処分対価を現金決済とみなさない。その他の訂正や非開示を最新の完全な残高に補わない。
 
-`--cash-share-cb`は額面現金＋転換価値超過分の株式交付CBだけの試算。額面は計上債務の消滅と対応し再控除しない。決済VWAP・配当調整参照終値・評価株価、端株現金をVWAPと置く試算・VWAPと終価を結ぶ固定点を分ける。観測窓と発効/決済の順序は既知の日付で照合し、不明な最終株主確定日や通知日は補わない。調整時期/本数/権利は原典確認し、連続近似や整数固定点不存在を実決済へ読み替えない。採否は別判断である。
+`--cash-share-cb`は額面現金＋転換価値超過分の株式交付CBだけの試算。額面は計上債務の消滅と対応し再控除しない。決済VWAP・配当調整参照終値・評価株価、端株現金をVWAPと置く試算・VWAPと終価を結ぶ固定点を分ける。観測窓と発効/決済の順序は既知の日付で照合し、発効日が不明でも後続の既知の発効日または決済日までに最終株主確定日と発効日が入る余地がなければ試算しない。不明な日付は補わない。調整時期/本数/権利は原典確認し、連続近似や整数固定点不存在を実決済へ読み替えない。採否は別判断である。
 
 <a id="valuation-context"></a>
 ### 原価格の成立条件
