@@ -300,14 +300,19 @@ def read_current_us_technical(
             )
         with open_archive() as history:
             prior_history = None
-            if history is not None and not history.known_before_cutoff:
+            if history is None or not history.known_before_cutoff:
                 if (
                     digest == previous_sha256
                     and not boundary_changed
                     and read_prior_admitted_history is not None
                 ):
                     prior_history = read_prior_admitted_history(boundary_digest)
-                if prior_history is None:
+                # A temporary absence must not replace a proved same-split long
+                # history with a daily-only pair that would subsequently be retained.
+                if history is None and prior_history is not None:
+                    _LOG.warning("current US split archive unavailable; retain admitted US pair")
+                    return None
+                if history is not None and prior_history is None:
                     _LOG.warning("current US split archive cannot establish history by the cutoff")
                     return None
             ready = _replay_split(
