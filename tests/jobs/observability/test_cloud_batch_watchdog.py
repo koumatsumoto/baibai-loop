@@ -831,6 +831,7 @@ def test_a_run_timestamp_without_a_zone_is_read_as_utc() -> None:
                     "run_number": 1,
                     "created_at": "2026-08-03T10:00:00",
                     "updated_at": "2026-08-03T10:00:00",
+                    "status": "completed",
                 }
             ]
         }
@@ -1080,6 +1081,45 @@ def test_main_rejects_malformed_history_before_filtering(
     assert code == 1
     assert transport.calls == []
     assert "cannot evaluate the batch window" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("mode", "title"),
+    [(None, "daily"), ("--economic", "economic all all"), ("--market", "market-acquisition all")],
+)
+@pytest.mark.parametrize("status", [None, {}, "  ", "missing"])
+def test_main_rejects_invalid_run_status(tmp_path, monkeypatch, capsys, mode, title, status):
+    check = ACQUISITION_CHECK if mode else FIRED_AT
+    row = _run(created_at=check - timedelta(hours=1), display_title=title, batch_asof=None)
+    if status == "missing":
+        del row["status"]
+    else:
+        row["status"] = status
+    code, transport = _run_main(
+        tmp_path,
+        monkeypatch,
+        _listing(row),
+        argv=["--check-date", "2026-08-03", *([mode] if mode else [])],
+    )
+    assert code == 1
+    assert transport.calls == []
+    assert "run status must be a nonempty string" in capsys.readouterr().err
+
+
+def test_main_preserves_nonempty_future_run_status(tmp_path, monkeypatch, capsys):
+    row = _run(
+        created_at=ACQUISITION_CHECK - timedelta(hours=1),
+        display_title="economic all all",
+        status="future_status",
+        conclusion="",
+        batch_asof=None,
+    )
+    code, transport = _run_main(
+        tmp_path, monkeypatch, _listing(row), argv=["--economic", "--check-date", "2026-08-03"]
+    )
+    assert code == 0
+    assert transport.calls == []
+    assert "watchdog: in_flight" in capsys.readouterr().out
 
 
 def test_main_fails_without_alerting_when_the_listing_file_is_missing(
