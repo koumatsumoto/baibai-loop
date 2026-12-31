@@ -204,6 +204,45 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
+  it('links a report newly admitted by a relaxed condition even when the scatter has no adverse value', () => {
+    // Same condition and price basis as the engine's single-row relaxation case.
+    const added: StrategyRow = {
+      ...unknown, assessment_id: '9'.repeat(64), ticker: '1001', company_name: '検証会社D',
+      usual_terminal_value: '108', usual_return: '0.0735393818544367',
+      baseline_status: 'not_meet', proposal_status: 'meets', cohort: 'proposal_only',
+      proposal_entry_bound: { status: 'bounded', maximum_price: '102' },
+    }
+    const experiment = {
+      ...synthetic.experiment,
+      source: { ...synthetic.experiment.source, report_count: 1 },
+      proposal: { label: '通常条件の緩和例', usual_minimum_return: '0.05', recession_minimum_return: null },
+      reference: { supported: 0, undetermined: 1, not_supported: 0 },
+      counts: { both: 0, baseline_only: 0, proposal_only: 1, neither: 0, unknown: 0 },
+      coverage: { total: 1, usual_bound: 1, recession_bound: 0, paired_decidable: 1 },
+      rows: [added],
+    }
+    const view = parseStrategyView({ ...synthetic, experiment,
+      source_receipt: { ...synthetic.source_receipt, public_report_count: 1, selected_report_count: 1 } })
+    const html = render(createElement(StrategyLab, { view }))
+    const details = html.indexOf('銘柄別の比較（配当抜き・費用後）')
+    expect(details).toBeGreaterThan(-1)
+    const summary = html.slice(0, details)
+    expect(summary).toContain('条件適合数（両案の適否判定 1/1件）')
+    expect(summary).toContain('両案の適否を判定できた銘柄の適合数：0件から1件')
+    expect(summary).toContain('通常・景気悪化の両方を確認できる銘柄がありません。')
+    expect(summary).not.toContain('data-strategy-point=')
+    const href = 'href="/opportunities/jp?ticker=1001&amp;assessment=' + added.assessment_id + '"'
+    const exampleStart = summary.indexOf(href)
+    expect(exampleStart).toBeGreaterThan(-1)
+    const example = summary.slice(exampleStart, summary.indexOf('</a>', exampleStart)).replace(/<[^>]*>/g, '')
+    expect(example).toContain('変更後に加わった例 · 元の評価：割安の判断は保留')
+    expect(example).toContain('検証会社D')
+    expect(example).toContain('通常想定7.4%')
+    expect(example).toContain('景気悪化想定未確認')
+    expect(summary).not.toMatch(/通常想定の高い脱落例|変更後も適合する例|試案で外れる/)
+    expect(html.slice(details)).toContain(href)
+  })
+
   it('shows the computed reference ceiling without calculating a second policy in the UI', () => {
     const rows = [
       { ...first, proposal_entry_bound: { status: 'bounded', maximum_price: '103' } },

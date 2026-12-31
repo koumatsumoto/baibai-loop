@@ -166,7 +166,7 @@ function TrialPriceBasis({ item, market }: { item: StrategyRow; market: Strategy
 
 function TradeoffExample({ title, item, market }: { title: string; item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
   return <Link to={reportHref(item, market)} className="route-choice grid min-w-0 gap-1.5 p-3 type-meta focus-visible:outline-2 focus-visible:outline-ring">
-    <span className="type-meta">{title}</span>
+    <span className="type-meta">{title}{item.cohort === 'proposal_only' && <> · 元の評価：{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</>}</span>
     <span className="flex items-center justify-between gap-2 type-heading text-foreground"><span className="min-w-0 wrap-anywhere">{item.company_name ?? item.ticker}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" /></span>
     <span className="grid grid-cols-2 gap-x-2 type-meta"><span>通常想定<span className="block"><Rate value={item.usual_return} className="type-heading text-foreground" /></span></span><span>景気悪化想定<span className="block"><Rate value={item.recession_return} className="type-heading text-foreground" /></span></span></span>
     <TrialPriceBasis item={item} market={market} />
@@ -179,6 +179,7 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
   const before = counts.both + counts.baseline_only
   const after = counts.both + counts.proposal_only
   const retained = experiment.rows.find(item => item.cohort === 'both')
+  const added = experiment.rows.find(item => item.cohort === 'proposal_only')
   // A representative trade-off, not a ranking or a new recommendation.
   const excluded = experiment.rows.filter(item => item.cohort === 'baseline_only')
   const excludedSupported = excluded.filter(item => item.conclusion === 'supported').length
@@ -215,9 +216,10 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
       </div>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)] lg:items-start">
         <StrategyScatter experiment={experiment} />
-        {(retained || dropped) && <div className="divide-y border-y">
+        {(retained || dropped || added) && <div className="divide-y border-y">
           {retained && <TradeoffExample title="変更後も適合する例" item={retained} market={source.market} />}
           {dropped && <TradeoffExample title="通常想定の高い脱落例" item={dropped} market={source.market} />}
+          {added && <TradeoffExample title="変更後に加わった例" item={added} market={source.market} />}
         </div>}
       </div>
     </div>
