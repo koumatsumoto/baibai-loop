@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -15,6 +15,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
     is_usable_filing_status,
     parse_sec_code,
 )
+from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 
 
 def annual_filing_lineage(
@@ -34,6 +35,16 @@ def annual_filing_lineage(
         seen.add(doc_id)
         doc_id = parent
     return ()
+
+
+def annual_identity_compatible(documents: Sequence[Mapping[str, Any]]) -> bool:
+    """A missing identity may inherit; an explicit contradiction cannot."""
+    issuers = {str(doc["edinetCode"]) for doc in documents if doc.get("edinetCode")}
+    try:
+        tickers = {parse_sec_code(doc["secCode"]) for doc in documents if doc.get("secCode")}
+    except EDINETProviderError:
+        return False
+    return len(issuers) <= 1 and len(tickers) <= 1
 
 
 def annual_documents(
@@ -63,7 +74,17 @@ def annual_documents(
             str(doc.get("doc_date") or ""),
             str(doc.get("submitDateTime") or "")[:10],
         )
-    unresolved_roots: set[str] = set()
+    # Group linked origins before substituting any sparse security code. A
+    # conflicting family still participates in latest-family ranking below, so
+    # excluding it cannot turn an older annual report into the current one.
+    linked_families: dict[str, list[dict[str, Any]]] = {}
+    for key, family_root in roots.items():
+        linked_families.setdefault(str(family_root["docID"]), []).append(by_id[key])
+    unresolved_roots = {
+        root_id
+        for root_id, family in linked_families.items()
+        if not annual_identity_compatible(family)
+    }
     unresolved: dict[str, list[tuple[str, date | None]]] = {}
     # A correction without its annual ancestry cannot silently leave an older
     # filing usable. A known earlier fiscal period cannot invalidate a newer one.

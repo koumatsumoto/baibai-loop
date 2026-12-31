@@ -16,6 +16,7 @@ from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.edinet.annual_filings import (
     annual_filing_lineage,
+    annual_identity_compatible,
     usable_document,
 )
 from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
@@ -52,8 +53,7 @@ def _annual_parent_ticker(
     lineage = annual_filing_lineage(doc_id, by_id)
     if not lineage or not (root_code := lineage[-1].get("secCode")):
         return None
-    issuers = {str(doc["edinetCode"]) for doc in lineage if doc.get("edinetCode")}
-    if len(issuers) > 1:
+    if not annual_identity_compatible(lineage):
         return None
     try:
         ticker = parse_sec_code(root_code)
@@ -64,8 +64,6 @@ def _annual_parent_ticker(
                 ancestor.get("disclosureStatus"),
                 ancestor.get("withdrawalStatus"),
             ):
-                return None
-            if (code := ancestor.get("secCode")) and parse_sec_code(code) != ticker:
                 return None
             parent_submitted = filing_submitted_at(str(ancestor.get("submitDateTime") or ""))
             if parent_submitted > submitted:
