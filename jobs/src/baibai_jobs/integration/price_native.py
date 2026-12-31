@@ -48,7 +48,8 @@ from baibai_engine.machine_analysis.generation.price_inputs import (
     with_calendar_closures,
 )
 from baibai_engine.machine_analysis.generation.query import stream_generation_subjects
-from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows, code_quality
+from baibai_engine.machine_analysis.observations.normalization import code_quality
+from baibai_engine.machine_analysis.observations.prepared_day_rows import PreparedDayRows
 from baibai_engine.machine_analysis.observations.prices.from_l1 import (
     PRICE_BAR_SCHEMA,
     PriceDay,

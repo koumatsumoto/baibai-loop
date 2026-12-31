@@ -560,7 +560,7 @@ def test_verified_rows_do_not_turn_discarded_conflicts_into_errors_or_cross_requ
 
     early, early_rows = checked([100, 101], AT)
     late, late_rows = checked([200], AT + timedelta(seconds=1))
-    from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+    from baibai_engine.machine_analysis.observations.prepared_day_rows import PreparedDayRows
     from baibai_engine.machine_analysis.observations.prices.jquants_normalization import (
         normalize_daily_bars,
     )

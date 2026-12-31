@@ -49,7 +49,7 @@ from baibai_engine.machine_analysis.observations.financials.from_l1 import (
 from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
     normalize_financial_summaries,
 )
-from baibai_engine.machine_analysis.observations.normalization import PreparedDayRows
+from baibai_engine.machine_analysis.observations.prepared_day_rows import PreparedDayRows
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore, R2Error
 from baibai_engine.storage.snapshots.duck import lake_session
