@@ -18,6 +18,7 @@ from tests.helpers.model_generation import indexed_fixture_selection, publish_ge
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.opportunity import main as evidence_main
+from baibai_engine.investment_judgment.workflow.generated_inputs import valuation_warnings
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationSubject,
@@ -255,3 +256,48 @@ def test_forecast_price_warning_uses_known_publication_clock_without_changing_pr
             assert shown["financial"][field] == model.payload["financial"][field]
     assert path.read_bytes() == before
     assert not (tmp_path / "app.sqlite").exists()
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "status", "point", "bounds", "days", "affected"),
+    [
+        # Actual reported periods: 2301 17 months, 6890 nine months.
+        ("2026-11-01", "2028-03-31", "confirmed", 9.677037, None, 517, "per_forward"),
+        ("2026-04-01", "2026-12-31", "confirmed", 7.147365, None, 275, "per_forward"),
+        (
+            "2026-04-01",
+            "2026-12-31",
+            "range",
+            None,
+            [7.0, 9.0],
+            275,
+            "earnings_forecast_ranges.per_forward",
+        ),
+        ("2026-04-01", "2027-03-31", "confirmed", 5.0, None, None, None),
+        ("2025-12-29", "2026-12-27", "confirmed", 5.0, None, None, None),
+        ("2025-12-29", "2027-01-03", "confirmed", 5.0, None, None, None),
+        (None, "2026-12-31", "confirmed", 5.0, None, None, None),
+        ("2027-04-01", "2026-12-31", "confirmed", 5.0, None, None, None),
+        ("2026-04-01", "2026-12-31", "range", None, [0.0, 9.0], None, None),
+        ("2026-04-01", "2026-12-31", "confirmed", None, None, None, None),
+    ],
+)
+def test_reported_forecast_period_is_not_an_annualized_multiple(
+    start, end, status, point, bounds, days, affected
+):
+    financial = {
+        "earnings_forecast_source": {"period_start": start, "period_end": end, "status": status},
+        "per_forward": point,
+        "earnings_forecast_ranges": {"per_forward": bounds},
+    }
+    payload = {"financial": financial}
+    original = json.dumps(payload, sort_keys=True)
+    note = valuation_warnings(payload).get("reported_forecast_period_basis")
+    if days is None:
+        assert note is None
+    else:
+        assert note["period_start"] == start
+        assert note["period_end"] == end
+        assert note["period_days"] == days
+        assert note["affected_ratios"] == [affected]
+    assert json.dumps(payload, sort_keys=True) == original
