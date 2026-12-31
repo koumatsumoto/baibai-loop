@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from stat import S_IMODE
 
@@ -20,6 +20,8 @@ from tools.experiments.measure_limit_outcomes import (
 
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
+from baibai_web.readmodel.builders import dashboard
+from baibai_web.sources.db_sources import CurrentJpMarketSource, DbLedgerSource
 
 ASOF = date(2026, 7, 31)
 
@@ -655,6 +657,94 @@ def test_late_release_does_not_extend_a_known_expiry_price_window(
     assert order["window_low_yen"] == low
     assert order["distance_to_limit_pct"] == pytest.approx(distance)
     assert "期限後の同日価格" in after["interpretation"]
+
+
+@pytest.mark.parametrize(
+    ("expiry", "next_factor", "reported_label", "last_day", "low", "distance", "reason"),
+    [
+        ("2026-07-09T15:00:00Z", 1.0, None, "2026-07-09", 1050.0, 5.0, None),
+        ("2026-07-10T00:00:00+09:00", 0.5, None, "2026-07-09", 1050.0, 5.0, None),
+        ("2026-07-09T15:00:00Z", 0.5, "今週中", "2026-07-09", 1050.0, 5.0, None),
+        ("2026-07-10T00:00:00.000001+09:00", 1.0, None, "2026-07-10", 700.0, -30.0, None),
+        ("2026-07-10T08:30:00+09:00", 1.0, None, "2026-07-10", 700.0, -30.0, None),
+        (
+            "2026-07-10T08:30:00+09:00",
+            0.5,
+            None,
+            "2026-07-10",
+            None,
+            None,
+            "price_basis_unconfirmed",
+        ),
+        (None, 1.0, None, "2026-07-10", 700.0, -30.0, None),
+    ],
+    ids=[
+        "utc-midnight",
+        "jst-midnight-next-action",
+        "midnight-reported-label",
+        "one-microsecond-later",
+        "same-day-observation",
+        "included-action-unconfirmed",
+        "no-deadline",
+    ],
+)
+def test_exclusive_midnight_does_not_include_next_day_low_or_action(
+    tmp_path, mocker, expiry, next_factor, reported_label, last_day, low, distance, reason
+):
+    app, market = tmp_path / "app.sqlite", tmp_path / "market.sqlite"
+    reservation = _reservation(
+        reservation_id="exclusive-end",
+        occurred_at="2026-07-09T12:00:00+09:00",
+        limit_yen="1000",
+        decision_reference="synthetic-ref",
+    )
+    reservation["expires_at"] = expiry
+    reservation["expiry_label"] = reported_label
+    _ledger(
+        app,
+        [
+            reservation,
+            {
+                "event_id": "confirmed-expiry",
+                "type": "release",
+                "occurred_at": "2026-07-10T17:00:00+09:00",
+                "reservation_id": "exclusive-end",
+                "reason": "expired",
+            },
+        ],
+    )
+    _market(market, [("2026-07-09", 1050.0, 1060.0), ("2026-07-10", 700.0, 710.0)])
+    with closing(open_connection(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=? WHERE traded_at='2026-07-10'",
+            (next_factor,),
+        )
+    before = app.read_bytes(), market.read_bytes()
+    # Read the very same order before its confirmed expiry. No automatic release.
+    mocker.patch.object(dashboard, "datetime").now.return_value = datetime.fromisoformat(
+        "2026-07-09T17:00:00+09:00"
+    )
+    view = dashboard.build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource())
+    (pending,) = view.reservations
+    assert pending.expiry_label == (reported_label or (last_day if expiry else None))
+    assert pending.reserved_yen == 100000
+    # Once a real expiry fact exists the diagnostic may compare the valid days.
+    payload = build_limit_outcomes(app_db=app, market_db=market, asof=ASOF)
+    (order,) = payload["orders"]
+    assert order["outcome"] == "expired"
+    assert (
+        order["window_end"],
+        order["window_low_yen"],
+        order["distance_to_limit_pct"],
+        order["price_comparison_unavailable_reason"],
+    ) == (last_day, low, distance, reason)
+    assert order["filled_quantity"] == 0
+    assert order["remaining_quantity"] == 0
+    assert payload["summary"]["all_ledger_orders"]["median_low_above_limit_pct"] == distance
+    assert payload["summary"]["all_ledger_orders"]["price_incomparable_orders"] == int(
+        reason is not None
+    )
+    assert (app.read_bytes(), market.read_bytes()) == before
 
 
 @pytest.mark.parametrize("target", ["ledger", "market"])

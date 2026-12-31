@@ -165,6 +165,49 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
                 "PaymentsRelatedToTaxWithholdingForShareBasedCompensation",
             ),
         ),
+        # Exact reported source values, reduced to synthetic annual receipts.
+        (
+            "IncomeTaxesPaidNet",
+            "income_taxes_paid_net",
+            (-34619000, 267000000),
+            ("IncomeTaxExpenseBenefit", "IncomeTaxesPaid"),
+        ),
+        (
+            "InterestPaidNet",
+            "interest_paid_excluding_capitalized",
+            (389128000, 406260000),
+            ("InterestExpense", "InterestPaid"),
+        ),
+        (
+            "PaymentsToAcquireInvestments",
+            "investment_purchase_cash_paid",
+            (62740000, 101988000),
+            (
+                "PaymentsToAcquireShortTermInvestments",
+                "PaymentsToAcquireBusinessesNetOfCashAcquired",
+            ),
+        ),
+        (
+            "ProceedsFromSaleMaturityAndCollectionsOfInvestments",
+            "investment_sale_maturity_collection_cash_received",
+            (1469000000, 870000000),
+            (
+                "ProceedsFromSaleMaturityAndCollectionsOfShortTermInvestments",
+                "ProceedsFromSaleOfPropertyPlantAndEquipment",
+            ),
+        ),
+        (
+            "ProceedsFromIssuanceOfCommonStock",
+            "common_stock_issuance_cash_received",
+            (4358000, 0),
+            ("ProceedsFromStockOptionsExercised", "ProceedsFromIssuanceOfPreferredStock"),
+        ),
+        (
+            "ProceedsFromIssuanceOrSaleOfEquity",
+            "equity_issuance_or_sale_cash_received",
+            (250000000, 346000000),
+            ("ProceedsFromStockOptionsExercised", "ProceedsFromSaleOfTreasuryStock"),
+        ),
     ],
 )
 def test_supplemental_issuer_facts_are_original_amounts_without_growth_projection(
@@ -192,12 +235,15 @@ def test_supplemental_issuer_facts_are_original_amounts_without_growth_projectio
         del gaap[ppe]  # A broad acquisition line does not establish a pure-PPE amount.
     _replace_body(record, files, facts)
     report = _compare_sec_report(bundle, files.__getitem__, args)
+    path = f"/facts/us-gaap/{tag}/units/USD"
     assert (
-        f"{metric} (annual, current) {subject['period_start']}〜{subject['period_end']}: USD {current_amount:,}"
-        in report
+        f"{metric} (annual, current) {subject['period_start']}〜{subject['period_end']}: "
+        f"USD {current_amount:,}; `us-gaap:{tag}`; `{path}/0`" in report
     )
-    assert f"{metric} (annual, prior) {args[2]}〜{args[3]}: USD {prior_amount:,}" in report
-    assert f"`us-gaap:{tag}`" in report
+    assert (
+        f"{metric} (annual, prior) {args[2]}〜{args[3]}: "
+        f"USD {prior_amount:,}; `us-gaap:{tag}`; `{path}/1`" in report
+    )
     assert f"{metric} (annual):" not in report
     if tag == "PaymentsToDevelopSoftware":
         assert "ppe_cash_paid (annual, current)" in report
@@ -205,10 +251,38 @@ def test_supplemental_issuer_facts_are_original_amounts_without_growth_projectio
     assert "FCF" not in report
     if other_tags:
         assert "3,610,000" not in report
-        assert "9,999,999" not in report
+        # Common-stock issuance is now independently supported, not an alias
+        # for long-term debt issuance. Unsupported counterpart tags stay absent.
+        separate_tag = (
+            "ProceedsFromIssuanceOfCommonStock"
+            if tag == "ProceedsFromIssuanceOfLongTermDebt"
+            else None
+        )
+
+        def assert_other_originals(output):
+            for other in other_tags:
+                if other != separate_tag:
+                    assert f"`us-gaap:{other}`" not in output
+            assert output.count("9,999,999") == (1 if separate_tag else 0)
+            if separate_tag:
+                separate = "common_stock_issuance_cash_received"
+                assert (
+                    f"{separate} (annual, current) {subject['period_start']}〜{subject['period_end']}: "
+                    f"USD 9,999,999; `us-gaap:{separate_tag}`; "
+                    f"`/facts/us-gaap/{separate_tag}/units/USD/0`" in output
+                )
+                assert (
+                    f"{separate} (annual, prior) {args[2]}〜{args[3]}: "
+                    "未採用: `no_fact_for_scope`" in output
+                )
+                assert f"{separate} (annual):" not in output
+
+        assert_other_originals(report)
         del gaap[tag]
         _replace_body(record, files, facts)
-        assert metric not in _compare_sec_report(bundle, files.__getitem__, args)
+        without_target = _compare_sec_report(bundle, files.__getitem__, args)
+        assert metric not in without_target
+        assert_other_originals(without_target)
 
 
 def test_continuing_operating_cash_is_separate_reported_annual_comparison():

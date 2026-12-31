@@ -1,9 +1,10 @@
 """候補にない指定銘柄でも、同じ世代の観測から調べられる。"""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.edinet_csv_zip import _edinet_csv_zip
 from tests.helpers.model_generation import (
     fixture_plan,
     generation,
@@ -18,6 +19,18 @@ from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
+    build_financial_snapshot,
+)
+from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
+    DEFAULT_TTM_RULES,
+)
+from baibai_engine.machine_analysis.models.company_financials.reported_flows import (
+    financial_observation_payload,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
+    parse_csv_zip_metric_record,
+)
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 
@@ -123,6 +136,8 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
     financial = {
         "financial": {
             "fcf_yield": None,
+            "edinet_source_doc_id": source,
+            "edinet_capex_source": "purchase_of_fixed_assets" if after_both is not None else None,
             "edinet_reported_flows": {
                 "source_doc_id": source,
                 "amount_unit": "JPY",
@@ -132,6 +147,8 @@ def test_discovery_cli_details_keep_reported_interim_cash_when_annual_yield_is_u
                     "operating_cash_flow": operating_cash,
                     "capex_ppe_reported": ppe_paid,
                     "capex_intangible_reported": intangible_paid,
+                    "capex": operating_cash - after_both if after_both is not None else None,
+                    "free_cash_flow": after_both,
                     "financing_lease_repayments_cash_effect": lease,
                 },
             },
@@ -520,7 +537,7 @@ def _read_named_cash_views(tmp_path, capsys, financial, *, sector="石油・石�
         ("fixture", "interim", 12, True, 11, None, None, -1, None),
         ("fixture", "interim", 12, 4, 9, None, None, -1, None),
         ("fixture", "interim", 12, 4, 8, "missing_components", None, -1, None),
-        ("fixture", "interim", 12, 4, 8, "intangible_only", None, -1, None),
+        ("fixture", "interim", 12, 4, 8, "intangible_only", 8, -1, 7),
         ("fixture", "interim", 12, 4, 8, "different_source", None, -1, None),
         ("fixture", "interim", 12, 4, 8, "unverified_source", None, -1, None),
         ("fixture", "interim", 12, 4, 8, "usd", None, -1, None),
@@ -599,6 +616,92 @@ def test_named_cash_views_retain_combined_acquisition_without_inventing_ppe(
 
 
 @pytest.mark.parametrize(
+    ("total_rows", "intangible_paid", "adopted", "expected_note", "source_variation"),
+    [
+        ((), True, 1831, "components", None),
+        (("-1831",), True, 1831, "components", None),
+        (("-16000",), True, 16000, "total", None),
+        (("-1831", "-16000"), True, None, "partial", None),
+        (("",), True, None, "partial", None),
+        (("－",), True, None, "partial", None),
+        (("1",), True, None, "partial", None),
+        (("-",), True, 0, "total", None),
+        (("-16000",), False, 16000, "total", None),
+        (("-1831",), True, 1831, "partial", "other_source"),
+        (("-1831",), True, 1831, "partial", "lost_source"),
+        (("-1831",), True, 1831, "partial", "conflicting_fcf"),
+    ],
+)
+def test_named_cash_notes_do_not_rebuild_rejected_total_from_components(
+    tmp_path, capsys, total_rows, intangible_paid, adopted, expected_note, source_variation
+):
+    # Synthetic amounts model the independently reported aggregate and components.
+    # The real extraction and saved L2 payload are the only source for the L3 note.
+    context = "CurrentYearDuration"
+    concept = "jppfs_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCF"
+    rows = [
+        ("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", context, "15630"),
+        ("jppfs_cor:PurchaseOfPropertyPlantAndEquipmentInvCF", context, "-1679"),
+        ("jppfs_cor:RepaymentsOfLeaseObligationsFinCF", context, "-30"),
+        ("jppfs_cor:DecreaseIncreaseInNotesAndAccountsReceivableTradeOpeCF", context, "100"),
+        ("jppfs_cor:DecreaseIncreaseInInventoriesOpeCF", context, "-20"),
+        ("jppfs_cor:IncreaseDecreaseInNotesAndAccountsPayableTradeOpeCF", context, "5"),
+        *((concept, context, value) for value in total_rows),
+    ]
+    if intangible_paid:
+        rows.append(("jppfs_cor:PurchaseOfIntangibleAssetsInvCF", context, "-152"))
+    edinet = parse_csv_zip_metric_record(
+        ticker="1234",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=_edinet_csv_zip(rows),
+        submit_datetime="2026-06-26 15:30",
+        period_start=date(2025, 4, 1),
+        period_end=date(2026, 3, 31),
+    )
+    assert edinet.capex_ttm == adopted
+    assert edinet.fcf_ttm == (15630 - adopted if adopted is not None else None)
+    assert edinet.capex_ppe_reported == 1679
+    assert edinet.capex_intangible_reported == (152 if intangible_paid else None)
+    snapshot = build_financial_snapshot(
+        None, (), edinet, DEFAULT_TTM_RULES, adjustment_events=(), asof_date=date(2026, 12, 31)
+    )
+    values = json.loads(json.dumps(financial_observation_payload(snapshot, edinet), default=str))
+    if source_variation == "other_source":
+        values["edinet_source_doc_id"] = "S100OTHER"
+    elif source_variation == "lost_source":
+        values["edinet_capex_source"] = None
+    elif source_variation == "conflicting_fcf":
+        values["edinet_reported_flows"]["amounts"]["free_cash_flow"] = 1
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, {"financial": values})
+    after_key = "operating_cash_flow_after_ppe_and_intangible"
+    lease_key = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
+    wc_key = after_key + "_excluding_receivables_inventory_payables_effect"
+    for view in [evidence, *packets]:
+        if expected_note == "total":
+            assert "reported_cash_after_ppe" not in view
+            note = view["reported_cash_after_capex"]
+            assert note["capex_ppe_and_intangible_reported"] == adopted
+            assert "capex_ppe_reported" not in note
+            assert "capex_intangible_reported" not in note
+        else:
+            assert "reported_cash_after_capex" not in view
+            note = view["reported_cash_after_ppe"]
+            assert note["operating_cash_flow_after_ppe"] == 13951
+            assert note["capex_ppe_reported"] == 1679
+            assert note["capex_intangible_reported"] == 152
+        if expected_note == "partial":
+            assert all(key not in note for key in (after_key, lease_key, wc_key))
+        else:
+            assert note[after_key] == 15630 - adopted
+            assert note[lease_key] == 15600 - adopted
+            assert note[wc_key] == 15545 - adopted
+        if warning := view.get("cash_flow_warning"):
+            for key in (after_key, lease_key, wc_key):
+                assert (key in warning["affected_amounts"]) is (expected_note != "partial")
+
+
+@pytest.mark.parametrize(
     ("doc_id", "ocf", "ppe", "intangible", "effects", "expected"),
     [
         # Adopted 12/25 production: 4577 working capital release / 7792 drain /
@@ -630,6 +733,8 @@ def test_named_cash_views_report_symmetric_three_line_timing_sensitivity(
 ):
     financial = {
         "financial": {
+            "edinet_source_doc_id": doc_id,
+            "edinet_capex_source": "purchase_of_fixed_assets",
             "edinet_reported_flows": {
                 "source_doc_id": doc_id,
                 "amount_unit": "JPY",
@@ -641,6 +746,8 @@ def test_named_cash_views_report_symmetric_three_line_timing_sensitivity(
                     "operating_cash_flow": ocf,
                     "capex_ppe_reported": ppe,
                     "capex_intangible_reported": intangible,
+                    "capex": ppe + intangible,
+                    "free_cash_flow": ocf - ppe - intangible,
                     "ocf_receivables_cash_effect": effects[0],
                     "ocf_inventories_cash_effect": effects[1],
                     "ocf_payables_cash_effect": effects[2],
@@ -778,6 +885,8 @@ def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
 ):
     financial = {
         "financial": {
+            "edinet_source_doc_id": "reported",
+            "edinet_capex_source": "purchase_of_fixed_assets" if intangible is not None else None,
             "edinet_reported_flows": {
                 "source_doc_id": "reported",
                 "amount_unit": "JPY",
@@ -787,6 +896,8 @@ def test_named_cash_views_three_line_timing_is_marked_for_funding_business(
                     "operating_cash_flow": 100,
                     "capex_ppe_reported": 40,
                     "capex_intangible_reported": intangible,
+                    "capex": 40 + intangible if intangible is not None else None,
+                    "free_cash_flow": 60 - intangible if intangible is not None else None,
                     "ocf_receivables_cash_effect": None if missing_receivables else 10,
                     "ocf_inventories_cash_effect": 0,
                     "ocf_payables_cash_effect": -5,

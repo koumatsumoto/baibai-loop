@@ -538,7 +538,7 @@ def _edinet_research_evidence(
     basis = financial.get("consolidation_basis") if isinstance(financial, dict) else None
     saved = scope.inputs.get("edinet")
     annual = _selected_annual_cash_source(financial) if include_cash and pair is None else None
-    interim = _selected_edinet_source(financial, "160") if include_cash and pair is None else None
+    interim = _selected_edinet_source(financial, "160") if include_cash else None
     if (
         interim is not None
         and isinstance(financial, dict)
@@ -578,7 +578,7 @@ def _edinet_research_evidence(
         and isinstance(basis, str)
         and basis in {"consolidated", "non_consolidated"}
     )
-    cash_eligible = annual is not None or interim is not None or pair_eligible
+    cash_eligible = annual is not None or (pair is None and interim is not None) or pair_eligible
     if saved is not None and model is not None and (cash_eligible or selected is not None):
         try:
             if cash_eligible:
@@ -654,9 +654,9 @@ def _edinet_research_evidence(
                         )
                         if annual_result is not None:
                             annual_result["source_selection_at"] = fixed.selected_at.isoformat()
-                    elif interim is not None or (pair_eligible and isinstance(basis, str)):
+                    elif (pair is None and interim is not None) or pair_eligible:
                         research: Iterator[tuple[str, dict[str, object]]]
-                        if interim is not None:
+                        if pair is None and interim is not None:
                             doc, submitted, interim_basis, start, end = interim
                             assert interim_basis is not None
                             research = read_selected_interim_research(
@@ -673,13 +673,32 @@ def _edinet_research_evidence(
                             )
                         else:
                             assert isinstance(basis, str)
+                            sources = CashBridgeSources.model_validate(pair)
+                            selected_interim_period = None
+                            if interim is not None:
+                                doc, submitted, interim_basis, start, end = interim
+                                try:
+                                    if (
+                                        doc == sources.interim.doc_id
+                                        and filing_submitted_at(submitted)
+                                        == sources.interim.submitted_at
+                                        and interim_basis == basis
+                                    ):
+                                        selected_interim_period = (
+                                            date.fromisoformat(start),
+                                            date.fromisoformat(end),
+                                        )
+                                except ValueError:
+                                    # Unproven model metadata is not an independent current source.
+                                    pass
                             research = read_edinet_pair_research(
                                 model.subject,
-                                CashBridgeSources.model_validate(pair),
+                                sources,
                                 fixed.archives,
                                 basis=basis,
                                 cutoff=scope.evaluation_time,
                                 reader=reader,
+                                selected_interim_period=selected_interim_period,
                                 prior_annual_requests=requests
                                 if include_prior_annual and source_fields is not None
                                 else (),
@@ -738,12 +757,14 @@ def _edinet_research_evidence(
             ),
             **(
                 {"reported_edinet_interim_cash_flow": interim_result}
-                if interim_result is not None
+                if result is None and interim_result is not None
                 else {}
             ),
             **(
                 {"edinet_cash_flow_unavailable": reason}
-                if result is None and annual_result is None and interim_result is None
+                if result is None
+                and annual_result is None
+                and (interim_result is None or pair_eligible)
                 else {}
             ),
         }

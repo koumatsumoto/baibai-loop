@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
+from functools import partial
 
 import pytest
 import yaml
@@ -17,6 +18,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import JQua
 from baibai_engine.portfolio.holdings.valuation import current_portfolio, prepare_holding_history
 from baibai_engine.portfolio.ledger.drafts import (
     apply_draft,
+    build_broker_fact_draft,
     build_sell_execution_draft,
     build_share_conversion_draft,
     load_draft,
@@ -617,3 +619,335 @@ def test_share_conversion_preserves_the_original_broker_fill(tmp_path):
     assert after.schema_version == 4
     assert next(e for e in after.events if e.type == "execution") == before
     assert sum(lot.quantity for lot in _state(service).lots["1234"]) == 200
+
+
+def _mixed_converted_service(tmp_path, *, orders=(), sell_guard="1750", later_price="1800"):
+    """100 old shares become 50; the next, unconverted purchase adds 100."""
+    raw = _ledger().model_dump(mode="json")
+    raw["events"].append(
+        dict(
+            type="execution",
+            event_id="later-buy",
+            execution_id="later-buy",
+            occurred_at="2026-10-03T10:00:00+09:00",
+            ticker="1234",
+            side="buy",
+            quantity=100,
+            price_yen=later_price,
+            sector="synthetic",
+        )
+    )
+    for side in orders:
+        raw["events"].append(
+            dict(
+                type="reservation",
+                event_id=f"{side}-reserve",
+                reservation_id=f"{side}-reserve",
+                order_id=f"{side}-order",
+                occurred_at="2026-10-04T10:00:00+09:00",
+                ticker="1234" if side == "sell" or orders == ("buy",) else "5678",
+                side=side,
+                quantity=100,
+                price_guard_yen=sell_guard if side == "sell" else "1000",
+                sector="synthetic",
+                decision_reference="synthetic-converted-order",
+                expires_at="2026-10-06T09:00:00+09:00",
+            )
+        )
+    service = _service(tmp_path, document=PortfolioLedgerDocument.model_validate(raw))
+    _apply(service, numerator=1, denominator=2, quantity_before=100, quantity_after=50)
+    return service
+
+
+def _converted_sale(service, quantity, identity, when, *, reserved=False):
+    return build_sell_execution_draft(
+        service,
+        occurred_at=when,
+        ticker="1234",
+        quantity=quantity,
+        price_yen=Decimal("1850"),
+        execution_id=identity,
+        reservation_id="sell-reserve" if reserved else None,
+        now=max(NOW, when),
+    )
+
+
+@pytest.mark.parametrize("chunks", [(150,), (50, 100), (100, 50), (50, 50, 50)])
+@pytest.mark.parametrize("later_price", ["1800", "1800.01"])
+def test_odd_sale_after_converted_fifo_lot_is_exhausted(tmp_path, mocker, chunks, later_price):
+    reserved = len(chunks) == 3
+    service = _mixed_converted_service(
+        tmp_path, orders=("sell",) if reserved else (), later_price=later_price
+    )
+    later_cost = int(100 * Decimal(later_price))
+    gross = 277500 - 100000 - later_cost
+    start, head = service.load_with_head()
+    assert _state(service).available_cash_yen == 900000 - later_cost
+    all_sales = []
+    sold_quantity = 0
+    for i, qty in enumerate(chunks):
+        when = NOW - timedelta(hours=5) + timedelta(minutes=i)
+
+        report = partial(
+            _converted_sale, service, qty, f"sale-{i}", when, reserved=reserved and i < 2
+        )
+
+        before = service.load_with_head()
+        draft = report()
+        assert draft is not None
+        assert service.load_with_head() == before
+        apply_draft(service, draft, human_confirmed=True, now=NOW)
+        after = service.load_with_head()
+        assert report() is None
+        assert service.load_with_head() == after
+        all_sales.append(f"sale-{i}")
+        sold_quantity += qty
+        consumed_cost = (
+            min(sold_quantity, 50) * 100000 // 50 + max(0, sold_quantity - 50) * later_cost // 100
+        )
+        state = _state(service)
+        assert state.realized_gross_pnl_yen == sold_quantity * 1850 - consumed_cost
+        assert (
+            sum(lot.cost_yen for lot in state.lots["1234"]) == 100000 + later_cost - consumed_cost
+        )
+    saved, final_head = service.load_with_head()
+    assert all(event in saved.events for event in start.events)
+    assert final_head == head + len(chunks)
+    state = replay_events_through(saved.events, NOW, include_executions=True)
+    assert state.available_cash_yen == 1000000 + gross
+    assert state.realized_gross_pnl_yen == gross
+    assert state.lots["1234"] == []
+    assert not state.active_reservations
+    sales = [item for item in state.executions if item.event.side == "sell"]
+    assert [item.event.execution_id for item in sales] == all_sales
+    assert (
+        sum(sum(lot.cost_yen for lot in entry.purchase_lots) for entry in sales)
+        == 100000 + later_cost
+    )
+    assert sum(sum(lot.quantity for lot in entry.purchase_lots) for entry in sales) == 150
+    for entry in sales:
+        for lot in entry.purchase_lots:
+            assert lot.converted is (lot.purchase.execution_id == "buy-0")
+    if chunks == (100, 50):
+        first, last = sales
+        assert first.gross_pnl_yen == -5000
+        assert last.gross_pnl_yen == 92500 - (later_cost - later_cost // 2)
+        (lot,) = last.purchase_lots
+        assert (lot.purchase.execution_id, lot.quantity, lot.cost_yen, lot.converted) == (
+            "later-buy",
+            50,
+            later_cost - later_cost // 2,
+            False,
+        )
+
+    market = _market(tmp_path)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=2,ex_right_type='2' "
+            "WHERE traded_at='2026-10-02'"
+        )
+    before = (tmp_path / "app.sqlite").read_bytes(), market.read_bytes()
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    view = dashboard.build_dashboard(
+        DbLedgerSource(tmp_path / "app.sqlite", market), CurrentJpMarketSource()
+    )
+    assert view.total_capital_yen == 1000000 + gross
+    assert view.realized_gross_pnl_yen == gross
+    assert view.holding_quantity_unresolved is False
+    assert view.holdings == []
+    observed_sales = [entry for entry in reversed(view.executions) if entry.side == "sell"]
+    assert [entry.gross_pnl_yen for entry in observed_sales] == [
+        entry.gross_pnl_yen for entry in sales
+    ]
+    assert [sum(lot.cost_yen for lot in entry.purchase_lots) for entry in observed_sales] == [
+        sum(lot.cost_yen for lot in entry.purchase_lots) for entry in sales
+    ]
+    assert ((tmp_path / "app.sqlite").read_bytes(), market.read_bytes()) == before
+
+
+def test_conversion_scope_ends_on_zero_holding_with_open_buy(tmp_path):
+    service = _mixed_converted_service(tmp_path, orders=("buy",))
+    when = NOW - timedelta(hours=6)
+    draft = _converted_sale(service, 150, "entire-holding", when)
+    assert draft is not None
+    apply_draft(service, draft, human_confirmed=True, now=NOW)
+    state = _state(service)
+    assert state.lots["1234"] == []
+    assert state.active_reservations["buy-reserve"].remaining_quantity == 100
+    # The same ticker, and even the same nonretired classification, does not
+    # transfer the conversion exception into a new holding episode.
+    draft, _ = build_broker_fact_draft(
+        service,
+        lambda _: "1234",
+        decision_reference="synthetic-converted-order",
+        side="buy",
+        status="filled",
+        occurred_at=when + timedelta(minutes=1),
+        ticker="1234",
+        quantity=100,
+        price_yen=Decimal("950"),
+        reservation_id="buy-reserve",
+        execution_id="new-holding",
+        now=NOW,
+    )
+    assert draft is not None
+    apply_draft(service, draft, human_confirmed=True, now=NOW)
+    before = service.load_with_head()
+    with pytest.raises(PortfolioLedgerError, match="multiple of board_lot"):
+        _converted_sale(service, 50, "unconverted-odd", when + timedelta(minutes=2))
+    assert service.load_with_head() == before
+    assert _state(service).lots["1234"][0].purchase.execution_id == "new-holding"
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "expired"])
+@pytest.mark.parametrize("mode", ["single", "multi", "delayed"])
+@pytest.mark.parametrize("guard", ["1750", "1750.1"])
+def test_release_after_partial_sell_does_not_value_unfilled_shares(
+    tmp_path, mocker, reason, mode, guard
+):
+    ids = ("sell-reserve", "buy-reserve") if mode == "multi" else ("sell-reserve",)
+    service = _mixed_converted_service(
+        tmp_path,
+        orders=("sell", "buy") if mode == "multi" else ("sell",),
+        sell_guard=guard,
+    )
+    orig, orig_head = service.load_with_head()
+    fill_at = NOW - timedelta(hours=5)
+    release_at = NOW + timedelta(hours=16)
+    report_at = release_at + timedelta(minutes=1)
+
+    def sale():
+        return _converted_sale(service, 25, "partial-fill", fill_at, reserved=True)
+
+    def terminal():
+        draft, _ = build_broker_fact_draft(
+            service,
+            lambda _: pytest.fail("saved reservation only"),
+            decision_reference="synthetic-converted-order",
+            side="sell",
+            status=reason,
+            occurred_at=release_at,
+            reservation_ids=ids,
+            now=report_at,
+        )
+        return draft
+
+    reports = (terminal, sale) if mode == "delayed" else (sale, terminal)
+    for report in reports:
+        before = service.load_with_head()
+        pending = report()
+        assert pending is not None
+        assert service.load_with_head() == before
+        apply_draft(service, pending, human_confirmed=True, now=report_at)
+        after = service.load_with_head()
+        assert report() is None
+        assert service.load_with_head() == after
+        if report is sale and mode != "delayed":
+            partial_state = _state(service)
+            assert partial_state.active_reservations["sell-reserve"].remaining_quantity == 75
+            assert partial_state.reserved_cash_yen == (100000 if mode == "multi" else 0)
+            assert partial_state.realized_gross_pnl_yen == -3750
+    saved, head = service.load_with_head()
+    assert head == orig_head + 1 + len(ids)
+    assert all(event in saved.events for event in orig.events)
+    state = replay_events_through(saved.events, report_at, include_executions=True)
+    assert not state.active_reservations
+    assert state.reserved_cash_yen == 0
+    assert state.available_cash_yen == 766250
+    assert state.realized_gross_pnl_yen == -3750
+    assert sum(lot.quantity for lot in state.lots["1234"]) == 125
+    assert sum(lot.cost_yen for lot in state.lots["1234"]) == 230000
+    (sold,) = [entry for entry in state.executions if entry.event.side == "sell"]
+    assert sold.gross_pnl_yen == -3750
+    (lot,) = sold.purchase_lots
+    assert (lot.purchase.execution_id, lot.quantity, lot.cost_yen, lot.converted) == (
+        "buy-0",
+        25,
+        50000,
+        True,
+    )
+
+    market = _market(tmp_path)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=2,ex_right_type='2' "
+            "WHERE traded_at='2026-10-02'"
+        )
+        connection.execute("UPDATE jquants_daily_bars SET close=1850 WHERE traded_at='2026-10-05'")
+    before = (tmp_path / "app.sqlite").read_bytes(), market.read_bytes()
+    mocker.patch.object(dashboard, "datetime").now.return_value = report_at
+    view = dashboard.build_dashboard(
+        DbLedgerSource(tmp_path / "app.sqlite", market), CurrentJpMarketSource()
+    )
+    assert view.ledger_error is None
+    assert view.holding_quantity_unresolved is False
+    assert view.reservations == []
+    assert view.available_cash_yen == 766250
+    assert view.reserved_cash_yen == 0
+    assert view.realized_gross_pnl_yen == -3750
+    (holding,) = view.holdings
+    assert (holding.quantity, holding.deployed_cost_yen) == (125, 230000)
+    sold = next(entry for entry in view.executions if entry.side == "sell")
+    assert sold.gross_pnl_yen == -3750
+    assert sold.purchase_lots[0].cost_yen == 50000
+    assert ((tmp_path / "app.sqlite").read_bytes(), market.read_bytes()) == before
+
+
+def test_converted_cost_allocation_does_not_cross_new_holding(tmp_path):
+    service = _mixed_converted_service(tmp_path, later_price="1800.01")
+    when = NOW - timedelta(hours=3)
+    close = _converted_sale(service, 150, "true-full-sale", when)
+    assert close is not None
+    apply_draft(service, close, human_confirmed=True, now=NOW)
+    assert not _state(service).lots["1234"]
+    reopened, _ = build_broker_fact_draft(
+        service,
+        lambda _: "1234",
+        decision_reference=None,
+        direct_fact=True,
+        status="filled",
+        occurred_at=when + timedelta(minutes=1),
+        ticker="1234",
+        quantity=1000,
+        price_yen=Decimal("10.123"),
+        execution_id="new-ordinary-buy",
+        sector="synthetic",
+        now=NOW,
+    )
+    assert reopened is not None
+    apply_draft(service, reopened, human_confirmed=True, now=NOW)
+    before = service.load_with_head()
+    bytes_before = (tmp_path / "app.sqlite").read_bytes()
+    with pytest.raises(PortfolioLedgerError, match="sell FIFO cost must resolve to whole yen"):
+        build_sell_execution_draft(
+            service,
+            occurred_at=when + timedelta(minutes=2),
+            ticker="1234",
+            quantity=100,
+            price_yen=Decimal("11"),
+            execution_id="new-ordinary-sell",
+            now=NOW,
+        )
+    assert service.load_with_head() == before
+    assert (tmp_path / "app.sqlite").read_bytes() == bytes_before
+
+
+def test_converted_cost_allocation_does_not_round_reported_proceeds(tmp_path):
+    service = _mixed_converted_service(tmp_path, later_price="1800.01")
+    before = service.load_with_head()
+    bytes_before = (tmp_path / "app.sqlite").read_bytes()
+    # Fifty shares at 1850.01 produce a fractional actual cash notional.
+    with pytest.raises(
+        PortfolioLedgerError, match="sell execution notional must reconcile to whole yen"
+    ):
+        build_sell_execution_draft(
+            service,
+            occurred_at=NOW,
+            ticker="1234",
+            quantity=50,
+            price_yen=Decimal("1850.01"),
+            execution_id="fractional-proceeds",
+            now=NOW,
+        )
+    assert service.load_with_head() == before
+    assert (tmp_path / "app.sqlite").read_bytes() == bytes_before
