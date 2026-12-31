@@ -26,8 +26,7 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     R2OperationStopped,
 )
-from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
-from baibai_jobs.acquisition.external_assessments.collection import SOURCES
+from baibai_jobs.acquisition.external_assessments.cohorts import SOURCES, RunPlan, summarize
 from baibai_jobs.acquisition.external_assessments.identity import COORDINATION_PREFIX
 from baibai_jobs.acquisition.external_assessments.raw import verify_retained_raw_bundle
 from baibai_jobs.acquisition.external_assessments.staging import (

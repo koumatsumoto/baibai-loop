@@ -32,54 +32,17 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
     parse_source_html,
 )
 from baibai_engine.primitives.stocks import normalize_ticker
+from baibai_jobs.acquisition.external_assessments.cohorts import (
+    PARSE_FAILURE_REASONS,
+    SOURCES,
+    CollectionOutcome,
+)
 
 DEFAULT_TICKERS = ("7203", "9432", "6758")
 MAX_TICKERS = 3
 MAX_REQUESTS = 9
 DEFAULT_PAIR_TIME_LIMIT_SECONDS = 120
 DEFAULT_PAIR_REQUEST_TIMEOUT_SECONDS = 30
-SOURCES: tuple[Source, ...] = ("monex", "kabumap")
-
-
-PARSE_FAILURE_REASONS = frozenset(
-    {
-        "source_identity",
-        "ticker_identity",
-        "missing_theory_table",
-        "changed_theory_table",
-        "changed_theory_label",
-        "changed_theory_cell",
-        "incomplete_theory_table",
-        "unexpected_numeric_cell",
-        "missing_official_iframe",
-        "changed_official_iframe_route",
-        "changed_official_iframe_binding",
-        "missing_ticker_identity",
-        "no_estimates_identity_unconfirmed",
-        "missing_rating_section",
-        "changed_rating_table",
-        "changed_rating_headers",
-        "changed_rating_cell",
-        "response_encoding",
-        "missing_analyst_forecast",
-        "unconfirmed_no_analyst_coverage",
-        "changed_analyst_forecast",
-        "conflicting_forecast_period",
-        "missing_quants_date",
-        "missing_quants_scores",
-        "changed_quants_score",
-    }
-)
-
-
-@dataclass(frozen=True)
-class CollectionOutcome:
-    source: Source
-    ticker: str
-    status: str
-    reason: str | None = None
-    http_status: int | None = None
-    attempt_id: str | None = None
 
 
 @dataclass(frozen=True)
