@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { setViewPassword, subscribeAuthRequired } from '../src/api/auth'
 import { ApiError, fetchJson, UnpublishedViewError } from '../src/api/client'
-import { PortfolioReadScope } from '../src/api/use-dashboard'
+import { parseExecutions } from '../src/api/executions'
+import { PortfolioReadScope, type useDashboard } from '../src/api/use-dashboard'
 import { dashboardDates } from '../src/api/system-dates'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
@@ -13,11 +15,12 @@ import { DashboardPage } from '../src/pages/DashboardPage'
 import { ExecutionHistoryPage } from '../src/pages/ExecutionHistoryPage'
 import { shouldStartAtTop } from '../src/lib/nav'
 
+type ReadState = Omit<ReturnType<typeof useDashboard>, 'refresh'>
+
 const hooks = vi.hoisted(() => ({
   setDisplayed: vi.fn(),
-  values: new Map<number, unknown>(),
-  setters: [] as ReturnType<typeof vi.fn>[],
-  effects: [] as (() => void | (() => void))[],
+  state: undefined as ReadState | undefined,
+  effect: null as null | (() => void | (() => void)),
   inScope: false,
   owner: { current: null as unknown },
   refresh: null as null | (() => void),
@@ -28,12 +31,16 @@ vi.mock('react', async original => {
   return {
     ...real,
     useState: (initial: unknown) => {
-      const index = hooks.setters.length
-      const setter = vi.fn()
-      hooks.setters.push(setter)
-      return [hooks.values.has(index) ? hooks.values.get(index) : typeof initial === 'function' ? initial() : initial, setter]
+      if (!hooks.inScope) return real.useState(initial)
+      hooks.state ??= initial as ReadState
+      return [hooks.state, (next: ReadState | ((previous: ReadState) => ReadState)) => {
+        hooks.state = typeof next === 'function' ? next(hooks.state!) : next
+      }]
     },
-    useEffect: (setup: () => void | (() => void)) => { hooks.effects.push(setup) },
+    useEffect: (setup: () => void | (() => void), deps?: readonly unknown[]) => {
+      if (hooks.inScope) hooks.effect = setup
+      else real.useEffect(setup, deps)
+    },
     useRef: (initial: unknown) => hooks.inScope ? hooks.owner : real.useRef(initial),
     useCallback: (callback: (...args: never[]) => unknown, deps: readonly unknown[]) => hooks.inScope ? callback : real.useCallback(callback, deps),
   }
@@ -84,28 +91,26 @@ function render(Page = DashboardPage): string {
     createElement(MemoryRouter, null, scope),
   ))
 }
-function applyReadState(setters = hooks.setters) {
-  setters.forEach((setter, index) => {
-    if (setter.mock.calls.length) hooks.values.set(index, setter.mock.lastCall![0])
-  })
-  hooks.setters = []
-  hooks.effects = []
+function showDashboard(data: DashboardView) {
+  hooks.state = { data, executions: parseExecutions(data.executions), error: null, pending: false }
 }
-// Exercise the page's read effects and rerender with their results, without depending
-// on the number of changes an accepted response makes to the shared data/error state.
+
+// Exercise the page's actual read effect and rerender with the settled state.
+async function settleRead() {
+  await vi.waitFor(() => expect(hooks.state?.pending).toBe(false))
+}
+
 async function renderAfterReads(Page = DashboardPage): Promise<string> {
   render(Page)
-  hooks.cleanup = hooks.effects[0]() ?? null
-  await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
-  applyReadState()
+  hooks.cleanup = hooks.effect!() ?? null
+  await settleRead()
   return render(Page)
 }
 
 afterEach(() => {
   vi.resetAllMocks()
-  hooks.values.clear()
-  hooks.setters = []
-  hooks.effects = []
+  hooks.state = undefined
+  hooks.effect = null
   hooks.owner.current = null
   hooks.refresh = null
   hooks.cleanup = null
@@ -114,7 +119,7 @@ afterEach(() => {
 })
 
 it.each(['保存済み台帳を読み取れません。', 'invalid ledger', ''])('does not describe an unreadable ledger as an empty portfolio (%s)', ledgerError => {
-  hooks.values.set(0, { ...dashboard(), ledger_error: ledgerError })
+  showDashboard({ ...dashboard(), ledger_error: ledgerError })
   const html = render()
   expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">資産状況を読み込めません。<\/div><\/div>/)
   if (ledgerError) expect(html).not.toContain(ledgerError)
@@ -137,7 +142,7 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
       }],
       reservations: [pendingBuy],
     }
-    hooks.values.set(0, data)
+    showDashboard(data)
     const html = render()
     expect(html).toContain('class="font-medium">保有株の評価額を確認できません。</div></div>')
     expect(html).not.toContain(valuationError)
@@ -163,7 +168,7 @@ it.each(['市場評価を読み取れません。', 'obsolete market SQLite sche
 )
 
 it('keeps the market valuation alert readable when its supplied message is blank', () => {
-  hooks.values.set(0, { ...dashboard(), valuation_error: '  ' })
+  showDashboard({ ...dashboard(), valuation_error: '  ' })
   const html = render()
   expect(html).toMatch(/role="alert"[^>]*>[\s\S]*?<div class="font-medium">保有株の評価額を確認できません。<\/div><\/div>/)
   expect(html).not.toContain('配分対象なし')
@@ -171,7 +176,7 @@ it('keeps the market valuation alert readable when its supplied message is blank
 
 it('shows a rounded threshold breach caused by a pending buy, not a confirmed holding', () => {
   // Ledger: 100 shares reserved at 1004 against 1M cash, no fill or shares held.
-  hooks.values.set(0, {
+  showDashboard({
     ...dashboard(), total_capital_yen: 1_000_000, available_cash_yen: 899_600,
     holdings_market_value_yen: 0, reserved_cash_yen: 100_400, holdings: [],
     reservations: [{ ...pendingBuy, price_guard_yen: '1004', reserved_yen: 100_400 }],
@@ -209,7 +214,7 @@ it.each(['normal', 'unresolved', 'other-holding'])(
         market_value_yen: null, unrealized_pnl_yen: null, unrealized_pnl_pct: null,
       }] : [],
     }
-    hooks.values.set(0, data)
+    showDashboard(data)
     const html = render()
     expect(html).toContain('￥10,190,500')
     expect(html).toContain('￥119,000')
@@ -265,7 +270,7 @@ it.each(['unresolved-reentry', 'quote-missing', 'normal'])(
         unrealized_pnl_yen: hasQuote ? 25_000 : null, unrealized_pnl_pct: hasQuote ? 20 : null,
       }],
     }
-    hooks.values.set(0, data)
+    showDashboard(data)
     const html = render()
     expect(html).toContain('2331')
     expect(html).toMatch(/data-slot="table-cell"[^>]*>125<\/td>/)
@@ -299,7 +304,7 @@ it('keeps the portfolio heading and one quiet status while the single dashboard 
 })
 
 it('keeps the system timestamps out of portfolio content', () => {
-  hooks.values.set(0, { ...dashboard(),
+  showDashboard({ ...dashboard(),
     generated_at: '2026-10-16T13:43:00Z',
     ledger_as_of: '2026-10-12T01:30:00Z',
     valuation_as_of: '2026-10-15',
@@ -312,8 +317,7 @@ it('keeps the system timestamps out of portfolio content', () => {
 
 it('does not label an absent or unreadable ledger as an empty portfolio', () => {
   for (const ledgerError of [null, 'invalid ledger']) {
-    hooks.values.set(0, { ...dashboard(), ledger_exists: false, ledger_error: ledgerError })
-    hooks.setters = []
+    showDashboard({ ...dashboard(), ledger_exists: false, ledger_error: ledgerError })
     const html = render()
     expect(html).not.toContain('保有銘柄はありません')
     expect(html).not.toContain('銘柄を保有')
@@ -347,21 +351,16 @@ describe('dashboard wire and execution history', () => {
     const settled = { ...validDashboard, executions: [buy] }
     vi.mocked(fetchJson).mockResolvedValueOnce(settled)
     render()
-    const cleanup = hooks.effects[0]()
-    await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(settled))
+    const cleanup = hooks.effect!()
+    await settleRead()
     const originalSignal = vi.mocked(fetchJson).mock.calls[0][1]?.signal
-    applyReadState()
     const summary = render()
     expect(renderedText(summary)).toContain('1件')
-    expect(hooks.effects).toHaveLength(1)
-    hooks.setters = []
-    hooks.effects = []
     // The route contract preserves the owner; changing its child does not start a leaf read.
     const detail = render(ExecutionHistoryPage)
     expect(detail).toContain('合成銘柄')
     expect(detail).not.toContain('約定の記録はありません。')
     expect(detail).not.toContain('role="status"')
-    expect(hooks.effects).toHaveLength(1)
     expect(fetchJson).toHaveBeenCalledTimes(1)
     expect(originalSignal?.aborted).toBe(false)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'dashboard' }))
@@ -370,9 +369,7 @@ describe('dashboard wire and execution history', () => {
     expect(originalSignal?.aborted).toBe(true)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
     // A new portfolio scope (after visiting another route) has no persisted view.
-    hooks.values.clear()
-    hooks.setters = []
-    hooks.effects = []
+    hooks.state = undefined
     vi.mocked(fetchJson).mockResolvedValueOnce({ ...validDashboard, executions: [] })
     const fresh = await renderAfterReads(ExecutionHistoryPage)
     expect(fresh).toContain('約定の記録はありません。')
@@ -385,14 +382,15 @@ describe('dashboard wire and execution history', () => {
     const delayed = new Promise<DashboardView>(finish => { resolve = finish })
     vi.mocked(fetchJson).mockReturnValueOnce(delayed)
     render()
-    const cleanup = hooks.effects[0]()
+    const cleanup = hooks.effect!()
     const signal = vi.mocked(fetchJson).mock.calls[0][1]?.signal
+    const cancelled = hooks.state
     cleanup?.()
     resolve(validDashboard)
     await delayed
     await Promise.resolve()
     expect(signal?.aborted).toBe(true)
-    expect(hooks.setters[0]).not.toHaveBeenCalled()
+    expect(hooks.state).toBe(cancelled)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
   })
 
@@ -408,12 +406,10 @@ describe('dashboard wire and execution history', () => {
     const priorDisplays = hooks.setDisplayed.mock.calls.length
     let resolve!: (value: DashboardView) => void
     vi.mocked(fetchJson).mockReturnValueOnce(new Promise(finish => { resolve = finish }))
-    const refreshSetters = hooks.setters.slice()
     hooks.refresh!()
     hooks.refresh!()
     expect(fetchJson).toHaveBeenCalledTimes(2)
     expect(hooks.setDisplayed.mock.calls).toHaveLength(priorDisplays)
-    applyReadState()
     const pendingHistory = render(ExecutionHistoryPage)
     expect(pendingHistory).toContain('合成銘柄')
     expect(pendingHistory).not.toMatch(/合成約定|前回の表示です|約定履歴を読み込んでいます/)
@@ -421,14 +417,12 @@ describe('dashboard wire and execution history', () => {
     expect(pendingHistory).toContain('motion-safe:animate-spin')
     expect(fetchJson).toHaveBeenCalledTimes(2)
     resolve(current)
-    await vi.waitFor(() => expect(refreshSetters[2]).toHaveBeenCalledWith(false))
-    applyReadState(refreshSetters)
+    await settleRead()
     const history = render(ExecutionHistoryPage)
     expect(history).toContain('合成約定')
     expect(history).not.toContain('aria-busy="true"')
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith({ source: 'dashboard', dates: dashboardDates(current) })
     expect(hooks.setDisplayed.mock.calls).toHaveLength(priorDisplays + 1)
-    applyReadState()
     const summary = render()
     expect(summary).toContain('2件')
     expect(summary).not.toContain('注文状況')
@@ -436,9 +430,9 @@ describe('dashboard wire and execution history', () => {
     expect(fetchJson).toHaveBeenCalledTimes(2)
   })
 
-  it.each(['network', 'malformed', 'malformed deadline', 'unpublished'] as const)('retains the previous snapshot and its dates on a failed %s refresh, then recovers', async kind => {
+  it.each(['network', 'malformed', 'malformed deadline', 'unpublished', 'ledger unreadable', 'ledger unreadable blank'] as const)('retains the previous snapshot and its dates on a failed %s refresh, then recovers', async kind => {
     const previous = {
-      ...validDashboard, executions: [buy],
+      ...validDashboard, executions: [buy], ledger_as_of: '2026-10-16T08:58:00+09:00',
       reservations: kind === 'malformed deadline' ? [{
         ...pendingBuy, expires_at: '2026-10-17T15:30:00+09:00', expiry_label: '2026-10-17',
       }] : validDashboard.reservations,
@@ -450,53 +444,152 @@ describe('dashboard wire and execution history', () => {
     else if (kind === 'malformed deadline') vi.mocked(fetchJson).mockResolvedValueOnce({
       ...previous, reservations: [{ ...pendingBuy, expires_at: '2026-10-16', expiry_label: '2026-10-16' }],
     })
+    else if (kind === 'ledger unreadable' || kind === 'ledger unreadable blank') {
+      const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
+      vi.mocked(fetchJson).mockImplementationOnce(actual.fetchJson)
+      vi.stubGlobal('localStorage', { getItem: () => null })
+      // The materializer publishes a well-formed dashboard even if the ledger cannot be read.
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+        ...dashboard(), generated_at: '2026-10-16T10:00:00+09:00',
+        ledger_error: kind === 'ledger unreadable' ? '保存済み台帳を読み取れません。' : '',
+      }, { status: 200 })))
+    }
     else vi.mocked(fetchJson).mockRejectedValueOnce(kind === 'network' ? new ApiError(503, 'fixture private error') : new UnpublishedViewError(404, 'fixture'))
     hooks.refresh!()
-    await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
-    applyReadState()
+    await settleRead()
     const history = render(ExecutionHistoryPage)
     expect(history).toContain('更新できません。前回の表示です。')
     expect(history).toContain('合成銘柄')
     expect(history).not.toMatch(/約定履歴はまだ公開されていません|約定履歴を読み込めません|fixture private error/)
     expect(hooks.setDisplayed.mock.calls).toHaveLength(previousDateCalls)
-    applyReadState()
     const summary = render()
     expect(summary).toContain('更新できません。前回の表示です。')
     expect(summary).toContain('8929')
+    expect(summary).toContain('合成保有')
+    expect(summary).toContain('￥123,456')
+    expect(summary).toContain('1件')
     expect(summary).not.toContain('資産・保有・未約定注文を読み込めません')
     if (kind === 'malformed deadline') {
       expect(summary).toContain('2026-10-17')
       expect(summary).not.toContain('期限経過・結果未確認')
     }
-    vi.mocked(fetchJson).mockResolvedValueOnce(previous)
+    const recovered = { ...previous, generated_at: '2026-10-16T10:05:00+09:00', available_cash_yen: 321_654 }
+    vi.mocked(fetchJson).mockResolvedValueOnce(recovered)
     hooks.refresh!()
-    await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
-    applyReadState()
-    expect(render()).not.toContain('前回の表示です')
+    await settleRead()
+    const refreshed = render()
+    expect(refreshed).not.toContain('前回の表示です')
+    expect(refreshed).toContain('￥321,654')
+    expect(refreshed).not.toContain('￥123,456')
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith({ source: 'dashboard', dates: dashboardDates(recovered) })
     expect(fetchJson).toHaveBeenCalledTimes(3)
   })
 
-  it('retries the initial failure without creating or presenting an empty portfolio, and cancels a later refresh when leaving', async () => {
-    vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'fixture'))
+  it.each(['valuation unavailable', 'history malformed', 'ledger absent', 'zero portfolio'] as const)(
+    'accepts a new snapshot with %s rather than retaining old ledger facts', async kind => {
+      vi.mocked(fetchJson).mockResolvedValueOnce({ ...validDashboard, executions: [buy] })
+      await renderAfterReads()
+      const time = '2026-10-16T10:00:00+09:00'
+      const current = kind === 'ledger absent'
+        ? { ...dashboard(), generated_at: time, ledger_exists: false }
+        : kind === 'zero portfolio'
+          ? { ...dashboard(), generated_at: time, total_capital_yen: 0, holdings_market_value_yen: 0, available_cash_yen: 0, reserved_cash_yen: 0 }
+          : { ...validDashboard, generated_at: time, ledger_as_of: time, available_cash_yen: 321_654, reservations: [],
+              executions: kind === 'history malformed' ? undefined : [{ ...buy, company_name: '新しい約定' }],
+              valuation_error: kind === 'valuation unavailable' ? '市場評価を読み取れません。' : null }
+      vi.mocked(fetchJson).mockResolvedValueOnce(current)
+      hooks.refresh!()
+      await settleRead()
+      const summary = render()
+      const detail = render(ExecutionHistoryPage)
+      expect(summary).not.toMatch(/前回の表示です|￥123,456|8929/)
+      expect(detail).not.toMatch(/前回の表示です|合成銘柄/)
+      if (kind === 'valuation unavailable' || kind === 'history malformed') {
+        expect(summary).toContain('￥321,654')
+        expect(summary).toContain('合成保有')
+        if (kind === 'valuation unavailable') {
+          expect(summary).toContain('保有株の評価額を確認できません。')
+          expect(detail).toContain('新しい約定')
+        } else {
+          expect(summary).toContain('約定履歴を読み込めません。')
+          expect(detail).toContain('約定履歴を読み込めません。')
+        }
+      } else {
+        expect(summary).not.toContain('合成保有')
+        expect(summary).toContain(kind === 'ledger absent' ? '資産台帳がありません。' : '保有銘柄はありません。')
+        expect(detail).toContain('約定の記録はありません。')
+      }
+      expect(hooks.setDisplayed).toHaveBeenLastCalledWith({ source: 'dashboard', dates: dashboardDates(current as DashboardView) })
+    },
+  )
+
+  it.each(['network', 'ledger unreadable'] as const)('retries the initial %s failure without presenting an empty portfolio, and cancels a later refresh when leaving', async kind => {
+    if (kind === 'network') vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'fixture'))
+    else vi.mocked(fetchJson).mockResolvedValueOnce({ ...dashboard(), ledger_error: '保存済み台帳を読み取れません。' })
     const failed = await renderAfterReads()
-    expect(failed).toContain('資産・保有・未約定注文を読み込めません')
+    expect(failed).toContain(kind === 'network' ? '資産・保有・未約定注文を読み込めません' : '資産状況を読み込めません。')
+    if (kind === 'ledger unreadable') expect(render(ExecutionHistoryPage)).toContain('約定履歴を読み込めません。')
     expect(failed).not.toMatch(/前回の表示です|保有銘柄はありません/)
+    // A second read failure before any readable ledger does not preserve facts.
+    vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'fixture'))
+    hooks.refresh!()
+    await settleRead()
+    const repeated = render()
+    expect(repeated).toContain('読み込めません')
+    expect(repeated).not.toMatch(/前回の表示です|保有銘柄はありません/)
+    const repeatedHistory = render(ExecutionHistoryPage)
+    expect(repeatedHistory).toContain('約定履歴を読み込めません。')
+    expect(repeatedHistory).not.toMatch(/前回の表示です|約定の記録はありません。/)
     vi.mocked(fetchJson).mockResolvedValueOnce(validDashboard)
     hooks.refresh!()
-    await vi.waitFor(() => expect(hooks.setters[2]).toHaveBeenCalledWith(false))
-    applyReadState()
+    await settleRead()
     expect(render()).toContain('合成保有')
     let resolve!: (value: DashboardView) => void
     vi.mocked(fetchJson).mockReturnValueOnce(new Promise(finish => { resolve = finish }))
     hooks.refresh!()
-    const signal = vi.mocked(fetchJson).mock.calls[2][1]?.signal
+    const signal = vi.mocked(fetchJson).mock.calls.at(-1)?.[1]?.signal
+    const cancelled = hooks.state
     hooks.cleanup?.()
     expect(signal?.aborted).toBe(true)
     resolve({ ...validDashboard, reservations: [] })
     await Promise.resolve()
     await Promise.resolve()
-    expect(hooks.setters[0]).not.toHaveBeenCalled()
+    expect(hooks.state).toBe(cancelled)
     expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
+  })
+
+  it('does not retain ledger facts across authentication loss and a new portfolio scope', async () => {
+    const memory = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => memory.set(key, value),
+      removeItem: (key: string) => memory.delete(key),
+    })
+    setViewPassword('fixture')
+    vi.mocked(fetchJson).mockResolvedValueOnce({ ...validDashboard, executions: [buy] })
+    expect(await renderAfterReads(ExecutionHistoryPage)).toContain('合成銘柄')
+    const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
+    vi.mocked(fetchJson).mockImplementationOnce(actual.fetchJson)
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'unauthorized' }, { status: 401 })))
+    // The PasswordGate removes the protected route on this signal. Exercise its
+    // portfolio cleanup without a browser or a separate persisted state.
+    const revoked = vi.fn(() => hooks.cleanup?.())
+    const unsubscribe = subscribeAuthRequired(revoked)
+    try {
+      hooks.refresh!()
+      await vi.waitFor(() => expect(revoked).toHaveBeenCalledWith('rejected'))
+      expect(hooks.setDisplayed).toHaveBeenLastCalledWith()
+      expect(vi.mocked(fetchJson).mock.calls[1][1]?.signal?.aborted).toBe(true)
+      hooks.state = undefined
+      setViewPassword('new fixture')
+      vi.mocked(fetchJson).mockResolvedValueOnce({ ...dashboard(), ledger_error: '保存済み台帳を読み取れません。' })
+      const renewed = await renderAfterReads(ExecutionHistoryPage)
+      expect(renewed).toContain('約定履歴を読み込めません。')
+      expect(renewed).not.toMatch(/合成銘柄|前回の表示です/)
+    } finally {
+      unsubscribe()
+      setViewPassword('fixture')
+    }
   })
 
   async function loadWire(payload: unknown = validDashboard, Page = DashboardPage): Promise<string> {

@@ -26,7 +26,7 @@ export function DashboardRefreshButton() {
 
 export function DashboardRefreshFailure() {
   const { data, error } = useDashboard()
-  return data !== null && error !== null
+  return data?.ledger_error === null && error !== null
     ? <Alert title="更新できません。前回の表示です。" description={error} />
     : null
 }
