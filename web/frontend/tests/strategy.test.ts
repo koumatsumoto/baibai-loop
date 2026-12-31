@@ -842,7 +842,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const missing = changed([{ ...volume.series[0], latest: null, year_on_year_pct: null }, ...volume.series.slice(1)])
     const regionalOnly = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(missing)) }))
     expect(regionalOnly).toContain('既存住宅取引量')
-    expect(regionalOnly).not.toContain('全国・全体')
+    expect(regionalOnly).toMatch(/全国・全体<\/dt><dd[^>]*><span>未観測<\/span><\/dd>/)
     expect(regionalOnly).toMatch(/既存住宅取引量<\/h3>[\s\S]*?2029\/07<\/time>〜<time dateTime="2029-09-01">09<\/time>/)
     expect(regionalOnly).toContain('全国・マンション（30㎡以上）')
     expect(regionalOnly).toContain('南関東圏・マンション（30㎡以上）')
@@ -858,6 +858,16 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const mixedHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(mixed)) }))
     expect(mixedHtml).toMatch(/全国・全体<\/dt>[\s\S]*?>0\.<span class="numeric-fraction">0<\/span>%/)
     expect(mixedHtml).toMatch(/全国・マンション（30㎡以上）<\/dt>[\s\S]*?\+1\.<span class="numeric-fraction">0<\/span>%/)
+    // A same-edition revision can retain a real zero change, lose a current
+    // three-month window, and retain a prior period with a zero denominator.
+    const revised = changed([mixed.series[0],
+      { ...volume.series[1], latest: null, year_on_year_pct: null },
+      { ...volume.series[2], previous_year: volumePoints(2028, [0, 0, 0]), year_on_year_pct: null },
+    ])
+    const revisedHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(revised)) }))
+    expect(revisedHtml).toMatch(/全国・全体<\/dt>[\s\S]*?>0\.<span class="numeric-fraction">0<\/span>%/)
+    expect(revisedHtml).toMatch(/全国・マンション（30㎡以上）<\/dt><dd[^>]*><span>未観測<\/span><\/dd>/)
+    expect(revisedHtml).toMatch(/南関東圏・マンション（30㎡以上）<\/dt><dd[^>]*><span>未確認<\/span><\/dd>/)
     for (const invalid of [
       undefined, { ...volume, unit: 'dwellings' }, { ...volume, source_id: 'other' }, { ...volume, latest_month: '2029-10-01' },
       changed([...volume.series].reverse()),
