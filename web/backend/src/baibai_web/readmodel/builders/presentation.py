@@ -48,8 +48,10 @@ def percentage(
 ) -> float | None:
     if numerator is None or denominator is None or denominator == 0:
         return None
-    ratio = float(numerator / denominator * 100)
-    return ratio if digits is None else round(ratio, digits)
+    if digits is None:
+        # Avoid losing an exact half-step before the one-decimal P&L formatter.
+        return float(numerator * 100 / denominator)
+    return round(float(numerator / denominator * 100), digits)
 
 
 def execution_view(

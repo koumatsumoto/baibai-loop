@@ -198,6 +198,32 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
   expect(html).not.toContain('台帳の未予約現金')
 })
 
+it.each([
+  [1_994_600, 19.9, 19.95, '19.9%', false],
+  [1_995_000, 20.0, 19.95, '20.0%', true],
+  [1_999_000, 20.0, 19.99, '20.0%', true],
+] as const)('uses the displayed cash ratio in a genuine dry-powder warning (%i)', (available, cashPct, warningPct, displayed, roundedEqual) => {
+  // Exact native ratio witnesses in test_current_capital.py. The warning remains true below the raw threshold.
+  const holding = !roundedEqual
+  const remainder = 10_000_000 - available
+  showDashboard({
+    ...dashboard(), total_capital_yen: 10_000_000, available_cash_yen: available,
+    cash_pct: cashPct, reserved_cash_yen: holding ? 0 : remainder,
+    holdings_market_value_yen: holding ? remainder : 0,
+    holdings: holding ? [{
+      ticker: '2331', company_name: null, sector: 'synthetic', quantity: 100,
+      deployed_cost_yen: 8_000_000, market_price_yen: String(remainder / 100),
+      market_price_as_of: '2026-10-15', market_value_yen: remainder,
+      unrealized_pnl_yen: remainder - 8_000_000, unrealized_pnl_pct: null,
+    }] : [],
+    warnings: [{ code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio',
+      actual_pct: warningPct, warning_pct: 20, overridden: false }],
+  })
+  const text = renderedText(render())
+  expect(text).toContain('総資産の ' + displayed + '・受渡未照合')
+  expect(text).toContain('総資産の' + displayed + '（目安 20.0%）。' + (roundedEqual ? '丸め前は目安未満。' : '') + '買付余力は証券会社で確認してください。')
+})
+
 it.each(['normal', 'unresolved', 'other-holding'])(
   'distinguishes a reported full sale from confirmed zero (%s)', mode => {
     const unresolved = mode !== 'normal'
@@ -987,6 +1013,14 @@ describe('dashboard wire and execution history', () => {
       '買付明細<span class="sr-only">（2331、2026-10-16）</span>',
       '買付明細<span class="sr-only">（8929、2026-10-15）</span>',
     ])
+  })
+
+  it.each([[900, '+0.5%'], [-900, '-0.5%']] as const)('preserves exact half-step return for integer lot costs (%i)', async (pnl, expected) => {
+    const html = await loadWire({ ...validDashboard, executions: [{
+      ...sale, price_yen: String(2000 + pnl / 100), quantity: 100, gross_pnl_yen: pnl,
+      purchase_lots: [{ ...sale.purchase_lots[0], price_yen: '2000', quantity: '100', cost_yen: 200_000 }],
+    }] }, ExecutionHistoryPage)
+    expect(renderedText(html)).toContain('損益率（取得額比） ' + expected)
   })
 
   it('keeps recorded gross profit without a fabricated rate when the acquisition cost is zero', async () => {
