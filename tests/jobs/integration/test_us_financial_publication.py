@@ -18,10 +18,12 @@ from tests.jobs.integration.test_us_technical_input import _DAYS
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.opportunity import main as opportunity
 from baibai_engine.investment_judgment.workflow import us_selection_context
+from baibai_engine.investment_judgment.workflow.us_issuer_evidence import (
+    reported_issuer_cash_notes,
+)
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     _reported_annual_cash_detail,
     read_us_discovery_context,
-    reported_issuer_cash_notes,
     require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
@@ -596,7 +598,8 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
 
 def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
     source = tmp_path / "runs.sqlite"
-    assert _publish(source, _financial_input()) == "published"
+    ready = _financial_input()
+    assert _publish(source, ready) == "published"
     case = _read(source)
     (candidate,) = case["candidates"]
     args = [
@@ -635,6 +638,16 @@ def test_opportunity_evidence_shows_only_same_filing_ytd_cash(tmp_path, capsys):
         # MOV's tagged capex includes software within PP&E, not separately reported intangibles.
         assert "有形固定資産の取得として報告された科目を控除。" in cash["interpretation"]
         assert "内訳は発行体の開示に従う。" in cash["interpretation"]
+
+    other = next(
+        row.target.instrument_id
+        for row in ready.technical.rows
+        if row.target.instrument_id != candidate["instrument_id"]
+    )
+    assert opportunity([*args, "--subject", other, "--model", "company_financials"]) == 0
+    batch = loads(capsys.readouterr().out)
+    assert batch["observations"][0]["observation"] == candidate["financial_model"]
+    assert batch["observations"][0]["reported_cash_after_ppe"] == cash
 
 
 def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_change(

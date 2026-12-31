@@ -1113,7 +1113,7 @@ def evidence_notes(
     if model.model_id != "company_financials":
         return {}
     if scope.market == "US":
-        from baibai_engine.investment_judgment.workflow.us_selection_context import (
+        from baibai_engine.investment_judgment.workflow.us_issuer_evidence import (
             reported_issuer_cash_notes,
         )
 
