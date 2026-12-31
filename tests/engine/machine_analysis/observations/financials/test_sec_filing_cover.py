@@ -239,6 +239,7 @@ def test_complete_parent_equity_requires_the_same_visible_instant_and_section():
         "different owner",
         "missing component",
         "hidden minority",
+        "aliased parent",
         "unlabeled amount",
     ],
 )
@@ -270,6 +271,14 @@ def test_incomplete_or_non_parent_equity_section_is_not_scope_proof(mutation):
         )
     if mutation == "hidden minority":
         body = body.replace(b"</body>", f'<div style="display:none">{nci}</div></body>'.encode())
+    if mutation == "aliased parent":
+        body = body.replace(
+            b"<html ", b'<html xmlns:alternate="http://fasb.org/us-gaap/2026" ', 1
+        ).replace(
+            b"</body>",
+            b'<div style="display:none"><ix:nonFraction contextRef="equity" unitRef="usd" '
+            b'name="alternate:StockholdersEquity">79</ix:nonFraction></div></body>',
+        )
     capture = replace(capture, body=body, body_sha256=sha256(body).hexdigest())
     assert (
         SecFilingCoverReader(capture, _FILING, _PRIMARY, _CUTOFF).parent_equity_scope(end) is None

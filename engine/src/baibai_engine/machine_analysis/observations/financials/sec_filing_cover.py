@@ -411,15 +411,16 @@ def _complete_parent_equity_dates(
         if isinstance(period, date)
     }
     units = _usd_units(root, namespaces)
-    # A different visible or hidden minority report for this instant defeats the
-    # scope proof. Do not infer a zero from an omitted balance fact.
-    minority_dates = {
+    # Preserve the directly reported parent or minority scope, including an
+    # alternative QName prefix and hidden facts. Absence is not zero.
+    competing_dates = {
         instants[node.get("contextRef", "")]
         for node in root.iter(f"{_IX}nonFraction")
         if node.get("contextRef", "") in instants
         and any(
             _gaap_fact(node, concept, namespaces)
             for concept in (
+                "StockholdersEquity",
                 "MinorityInterest",
                 "RedeemableNoncontrollingInterestEquityCarryingAmount",
             )
@@ -478,7 +479,7 @@ def _complete_parent_equity_dates(
 
         columns = [valid_refs(row, tag) for (row, _), tag in zip(section[:5], tags, strict=True)]
         proven.update(instants[ref] for ref, _ in set.intersection(*columns))
-    return frozenset(proven - minority_dates)
+    return frozenset(proven - competing_dates)
 
 
 def _venue(label: str) -> PrimaryUSVenue | None:
