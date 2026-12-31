@@ -189,10 +189,18 @@ class StrategyView(_StrategyContent):
     def _validate_publication_time(self) -> Self:
         if self.market_observation is not None:
             volume = self.market_observation.existing_housing_volume
-            if any(
-                point.received_at > self.published_at
-                for point in self.market_observation.all_points()
-            ) or (volume is not None and volume.received_at > self.published_at):
+            consumption = self.market_observation.us_real_consumption
+            if (
+                any(
+                    point.received_at > self.published_at
+                    for point in self.market_observation.all_points()
+                )
+                or (volume is not None and volume.received_at > self.published_at)
+                or (
+                    consumption is not None
+                    and consumption.collection_checked_at > self.published_at
+                )
+            ):
                 raise ValueError("strategy publication precedes its economic observation receipts")
         if any(
             result is not None and review is None

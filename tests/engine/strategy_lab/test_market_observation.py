@@ -1211,12 +1211,34 @@ def test_strategy_reads_direct_confidence_and_retained_us_demand_rates_fx(econom
     assert updated.us_real_consumption.year_on_year_pct == pytest.approx(
         (17038 / 16615.4 - 1) * 100
     )
+    # The complete proof can be later than all unchanged physical receipt anchors.
+    all_receipts = max(point.received_at for point in updated.all_points())
+    recheck = all_receipts + timedelta(minutes=30)
+    with closing(initialize_database(economic_copy)) as conn, conn:
+        confirm_source_response(
+            conn,
+            source_id="fred-pcec96",
+            fetched_at=recheck,
+            records_by_day={
+                date(2025, 11, 1): [{"PCEC96": "16615.4"}],
+                date(2026, 11, 1): [{"PCEC96": "17038"}],
+            },
+        )
+    unchanged = read_market_observation(economic_copy, as_of=date(2026, 12, 31))
+    assert unchanged.us_real_consumption.collection_checked_at == recheck
+    assert max(point.received_at for point in unchanged.all_points()) == all_receipts
+    artifact = build_strategy_artifact(
+        current_strategy_map(), None, None, market_observation=unchanged
+    )
+    with pytest.raises(ValueError, match="precedes its economic observation receipts"):
+        publish_strategy_view(artifact, now=all_receipts)
+    assert publish_strategy_view(artifact, now=recheck).market_observation == unchanged
     # A later complete response omitting the comparison period must not mix editions.
     with closing(initialize_database(economic_copy)) as conn, conn:
         confirm_source_response(
             conn,
             source_id="fred-pcec96",
-            fetched_at=next_receipt + timedelta(hours=1),
+            fetched_at=recheck + timedelta(hours=1),
             records_by_day={date(2026, 11, 1): [{"PCEC96": "17039"}]},
         )
     incomplete = read_market_observation(economic_copy, as_of=date(2026, 12, 31))
