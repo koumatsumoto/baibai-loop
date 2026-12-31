@@ -24,6 +24,9 @@ from baibai_engine.machine_analysis.generation.contracts import (
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
     ENTITY_SCALE_MISMATCH,
 )
+from baibai_engine.machine_analysis.observations.financials.financial_periods import (
+    is_annual_period,
+)
 from baibai_engine.primitives.jquants_calendar import cash_equity_close_time
 from baibai_engine.primitives.time import JST
 
@@ -73,6 +76,51 @@ def _positive_ratio(value: JsonValue) -> bool:
     )
 
 
+def _reported_forecast_per_field(
+    financial: dict[str, JsonValue], forecast: dict[str, JsonValue]
+) -> str | None:
+    if forecast.get("status") == "confirmed" and _positive_ratio(financial.get("per_forward")):
+        return "per_forward"
+    if forecast.get("status") == "range":
+        ranges = financial.get("earnings_forecast_ranges")
+        bounds = ranges.get("per_forward") if isinstance(ranges, dict) else None
+        if (
+            isinstance(bounds, list)
+            and len(bounds) == 2
+            and all(_positive_ratio(value) for value in bounds)
+        ):
+            return "earnings_forecast_ranges.per_forward"
+    return None
+
+
+def _reported_forecast_period_basis(financial: dict[str, JsonValue]) -> dict[str, object] | None:
+    forecast = financial.get("earnings_forecast_source")
+    if (
+        not isinstance(forecast, dict)
+        or (affected := _reported_forecast_per_field(financial, forecast)) is None
+    ):
+        return None
+    start, end = forecast.get("period_start"), forecast.get("period_end")
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        start_day, end_day = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        return None
+    if start_day > end_day or is_annual_period(start_day, end_day):
+        return None
+    return {
+        "period_start": start_day.isoformat(),
+        "period_end": end_day.isoformat(),
+        "period_days": (end_day - start_day).days + 1,
+        "affected_ratios": [affected],
+        "interpretation": (
+            "会社予想の変則決算期間のEPSを分母とした倍率。"
+            "12か月の利益倍率ではなく、通常の通期・TTMのPERと直接比較しない。年率換算は行わない。"
+        ),
+    }
+
+
 def _valuation_forecast_price_warning(model: dict[str, JsonValue]) -> dict[str, object] | None:
     price, financial = model.get("earnings_price"), model.get("financial")
     if not isinstance(price, dict) or not isinstance(financial, dict):
@@ -92,20 +140,7 @@ def _valuation_forecast_price_warning(model: dict[str, JsonValue]) -> dict[str, 
         or price.get("price_yen") != financial.get("market_price_yen")
     ):
         return None
-    affected: str
-    if forecast.get("status") == "confirmed" and _positive_ratio(financial.get("per_forward")):
-        affected = "per_forward"
-    elif forecast.get("status") == "range":
-        ranges = financial.get("earnings_forecast_ranges")
-        bounds = ranges.get("per_forward") if isinstance(ranges, dict) else None
-        if not (
-            isinstance(bounds, list)
-            and len(bounds) == 2
-            and all(_positive_ratio(value) for value in bounds)
-        ):
-            return None
-        affected = "earnings_forecast_ranges.per_forward"
-    else:
+    if (affected := _reported_forecast_per_field(financial, forecast)) is None:
         return None
     try:
         price_day, disclosure_day = date.fromisoformat(observed), date.fromisoformat(disclosed)
@@ -262,6 +297,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
         warnings["valuation_scope_warning"] = scope
     financial = payload.get("financial")
     if isinstance(financial, dict):
+        if (period := _reported_forecast_period_basis(financial)) is not None:
+            warnings["reported_forecast_period_basis"] = period
         if (filing := reported_balance_filing(financial)) is not None:
             warnings["reported_balance_filing"] = filing
         if (comparison := _reported_cash_balance_comparison(financial)) is not None:
