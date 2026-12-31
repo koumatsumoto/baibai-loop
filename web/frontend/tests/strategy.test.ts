@@ -8,6 +8,7 @@ import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src
 import type { DiscoveryMethodComparison, HistoricalPriceObservation, StrategyView, TrialReview } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
+import { StrategyDiscoveryCard } from '../src/components/StrategyDiscoveryCard'
 import { strategyScatterData } from '../src/lib/strategy-presentation'
 import * as infoHint from '../src/components/InfoHint'
 import { StrategyLab, StrategyMap } from '../src/pages/StrategyPage'
@@ -336,7 +337,11 @@ describe('strategy publication display', () => {
       expect(card).toContain('従来：主な発掘経路なし')
       expect(card).toContain('変更後：財務の別の根拠から調査')
       expect(card).toContain('報告年次CF（設備取得後）')
-      expect(card).toContain('調整後の参考額')
+      const cashChart = card.match(/<figure[^>]*><figcaption[^>]*>[^<]*調整感応<\/figcaption>[\s\S]*?<\/figure>/)?.[0] ?? ''
+      expect(cashChart).toContain('調整後の参考額（前年度）')
+      expect(cashChart).toContain('調整後の参考額（当年度）')
+      expect(cashChart).toContain('0.<span class="numeric-fraction">80</span>億円')
+      expect(cashChart).toContain('width:20%')
       expect(card).toContain('4.<span class="numeric-fraction">00</span>億円')
       expect(card).toContain('1.<span class="numeric-fraction">00</span>億円')
       expect(card).toContain('width:100%')
@@ -354,6 +359,39 @@ describe('strategy publication display', () => {
       const unchanged = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
       expect(html.slice(html.indexOf('買付条件の比較')).replace(/:R[0-9a-z]+:/g, '')).toEqual(unchanged.slice(unchanged.indexOf('買付条件の比較')).replace(/:R[0-9a-z]+:/g, ''))
     } finally { info.mockRestore() }
+  })
+
+  it.each([
+    [-50_000_000, '-0.<span class="numeric-fraction">50</span>億円'],
+    [0, '0.<span class="numeric-fraction">00</span>億円'],
+  ] as const)('shows prior adjustment %s on the same zero scale instead of omitting it', (prior, amount) => {
+    const comparison = {
+      ...discovery,
+      research_case: {
+        ...discovery.research_case,
+        interpretation: { ...discovery.research_case.interpretation, prior_year_cash_after_adjustments_yen: prior },
+      },
+    }
+    const html = render(createElement(StrategyDiscoveryCard, { comparison, review: discoveryReview }))
+    const chart = html.match(/<figure[^>]*><figcaption[^>]*>[^<]*調整感応<\/figcaption>[\s\S]*?<\/figure>/)?.[0] ?? ''
+    expect(chart).toContain('調整後の参考額（前年度）')
+    expect(chart).toContain(amount)
+    expect(chart.match(/bg-foreground/g) ?? []).toHaveLength(prior < 0 ? 3 : 0)
+  })
+
+  it.each([null, undefined])('keeps the two-row chart if the previous reference amount is absent locally (%s)', prior => {
+    const comparison = {
+      ...discovery,
+      research_case: {
+        ...discovery.research_case,
+        interpretation: { ...discovery.research_case.interpretation, prior_year_cash_after_adjustments_yen: prior as unknown as number },
+      },
+    }
+    const html = render(createElement(StrategyDiscoveryCard, { comparison, review: discoveryReview }))
+    const chart = html.match(/<figure[^>]*><figcaption[^>]*>[^<]*調整感応<\/figcaption>[\s\S]*?<\/figure>/)?.[0] ?? ''
+    expect(chart).toContain('同じ年度の報告額と分析上の調整感応')
+    expect(chart).not.toContain('調整後の参考額（前年度）')
+    expect(chart.match(/width:/g)).toHaveLength(2)
   })
 
   it('keeps the three nested discovery measures distinct, explaining the change beside its count', () => {

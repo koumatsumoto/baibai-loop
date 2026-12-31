@@ -28,16 +28,19 @@ function Count({ label, count, detail }: { label: string; count: number; detail?
 function CashComparison({ item }: { item: DiscoveryMethodCaseResult }) {
   const raw = item.reported.cash_after_capex_yen
   const sensitivity = item.interpretation.cash_after_adjustments_yen
-  const min = Math.min(0, raw, sensitivity)
-  const max = Math.max(0, raw, sensitivity)
-  const span = max - min || 1
-  const position = (amount: number) => 100 * (amount - min) / span
+  const prior = item.interpretation.prior_year_cash_after_adjustments_yen
+  const hasPrior = prior != null
   const rows = [
     { label: '報告年次CF（設備取得後）', amount: raw, color: 'bg-muted-foreground' },
-    { label: '調整後の参考額', amount: sensitivity, color: 'bg-primary-ink' },
+    ...(hasPrior ? [{ label: '調整後の参考額（前年度）', amount: prior, color: 'bg-primary-ink' }] : []),
+    { label: hasPrior ? '調整後の参考額（当年度）' : '調整後の参考額', amount: sensitivity, color: 'bg-primary-ink' },
   ]
+  const min = Math.min(0, ...rows.map(row => row.amount))
+  const max = Math.max(0, ...rows.map(row => row.amount))
+  const span = max - min || 1
+  const position = (amount: number) => 100 * (amount - min) / span
   return <figure className="grid min-w-0 gap-3">
-    <figcaption className="type-meta text-muted-foreground">同じ年度の報告額と分析上の調整感応</figcaption>
+    <figcaption className="type-meta text-muted-foreground">{hasPrior ? '当年度の報告額と分析上の調整感応' : '同じ年度の報告額と分析上の調整感応'}</figcaption>
     {rows.map(({ label, amount, color }) => <div className="grid gap-1" key={label}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 type-body">
         <span>{label}</span><NumericText className="font-semibold" text={cashAmount(amount)} />
