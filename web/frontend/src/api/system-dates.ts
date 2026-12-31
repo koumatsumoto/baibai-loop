@@ -3,7 +3,7 @@ import { UnpublishedViewError } from './client'
 import { readableDashboard } from './dashboard'
 import { OPPORTUNITY_MARKETS, parseOpportunityView } from './opportunities'
 import { pageReads } from './page-reads'
-import type { DashboardView, OpportunityView } from './types'
+import type { DashboardView, OpportunityView, StrategyView } from './types'
 
 export type SystemDate = { dateTime: string } | 'missing' | 'unpublished' | 'error' | 'partial' | 'unvalued'
 export interface SystemDates {
@@ -13,10 +13,14 @@ export interface SystemDates {
   mixedPrices?: boolean
   JP?: SystemDate
   US?: SystemDate
+  strategy?: SystemDate
 }
 
+// Only the independent menu feeds are fetched separately. Strategy's clock is page-owned.
+export type SystemDateFeed = 'dashboard' | OpportunityView['market']
+
 export interface DisplayedDates {
-  source: 'dashboard' | OpportunityView['market']
+  source: SystemDateFeed | 'strategy'
   dates: SystemDates
 }
 
@@ -61,7 +65,11 @@ export function marketDates(market: OpportunityView['market'], view: Opportunity
   return { [market]: view.market === market ? date(view.published_at) : 'error' }
 }
 
-export function readSystemDateSource(source: DisplayedDates['source'], update: (dates: SystemDates) => void) {
+export function strategyDates(view: StrategyView): SystemDates {
+  return { strategy: date(view.published_at) }
+}
+
+export function readSystemDateSource(source: SystemDateFeed, update: (dates: SystemDates) => void) {
   const { read, cancel } = pageReads()
   if (source === 'dashboard') {
     read<DashboardView>('/api/dashboard',

@@ -1,12 +1,13 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, MemoryRouter, Outlet, RouterProvider } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { getViewPassword, setViewPassword, subscribeAuthRequired } from '../src/api/auth'
 import { pageReads } from '../src/api/page-reads'
 import type { DisplayedDates } from '../src/api/system-dates'
 import { AppShell } from '../src/components/AppShell'
+import { StrategyPage } from '../src/pages/StrategyPage'
 
 type Effect = { onMount: () => void | (() => void); inputs: readonly unknown[] }
 const hooks = vi.hoisted(() => ({ effects: [] as Effect[], contentKey: '' }))
@@ -150,4 +151,60 @@ it.each([401, 403] as const)('retains the shared credential behavior when the op
     unsub()
     setViewPassword('')
   }
+})
+
+const STRATEGY = '/api/strategy'
+const strategyView = {
+  schema_version: 8, market_observation: null, discovery_comparison: null, price_observation: null,
+  reviews: { policy: null, discovery: null, price_observation: null },
+  generation: 'a'.repeat(64), published_at: '2030-01-04T10:25:00Z',
+  map_revision: 'synthetic', objective: '方針の検証例',
+  source_receipt: null, input_seed_sha256: null, experiment: null,
+  map: ['market', 'discovery', 'valuation', 'entry', 'hold', 'exit'].map(id => ({
+    id, label: id, summary: '検証例', status: 'implemented', details: [],
+  })),
+}
+
+function startStrategyPage(update: (value?: DisplayedDates) => void) {
+  hooks.effects = []
+  const router = createMemoryRouter([{ path: '/strategy', element: createElement(Outlet, { context: update }),
+    children: [{ index: true, element: createElement(StrategyPage) }] }], { initialEntries: ['/strategy?view=lab'] })
+  renderToStaticMarkup(createElement(RouterProvider, { router }))
+  const effect = hooks.effects.find(item => item.inputs?.includes(update))
+  expect(effect).toBeDefined()
+  const stop = effect?.onMount()
+  return () => { stop?.(); router.dispose() }
+}
+
+it.each([
+  [() => Response.json(strategyView), { dateTime: strategyView.published_at }, '2030-01-04 19:25 JST'],
+  [() => Response.json({ ...strategyView, published_at: 'not-a-time' }), 'error', '取得できません'],
+  [() => Response.json({ detail: 'view not found' }, { status: 404 }), 'unpublished', '未公開'],
+] as const)('uses only the strategy page response for its publication clock (%s)', async (response, expected, text) => {
+  const fetch = vi.fn((path: string, _init: RequestInit) => path === STRATEGY
+    ? Promise.resolve(response()) : new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('localStorage', { getItem: () => 'synthetic' })
+  const update = vi.fn<(value?: DisplayedDates) => void>()
+  const stop = startStrategyPage(update)
+  const panel = settings()
+  try {
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([STRATEGY])
+    const loading = update.mock.calls[0]?.[0]
+    expect(loading).toEqual({ source: 'strategy', dates: { strategy: undefined } })
+    expect(panel.render('/strategy', loading)).toMatch(/戦略公開[\s\S]*?aria-hidden="true">—<\/span>/)
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith({ source: 'strategy', dates: { strategy: expected } }))
+    const loaded = update.mock.calls.at(-1)?.[0]
+    const html = panel.render('/strategy?view=lab', loaded)
+    expect(html.replace(/<[^>]*>/g, '')).toContain('戦略公開' + text)
+    // The menu still has independent sources, but must not read strategy again.
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([STRATEGY, ...feeds])
+    // Returning to another tab never carries the page's strategy clock with it.
+    expect(panel.render('/portfolio', loaded)).not.toContain('戦略公開')
+    expect(fetch.mock.calls.filter(([path]) => path === STRATEGY)).toHaveLength(1)
+  } finally {
+    panel.close()
+    stop()
+  }
+  expect(update).toHaveBeenLastCalledWith()
 })
