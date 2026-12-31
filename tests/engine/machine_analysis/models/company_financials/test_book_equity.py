@@ -597,6 +597,146 @@ def test_masked_reported_bps_is_not_an_omitted_bps():
     assert reported.pbr is omitted.pbr is None
 
 
+@pytest.mark.parametrize(
+    ("ticker", "prior", "current", "price", "expected_amount", "expected_method"),
+    [
+        # TDnet 20260622575925 / 20261030560791, Japan Display.
+        # The annual BPS note explicitly deducts ¥55.4bn preferred liquidation claims
+        # and uses 6,188,721,284 shares incl. preferred ordinary share equivalents.
+        # The summary pair below is NOT the original BPS denominator or exact residual.
+        (
+            "6740",
+            row(
+                document_type="FYFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 6, 23),
+                disclosed_time="16:30:00",
+                disclosure_number="20260622575925",
+                fiscal_period="FY",
+                period_start=date(2025, 4, 1),
+                period_end=date(2026, 3, 31),
+                fiscal_year_end=date(2026, 3, 31),
+                total_assets=124_248_000_000,
+                equity_to_asset_ratio=-0.061,
+                bps=-10.17,
+                shares_outstanding=3_880_393_562,
+                treasury_shares=67,
+            ),
+            row(
+                document_type="2QFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 11, 12),
+                disclosed_time="15:30:00",
+                disclosure_number="20261030560791",
+                fiscal_period="2Q",
+                period_start=date(2026, 4, 1),
+                period_end=date(2026, 9, 30),
+                fiscal_year_end=date(2027, 3, 31),
+                total_assets=112_313_000_000,
+                equity_to_asset_ratio=0.044,
+                bps=None,
+                shares_outstanding=4_689_406_886,
+                treasury_shares=107,
+            ),
+            32,
+            -39_463_601_844.15,
+            "bps_times_reported_period_shares",
+        ),
+        # TDnet 20260514532530 / 20261111574388, Bplats. Both old routes
+        # agree within their reported precision; the new balance truly recovered.
+        (
+            "4381",
+            row(
+                document_type="FYFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 5, 14),
+                disclosed_time="15:30:00",
+                disclosure_number="20260514532530",
+                fiscal_period="FY",
+                period_start=date(2025, 4, 1),
+                period_end=date(2026, 3, 31),
+                fiscal_year_end=date(2026, 3, 31),
+                total_assets=410_000_000,
+                equity_to_asset_ratio=-1.091,
+                bps=-154.11,
+                shares_outstanding=2_911_799,
+                treasury_shares=3_329,
+            ),
+            row(
+                document_type="2QFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 11, 12),
+                disclosed_time="15:30:00",
+                disclosure_number="20261111574388",
+                fiscal_period="2Q",
+                period_start=date(2026, 4, 1),
+                period_end=date(2026, 9, 30),
+                fiscal_year_end=date(2027, 3, 31),
+                total_assets=808_000_000,
+                equity_to_asset_ratio=0.093,
+                bps=None,
+                shares_outstanding=4_634_098,
+                treasury_shares=3_329,
+            ),
+            168,
+            75_144_000,
+            "assets_times_equity_ratio",
+        ),
+    ],
+)
+def test_a_negative_older_bps_is_not_an_unknown_equity_comparison(
+    ticker,
+    prior,
+    current,
+    price,
+    expected_amount,
+    expected_method,
+):
+    result = snapshot(
+        replace(prior, ticker=ticker),
+        replace(current, ticker=ticker),
+        price=price,
+        as_of=date(2026, 12, 31),
+    )
+    assert result.same_state_equity_yen == pytest.approx(
+        current.total_assets * current.equity_to_asset_ratio
+    )
+    assert result.book_equity["amount_yen"] == pytest.approx(expected_amount)
+    assert result.book_equity["method"] == expected_method
+    if expected_amount > 0:
+        assert result.book_equity["measurement_date"] == current.period_end
+        assert result.same_state_equity_source is None
+        assert result.pbr == pytest.approx(result.market_cap / expected_amount)
+    else:
+        assert result.book_equity["measurement_date"] == prior.period_end
+        assert result.same_state_equity_source["disclosure_number"] == current.disclosure_number
+        assert result.pbr is None
+
+
+def test_negative_precision_overlap_supports_a_newer_independent_balance():
+    old = row(total_assets=1_000_000, equity_to_asset_ratio=-0.001, bps=-7.5)
+    current = later_capital(total_assets=6000, equity_to_asset_ratio=0.6)
+    result = snapshot(old, current)
+    assert result.book_equity["disclosure_number"] == "h1-capital"
+    assert result.pbr == pytest.approx(1300 / 3600)
+    # The same period uses the explicitly reported non-positive BPS, not the
+    # rounded negative ratio, despite the overlap.
+    same_period = snapshot(old)
+    assert same_period.book_equity["method"] == "bps_times_reported_period_shares"
+    assert same_period.book_equity["amount_yen"] == -600
+    assert same_period.pbr is None
+
+
+@pytest.mark.parametrize(("prior_ratio", "expected_current"), [(0.0, True), (0.6, False)])
+def test_zero_bps_is_a_reported_value_not_missing(prior_ratio, expected_current):
+    older = row(bps=0, equity_to_asset_ratio=prior_ratio)
+    current = later_capital(total_assets=6000, equity_to_asset_ratio=0.6)
+    result = snapshot(older, current)
+    if expected_current:
+        assert result.book_equity["measurement_date"] == current.period_end
+        assert result.pbr == pytest.approx(1300 / 3600)
+    else:
+        assert result.book_equity["measurement_date"] == older.period_end
+        assert result.book_equity["amount_yen"] == 0
+        assert result.pbr is None
+
+
 def test_reported_precision_can_reconcile_small_equity_ratios():
     result = snapshot(row(total_assets=1_000_000, equity_to_asset_ratio=0.001, bps=7.5))
     assert result.book_equity["method"] == "assets_times_equity_ratio"

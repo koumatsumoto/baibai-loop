@@ -1038,18 +1038,18 @@ def _reported_equity_bps_agreement(
         witness is None
         or witness.bps is None
         or witness.total_assets is None
+        or witness.total_assets <= 0
         or witness.equity_to_asset_ratio is None
         or (shares := _book_period_shares(summaries, witness)) is None
     ):
         return None
     row_yen = witness.total_assets * witness.equity_to_asset_ratio
-    if row_yen <= 0 and witness.bps <= 0:
-        return None
-    if row_yen <= 0 or witness.bps <= 0:
-        return False
-    return abs(
-        row_yen / (witness.bps * shares) - 1.0
-    ) <= _COMMON_EQUITY_BASIS_TOLERANCE or _reported_equity_routes_overlap(
+    bps_yen = witness.bps * shares
+    # The sign of the balance is separate from the evidence of ordinary/non-common
+    # attribution. A negative BPS and a negative parent balance can still disagree.
+    return (
+        bps_yen != 0 and abs(row_yen / bps_yen - 1.0) <= _COMMON_EQUITY_BASIS_TOLERANCE
+    ) or _reported_equity_routes_overlap(
         reported_ratio=witness.equity_to_asset_ratio,
         bps=witness.bps,
         shares=shares,
@@ -1077,6 +1077,10 @@ def _can_use_reported_equity(
     if equity_period == bps_period:
         return (
             _accounting_observation_key(equity_row) >= _accounting_observation_key(bps_row)
+            and bps_row.bps is not None
+            and bps_row.bps > 0
+            and equity_row.equity_to_asset_ratio is not None
+            and equity_row.equity_to_asset_ratio > 0
             and _reported_equity_bps_agreement(historical_capital, bps_row) is True
         )
     # An actual past difference in the same reporting basis can evidence ordinary/non-common
