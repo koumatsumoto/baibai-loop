@@ -6,6 +6,8 @@ import logging
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from hashlib import file_digest
 from pathlib import Path
@@ -14,7 +16,13 @@ from tempfile import TemporaryDirectory
 
 from compression import zstd
 
-from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, RemoteObject
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    LakeCASConflict,
+    LakePublishError,
+    R2PinnedObjectMismatch,
+    RemoteObject,
+)
 from baibai_engine.storage.snapshots.sources import upload_checksums
 from baibai_engine.storage.sqlite.read import connect_read_only
 from baibai_jobs.integration.us_daily_plan import _verified_window
@@ -29,6 +37,14 @@ CURRENT_US_SPLIT_HISTORY = "l1/alpaca/current-split-prices.sqlite.zst"
 _MAX_COMPRESSED = 96 * 1024 * 1024
 _MAX_SQLITE = 384 * 1024 * 1024
 _LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentSplitArchive:
+    """One exact mutable archive and evidence it existed before the model freeze."""
+
+    read: ReadUSSplitArchive
+    known_before_cutoff: bool
 
 
 def _expand(source: Path, destination: Path) -> None:
@@ -58,11 +74,22 @@ def _download(store: Boto3R2Store, directory: Path, present: RemoteObject) -> Pa
     return database
 
 
-def _open(store: Boto3R2Store, directory: Path) -> sqlite3.Connection | None:
+def _open(
+    store: Boto3R2Store, directory: Path, *, cutoff: datetime
+) -> tuple[sqlite3.Connection, bool] | None:
+    known: bool | None = None
     try:
         present = store.head(CURRENT_US_SPLIT_HISTORY)
         if present is None:
             return None
+        # HTTP Last-Modified has one-second precision. A same-second object does
+        # not prove that its exact generation existed before the freeze.
+        clock = present.last_modified
+        known = (
+            clock is not None
+            and clock.utcoffset() is not None
+            and clock.replace(microsecond=0) < cutoff.replace(microsecond=0)
+        )
         database = _download(store, directory, present)
         db = connect_read_only(database)
         try:
@@ -71,22 +98,35 @@ def _open(store: Boto3R2Store, directory: Path) -> sqlite3.Connection | None:
         except sqlite3.Error:
             db.close()
             raise
-        return db
+        return db, known
+    except (LakeCASConflict, R2PinnedObjectMismatch):
+        # A current archive was identified, but its exact generation is no
+        # longer readable. Do not replace a fixed long history with daily-only.
+        _LOG.warning("current US split archive changed during its fixed read")
+        raise ValueError("current split-price archive changed during its fixed read") from None
     except (LakePublishError, OSError, ValueError, zstd.ZstdError, sqlite3.Error):
+        if known is False:
+            _LOG.warning("current US split archive cannot establish history by the cutoff")
+            raise ValueError("current split-price archive is not proved by the cutoff") from None
         _LOG.warning("current split-price archive unavailable; use the current daily window")
         return None
 
 
 @contextmanager
-def open_current_us_split_archive(store: Boto3R2Store) -> Iterator[ReadUSSplitArchive | None]:
-    """Open one optional local index for the entire current model pass."""
+def open_current_us_split_archive(
+    store: Boto3R2Store, *, cutoff: datetime
+) -> Iterator[CurrentSplitArchive | None]:
+    """Open one exact index; object time is sufficient, not per-row receipt evidence."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("current archive read needs an explicit aware model cutoff")
     with TemporaryDirectory(prefix="baibai-sip-history-") as name:
-        db = _open(store, Path(name))
-        if db is None:
+        opened = _open(store, Path(name), cutoff=cutoff)
+        if opened is None:
             yield None
         else:
+            db, known = opened
             with closing(db):
-                yield partial(read_archive_marks, db)
+                yield CurrentSplitArchive(partial(read_archive_marks, db), known)
 
 
 def retain_current_us_split_prices(

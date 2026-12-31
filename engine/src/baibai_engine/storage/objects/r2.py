@@ -12,8 +12,8 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, suppress
-from dataclasses import dataclass
-from datetime import UTC
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from threading import Lock
@@ -188,6 +188,8 @@ class RemoteObject:
     size: int
     metadata: Mapping[str, str]
     content_type: str
+    # Optional transport-generation clock, not object contents or source receipt time.
+    last_modified: datetime | None = field(default=None, compare=False)
 
 
 class ObjectStore(Protocol):
@@ -915,11 +917,17 @@ def _require_download_size(
 
 
 def _remote_object(value: Mapping[str, Any]) -> RemoteObject:
+    clock = value.get("LastModified")
     return RemoteObject(
         etag=str(value["ETag"]).strip('"'),
         size=int(value["ContentLength"]),
         metadata={str(k): str(v) for k, v in value.get("Metadata", {}).items()},
         content_type=str(value.get("ContentType", "application/octet-stream")),
+        last_modified=(
+            clock.astimezone(UTC)
+            if isinstance(clock, datetime) and clock.utcoffset() is not None
+            else None
+        ),
     )
 
 

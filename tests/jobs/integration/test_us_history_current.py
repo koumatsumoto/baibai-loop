@@ -1,14 +1,24 @@
-from datetime import date
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from unittest.mock import Mock
 
 import pytest
 from compression import zstd
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store, MemoryR2Store
+from tests.jobs.integration.test_us_current_split_archive import _previous_prices, _rising_series
+from tests.jobs.integration.test_us_current_split_archive import project as project
+from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
 from tests.jobs.integration.test_us_split_starter import capture as capture
+from tests.jobs.integration.test_us_technical_input import _DAYS, _capture
 
-from baibai_engine.storage.objects.r2 import RemoteObject
+from baibai_engine.data_collection.providers.alpaca import capture_daily_bars
+from baibai_engine.machine_analysis.generation.query import read_model_inputs
+from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
+from baibai_engine.machine_analysis.screening import selection_store
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.storage.objects.r2 import LakeCASConflict, RemoteObject
 from baibai_jobs.integration import us_history_current
 from baibai_jobs.integration.us_history_current import (
     CURRENT_US_SPLIT_HISTORY,
@@ -19,14 +29,32 @@ from baibai_jobs.integration.us_history_projection import (
     ArchiveActivity,
     ArchiveMark,
     _write_projection,
+    advance_current_history,
+)
+from baibai_jobs.integration.us_sec_prepared import (
+    PreparedUSFinancialPin,
+    prepare_us_financial,
+    save_prepared_us_financial,
+)
+from baibai_jobs.integration.us_split_current import (
+    SPLIT_CURRENT_KEY,
+    read_current_us_split_wire,
+    read_current_us_technical,
+    save_current_us_split,
+)
+from baibai_jobs.integration.us_technical_publication import (
+    previous_admitted_history_sha256,
+    seed_us_publication,
 )
 
 _DAY = date(2026, 12, 2)
+_STAMP = datetime(2026, 12, 2, 21, 15, tzinfo=UTC)
 
 
 class _SavedArchive:
-    def __init__(self, data):
+    def __init__(self, data, *, last_modified=_STAMP):
         self.data = data
+        self.last_modified = last_modified
         self.calls = []
 
     def head(self, key):
@@ -38,6 +66,7 @@ class _SavedArchive:
             size=len(self.data),
             content_type="application/zstd",
             metadata={"sha256": sha256(self.data).hexdigest()},
+            last_modified=self.last_modified,
         )
 
     def download_file(self, key, path, *, expect_bytes, max_bytes, expect_etag):
@@ -54,12 +83,13 @@ def test_one_current_archive_download_serves_all_current_symbols(tmp_path):
         [(2026, "abc", [("AFL", _DAY, Decimal("101.07"), ArchiveActivity.POSITIVE_VOLUME)])],
     )
     store = _SavedArchive(zstd.compress(database.read_bytes()))
-    with open_current_us_split_archive(store) as read:
-        assert read is not None
-        assert read("AFL", _DAY, _DAY) == (
+    with open_current_us_split_archive(store, cutoff=_STAMP + timedelta(seconds=1)) as archive:
+        assert archive is not None
+        assert archive.known_before_cutoff
+        assert archive.read("AFL", _DAY, _DAY) == (
             ArchiveMark(_DAY, Decimal("101.07"), ArchiveActivity.POSITIVE_VOLUME),
         )
-        assert read("KO", _DAY, _DAY) == ()
+        assert archive.read("KO", _DAY, _DAY) == ()
     assert store.calls == [
         ("head", CURRENT_US_SPLIT_HISTORY),
         ("read", CURRENT_US_SPLIT_HISTORY),
@@ -68,9 +98,219 @@ def test_one_current_archive_download_serves_all_current_symbols(tmp_path):
 
 def test_no_current_archive_keeps_the_daily_window():
     store = _SavedArchive(None)
-    with open_current_us_split_archive(store) as read:
+    with open_current_us_split_archive(store, cutoff=_STAMP) as read:
         assert read is None
     assert store.calls == [("head", CURRENT_US_SPLIT_HISTORY)]
+
+
+@pytest.mark.parametrize(
+    "last_modified",
+    [None, _STAMP.replace(tzinfo=None), _STAMP, _STAMP + timedelta(seconds=1)],
+)
+def test_current_archive_does_not_claim_unknown_or_later_object_time(tmp_path, last_modified):
+    database = tmp_path / "prices.sqlite"
+    _write_projection(database, [(2026, "abc", [])])
+    store = _SavedArchive(zstd.compress(database.read_bytes()), last_modified=last_modified)
+    with open_current_us_split_archive(
+        store, cutoff=_STAMP + timedelta(microseconds=500)
+    ) as archive:
+        assert archive is not None
+        assert not archive.known_before_cutoff
+    assert store.calls == [("head", CURRENT_US_SPLIT_HISTORY), ("read", CURRENT_US_SPLIT_HISTORY)]
+
+
+def test_current_archive_rotation_does_not_turn_into_an_absent_index(tmp_path, monkeypatch):
+    database = tmp_path / "prices.sqlite"
+    _write_projection(database, [(2026, "abc", [])])
+    store = _SavedArchive(zstd.compress(database.read_bytes()))
+
+    def race(*_, **__):
+        raise LakeCASConflict("an archive update won the conditional read")
+
+    monkeypatch.setattr(store, "download_file", race)
+    with (
+        pytest.raises(ValueError, match="changed during its fixed read"),
+        open_current_us_split_archive(store, cutoff=_STAMP + timedelta(seconds=2)),
+    ):
+        pytest.fail("a changed archive must not turn into an absent optional index")
+
+
+def test_late_archive_changes_cannot_enter_the_fixed_common_cutoff(
+    capture, project, tmp_path, monkeypatch
+):
+    # Normal source receipt < archive A publication < Common freeze F. The
+    # source cutoff is not F, and archive A must remain fully usable.
+    fields, split = _rising_series(capture)
+    _, raw, source, *_ = capture
+    responses = iter(page.response for page in split.pages)
+    original = source.captures[0]
+    fixed = capture_daily_bars(
+        original.query, request_id=original.request_id, transport=lambda _url: next(responses)
+    )
+    store = CheckedMemoryR2Store()
+    assert (
+        save_current_us_split(store, replace(source, captures=(fixed,)), raw_day=raw) == "updated"
+    )
+    freeze = source.cutoff_at + timedelta(minutes=2)
+    late_receipt = freeze + timedelta(minutes=5)
+    later_freeze = late_receipt + timedelta(seconds=3)
+    original_db = project(_previous_prices(fields=fields)).read_bytes()
+    archive = _SavedArchive(zstd.compress(original_db), last_modified=freeze - timedelta(minutes=1))
+
+    # Fix just the fixture publication clock to prove prior acceptance before F.
+    class FixtureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            stamp = freeze - timedelta(seconds=30)
+            return stamp.astimezone(tz) if tz is not None else stamp.replace(tzinfo=None)
+
+    monkeypatch.setattr(selection_store, "datetime", FixtureClock)
+
+    def read(cutoff, **options):
+        return read_current_us_technical(
+            store,
+            cutoff=cutoff,
+            open_archive=lambda: open_current_us_split_archive(archive, cutoff=cutoff),
+            **options,
+        )
+
+    def publish(name, ready, cutoff, *, previous=None, expected="published"):
+        runs = tmp_path / f"{name}.sqlite"
+        assert (
+            seed_us_publication(
+                runs, previous=previous, ready=ready, source_key=SPLIT_CURRENT_KEY, cutoff=cutoff
+            )
+            == expected
+        )
+        saved = read_publication(path=runs, market="US")
+        assert saved is not None
+        row = next(r for r in saved.selection.result.rows if r.symbol == "AAPL")
+        models = read_model_inputs(
+            saved.generation.generation_id, subjects=(row.instrument_id,), path=runs, market="US"
+        )
+        assert models is not None
+        technical = next(
+            model.payload for model in models.models if model.model_id == "technical_analysis"
+        )
+        return runs, saved, technical, row
+
+    baseline = read(freeze)
+    assert baseline is not None
+    prior, published, old_model, old_row = publish("baseline", baseline, freeze)
+    assert old_model["price_momentum"]["value"] == 2.31
+    assert old_model["bar_count"] == 253
+    assert old_row.technical_state == "matched"
+    old_digest = baseline.technical.admitted_history_sha256
+    assert old_digest is not None
+
+    def previous_history(boundary_sha256=None, *, known_at=freeze):
+        return previous_admitted_history_sha256(
+            prior,
+            source_key=SPLIT_CURRENT_KEY,
+            split_sha256=baseline.sha256,
+            boundary_sha256=boundary_sha256,
+            known_at=known_at,
+        )
+
+    assert previous_history() == old_digest
+    assert previous_history(known_at=freeze - timedelta(minutes=1)) is None
+    assert previous_history("1" * 64) is None
+    assert (
+        previous_admitted_history_sha256(
+            prior,
+            source_key=SPLIT_CURRENT_KEY,
+            split_sha256="0" * 64,
+            boundary_sha256=None,
+            known_at=freeze,
+        )
+        is None
+    )
+
+    # Replaying the same split is reachable when independently fixed SEC input
+    # arrives. Exact prior admitted history is still proof if the mutable object
+    # time is unavailable, rather than rejecting valid current financial input.
+    wire, digest, body = read_current_us_split_wire(store)
+    pin = PreparedUSFinancialPin.from_split(wire, sha256=digest, body=body)
+    finance = _saved_finance(pin.target, freeze - timedelta(seconds=10))
+    prepared = prepare_us_financial(pin, finance, prepared_at=freeze - timedelta(seconds=5))
+    assert save_prepared_us_financial(store, prepared, before_write=lambda: True) == "updated"
+    prior_options = {
+        "previous_sha256": baseline.sha256,
+        "read_prior_admitted_history": previous_history,
+        "use_prepared_financial": True,
+    }
+    before_noop = tuple(archive.calls)
+    assert read(freeze, previous_sha256=baseline.sha256) is None
+    assert tuple(archive.calls) == before_noop
+    archive.last_modified = None
+    assert read(freeze) is None  # No prior accepted proof for historical reconstruction.
+    same = read(freeze, **prior_options)
+    assert same is not None
+    assert same.financial is not None
+    assert same.technical.admitted_history_sha256 == old_digest
+    _, with_finance, same_model, _ = publish("same-history-new-sec", same, freeze, previous=prior)
+    assert "financial" in with_finance.generation.inputs
+    assert same_model == old_model
+
+    calendar = price_calendar(
+        {
+            (_DAYS[0] + timedelta(days=i)): (_DAYS[0] + timedelta(days=i)) in _DAYS
+            for i in range((_DAYS[-1] - _DAYS[0]).days + 1)
+        },
+        as_of=_DAYS[-1],
+    )
+    # A full historical correction is a derivative reconstruction, not the
+    # ordinary bounded daily acquisition. Every overlap witness is identical.
+    old = tmp_path / "late-full-history.sqlite"
+    old.write_bytes(original_db)
+    changed = {**fields, _DAYS[0]: dict.fromkeys(("o", "h", "l", "c"), 400)}
+    correction = _capture(days=_DAYS, symbols=("AAPL",), daily_fields=changed, clock=late_receipt)
+    assert advance_current_history(
+        old, captures=(correction,), calendar=calendar, cutoff_at=late_receipt
+    )
+    archive.data = zstd.compress(old.read_bytes())
+    archive.last_modified = late_receipt + timedelta(seconds=1)
+    assert read(freeze) is None
+    assert read(freeze, **prior_options) is None
+    _, retained, retained_model, _ = publish(
+        "retained", None, freeze, previous=prior, expected="retained"
+    )
+    assert retained == published
+    assert retained_model == old_model
+    # The same B is legitimate under a later actual freeze; no daily-only
+    # substitution, no fabricated original vintage, and G2 still binds its ID.
+    later = read(later_freeze, **prior_options)
+    assert later is not None
+    _, later_saved, later_model, later_row = publish("later", later, later_freeze, previous=prior)
+    assert later_model["price_momentum"]["value"] == -0.1725
+    assert later_model["bar_count"] == 253
+    assert later_row.technical_state == "not_matched"
+    assert later.technical.admitted_history_sha256 != old_digest
+    assert later_saved.generation.generation_id != published.generation.generation_id
+    assert later_saved.selection_id != published.selection_id
+    assert later.sha256 == baseline.sha256
+
+    # The real 21-session roll can move a basis floor after F. At F it may
+    # neither erase the prior long history nor create a new short-only decision.
+    normal = tmp_path / "late-daily-roll.sqlite"
+    normal.write_bytes(original_db)
+    first = _DAYS[-21]
+    overlap = {**fields, first: dict.fromkeys(("o", "h", "l", "c"), fields[first]["c"] + 1)}
+    roll = _capture(days=_DAYS[-21:], symbols=("AAPL",), daily_fields=overlap, clock=late_receipt)
+    assert advance_current_history(
+        normal, captures=(roll,), calendar=calendar, cutoff_at=late_receipt
+    )
+    archive.data = zstd.compress(normal.read_bytes())
+    assert read(freeze, **prior_options) is None
+    archive.last_modified = None
+    assert read(freeze, **prior_options) is None
+    archive.last_modified = late_receipt + timedelta(seconds=1)
+    rebased = read(later_freeze, **prior_options)
+    assert rebased is not None
+    _, _, short_model, short_row = publish("later-basis", rebased, later_freeze, previous=prior)
+    assert short_model["bar_count"] == 21
+    assert short_model["price_momentum"]["value"] is None
+    assert short_row.technical_state == "unavailable"
 
 
 @pytest.mark.parametrize("expired", [False, True])
@@ -102,9 +342,9 @@ def test_optional_replay_needs_time_left_after_download(tmp_path, monkeypatch, c
     if expired:
         assert store.data == original
     else:
-        with open_current_us_split_archive(store) as read:
-            assert read is not None
-            marks = read("AAPL", date(source.session.year, 1, 1), source.session)
+        with open_current_us_split_archive(store, cutoff=_STAMP + timedelta(seconds=1)) as archive:
+            assert archive is not None
+            marks = archive.read("AAPL", date(source.session.year, 1, 1), source.session)
             assert len(marks) == 20
             assert marks[-1].session < source.session
 

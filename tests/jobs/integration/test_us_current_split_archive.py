@@ -18,6 +18,7 @@ from baibai_engine.machine_analysis.observations.prices.alpaca_normalization imp
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.sqlite.read import connect_read_only
+from baibai_jobs.integration.us_history_current import CurrentSplitArchive
 from baibai_jobs.integration.us_history_projection import (
     _activity,
     _write_projection,
@@ -165,7 +166,7 @@ def test_admitted_price_history_binds_model_and_selection_identity(capture, proj
     @contextmanager
     def archive(rows):
         with closing(connect_read_only(project(rows))) as db:
-            yield partial(read_archive_marks, db)
+            yield CurrentSplitArchive(partial(read_archive_marks, db), True)
 
     def ready(rows):
         result = read_current_us_technical(store, cutoff=cutoff, open_archive=lambda: archive(rows))
