@@ -31,7 +31,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
     SourceFormatError,
     local_name,
     read_instance,
-    xml_root,
+    read_xml_member,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     prior_year_dates_match,
@@ -207,7 +207,7 @@ def _presentation(content: bytes, kind: str, *, consolidated: bool) -> tuple[str
         if sum(f.file_size for f in files) > MAX_BUNDLE_BYTES:
             raise SourceFormatError("zip_size_limit")
         for file in files:
-            root, _ = xml_root(archive.read(file))
+            root, _ = read_xml_member(archive, file)
             for link in root:
                 role = link.get(f"{{{XLINK}}}role", "")
                 if role not in expected:

@@ -1,8 +1,10 @@
 """同じ固定原本のSQL/native読取で、比較vintage・欠測・障害を保つ。"""
 
 import hashlib
+import io
 import json
 import sqlite3
+import zipfile
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -21,6 +23,7 @@ from tests.helpers.edinet_comparisons import (
     metadata,
 )
 from tests.helpers.edinet_documents import store_edinet_documents
+from tests.helpers.edinet_research_sources import damaged_xbrl_member
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.edinet.archive_native import (
@@ -188,6 +191,35 @@ def test_retained_bad_zip_is_a_labelled_parse_reason_not_an_absent_archive(monke
     assert result[0].reason == "zip_invalid"
     assert result[0].source_sha256 == hashlib.sha256(content).hexdigest()
     assert not result[0].pairs
+
+
+@pytest.mark.parametrize("ending", [".xbrl", "_pre.xml"])
+@pytest.mark.parametrize("deflate", [False, True])
+def test_selected_member_damage_preserves_retained_comparison_parse_reason(
+    monkeypatch, route, ending, deflate
+):
+    content = damaged_xbrl_member(archive(), ending, deflate=deflate)
+    result = population(monkeypatch, [metadata()], [("S100YRSR", content)], route)["436A"]
+    assert len(result) == 1
+    assert result[0].source_sha256 == hashlib.sha256(content).hexdigest()
+    assert not result[0].pairs
+    if deflate:
+        assert result[0].reason == "zip_invalid"
+    else:
+        assert "Bad CRC-32" in result[0].reason
+
+
+def test_damaged_research_only_label_does_not_enter_ifrs_comparison(monkeypatch, route):
+    normal = archive()
+    buffer = io.BytesIO(normal)
+    with zipfile.ZipFile(buffer, "a") as bundle:
+        bundle.writestr("XBRL/PublicDoc/ignored_lab.xml", "<ignored/>")
+    damaged = damaged_xbrl_member(buffer.getvalue(), "_lab.xml")
+    expected = population(monkeypatch, [metadata()], [("S100YRSR", normal)], route)["436A"][0]
+    actual = population(monkeypatch, [metadata()], [("S100YRSR", damaged)], route)["436A"][0]
+    assert actual.source_sha256 == hashlib.sha256(damaged).hexdigest()
+    assert actual.model_copy(update={"source_sha256": expected.source_sha256}) == expected
+    assert actual.pairs
 
 
 @pytest.mark.parametrize("damage", ["missing", "changed"])
