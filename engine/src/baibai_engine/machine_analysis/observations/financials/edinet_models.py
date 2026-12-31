@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.dataclasses import dataclass
 
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence import (
@@ -352,3 +352,56 @@ class EdinetMetricRecord:
         if isinstance(value, str):
             return (value,)
         return tuple(value or ())
+
+
+class ReportedOrdinaryShareCounts(BaseModel):
+    """A dated report observation, not an independently updated current balance."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    measured_on: date
+    issued_shares: int
+    treasury_shares: int
+    ordinary_shares_ex_treasury: int
+    odd_lot_shares_excluded_from_voting: int
+    voting_shares: int
+    voting_units: int
+
+
+class EdinetCompletedOrdinaryPairReport(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticker: str
+    edinet_code: str
+    doc_id: str
+    doc_type: Literal["180"] = "180"
+    submitted_at: AwareDatetime
+    list_receipt_id: str
+    list_day: date
+    list_received_at: AwareDatetime
+    list_sha256: str
+    archive_sha256: str
+    archive_received_at: AwareDatetime
+    as_of: date
+    known_at: AwareDatetime
+    completed_on: date
+    before_share_register: ReportedOrdinaryShareCounts
+    after_reported_allocation: ReportedOrdinaryShareCounts
+    issued_share_increase: int
+    disposed_treasury_shares: int
+    voting_unit_size: int
+    read_semantics: Literal["explicit_original_dated_share_pair_not_latest"] = (
+        "explicit_original_dated_share_pair_not_latest"
+    )
+
+    @property
+    def effective_date(self) -> date:
+        return self.completed_on
+
+    def after_as_of(self, as_of: date) -> bool:
+        return (
+            self.completed_on > as_of
+            or self.submitted_at.astimezone(JST).date() > as_of
+            or self.archive_received_at.astimezone(JST).date() > as_of
+            or self.list_received_at.astimezone(JST).date() > as_of
+        )

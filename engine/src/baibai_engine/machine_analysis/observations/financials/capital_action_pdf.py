@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.disclosures.listed_successor im
     extract_listed_successor_plan,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryPairReport,
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
 )
@@ -217,7 +218,9 @@ type JpxCompletedCapitalAction = (
 type EdinetCompletedCapitalAction = (
     EdinetCompletedOrdinaryIssueAction | EdinetCompletedTreasuryDisposalAction
 )
-type CompletedCapitalAction = JpxCompletedCapitalAction | EdinetCompletedCapitalAction
+type CompletedCapitalAction = (
+    JpxCompletedCapitalAction | EdinetCompletedCapitalAction | EdinetCompletedOrdinaryPairReport
+)
 
 
 def combine_completed_capital_witnesses(
