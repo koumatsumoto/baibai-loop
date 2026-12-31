@@ -483,3 +483,60 @@ def test_cli_comparison_preserves_read_only_inputs_and_existing_routes(
     assert not error.out
     assert "invalid owner-cash stress comparison input" in error.err
     assert "private-changed-raw-text" not in error.err
+
+
+def test_negative_residual_removes_only_that_stress_case_not_other_subjects(tmp_path, capsys):
+    # C=1000, r-g=.08, so base business value is 12500. The same stress
+    # reduces business value to 11250, 11111..., and 10000 (combined).
+    combined_negative = _subject("1001", terms={"terminal_net_capital": "-10500"})
+    zero = _subject("1002", terms={"terminal_net_capital": "-10000"})
+    healthy = _subject("1003", public=True)
+    individual_negative = _subject("1004", terms={"terminal_net_capital": "-12000"})
+    # The unaffected row must retain exactly the existing calculation/output.
+    healthy_before = _compare(_input(healthy, _subject("1005")))["rows"][0]
+    data = _input(combined_negative, zero, healthy, individual_negative)
+    path = tmp_path / "stress.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+    assert (
+        app.main(["investment-judgment", "calculate", "--owner-cash-stress-comparison", str(path)])
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert not captured.err
+    result = json.loads(captured.out)
+    assert result == _compare(data)
+    assert path.read_bytes() == before
+    first, second, third, fourth = result["rows"]
+    assert third == healthy_before
+    unavailable = {"result": None, "unavailable_reason": "negative_residual_equity"}
+    assert first["combined"] == {
+        "applied_operations": ["owner_cash_reduction", "terminal_return_increase"],
+        **unavailable,
+    }
+    assert _D(first["base"]["terminal_value_per_original_share"]) == 20
+    assert all(item["result"] is not None for item in first["one_factor"][:2])
+    assert _D(second["combined"]["result"]["terminal_value_per_original_share"]) == 0
+    assert _D(second["combined"]["result"]["d0_return_fraction_after_fees"]) == -1
+    assert _D(second["combined"]["result"]["target_d0_entry_price_max"]) == 0
+    assert fourth["one_factor"] == [
+        {"label": "owner_cash_reduction", **unavailable},
+        {"label": "terminal_return_increase", **unavailable},
+        {
+            "label": "positive_net_capital_haircut",
+            "result": None,
+            "unavailable_reason": "no_positive_terminal_net_capital",
+        },
+    ]
+    assert fourth["combined"] == first["combined"]
+
+    # Neither a negative reference base nor a reference mismatch is a valid
+    # row. Validation of the whole comparison must still fail closed.
+    for terms, message in (
+        ({"terminal_net_capital": "-12501"}, "negative residual equity"),
+        ({"terminal_net_capital": "-10501"}, "do not reproduce the reference center"),
+    ):
+        invalid = deepcopy(data)
+        invalid["subjects"][0]["assumptions"]["terms"].update(terms)
+        with pytest.raises(ValueError, match=message):
+            _compare(invalid)
