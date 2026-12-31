@@ -476,3 +476,107 @@ def test_cash_comparison_does_not_promote_incomparable_or_same_sign_amounts(chan
     assert "reported_cash_balance_comparison" not in generated_inputs.valuation_warnings(
         {"financial": financial}
     )
+
+
+def _debt_lower_bound_model(*, ticker="5940", cash=13_438_000_000, floor=34_143_000_000):
+    return GeneratedModel(
+        model_id="company_financials",
+        subject=ticker,
+        calculation_revision="fixed",
+        payload={
+            "financial": {
+                "cash": cash,
+                "debt": None,
+                "net_cash": None,
+                "net_cash_to_market_cap": None,
+                "ev_ebitda": None,
+                "edinet_reported_balances": {
+                    "amount_unit": "JPY",
+                    "consolidation_basis": "consolidated",
+                    "source_doc_id": "S100ZBQM",
+                    "measurement_date": {"date": "2026-09-30", "reason": None},
+                    "amounts": {
+                        "cash": cash,
+                        "debt": None,
+                        "net_cash": None,
+                        "reported_debt_lower_bound": floor,
+                    },
+                },
+            }
+        },
+    )
+
+
+def test_named_research_retains_known_debt_floor_risk_without_estimating_net_cash(tmp_path):
+    # Actual 5940 balance observation S100ZBQM: the debt floor already exceeds
+    # the reported cash amount although total debt/net cash are unknown.
+    model = _debt_lower_bound_model()
+    path = tmp_path / "runs.sqlite"
+    saved = _saved_models(path, model.subject, model)
+    before = path.read_bytes()
+    note = generated_inputs.evidence_notes(saved, model)["reported_debt_lower_bound_context"]
+    assert note == {
+        "measurement_date": "2026-09-30",
+        "consolidation_basis": "consolidated",
+        "edinet_source_doc_id": "S100ZBQM",
+        "reported_cash_yen": 13_438_000_000,
+        "reported_debt_lower_bound_yen": 34_143_000_000,
+        "interpretation": (
+            "この報告期末の現金額では確認済みの債務下限を賄えない。"
+            "全債務額や現在の純現金・自由資金を確定するものではない。"
+        ),
+    }
+    detail = _model_context(saved, {model.subject})["securities"][model.subject]
+    assert detail["reported_debt_lower_bound_context"] == note
+    assert detail["models"]["company_financials"]["financial"] == model.payload["financial"]
+    assert (
+        "reported_debt_lower_bound_context"
+        not in _model_context(saved, set())["securities"][model.subject]
+    )
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cash", None),
+        ("cash", -1),
+        ("cash", 34_143_000_000),
+        ("cash", 51_735_510_000),
+        ("reported_debt_lower_bound", None),
+        ("reported_debt_lower_bound", True),
+        ("reported_debt_lower_bound", 0),
+        ("measurement_date", {"date": None, "reason": "fact_date_not_retained"}),
+        ("measurement_date", {"date": "2026-09-31"}),
+        ("source_doc_id", None),
+        ("consolidation_basis", None),
+        ("amount_unit", "USD"),
+    ],
+)
+def test_debt_floor_context_does_not_claim_risk_from_undated_or_inconclusive_balance(field, value):
+    model = _debt_lower_bound_model()
+    balances = model.payload["financial"]["edinet_reported_balances"]
+    if field in balances["amounts"]:
+        balances["amounts"][field] = value
+    else:
+        balances[field] = value
+    assert "reported_debt_lower_bound_context" not in generated_inputs.valuation_warnings(
+        model.payload
+    )
+
+
+def test_debt_floor_uses_only_the_same_reported_standalone_balance_and_allows_zero_cash():
+    model = _debt_lower_bound_model(cash=0, floor=1)
+    model.payload["financial"]["edinet_reported_balances"]["consolidation_basis"] = (
+        "non_consolidated"
+    )
+    # The JQ cash-equivalents and book date/scope are irrelevant to this one EDINET balance.
+    model.payload["financial"]["cash_eq"] = 100
+    model.payload["financial"]["cash_eq_source"] = {
+        "statement_basis": "consolidated",
+        "period_end": "2026-06-30",
+    }
+    note = generated_inputs.valuation_warnings(model.payload)["reported_debt_lower_bound_context"]
+    assert note["consolidation_basis"] == "non_consolidated"
+    assert note["reported_cash_yen"] == 0
+    assert note["reported_debt_lower_bound_yen"] == 1

@@ -272,6 +272,45 @@ def _reported_cash_balance_comparison(financial: dict[str, JsonValue]) -> dict[s
     }
 
 
+def _reported_debt_lower_bound_context(financial: dict[str, JsonValue]) -> dict[str, object] | None:
+    """A dated debt floor can exceed the same reported cash, without pricing net debt."""
+    balances = financial.get("edinet_reported_balances")
+    if not isinstance(balances, dict) or balances.get("amount_unit") != "JPY":
+        return None
+    scope, doc = balances.get("consolidation_basis"), balances.get("source_doc_id")
+    measurement, amounts = balances.get("measurement_date"), balances.get("amounts")
+    day = measurement.get("date") if isinstance(measurement, dict) else None
+    if (
+        scope not in ("consolidated", "non_consolidated")
+        or not isinstance(doc, str)
+        or not doc
+        or not isinstance(day, str)
+        or not isinstance(amounts, dict)
+    ):
+        return None
+    try:
+        measured = date.fromisoformat(day)
+    except ValueError:
+        return None
+    cash, floor = amounts.get("cash"), amounts.get("reported_debt_lower_bound")
+    if not all(
+        type(value) in (int, float) and isfinite(cast(float, value)) and cast(float, value) >= 0
+        for value in (cash, floor)
+    ) or cast(float, floor) <= cast(float, cash):
+        return None
+    return {
+        "measurement_date": measured.isoformat(),
+        "consolidation_basis": scope,
+        "edinet_source_doc_id": doc,
+        "reported_cash_yen": cash,
+        "reported_debt_lower_bound_yen": floor,
+        "interpretation": (
+            "この報告期末の現金額では確認済みの債務下限を賄えない。"
+            "全債務額や現在の純現金・自由資金を確定するものではない。"
+        ),
+    }
+
+
 def annual_flow_basis(values: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
     flows = values.get("edinet_reported_flows")
     if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
@@ -303,6 +342,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
             warnings["reported_balance_filing"] = filing
         if (comparison := _reported_cash_balance_comparison(financial)) is not None:
             warnings["reported_cash_balance_comparison"] = comparison
+        if (debt_floor := _reported_debt_lower_bound_context(financial)) is not None:
+            warnings["reported_debt_lower_bound_context"] = debt_floor
     return warnings
 
 
