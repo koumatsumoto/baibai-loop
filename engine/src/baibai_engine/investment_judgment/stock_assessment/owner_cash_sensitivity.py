@@ -246,6 +246,40 @@ def _required_terminal(
     )
 
 
+def _unchanged_price_target(
+    inputs: OwnerCashSensitivityInput, entry_factor: Decimal, sale_factor: Decimal
+) -> dict[str, object]:
+    """A flat-price holding sensitivity independent of the assumed terminal valuation."""
+    price = inputs.quote_price_per_original_share
+    outlay = price * entry_factor
+    required_proceeds = outlay * (1 + inputs.target_period_d0_return_fraction)
+    flat_sale = price * sale_factor
+    result: dict[str, object] = {
+        "basis": "hypothetical_unchanged_original_share_price_in_quote_currency",
+        "d0_return_fraction_after_fees": _decimal(flat_sale / outlay - 1),
+        "minimum_distribution_per_original_share_at_target": _decimal(
+            max(Decimal(0), required_proceeds - flat_sale)
+        ),
+    }
+    if distribution := inputs.conditional_distribution:
+        # The same explicit eligible receipt, without a second fee or reinvestment.
+        # A negative allowable decline means a price increase is required.
+        amount = distribution.amount_per_original_share
+        minimum_terminal = max(Decimal(0), (required_proceeds - amount) / sale_factor)
+        result.update(
+            conditional_distribution_return_fraction_after_fees=_decimal(
+                (flat_sale + amount) / outlay - 1
+            ),
+            conditional_minimum_terminal_price_per_original_share_at_target=_decimal(
+                minimum_terminal
+            ),
+            conditional_maximum_terminal_price_decline_fraction_at_target=_decimal(
+                1 - minimum_terminal / price
+            ),
+        )
+    return result
+
+
 def _case(
     inputs: OwnerCashSensitivityInput,
     terms: OwnerCashTerms,
@@ -563,6 +597,7 @@ def calculate_owner_cash_sensitivity(inputs: OwnerCashSensitivityInput) -> dict[
             "basis": "hypothetical_owner_cash_after_fees_before_investor_tax",
             "years_actual_days_divided_by_365": _decimal(years),
             "base": _case(inputs, inputs.terms, entry_factor, sale_factor, years),
+            "unchanged_price_target": _unchanged_price_target(inputs, entry_factor, sale_factor),
             "alternatives": [
                 {
                     **change.model_dump(mode="json"),
