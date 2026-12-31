@@ -384,6 +384,7 @@ def extract_edinet_metrics_from_plan(
                     archive_received_at_utc=receipt.received_at_utc
                     if receipt is not None
                     else None,
+                    hy_amendment_parent=candidate.hy_amendment_parent,
                 )
             except (
                 EDINETProviderError,

@@ -20,6 +20,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
     coalesce_field,
     document_period,
     explicit_document_period,
+    filing_submitted_at,
     is_usable_filing_status,
     parse_sec_code,
     text_or_none,
@@ -45,6 +46,8 @@ class EdinetDocumentCandidate:
     period_end: date | None = None
     source_document_revision: str | None = None
     independent_period_start: date | None = None
+    # Exact original HY parent and issuer, for a corrected statement date only.
+    hy_amendment_parent: tuple[str, str] | None = None
 
     @field_validator("ticker", mode="before")
     @classmethod
@@ -82,6 +85,12 @@ def select_folded_candidates(
     folded: Sequence[Mapping[str, Any]], quarantined: tuple[QuarantinedDocumentEvent, ...]
 ) -> DocumentSelection:
     candidates: dict[str, EdinetDocumentCandidate] = {}
+    hy_roots = {
+        str(coalesce_field(document, "docID", "doc_id")): document
+        for document in folded
+        if text_or_none(coalesce_field(document, "docTypeCode", "doc_type_code")) == "160"
+        and text_or_none(coalesce_field(document, "parentDocID", "parent_doc_id")) is None
+    }
     for document in folded:
         raw_doc_id = coalesce_field(document, "docID", "doc_id")
         raw_type = text_or_none(coalesce_field(document, "docTypeCode", "doc_type_code"))
@@ -105,6 +114,11 @@ def select_folded_candidates(
             and text_or_none(coalesce_field(document, "parentDocID", "parent_doc_id")) is None
             else None
         )
+        hy_amendment_parent = (
+            _qualified_hy_amendment_parent(document, hy_roots, period_start, period_end)
+            if raw_type == "170"
+            else None
+        )
         candidate = EdinetDocumentCandidate(
             ticker=ticker,
             doc_id=doc_id,
@@ -112,13 +126,60 @@ def select_folded_candidates(
             submit_datetime=text_or_none(coalesce_field(document, "submitDateTime")),
             period_start=period_start,
             period_end=period_end,
-            source_document_revision=_source_document_revision(document),
+            source_document_revision=_source_document_revision(
+                document, hy_amendment_parent=hy_amendment_parent
+            ),
             independent_period_start=independent_period[0] if independent_period else None,
+            hy_amendment_parent=hy_amendment_parent,
         )
         current = candidates.get(ticker)
         if current is None or _document_sort_key(candidate) > _document_sort_key(current):
             candidates[ticker] = candidate
     return DocumentSelection(candidates=candidates, quarantined_events=quarantined)
+
+
+def _qualified_hy_amendment_parent(
+    document: Mapping[str, Any],
+    roots: Mapping[str, Mapping[str, Any]],
+    period_start: date | None,
+    period_end: date | None,
+) -> tuple[str, str] | None:
+    parent_id = text_or_none(coalesce_field(document, "parentDocID", "parent_doc_id"))
+    parent = roots.get(parent_id or "")
+    issuer = text_or_none(coalesce_field(document, "edinetCode", "edinet_code"))
+    sec_code = text_or_none(coalesce_field(document, "secCode", "sec_code"))
+    if (
+        parent_id is None
+        or parent is None
+        or _is_unusable_status(parent)
+        or not issuer
+        or not sec_code
+        or issuer != text_or_none(coalesce_field(parent, "edinetCode", "edinet_code"))
+        or sec_code != text_or_none(coalesce_field(parent, "secCode", "sec_code"))
+        or period_start is None
+        or period_end is None
+        or explicit_document_period(parent) != (period_start, period_end)
+    ):
+        return None
+    # Require the explicit submitted minutes of the original and amendment.
+    original_stamp = text_or_none(coalesce_field(parent, "submitDateTime", "submit_datetime"))
+    correction_stamp = text_or_none(coalesce_field(document, "submitDateTime", "submit_datetime"))
+    if not original_stamp or not correction_stamp:
+        return None
+    try:
+        original, correction = (
+            filing_submitted_at(stamp) for stamp in (original_stamp, correction_stamp)
+        )
+    except ValueError:
+        return None
+    if (
+        original >= correction
+        or period_end > original.date()
+        or original.strftime("%Y-%m-%d %H:%M") != original_stamp
+        or correction.strftime("%Y-%m-%d %H:%M") != correction_stamp
+    ):
+        return None
+    return parent_id, issuer
 
 
 def metric_event_may_affect_current(
@@ -140,7 +201,9 @@ def metric_event_may_affect_current(
     )
 
 
-def _source_document_revision(document: Mapping[str, Any]) -> str:
+def _source_document_revision(
+    document: Mapping[str, Any], *, hy_amendment_parent: tuple[str, str] | None = None
+) -> str:
     """Identify the canonical EDINET document state that drives extraction."""
     field_aliases = {
         "doc_id": ("docID", "doc_id"),
@@ -160,7 +223,7 @@ def _source_document_revision(document: Mapping[str, Any]) -> str:
         "period_end": ("periodEnd", "period_end"),
         "sequence_number": ("seqNumber", "sequence_number"),
     }
-    payload = {
+    payload: dict[str, object] = {
         name: next(
             (
                 str(document[alias]).strip()
@@ -171,6 +234,9 @@ def _source_document_revision(document: Mapping[str, Any]) -> str:
         )
         for name, aliases in field_aliases.items()
     }
+    if hy_amendment_parent is not None:
+        # Invalidate reuse if the selected parent/issuer proof later changes.
+        payload["qualified_hy_amendment_parent"] = hy_amendment_parent
     encoded = json.dumps(
         payload,
         ensure_ascii=True,
