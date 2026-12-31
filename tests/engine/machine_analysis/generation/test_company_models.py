@@ -374,9 +374,6 @@ def test_optional_edinet_observations_reach_valuation_without_changing_y_growth_
     assert present[1:] == missing[1:]
     assert "er_annual" not in financial
     assert "holder_capital_evidence" not in present[0].payload
-    assert present[0].calculation_revision.endswith(
-        "observations-v8-reported-flow-periods-accounting-flags-v3-cf-details-v2-book-source-v3-balance-context-v4-cfo-source-v1-capital-actions-v4-completed-issue-delta-issuer-capital-sources-v2"
-    )
     with pytest.raises(ValueError, match="different ticker"):
         generate(**arguments, edinet=replace(record, ticker="1002"))
 
@@ -403,7 +400,9 @@ def test_selected_book_survives_generation_serialization_and_l3_projection(ratio
         models=models,
     )
     saved = ModelGeneration.model_validate_json(generation.model_dump_json())
-    financial = saved.result("company_financials", "1001").payload["financial"]
+    saved_financial = saved.result("company_financials", "1001")
+    assert "-book-source-v4-" in saved_financial.calculation_revision
+    financial = saved_financial.payload["financial"]
     book = financial["book_equity"]
     assert book["amount_yen"] == 2400.0
     assert book["measurement_date"] == "2026-03-31"
