@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 32,
+  "schemaVersion": 33,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -1500,6 +1500,16 @@
             }
           ]
         },
+        "us_real_consumption": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsRealConsumptionComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "renovation_orders": {
           "anyOf": [
             {
@@ -1531,7 +1541,8 @@
         "housing_starts",
         "existing_housing_volume",
         "residential_price",
-        "new_long_term_loan_rate"
+        "new_long_term_loan_rate",
+        "us_real_consumption"
       ],
       "title": "MarketObservation",
       "type": "object"
@@ -1595,14 +1606,25 @@
         "jp.real_consumption",
         "jp.policy_rate",
         "jp.10y",
-        "estat-dashboard-cti-household-real-2025"
+        "estat-dashboard-cti-household-real-2025",
+        "jp.consumer_confidence",
+        "jp.real_wage_index",
+        "jp.unemployment",
+        "us.fed_funds.lower",
+        "us.fed_funds.upper",
+        "us.10y",
+        "credit.us_hy_oas",
+        "credit.us_ccc_oas",
+        "usd_jpy"
       ],
       "type": "string"
     },
     "MarketSeriesUnit": {
       "enum": [
         "index",
-        "percent"
+        "percent",
+        "pt",
+        "jpy-per-usd"
       ],
       "type": "string"
     },
@@ -2876,7 +2898,7 @@
       "description": "The current authenticated view, without the private reduced inputs.",
       "properties": {
         "schema_version": {
-          "const": 7,
+          "const": 8,
           "title": "Schema Version",
           "type": "integer"
         },
@@ -3088,6 +3110,61 @@
         "fred-drcclacbs"
       ],
       "type": "string"
+    },
+    "UsRealConsumptionComparison": {
+      "additionalProperties": false,
+      "description": "BEA real personal consumption, monthly chained 2017 dollar annual rate.",
+      "properties": {
+        "unit": {
+          "const": "real_billions_2017_usd_saar",
+          "title": "Unit",
+          "type": "string"
+        },
+        "collection_checked_at": {
+          "format": "date-time",
+          "title": "Collection Checked At",
+          "type": "string"
+        },
+        "collection_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Collection Sha256",
+          "type": "string"
+        },
+        "latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "unit",
+        "collection_checked_at",
+        "collection_sha256",
+        "latest",
+        "previous_year",
+        "year_on_year_pct"
+      ],
+      "title": "UsRealConsumptionComparison",
+      "type": "object"
     },
     "WarningView": {
       "properties": {

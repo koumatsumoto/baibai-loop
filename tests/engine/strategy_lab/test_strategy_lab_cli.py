@@ -264,12 +264,22 @@ def _market_observation(value, digest):
             ),
             MarketSeries(series_id="jp.policy_rate", unit="percent", points=()),
             MarketSeries(series_id="jp.10y", unit="percent", points=()),
+            MarketSeries(series_id="jp.consumer_confidence", unit="pt", points=()),
+            MarketSeries(series_id="jp.real_wage_index", unit="index", points=()),
+            MarketSeries(series_id="jp.unemployment", unit="percent", points=()),
+            MarketSeries(series_id="us.fed_funds.lower", unit="percent", points=()),
+            MarketSeries(series_id="us.fed_funds.upper", unit="percent", points=()),
+            MarketSeries(series_id="us.10y", unit="percent", points=()),
+            MarketSeries(series_id="credit.us_hy_oas", unit="percent", points=()),
+            MarketSeries(series_id="credit.us_ccc_oas", unit="percent", points=()),
+            MarketSeries(series_id="usd_jpy", unit="jpy-per-usd", points=()),
         ),
         household_consumption=None,
         housing_starts=None,
         existing_housing_volume=None,
         residential_price=None,
         new_long_term_loan_rate=None,
+        us_real_consumption=None,
     )
 
 
@@ -337,6 +347,75 @@ def test_base_artifact_updates_only_observation_and_matches_explicit_build(tmp_p
     assert main([*reentry, old_market_path, "--out", str(same_out)]) == 0
     assert same_out.read_bytes() == base_bytes
     assert base_path.read_bytes() == base_bytes
+
+    # The previous current wire cannot be opened in the new schema. Rebuild
+    # from its fixed reduced private inputs; never reselect present-day reports.
+    previous = base.model_dump(mode="json")
+    previous["schema_version"] = 7
+    previous["map_revision"] = "baibai-strategy-map-v12"
+    previous["market_observation"]["series"] = previous["market_observation"]["series"][:3]
+    previous["market_observation"].pop("us_real_consumption")
+    previous_path = tmp_path / "previous-v7"
+    previous_path.write_text(encode_json(previous))
+    migrated_path = tmp_path / "migrated-v8"
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(previous_path),
+                "--market-observation",
+                new_market_path,
+                "--out",
+                str(migrated_path),
+            ]
+        )
+        == 2
+    )
+
+    def save(field, value):
+        path = tmp_path / ("v7-" + field)
+        path.write_text(encode_json(value))
+        return str(path)
+
+    fixed_trial = {
+        field: previous["experiment"][field]
+        for field in ("baseline", "proposal", "cost", "change_reason")
+    }
+    assert (
+        main(
+            [
+                "build",
+                "--input",
+                save("source_input", previous["source_input"]),
+                "--proposal",
+                save("proposal", fixed_trial),
+                "--discovery-input",
+                save("discovery_input", previous["discovery_input"]),
+                "--price-observation-input",
+                save("price_observation_input", previous["price_observation_input"]),
+                "--reviews",
+                save("reviews", previous["reviews"]),
+                "--market-observation",
+                new_market_path,
+                "--out",
+                str(migrated_path),
+            ]
+        )
+        == 0
+    )
+    migrated = decode_artifact(migrated_path.read_bytes())
+    assert migrated.schema_version == 8
+    assert migrated.map_revision == current_strategy_map().revision
+    assert migrated.market_observation == new_market
+    for field in (
+        "input_seed_sha256",
+        "experiment",
+        "discovery_comparison",
+        "price_observation",
+        "reviews",
+    ):
+        assert migrated.model_dump(mode="json")[field] == previous[field]
 
 
 def test_base_artifact_does_not_replace_map_with_current_map(tmp_path):

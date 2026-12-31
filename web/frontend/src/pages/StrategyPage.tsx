@@ -13,7 +13,7 @@ import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
 import { StrategyPriceObservationCard } from '../components/StrategyPriceObservationCard'
-import { StrategyMarketObservationCard, StrategyUsBankDelinquencyCard } from '../components/StrategyMarketObservationCard'
+import { StrategyMarketObservationCard, StrategyUsBankDelinquencyCard, StrategyUsFundingCard } from '../components/StrategyMarketObservationCard'
 import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
@@ -80,14 +80,12 @@ export function StrategyMap({ view }: { view: StrategyView }) {
     ...(view.experiment !== null ? ['買付条件'] : []),
   ]
   return <>
-  {view.market_observation && <StrategyMarketObservationCard observation={view.market_observation} />}
-  {view.market_observation?.us_bank_delinquency && <StrategyUsBankDelinquencyCard observation={view.market_observation.us_bank_delinquency} />}
+  <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
+    <Target aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary-ink" />
+    <p className="type-body report-prose">{view.objective}</p>
+  </div>
   <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
-      <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
-        <Target aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary-ink" />
-        <p className="type-body report-prose">{view.objective}</p>
-      </div>
       <ol className="grid gap-3">
         {PHASES.map((phase, index) => <li key={phase.label} className="grid gap-3">
           <div className="grid gap-2">
@@ -112,6 +110,9 @@ export function StrategyMap({ view }: { view: StrategyView }) {
       </div>}
     </div>
   </SectionCard>
+  {view.market_observation && <StrategyMarketObservationCard observation={view.market_observation} />}
+  {view.market_observation && <StrategyUsFundingCard observation={view.market_observation} />}
+  {view.market_observation?.us_bank_delinquency && <StrategyUsBankDelinquencyCard observation={view.market_observation.us_bank_delinquency} />}
   </>
 }
 

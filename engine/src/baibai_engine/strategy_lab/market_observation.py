@@ -18,6 +18,9 @@ from baibai_engine.data_collection.providers.estat.dashboard import source_url_s
 from baibai_engine.data_collection.providers.mlit_existing_housing import (
     read_latest_saved_volume_series,
 )
+from baibai_engine.data_collection.receipts.native_sources.confirmations import (
+    validate_collection_confirmations,
+)
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -76,9 +79,21 @@ _LOAN_SOURCE = "boj-new-long-loan-rate"
 # BIS changed from urban residential land to residential property in 2008 Q2.
 _PROPERTY_BASIS_START = date(2008, 4, 1)
 type MarketSeriesId = Literal[
-    "jp.real_consumption", "jp.policy_rate", "jp.10y", "estat-dashboard-cti-household-real-2025"
+    "jp.real_consumption",
+    "jp.policy_rate",
+    "jp.10y",
+    "estat-dashboard-cti-household-real-2025",
+    "jp.consumer_confidence",
+    "jp.real_wage_index",
+    "jp.unemployment",
+    "us.fed_funds.lower",
+    "us.fed_funds.upper",
+    "us.10y",
+    "credit.us_hy_oas",
+    "credit.us_ccc_oas",
+    "usd_jpy",
 ]
-type MarketSeriesUnit = Literal["index", "percent"]
+type MarketSeriesUnit = Literal["index", "percent", "pt", "jpy-per-usd"]
 type UsBankDelinquencySeriesId = Literal["fred-drblacbs", "fred-drcclacbs"]
 _US_BANK_DELINQUENCY_SERIES: tuple[tuple[UsBankDelinquencySeriesId, str], ...] = (
     ("fred-drblacbs", "DRBLACBS"),
@@ -88,6 +103,15 @@ _SERIES: tuple[tuple[MarketSeriesId, MarketSeriesUnit], ...] = (
     ("jp.real_consumption", "index"),
     ("jp.policy_rate", "percent"),
     ("jp.10y", "percent"),
+    ("jp.consumer_confidence", "pt"),
+    ("jp.real_wage_index", "index"),
+    ("jp.unemployment", "percent"),
+    ("us.fed_funds.lower", "percent"),
+    ("us.fed_funds.upper", "percent"),
+    ("us.10y", "percent"),
+    ("credit.us_hy_oas", "percent"),
+    ("credit.us_ccc_oas", "percent"),
+    ("usd_jpy", "jpy-per-usd"),
 )
 
 
@@ -394,6 +418,37 @@ class ResidentialPriceComparison(BaseModel):
         return self
 
 
+class UsRealConsumptionComparison(BaseModel):
+    """BEA real personal consumption, monthly chained 2017 dollar annual rate."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    unit: Literal["real_billions_2017_usd_saar"]
+    collection_checked_at: AwareDatetime
+    collection_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    latest: MarketPoint
+    previous_year: MarketPoint | None
+    year_on_year_pct: float | None
+
+    @model_validator(mode="after")
+    def same_month_and_edition(self) -> Self:
+        for point in (self.latest, self.previous_year):
+            if point is not None and (point.observed_at.day != 1 or point.value <= 0):
+                raise ValueError("US real consumption requires positive monthly values")
+        _require_previous_year(self.latest, self.previous_year)
+        if any(
+            point.received_at > self.collection_checked_at
+            for point in (self.latest, self.previous_year)
+            if point is not None
+        ):
+            raise ValueError("US real consumption receipt is after its complete confirmation")
+        if self.year_on_year_pct != _percent_change(
+            self.latest.value, self.previous_year.value if self.previous_year is not None else None
+        ):
+            raise ValueError("US real consumption requires a same-month year-on-year change")
+        return self
+
+
 class NewLongTermLoanRateComparison(BaseModel):
     """BOJ weighted average annual rate of new long-term loans, not issuer debt costs."""
 
@@ -575,6 +630,7 @@ class MarketObservation(BaseModel):
     existing_housing_volume: ExistingHousingVolumeComparison | None
     residential_price: ResidentialPriceComparison | None
     new_long_term_loan_rate: NewLongTermLoanRateComparison | None
+    us_real_consumption: UsRealConsumptionComparison | None
     renovation_orders: RenovationOrdersComparison | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -585,10 +641,12 @@ class MarketObservation(BaseModel):
     @model_validator(mode="after")
     def fixed_series(self) -> Self:
         if tuple((item.series_id, item.unit) for item in self.series) != _SERIES:
-            raise ValueError("market observations require the three defined series and units")
+            raise ValueError("market observations require the defined series and units")
         if self.household_consumption is not None and self.household_consumption != (
             _consumption_comparison(
-                self.series[0], self.household_consumption.household, as_of=self.as_of
+                next(item for item in self.series if item.series_id == "jp.real_consumption"),
+                self.household_consumption.household,
+                as_of=self.as_of,
             )
         ):
             raise ValueError("consumption comparison differs from shared actual months")
@@ -637,6 +695,7 @@ class MarketObservation(BaseModel):
                 for comparison in (
                     self.residential_price,
                     self.new_long_term_loan_rate,
+                    self.us_real_consumption,
                 )
                 if comparison is not None
                 for point in (comparison.latest, comparison.previous_year)
@@ -782,8 +841,9 @@ def _year_pair(
     provider: str,
     code: str,
     frequency: str,
-    unit: MarketSeriesUnit,
+    unit: str,
     as_of: date,
+    geography: str = "JP",
     lower_bound: date | None = None,
     expected_boj_unit: str | None = None,
 ) -> tuple[MarketPoint, MarketPoint | None] | None:
@@ -804,7 +864,7 @@ def _year_pair(
         series_id=source.source_id,
         name=source.source_id,
         category="strategy",
-        geography="JP",
+        geography=geography,
         frequency=frequency,
         unit=unit,
         provider=provider,
@@ -824,6 +884,42 @@ def _year_pair(
     latest = points[-1]
     prior_day = add_months_clamped(latest.observed_at, -12)
     return latest, next((point for point in points if point.observed_at == prior_day), None)
+
+
+def _us_real_consumption(
+    connection: sqlite3.Connection, source: SourceDefinition, *, as_of: date
+) -> UsRealConsumptionComparison | None:
+    # FRED retains only changed physical payloads. The complete-response
+    # confirmation is the shared edition, not equality of receive times.
+    confirmation = connection.execute(
+        "SELECT checked_at,content_sha256 FROM economic_source_collection_confirmations "
+        "WHERE source_id=?",
+        (source.source_id,),
+    ).fetchone()
+    if confirmation is None:
+        return None
+    validate_collection_confirmations(connection, source_ids=frozenset({source.source_id}))
+    pair = _year_pair(
+        connection,
+        source,
+        provider="fred_csv",
+        code="PCEC96",
+        frequency="monthly",
+        unit="real_billions_2017_usd_saar",
+        as_of=as_of,
+        geography="US",
+    )
+    if pair is None:
+        return None
+    current, previous = pair
+    return UsRealConsumptionComparison(
+        unit="real_billions_2017_usd_saar",
+        collection_checked_at=datetime.fromisoformat(confirmation[0]),
+        collection_sha256=confirmation[1],
+        latest=current,
+        previous_year=previous,
+        year_on_year_pct=_percent_change(current.value, previous.value if previous else None),
+    )
 
 
 def _us_bank_delinquency(
@@ -882,7 +978,7 @@ def _us_bank_delinquency(
 def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
     """Reduce the retained, verified economic copy in one read-only transaction.
 
-    The registered reader supplies rates and aggregate consumption. Household demand,
+    The registered reader supplies consumption, labor, rates, credit and currency. Household demand,
     housing, property prices, new-loan rates and US bank delinquency are research-only L1;
     use existing native interpreters without adding to the L2 registry or daily generation.
     """
@@ -902,11 +998,12 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 raise ValueError("registered market observation unit changed")
             # Lagged monthly release: anchor the twelve-month window on the last
             # actual retained observation; rates use the current calendar window.
-            start = add_months_clamped(first, -3) if unit == "index" else first
+            monthly = definition.frequency == "monthly"
+            start = add_months_clamped(first, -3) if monthly else first
             rows = tuple(read(series_id, start, as_of))
             window = (
                 add_months_clamped(rows[-1].observed_at.replace(day=1), -11)
-                if unit == "index" and rows
+                if monthly and rows
                 else first
             )
             series.append(
@@ -915,7 +1012,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 )
             )
 
-        activity = series[0]
+        activity = next(item for item in series if item.series_id == "jp.real_consumption")
         household_comparison = None
         if activity.points:
             household_source = sources[_HOUSEHOLD_SOURCE]
@@ -1024,6 +1121,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             if loan_pair is not None
             else None
         )
+        real_consumption = _us_real_consumption(connection, sources["fred-pcec96"], as_of=as_of)
         renovation = _renovation_orders(connection, sources, as_of=as_of)
         us_delinquency = _us_bank_delinquency(connection, sources, as_of=as_of)
     return MarketObservation(
@@ -1035,6 +1133,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         existing_housing_volume=existing_housing,
         residential_price=residential_price,
         new_long_term_loan_rate=new_long_term_loan_rate,
+        us_real_consumption=real_consumption,
         renovation_orders=renovation,
         us_bank_delinquency=us_delinquency,
     )

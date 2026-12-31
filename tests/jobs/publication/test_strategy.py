@@ -195,7 +195,7 @@ def test_invalid_serialized_artifact_is_rejected_before_any_store_access():
     assert not serving.put_keys
 
 
-def _previous_v6_wire(artifact):
+def _previous_v7_wire(artifact):
     # Synthetic original schema bytes, not an old live decoder or a migration registry.
     content = artifact.model_dump(
         mode="json",
@@ -206,9 +206,10 @@ def _previous_v6_wire(artifact):
             "price_observation_input",
         },
     )
-    content["schema_version"] = 6
+    content["schema_version"] = 7
     if content["market_observation"] is not None:
-        content["market_observation"].pop("existing_housing_volume")
+        content["market_observation"].pop("us_real_consumption")
+        content["market_observation"]["series"] = content["market_observation"]["series"][:3]
     generation = sha256(encode_json(content).encode()).hexdigest()
     return (
         generation,
@@ -227,7 +228,7 @@ def _previous_v6_wire(artifact):
     )
 
 
-def test_exact_previous_wire_pin_replaces_v6_without_a_legacy_decoder():
+def test_exact_previous_wire_pin_replaces_v7_without_a_legacy_decoder():
     from baibai_engine.strategy_lab.market_observation import MarketObservation
 
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
@@ -246,6 +247,15 @@ def test_exact_previous_wire_pin_replaces_v6_without_a_legacy_decoder():
                 },
                 {"series_id": "jp.policy_rate", "unit": "percent", "points": []},
                 {"series_id": "jp.10y", "unit": "percent", "points": []},
+                {"series_id": "jp.consumer_confidence", "unit": "pt", "points": []},
+                {"series_id": "jp.real_wage_index", "unit": "index", "points": []},
+                {"series_id": "jp.unemployment", "unit": "percent", "points": []},
+                {"series_id": "us.fed_funds.lower", "unit": "percent", "points": []},
+                {"series_id": "us.fed_funds.upper", "unit": "percent", "points": []},
+                {"series_id": "us.10y", "unit": "percent", "points": []},
+                {"series_id": "credit.us_hy_oas", "unit": "percent", "points": []},
+                {"series_id": "credit.us_ccc_oas", "unit": "percent", "points": []},
+                {"series_id": "usd_jpy", "unit": "jpy-per-usd", "points": []},
             ],
             "household_consumption": {
                 "household": {
@@ -290,12 +300,13 @@ def test_exact_previous_wire_pin_replaces_v6_without_a_legacy_decoder():
                 "year_on_year_pct": None,
             },
             "new_long_term_loan_rate": None,
+            "us_real_consumption": None,
         }
     )
     artifact = build_strategy_artifact(
         current_strategy_map(), None, None, market_observation=observation
     )
-    prior_generation, old_artifact, old_view = _previous_v6_wire(artifact)
+    prior_generation, old_artifact, old_view = _previous_v7_wire(artifact)
     old_key = f"strategy/artifacts/{prior_generation}.json"
     private.store_object(old_key, old_artifact)
     serving.store_object(STRATEGY_VIEW_KEY, old_view)
@@ -323,7 +334,7 @@ def test_exact_previous_wire_pin_replaces_v6_without_a_legacy_decoder():
     )
     assert result.changed
     assert private.values[old_key].body == old_artifact
-    assert decode_strategy_view(result.serving.payload).schema_version == 7
+    assert decode_strategy_view(result.serving.payload).schema_version == 8
     assert decode_strategy_view(result.serving.payload).market_observation == observation
     retry = publish_artifact(
         artifact_bytes(artifact),
@@ -341,7 +352,7 @@ def test_exact_previous_wire_pin_replaces_v6_without_a_legacy_decoder():
 def test_changed_previous_wire_stamp_is_not_the_pinned_predecessor():
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     artifact = _map_only()
-    _, _, old_view = _previous_v6_wire(artifact)
+    _, _, old_view = _previous_v7_wire(artifact)
     changed = old_view.replace(
         NOW.isoformat().encode(), (NOW + timedelta(days=1)).isoformat().encode()
     )

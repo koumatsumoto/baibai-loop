@@ -38,7 +38,7 @@ const discoveryReview = {
   comparison_sha256: '05'.repeat(32), conclusion: '試験の発掘方法は調査に残す。', reason: '以前の指標で見えない根拠を調べられる例。', next_action: '追加した調査の原典を次回確認する。',
 } satisfies TrialReview
 const synthetic = {
-  schema_version: 7, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
+  schema_version: 8, market_observation: null, discovery_comparison: null, price_observation: null, reviews: { policy: policyReview, discovery: null, price_observation: null }, generation: 'd'.repeat(64), published_at: '2030-01-01T00:00:00Z',
   map_revision: 'example-v1', objective: '長期の価値と保有耐性を比べる説明例',
   map: [
     { id: 'market', label: '環境', summary: '環境の説明例', status: 'implemented', details: ['観測を確認する'] },
@@ -534,6 +534,15 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { series_id: 'jp.real_consumption', unit: 'index', points: [point('2029-01-01', 105.5), point('2029-03-01', 106.5)] },
       { series_id: 'jp.policy_rate', unit: 'percent', points: [point('2029-01-30', .727), point('2029-12-23', 1.477)] },
       { series_id: 'jp.10y', unit: 'percent', points: [point('2029-01-30', 2.247), point('2029-12-24', 2.774)] },
+      { series_id: 'jp.consumer_confidence', unit: 'pt', points: [] },
+      { series_id: 'jp.real_wage_index', unit: 'index', points: [] },
+      { series_id: 'jp.unemployment', unit: 'percent', points: [] },
+      { series_id: 'us.fed_funds.lower', unit: 'percent', points: [] },
+      { series_id: 'us.fed_funds.upper', unit: 'percent', points: [] },
+      { series_id: 'us.10y', unit: 'percent', points: [] },
+      { series_id: 'credit.us_hy_oas', unit: 'percent', points: [] },
+      { series_id: 'credit.us_ccc_oas', unit: 'percent', points: [] },
+      { series_id: 'usd_jpy', unit: 'jpy-per-usd', points: [] },
     ],
     housing_starts: {
       unit: 'dwellings',
@@ -543,6 +552,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     },
     residential_price: { unit: 'nominal_index_2010_100', latest: point('2029-04-01', 149.9458), previous_year: point('2028-04-01', 143.612), year_on_year_pct: 4.4103556805837885 },
     new_long_term_loan_rate: { unit: 'annual_percent', latest: point('2029-10-01', 2.209), previous_year: point('2028-10-01', 1.554), year_on_year_pp: 0.655 },
+    us_real_consumption: null,
   } as const
 
   const activityPoints = [106.58133967231916, 107.64375092781124, 106.53053034521231, 106.87426616717642, 106.28745559551874, 106.21622065715188, 106.52613194219015]
@@ -661,6 +671,38 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       [{ ...first, points: [usQuarter('2029-07-01', 1.27)] }, second],
       [{ ...first, points: [], year_on_year_pp: null }, { ...second, points: [], year_on_year_pp: null }],
     ]) expect(() => parseStrategyView(withUsCredit({ ...usCredit, series: rows }))).toThrow()
+  })
+
+
+  it('shows actual JP demand evidence and separate US funding, credit and FX with company checks', () => {
+    const values: Record<string, number> = {
+      'jp.consumer_confidence': 34.5,
+      'jp.real_wage_index': 99.8,
+      'jp.unemployment': 2.5,
+      'us.fed_funds.lower': 4.0,
+      'us.fed_funds.upper': 4.25,
+      'us.10y': 5.04,
+      'credit.us_hy_oas': 3.51,
+      'credit.us_ccc_oas': 13.35,
+      'usd_jpy': 162.53,
+    }
+    const changed = {
+      ...market,
+      series: market.series.map(series => values[series.series_id] === undefined ? series : {
+        ...series, points: [point(series.series_id === 'usd_jpy' ? '2029-11-28' : '2029-11-01', values[series.series_id])],
+      }),
+      us_real_consumption: { unit: 'real_billions_2017_usd_saar', collection_checked_at: received, collection_sha256: 'e'.repeat(64), latest: point('2029-11-01', 17037.7), previous_year: point('2028-11-01', 16615.4), year_on_year_pct: 2.541 },
+    }
+    const view = parseStrategyView({ ...synthetic, market_observation: changed })
+    const html = render(createElement(StrategyMap, { view }))
+    for (const label of ['消費者態度指数', '実質賃金指数', '失業率', '実質個人消費', 'FF目標下限', 'FF目標上限', 'HY全体 OAS', 'CCC以下 OAS', 'USD/JPY', '借換必要額', '受取・支払通貨']) {
+      expect(html).toContain(label)
+    }
+    expect(html).toMatch(/<time[^>]+dateTime="2029-11-28"[^>]*>2029-11-28<\/time>/)
+    expect(html).toMatch(/<time[^>]+dateTime="2029-11-01"[^>]*>2029\/11<\/time>/)
+    expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: synthetic })))
+    const incorrect = { ...changed, series: changed.series.map(item => item.series_id === 'usd_jpy' ? { ...item, unit: 'percent' } : item) }
+    expect(() => parseStrategyView({ ...synthetic, market_observation: incorrect })).toThrow('Invalid strategy view')
   })
 
   it('shows one quarter of four named nominal renovation order comparisons using raw amounts', () => {
@@ -810,7 +852,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       const html = render(createElement(StrategyMap, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
-      expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('現行の戦略'))
+      expect(html.indexOf('現行の戦略')).toBeLessThan(html.indexOf('国内景気の観測'))
       expect(html).toMatch(/観測基準日 <time dateTime="2029-12-31">2029-12-31<\/time> · 2027年の悪化は想定/i)
       expect(hints).toContain('観測期間・公表時期は系列ごとに異なり')
       expect(hints).toContain('当時の公表版の再現を意味しません')
@@ -901,7 +943,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v5)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v5, market_observation: paired })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v5, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v5, schema_version: 7 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v5, schema_version: 8 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v6 wire instead of manufacturing a transaction observation', () => {
@@ -911,7 +953,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView({ ...v6, market_observation: paired })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v6, market_observation: null })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v6, market_observation: { ...paired, existing_housing_volume: volume } })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v6, schema_version: 7 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v6, schema_version: 8 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v4 wire instead of manufacturing a period', () => {
@@ -920,7 +962,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v4)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v4, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v4, schema_version: 7 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v4, schema_version: 8 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v3 wire instead of manufacturing an observation', () => {
@@ -929,7 +971,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(() => parseStrategyView(v3)).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: market })).toThrow('Invalid strategy view')
     expect(() => parseStrategyView({ ...v3, market_observation: null })).toThrow('Invalid strategy view')
-    expect(() => parseStrategyView({ ...v3, schema_version: 7 })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...v3, schema_version: 8 })).toThrow('Invalid strategy view')
   })
 
   it('refuses the retired v2 wire instead of manufacturing an observation', () => {
