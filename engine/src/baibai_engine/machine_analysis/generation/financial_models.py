@@ -133,6 +133,11 @@ def generate_financial_and_price_models(
     earnings_payload = asdict(earnings)
     if earnings.capital_basis_source is None:
         earnings_payload.pop("capital_basis_source")
+    if earnings.stock_exchange_effective_on is None:
+        earnings_payload.pop("stock_exchange_effective_on")
+    if earnings.consolidation_scope_boundary_on is None:
+        earnings_payload.pop("consolidation_scope_boundary_on")
+        earnings_payload.pop("consolidation_scope_reason")
     price = latest.price if latest is not None and latest.price > 0 else None
     financial = financial_observation_payload(
         build_financial_snapshot(
@@ -199,6 +204,7 @@ def generate_financial_and_price_models(
                 )
                 else ""
             )
+            + ("-completed-stock-exchange-v1" if earnings.stock_exchange_effective_on else "")
             + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
             + ("-edinet-comparisons-v2" if reported else "")
             + ("-edinet-cash-bridge-sources-v2" if cash_bridge_sources else "")

@@ -10,7 +10,7 @@ import re
 import sqlite3
 import unicodedata
 from calendar import monthrange
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -98,7 +98,30 @@ class EdinetCompletedOrdinaryIssueAction:
         return self.issue.filed_on > as_of or self.effective_date > as_of
 
 
-type JpxCompletedCapitalAction = CapitalAction | CompletedOrdinaryIssueDelta
+@dataclass(frozen=True, slots=True)
+class CompletedStockExchange:
+    """Completed ordinary attribution change; allotment is neither issuance nor net shares."""
+
+    ticker: str
+    effective_date: date
+    received_at: datetime
+    source_url: str
+    source_sha256: str
+    disclosure_number: str
+    published_on: date
+    parent_legal_name: str
+    child_legal_name: str
+    ordinary_shares_delivered: int | None
+    new_consolidation: bool | None
+    description: str
+
+    def after_as_of(self, as_of: date) -> bool:
+        return self.effective_date > as_of or self.published_on > as_of
+
+
+type JpxCompletedCapitalAction = (
+    CapitalAction | CompletedOrdinaryIssueDelta | CompletedStockExchange
+)
 type CompletedCapitalAction = JpxCompletedCapitalAction | EdinetCompletedOrdinaryIssueAction
 
 
@@ -388,6 +411,155 @@ def _extract_completed_ordinary_issue(
     )
 
 
+def _completed_exchange_notice(
+    texts: Sequence[str], ticker: str
+) -> tuple[date, date, str, str, bool | None] | None:
+    header = texts[0]
+    if "株式交換の完了" not in header or not re.search(
+        r"コード(?:番号|:):?" + re.escape(ticker) + r"(?:[^0-9A-Z]|$)", header
+    ):
+        return None
+    published = re.search(_DATE, header)
+    issuer = re.search(r"会社名([^。]+?株式会社)代表者名", header)
+    completion = re.search(
+        r"本日"
+        + _DATE
+        + r"を効力発生日として、当社を[^。]{0,120}?\(株式交換完全親会社\)、"
+        + r"([^、。]+?)を[^。]{0,120}?\(株式交換完全子会社\)とする株式交換"
+        + r"(?:\(以下「本株式交換」といいます。\))?を完了(?:いたしました|しました)。",
+        header,
+    )
+    if not published or not issuer or not completion:
+        return None
+    try:
+        publication = date(*map(int, published.groups()))
+        effective = date(*map(int, completion.groups()[:3]))
+    except ValueError:
+        return None
+    child = completion[4]
+    if effective != publication or not child.startswith("株式会社"):
+        return None
+    expanded = True if "新たに" + child + "を連結子会社とし" in header else None
+    return publication, effective, issuer[1], child, expanded
+
+
+def _completed_exchange_post(
+    texts: Sequence[str],
+) -> tuple[date, date, str, str, int] | None:
+    # A signed legal-post document can appear under either participant's archive
+    # code. Resolve both named legal roles here; the retained master binds the
+    # parent identity before it is allowed to affect a model.
+    cover = texts[0]
+    if not re.search(r"株式交換に(?:係る|関する)事後開示(?:書面|書類)", cover):
+        return None
+    publication_match = re.search(_DATE, cover)
+    if publication_match is None:
+        return None
+    names = cover[publication_match.end() :]
+    text = "".join(texts[1:])
+    effective_matches = re.findall(r"(?:本)?株式交換が効力を生じた日\([^)]{0,70}\)" + _DATE, text)
+    if len(effective_matches) != 1:
+        return None
+    try:
+        publication = date(*map(int, publication_match.groups()))
+        effective = date(*map(int, effective_matches[0]))
+    except ValueError:
+        return None
+    if publication < effective:
+        return None
+    # Cover includes the two signed companies, without a code. Bind the listed
+    # aliases to those exact names and the completed contract, not ordering.
+    candidates = []
+    for index in range(5, len(names) - 4):
+        pair = (names[:index], names[index:])
+        if not all(name.startswith("株式会社") or name.endswith("株式会社") for name in pair):
+            continue
+        aliases = [
+            re.search(re.escape(name) + r"\(.{0,150}?以下「([^」]+)」", text) for name in pair
+        ]
+        if any(alias is None for alias in aliases):
+            continue
+        for parent, child, parent_match, child_match in (
+            (pair[0], pair[1], aliases[0], aliases[1]),
+            (pair[1], pair[0], aliases[1], aliases[0]),
+        ):
+            assert parent_match is not None
+            assert child_match is not None
+            p, c = map(re.escape, (parent_match[1], child_match[1]))
+            role = (
+                p
+                + r"を(?:[^。]{0,100}?\(株式交換完全親会社\)|株式交換完全親会社)"
+                + r"(?:とし)?、"
+                + c
+                + r"を(?:[^。]{0,100}?\(株式交換完全子会社\)|株式交換完全子会社)"
+                + r"とする株式交換(?:\(以下「本株式交換」といいます。\))?を行いました。"
+            )
+            # A date may be zero-padded in the original; the legal effective
+            # heading and the actual past-tense execution bind the same event.
+            actual = re.search(
+                r"(?:" + _DATE + r"を効力発生日として|効力発生日を" + _DATE + r"として)、" + role,
+                text,
+            )
+            if actual is None:
+                continue
+            date_parts = actual.groups()[:3] if actual[1] is not None else actual.groups()[3:6]
+            try:
+                if date(*map(int, date_parts)) != effective:
+                    continue
+            except ValueError:
+                continue
+            quantities = re.findall(
+                p + r"が割当交付した[^。]{0,40}?普通株式の(?:総数|合計|数の合計)は([\d,]+)株です。",
+                text,
+            )
+            if len(quantities) == 1:
+                amount = int(quantities[0].replace(",", ""))
+                if 0 < amount <= 2**53:
+                    candidates.append((publication, effective, parent, child, amount))
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _extract_completed_stock_exchange(
+    content: bytes, *, texts: Sequence[str], source_url: str, received_at: datetime, as_of: date
+) -> CompletedStockExchange | None:
+    if not texts or len(texts) > 80 or not content.startswith(b"%PDF-"):
+        return None
+    ticker, disclosure_number = disclosure_identity(source_url)
+    released = _completed_exchange_notice(texts, ticker)
+    if released is not None:
+        published, effective, parent, child, expanded = released
+        delivered = None
+        description = "completed_stock_exchange_notice"
+    else:
+        signed = _completed_exchange_post(texts)
+        if signed is None:
+            return None
+        published, effective, parent, child, delivered = signed
+        expanded = None
+        description = "completed_stock_exchange_legal_post"
+    if published > min(as_of, received_at.astimezone(JST).date()):
+        return None
+    return CompletedStockExchange(
+        ticker=ticker,
+        effective_date=effective,
+        received_at=received_at,
+        source_url=source_url,
+        source_sha256=hashlib.sha256(content).hexdigest(),
+        disclosure_number=disclosure_number,
+        published_on=published,
+        parent_legal_name=parent,
+        child_legal_name=child,
+        ordinary_shares_delivered=delivered,
+        new_consolidation=expanded,
+        description=description,
+    )
+
+
+def _legal_entity_name(name: str) -> str:
+    compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name))
+    return compact.removeprefix("株式会社").removesuffix("株式会社")
+
+
 def extract_capital_action_observation(
     content: bytes, *, source_url: str, received_at: datetime, as_of: date, known_at: datetime
 ) -> JpxCompletedCapitalAction | ListedSuccessorPlanEvidence | None:
@@ -407,6 +579,11 @@ def extract_capital_action_observation(
     )
     if issue is not None:
         return issue
+    exchange = _extract_completed_stock_exchange(
+        content, texts=texts, source_url=source_url, received_at=received_at, as_of=as_of
+    )
+    if exchange is not None:
+        return exchange
     return extract_listed_successor_plan(
         content,
         source_url=source_url,
@@ -478,6 +655,7 @@ def read_capital_action_observations(
     as_of: date,
     tickers: Sequence[str],
     known_at: datetime,
+    issuer_names: Mapping[str, str] | None = None,
 ) -> CapitalActionObservations:
     """Read retained originals once, preserving completed and planned meanings separately."""
     if known_at.utcoffset() is None:
@@ -527,7 +705,17 @@ def read_capital_action_observations(
                 as_of=as_of,
                 known_at=known_at,
             )
-            if isinstance(observation, (CapitalAction, CompletedOrdinaryIssueDelta)):
+            if isinstance(observation, CompletedStockExchange):
+                if observation.description == "completed_stock_exchange_legal_post" and (
+                    issuer_names is None
+                    or ticker not in issuer_names
+                    or _legal_entity_name(issuer_names[ticker])
+                    != _legal_entity_name(observation.parent_legal_name)
+                ):
+                    continue
+                if ticker in selected and not observation.after_as_of(as_of):
+                    completed.setdefault(ticker, []).append(observation)
+            elif isinstance(observation, (CapitalAction, CompletedOrdinaryIssueDelta)):
                 if ticker in selected and not observation.after_as_of(as_of):
                     completed.setdefault(ticker, []).append(observation)
             elif observation is not None:

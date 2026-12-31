@@ -12,9 +12,11 @@ from math import isfinite
 from pydantic import JsonValue, TypeAdapter
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
+    POST_EXCHANGE_ATTRIBUTION_UNOBSERVED,
     _capital_action_units,
     _normalize_summaries_with_status,
     _resolve_capital_basis,
+    stock_exchange_boundaries,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import TTMRules
 from baibai_engine.machine_analysis.models.company_financials.metrics.periods import (
@@ -75,6 +77,9 @@ class EarningsPrice:
     accounting_disclosures: tuple[dict[str, JsonValue], ...] = ()
     share_basis_adjustments: tuple[dict[str, JsonValue], ...] = ()
     capital_basis_source: dict[str, JsonValue] | None = None
+    stock_exchange_effective_on: date | None = None
+    consolidation_scope_boundary_on: date | None = None
+    consolidation_scope_reason: str | None = None
 
     @property
     def profit_period(self) -> tuple[date | None, date | None]:
@@ -281,6 +286,24 @@ def earnings_price(
         reason = "unavailable_annual_profit"
     if reason is None and basis not in ("consolidated", "nonconsolidated"):
         reason = "unknown_statement_basis"
+    exchange_on, scope_on, scope_reason = stock_exchange_boundaries(capital_actions, projected)
+    if (
+        exchange_on is not None
+        and (
+            not components
+            or any(
+                part.period_start is None or part.period_start < exchange_on for part in components
+            )
+        )
+        and reason not in {"missing_price", "invalid_price", "invalid_market_cap"}
+    ):
+        reason = scope_reason or POST_EXCHANGE_ATTRIBUTION_UNOBSERVED
+    if (
+        scope_on is not None
+        and any(part.period_start is None or part.period_start < scope_on for part in components)
+        and reason not in {"missing_price", "invalid_price", "invalid_market_cap"}
+    ):
+        reason = scope_reason
     value = profit / market_cap if reason is None and profit is not None and market_cap else None
     if value is not None and not isfinite(value):
         value = None
@@ -300,4 +323,7 @@ def earnings_price(
         capital_basis_source=capital.source,
         accounting_standard=None if standard_conflict else standard,
         accounting_disclosures=_accounting_disclosures([*rows, *anchor_candidates]),
+        stock_exchange_effective_on=exchange_on,
+        consolidation_scope_boundary_on=scope_on,
+        consolidation_scope_reason=scope_reason,
     )

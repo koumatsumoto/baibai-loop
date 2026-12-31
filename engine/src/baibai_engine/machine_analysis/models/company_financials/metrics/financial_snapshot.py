@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.capital im
     _period_capital_basis,
     _reported_equity_matches_bps,
     _resolve_capital_basis,
+    stock_exchange_boundaries,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.dividends import (
     _reported_dividend,
@@ -51,6 +52,9 @@ from baibai_engine.machine_analysis.observations.financials.financial_documents 
     latest_forecast_source,
     reporting_basis_rows,
     statement_basis,
+)
+from baibai_engine.machine_analysis.observations.financials.financial_periods import (
+    is_annual_period,
 )
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
@@ -158,6 +162,38 @@ def build_financial_snapshot(
         asof_date,
     )
     summaries = normalization.summaries
+    exchange_on, scope_on, _scope_reason = stock_exchange_boundaries(capital_actions, summaries)
+    profit_boundary = max((d for d in (exchange_on, scope_on) if d is not None), default=None)
+
+    def flow_after(field: str, boundary: date | None, *, pdf: bool = False) -> bool:
+        if boundary is None:
+            return True
+        if (
+            pdf
+            and pdf_selection is not None
+            and (pdf_selection.current is not None or pdf_selection.blocks_summary_ttm_fallback)
+        ):
+            current = pdf_selection.current
+            return (
+                current is not None
+                and pdf_selection.status == "available"
+                and current.current_start is not None
+                and current.current_start >= boundary
+                and (
+                    pdf_selection.annual is None
+                    or (
+                        pdf_selection.annual.current_start is not None
+                        and pdf_selection.annual.current_start >= boundary
+                        and current.comparative_start is not None
+                        and current.comparative_start >= boundary
+                    )
+                )
+            )
+        components = _reported_ttm(summaries, field, ttm_rules).components
+        return bool(components) and all(
+            row.period_start is not None and row.period_start >= boundary for row in components
+        )
+
     historical_capital = normalization.historical_capital_rows()
     capital_basis_barrier = normalization.capital_basis_barrier
     latest_disclosure = _latest_summary(summaries)
@@ -258,15 +294,33 @@ def build_financial_snapshot(
         adjustment_events=adjustment_events,
         as_of=asof_date,
     )
-    if forecast is not None and any(
-        action.effective_date > forecast.disclosed_at for action in capital_actions
+    if forecast is not None and (
+        any(action.effective_date > forecast.disclosed_at for action in capital_actions)
+        or (
+            exchange_on is not None
+            and (
+                forecast.forecast_period_start is None
+                or forecast.forecast_period_start < exchange_on
+            )
+        )
     ):
         # Later complete capital establishes today's share count, not the
         # basis of a pre-event forecast. Keep its amounts and source, not EPS.
         forecast_eps = None
         per_forward = None
     earnings_source = forecast_source_trace(forecast)
-    if eps_price_basis is not None and earnings_source is not None:
+    if (
+        exchange_on is not None
+        and forecast is not None
+        and forecast.forecast_eps is not None
+        and forecast_eps is None
+        and earnings_source is not None
+    ):
+        # Keep the issuer-reported EPS; it is not a verified comparable current
+        # price-basis EPS even when a post-event forecast was already published.
+        earnings_source["reported_eps_yen"] = str(forecast.forecast_eps)
+        earnings_source["eps_price_basis"] = "post_exchange_basis_unconfirmed"
+    elif eps_price_basis is not None and earnings_source is not None:
         earnings_source["eps_price_basis"] = (
             eps_price_basis if forecast_eps is not None else "unresolved_split_basis"
         )
@@ -314,13 +368,45 @@ def build_financial_snapshot(
         if latest_price is not None and shares_ex_treasury
         else None
     )
+    # Raw amounts and filing dates remain historical evidence; a current
+    # price ratio must use a scope-compatible actual balance or flow.
+    edinet_balance_current = scope_on is None or (
+        edinet_metrics is not None
+        and edinet_metrics.balance_sheet_date is not None
+        and edinet_metrics.balance_sheet_date >= scope_on
+    )
+    # The EDINET selected period alone is not proof that a reconstructed TTM
+    # uses only post-combination operands. Only its full annual period clears.
+    edinet_flow_current = scope_on is None or (
+        edinet_balance_current
+        and edinet_metrics is not None
+        and edinet_metrics.source_period_start is not None
+        and edinet_metrics.source_period_start >= scope_on
+        and edinet_metrics.source_period_end is not None
+        and edinet_metrics.document_type in {"120", "130"}
+        and is_annual_period(edinet_metrics.source_period_start, edinet_metrics.source_period_end)
+    )
     latest_enterprise_value = (
         (latest_market_cap + debt - cash)
-        if latest_market_cap is not None and debt is not None and cash is not None
+        if latest_market_cap is not None
+        and debt is not None
+        and cash is not None
+        and edinet_balance_current
         else None
     )
-    ev_ebitda = _safe_positive_ratio(latest_enterprise_value, ebitda_ttm)
-    per_trailing = _safe_positive_ratio(latest_market_cap, profit_ttm)
+    ev_ebitda = _safe_positive_ratio(
+        latest_enterprise_value, ebitda_ttm if edinet_flow_current else None
+    )
+    per_trailing = _safe_positive_ratio(
+        latest_market_cap,
+        profit_ttm
+        if flow_after(
+            "profit",
+            profit_boundary,
+            pdf=pdf_selection is not None and not pdf_selection.native_parent_profit_unchanged,
+        )
+        else None,
+    )
     # 同じ開示の総資産と自己資本比率の積は、PBRに採用しないときも観測値として残す。
     common_equity_row = _latest_complete_row(summaries, ("total_assets", "equity_to_asset_ratio"))
     same_state_equity_yen = None
@@ -377,7 +463,12 @@ def build_financial_snapshot(
         if equity_yen is not None and book_source is not None
         else None
     )
-    pbr = _safe_positive_ratio(latest_market_cap, equity_yen)
+    book_current = exchange_on is None or (
+        book_source is not None
+        and isinstance((book_date := book_source.get("measurement_date")), date)
+        and book_date >= exchange_on
+    )
+    pbr = _safe_positive_ratio(latest_market_cap, equity_yen if book_current else None)
     shares_prior = _prior_year_summary(
         historical_capital, ttm_rules, field_name="shares_outstanding"
     )
@@ -406,8 +497,13 @@ def build_financial_snapshot(
         per_trailing=per_trailing,
         pbr=pbr,
         ev_ebitda=ev_ebitda,
-        p_s=_safe_ratio(latest_market_cap, sales_ttm),
-        pcfr=_safe_ratio(latest_market_cap, ocf_ttm if ocf_ttm and ocf_ttm > 0 else None),
+        p_s=_safe_ratio(
+            latest_market_cap, sales_ttm if flow_after("sales", scope_on, pdf=True) else None
+        ),
+        pcfr=_safe_ratio(
+            latest_market_cap,
+            ocf_ttm if ocf_ttm and ocf_ttm > 0 and flow_after("cfo", scope_on) else None,
+        ),
         dps_actual_annual=reported_dividend.amount,
         dividend_actual_source=reported_dividend.source,
         dividend_actual_basis=reported_dividend.basis,
@@ -430,16 +526,28 @@ def build_financial_snapshot(
         capital_basis_failure_reason=capital_basis.failure_reason,
         capital_basis_source=capital_basis.source,
         market_cap=latest_market_cap,
-        cash_to_market_cap=_safe_ratio(cash_eq, latest_market_cap),
+        cash_to_market_cap=_safe_ratio(
+            cash_eq
+            if scope_on is None
+            or (
+                cash_eq_row is not None
+                and cash_eq_row.period_end is not None
+                and cash_eq_row.period_end >= scope_on
+            )
+            else None,
+            latest_market_cap,
+        ),
         # 開示された自己資本比率をそのまま使う。`equity` は非支配株主持分を含む純資産なので
         # `equity / total_assets` は自己資本比率にならない。比率が観測できないときは None へ
         # 落とし、純資産比率で代用しない。非支配株主持分が大きい銘柄ほど過大評価になる。
         equity_ratio=ratio_row.equity_to_asset_ratio if ratio_row else None,
-        ocf_yield=_safe_ratio(ocf_ttm, latest_market_cap),
+        ocf_yield=_safe_ratio(ocf_ttm if flow_after("cfo", scope_on) else None, latest_market_cap),
         net_cash=net_cash,
-        net_cash_to_market_cap=_safe_ratio(net_cash, latest_market_cap),
+        net_cash_to_market_cap=_safe_ratio(
+            net_cash if edinet_balance_current else None, latest_market_cap
+        ),
         investment_securities=investment_securities,
-        fcf_yield=_safe_ratio(fcf_ttm, latest_market_cap),
+        fcf_yield=_safe_ratio(fcf_ttm if edinet_flow_current else None, latest_market_cap),
         debt=debt,
         cash=cash,
         consolidation_basis=edinet.consolidation_basis if edinet else None,

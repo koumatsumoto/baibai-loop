@@ -21,6 +21,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CapitalAction,
     CompletedCapitalAction,
+    CompletedStockExchange,
     EdinetCompletedOrdinaryIssueAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
@@ -532,6 +533,58 @@ class _CapitalActionUnits:
         return not isclose(
             issued, self.source.issued_shares, rel_tol=0.0, abs_tol=min(2 * ulp(issued), 0.25)
         )
+
+
+POST_COMBINATION_SCOPE_UNOBSERVED = "post_combination_scope_unobserved"
+POST_EXCHANGE_SCOPE_UNCONFIRMED = "post_exchange_consolidation_scope_unconfirmed"
+POST_EXCHANGE_ATTRIBUTION_UNOBSERVED = "post_exchange_ordinary_attribution_unobserved"
+
+
+def stock_exchange_boundaries(
+    actions: Sequence[CompletedCapitalAction], summaries: Sequence[JQuantsFinancialSummary]
+) -> tuple[date | None, date | None, str | None]:
+    """Legal ordinary attribution and operating-scope evidence are distinct."""
+    exchanges = tuple(a for a in actions if isinstance(a, CompletedStockExchange))
+    ordinary = max((a.effective_date for a in exchanges), default=None)
+    if ordinary is None:
+        return None, None, None
+
+    boundaries: list[tuple[date, str]] = []
+    for effective in sorted({a.effective_date for a in exchanges}):
+        witnesses = {a.new_consolidation for a in exchanges if a.effective_date == effective}
+        if True in witnesses:
+            boundaries.append((effective, POST_COMBINATION_SCOPE_UNOBSERVED))
+            continue
+        if False in witnesses:
+            continue
+        # A same-period actual filing can establish that the group's scope
+        # changed, but not that this exchange caused it or its exact day.
+        # Require post-interval observations; never infer a larger group from
+        # the legal form or an unconfirmed/absent flag.
+        flagged_ends = []
+        for row in _actual_rows(summaries):
+            if (
+                row.period_start is None
+                or row.period_end is None
+                or not row.period_start <= effective <= row.period_end
+                or statement_basis(row) != "consolidated"
+                or row.document_payload is None
+            ):
+                continue
+            payload = json.loads(row.document_payload)
+            flags = [payload.get(name) for name in ("SigChgInC", "MatChgSub")]
+            if any(flag is True or flag == "true" for flag in flags):
+                flagged_ends.append(row.period_end)
+        if flagged_ends:
+            boundaries.append((min(flagged_ends), POST_COMBINATION_SCOPE_UNOBSERVED))
+        else:
+            boundaries.append((effective, POST_EXCHANGE_SCOPE_UNCONFIRMED))
+    if not boundaries:
+        return ordinary, None, None
+    scope, reason = max(
+        boundaries, key=lambda item: (item[0], item[1] == POST_COMBINATION_SCOPE_UNOBSERVED)
+    )
+    return ordinary, scope, reason
 
 
 def _capital_action_units(

@@ -57,7 +57,12 @@ _ROUTES = {
 
 
 def read_growth_discovery(
-    ticker: str, growth: dict[str, JsonValue] | None, *, as_of: date
+    ticker: str,
+    growth: dict[str, JsonValue] | None,
+    *,
+    as_of: date,
+    scope_on: date | None = None,
+    scope_reason: str | None = None,
 ) -> tuple[GrowthDiscovery, CompanyGrowthReader]:
     # 保存した選抜の読取りには、選抜を作るための価格・財務の計算は不要。
     from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
@@ -83,6 +88,19 @@ def read_growth_discovery(
     sales = _change(reader, quarter, "sales")
     profit = _change(reader, quarter, "operating_profit")
     margin = _change(reader, quarter, "operating_margin")
+    if scope_on is not None and (
+        annual is None
+        or annual.period_start < scope_on
+        or quarter is None
+        or quarter.period_start < scope_on
+        or any(
+            not isinstance((start := change.get("from_start")), str)
+            or date.fromisoformat(start) < scope_on
+            for change in (sales, profit, margin)
+        )
+    ):
+        assert scope_reason is not None
+        return GrowthDiscovery("input_unresolved", (), (scope_reason,)), reader
     margin_observed = _metric_check(quarter, "operating_margin", positive=False)
     # 当期に非該当なら、前年の利益率を取得しても比較には使えない。
     margin_change: GrowthCheck = (

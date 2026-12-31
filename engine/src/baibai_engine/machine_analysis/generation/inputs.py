@@ -534,7 +534,15 @@ def read_and_generate_models(
             connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
         )
         capital_action_observations = read_capital_action_observations(
-            connection, as_of=as_of, tickers=subjects, known_at=cutoff
+            connection,
+            as_of=as_of,
+            tickers=subjects,
+            known_at=cutoff,
+            issuer_names=(
+                {ticker: security.name for ticker, security in master.securities.items()}
+                if master is not None
+                else None
+            ),
         )
         nonpublic_events = read_nonpublic_events(connection, as_of=as_of, cutoff=cutoff)
         listing_exits = read_listing_exit_designations(connection, as_of=as_of, cutoff=cutoff)
