@@ -704,6 +704,7 @@ def test_indicator_push_uploads_nothing_when_the_merge_refuses(tmp_path: Path) -
         ("upload-portfolio-views", ""),
         ("upload-portfolio-views", "--daily-notice"),
         ("upload-portfolio-views", "views", "extra"),
+        ("upload-portfolio-views", "views", "--require-current-main"),
     ],
 )
 def test_transfer_usage_stops_before_helpers_or_credentials(
@@ -942,9 +943,6 @@ def test_portfolio_current_main_classifies_only_verified_revision_change(
 ):
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
-    gh = bin_dir / "gh"
-    gh.write_text('#!/bin/bash\nprintf "%s\\n" "$FAKE_MAIN_SHA"\nexit "$FAKE_GH_STATUS"\n')
-    gh.chmod(0o755)
     environment = _environment(bin_dir, log)
     environment.update(
         GITHUB_ACTIONS="true",
@@ -966,7 +964,6 @@ def test_portfolio_current_main_classifies_only_verified_revision_change(
             root / "jobs/scripts/r2_transfer.sh",
             "upload-portfolio-views",
             views.parent,
-            "--require-current-main",
         ],
         cwd=root,
         env=environment,

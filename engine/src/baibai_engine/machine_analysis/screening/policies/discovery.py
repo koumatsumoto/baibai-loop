@@ -135,7 +135,8 @@ def project_discovery_row(
         review_reason == "indeterminate_treasury_after_capital_action"
         and isinstance(actions, list)
         and any(
-            _object(action).get("description") == "completed_ordinary_treasury_purchase"
+            _object(action).get("description")
+            in {"completed_ordinary_treasury_purchase", "completed_post_period_treasury_disposal"}
             for action in actions
         )
     ):

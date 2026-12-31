@@ -86,7 +86,7 @@ from baibai_jobs.integration.external_assessments import (
     merge_ready_receipt_set,
     verify_and_seal,
 )
-from baibai_jobs.integration.source_handoff import _JPX_COLLECTION, _replay
+from baibai_jobs.integration.jpx_handoff import JPX_COLLECTION_BY_SOURCE, replay_jpx_handoff
 from baibai_jobs.publication.jpx_verification import (
     capture_publication as capture_jpx_publication,
 )
@@ -294,13 +294,13 @@ def _apply_plan(
                             (packet / "receipts.sqlite").resolve().as_uri() + "?mode=ro", uri=True
                         )
                     ) as raw:
-                        if entry["source"] in _JPX_COLLECTION:
+                        if entry["source"] in JPX_COLLECTION_BY_SOURCE:
                             validate_jpx_receipts(raw)
                         else:
                             validate_market_schema(raw)
                 except sqlite3.DatabaseError as error:
                     raise ValueError("invalid source SQLite receipt") from error
-                replay = _replay(entry["source"], market, packet)
+                replay = replay_jpx_handoff(entry["source"], market, packet)
                 result = replay.report
                 failed = recovery = not replay.complete
                 applied = True
@@ -356,7 +356,7 @@ def _apply_plan(
     jpx_bundles = [
         bundle_id
         for outcome in outcomes
-        if outcome["entry"]["source"] in _JPX_COLLECTION and outcome["applied"]
+        if outcome["entry"]["source"] in JPX_COLLECTION_BY_SOURCE and outcome["applied"]
         for bundle_id in (
             *outcome["result"].get("retained_bundles", []),
             *outcome["result"].get("replayed_bundles", []),
@@ -407,7 +407,7 @@ def _jpx_recovery_handoffs(
     entries: list[dict[str, object]] = []
     seen: set[str] = set()
     for source, stage_id, digest in selections:
-        if source not in _JPX_COLLECTION or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        if source not in JPX_COLLECTION_BY_SOURCE or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             raise ValueError("JPX recovery requires a JPX source and exact manifest digest")
         if stage_id in seen:
             raise ValueError("duplicate JPX recovery stage")
@@ -661,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
                 jpx = [
                     item
                     for item in report["handoffs"]
-                    if item["entry"]["source"] in _JPX_COLLECTION and item["applied"]
+                    if item["entry"]["source"] in JPX_COLLECTION_BY_SOURCE and item["applied"]
                 ]
                 if jpx:
                     seal_phase = "jpx_readback"

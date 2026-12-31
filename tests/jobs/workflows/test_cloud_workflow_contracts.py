@@ -467,7 +467,7 @@ def test_manual_display_uses_only_current_and_preserves_transfer_outcome(tmp_pat
         ("market", ["pull-portfolio-market"]),
         (
             "Upload serving objects",
-            ["upload-portfolio-views", str(tmp_path / "serving"), "--require-current-main"],
+            ["upload-portfolio-views", str(tmp_path / "serving")],
         ),
     ):
         result = subprocess.run(

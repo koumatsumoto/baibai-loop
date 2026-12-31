@@ -286,6 +286,9 @@ esac
         encoding="utf-8",
     )
     uv.chmod(0o755)
+    gh = bin_dir / "gh"
+    gh.write_text('#!/bin/bash\nprintf "%s\\n" "$FAKE_MAIN_SHA"\nexit "$FAKE_GH_STATUS"\n')
+    gh.chmod(0o755)
     return bin_dir, log
 
 
@@ -306,6 +309,10 @@ def _environment(bin_dir: Path, log: Path) -> dict[str, str]:
         "R2_ACCESS_KEY_ID": "access-for-test",
         "R2_SECRET_ACCESS_KEY": "secret-for-test",
         "PUBLICATION_LEASE_HANDLE": str(handle),
+        "GITHUB_REPOSITORY": "synthetic/repository",
+        "GITHUB_SHA": "a" * 40,
+        "FAKE_MAIN_SHA": "a" * 40,
+        "FAKE_GH_STATUS": "0",
     }
     # Exercise script defaults, not the operator's local bucket selection.
     for name in (

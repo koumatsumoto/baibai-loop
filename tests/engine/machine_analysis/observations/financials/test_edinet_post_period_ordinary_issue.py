@@ -13,7 +13,9 @@ from baibai_engine.data_collection.providers.edinet.archive_native import (
     ArchiveMetadata,
     FixedEdinetArchives,
 )
-from baibai_engine.machine_analysis.generation.edinet_inputs import bind_completed_edinet_issue
+from baibai_engine.machine_analysis.generation.edinet_inputs import (
+    bind_completed_edinet_capital_action,
+)
 from baibai_engine.machine_analysis.models.company_financials.earnings import earnings_price
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -23,7 +25,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CompletedOrdinaryIssueDelta,
-    combine_completed_issue_witnesses,
+    combine_completed_capital_witnesses,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
     decode_ordinary_share_basis,
@@ -169,18 +171,22 @@ def test_actual_source_rows_and_native_persistence(tmp_path):
     assert persisted.consolidation_basis == "consolidated"
     archives = source_fixture(persisted)
     assert (
-        bind_completed_edinet_issue(persisted, archives, RECEIVED - timedelta(microseconds=1))
+        bind_completed_edinet_capital_action(
+            persisted, archives, RECEIVED - timedelta(microseconds=1)
+        )
         is None
     )
-    action = bind_completed_edinet_issue(persisted, archives, RECEIVED)
+    action = bind_completed_edinet_capital_action(persisted, archives, RECEIVED)
     assert action is not None
     assert action.issue == issue
     assert action.source_doc_id == DOC
     assert not action.after_as_of(FILED)
     assert action.after_as_of(PAID)
-    assert bind_completed_edinet_issue(persisted, None, RECEIVED) is None
+    assert bind_completed_edinet_capital_action(persisted, None, RECEIVED) is None
     with pytest.raises(ValueError, match="fixed type=5 source"):
-        bind_completed_edinet_issue(persisted, source_fixture(persisted, sha256="c" * 64), RECEIVED)
+        bind_completed_edinet_capital_action(
+            persisted, source_fixture(persisted, sha256="c" * 64), RECEIVED
+        )
     invalid = {**payload, "source_period_end": "2027-03-30"}
     with pytest.raises(ValueError, match="outside the selected statement"):
         store_edinet_metrics(path, AS_OF, [invalid])
@@ -329,7 +335,7 @@ def calculate(record, actions=(), rows=None, splits=()):
 
 def test_existing_capital_owner_replaces_stale_basis_with_only_dated_gross_and_estimate():
     record = parse()
-    action = bind_completed_edinet_issue(record, source_fixture(record), RECEIVED)
+    action = bind_completed_edinet_capital_action(record, source_fixture(record), RECEIVED)
     assert action is not None
     before, f_before = calculate(record)
     assert before.market_cap_yen == 3872795280
@@ -366,12 +372,12 @@ def test_existing_capital_owner_replaces_stale_basis_with_only_dated_gross_and_e
         disclosure_number="fixture",
         published_on=FILED,
     )
-    combined = combine_completed_issue_witnesses((same,), action)
+    combined = combine_completed_capital_witnesses((same,), action)
     assert len(combined) == 1
     assert combined[0].corroborating_jpx_issues == (same,)
     assert calculate(record, combined) == (after, f_after)
 
-    conflicting = combine_completed_issue_witnesses(
+    conflicting = combine_completed_capital_witnesses(
         (replace(same, issued_shares_delta=1021001),), action
     )
     assert len(conflicting) == 2
@@ -415,7 +421,7 @@ def test_generated_model_uses_capital_owner_but_not_new_growth_or_cash_rules():
     from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
 
     record = parse()
-    action = bind_completed_edinet_issue(record, source_fixture(record), RECEIVED)
+    action = bind_completed_edinet_capital_action(record, source_fixture(record), RECEIVED)
     assert action is not None
     args = dict(
         ticker=TICKER,
@@ -524,7 +530,7 @@ def test_native_metric_plan_binds_exact_fixture_archive_receipt(tmp_path):
     assert issue.archive_received_at_utc == RECEIVED
     assert issue.filing_date_ordinary_shares == 5185500
     assert len(metric_result_sha256(entry.record)) == 64
-    witness = bind_completed_edinet_issue(entry.record, archives, RECEIVED)
+    witness = bind_completed_edinet_capital_action(entry.record, archives, RECEIVED)
     assert witness is not None
     next_plan = make_metric_extraction_plan(
         selection=selection, baseline=saved, extractor_revision=EDINET_METRIC_REVISION

@@ -10,7 +10,7 @@ valid history disappear from snapshots whose as-of predates the backfill.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from datetime import date
 
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS
@@ -38,6 +38,9 @@ from baibai_engine.machine_analysis.observations.economic_indicators.options imp
 from baibai_engine.machine_analysis.observations.economic_indicators.read_contracts import (
     NATIVE_BULK_PROVIDERS,
     NATIVE_PROVIDERS,
+)
+from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
+    UnavailableObservationError,
 )
 
 
@@ -134,7 +137,8 @@ def build_store_observation_reader(
     *,
     series: Sequence[SeriesDefinition],
     vintage_cutoff: date | None = None,
-    selected: Mapping[tuple[str, date, date], tuple[ObservationRecord, ...]] | None = None,
+    selected: MutableMapping[tuple[str, date, date], tuple[ObservationRecord, ...]] | None = None,
+    requested: Mapping[str, tuple[date, date]] | None = None,
 ) -> ObservationReader:
     """Bind one registry-aware observation reader to an open L1 connection.
 
@@ -142,11 +146,20 @@ def build_store_observation_reader(
     observation range's end. Reading uses its as-of as the cutoff only for providers
     that opt in; other providers retain the latest stored history, including later
     retrievals and revisions. No overall historical-knowledge guarantee follows.
-    Only the snapshot runner supplies its own transaction's already selected rows.
+    Only the snapshot runner supplies its own transaction's selected rows and exact
+    requested windows, so same-source option readings can be returned together.
     """
 
     definitions = {item.series_id: item for item in series}
     options = OptionSeriesReader(connection)
+    # Group the exact source/window only inside the fixed read. Other range readers
+    # still select the current adopted rows on every call.
+    option_groups: dict[tuple[str, date, date], list[SeriesDefinition]] = {}
+    if selected is not None and requested is not None and connection.in_transaction:
+        for item in series:
+            if item.provider == "jquants_options" and item.series_id in requested:
+                scope = item.source_id, *requested[item.series_id]
+                option_groups.setdefault(scope, []).append(item)
 
     def read(series_id: str, start: date, end: date) -> tuple[ObservationRecord, ...]:
         definition = definitions.get(series_id)
@@ -169,6 +182,17 @@ def build_store_observation_reader(
                 connection, definition, start=start, end=end, vintage_cutoff=vintage_cutoff
             )
         if definition.provider == "jquants_options":
+            group = option_groups.pop((definition.source_id, start, end), ())
+            if len(group) > 1 and selected is not None and definition in group:
+                try:
+                    readings = options.read_many(group, start=start, end=end)
+                except UnavailableObservationError:
+                    # Resolve each unavailable series independently rather than
+                    # letting a grouped omission hide another available reading.
+                    pass
+                else:
+                    selected.update({(key, start, end): rows for key, rows in readings.items()})
+                    return readings[series_id]
             return options.read(definition, start=start, end=end)
         if definition.provider in DOCUMENT_PROVIDERS:
             return read_document_series(connection, definition, start=start, end=end)

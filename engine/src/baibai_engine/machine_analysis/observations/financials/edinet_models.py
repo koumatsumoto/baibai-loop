@@ -112,8 +112,54 @@ class EdinetCompletedPostPeriodIssue:
         return self
 
 
+EDINET_CB_DISPOSAL_ELEMENT = "jpcrp_cor:OtherInformationOnShareAcquisitionRightsTextBlock"
+EDINET_TREASURY_DISPOSAL_ELEMENT = "jpcrp_cor:DisposalsOrHoldingOfAcquiredTreasurySharesTextBlock"
+
+
+@dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
+class EdinetCompletedPostPeriodTreasuryDisposal:
+    """Reported CB settlement with delivered treasury shares; not a current treasury pair."""
+
+    period_start: date
+    period_end: date
+    filed_on: date
+    delivered_on: date
+    period_end_ordinary_shares: Annotated[int, Field(gt=0, le=2**53)]
+    filing_date_ordinary_shares: Annotated[int, Field(gt=0, le=2**53)]
+    period_end_treasury_shares: Annotated[int, Field(gt=0, le=2**53)]
+    reported_subsequent_treasury_shares: Annotated[int, Field(ge=0, le=2**53)]
+    ordinary_shares_delivered: Annotated[int, Field(gt=0, le=2**53)]
+    cash_consideration_yen: Annotated[int, Field(gt=0, le=2**53)]
+    reported_disposal_amount_yen: Annotated[int, Field(gt=0, le=2**53)]
+    treasury_acquisitions_excluded_from: date
+    archive_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    archive_received_at_utc: datetime
+    source_context: Literal["FilingDateInstant"] = "FilingDateInstant"
+    method: Literal["completed_post_period_treasury_disposal"] = (
+        "completed_post_period_treasury_disposal"
+    )
+
+    @model_validator(mode="after")
+    def _consistent_disposal(self) -> Self:
+        if (
+            not self.period_start <= self.period_end < self.delivered_on <= self.filed_on
+            or not self.period_end < self.treasury_acquisitions_excluded_from <= self.filed_on
+            or self.period_end_ordinary_shares != self.filing_date_ordinary_shares
+            or self.period_end_treasury_shares >= self.period_end_ordinary_shares
+            or self.reported_subsequent_treasury_shares >= self.filing_date_ordinary_shares
+            or self.period_end_treasury_shares - self.ordinary_shares_delivered
+            != self.reported_subsequent_treasury_shares
+            or self.archive_received_at_utc.utcoffset() != timedelta(0)
+        ):
+            raise ValueError("inconsistent reported post-period treasury disposal")
+        return self
+
+
 type EdinetOrdinaryShareEvidence = Annotated[
-    EdinetOrdinaryShareBasis | EdinetCompletedPostPeriodIssue, Field(discriminator="method")
+    EdinetOrdinaryShareBasis
+    | EdinetCompletedPostPeriodIssue
+    | EdinetCompletedPostPeriodTreasuryDisposal,
+    Field(discriminator="method"),
 ]
 
 
@@ -195,16 +241,24 @@ class EdinetMetricRecord:
         ):
             raise ValueError("EDINET cash evidence is outside the selected statement")
         issue = self.reported_ordinary_share_basis
-        if isinstance(issue, EdinetCompletedPostPeriodIssue):
+        if isinstance(
+            issue, EdinetCompletedPostPeriodIssue | EdinetCompletedPostPeriodTreasuryDisposal
+        ):
+            is_issue = isinstance(issue, EdinetCompletedPostPeriodIssue)
             if (
-                self.document_type != "160"
+                self.document_type != ("160" if is_issue else "120")
                 or self.consolidation_basis != "consolidated"
                 or not self.source_doc_id
                 or not self.source_submit_datetime
                 or self.source_period_start != issue.period_start
-                or self.source_period_end != issue.fiscal_year_end
+                or self.source_period_end
+                != (
+                    issue.fiscal_year_end
+                    if isinstance(issue, EdinetCompletedPostPeriodIssue)
+                    else issue.period_end
+                )
             ):
-                raise ValueError("EDINET issue evidence is outside the selected statement")
+                raise ValueError("EDINET capital evidence is outside the selected statement")
             submitted = datetime.fromisoformat(self.source_submit_datetime)
             if submitted.tzinfo is None:
                 submitted = submitted.replace(tzinfo=JST)
@@ -212,7 +266,7 @@ class EdinetMetricRecord:
                 submitted.astimezone(JST).date() != issue.filed_on
                 or submitted.astimezone(UTC) > issue.archive_received_at_utc
             ):
-                raise ValueError("EDINET issue evidence has inconsistent source clocks")
+                raise ValueError("EDINET capital evidence has inconsistent source clocks")
         return self
 
     @property

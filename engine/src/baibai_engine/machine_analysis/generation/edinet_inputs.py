@@ -23,7 +23,9 @@ from baibai_engine.machine_analysis.generation.contracts import Digest, InputSna
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CompletedCapitalAction,
     CompletedStockExchange,
+    EdinetCompletedCapitalAction,
     EdinetCompletedOrdinaryIssueAction,
+    EdinetCompletedTreasuryDisposalAction,
     ExistingConsolidationEvidence,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
@@ -33,6 +35,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedPostPeriodIssue,
+    EdinetCompletedPostPeriodTreasuryDisposal,
     EdinetMetricRecord,
 )
 from baibai_engine.primitives.json import canonical_json
@@ -74,16 +77,18 @@ class EdinetModelInput:
     selected_at: datetime
 
 
-def bind_completed_edinet_issue(
+def bind_completed_edinet_capital_action(
     record: EdinetMetricRecord | None, archives: FixedEdinetArchives | None, cutoff: datetime
-) -> EdinetCompletedOrdinaryIssueAction | None:
+) -> EdinetCompletedCapitalAction | None:
     """Use the same fixed source receipt, not the extraction or publication clock."""
     if cutoff.utcoffset() is None:
-        raise ValueError("EDINET completed issue cutoff requires a timezone")
+        raise ValueError("EDINET completed capital action cutoff requires a timezone")
     if record is None or archives is None:
         return None
     issue = record.reported_ordinary_share_basis
-    if not isinstance(issue, EdinetCompletedPostPeriodIssue):
+    if not isinstance(
+        issue, EdinetCompletedPostPeriodIssue | EdinetCompletedPostPeriodTreasuryDisposal
+    ):
         return None
     if (
         not record.source_doc_id
@@ -98,7 +103,14 @@ def bind_completed_edinet_issue(
         receipt.sha256 != issue.archive_sha256
         or receipt.received_at_utc != issue.archive_received_at_utc
     ):
-        raise ValueError("EDINET completed issue differs from its fixed type=5 source")
+        raise ValueError("EDINET completed capital action differs from its fixed type=5 source")
+    if isinstance(issue, EdinetCompletedPostPeriodTreasuryDisposal):
+        return EdinetCompletedTreasuryDisposalAction(
+            ticker=record.ticker,
+            source_doc_id=record.source_doc_id,
+            source_submit_datetime=record.source_submit_datetime,
+            disposal=issue,
+        )
     return EdinetCompletedOrdinaryIssueAction(
         ticker=record.ticker,
         source_doc_id=record.source_doc_id,

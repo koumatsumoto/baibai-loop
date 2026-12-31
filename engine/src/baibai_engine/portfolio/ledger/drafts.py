@@ -407,7 +407,10 @@ def build_event_draft(
 def build_override_draft(
     service: LedgerStoreService,
     override: HumanOverride,
+    *,
+    now: datetime | None = None,
 ) -> LedgerDraft:
+    _validate_report_time(override.approved_at, now=now, instant_field="approved_at")
     source, expected_head = service.load_with_head()
     if any(item.override_id == override.override_id for item in source.overrides):
         raise ValueError(f"duplicate override_id: {override.override_id}")
@@ -438,7 +441,9 @@ def build_meta_draft(
     as_of: datetime,
     estimated_exit_tax_rate_bps: int | None,
     estimated_exit_tax_basis: str | None,
+    now: datetime | None = None,
 ) -> LedgerDraft:
+    _validate_report_time(as_of, now=now, instant_field="as_of")
     source, expected_head = service.load_with_head()
     replacement = PortfolioLedgerDocument.model_validate(
         {
@@ -871,6 +876,15 @@ def apply_draft(
                 occurred_on=event.occurred_on,
                 reported_at=reported_at,
             )
+    # Approvals and the advanced document clock also describe existing facts.
+    # A retained clock is not a new report; a future expiry is still valid.
+    for override in draft.replacement.overrides:
+        if override not in draft.source.overrides:
+            _validate_report_time(
+                override.approved_at, now=reported_at, instant_field="approved_at"
+            )
+    if draft.replacement.as_of > draft.source.as_of:
+        _validate_report_time(draft.replacement.as_of, now=reported_at, instant_field="as_of")
     active_human_overrides(draft.replacement.overrides, as_of=draft.replacement.as_of)
     replay_events_through(draft.replacement.events, draft.replacement.as_of)
     return service.apply_document(

@@ -1060,7 +1060,11 @@ def _check_selected_filing_clock(
     accession = raw.get("periodic_accession")
     if not isinstance(accession, str):
         return
-    observations = _ISSUER.validate_python(raw) if raw.get("year_end_release") is not None else None
+    observations = (
+        _ISSUER.validate_python(raw)
+        if raw.get("year_end_release") is not None or raw.get("preceding_annual_cash") is not None
+        else None
+    )
     if observations is not None and (release := observations.year_end_release) is not None:
         release_sources = (
             sec_filing_index_url(issuer_cik, release.release_accession),
@@ -1068,6 +1072,26 @@ def _check_selected_filing_clock(
         )
         if any(source in release_sources and at < release.accepted_at for source, at in citations):
             raise ValueError("SEC filing citation precedes EDGAR acceptance")
+    # A preceding annual source used in the cash research is independently
+    # pinned. Its known EDGAR acceptance is also a floor for an index citation.
+    if observations is not None and (preceding := _preceding_annual_scope(observations)):
+        annual, prior_accession, _ = preceding
+        prior_url = sec_filing_index_url(issuer_cik, prior_accession)
+        prior_observed = min((at for source, at in citations if source == prior_url), default=None)
+        if prior_observed is not None:
+            prior_source = next(
+                fact
+                for row in annual
+                for fact in (row.current, row.prior)
+                if isinstance(fact, SecIssuerUsdObservation)
+            )
+            witness = prior_source.publicly_observed_by
+            if (
+                witness is not None
+                and witness.index_url == prior_url
+                and prior_observed < prior_source.filing.accepted_at
+            ):
+                raise ValueError("SEC filing citation precedes EDGAR acceptance")
     url = sec_filing_index_url(issuer_cik, accession)
     observed = min((at for source, at in citations if source == url), default=None)
     if observed is None:

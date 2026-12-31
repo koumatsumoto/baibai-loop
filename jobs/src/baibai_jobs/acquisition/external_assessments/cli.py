@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
-from baibai_jobs.acquisition.external_assessments.collection import SOURCES
+from baibai_jobs.acquisition.external_assessments.cohorts import SOURCES
 
 
 def build_parser() -> argparse.ArgumentParser:

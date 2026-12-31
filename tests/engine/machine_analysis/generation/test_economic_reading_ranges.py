@@ -5,10 +5,12 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from unittest import mock
 
 import pytest
 import yaml
+from tests.helpers.option_chain import ASOF, _chain, _records
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.machine_analysis.generation.economic_inputs as fixed
@@ -21,6 +23,7 @@ from baibai_engine.data_collection.receipts.native_sources.records import store_
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.runners.market_reading import (
+    read_store_snapshot,
     reading_observation_ranges,
     reading_snapshot,
 )
@@ -28,6 +31,7 @@ from baibai_engine.machine_analysis.generation.runners.reading_rules import (
     DEFAULT_RULES_PATH,
     load_reading_rules,
 )
+from baibai_engine.machine_analysis.observations.economic_indicators import options
 from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
     load_definitions,
 )
@@ -252,3 +256,125 @@ def test_v1_selection_is_not_reinterpreted_as_narrowed_v2(tmp_path):
     with pytest.raises(ValueError, match="saved economic fixed selection is required"):
         fixed.rebuild_economic_input(store, tmp_path / "not-opened.sqlite", saved)
     assert not store.get_keys
+
+
+@pytest.mark.parametrize("different_window", [False, True])
+def test_fixed_reading_shares_only_exact_option_chain_window(tmp_path, different_window):
+    source_id = "jquants-options-n225"
+    rules_path = DEFAULT_RULES_PATH
+    if different_window:
+        rules = yaml.safe_load(rules_path.read_text())
+        rules["overrides"]["jp.n225_iv_term"] = {"percentile_window_years": 3}
+        rules_path = tmp_path / "short-term-history.yaml"
+        rules_path.write_text(yaml.safe_dump(rules))
+    at = datetime(2026, 7, 29, 21, tzinfo=UTC)
+    days = (date(2018, 7, 29), ASOF - timedelta(days=2), ASOF - timedelta(days=1), ASOF)
+
+    def chain(day, *, extra=0.0):
+        return _records(
+            [
+                *_chain(day + timedelta(days=16), level=extra),
+                *_chain(day + timedelta(days=44), level=1.0 + extra),
+            ],
+            day,
+        )
+
+    with closing(initialize_database(tmp_path / "native.sqlite")) as connection:
+        with connection:
+            for day in days:
+                store_snapshot(
+                    connection,
+                    source_id=source_id,
+                    observed_at=day,
+                    fetched_at=at,
+                    records=chain(day),
+                )
+            # The selected empty revision remains missing; the older chain cannot revive it.
+            store_snapshot(
+                connection,
+                source_id=source_id,
+                observed_at=days[-2],
+                fetched_at=at + timedelta(days=1),
+                records=[],
+            )
+        independent = read_store_snapshot(connection, asof=ASOF, rules_path=rules_path)
+        assert not connection.in_transaction
+        connection.execute("BEGIN")
+        read_raw = options.read_snapshots
+        calls = []
+        loaded = []
+
+        def tracked(connection, start, end, *, source_id):
+            calls.append((source_id, start, end))
+            for original in read_raw(connection, start, end, source_id=source_id):
+                loaded.append((original.observed_at, original.fetched_at, len(original.payload)))
+                yield original
+
+        with (
+            mock.patch.object(options, "read_snapshots", side_effect=tracked),
+            mock.patch.object(
+                options, "option_iv_readings", wraps=options.option_iv_readings
+            ) as calc,
+        ):
+            fixed = read_store_snapshot(connection, asof=ASOF, rules_path=rules_path)
+        assert fixed == independent
+        assert sorted(calls) == (
+            [(source_id, date(2016, 7, 29), ASOF), (source_id, date(2023, 7, 29), ASOF)]
+            if different_window
+            else [(source_id, date(2016, 7, 29), ASOF)]
+        )
+        # The existing small calculated readings also cover overlapping windows, without
+        # recalculating, retaining raw bodies or widening any one series' range.
+        assert calc.call_count == 4
+        assert len(loaded) == (7 if different_window else 4)
+        assert sum(1 for day, _, _ in loaded if day == days[0]) == 1
+        assert all(
+            fetched == at + timedelta(days=1) for day, fetched, _ in loaded if day == days[-2]
+        )
+        connection.rollback()
+
+        with connection:
+            store_snapshot(
+                connection,
+                source_id=source_id,
+                observed_at=ASOF,
+                fetched_at=at + timedelta(days=2),
+                records=chain(ASOF, extra=2.5),
+            )
+        connection.execute("BEGIN")
+        revised = read_store_snapshot(connection, asof=ASOF, rules_path=rules_path)
+        iv = next(row for row in fixed.series if row.series_id == "jp.n225_iv_30d")
+        revised_iv = next(row for row in revised.series if row.series_id == "jp.n225_iv_30d")
+        expected_iv = options.option_iv_readings(
+            options.quotes_from_records(chain(ASOF, extra=2.5)), ASOF
+        ).iv_30d
+        assert revised_iv.latest_value == expected_iv
+        assert revised_iv.latest_value > iv.latest_value
+        assert revised == read_store_snapshot(connection, asof=ASOF, rules_path=rules_path)
+
+
+def test_fixed_option_group_does_not_hide_invalid_selected_chain(tmp_path):
+    at = datetime(2026, 7, 29, 21, tzinfo=UTC)
+    source = "jquants-options-n225"
+    records = _records(_chain(ASOF + timedelta(days=30)), ASOF)
+    with closing(initialize_database(tmp_path / "native.sqlite")) as connection:
+        with connection:
+            store_snapshot(
+                connection,
+                source_id=source,
+                observed_at=ASOF,
+                fetched_at=at,
+                records=records,
+            )
+            store_snapshot(
+                connection,
+                source_id=source,
+                observed_at=ASOF,
+                fetched_at=at + timedelta(days=1),
+                records=[*records, records[0]],
+            )
+        with pytest.raises(ValueError, match="duplicate settlement"):
+            read_store_snapshot(connection, asof=ASOF, rules_path=DEFAULT_RULES_PATH)
+        connection.execute("BEGIN")
+        with pytest.raises(ValueError, match="duplicate settlement"):
+            read_store_snapshot(connection, asof=ASOF, rules_path=DEFAULT_RULES_PATH)

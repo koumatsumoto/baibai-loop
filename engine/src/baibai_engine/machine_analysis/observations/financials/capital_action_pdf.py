@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.observations.disclosures.listed_successor im
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedPostPeriodIssue,
+    EdinetCompletedPostPeriodTreasuryDisposal,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     disclosure_identity,
@@ -96,6 +97,28 @@ class EdinetCompletedOrdinaryIssueAction:
 
     def after_as_of(self, as_of: date) -> bool:
         return self.issue.filed_on > as_of or self.effective_date > as_of
+
+
+@dataclass(frozen=True, slots=True)
+class EdinetCompletedTreasuryDisposalAction:
+    """A retained completed treasury delivery, not a current ordinary net balance."""
+
+    ticker: str
+    source_doc_id: str
+    source_submit_datetime: str
+    disposal: EdinetCompletedPostPeriodTreasuryDisposal
+    description: str = "completed_post_period_treasury_disposal"
+
+    @property
+    def effective_date(self) -> date:
+        return self.disposal.delivered_on
+
+    def after_as_of(self, as_of: date) -> bool:
+        return (
+            self.disposal.filed_on > as_of
+            or self.effective_date > as_of
+            or self.disposal.archive_received_at_utc.astimezone(JST).date() > as_of
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,15 +216,20 @@ type JpxCompletedCapitalAction = (
     | CompletedStockExchange
     | CompletedOrdinaryTreasuryPurchase
 )
-type CompletedCapitalAction = JpxCompletedCapitalAction | EdinetCompletedOrdinaryIssueAction
+type EdinetCompletedCapitalAction = (
+    EdinetCompletedOrdinaryIssueAction | EdinetCompletedTreasuryDisposalAction
+)
+type CompletedCapitalAction = JpxCompletedCapitalAction | EdinetCompletedCapitalAction
 
 
-def combine_completed_issue_witnesses(
-    actions: Sequence[CompletedCapitalAction], issue: EdinetCompletedOrdinaryIssueAction | None
+def combine_completed_capital_witnesses(
+    actions: Sequence[CompletedCapitalAction], issue: EdinetCompletedCapitalAction | None
 ) -> tuple[CompletedCapitalAction, ...]:
-    """One completed issue, separate source proofs, never apply the delta twice."""
+    """Retain separate event evidence; merge corroborating issue witnesses only."""
     if issue is None:
         return tuple(actions)
+    if isinstance(issue, EdinetCompletedTreasuryDisposalAction):
+        return (*actions, issue)
     matching = tuple(
         action
         for action in actions

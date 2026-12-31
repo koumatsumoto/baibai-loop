@@ -4,6 +4,7 @@ import gzip
 import json
 import sqlite3
 from contextlib import closing
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta, timezone
 from hashlib import sha256
 
@@ -50,7 +51,7 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
             return _PUBLISHED.astimezone(tz)
 
     monkeypatch.setattr(selection_store, "datetime", SelectionClock)
-    ready = financial._financial_input()
+    ready = financial._financial_input(preceding_cash=True)
     source = tmp_path / "computed-runs.sqlite"
     assert financial._publish(source, ready) == "published"
     runs = tmp_path / "pinned-runs.sqlite"
@@ -129,23 +130,72 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
     fact = raw["financial_evidence"][0]
     accepted = datetime.fromisoformat(operating["current"]["filing"]["accepted_at"])
     before = accepted - timedelta(microseconds=1)
-    for url, observed, expected in (
-        (fact["source_url"], before, 2),
-        (fact["source_url"], accepted, 0),
-        (fact["source_url"] + "#:~:text=Operating%20Income", before, 2),
-        (fact["source_url"] + "#:~:text=Operating%20Income", accepted, 0),
-        (sec_filing_index_url(cik, "0000000001-25-000001") + "#financial", before, 0),
-        (sec_filing_index_url(cik, "0000000001-25-000001"), before, 0),
-        (sec_filing_index_url("0000123456", issuer["periodic_accession"]), before, 0),
-        ("https://issuer.example/investors/earnings", before, 0),
+    prior = next(
+        row["current"]
+        for row in issuer["preceding_annual_cash"]
+        if row["metric"] == "operating_cash_flow"
+    )
+    prior_accepted = datetime.fromisoformat(prior["filing"]["accepted_at"])
+    prior_before = prior_accepted - timedelta(microseconds=1)
+    prior_accession = prior["filing"]["accession"]
+    prior_url = sec_filing_index_url(cik, prior_accession)
+    assert prior_url == prior["publicly_observed_by"]["index_url"]
+    assert prior_accepted < datetime.fromisoformat(prior["companyfacts_received_at"])
+    for period_end, citations in (
+        (
+            prior["period_end"],
+            (
+                (prior_url, prior_before, 2),
+                (prior_url, prior_accepted, 0),
+                (prior_url + "#financial", prior_before, 2),
+                (prior_url + "#financial", prior_accepted, 0),
+                (prior_url, prior_accepted + timedelta(seconds=1), 0),
+                (sec_filing_index_url("0000123456", prior_accession), prior_before, 0),
+                ("https://issuer.example/investors/earnings", prior_before, 0),
+            ),
+        ),
+        (
+            fact["period_end"],
+            (
+                (fact["source_url"], before, 2),
+                (fact["source_url"], accepted, 0),
+                (fact["source_url"] + "#:~:text=Operating%20Income", before, 2),
+                (fact["source_url"] + "#:~:text=Operating%20Income", accepted, 0),
+                (sec_filing_index_url(cik, "0000000001-25-000001") + "#financial", before, 0),
+                (sec_filing_index_url(cik, "0000000001-25-000001"), before, 0),
+                (sec_filing_index_url("0000123456", issuer["periodic_accession"]), before, 0),
+                ("https://issuer.example/investors/earnings", before, 0),
+            ),
+        ),
     ):
-        citation = {**fact, "source_url": url, "observed_at": observed.isoformat()}
-        cited = _write(tmp_path / "citation.json", {**raw, "financial_evidence": [citation]})
-        assert main(["draft-digest", cited, *flags], now=report_prepared) == expected
-        captured = capsys.readouterr()
-        assert captured.err == ("FAIL draft\n" if expected else "")
-        if expected:
-            assert not captured.out
+        for url, observed, expected in citations:
+            citation = {
+                **fact,
+                "source_url": url,
+                "observed_at": observed.isoformat(),
+                "period_end": period_end,
+            }
+            cited = _write(tmp_path / "citation.json", {**raw, "financial_evidence": [citation]})
+            assert main(["draft-digest", cited, *flags], now=report_prepared) == expected
+            captured = capsys.readouterr()
+            assert captured.err == ("FAIL draft\n" if expected else "")
+            if expected:
+                assert not captured.out
+    # A previous accession is not a clock authority without a valid same-filing
+    # preceding annual scope and canonical retained index.
+    for field, value in (
+        ("report_end", "2025-01-01"),
+        ("index_url", sec_filing_index_url(cik, "0000000001-25-000001")),
+    ):
+        unproved = deepcopy(issuer)
+        for row in unproved["preceding_annual_cash"]:
+            for column in (row["current"], row["prior"]):
+                if isinstance(column, dict) and column.get("publicly_observed_by") is not None:
+                    column["publicly_observed_by"][field] = value
+        _check_selected_filing_clock(cik, unproved, ((prior_url, prior_before),))
+    _check_selected_filing_clock(
+        cik, {**issuer, "preceding_annual_cash": None}, ((prior_url, prior_before),)
+    )
     draft = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", draft, *flags], now=report_prepared) == 0
     report_binding = json.loads(capsys.readouterr().out)

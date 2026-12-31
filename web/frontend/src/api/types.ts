@@ -239,7 +239,7 @@ export interface HoldingView {
   sector: string
   quantity: number
   /**
-   * 株数変更後の売却単位を照合できず、数量・取得額は台帳記録のみ。
+   * 保有中の分割・併合または売却単位を照合できず、数量・取得額は台帳記録のみ。
    */
   quantity_unresolved?: boolean
   deployed_cost_yen: number

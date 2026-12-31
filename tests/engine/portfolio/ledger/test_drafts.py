@@ -16,10 +16,12 @@ from baibai_engine.portfolio.ledger.drafts import LedgerDraft, apply_draft, buil
 from baibai_engine.portfolio.ledger.events import (
     ContributionEvent,
     CostEvent,
+    HumanOverride,
     replay_events_through,
 )
 from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
+from baibai_engine.primitives.time import JST
 from baibai_engine.primitives.yaml import safe_load
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -371,3 +373,141 @@ def test_apply_records_trade_fact_only_after_its_reported_time(
     assert db.read_bytes() == original
     assert position_main(apply, now=midnight) == 0
     assert service.load_with_head()[1] == before[1] + 1
+
+
+@pytest.mark.parametrize("kind", ["meta", "override"])
+@pytest.mark.parametrize("phase", ["draft", "apply"])
+def test_metadata_draft_records_actual_clock_not_a_future_fact(tmp_path, capsys, kind, phase):
+    db = _seeded_db(tmp_path)
+    service = LedgerStoreService(db)
+    before, head = service.load_with_head()
+    before_bytes = db.read_bytes()
+    now = EVENT_CLOCK
+    reported = now + timedelta(microseconds=1)
+    out = tmp_path / "metadata.yaml"
+    if kind == "meta":
+        args = [
+            "meta-draft",
+            "--as-of",
+            reported.astimezone(JST).isoformat(),
+            "--estimated-exit-tax-rate-bps",
+            "2000",
+            "--estimated-exit-tax-basis",
+            "ledger_fifo_gross_unrealized_gain",
+        ]
+        field = "as_of"
+    else:
+        args = [
+            "override-draft",
+            "--override-id",
+            "synthetic-future-clock",
+            "--scope",
+            "ticker",
+            "--key",
+            "2331",
+            "--reason",
+            "synthetic human-approved",
+            "--decision-reference",
+            "synthetic-reference",
+            "--approved-at",
+            reported.astimezone(JST).isoformat(),
+            "--expires-at",
+            (reported + timedelta(days=1)).isoformat(),
+        ]
+        field = "approved_at"
+    args += ["--db", str(db), "--out", str(out)]
+    if phase == "draft":
+        assert position_main(args, now=now) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"{field} must not be in the future" in captured.err
+        assert not out.exists()
+    else:
+        # Another host can prepare a draft at a later clock than this writer.
+        assert position_main(args, now=reported) == 0
+        capsys.readouterr()
+        command = ["apply-draft", str(out), "--db", str(db), "--confirmed"]
+        assert position_main(command, now=now) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"{field} must not be in the future" in captured.err
+        assert out.exists()
+    assert service.load_with_head() == (before, head)
+    assert db.read_bytes() == before_bytes
+    # The exact reported instant is allowed, independent of a future expiry.
+    if phase == "draft":
+        assert position_main(args, now=reported) == 0
+    capsys.readouterr()
+    assert (
+        position_main(["apply-draft", str(out), "--db", str(db), "--confirmed"], now=reported) == 0
+    )
+    result, result_head = service.load_with_head()
+    assert result.as_of == reported
+    assert result.events == before.events
+    assert result_head == head
+    if kind == "meta":
+        assert result.estimated_exit_tax_rate_bps == 2000
+        assert result.overrides == before.overrides
+    else:
+        assert result.overrides[-1].approved_at == reported
+        assert result.overrides[-1].expires_at > reported
+        assert result.estimated_exit_tax_rate_bps == before.estimated_exit_tax_rate_bps
+
+
+def test_retained_metadata_clock_is_not_a_new_approval(tmp_path):
+    from baibai_engine.portfolio.ledger.drafts import build_override_draft
+
+    db = tmp_path / "old-metadata.sqlite"
+    retained = load_portfolio_ledger(LEDGER)
+    future = EVENT_CLOCK + timedelta(days=1)
+    # An older writer has already stored this clock; do not silently rewrite it
+    # or forbid a new valid fact while reporting clocks are being reconciled.
+    old = HumanOverride(
+        override_id="retained",
+        scope="ticker",
+        key="2331",
+        reason="synthetic old",
+        decision_reference="old-reference",
+        approved_at=future,
+        expires_at=future + timedelta(days=2),
+    )
+    retained = retained.model_copy(update={"as_of": future, "overrides": (old,)})
+    seed_ledger(db, retained)
+    service = LedgerStoreService(db)
+    before, head = service.load_with_head()
+    other = old.model_copy(update={"override_id": "new", "key": "8929", "approved_at": EVENT_CLOCK})
+    valid = build_override_draft(service, other, now=EVENT_CLOCK)
+    invalid = valid.model_copy(
+        update={
+            "replacement": valid.replacement.model_copy(
+                update={
+                    "overrides": (other.model_copy(update={"approved_at": future}), old),
+                }
+            )
+        }
+    )
+    changed_old = valid.model_copy(
+        update={
+            "replacement": valid.replacement.model_copy(
+                update={
+                    "overrides": (
+                        other,
+                        old.model_copy(update={"reason": "different approval"}),
+                    )
+                }
+            )
+        }
+    )
+    before_bytes = db.read_bytes()
+    for rejected in (invalid, changed_old):
+        with pytest.raises(ValueError, match="approved_at must not be in the future"):
+            apply_draft(service, rejected, human_confirmed=True, now=EVENT_CLOCK)
+        assert service.load_with_head() == (before, head)
+        assert db.read_bytes() == before_bytes
+    apply_draft(service, valid, human_confirmed=True, now=EVENT_CLOCK)
+    after, after_head = service.load_with_head()
+    assert after.as_of == before.as_of
+    assert old in after.overrides
+    assert other in after.overrides
+    assert after_head == head
+    assert after.events == before.events
