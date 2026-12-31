@@ -13,6 +13,7 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import * as infoHint from '../src/components/InfoHint'
 import { DashboardPage } from '../src/pages/DashboardPage'
 import { ExecutionHistoryPage } from '../src/pages/ExecutionHistoryPage'
+import { ExecutionHistoryCard } from '../src/components/ExecutionHistoryCard'
 import { shouldStartAtTop } from '../src/lib/nav'
 
 type ReadState = Omit<ReturnType<typeof useDashboard>, 'refresh'>
@@ -918,6 +919,47 @@ describe('dashboard wire and execution history', () => {
     expect(renderedText(list)).not.toMatch(/[0-9]株/)
     expect(list.match(/md:col-span-2/g)).toHaveLength(2)
     expect(list).toMatch(/<div[^>]*md:col-span-2[^>]*><dt[^>]*>約定日<\/dt>/)
+  })
+
+  it('does not reuse the open purchase disclosure for a different sale at the same list position', async () => {
+    // Two distinct date-only fills, same sale price and quantity, from different proven lots.
+    const early = {
+      ...sale, price_yen: '1110', gross_pnl_yen: 7_000, purchase_lots: [
+        { occurred_on: '2026-10-01', price_yen: '1040', quantity: '100', cost_yen: 104_000, converted: false },
+      ],
+    }
+    const later = {
+      ...early, gross_pnl_yen: 12_000, purchase_lots: [
+        { occurred_on: '2026-10-08', price_yen: '990', quantity: '100', cost_yen: 99_000, converted: false },
+      ],
+    }
+    // React's element keys, not a screenshot or simulated DOM state: a changed
+    // disclosure must remount even when the surrounding row's position/key is reused.
+    const first = (executions: DashboardView['executions']) => {
+      const row = ExecutionHistoryCard({ executions }).props.children.props.children[0]
+      const disclosure = row.props.children[1]
+      expect(disclosure.type).toBe('details')
+      return { row: row.key, disclosure: disclosure.key }
+    }
+    const before = first([early])
+    expect(first([{ ...early, purchase_lots: early.purchase_lots.map(lot => ({ ...lot })) }])).toEqual(before)
+    expect(first([{ ...early, purchase_lots: [{ ...early.purchase_lots[0], occurred_on: '2026-10-02' }] }]).disclosure).not.toBe(before.disclosure)
+    const after = first([later, early])
+    expect(after.row).toBe(before.row)
+    expect(after.disclosure).not.toBe(before.disclosure)
+    const html = await loadWire({ ...validDashboard, realized_gross_pnl_yen: 19_000, executions: [later, early] }, ExecutionHistoryPage)
+    const rows = executionRows(html)
+    expect(rows.map(row => renderedText(row[3][1]))).toEqual(['+￥12,000', '+￥7,000'])
+    expect(rows.map(row => renderedText(row[1][1]))).toEqual(['1,110円', '1,110円'])
+    expect(rows.map(row => renderedText(row[2][1]))).toEqual(['100', '100'])
+    const disclosures = [...html.matchAll(/<details\b[^>]*>([\s\S]*?)<\/details>/g)].map(([, body]) => body)
+    expect(disclosures).toHaveLength(2)
+    expect(renderedText(disclosures[0])).toContain('買付単価 990円')
+    expect(renderedText(disclosures[0])).toContain('損益率（取得額比） +12.1%')
+    expect(renderedText(disclosures[1])).toContain('買付単価 1,040円')
+    expect(renderedText(disclosures[1])).toContain('損益率（取得額比） +6.7%')
+    const labels = disclosures.map(body => body.match(/<span class="sr-only">([^<]+)<\/span>/)?.[1])
+    expect(labels).toEqual(['（2331、2026-10-16、一覧1件目）', '（2331、2026-10-16、一覧2件目）'])
   })
 
   it('lets an exited security open exact-code research and preserves the execution history on return', async () => {
