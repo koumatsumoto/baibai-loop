@@ -78,12 +78,15 @@ def build_dashboard(
             price_guard_yen=str(item.price_guard_yen),
             reserved_yen=item.reserved_yen,
             expires_at=item.expires_at,
-            expiry_label=item.expiry_label
-            if item.expiry_label is not None
-            else (
+            # A relative broker label loses its meaning once the known deadline has elapsed.
+            expiry_label=(
                 reservation_last_valid_day(item.expires_at).isoformat()
                 if item.expires_at is not None
-                else None
+                and (
+                    item.expiry_label is None
+                    or (item.expires_at <= now and item.expiry_label in ("今週中", "本日中"))
+                )
+                else item.expiry_label
             ),
             route_label=item.route_label,
         )
