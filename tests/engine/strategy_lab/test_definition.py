@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v13"
+    assert current.revision == "baibai-strategy-map-v14"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -49,6 +49,14 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "既存インフラの維持・保守",
             "法定業務や生活必需品",
             "誰が支払い、需要を先送りできるか",
+            "2027年の検証条件",
+            "裁量的な消費の数量を−5%・−10%",
+            "−10%・−20%（深い悪化−30%）",
+            "米国は実質消費の1〜3%減・5〜10%減",
+            "個社の減収率・利益率ではない",
+            "一律の減額やスコアには使わない",
+            "+0.5〜1.0ポイントを変動借入・満期借換分だけ",
+            "円/ドルの10%低下（円高）を別に検証",
             "業種名だけで選ばない",
         )
     )
@@ -159,8 +167,11 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
         for phrase in ("調整価格", "注文価格", "約定とは限らない")
     )
     assert "一律" in stages["entry"].details[-1]
-    assert "10%" not in overview
-    assert "−10%" not in overview
+    # Numeric market stress assumptions are not the trial's buy/sell return thresholds.
+    decisions = " ".join(
+        text for stage in stages.values() if stage.id != "market" for text in stage.details
+    )
+    assert "10%" not in decisions
 
 
 def test_initial_comparison_is_one_condition_and_not_the_current_map():

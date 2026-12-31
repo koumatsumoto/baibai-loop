@@ -13,7 +13,6 @@ from baibai_engine.primitives.json import encode_json, unique_json_object
 from baibai_engine.storage.filesystem import write_private_bytes_new
 from baibai_engine.strategy_lab.comparison import StrategyCost, StrategyProposal, compare_strategy
 from baibai_engine.strategy_lab.definition import (
-    StrategyMap,
     current_strategy_map,
     initial_research_proposal,
 )
@@ -58,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     base.add_argument(
         "--base-artifact",
         type=Path,
-        help="current-schema private StrategyArtifact; update only its market observation",
+        help="current-schema private artifact; preserve comparisons and refresh the current map",
     )
     build.add_argument("--proposal", type=Path, help="explicit finite StrategyProposal JSON")
     build.add_argument(
@@ -119,8 +118,9 @@ def _build(args: argparse.Namespace) -> None:
     from baibai_engine.strategy_lab.source import read_strategy_input
 
     reviews: StrategyReviews | None
+    retained_market = None
     if args.base_artifact is not None:
-        if args.market_observation is None or any(
+        if any(
             value is not None
             for value in (
                 args.proposal,
@@ -129,11 +129,9 @@ def _build(args: argparse.Namespace) -> None:
                 args.reviews,
             )
         ):
-            raise ValueError("a base artifact can only replace its market observation")
+            raise ValueError("a base artifact cannot replace its fixed comparison inputs")
         base = decode_artifact(args.base_artifact.read_bytes())
-        strategy_map = StrategyMap(
-            revision=base.map_revision, objective=base.objective, stages=base.map
-        )
+        retained_market = base.market_observation
         fixed, result = base.source_input, base.experiment
         discovery, observation, reviews = (
             base.discovery_input,
@@ -141,7 +139,6 @@ def _build(args: argparse.Namespace) -> None:
             base.reviews,
         )
     else:
-        strategy_map = current_strategy_map()
         fixed = read_strategy_input(args.input)
         proposal = (
             initial_research_proposal()
@@ -171,7 +168,7 @@ def _build(args: argparse.Namespace) -> None:
             else None
         )
     artifact = build_strategy_artifact(
-        strategy_map,
+        current_strategy_map(),
         result,
         fixed,
         discovery_input=discovery,
@@ -179,7 +176,7 @@ def _build(args: argparse.Namespace) -> None:
         reviews=reviews,
         market_observation=read_market_observation_input(args.market_observation)
         if args.market_observation is not None
-        else None,
+        else retained_market,
     )
     write_private_bytes_new(args.out, artifact_bytes(artifact))
 

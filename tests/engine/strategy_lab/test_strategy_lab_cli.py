@@ -283,7 +283,9 @@ def _market_observation(value, digest):
     )
 
 
-def test_base_artifact_updates_only_observation_and_matches_explicit_build(tmp_path, monkeypatch):
+def test_base_artifact_updates_current_map_and_observation_preserving_comparisons(
+    tmp_path, monkeypatch
+):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("offline strategy preparation accessed the network")
 
@@ -347,6 +349,45 @@ def test_base_artifact_updates_only_observation_and_matches_explicit_build(tmp_p
     assert main([*reentry, old_market_path, "--out", str(same_out)]) == 0
     assert same_out.read_bytes() == base_bytes
     assert base_path.read_bytes() == base_bytes
+
+    # An accepted current-schema archive can contain a previous strategy map.
+    # Both a regular observation refresh and a map-only refresh use the code's
+    # current map without changing the fixed comparisons or their reviews.
+    retained_map = StrategyMap(
+        revision="retained-synthetic-map",
+        objective="Retained synthetic intent",
+        stages=current_strategy_map().stages,
+    )
+    retained = build_strategy_artifact(
+        retained_map,
+        result,
+        fixed,
+        discovery_input=discovery,
+        price_observation_input=historical,
+        reviews=reviews,
+        market_observation=old_market,
+    )
+    old_map_path = tmp_path / "old-map"
+    old_map_path.write_bytes(artifact_bytes(retained))
+    map_only_out = tmp_path / "current-map"
+    map_and_market_out = tmp_path / "current-map-market"
+    from_old_map = ["build", "--base-artifact", str(old_map_path)]
+    assert main([*from_old_map, "--out", str(map_only_out)]) == 0
+    assert map_only_out.read_bytes() == base_bytes
+    assert (
+        main(
+            [
+                *from_old_map,
+                "--market-observation",
+                new_market_path,
+                "--out",
+                str(map_and_market_out),
+            ]
+        )
+        == 0
+    )
+    assert map_and_market_out.read_bytes() == explicit_out.read_bytes()
+    assert old_map_path.read_bytes() == artifact_bytes(retained)
 
     # The previous current wire cannot be opened in the new schema. Rebuild
     # from its fixed reduced private inputs; never reselect present-day reports.
@@ -418,14 +459,18 @@ def test_base_artifact_updates_only_observation_and_matches_explicit_build(tmp_p
         assert migrated.model_dump(mode="json")[field] == previous[field]
 
 
-def test_base_artifact_does_not_replace_map_with_current_map(tmp_path):
+@pytest.mark.parametrize("replace_observation", [False, True])
+def test_base_map_refresh_uses_current_definition_with_or_without_new_observation(
+    tmp_path, replace_observation
+):
     current = current_strategy_map()
     retained_map = StrategyMap(
         revision="retained-synthetic-map",
         objective="Retained synthetic intent",
         stages=current.stages,
     )
-    base = build_strategy_artifact(retained_map, None, None)
+    old_market = _market_observation(99, "b")
+    base = build_strategy_artifact(retained_map, None, None, market_observation=old_market)
     market = _market_observation(100, "a")
     before, observation, output = (tmp_path / name for name in ("base", "market", "output"))
     before.write_bytes(artifact_bytes(base))
@@ -436,15 +481,19 @@ def test_base_artifact_does_not_replace_map_with_current_map(tmp_path):
                 "build",
                 "--base-artifact",
                 str(before),
-                "--market-observation",
-                str(observation),
+                *(["--market-observation", str(observation)] if replace_observation else []),
                 "--out",
                 str(output),
             ]
         )
         == 0
     )
-    expected = build_strategy_artifact(retained_map, None, None, market_observation=market)
+    expected = build_strategy_artifact(
+        current,
+        None,
+        None,
+        market_observation=market if replace_observation else old_market,
+    )
     assert output.read_bytes() == artifact_bytes(expected)
 
 
@@ -463,7 +512,6 @@ def test_base_artifact_rejects_mixed_inputs_old_schema_and_serving_view(tmp_path
     with pytest.raises(SystemExit) as error:
         main([*root, "--input", "unread", "--market-observation", str(market)])
     assert error.value.code == 2
-    assert main(root) == 2
     for flag in ("--proposal", "--discovery-input", "--price-observation-input", "--reviews"):
         assert main([*root, "--market-observation", str(market), flag, "unread"]) == 2
     for wrong in (old, serving):
