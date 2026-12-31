@@ -21,7 +21,7 @@ import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
 import { formatComparisonFraction, formatEstimatedAmount, formatGroupedDecimal, formatLocalAmount } from '../lib/format'
 import { STRATEGY_PATH } from '../lib/nav'
-import { STRATEGY_GROUPS } from '../lib/strategy-presentation'
+import { STRATEGY_GROUPS, strategyReportHref } from '../lib/strategy-presentation'
 
 const MAP_PATH = STRATEGY_PATH
 const LAB_PATH = `${STRATEGY_PATH}?view=lab`
@@ -146,10 +146,6 @@ function CriteriaComparison({ experiment }: { experiment: StrategyExperiment }) 
   </Table>
 }
 
-function reportHref(item: StrategyRow, market: StrategyExperiment['source']['market']) {
-  return `/opportunities/${market.toLowerCase()}?${new URLSearchParams({ ticker: item.ticker, assessment: item.assessment_id })}`
-}
-
 function TrialPriceBasis({ item, market }: { item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
   const currency = market === 'JP' ? 'JPY' : 'USD'
   const terminalPrice = (value: string | null) => value === null ? '未確認' : <NumericText text={formatEstimatedAmount(value, currency).replace(` ${currency}`, '')} />
@@ -165,7 +161,7 @@ function TrialPriceBasis({ item, market }: { item: StrategyRow; market: Strategy
 }
 
 function TradeoffExample({ title, item, market }: { title: string; item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
-  return <Link to={reportHref(item, market)} className="route-choice grid min-w-0 gap-1.5 p-3 type-meta focus-visible:outline-2 focus-visible:outline-ring">
+  return <Link to={strategyReportHref(item, market)} className="route-choice grid min-w-0 gap-1.5 p-3 type-meta focus-visible:outline-2 focus-visible:outline-ring">
     <span className="type-meta">{title}{item.cohort === 'proposal_only' && <> · 元の評価：{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</>}</span>
     <span className="flex items-center justify-between gap-2 type-heading text-foreground"><span className="min-w-0 wrap-anywhere">{item.company_name ?? item.ticker}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" /></span>
     <span className="grid grid-cols-2 gap-x-2 type-meta"><span>通常想定<span className="block"><Rate value={item.usual_return} className="type-heading text-foreground" /></span></span><span>景気悪化想定<span className="block"><Rate value={item.recession_return} className="type-heading text-foreground" /></span></span></span>
@@ -227,7 +223,7 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
 }
 
 function ReportRow({ item, market }: { item: StrategyRow; market: StrategyExperiment['source']['market'] }) {
-  const href = reportHref(item, market)
+  const href = strategyReportHref(item, market)
   return <li className="grid gap-2 py-3 lg:grid-cols-[minmax(12rem,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)] lg:items-start">
     <Link to={href} className="route-choice flex min-h-11 min-w-0 items-center justify-between gap-1 p-1.5 focus-visible:outline-2 focus-visible:outline-ring">
       <div className="min-w-0"><span className="block type-heading wrap-anywhere text-foreground">{item.company_name ?? item.ticker}</span><span className="type-meta wrap-anywhere">{item.ticker} · 元の評価：{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span></div>
