@@ -687,6 +687,55 @@ def test_unproven_period_entity_scope_or_component_never_becomes_fcf(
         assert result is None
 
 
+@pytest.mark.parametrize(
+    ("prior", "expected_cfo", "expected_ppe", "expected_intangible", "expected_fcf"),
+    [
+        (("50", "-7", "-3"), 140, 20, 5, 115),
+        (("50", "-7", "-5"), 140, 20, 3, 117),
+        (("50", "-7", "-6"), 140, 20, None, None),
+        (("50", "-7", "-8"), 140, 20, None, None),
+        (("50", "-7", "-9"), 140, 20, None, None),
+        (("50", "-15", "-3"), 140, 12, 5, 123),
+        (("50", "-16", "-3"), 140, None, 5, None),
+        (("50", "-27", "-3"), 140, None, 5, None),
+        (("50", "-28", "-3"), 140, None, 5, None),
+        # A negative derived second-half operating cash flow is valid signed cash.
+        (("150", "-7", "-3"), 40, 20, 5, 15),
+    ],
+)
+def test_cash_bridge_does_not_mask_negative_preceding_half_acquisition(
+    tmp_path, monkeypatch, prior, expected_cfo, expected_ppe, expected_intangible, expected_fcf
+):
+    _, _, archives, select = saved(tmp_path, monkeypatch, prior=prior)
+    result = read_cash_bridge(
+        "1234", select()["1234"], archives, basis="non_consolidated", cutoff=AT
+    )
+    assert result is not None
+    asserted = (
+        result["operating_cash_flow"],
+        result["ppe_acquisitions"],
+        result["intangible_acquisitions"],
+        result["arithmetic_fcf"],
+    )
+    assert asserted == (expected_cfo, expected_ppe, expected_intangible, expected_fcf)
+    periods = result["periods"]
+    assert periods["annual"]["amounts"] == {
+        "operating_cash_flow": 120,
+        "ppe_acquisitions": 15,
+        "intangible_acquisitions": 5,
+    }
+    assert periods["interim"]["amounts"] == {
+        "operating_cash_flow": 70,
+        "ppe_acquisitions": 12,
+        "intangible_acquisitions": 3,
+    }
+    assert periods["comparative_interim"]["amounts"] == {
+        "operating_cash_flow": int(prior[0]),
+        "ppe_acquisitions": abs(int(prior[1])),
+        "intangible_acquisitions": abs(int(prior[2])),
+    }
+
+
 @pytest.mark.parametrize("reported_zero", ["0", "-"])
 def test_cash_bridge_keeps_reported_zero_separate_from_missing(
     tmp_path, monkeypatch, reported_zero
@@ -889,36 +938,40 @@ def test_future_receipt_is_not_read_even_when_doc_submission_is_known(
 
 
 @pytest.mark.parametrize(
-    ("ticker", "annual", "interim", "expected"),
+    ("ticker", "annual", "interim", "expected", "cash_result"),
     [
         (
             "1826",
             "S100YILD",
             "S100ZE2Y",
             {TAX_NET: -524000000, RECEIPTS: 14000000, INTEREST: -31000000},
+            (7_953_000_000, 22_000_000, None, None),
         ),
         (
             "8769",
             "S100YKPM",
             "S100ZHCM",
             {TAX_NET: -156618000, RECEIPTS: 24547000, INTEREST: -20019000},
+            (1_861_967_000, 23_644_000, 734_315_000, 1_104_008_000),
         ),
         (
             "9534",
             "S100YGOL",
             "S100ZEYP",
             {RECEIPTS: 231000000, INTEREST: -400000000},
+            (23_273_000_000, 14_964_000_000, 2_573_000_000, 5_736_000_000),
         ),
         (
             "9537",
             "S100YIW6",
             "S100ZEJJ",
             {TAX_PAID: -898469000, RECEIPTS: 195549000},
+            (7_932_870_000, 6_415_190_000, 242_863_000, 1_274_817_000),
         ),
     ],
 )
 def test_original_jgaap_period_evidence_excerpts(
-    tmp_path, monkeypatch, ticker, annual, interim, expected
+    tmp_path, monkeypatch, ticker, annual, interim, expected, cash_result
 ):
     # Exact relevant native rows and their original document identities; the
     # fixture archive is a reduced copy, not the native original ZIP digest.
@@ -957,6 +1010,12 @@ def test_original_jgaap_period_evidence_excerpts(
     assert result["consolidation_basis"] == "consolidated"
     assert {k: v[0] for k, v in _ttm_facts(result).items()} == expected
     assert (result["ttm_start"], result["ttm_end"]) == ("2025-10-01", "2026-09-30")
+    assert (
+        result["operating_cash_flow"],
+        result["ppe_acquisitions"],
+        result["intangible_acquisitions"],
+        result["arithmetic_fcf"],
+    ) == cash_result
     if ticker == "9534":
         facts = result["periods"]["annual"]["reported_cash_facts"]
         assert {f["source_concept"] for f in facts} >= {TAX_PAID, TAX_REFUND}
