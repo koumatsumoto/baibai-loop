@@ -50,7 +50,7 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
-from baibai_engine.primitives.json import normalize_json_object
+from baibai_engine.primitives.json import encode_json, normalize_json_object
 from baibai_jobs.acquisition.us_history_boundaries import HistoryBoundaries
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CLOSED_REQUEST_PREFIX,
@@ -109,6 +109,7 @@ class USTechnicalInput:
     models: tuple[GeneratedModel, ...]
     rows: tuple[USDiscoveryRow, ...]
     _industry_closes: _IndustryCloses | None = None
+    admitted_history_sha256: str | None = None
 
     @property
     def missing_current(self) -> tuple[USPriceTarget, ...]:
@@ -389,6 +390,8 @@ def _admit_models(
     days = scope.calendar.trading_dates
     sessions = frozenset(days) if read_archive is not None else frozenset()
     floors = history_boundaries.floors(current, session=session) if history_boundaries else {}
+    history_identity = sha256()
+    has_history = False
     for target in scope.targets:
         symbol = target.listing_key[1]
         entry = series.get(symbol)
@@ -404,6 +407,18 @@ def _admit_models(
             read_archive=read_archive,
             sessions=sessions,
         )
+        # Scope targets are in literal-symbol order and archive marks in session order.
+        # Bind the actual model operands, not the mutable archive or overlap witnesses.
+        if archive_extended:
+            older = [
+                [bar.traded_at.isoformat(), bar.price, bar.traded_at in enriched.no_trade_days]
+                for bar in enriched.bars
+                if bar.traded_at < days[model_first]
+            ]
+            history_identity.update(
+                encode_json([target.instrument_id, target.listing_key, older]).encode() + b"\n"
+            )
+            has_history = True
         models[target] = _technical_model(
             target.listing_key,
             target.instrument_id,
@@ -438,6 +453,7 @@ def _admit_models(
             for target in scope.targets
         ),
         _industry_closes=industry,
+        admitted_history_sha256=history_identity.hexdigest() if has_history else None,
     )
 
 

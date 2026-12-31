@@ -201,6 +201,8 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         "basis": "fixed_vendor_split_at_receipt",
         "max_split_history_sessions": TECHNICAL_STARTER_SESSIONS,
     }
+    if technical.admitted_history_sha256 is not None:
+        descriptor["admitted_history_sha256"] = technical.admitted_history_sha256
     source = InputSnapshot(
         kind="native_l1",
         reference=source_key,
