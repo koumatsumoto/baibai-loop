@@ -32,6 +32,7 @@ from baibai_engine.machine_analysis.observations.financials.financial_periods im
     is_annual_period,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import (
+    REPORTED_ANNUAL_SALES_UNAVAILABLE,
     REPORTED_CASH_GENERATION,
     EconomicCoordinate,
 )
@@ -398,11 +399,19 @@ def _reported_cash_coordinate(
     ):
         return None, None
     quality = _object(flows.get("annual_quality"))
-    if any(
-        quality.get(key) != "exact" for key in ("operating_cash_flow", "free_cash_flow", "sales")
-    ):
+    if any(quality.get(key) != "exact" for key in ("operating_cash_flow", "free_cash_flow")):
         return None, None
     amounts = _object(flows.get("amounts"))
+    # A missing annual sales observation removes only the margin coordinate.
+    # An invalid, contradictory or unproven sales amount is not this case.
+    sales_unavailable = (
+        "sales" in amounts
+        and amounts["sales"] is None
+        and quality.get("sales") == "unavailable"
+        and "metric_unavailable:sales" in reasons
+    )
+    if not sales_unavailable and quality.get("sales") != "exact":
+        return None, None
     sales = _positive(amounts.get("sales"))
     cfo = _number(amounts.get("operating_cash_flow"))
     capex = _number(amounts.get("capex"))
@@ -414,13 +423,13 @@ def _reported_cash_coordinate(
         or capex < 0
         or fcf is None
         or cfo - capex != fcf
-        or margin is None
+        or (margin is None and not sales_unavailable)
     ):
         return None, None
     # 価格座標だけが不足したとき、原額の根拠から既存の不足理由を引き継ぐ。
     # 未確定な時価や利回りの代わりに推定値を作らない。
     if cap is None:
-        return None, price_review
+        return None, None if sales_unavailable else price_review
     financial_cap = _positive(financial.get("market_cap"))
     saved_yield = _positive(financial.get("fcf_yield"))
     price_value = _ratio(fcf, cap)
@@ -444,6 +453,8 @@ def _reported_cash_coordinate(
     )
     if scope_unconfirmed:
         coordinate["business_value_reason"] = CASH_MARGIN_SCOPE_UNCONFIRMED
+    elif sales_unavailable:
+        coordinate["business_value_reason"] = REPORTED_ANNUAL_SALES_UNAVAILABLE
     return coordinate, None
 
 

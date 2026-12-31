@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 DISCOVERY_METHOD: Final = "opportunity-discovery-v6"
 REPORTED_CASH_GENERATION: Final = "reported_cash_generation"
+REPORTED_ANNUAL_SALES_UNAVAILABLE: Final = "reported_annual_sales_unavailable"
 
 
 class DiscoveryPolicy(BaseModel):
@@ -49,7 +50,10 @@ class EconomicCoordinate(TypedDict):
     price_value: ObservedNumber | None
     business_value: ObservedNumber | None
     business_value_reason: NotRequired[
-        Literal["cash_margin_scope_unconfirmed_discontinued_operations"]
+        Literal[
+            "cash_margin_scope_unconfirmed_discontinued_operations",
+            "reported_annual_sales_unavailable",
+        ]
     ]
 
 
