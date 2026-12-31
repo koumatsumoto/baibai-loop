@@ -436,9 +436,9 @@ series:
     unit: ratio
     plausible_min: 0.02
     plausible_max: 20
-    reading_key: "0003446462?cdCat01=2090&cdTab=200"
-    source_id: estat-job-openings-ci
-    notes: 景気動向指数「個別系列の数値」表(0003446462)の一致系列C9=有効求人倍率(除学卒・季節調整済)。厚労省「一般職業紹介状況」と同一系列で、市場が見る労働需給の定番
+    reading_key: "0301020001000010010"
+    source_id: estat-dashboard-job-openings-ratio
+    notes: 厚労省「一般職業紹介状況」の有効求人倍率(除学卒・全国・月次・季節調整値)を統計ダッシュボードから読む。翌月末頃の直接公表でCI一致系列C9の転載より早い。同じ2026年12月版の重複622か月は全て一致。確報のみを用い、旧CI記録を混ぜない。2021年9月以降のオンライン求職登録等を含む。求人と求職の双方が変わるため求人数や個社の人件費そのものではない
     aliases: [有効求人倍率, job openings ratio, 求人倍率, 労働需給]
   - series_id: jp.tankan_large_mfg_di
     name: 日銀短観 大企業製造業 業況判断DI(実績)

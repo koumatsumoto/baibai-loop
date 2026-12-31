@@ -11,21 +11,23 @@ from urllib.parse import parse_qsl
 import pytest
 from tests.helpers.native_handoff import (
     accept_and_merge,
+    integrate_economic,
     prepare_acquisition_input,
     receipt_state,
     recovery_plans,
 )
 from tests.helpers.provider_fixtures import _dashboard_payload, _estat_payload, _FakeResponse
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import MemoryR2Store, VerifiedMemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.acquisition.policy import (
+    recent_start,
     source_policy,
 )
 from baibai_engine.data_collection.catalog import load_sources
-from baibai_engine.data_collection.receipts.native_sources import store
+from baibai_engine.data_collection.receipts.native_sources import planning_inputs, store
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
@@ -405,3 +407,87 @@ def test_unknown_estat_planning_format_cannot_become_a_receipt_handoff(tmp_path)
         inputs.load_input(remote, GROUP, tmp_path / "rejected.sqlite", tmp_path / "download")
     assert not (tmp_path / "rejected.sqlite").exists()
     assert not any(key.endswith(".sqlite") for key in remote.get_keys)
+
+
+def test_job_openings_migrates_old_input_through_owner_with_no_history_reacquisition(
+    tmp_path, source, monkeypatch
+):
+    old = "estat-job-openings-ci"
+    direct = "estat-dashboard-job-openings-ratio"
+    active = {item.source_id for item in SOURCES}
+    assert direct in active
+    assert old not in active
+    assert load_sources()[old].acquisition == "on_demand"
+    assert load_sources()[direct].provider == "estat_dashboard"
+    with pytest.raises(ValueError, match="source must belong"):
+        handoff.selected_sources("estat", old)
+    current_tables = planning_inputs._DAY_INPUTS[GROUP]
+    old_tables = tuple(
+        (old, "economic_estat_job_openings_ci_input_days") if name == direct else (name, table)
+        for name, table in current_tables
+    )
+    canonical = tmp_path / "canonical.sqlite"
+    with closing(store.initialize_database(canonical)) as connection, connection:
+        store_snapshot(
+            connection,
+            source_id=old,
+            observed_at=MONTH,
+            fetched_at=WHEN,
+            records=[{"$": "1.19", "@unit": "倍"}],
+        )
+    # Standalone first-history receipt, older than the ordinary revision window.
+    first = date(2023, 1, 1)
+    source.changes = {direct: {"value": "1.20", "unit": "104", "provisional": "0"}}
+    source.clock = WHEN + timedelta(hours=1)
+    outcomes = acquisition.refresh_sources([direct], db_path=canonical, start=first, end=DAY)
+    assert len(outcomes) == 1
+    assert len(source.calls) == 1
+    assert source.plans == [(direct, first, DAY)]
+    original = receipt_state(canonical)
+
+    # The fixture UUID counter is shared with the real lease and input owner.
+    def unique_uuid():
+        source.serial += 1
+        return SimpleNamespace(hex=f"{source.serial:032x}")
+
+    monkeypatch.setattr(store.uuid, "uuid4", unique_uuid)
+    remote = VerifiedMemoryR2Store()
+    with monkeypatch.context() as previous:
+        previous.setitem(planning_inputs._DAY_INPUTS, GROUP, old_tables)
+        before = integrate_economic(remote, tmp_path / "old-owner", canonical, DAY)
+        assert GROUP in before["inputs_updated"]
+        old_pointer = json.loads(remote.values[inputs.input_key(GROUP)].body)
+        old_manifest = "coordination/source-inputs/" + old_pointer["stage_id"] + "/handoff.json"
+        inputs.load_input(remote, GROUP, tmp_path / "old-seed.sqlite", tmp_path / "old-read")
+    source.calls.clear()
+    source.plans.clear()
+    with pytest.raises(ValueError, match="invalid acquisition coverage table"):
+        inputs.load_input(remote, GROUP, tmp_path / "obsolete.sqlite", tmp_path / "obsolete")
+
+    after = integrate_economic(remote, tmp_path / "new-owner", canonical, DAY)
+    assert after["l1_published"]
+    assert after["l1_sealed"]
+    assert after["handoffs"] == []
+    assert after["inputs_updated"] == [GROUP]
+    assert set(after["inputs_reused"]) == set(before["inputs_updated"]) - {GROUP}
+    assert "inputs_retirement_pending" not in after
+    assert old_manifest not in remote.values
+    assert receipt_state(canonical) == original
+    assert not source.calls
+    assert not source.plans
+    seed = tmp_path / "current-seed.sqlite"
+    inputs.load_input(remote, GROUP, seed, tmp_path / "current-read")
+    with closing(store.open_read_only_connection(seed)) as connection:
+        table = dict(current_tables)[direct]
+        coverage = connection.execute(
+            f"SELECT MIN(observed_at),MAX(observed_at),COUNT(*) FROM {table}"  # nosec B608
+        ).fetchone()
+        assert tuple(coverage) == (first.isoformat(), DAY.isoformat(), (DAY - first).days + 1)
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='economic_estat_job_openings_ci_input_days'"
+        ).fetchone()
+    assert recovery_plans(seed, SOURCES, DAY)[direct] == ((), ())
+    source.clock = WHEN + timedelta(days=1)
+    assert handoff.acquire("estat", direct, DAY, tmp_path / "next-receipt", seed) == 0
+    assert source.plans == [(direct, recent_start(load_sources()[direct], DAY), DAY)]
+    assert [item[0] for item in source.calls] == [direct]
