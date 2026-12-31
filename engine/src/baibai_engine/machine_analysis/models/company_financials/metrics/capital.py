@@ -739,7 +739,7 @@ def _resolve_capital_basis(
         )
     if issued_row is not None:
         source = _edinet_missing_treasury_source(
-            edinet, issued_row, actual_rows, adjustment_events, as_of
+            edinet, issued_row, summaries, adjustment_events, as_of
         )
         if source is not None:
             return _CapitalBasisResolution(issued, 0.0, issued, None, source)
@@ -832,7 +832,7 @@ def _resolve_capital_basis(
 def _edinet_missing_treasury_source(
     edinet: EdinetMetricRecord | None,
     issued_row: JQuantsFinancialSummary,
-    actual_rows: Sequence[JQuantsFinancialSummary],
+    summaries: Sequence[JQuantsFinancialSummary],
     adjustment_events: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
     as_of: date | None,
 ) -> dict[str, JsonValue] | None:
@@ -860,12 +860,7 @@ def _edinet_missing_treasury_source(
         or issued_row.period_end != period
         or issued_row.period_start != edinet.source_period_start
         or issued_row.fiscal_period != "FY"
-        or statement_basis(issued_row) != "nonconsolidated"
-        or accounting_standard(issued_row) != "JP"
         or issued_row.shares_outstanding != basis.issued_shares
-        or issued_row.treasury_shares is not None
-        or issued_row.document_payload is None
-        or issued_row.disclosure_number is None
     ):
         return None
     try:
@@ -875,6 +870,7 @@ def _edinet_missing_treasury_source(
     if not period <= filed_on <= as_of or issued_row.disclosed_at > as_of:
         return None
     source_period = accounting_period_identity(issued_row)
+    actual_rows = _actual_rows(summaries)
     if any(
         accounting_period_identity(row) > source_period
         or (
@@ -906,16 +902,48 @@ def _edinet_missing_treasury_source(
         for item in adjustment_events
     ):
         return None
-    try:
-        payload = json.loads(issued_row.document_payload)
-    except (TypeError, json.JSONDecodeError):
+    # Numeric selection can choose any representative of equally ranked
+    # agreeing gross counts. The raw omission and its document identity must
+    # instead be established on the full effective capital cohort, including
+    # nonempty raw capital fields that did not decode to numbers.
+    capital_payloads: dict[int, dict[str, JsonValue] | None] = {}
+    capital_candidates = []
+    for row in summaries:
+        if accounting_period_identity(row) != source_period:
+            continue
+        try:
+            decoded = json.loads(row.document_payload) if row.document_payload is not None else None
+        except json.JSONDecodeError:
+            decoded = None
+        payload = decoded if isinstance(decoded, dict) else None
+        if row.shares_outstanding is not None or (
+            payload is not None
+            and any(payload.get(field) not in (None, "") for field in ("ShOutFY", "TrShFY"))
+        ):
+            capital_candidates.append(row)
+            capital_payloads[id(row)] = payload
+    cohort = latest_disclosure_candidates(capital_candidates)
+    for row in cohort:
+        payload = capital_payloads[id(row)]
+        if (
+            statement_basis(row) != "nonconsolidated"
+            or accounting_standard(row) != "JP"
+            or row.shares_outstanding != basis.issued_shares
+            or row.treasury_shares is not None
+            or row.disclosure_number is None
+            or payload is None
+            or payload.get("TrShFY") not in (None, "")
+            or str(payload.get("ShOutFY")) != str(basis.issued_shares)
+        ):
+            return None
+    if not cohort:
         return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("TrShFY") not in (None, "")
-        or str(payload.get("ShOutFY")) != str(basis.issued_shares)
-    ):
-        return None
+    # All effective candidates agree; this is a stable evidence locator, not
+    # a claim that a disclosure number establishes a later revision.
+    issued_row = min(
+        cohort, key=lambda row: (row.disclosure_number or "", row.document_payload or "")
+    )
+    assert issued_row.document_payload is not None
     return {
         "method": basis.method,
         "source_doc_id": edinet.source_doc_id,

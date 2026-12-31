@@ -546,3 +546,59 @@ def test_persisted_zero_has_to_be_an_explicit_valid_number(value):
     payload["treasury_shares"] = value
     with pytest.raises(ValueError, match="treasury_shares"):
         decode_ordinary_share_basis(payload)
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        ({"TrShFY": "invalid"}, None),
+        ({"TrShFY": "invalid", "DiscTime": ""}, None),
+        ({"TrShFY": "invalid", "DiscTime": "15:29:00"}, 4686000),
+        ({"TrShFY": "invalid", "DiscTime": "15:31:00"}, None),
+        ({"ShOutFY": "", "TrShFY": "invalid"}, None),
+        ({"ShOutFY": "", "TrShFY": "invalid", "NP": ""}, None),
+        ({"ShOutFY": "invalid"}, None),
+        ({"ShOutFY": ""}, 4686000),
+        ({"DiscTime": ""}, 4686000),
+        ({"DiscTime": "15:31:00"}, 4686000),
+        ({"TrShFY": "0"}, 4686000),
+        ({"TrShFY": "1"}, 4685999),
+        ({}, 4686000),
+    ],
+)
+def test_same_period_edinet_fallback_keeps_source_cohort_and_order_independent(other, expected):
+    record = _parse(_CASES[2])
+    original = _jq()
+    peer = _jq(**({"DiscNo": "20261111574411"} | other))
+    for rows in ([original, peer], [peer, original]):
+        earnings, financial = _pair(rows, record)
+        assert earnings.shares_ex_treasury == expected
+        assert financial.market_cap == (None if expected is None else expected * 423)
+        if expected is None or other.get("TrShFY") in ("0", "1"):
+            assert earnings.capital_basis_source is None
+        else:
+            # A known later revision wins; equal/unknown time only chooses a
+            # stable locator after both raw documents agree.
+            witness = peer if other.get("DiscTime") == "15:31:00" else original
+            assert (
+                earnings.capital_basis_source["jquants_disclosure_number"]
+                == witness.disclosure_number
+            )
+            assert (
+                earnings.capital_basis_source["jquants_document_payload_sha256"]
+                == sha256(witness.document_payload.encode()).hexdigest()
+            )
+
+
+def test_agreeing_gross_without_one_raw_source_or_reporting_basis_cannot_complete_pair():
+    record = _parse(_CASES[2])
+    original = _jq()
+    for peer in (
+        replace(_jq(DiscNo="20261111574411"), document_payload=None),
+        replace(_jq(DiscNo="20261111574411"), disclosure_number=None),
+        _jq(DiscNo="20261111574411", DocType="FYFinancialStatements_Consolidated_JP"),
+    ):
+        for rows in ([original, peer], [peer, original]):
+            result, _ = _pair(rows, record)
+            assert result.shares_ex_treasury is None
+            assert result.capital_basis_source is None
