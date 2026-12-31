@@ -82,7 +82,7 @@ from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration import models as model_job
 from baibai_jobs.integration.late_common import _newly_visible_market_receipts
 from baibai_jobs.integration.models import _project_company_models
-from baibai_jobs.publication import snapshot_write_cli
+from baibai_jobs.publication import market_store
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.lease import release as release_lease
 from baibai_jobs.publication.lease import verify_held
@@ -689,7 +689,7 @@ def test_actual_native_model_job_publishes_compact_pair_and_preserves_originals(
         f["store"].get_keys.clear()
         mirror = tmp_path / "current-native-full"
         with lake_session() as session:
-            report = snapshot_write_cli.hydrate_release(
+            report = market_store.hydrate_release(
                 session,
                 LakeObjectCache(root=mirror, source=f["source"]),
                 store=pulled.market,

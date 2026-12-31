@@ -41,13 +41,24 @@ from baibai_engine.storage.snapshots.models import (
 from baibai_engine.storage.snapshots.models import (
     validate_release_policy as validate_lake_release_policy,
 )
-from baibai_engine.storage.snapshots.reader import FixedRelease
+from baibai_engine.storage.snapshots.objects import LakeObjectSource
+from baibai_engine.storage.snapshots.reader import FixedRelease, resolve_policy_release
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.sources import sha256_file, stream_checksums
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
 
 _MAX_POINTER_BYTES = 64 * 1024
+
+
+def resolve_machine_lake(
+    source: LakeObjectSource,
+    pointer: LakeReleasePointer,
+) -> FixedRelease:
+    """Validate the pinned release under production policy, including for portfolio reads."""
+    return resolve_policy_release(
+        source, pointer, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
+    )
 
 
 @dataclass(frozen=True, slots=True)

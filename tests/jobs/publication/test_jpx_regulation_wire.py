@@ -25,7 +25,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     write_lake_store_origin,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION, open_connection
-from baibai_jobs.publication import machine_pull, snapshot_write_cli
+from baibai_jobs.publication import snapshot_release, snapshot_write_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
 
@@ -111,9 +111,11 @@ def test_machine_and_snapshot_admit_only_current_jpx_wire(tmp_path, capsys, publ
     source = LocalMirrorSource(mirror)
     if version == 1:
         with pytest.raises(LakeReadError, match=r"jpx\.regulation_flags.*accepts only v2"):
-            machine_pull.resolve_machine_lake(source, pointer)
+            snapshot_release.resolve_machine_lake(source, pointer)
     else:
-        assert machine_pull.resolve_machine_lake(source, pointer).release_id == pointer.release_id
+        assert (
+            snapshot_release.resolve_machine_lake(source, pointer).release_id == pointer.release_id
+        )
     old_keys = {obj.key: obj.sha256 for part in dataset.partitions for obj in part.objects}
     for command, pinned in [("hydrate", False), ("hydrate", True), ("hydrate-portfolio", False)]:
         market = tmp_path / f"{command}-{pinned}.sqlite"

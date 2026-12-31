@@ -106,7 +106,7 @@ from baibai_jobs.integration.external_assessments import (
     merge_ready_receipt_set,
     verify_and_seal,
 )
-from baibai_jobs.publication import machine_pull, snapshot_release, snapshot_write_cli
+from baibai_jobs.publication import market_store, snapshot_release
 from baibai_jobs.publication import policy as snapshot_policy
 from baibai_jobs.publication import receipt_set as receipt_set_owner
 from baibai_jobs.publication import snapshot_publication as publisher
@@ -1131,7 +1131,7 @@ def applied_cold_daily(native, tmp_path, monkeypatch, request):
         }
     )
     monkeypatch.setattr(snapshot_policy, "PRODUCTION_RELEASE_POLICY", policy)
-    for module in (snapshot_release, snapshot_write_cli, machine_pull, publisher):
+    for module in (snapshot_release, market_store, publisher):
         monkeypatch.setattr(module, "LAKE_DATASETS", catalog)
     monkeypatch.setattr(source_integration, "verified_git_commit", lambda: "d" * 40)
     monkeypatch.setattr(publisher, "lake_verified_git_commit", lambda: "d" * 40)
@@ -1146,7 +1146,7 @@ def applied_cold_daily(native, tmp_path, monkeypatch, request):
         monkeypatch.setattr(hydrate_owner, "MAX_BUFFERED_OBJECT_BYTES", 1)
     store.get_keys.clear()
     with lake_session() as session:
-        report = snapshot_write_cli.hydrate_release(
+        report = market_store.hydrate_release(
             session,
             LakeObjectCache(root=mirror, source=source, evict_large_after_read=evict),
             store=market,
@@ -1186,7 +1186,7 @@ def applied_cold_daily(native, tmp_path, monkeypatch, request):
         lease_path = tmp_path / "native-machine-lease.json"
         _save_handle(lease_path, lease)
         prior_market = tmp_path / "prior-native-compact-market.sqlite"
-        compact = snapshot_write_cli.prepare_market_transfer(
+        compact = market_store.prepare_market_transfer(
             market,
             prior_market,
             release=fixed,
@@ -1470,7 +1470,7 @@ def test_native_apply_requires_unconsumed_exact_header_hydration_proof(applied_c
 def test_native_apply_git_identity_failure_keeps_header_hydration_proof(native, monkeypatch):
     f = native
     store, market, mirror = f["store"], f["hot"], f["mirror"]
-    monkeypatch.setattr(machine_pull, "LAKE_DATASETS", f["graph"]["catalog"])
+    monkeypatch.setattr(snapshot_release, "LAKE_DATASETS", f["graph"]["catalog"])
     save_proof(mirror, f["proof"])
     path = proof_path(mirror, f["fixed"].manifest_sha256)
     before_proof = path.read_bytes()
@@ -1620,12 +1620,12 @@ def test_native_compact_omits_only_cold_originals_not_other_sqlite_counts(
     native, tmp_path, monkeypatch, fault
 ):
     fixed, store = native["fixed"], native["store"]
-    monkeypatch.setattr(snapshot_write_cli, "LAKE_DATASETS", native["graph"]["catalog"])
+    monkeypatch.setattr(market_store, "LAKE_DATASETS", native["graph"]["catalog"])
     market = tmp_path / "compact-native-owner.sqlite"
     _header_db(market, fixed).close()
     mirror = tmp_path / "compact-native-owner-mirror"
     with lake_session() as session:
-        snapshot_write_cli.hydrate_release(
+        market_store.hydrate_release(
             session,
             LakeObjectCache(root=mirror, source=_Source(store)),
             store=market,
@@ -1675,18 +1675,18 @@ def test_native_compact_omits_only_cold_originals_not_other_sqlite_counts(
         with pytest.raises(
             SQLiteSchemaError, match="native Market cannot contain the legacy raw projection"
         ):
-            snapshot_write_cli.prepare_market_transfer(
+            market_store.prepare_market_transfer(
                 market, output, release=fixed, mirror=mirror, bucket=None
             )
         assert not output.exists()
     elif fault in errors:
         with pytest.raises(LakeHydrateError, match=errors[fault]):
-            snapshot_write_cli.prepare_market_transfer(
+            market_store.prepare_market_transfer(
                 market, output, release=fixed, mirror=mirror, bucket=None
             )
         assert not output.exists()
     else:
-        report = snapshot_write_cli.prepare_market_transfer(
+        report = market_store.prepare_market_transfer(
             market, output, release=fixed, mirror=mirror, bucket=None
         )
         assert RAW.name not in report.removed_rows

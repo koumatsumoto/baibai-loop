@@ -685,7 +685,7 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
     from baibai_engine.storage.objects import r2
     from baibai_engine.storage.snapshots import objects
     from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
-    from baibai_jobs.publication import _snapshot_target
+    from baibai_jobs.publication import _snapshot_target, market_store
     from baibai_jobs.publication import snapshot_write_cli as cli
 
     store, owner = owner_at(tmp_path, [receipt()])
@@ -712,7 +712,7 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
     def prefetched(cache, **kwargs):
         yield cache
 
-    monkeypatch.setattr(cli, "prefetching_hydration_cache", prefetched)
+    monkeypatch.setattr(market_store, "prefetching_hydration_cache", prefetched)
 
     def read_pinned(source, release_id, *, manifest_sha256):
         assert source.read_bytes("lake/fixture-pin.json") == b"offline"
@@ -734,7 +734,9 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
         seen.append(command)
         return SimpleNamespace(as_dict=lambda: {"status": "ok"}, retained_rows=None)
 
-    monkeypatch.setattr(cli, command + "_market_store", write)
+    monkeypatch.setattr(
+        market_store if command == "hydrate" else cli, command + "_market_store", write
+    )
     assert (
         cli.main(
             [

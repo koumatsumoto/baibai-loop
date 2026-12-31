@@ -35,7 +35,6 @@ from baibai_engine.storage.snapshots.reader import (
     FixedRelease,
     LakeReadError,
     materialize_release_metadata,
-    resolve_policy_release,
 )
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
@@ -46,7 +45,6 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 from baibai_engine.storage.sqlite.source_cache.schema import (
     SQLITE_SCHEMA_VERSION,
 )
-from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.lease import LeaseError, _load_handle, verify_held
 from baibai_jobs.publication.machine_current import (
     MachineMemberUnavailable,
@@ -56,9 +54,12 @@ from baibai_jobs.publication.machine_current import (
     require_runs_model_base,
     require_runs_publication,
 )
-from baibai_jobs.publication.policy import release_policy_for_profile
-from baibai_jobs.publication.snapshot_release import PointerSnapshot, read_pointer_snapshot
-from baibai_jobs.publication.snapshot_write_cli import hydrate_release
+from baibai_jobs.publication.market_store import hydrate_release
+from baibai_jobs.publication.snapshot_release import (
+    PointerSnapshot,
+    read_pointer_snapshot,
+    resolve_machine_lake,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,16 +69,6 @@ class PulledMachine:
     market: Path
     runs: Path | None
     model_base: RunsModelBase | None = None
-
-
-def resolve_machine_lake(
-    source: LakeObjectSource,
-    pointer: LakeReleasePointer,
-) -> FixedRelease:
-    """Validate the pinned release under production policy, including for portfolio reads."""
-    return resolve_policy_release(
-        source, pointer, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
-    )
 
 
 @contextmanager

@@ -41,8 +41,8 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.publication import snapshot_publication as publication
 from baibai_jobs.publication.datasets import LAKE_DATASETS
+from baibai_jobs.publication.market_store import hydrate_release
 from baibai_jobs.publication.policy import release_policy_for_profile
-from baibai_jobs.publication.snapshot_write_cli import hydrate_release
 
 ARCHIVE = {
     "articles.source_receipts",

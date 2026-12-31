@@ -116,6 +116,7 @@ from baibai_jobs.publication.machine_current import (
     require_runs_publication,
 )
 from baibai_jobs.publication.machine_origin import current_daily_run
+from baibai_jobs.publication.market_store import prepare_market_transfer
 from baibai_jobs.publication.policy import edinet_metrics_contract_is_current
 from baibai_jobs.publication.receipt_set import ReceiptSetHandoff, prepared_receipt_reader
 from baibai_jobs.publication.snapshot_publication import (
@@ -129,7 +130,6 @@ from baibai_jobs.publication.snapshot_release import (
     StagedLake,
     read_pointer_snapshot,
 )
-from baibai_jobs.publication.snapshot_write_cli import prepare_market_transfer
 
 
 class ModelIntegrationStore(FinancialObjectStore, MachineWriteStore, Protocol):
