@@ -13,12 +13,12 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from baibai_engine.data_collection.providers.jpx.models import disclosure_identity
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
     prior_year_dates_match,
 )
 from baibai_engine.primitives.dates import add_months_clamped
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 REVISION = "pdf-restated-display-statements-v7-ifrs-presentation"

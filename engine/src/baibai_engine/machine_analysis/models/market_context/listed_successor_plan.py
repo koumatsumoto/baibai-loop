@@ -5,10 +5,10 @@ from typing import Annotated, Literal, TypedDict
 
 from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
-from baibai_engine.data_collection.providers.jpx.models import disclosure_identity
 from baibai_engine.machine_analysis.observations.disclosures.listed_successor import (
     old_issuer_aliases,
 )
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 _WIRE = ConfigDict(strict=True, extra="forbid")

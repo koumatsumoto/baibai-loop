@@ -8,9 +8,9 @@ import pytest
 
 from baibai_engine.data_collection.providers.jpx.models import (
     JPXAcquisitionError,
-    disclosure_identity,
     validate_jpx_url,
 )
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_jobs.acquisition.financial_pdfs import receive
 
 
@@ -74,6 +74,7 @@ def test_listed_successor_wire_does_not_import_financial_statement_parser():
         "import sys;"
         "import baibai_engine.machine_analysis.models.market_context.listed_successor_plan;"
         "assert 'baibai_engine.machine_analysis.observations.financials.pdf_statements' "
-        "not in sys.modules"
+        "not in sys.modules;"
+        "assert 'baibai_engine.data_collection.providers.jpx.models' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", script], check=True)

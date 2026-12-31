@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from baibai_engine.data_collection.providers.jpx.models import disclosure_identity
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.primitives.time import JST
 
 REVISION = "quarterly-balance-display-v3"

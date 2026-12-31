@@ -11,7 +11,6 @@ from pathlib import Path
 
 from baibai_engine.data_collection.providers.jpx.models import (
     JPXResponse,
-    disclosure_identity,
     validate_jpx_url,
 )
 from baibai_engine.data_collection.providers.jpx.receipt_store import open_receipts
@@ -20,6 +19,7 @@ from baibai_engine.data_collection.providers.jpx.receipts import (
     create_bundle,
     retain_bundle_response,
 )
+from baibai_engine.primitives.jpx_disclosure import disclosure_identity
 from baibai_engine.storage.json import write_json_atomic
 
 
