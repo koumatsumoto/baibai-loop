@@ -412,6 +412,36 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toContain('株価基準 2026-09-24')
   })
 
+  it('marks only a holding with unresolved sale units as a recorded quantity and unknown average cost', () => {
+    const recorded = {
+      ...holding('2331'), quantity_unresolved: true, deployed_cost_yen: 95_000, market_price_yen: null,
+      market_price_as_of: null, market_value_yen: null, unrealized_pnl_yen: null, unrealized_pnl_pct: null,
+    }
+    const other = holding('8255')
+    const data = dashboard({ holdings: [other, recorded], valuation_as_of: null,
+      total_capital_yen: null, holdings_market_value_yen: null, unrealized_pnl_yen: null, unrealized_pnl_pct: null,
+      realized_gross_pnl_yen: null, cash_pct: null, reserved_pct: null, deployed_pct: null })
+    const card = renderedText(render(data))
+    expect(card).toContain('2 銘柄の記録')
+    expect(card).not.toContain('2 銘柄を保有')
+    expect(card).not.toContain('全売却後の保有株数を確認できません')
+    expect(card).toContain('配分データなし')
+    const table = renderToStaticMarkup(createElement(TooltipProvider, null,
+      createElement(MemoryRouter, null, createElement(HoldingsTable, {
+        holdings: data.holdings, warnings: [], quantityUnresolved: false,
+        unrealizedPnlYen: null, unrealizedPnlPct: null,
+      }))))
+    const rows = table.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
+    const affected = renderedText(rows.find(row => row.includes('>2331<')) ?? '')
+    const unaffected = renderedText(rows.find(row => row.includes('>8255<')) ?? '')
+    expect(affected).toContain('平均取得未確定')
+    expect(affected).toContain('記録株数100')
+    expect(affected).not.toContain('￥950')
+    expect(unaffected).toContain('平均取得￥1,000')
+    expect(unaffected).not.toContain('未確定')
+    expect(unaffected).not.toContain('記録株数')
+  })
+
   it('keeps zero cash or reservation as complete data', () => {
     for (const [available, reserved] of [[0, 100_000], [100_000, 0]]) {
       const html = render(dashboard({ available_cash_yen: available, reserved_cash_yen: reserved }))

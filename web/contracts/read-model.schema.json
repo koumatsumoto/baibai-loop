@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 33,
+  "schemaVersion": 34,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -1245,6 +1245,12 @@
         "quantity": {
           "title": "Quantity",
           "type": "integer"
+        },
+        "quantity_unresolved": {
+          "default": false,
+          "description": "株数変更後の売却単位を照合できず、数量・取得額は台帳記録のみ。",
+          "title": "Quantity Unresolved",
+          "type": "boolean"
         },
         "deployed_cost_yen": {
           "title": "Deployed Cost Yen",

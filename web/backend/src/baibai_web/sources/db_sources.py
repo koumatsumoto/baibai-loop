@@ -55,6 +55,7 @@ class DbLedgerSource:
             return None
         state = replay_events_through(document.events, now, include_executions=True)
         unresolved = frozenset[str]()
+        unresolved_open = frozenset[str]()
         try:
             with ExitStack() as reads:
                 connection = None
@@ -64,6 +65,7 @@ class DbLedgerSource:
                     connection.execute("BEGIN")
                     basis = read_holding_basis(document, now=now, connection=connection)
                     unresolved = basis.unresolved_sale_ids
+                    unresolved_open = basis.unresolved_open_tickers
                 snapshot = current_portfolio(
                     document,
                     sqlite_path=self._market_path,
@@ -74,7 +76,13 @@ class DbLedgerSource:
                 )
         except UnresolvedHoldingQuantityError as error:
             snapshot = replace(
-                summarize_portfolio(document, state, {}, unresolved_sale_ids=unresolved),
+                summarize_portfolio(
+                    document,
+                    state,
+                    {},
+                    unresolved_sale_ids=unresolved,
+                    unresolved_holding_tickers=unresolved_open,
+                ),
                 holdings_market_value_yen=None,
                 total_capital_yen=None,
                 estimated_exit_tax_yen=None,
@@ -90,7 +98,13 @@ class DbLedgerSource:
         except (OSError, SQLiteSchemaError, sqlite3.Error, ValueError):
             # Only this presentation boundary may retain unvalued ledger facts on a
             # market read failure. Judgment readers still reject the broken store.
-            snapshot = summarize_portfolio(document, state, {}, unresolved_sale_ids=unresolved)
+            snapshot = summarize_portfolio(
+                document,
+                state,
+                {},
+                unresolved_sale_ids=unresolved,
+                unresolved_holding_tickers=unresolved_open,
+            )
             return PortfolioRead(
                 snapshot,
                 "市場評価を読み取れません。",

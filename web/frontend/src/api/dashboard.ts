@@ -33,6 +33,7 @@ export function readableDashboard(view: DashboardView): boolean {
       view.cash_pct, view.reserved_pct, view.deployed_pct].every(numberOrNull)
     && recordRows(view.holdings, row => typeof row.ticker === 'string' && typeof row.sector === 'string'
       && textOrNull(row.company_name) && Number.isInteger(row.quantity) && Number.isFinite(row.deployed_cost_yen)
+      && (row.quantity_unresolved === undefined || typeof row.quantity_unresolved === 'boolean')
       && (row.market_price_yen === null || displayPrice(row.market_price_yen))
       && (row.market_price_as_of === null || isCalendarDay(row.market_price_as_of))
       && [row.market_value_yen, row.unrealized_pnl_yen, row.unrealized_pnl_pct].every(numberOrNull))

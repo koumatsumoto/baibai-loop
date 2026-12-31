@@ -66,7 +66,8 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
     && data.holdings.length === 0 && data.valuation_error === null && !data.holding_quantity_unresolved
   const unvaluedHoldings = data.holdings.filter((holding) => holding.market_value_yen === null)
   const hasPnl = data.holdings.length > 0
-  const holdingDetail = holdingQuantityNotice(data.holding_quantity_unresolved) ?? `${data.holdings.length} 銘柄を保有`
+  const holdingDetail = holdingQuantityNotice(data.holding_quantity_unresolved) ?? (data.holdings.some(holding => holding.quantity_unresolved)
+    ? `${data.holdings.length} 銘柄の記録` : `${data.holdings.length} 銘柄を保有`)
 
   return (
     <Card className="overflow-hidden py-0 shadow-sm">
@@ -217,7 +218,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
       hint={recordedOnly ? undefined : HINT.holdings}
       meta={(
         <div className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 type-meta">
-          <Badge variant="secondary">{recordedOnly ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
+          <Badge variant="secondary">{recordedOnly || holdings.some(holding => holding.quantity_unresolved) ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
           <span className="text-muted-foreground">{recordedOnly ? '記録行の評価損益' : '評価損益 合計'}</span>
           {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
             ? <span className="font-semibold text-muted-foreground">未評価</span>
@@ -239,7 +240,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
         </TableHeader>
         <TableBody>
           {holdings.map((holding) => {
-            const averageCostYen = holding.quantity === 0 ? null : holding.deployed_cost_yen / holding.quantity
+            const averageCostYen = holding.quantity_unresolved || holding.quantity === 0 ? null : holding.deployed_cost_yen / holding.quantity
             const chart = tradingViewStockLink({ market: 'JP', ticker: holding.ticker })
             return (
               <TableRow key={holding.ticker}>
@@ -264,10 +265,13 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                   </span>
                   <span className="mt-1 flex items-baseline justify-end gap-2 type-meta text-muted-foreground">
                     <span>平均取得</span>
-                    {averageCostYen === null ? EMPTY : <NumericText text={formatUnitPriceYen(averageCostYen)} />}
+                    {holding.quantity_unresolved ? <span>未確定</span> : averageCostYen === null ? EMPTY : <NumericText text={formatUnitPriceYen(averageCostYen)} />}
                   </span>
                 </TableCell>
-                <TableCell className="text-right type-numeric">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
+                <TableCell className="text-right type-numeric">
+                  {holding.quantity_unresolved && !recordedOnly && <span className="block type-meta text-muted-foreground">記録株数</span>}
+                  {holding.quantity.toLocaleString('ja-JP')}
+                </TableCell>
                 {/* Move 8px of padding on each side into the existing hit area. */}
                 <TableCell className={cn('text-right', chart ? 'py-0 pl-0 pr-3 sm:pr-4' : 'pr-5 sm:pr-6')}>
                   <TradingViewButton ticker={holding.ticker} link={chart} />

@@ -17,6 +17,11 @@ class HoldingView(_MaterializedView):
     company_name: str | None
     sector: str
     quantity: int
+    quantity_unresolved: bool = Field(
+        default=False,
+        exclude_if=lambda value: value is False,
+        description="株数変更後の売却単位を照合できず、数量・取得額は台帳記録のみ。",
+    )
     deployed_cost_yen: int
     market_price_yen: str | None
     market_price_as_of: date | None
