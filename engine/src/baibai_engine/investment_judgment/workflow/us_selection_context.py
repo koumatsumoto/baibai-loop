@@ -665,10 +665,7 @@ def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str,
         or not balance.companyfacts_receipt_id
         or len({row.concept for row in balance.facts}) != len(balance.facts)
         or not balance.facts
-        or any(
-            not row.amount.is_finite() or row.amount < 0 or not row.fact_paths
-            for row in balance.facts
-        )
+        or any(not row.amount_is_valid or not row.fact_paths for row in balance.facts)
     ):
         return None
     return {
@@ -684,7 +681,7 @@ def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str,
                 "連結CFと現預金を普通株主に全額帰属させない。"
                 "非支配株主への配当実支払は帰属割合ではない。"
                 if any(
-                    row.concept == "us-gaap:MinorityInterest" and row.amount > 0
+                    row.concept == "us-gaap:MinorityInterest" and row.amount != 0
                     for row in balance.facts
                 )
                 else ""

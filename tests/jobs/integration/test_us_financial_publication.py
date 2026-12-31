@@ -79,6 +79,7 @@ def _financial_input(
     supplemental_sbc=(21, 23),
     reported_shares=False,
     reported_balance=False,
+    ordinary_nci=282546000,
     continuing_cash=False,
     total_cash=(-2, 14),
     ppe_cash=(15, 3),
@@ -142,6 +143,10 @@ def _financial_input(
             ("PaymentsOfDividendsCommonStock", (0, 8)),
             ("RepaymentsOfLongTermDebt", (17, 18)),
             ("ProceedsFromIssuanceOfLongTermDebt", (19, 0)),
+            ("IncomeTaxesPaidNet", (-4, 5)),
+            ("InterestPaidNet", (0, 13)),
+            ("PaymentsToAcquireInvestments", (31, 32)),
+            ("ProceedsFromSaleMaturityAndCollectionsOfInvestments", (33, 0)),
         ):
             concepts[tag] = {
                 "units": {
@@ -167,7 +172,7 @@ def _financial_input(
             ("DebtCurrent", 12),
             ("CommercialPaper", 0),
             ("RedeemableNoncontrollingInterestEquityCarryingAmount", 187080000),
-            ("MinorityInterest", 282546000),
+            ("MinorityInterest", ordinary_nci),
             ("LongTermDebt", 17),
             ("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", 55),
             ("RestrictedCashAndCashEquivalents", 11),
@@ -219,6 +224,10 @@ def _financial_input(
             "common_stock_dividends_cash_paid": (15, 16),
             "long_term_debt_repayments_cash_paid": (23, 24),
             "long_term_debt_issuance_cash_received": (25, 26),
+            "income_taxes_paid_net": (27, -28),
+            "interest_paid_excluding_capitalized": (29, 30),
+            "investment_purchase_cash_paid": (31, 32),
+            "investment_sale_maturity_collection_cash_received": (33, 34),
         }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
@@ -491,12 +500,16 @@ def test_dated_reported_common_shares_reach_runs_without_changing_selection(tmp_
     assert reported_issuer_cash_notes(prior_payload) == reported_issuer_cash_notes(payload)
 
 
+@pytest.mark.parametrize("ordinary_nci", [282546000, -2000])
 def test_reported_balance_facts_reach_research_without_debt_inference_or_selection_change(
-    tmp_path, capsys
+    tmp_path, capsys, ordinary_nci
 ):
     old_path, new_path = tmp_path / "old.sqlite", tmp_path / "new.sqlite"
     assert _publish(old_path, _financial_input()) == "published"
-    assert _publish(new_path, _financial_input(reported_balance=True)) == "published"
+    assert (
+        _publish(new_path, _financial_input(reported_balance=True, ordinary_nci=ordinary_nci))
+        == "published"
+    )
     old, new = _read(old_path), _read(new_path)
     (older,), (candidate,) = old["candidates"], new["candidates"]
     assert candidate["financial_screening"] == older["financial_screening"]
@@ -518,7 +531,7 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:DebtCurrent": "12",
         "us-gaap:CommercialPaper": "0",
         "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount": "187080000",
-        "us-gaap:MinorityInterest": "282546000",
+        "us-gaap:MinorityInterest": str(ordinary_nci),
         "us-gaap:LongTermDebt": "17",
         "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": "55",
         "us-gaap:RestrictedCashAndCashEquivalents": "11",
@@ -565,7 +578,16 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         next(row for row in zero["facts"] if row["concept"] == "us-gaap:MinorityInterest")["amount"]
         == "0"
     )
-    nci["amount"] = "282546000"
+    nci["amount"] = str(ordinary_nci)
+    cash = next(
+        fact
+        for fact in balance["facts"]
+        if fact["concept"] == "us-gaap:CashAndCashEquivalentsAtCarryingValue"
+    )
+    cash_original = cash["amount"]
+    cash["amount"] = "-1"
+    assert reported_issuer_cash_notes(payload) == before
+    cash["amount"] = cash_original
 
     # A wrong report date cannot turn a stored balance into current evidence.
     balance["measurement_date"] = "2026-06-30"
@@ -651,6 +673,15 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
         ("common_stock_dividends_cash_paid", "PaymentsOfDividendsCommonStock", "0", "8"),
         ("long_term_debt_repayments_cash_paid", "RepaymentsOfLongTermDebt", "17", "18"),
         ("long_term_debt_issuance_cash_received", "ProceedsFromIssuanceOfLongTermDebt", "19", "0"),
+        ("income_taxes_paid_net", "IncomeTaxesPaidNet", "-4", "5"),
+        ("interest_paid_excluding_capitalized", "InterestPaidNet", "0", "13"),
+        ("investment_purchase_cash_paid", "PaymentsToAcquireInvestments", "31", "32"),
+        (
+            "investment_sale_maturity_collection_cash_received",
+            "ProceedsFromSaleMaturityAndCollectionsOfInvestments",
+            "33",
+            "0",
+        ),
     ):
         row = rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1440,6 +1471,10 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
             "common_stock_dividends_cash_paid",
             "long_term_debt_repayments_cash_paid",
             "long_term_debt_issuance_cash_received",
+            "income_taxes_paid_net",
+            "interest_paid_excluding_capitalized",
+            "investment_purchase_cash_paid",
+            "investment_sale_maturity_collection_cash_received",
         }
         preferred = next(
             row for row in supplemental["rows"] if row["metric"] == "preferred_dividends_cash_paid"
@@ -1681,6 +1716,10 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "common_stock_dividends_cash_paid",
         "long_term_debt_repayments_cash_paid",
         "long_term_debt_issuance_cash_received",
+        "income_taxes_paid_net",
+        "interest_paid_excluding_capitalized",
+        "investment_purchase_cash_paid",
+        "investment_sale_maturity_collection_cash_received",
     ]
     for metric, pair in {
         "other_productive_assets_cash_paid": (7, 5),
@@ -1693,6 +1732,10 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "common_stock_dividends_cash_paid": (0, 8),
         "long_term_debt_repayments_cash_paid": (17, 18),
         "long_term_debt_issuance_cash_received": (19, 0),
+        "income_taxes_paid_net": (-4, 5),
+        "interest_paid_excluding_capitalized": (0, 13),
+        "investment_purchase_cash_paid": (31, 32),
+        "investment_sale_maturity_collection_cash_received": (33, 0),
     }.items():
         row = latest_rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1735,6 +1778,10 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "common_stock_dividends_cash_paid": "15",
         "long_term_debt_repayments_cash_paid": "23",
         "long_term_debt_issuance_cash_received": "25",
+        "income_taxes_paid_net": "27",
+        "interest_paid_excluding_capitalized": "29",
+        "investment_purchase_cash_paid": "31",
+        "investment_sale_maturity_collection_cash_received": "33",
     }.items():
         assert amounts[metric] == amount
     for row in supplemental["rows"]:
@@ -1747,6 +1794,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     assert current_facts["common_stock_dividends_cash_paid"].current.amount == 0
     assert current_facts["long_term_debt_repayments_cash_paid"].current.amount == 17
     assert current_facts["long_term_debt_issuance_cash_received"].prior.amount == 0
+    assert current_facts["income_taxes_paid_net"].current.amount == -4
+    assert current_facts["interest_paid_excluding_capitalized"].current.amount == 0
 
     saved = read_publication(path=path, market="US")
     generation = read_generation(saved.selection.generation_id, path=path, market="US")
