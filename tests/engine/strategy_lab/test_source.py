@@ -281,3 +281,23 @@ def test_serving_metadata_and_publication_can_share_one_wall_clock_second():
     payload["serving_last_modified_at"] = PUBLISHED - timedelta(seconds=1)
     with pytest.raises(ValueError, match="inconsistent strategy source receipt"):
         StrategySourceReceipt.model_validate(payload)
+
+
+@pytest.mark.parametrize("kind", ["reviewed", "serving"])
+def test_ambiguous_source_fails_even_with_a_matching_fixed_receipt(kind):
+    source, public, receipt, scope, bindings = sample()
+    if kind == "reviewed":
+        bad = b'{"records":[],' + source[1:]
+        assert json.loads(bad) == json.loads(source)
+        source = bad
+        receipt = receipt.model_copy(update={"reviewed_collection_sha256": digest(bad)})
+        scope = scope.model_copy(update={"collection_sha256": digest(bad)})
+        error = "invalid reviewed source collection"
+    else:
+        bad = b'{"market":"US",' + public[1:]
+        assert json.loads(bad) == json.loads(public)
+        public = bad
+        receipt = receipt.model_copy(update={"public_collection_sha256": digest(bad)})
+        error = "invalid serving collection"
+    with pytest.raises(ValueError, match=error):
+        bind(source, public, receipt, scope, bindings)

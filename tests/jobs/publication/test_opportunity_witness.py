@@ -485,3 +485,21 @@ def test_native_r2_exact_write_and_readback_are_single_attempt(tmp_path):
     assert store.get_verified_object.call_count == 1
     assert store.put_file.call_args.args[0] == _key(result)
     assert not store.head.called
+
+
+def test_ambiguous_staged_source_is_rejected_before_verified_binding(tmp_path):
+    db = tmp_path / "source.sqlite"
+    _save_finding(db)
+    kwargs = _inputs(db)
+    original = kwargs["source_payload"]
+    bad = original.replace(b'"quote_price":"100"', b'"quote_price":"999","quote_price":"100"')
+    assert bad != original
+    assert json.loads(bad) == json.loads(original)
+    with pytest.raises(ValueError, match="invalid reviewed source collection"):
+        bind_verified_edition(
+            **{
+                **kwargs,
+                "source_payload": bad,
+                "source_sha256": sha256(bad).hexdigest(),
+            }
+        )

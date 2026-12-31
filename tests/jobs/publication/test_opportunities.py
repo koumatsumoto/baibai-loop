@@ -578,3 +578,88 @@ def test_racing_writer_wins_without_automatic_rebase(tmp_path, monkeypatch):
         publish_staged("JP", old, private=private, serving=serving, now=NOW)
     tickers = [r["ticker"] for r in json.loads(serving.values[JP_KEY].body)["items"]]
     assert tickers == ["1002", "DEMO"]
+
+
+def test_normal_publication_bytes_keep_fixed_previous_generation_and_signatures(tmp_path):
+    """Independent baseline from the unmodified d8c9fde native publication."""
+    db = tmp_path / "source.sqlite"
+    _save_finding(db, ticker="1000", current_value_per_share="0")
+    _save_finding(db, ticker="1001", current_value_per_share="100")
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    digest = stage_reviewed(db, "JP", private=private, now=NOW)
+    assert digest == "026e48c356b0e287df02c46c808ba8bc7e6a523cfe707f53e1d4f5a138c062a2"
+    generation = publish_staged("JP", digest, private=private, serving=serving, now=NOW)
+    assert generation == "8c5c93f252b95608036b6735f68b6b96999bc3a06b05f916193d60446754cf40"
+    body = serving.values[JP_KEY].body
+    assert sha256(body).hexdigest() == (
+        "954de78d50faa5d060a86056d6bbec292af9c850c0bd341b448b2cca60eec659"
+    )
+    assert [row["assessment_id"] for row in json.loads(body)["items"]] == [
+        "69858a853a481b303040619bec276c3e4f25264ab878974721b63fbf2dd65ed1",
+        "ea7c00b75b4fe7af315e6b64a99ebf014639e06b16674ac45c0a8fbc2cdd07ef",
+    ]
+    assert (
+        publish_staged(
+            "JP", digest, private=private, serving=serving, now=NOW + timedelta(minutes=1)
+        )
+        == generation
+    )
+    assert serving.values[JP_KEY].body == body
+    assert serving.put_keys == [JP_KEY]
+
+
+@pytest.mark.parametrize("kind", ["market", "records", "quote_price"])
+def test_private_ambiguous_json_never_stages_or_publishes(tmp_path, kind):
+    db = tmp_path / "original.sqlite"
+    revision = tmp_path / "revision.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    _save_finding(db, ticker="1000")
+    stage_reviewed(db, "JP", private=private, now=NOW)
+    key = "opportunities/current/jp.json"
+    original = private.values[key].body
+    if kind == "market":
+        bad = b'{"market":"US",' + original[1:]
+    elif kind == "records":
+        bad = b'{"records":[],' + original[1:]
+    else:
+        bad = original.replace(b'"quote_price":"100"', b'"quote_price":"999","quote_price":"100"')
+    assert bad != original
+    assert json.loads(bad) == json.loads(original)
+    put_private(private, key, bad, previous_etag=private.values[key].etag)
+    private.put_keys.clear()
+    later = NOW + timedelta(days=1)
+    _save_finding(revision, ticker="1000", when=later, reason="New evidence.")
+    output = tmp_path / "staged-source.json"
+    with pytest.raises(LakePublishError, match="invalid reviewed opportunity source"):
+        stage_reviewed(revision, "JP", private=private, now=later, staged_source_out=output)
+    with pytest.raises(LakePublishError, match="invalid reviewed opportunity source"):
+        publish_staged("JP", sha256(bad).hexdigest(), private=private, serving=serving, now=later)
+    assert private.values[key].body == bad
+    assert not private.put_keys
+    assert not serving.values
+    assert not serving.put_keys
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("kind", ["market", "quote_price"])
+def test_ambiguous_serving_body_fails_before_source_read_or_generation_noop(tmp_path, kind):
+    db = tmp_path / "original.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    _save_finding(db, ticker="1000")
+    digest = stage_reviewed(db, "JP", private=private, now=NOW)
+    publish_staged("JP", digest, private=private, serving=serving, now=NOW)
+    original = serving.values[JP_KEY].body
+    if kind == "market":
+        bad = b'{"market":"US",' + original[1:]
+    else:
+        bad = original.replace(b'"quote_price":"100"', b'"quote_price":"999","quote_price":"100"')
+    assert bad != original
+    assert json.loads(bad) == json.loads(original)
+    put_private(serving, JP_KEY, bad, previous_etag=serving.values[JP_KEY].etag)
+    private.get_keys.clear()
+    serving.put_keys.clear()
+    with pytest.raises(LakePublishError, match="invalid opportunity serving object"):
+        publish_staged("JP", digest, private=private, serving=serving, now=NOW)
+    assert private.get_keys == []
+    assert not serving.put_keys
+    assert serving.values[JP_KEY].body == bad

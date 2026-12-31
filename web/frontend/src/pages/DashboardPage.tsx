@@ -2,9 +2,9 @@ import { lazy, memo, Suspense } from 'react'
 import { ChevronRight, CircleAlert } from 'lucide-react'
 import { Link } from 'react-router'
 
-import { parseExecutions } from '../api/executions'
 import type {
   DashboardView,
+  ExecutionView,
   HoldingView,
   ReservationView,
   WarningView,
@@ -321,8 +321,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   </SectionCard>
 }
 
-function ExecutionHistorySummary({ value }: { value: unknown }) {
-  const executions = parseExecutions(value)
+function ExecutionHistorySummary({ executions }: { executions: ExecutionView[] | null }) {
   if (executions === null) return <p className="type-body text-muted-foreground" role="alert">約定履歴を読み込めません。</p>
 
   // The dashboard publishes the ledger executions newest first.
@@ -346,7 +345,7 @@ function ExecutionHistorySummary({ value }: { value: unknown }) {
   )
 }
 
-const PortfolioSection = memo(function PortfolioSection({ data }: { data: DashboardView }) {
+const PortfolioSection = memo(function PortfolioSection({ data, executions }: { data: DashboardView; executions: ExecutionView[] | null }) {
   if (data.ledger_error !== null) {
     return <Alert title="資産状況を読み込めません。" />
   }
@@ -367,13 +366,13 @@ const PortfolioSection = memo(function PortfolioSection({ data }: { data: Dashbo
         </Card>
       )}
       {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
-      <ExecutionHistorySummary value={data.executions} />
+      <ExecutionHistorySummary executions={executions} />
     </>
   )
 })
 
 export function DashboardPage() {
-  const { data, error } = useDashboard()
+  const { data, executions, error } = useDashboard()
 
   return (
     <PageShell title="資産状況" action={<DashboardRefreshButton />}>
@@ -384,7 +383,7 @@ export function DashboardPage() {
         <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       ))}
       <DashboardRefreshFailure />
-      {data && <PortfolioSection data={data} />}
+      {data && <PortfolioSection data={data} executions={executions} />}
     </PageShell>
   )
 }
