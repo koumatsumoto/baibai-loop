@@ -72,6 +72,8 @@ def growth_payload(kind):
                 for value in observation["metrics"].values():
                     if value["value"] is not None:
                         value["value"] = int(value["value"])
+                        if value.get("reason") is None:
+                            value.pop("reason", None)
         for change in payload["changes"]:
             change.pop("comparison")
     return payload
@@ -144,6 +146,15 @@ def test_shown_periods_keep_reported_values_and_their_fixed_input(kind):
     row = actual["securities"][ticker]
     growth = row["models"]["company_growth"]
     assert canonical_json(growth) == canonical_json(payload)
+    if kind == "legacy":
+        # Actual research projection, not a test-only alternate reader: retain
+        # original integer cells and omitted reasons verbatim.
+        assert any(
+            type(value["value"]) is int and "reason" not in value
+            for period in growth["periods"]
+            for observation in period["observations"]
+            for value in observation["metrics"].values()
+        )
     assert "full_result_ref" not in growth
     assert "display_scope" not in growth
     for value in list(containers(actual)):

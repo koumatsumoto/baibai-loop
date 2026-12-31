@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import date
-from typing import Literal, cast
+from typing import cast
 
 from pydantic import JsonValue
 
@@ -22,11 +21,6 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
 from baibai_engine.machine_analysis.models.company_growth.pdf_selection import (
     pdf_comparison_prior,
 )
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    AccountingPeriodKey,
-)
-
-type PriorEvidenceIssue = Literal["outside_saved_window", "missing_or_invalid_saved_prior"]
 
 
 class CompanyGrowthReader:
@@ -72,16 +66,15 @@ class CompanyGrowthReader:
             return annual
         return None
 
-    def comparisons_for(self, observations: Sequence[Observation]) -> tuple[Change, ...]:
-        if self.model is None or not observations:
+    def _comparisons_for(self, observation: Observation) -> tuple[Change, ...]:
+        if self.model is None:
             return ()
-        owned = {id(item) for item in observations}
         targets = {
             (state.cohort, item.measurement, item.period_start, item.period_end)
             for state in self.model.periods
             if state.cohort is not None
             for item in state.observations
-            if id(item) in owned
+            if item is observation
         }
         return tuple(
             item
@@ -102,7 +95,7 @@ class CompanyGrowthReader:
         # the owned comparisons, not their values or each path's disclosure cutoff.
         last = self._last_comparisons
         if last is None or last[0] is not observation:
-            last = observation, self.comparisons_for((observation,))
+            last = observation, self._comparisons_for(observation)
             self._last_comparisons = last
         return tuple(
             item
@@ -117,13 +110,8 @@ class CompanyGrowthReader:
             return ()
         if not any(saved is change for saved in self.year_over_year(observation, change.metric)):
             return ()
-        return self._prior_observations(observation, change, self.model.periods)
-
-    def _prior_observations(
-        self, observation: Observation, change: Change, periods: Sequence[PeriodState]
-    ) -> tuple[Observation, ...]:
         if change.source_sha256 is not None:
-            selected = self.model.pdf_selection if self.model is not None else None
+            selected = self.model.pdf_selection
             if (
                 selected is None
                 or selected.current is None
@@ -135,7 +123,7 @@ class CompanyGrowthReader:
                 return ()
             prior = pdf_comparison_prior(selected, observation, change)
             return (prior,) if prior is not None else ()
-        priors = native_comparison_priors(periods, change)
+        priors = native_comparison_priors(self.model.periods, change)
         return (
             priors
             if observation.statement_basis in {"consolidated", "nonconsolidated"}
@@ -147,72 +135,6 @@ class CompanyGrowthReader:
             )
             else ()
         )
-
-    def prior_evidence_issues(
-        self, comparisons: Sequence[Change]
-    ) -> tuple[PriorEvidenceIssue | None, ...]:
-        """保存済みの比較を表示する際、明示の窓外と窓内の根拠欠けを区別する。"""
-        if self.model is None or not comparisons:
-            return (None,) * len(comparisons)
-        states: dict[AccountingPeriodKey, list[PeriodState]] = {}
-        for state in self.model.periods:
-            if state.cohort is not None:
-                states.setdefault(state.cohort, []).append(state)
-        start = self.model.requested_start
-        issues: list[PriorEvidenceIssue | None] = []
-        for change in comparisons:
-            if change.difference is None:
-                issues.append(None)
-                continue
-            targets = (
-                states.get(change.target_cohort, []) if change.target_cohort is not None else []
-            )
-            current = (
-                self.observation(targets[0], change.measurement) if len(targets) == 1 else None
-            )
-            candidates = [
-                period
-                for key in change.native_prior_cohorts or ()
-                for period in states.get(key, ())
-            ]
-            priors = (
-                self._prior_observations(current, change, candidates) if current is not None else ()
-            )
-            if (
-                priors
-                and change.from_value is not None
-                and all(
-                    (value := item.metrics.get(change.metric)) is not None
-                    and value.value == change.from_value
-                    and value.documents
-                    for item in priors
-                )
-            ):
-                issues.append(None)
-            elif (
-                current is not None
-                and change.source_sha256 is None
-                and not candidates
-                and start is not None
-                and change.from_end is not None
-                and change.from_end < start
-            ):
-                issues.append("outside_saved_window")
-            else:
-                issues.append("missing_or_invalid_saved_prior")
-        return tuple(issues)
-
-    def saved_observation(self, observation: Observation | None) -> dict[str, JsonValue]:
-        # Evidence must retain absent fields and original number representations. Do not
-        # model_dump the typed read back into an immutable generation or selection.
-        if self.model is not None and observation is not None:
-            periods = cast(list[dict[str, JsonValue]], self._payload.get("periods", []))
-            for state, payload in zip(self.model.periods, periods, strict=True):
-                saved = cast(list[dict[str, JsonValue]], payload["observations"])
-                for item, raw in zip(state.observations, saved, strict=True):
-                    if item is observation:
-                        return raw
-        return {}
 
     def saved_change(self, change: Change) -> dict[str, JsonValue]:
         if self.model is not None:

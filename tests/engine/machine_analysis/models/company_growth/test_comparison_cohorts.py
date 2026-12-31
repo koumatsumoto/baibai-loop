@@ -332,7 +332,7 @@ def test_window_can_clip_a_real_native_prior_without_erasing_historical_comparis
     current = retained.observation(retained.latest_period, "quarter")
     (saved_quarter,) = retained.year_over_year(current, "sales")
     assert saved_quarter.rate == saved.rate
-    assert retained.prior_evidence_issues((saved_quarter,)) == ("outside_saved_window",)
+    assert retained.comparison_prior(current, saved_quarter) == ()
     assert not {item["path_id"] for item in discovery_paths((financial, growth, technical))} & {
         "business_expansion",
         "operating_recovery",
@@ -359,7 +359,17 @@ def test_missing_or_invalid_prior_expected_inside_saved_window(invalid_prior):
         latest = reader.observation(reader.latest_period, measurement)
         (sales,) = reader.year_over_year(latest, "sales")
         assert sales.rate > 0
-        assert reader.prior_evidence_issues((sales,)) == ("missing_or_invalid_saved_prior",)
+        priors = reader.comparison_prior(latest, sales)
+        if invalid_prior == "missing_period":
+            assert priors == ()
+        else:
+            assert priors
+            assert all(p.metrics["sales"].value == sales.from_value + 1 for p in priors)
+        screened = _change(reader, latest, "sales")
+        assert screened["reason"] == "saved_comparison_operands_unavailable"
+        assert all(
+            screened[field] is None for field in ("from_value", "to_value", "difference", "rate")
+        )
     assert canonical_json(payload) == before
 
 
