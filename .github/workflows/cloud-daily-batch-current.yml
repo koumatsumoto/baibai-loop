@@ -10,14 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "daily: 通常の日米日次。saved-inputs: 米国取得なし。edinet-v43-cutover: 一時的な確認済み旧版からの移行。"
+        description: "daily: 通常の日米日次。saved-inputs: 米国取得なし。"
         required: true
         type: choice
         default: daily
         options:
           - daily
           - saved-inputs
-          - edinet-v43-cutover
       edinet_metrics_acceptance:
         description: "【EDINET抽出の切替時のみ】基準日を含む事前比較済みの受入条件JSON。通常は空欄"
         required: false
@@ -35,18 +34,11 @@ jobs:
   daily:
     env:
       UV_NO_DEV: "true"
-      # Temporary one-use cutover: exact reviewed incumbent, never a dispatch ref.
-      # Fixed v54 core readback; the old pair and exact reviewed originals must still match.
-      EDINET_V43_CUTOVER: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'edinet-v43-cutover' }}
-      EDINET_V43_OLD_COMMIT: "5bd7d1318dd678b973ac9bac713336b9b159ff8a"
-      EDINET_V43_OLD_RELEASE: "20261231T130455Z-b8308f3e-bf99a4bb64f0"
-      EDINET_V43_OLD_MANIFEST: "cb92fda3a844263572c680055640beb99878971cb44f358218a1def80083e79a"
-      EDINET_V43_OLD_ASOF: "2026-12-31"
     if: >-
       ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
       && (github.event_name == 'schedule'
       || (github.event_name == 'workflow_dispatch'
-      && (inputs.scope == 'daily' || inputs.scope == 'saved-inputs' || inputs.scope == 'edinet-v43-cutover'))) }}
+      && (inputs.scope == 'daily' || inputs.scope == 'saved-inputs'))) }}
     concurrency:
       group: cloud-publish
       queue: max
@@ -71,15 +63,7 @@ jobs:
           EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
           PYTHONPATH: jobs/src
         run: |
-          args=(--edinet-metrics-acceptance "${EDINET_METRICS_ACCEPTANCE:-}")
-          if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$EDINET_V43_OLD_COMMIT" =~ ^[0-9a-f]{40}$ && "$EDINET_V43_OLD_MANIFEST" =~ ^[0-9a-f]{64}$ && "$EDINET_V43_OLD_RELEASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]+$ && "$EDINET_V43_OLD_RELEASE" != UNPINNED ]] || exit 2
-            args+=(--require-edinet-revision edinet-metrics-v43-currency-capex-sign-operating-revenue-zip-isolation)
-          fi
-          asof=$(python3 -m baibai_jobs.integration.workflow_inputs daily "${args[@]}")
-          if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then
-            [[ -n "$asof" && "$asof" == "$EDINET_V43_OLD_ASOF" ]] || exit 2
-          fi
+          asof=$(python3 -m baibai_jobs.integration.workflow_inputs daily --edinet-metrics-acceptance "${EDINET_METRICS_ACCEPTANCE:-}")
           echo "asof=$asof" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -95,26 +79,6 @@ jobs:
       - name: Sync Python environment
         id: sync
         run: uv sync --locked
-
-      # The previous reader is selected by the reviewed immutable SHA only.
-      # This ignored path does not enter the new producer's source recipe.
-      - name: Check out the verified predecessor reader for v43 cutover
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'edinet-v43-cutover' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.EDINET_V43_OLD_COMMIT }}
-          path: .cache/edinet-v42-cutover
-          persist-credentials: false
-
-      - name: Prepare the exact old environment before accessing the stores
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'edinet-v43-cutover' }}
-        run: |
-          git check-ignore -q .cache/edinet-v42-cutover
-          old="$GITHUB_WORKSPACE/.cache/edinet-v42-cutover"
-          test "$(git -C "$old" rev-parse HEAD)" = "$EDINET_V43_OLD_COMMIT"
-          test -z "$(git -C "$old" status --porcelain --untracked-files=no)"
-          cmp .python-version "$old/.python-version"
-          (cd "$old" && uv sync --locked)
 
       - name: Pin the original integration run clock when no date was supplied
         id: clock
@@ -151,18 +115,10 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
-          prior=()
-          if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then
-            pulled=$(cd "$GITHUB_WORKSPACE/.cache/edinet-v42-cutover" && uv run --offline --no-sync python -m baibai_jobs.publication.machine_pull pull --mode daily \
-              --market "$GITHUB_WORKSPACE/stores/market/market.sqlite" --runs "$GITHUB_WORKSPACE/stores/screening/runs.sqlite" \
-              --mirror "$GITHUB_WORKSPACE/stores" --bucket baibai-stores --lease-handle "$PUBLICATION_LEASE_HANDLE")
-            prior+=(--require-incumbent "$EDINET_V43_OLD_RELEASE" "$EDINET_V43_OLD_MANIFEST")
-          else
-            pulled=$(jobs/scripts/r2_transfer.sh pull-machine --daily-preflight)
-          fi
+          pulled=$(jobs/scripts/r2_transfer.sh pull-machine --daily-preflight)
           printf '%s\n' "$pulled"
           effective=$(PYTHONPATH=jobs/src python3 -m baibai_jobs.integration.workflow_inputs daily-effective \
-            --requested-asof "$REQUESTED_ASOF" --manual-asof "$MANUAL_ASOF" "${prior[@]}" <<< "$pulled")
+            --requested-asof "$REQUESTED_ASOF" --manual-asof "$MANUAL_ASOF" <<< "$pulled")
           echo "asof=$effective" >> "$GITHUB_OUTPUT"
 
       - name: Publish economic L1 and refresh acquisition inputs before L2
@@ -172,13 +128,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           ASOF: ${{ steps.pull.outputs.asof }}
-        run: |
-          if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then
-            # No economic L1 writer or live source refresh in the one-use cutover.
-            jobs/scripts/r2_transfer.sh pull-indicators
-          else
-            uv run python -m baibai_jobs.integration.economic_sources --asof "$ASOF" --directory "$RUNNER_TEMP/economic-integration" --lease-handle "$RUNNER_TEMP/publication-lease-handle.json"
-          fi
+        run: uv run python -m baibai_jobs.integration.economic_sources --asof "$ASOF" --directory "$RUNNER_TEMP/economic-integration" --lease-handle "$RUNNER_TEMP/publication-lease-handle.json"
 
       - name: Freeze currently ready market handoffs
         id: market-plan
@@ -196,14 +146,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then
-            (cd "$GITHUB_WORKSPACE/.cache/edinet-v42-cutover" && uv run --offline --no-sync python -m baibai_jobs.publication.machine_pull hydrate-daily \
-              --market "$GITHUB_WORKSPACE/stores/market/market.sqlite" --mirror "$GITHUB_WORKSPACE/stores" \
-              --bucket baibai-stores --lease-handle "$PUBLICATION_LEASE_HANDLE")
-          else
-            jobs/scripts/r2_transfer.sh hydrate-market-for-daily
-          fi
+        run: jobs/scripts/r2_transfer.sh hydrate-market-for-daily
 
       - name: Apply fixed original receipts and common offline extraction
         id: source-integration
@@ -213,26 +156,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           ASOF: ${{ steps.pull.outputs.asof }}
-        run: |
-          if [[ "${EDINET_V43_CUTOVER:-false}" == true ]]; then
-            # The old native reader proves the exact incumbent, fixed originals
-            # and private scratch. The new one transforms and applies once.
-            umask 077
-            export R2_STOP_ON_REJECTION=1
-            printf '%s' "$EDINET_METRICS_ACCEPTANCE" > "$RUNNER_TEMP/edinet-metrics-acceptance.json"
-            cutover="$GITHUB_WORKSPACE/jobs/scripts/edinet_v43_cutover.py"
-            args=(--market "$GITHUB_WORKSPACE/stores/market/market.sqlite"
-              --runs "$GITHUB_WORKSPACE/stores/screening/runs.sqlite" --mirror "$GITHUB_WORKSPACE/stores"
-              --plan "$RUNNER_TEMP/integration/plan.json" --conditions "$RUNNER_TEMP/edinet-metrics-acceptance.json"
-              --old-release "$EDINET_V43_OLD_RELEASE" --old-release-sha256 "$EDINET_V43_OLD_MANIFEST"
-              --lease-handle "$RUNNER_TEMP/publication-lease-handle.json" --proof "$RUNNER_TEMP/edinet-v43-preflight.json"
-              --bucket baibai-stores)
-            (cd "$GITHUB_WORKSPACE/.cache/edinet-v42-cutover" && uv run --offline --no-sync python "$cutover" preflight "${args[@]}")
-            uv run python "$cutover" transform "${args[@]}"
-            uv run python "$cutover" apply "${args[@]}"
-          else
-            uv run python -m baibai_jobs.integration.sources apply --summary --asof "$ASOF" --directory "$RUNNER_TEMP/integration"
-          fi
+        run: uv run python -m baibai_jobs.integration.sources apply --summary --asof "$ASOF" --directory "$RUNNER_TEMP/integration"
 
       # Core publication owns one fixed market release and native economic selection.
       - name: Verify explicitly requested EDINET metric acceptance before core publication
@@ -315,7 +239,7 @@ jobs:
             --daily-mirror stores
       - name: Report retained economic source failures
         id: economic-check
-        if: ${{ always() && steps.economic-l1.outcome == 'success' && inputs.scope != 'edinet-v43-cutover' }}
+        if: ${{ always() && steps.economic-l1.outcome == 'success' }}
         run: uv run python -m baibai_jobs.integration.sources check --directory "$RUNNER_TEMP/economic-integration"
 
       - name: Report retained integration failures
