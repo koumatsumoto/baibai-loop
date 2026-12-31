@@ -8,6 +8,11 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from baibai_engine.data_collection.providers.jpx.discovery import (
+    FILING_DEADLINES_COLLECTION,
+    FILING_DEADLINES_RESOURCE,
+    FILING_DEADLINES_URL,
+)
 from baibai_engine.data_collection.providers.jpx.receipt_store import (
     open_receipts,
     validate_receipts,
@@ -21,6 +26,9 @@ from baibai_engine.machine_analysis.observations.disclosures.capital_policy impo
     CapitalPolicyError,
 )
 from baibai_engine.machine_analysis.observations.disclosures.delistings import DelistingSourceError
+from baibai_engine.machine_analysis.observations.disclosures.jpx_decode import (
+    parse_filing_deadline_extensions,
+)
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import JPXProviderError
 from baibai_engine.machine_analysis.observations.disclosures.jpx_rebuild import rebuild_jpx_snapshot
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
@@ -99,7 +107,9 @@ def export_handoff(
                     row[0]
                     for row in raw.execute(
                         "SELECT r.bundle_id FROM jpx_source_bundles r,jpx_source_bundles l "
-                        "WHERE l.bundle_id=? AND r.collection_name='regulation_reasons' "
+                        "WHERE l.bundle_id=? "
+                        "AND r.collection_name IN ('regulation_reasons',"
+                        "'filing_deadline_extensions') "
                         "AND r.started_at_utc=l.started_at_utc",
                         (bundle_id,),
                     )
@@ -125,6 +135,7 @@ def import_handoff(
         raise ValueError("invalid JPX handoff collection")
     if not bundle_ids:
         raise ValueError("JPX handoff requires an original bundle")
+    filing_deadline_ids: set[str] = set()
     with (
         closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as raw,
         closing(open_connection(target)) as conn,
@@ -138,11 +149,16 @@ def import_handoff(
             ).fetchone()
             if row is None or (
                 row[0] != collection
-                and not (collection == "regulations" and row[0] == "regulation_reasons")
+                and not (
+                    collection == "regulations"
+                    and row[0] in {"regulation_reasons", FILING_DEADLINES_COLLECTION}
+                )
             ):
                 raise ValueError("JPX handoff differs from the selected collection")
             if row[0] == collection:
                 scopes.add(row[1] if collection == "regulations" else "current")
+            elif row[0] == FILING_DEADLINES_COLLECTION:
+                filing_deadline_ids.add(bundle_id)
         if not scopes:
             raise ValueError("JPX handoff requires the parent collection")
         with conn:
@@ -222,13 +238,30 @@ def import_handoff(
             if candidates:
                 selected.append(candidates[0])
         # Rebuild already verifies and decompresses every selected bundle.
+        optional_incomplete: set[str] = set()
+        optional_invalid: set[str] = set()
         for bundle_id in bundle_ids:
             if bundle_id in selected:
                 continue
             try:
-                read_complete_bundle(conn, bundle_id)
+                original = read_complete_bundle(conn, bundle_id)
+                if bundle_id in filing_deadline_ids:
+                    if original.expected_resources != (
+                        (FILING_DEADLINES_RESOURCE, FILING_DEADLINES_URL),
+                    ):
+                        raise JPXProviderError("unexpected filing extension manifest")
+                    (receipt,) = original.responses
+                    response = receipt.response
+                    parse_filing_deadline_extensions(
+                        response.body, response.requested_url, response.content_type
+                    )
             except JPXBundleError:
-                incomplete.add(bundle_id)
+                if bundle_id in filing_deadline_ids:
+                    optional_incomplete.add(bundle_id)
+                else:
+                    incomplete.add(bundle_id)
+            except JPXProviderError:
+                optional_invalid.add(bundle_id)
     replayed, failed = [], []
     for bundle_id in selected:
         try:
@@ -246,6 +279,14 @@ def import_handoff(
             "replayed_bundles": replayed,
             "incomplete_bundles": [key for key in bundle_ids if key in incomplete],
             "projection_failures": failed,
+            **(
+                {
+                    "filing_deadline_extensions_incomplete": sorted(optional_incomplete),
+                    "filing_deadline_extensions_invalid": sorted(optional_invalid),
+                }
+                if filing_deadline_ids
+                else {}
+            ),
         },
         complete=not (incomplete or failed),
     )

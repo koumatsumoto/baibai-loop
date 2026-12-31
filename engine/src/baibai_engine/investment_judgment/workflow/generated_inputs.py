@@ -809,21 +809,26 @@ def _reported_cash_flow_notes(
 def _issuer_financial_reliability_role(
     issuer: GeneratedModel | None, *, subject: str
 ) -> dict[str, object] | None:
-    if (
-        issuer is None
-        or issuer.model_id != "market_context"
-        or issuer.subject != subject
-        or "special_caution_designation" not in issuer.payload
-    ):
+    if issuer is None or issuer.model_id != "market_context" or issuer.subject != subject:
+        return None
+    interpretations = {
+        "special_caution_designation": (
+            "特別注意銘柄の保存一覧を根拠に、当該開示の対象範囲・訂正・監査等を原典で確認する。"
+            "廃止・全数値の虚偽・売買の判断を示すものではない。"
+        ),
+        "filing_deadline_extensions": (
+            "取引所の保存一覧で当該報告書の提出期限延長を確認した。延長期限は提出実績ではなく、"
+            "最新決算・訂正・監査の状況を原典で確認する。数値の虚偽・売買の判断を示すものではない。"
+        ),
+    }
+    fields = [key for key in interpretations if key in issuer.payload]
+    if not fields:
         return None
     return {
         "subject": subject,
         "model_id": issuer.model_id,
-        "payload_fields": ["special_caution_designation"],
-        "interpretation": (
-            "特別注意銘柄の保存一覧を根拠に、当該開示の対象範囲・訂正・監査等を原典で確認する。"
-            "廃止・全数値の虚偽・売買の判断を示すものではない。"
-        ),
+        "payload_fields": fields,
+        "interpretation": "".join(interpretations[key] for key in fields),
     }
 
 
@@ -933,7 +938,13 @@ def evidence_notes(
     # selection-detail views carry the original market model separately.
     if isinstance(reliability := warnings.get("issuer_financial_reliability_observation"), dict):
         assert issuer_market_context is not None
-        reliability["observation"] = issuer_market_context.payload["special_caution_designation"]
+        fields = reliability["payload_fields"]
+        assert isinstance(fields, list)
+        reliability["observation"] = (
+            issuer_market_context.payload[fields[0]]
+            if len(fields) == 1
+            else {field: issuer_market_context.payload[field] for field in fields}
+        )
     values = model.payload.get("financial")
     if not isinstance(values, dict):
         return warnings

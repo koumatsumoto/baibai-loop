@@ -10,6 +10,9 @@ from pathlib import Path
 
 from baibai_engine.data_collection.providers.jpx.discovery import (
     EARNINGS_INDEX_URL,
+    FILING_DEADLINES_COLLECTION,
+    FILING_DEADLINES_RESOURCE,
+    FILING_DEADLINES_URL,
     REGULATION_URLS,
     earnings_urls,
 )
@@ -133,6 +136,34 @@ def _acquire_reasons(
     return {"expected": len(resources), "received": acquired, "reused": reused, "failed": failures}
 
 
+def _acquire_filing_deadlines(
+    conn: sqlite3.Connection,
+    client: JPXHTTP,
+    *,
+    asof: date,
+    started: datetime,
+    bundle_ids: list[str],
+) -> dict[str, object]:
+    # Do not make any of the four existing regulation sources depend on this page.
+    bundle = create_bundle(
+        conn,
+        FILING_DEADLINES_COLLECTION,
+        asof,
+        started,
+        ((FILING_DEADLINES_RESOURCE, FILING_DEADLINES_URL),),
+    )
+    bundle_ids.append(bundle)
+    try:
+        response = client.fetch(FILING_DEADLINES_URL)
+        retain_bundle_response(conn, bundle, FILING_DEADLINES_RESOURCE, response)
+        if response.content_type.split(";", 1)[0].strip().lower() != "text/html":
+            raise JPXAcquisitionError("JPX extension-list response is not HTML")
+        complete_bundle(conn, bundle)
+        return {"status": "received"}
+    except (JPXAcquisitionError, JPXBundleError) as error:
+        return {"status": "failed", "error": type(error).__name__}
+
+
 def acquire(
     source: str,
     asof: date,
@@ -195,6 +226,9 @@ def acquire(
                 supervision_status["supervision_reasons"] = report
                 if report["failed"]:
                     error = "JPXReasonAcquisitionError"
+                supervision_status[FILING_DEADLINES_COLLECTION] = _acquire_filing_deadlines(
+                    conn, client, asof=asof, started=started, bundle_ids=bundle_ids
+                )
             else:
                 complete_bundle(conn, bundle)
         except Exception as exc:

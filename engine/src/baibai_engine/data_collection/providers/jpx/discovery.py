@@ -11,6 +11,10 @@ from baibai_engine.data_collection.providers.jpx.models import JPXAcquisitionErr
 EARNINGS_INDEX_URL = (
     "https://www.jpx.co.jp/listing/event-schedules/financial-announcement/index.html"
 )
+# One independently received companion to the four existing regulation pages.
+FILING_DEADLINES_COLLECTION = "filing_deadline_extensions"
+FILING_DEADLINES_RESOURCE = "index"
+FILING_DEADLINES_URL = "https://www.jpx.co.jp/listing/others/extended/"
 REGULATION_URLS = {
     "特別注意銘柄": "https://www.jpx.co.jp/listing/measures/alert/index.html",
     "整理銘柄": "https://www.jpx.co.jp/listing/market-alerts/supervision/",

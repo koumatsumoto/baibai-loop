@@ -23,6 +23,7 @@ COLLECTION_NAMES = frozenset(
         "earnings_calendar",
         "regulations",
         "regulation_reasons",
+        "filing_deadline_extensions",
         "delistings",
         "capital_policy",
         "financial_statements",
