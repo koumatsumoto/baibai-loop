@@ -26,8 +26,8 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     read_lake_store_origin,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.publication import snapshot_write_cli
-from baibai_jobs.publication.snapshot_write_cli import _clear_independent_list_cache
+from baibai_jobs.publication import market_store, snapshot_write_cli
+from baibai_jobs.publication.market_store import clear_independent_list_cache
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -39,7 +39,7 @@ def test_empty_local_copy_needs_no_bucket_or_native_head(tmp_path, monkeypatch, 
     remote = Mock(side_effect=AssertionError("empty cache must not connect to R2"))
     monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", remote)
     release = SimpleNamespace(dataset_names=lambda: ("jquants.fin_summaries",))
-    _clear_independent_list_cache(
+    clear_independent_list_cache(
         release, path=database, mirror=tmp_path / "mirror", bucket=None, timed=False
     )
     assert database.exists() is existing
@@ -65,12 +65,12 @@ def test_nonempty_cache_requires_native_verification_only_when_release_omits_ori
     )
     mirror = tmp_path / "mirror"
     if legacy_release:
-        _clear_independent_list_cache(
+        clear_independent_list_cache(
             release, path=database, mirror=mirror, bucket=None, timed=False
         )
     else:
         with pytest.raises(ValueError, match="requires --bucket"):
-            _clear_independent_list_cache(
+            clear_independent_list_cache(
                 release, path=database, mirror=mirror, bucket=None, timed=False
             )
     assert database.read_bytes() == original
@@ -102,8 +102,8 @@ def test_native_cache_clear_uses_the_original_receipt_proof(tmp_path, monkeypatc
     with monkeypatch.context() as log_context:
         if mode == "broken-stderr":
             write = Mock(side_effect=OSError("diagnostic stream unavailable"))
-            log_context.setattr("baibai_jobs.publication.snapshot_write_cli.os.write", write)
-        _clear_independent_list_cache(
+            log_context.setattr("baibai_jobs.publication.market_store.os.write", write)
+        clear_independent_list_cache(
             SimpleNamespace(dataset_names=lambda: ()),
             path=database,
             mirror=tmp_path / "mirror",
@@ -171,7 +171,7 @@ def test_hydrate_installs_verified_native_cache_clear_only_with_the_release(
         )
 
     monkeypatch.setattr(snapshot_write_cli, "open_lake", open_fixture)
-    monkeypatch.setattr(snapshot_write_cli, "prefetching_hydration_cache", prefetch_fixture)
+    monkeypatch.setattr(market_store, "prefetching_hydration_cache", prefetch_fixture)
     monkeypatch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", lambda **_: native)
 
     current = []

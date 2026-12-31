@@ -34,7 +34,7 @@ from baibai_jobs.integration.external_assessment_ready import (
     available_ready,
     load_ready,
 )
-from baibai_jobs.publication import snapshot_write_cli
+from baibai_jobs.publication import market_store
 from baibai_jobs.publication.lease import LeaseError, verify_held
 from baibai_jobs.publication.lease import release as release_lease
 from baibai_jobs.publication.machine_current import read_machine_current
@@ -279,7 +279,7 @@ def test_native_post_cas_failed_ack_recovers_pending_only_from_fresh_compact_pai
     ) as pulled:
         store.get_keys.clear()
         with lake_session() as session:
-            loaded = snapshot_write_cli.hydrate_release(
+            loaded = market_store.hydrate_release(
                 session,
                 LakeObjectCache(root=fresh_mirror, source=f["source"]),
                 store=pulled.market,

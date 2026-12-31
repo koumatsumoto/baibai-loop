@@ -50,7 +50,7 @@ from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirror
 from baibai_engine.storage.snapshots.retained_rows import proof_path
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.publication import snapshot_write_cli
+from baibai_jobs.publication import market_store
 
 _AT = datetime(2026, 10, 31, 23, 59, tzinfo=UTC)
 
@@ -83,7 +83,7 @@ def selected_cli(native, tmp_path, monkeypatch):
         later, tmp_path, responses=(duplicate,), expected_additions=1, build_id="cli-actual-late"
     )
     store = native["store"]
-    monkeypatch.setattr(snapshot_write_cli, "LAKE_DATASETS", native["graph"]["catalog"])
+    monkeypatch.setattr(market_store, "LAKE_DATASETS", native["graph"]["catalog"])
     # Exercise the real native full hydration, then the real read-only CLI
     # using the exact graph & proof retained in its own mirror. Mock only the
     # remote transport with MemoryR2; no alternate receipt or projection owner.
@@ -92,7 +92,7 @@ def selected_cli(native, tmp_path, monkeypatch):
     mirror = tmp_path / "cli-native-mirror"
     store.get_keys.clear()
     with lake_session() as session:
-        report = snapshot_write_cli.hydrate_release(
+        report = market_store.hydrate_release(
             session,
             LakeObjectCache(root=mirror, source=_Source(store)),
             store=market,
@@ -336,7 +336,7 @@ def test_show_pins_historical_graph_when_current_has_advanced(selected_cli, tmp_
     pointer = f["store"].values[current_release_pointer_key()].body
     _header_db(market, prior).close()
     with lake_session() as session:
-        report = snapshot_write_cli.hydrate_release(
+        report = market_store.hydrate_release(
             session,
             LakeObjectCache(root=mirror, source=_Source(f["store"])),
             store=market,
@@ -371,7 +371,7 @@ def test_full_hydration_rejects_legacy_graph_and_native_requires_fixed_origin(
     native, tmp_path, monkeypatch
 ):
     graph = native["graph"]
-    monkeypatch.setattr(snapshot_write_cli, "LAKE_DATASETS", graph["catalog"])
+    monkeypatch.setattr(market_store, "LAKE_DATASETS", graph["catalog"])
     # Build an explicitly historical fixed raw-only graph; the current
     # production admission and hydrate must never accept it as a live Market.
     from tests.jobs.publication.test_receipt_object_set_lineage import legacy_raw_fixture
@@ -403,7 +403,7 @@ def test_full_hydration_rejects_legacy_graph_and_native_requires_fixed_origin(
         lake_session() as session,
         pytest.raises(EquityWebReceiptError, match="native receipt/header pair"),
     ):
-        snapshot_write_cli.hydrate_release(
+        market_store.hydrate_release(
             session, cache, store=destination, release=old, bucket=None, mode="full"
         )
     assert not destination.exists()
@@ -415,7 +415,7 @@ def test_full_hydration_rejects_legacy_graph_and_native_requires_fixed_origin(
     _header_db(wrong_origin, graph["old"]).close()
     before = sha256_file(wrong_origin)
     with lake_session() as session, pytest.raises(LakeHydrateError, match="partial hydration"):
-        snapshot_write_cli.hydrate_release(
+        market_store.hydrate_release(
             session, cache, store=wrong_origin, release=native["fixed"], bucket=None, mode="full"
         )
     assert sha256_file(wrong_origin) == before

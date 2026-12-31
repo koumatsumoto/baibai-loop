@@ -96,9 +96,9 @@ from baibai_jobs.publication.jpx_verification import (
 from baibai_jobs.publication.lease import _load_handle, verify_held
 from baibai_jobs.publication.machine_current import read_machine_current
 from baibai_jobs.publication.machine_origin import current_daily_run
-from baibai_jobs.publication.machine_pull import resolve_machine_lake
 from baibai_jobs.publication.receipt_set import ReceiptSetHandoff
 from baibai_jobs.publication.snapshot_publication import daily_external_readback_dir
+from baibai_jobs.publication.snapshot_release import resolve_machine_lake
 
 _NATIVE_EDINET_HANDOFF_SOURCES = frozenset({"edinet-list", "edinet-metrics", "edinet-facts"})
 

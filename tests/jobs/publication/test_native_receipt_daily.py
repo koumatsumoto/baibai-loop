@@ -78,7 +78,8 @@ from baibai_jobs.integration.external_assessments import verify_and_seal
 from baibai_jobs.integration.models import _project_company_models
 from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
-from baibai_jobs.publication import machine_pull, snapshot_release, snapshot_write_cli
+from baibai_jobs.publication import machine_pull, snapshot_release
+from baibai_jobs.publication import market_store as transfer_owner
 from baibai_jobs.publication import policy as snapshot_policy
 from baibai_jobs.publication import snapshot_publication as publisher
 from baibai_jobs.publication.datasets import (
@@ -89,8 +90,8 @@ from baibai_jobs.publication.machine_current import (
     finish_machine_retirement,
     publish_staged_machine,
 )
+from baibai_jobs.publication.market_store import prepare_market_transfer
 from baibai_jobs.publication.receipt_set import ReceiptSetHandoff
-from baibai_jobs.publication.snapshot_write_cli import prepare_market_transfer
 
 
 def _subset(policy, names):
@@ -285,7 +286,7 @@ def test_ordinary_native_daily_adopts_only_pending_sources(
         store.put_keys.clear()
         store.delete_keys.clear()
         with lake_session() as session:
-            proof = snapshot_write_cli.hydrate_release(
+            proof = transfer_owner.hydrate_release(
                 session,
                 LakeObjectCache(root=mirror, source=f["source"]),
                 store=market,
@@ -459,7 +460,7 @@ def test_genuine_empty_native_pair_accepts_first_original_without_legacy_owner(
         assert pulled.current == prior.current
         assert not {RAW.name, HEADER.name} & pulled.release.dataset_manifests.keys()
         with lake_session() as session:
-            report = snapshot_write_cli.hydrate_release(
+            report = transfer_owner.hydrate_release(
                 session,
                 LakeObjectCache(root=working, source=source),
                 store=pulled.market,

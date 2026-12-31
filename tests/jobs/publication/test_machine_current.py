@@ -58,7 +58,8 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 )
 from baibai_jobs.integration import models
 from baibai_jobs.publication import machine_current as machine
-from baibai_jobs.publication import machine_pull, snapshot_write_cli
+from baibai_jobs.publication import machine_pull
+from baibai_jobs.publication import market_store as transfer_owner
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.lease import LeaseError, _save_handle, acquire, release, verify_held
 from baibai_jobs.publication.machine_pull import pull_current_machine
@@ -882,7 +883,7 @@ def _patch_machine_pull_transport(monkeypatch, store):
     monkeypatch.setattr(machine_pull, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(machine_pull, "open_lake_source", open_local)
     monkeypatch.setattr(
-        snapshot_write_cli,
+        transfer_owner,
         "prefetching_hydration_cache",
         lambda cache, **_kwargs: nullcontext(cache),
     )

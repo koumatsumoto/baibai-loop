@@ -121,8 +121,8 @@ def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, mon
     )
     from baibai_jobs.publication import snapshot_publication as publication
     from baibai_jobs.publication.datasets import LAKE_DATASETS
+    from baibai_jobs.publication.market_store import hydrate_release, prepare_market_transfer
     from baibai_jobs.publication.policy import release_policy_for_profile
-    from baibai_jobs.publication.snapshot_write_cli import hydrate_release, prepare_market_transfer
 
     store, owner, cal, market, mirror = setup(tmp_path)
     prices = PriceL1(store, mirror / "price-native")

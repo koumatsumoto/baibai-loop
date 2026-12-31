@@ -239,8 +239,8 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
         resolve_release,
     )
     from baibai_jobs.publication.datasets import LAKE_DATASETS
+    from baibai_jobs.publication.market_store import hydrate_release
     from baibai_jobs.publication.policy import release_policy_for_profile
-    from baibai_jobs.publication.snapshot_write_cli import hydrate_release
 
     monkeypatch.setenv("BAIBAI_FINANCIAL_NATIVE", "false")
     names = (

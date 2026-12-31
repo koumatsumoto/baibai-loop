@@ -26,7 +26,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     read_lake_store_origin,
     write_lake_store_origin,
 )
-from baibai_jobs.publication import snapshot_write_cli
+from baibai_jobs.publication import market_store, snapshot_write_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_cli import main
@@ -197,7 +197,7 @@ def test_scoped_fill_skips_unrelated_bodies_and_keeps_native_cache(
         for item in partition.objects:
             (mirror / item.key).unlink()  # unavailable only in this disposable fixture mirror
     cache_clear = mocker.patch.object(
-        snapshot_write_cli, "_clear_independent_list_cache", side_effect=AssertionError("native")
+        market_store, "clear_independent_list_cache", side_effect=AssertionError("native")
     )
     materialized = []
     original = LakeObjectCache.materialize

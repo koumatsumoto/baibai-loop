@@ -45,6 +45,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 )
 from baibai_jobs.integration.price_native import model_input, rebuild_saved_input
 from baibai_jobs.publication import l1_price_export, snapshot_write_cli
+from baibai_jobs.publication import market_store as transfer_owner
 from baibai_jobs.publication import snapshot_publication as publication
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
@@ -448,7 +449,7 @@ def test_daily_hydrate_rebuilds_native_prices_but_explicit_hydrate_still_needs_o
 
     with closing(sqlite3.connect(transfer)) as conn, conn:
         write_lake_store_origin(conn, origin)
-    initial = snapshot_write_cli._daily_rebuilds_prices
+    initial = transfer_owner._daily_rebuilds_prices
 
     def raced(release, path):
         assert initial(release, path)
@@ -459,7 +460,7 @@ def test_daily_hydrate_rebuilds_native_prices_but_explicit_hydrate_still_needs_o
             )
         return True
 
-    monkeypatch.setattr(snapshot_write_cli, "_daily_rebuilds_prices", raced)
+    monkeypatch.setattr(transfer_owner, "_daily_rebuilds_prices", raced)
     assert fill("hydrate-for-daily") == 1
     with closing(sqlite3.connect(transfer)) as conn:
         assert conn.execute("SELECT close FROM jquants_daily_bars").fetchall() == [(17.0,)]
