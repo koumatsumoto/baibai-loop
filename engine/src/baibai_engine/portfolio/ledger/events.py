@@ -665,6 +665,7 @@ def replay_events_through(
 
     seen_actions: set[str] = set()
     seen_action_days: set[tuple[str, date]] = set()
+    converted_holdings: set[str] = set()
     for event in ordered_replay_events(events):
         if event.occurred_at > as_of:
             continue
@@ -694,6 +695,7 @@ def replay_events_through(
                     lot.converted = True
                 seen_actions.add(event.action_id)
                 seen_action_days.add(identity)
+                converted_holdings.add(event.ticker)
             case ReservationEvent():
                 if event.reservation_id in seen_reservations:
                     raise PortfolioLedgerError(
@@ -758,12 +760,12 @@ def replay_events_through(
                         raise PortfolioLedgerError(
                             f"expired release predates expires_at: {event.reservation_id}"
                         )
-                released = _yen_notional(
-                    reservation.remaining_quantity,
-                    reservation.price_guard_yen,
-                    field="released reservation notional",
-                )
                 if reservation.side == "buy":
+                    released = _yen_notional(
+                        reservation.remaining_quantity,
+                        reservation.price_guard_yen,
+                        field="released reservation notional",
+                    )
                     available_cash += released
                     reserved_cash -= released
                 del active[event.reservation_id]
@@ -843,9 +845,9 @@ def replay_events_through(
                         raise PortfolioLedgerError("sell execution exceeds ordered quantity")
                     if event.price_yen < reservation.price_guard_yen:
                         raise PortfolioLedgerError("sell execution below limit price")
-                if event.quantity % board_lot and not any(
-                    lot.converted for lot in lots[event.ticker]
-                ):
+                # A confirmed conversion applies to the continuous holding,
+                # not to which original FIFO lot remains after earlier sales.
+                if event.quantity % board_lot and event.ticker not in converted_holdings:
                     raise PortfolioLedgerError(
                         f"execution quantity must be a multiple of board_lot {board_lot}"
                     )
@@ -878,6 +880,8 @@ def replay_events_through(
                     execution_history.append(
                         ExecutionHistoryEntry(event, gross, tuple(purchase_lots))
                     )
+                if not lots[event.ticker]:
+                    converted_holdings.discard(event.ticker)
                 retire_classification_if_closed(event.ticker)
             case IncomeEvent():
                 available_cash += event.amount_yen
