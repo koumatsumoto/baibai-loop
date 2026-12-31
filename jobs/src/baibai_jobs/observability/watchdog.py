@@ -206,7 +206,9 @@ def parse_runs(payload: object, *, jp_daily: bool = False) -> tuple[WorkflowRun,
             continue
         created_at = _parse_instant(entry.get("created_at"), field="created_at")
         updated_at = _parse_instant(entry.get("updated_at"), field="updated_at")
-        status = str(entry.get("status", "unknown"))
+        status = entry.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise WatchdogInputError("run status must be a nonempty string")
         display_title = str(entry.get("display_title") or "")
         target = None
         actual = entry.get("batch_asof")
