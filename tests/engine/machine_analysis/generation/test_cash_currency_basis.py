@@ -251,20 +251,71 @@ def test_known_jpy_current_amount_survives_prior_usd_observation():
     assert "cfo" not in value.reported_jquants_cash_currency["raw_observations"]
 
 
-def test_shared_native_generation_uses_same_unqualified_cfo_source_in_growth():
+@pytest.mark.parametrize(
+    "mode", ["missing_prior_cash", "different_prior_cash", "missing_prior_cfo", "missing_prior"]
+)
+def test_usd_interim_keeps_current_q3_unqualified_without_prior_cash_pair(mode):
+    source = record()
+    rows = documents()
+    prior_key = "FY:2025-12-31"
+    prior = rows[prior_key]
+    if mode == "missing_prior":
+        del rows[prior_key]
+    else:
+        changes = {
+            "missing_prior_cash": {"cash_eq": None},
+            "different_prior_cash": {"cash_eq": 207707000001},
+            "missing_prior_cfo": {"cfo": None},
+        }[mode]
+        rows[prior_key] = replace(prior, **changes)
+    baseline = snapshot(rows.values(), replace(source, reported_cash_currency_contrast=None))
+    value = snapshot(rows.values(), source)
+    assert value == snapshot(reversed(tuple(rows.values())), source)
+    assert (baseline.cfo, baseline.cash_eq) == (566760000, 1695490000)
+    assert value.cfo is value.cash_eq is value.ocf_ttm is value.ocf_ttm_period is None
+    assert value.pcfr is value.ocf_yield is value.cash_to_market_cap is None
+    assert value.ttm_quality_pcfr is value.ttm_quality_ocf_yield is TTMQuality.UNAVAILABLE
+    evidence = value.reported_jquants_cash_currency
+    assert evidence["interim_witness"]["matched_unit"] == "USD"
+    assert evidence["prior_fy_witness"] is None
+    raw = evidence["raw_observations"]
+    assert (raw["cfo"]["raw_amount"], raw["cfo"]["edinet_matched_unit"]) == (566760000, None)
+    assert (raw["cash_eq"]["raw_amount"], raw["cash_eq"]["edinet_matched_unit"]) == (
+        1695490000,
+        None,
+    )
+    assert (value.market_cap, value.pbr, value.sales_ttm) == (
+        baseline.market_cap,
+        baseline.pbr,
+        baseline.sales_ttm,
+    )
+
+
+@pytest.mark.parametrize("mode", ["complete", "missing_prior_cash", "only_prior_usd"])
+def test_shared_native_generation_uses_same_unqualified_cfo_source_in_growth(mode):
     from baibai_engine.machine_analysis.generation.financial_models import (
         generate_financial_and_price_models,
     )
     from baibai_engine.machine_analysis.models.company_growth.models import (
+        CompanyGrowth,
         InputRelease,
         is_current_calculation_method,
     )
     from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+    from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
+        _growth_policy_inputs,
+    )
 
     source = record()
+    rows = documents()
+    if mode == "missing_prior_cash":
+        rows["FY:2025-12-31"] = replace(rows["FY:2025-12-31"], cash_eq=None)
+    elif mode == "only_prior_usd":
+        rows["FY:2025-12-31"] = replace(rows["FY:2025-12-31"], cfo=244035000, cash_eq=1326950000)
+        rows["2Q:2026-06-30"] = replace(rows["2Q:2026-06-30"], cash_eq=None)
     kwargs = dict(
         ticker="6269",
-        documents=tuple(documents().values()),
+        documents=tuple(rows.values()),
         adjusted_bars=(PriceBar(ASOF, 8512, 1000),),
         adjustment_events=(),
         trading_dates=(ASOF,),
@@ -279,12 +330,24 @@ def test_shared_native_generation_uses_same_unqualified_cfo_source_in_growth():
     )
     new = generate_financial_and_price_models(**kwargs, edinet=source)
     assert old[2] == new[2]
-    assert new[0].calculation_revision.endswith("-mixed-cash-currency-v1")
+    assert new[0].calculation_revision.endswith("-mixed-cash-currency-v2")
     before = old[1].payload
     after = new[1].payload
-    assert new[1].calculation_revision == old[1].calculation_revision + "-cash-currency-v1"
+    assert new[1].calculation_revision == old[1].calculation_revision + "-cash-currency-v2"
+    assert after["calculation_method"] == new[1].calculation_revision
+    assert "-mixed-cash-currency-" not in old[0].calculation_revision
+    assert is_current_calculation_method(old[1].calculation_revision)
     assert is_current_calculation_method(new[1].calculation_revision)
-    assert after["calculation_method"] == before["calculation_method"] + "-cash-currency-v1"
+    CompanyGrowth.model_validate(before)
+    CompanyGrowth.model_validate(after)
+    _growth_policy_inputs(before)
+    _growth_policy_inputs(after)
+    stale = {**after, "calculation_method": old[1].calculation_revision + "-cash-currency-v1"}
+    assert not is_current_calculation_method(stale["calculation_method"])
+    with pytest.raises(ValueError, match="unsupported company growth calculation method"):
+        CompanyGrowth.model_validate(stale)
+    with pytest.raises(ValueError, match="unsupported company growth calculation method"):
+        _growth_policy_inputs(stale)
     affected = {}
     for previous, current in zip(before["periods"], after["periods"], strict=True):
         for a, b in zip(previous["observations"], current["observations"], strict=True):
@@ -299,11 +362,35 @@ def test_shared_native_generation_uses_same_unqualified_cfo_source_in_growth():
                 )
             assert a == b
         assert previous == current
-    assert affected == {
+    expected = {
         "2025-09-30": (192710000, None, 192710000, "unconfirmed"),
         "2026-06-30": (645196000, None, 645196000, "USD"),
         "2026-09-30": (566760000, None, 566760000, "unconfirmed"),
     }
+    if mode == "missing_prior_cash":
+        del expected["2025-09-30"]
+    elif mode == "only_prior_usd":
+        expected = {
+            "2025-09-30": (192710000, None, 192710000, "unconfirmed"),
+            "2025-12-31": (244035000, None, 244035000, "USD"),
+        }
+    assert affected == expected
+    old_cfo_change = next(
+        c
+        for c in before["changes"]
+        if c["metric"] == "operating_cash_flow"
+        and c["to_end"] == "2026-09-30"
+        and c["measurement"] == "reported"
+    )
+    new_cfo_change = next(
+        c
+        for c in after["changes"]
+        if c["metric"] == "operating_cash_flow"
+        and c["to_end"] == "2026-09-30"
+        and c["measurement"] == "reported"
+    )
+    assert old_cfo_change["rate"] == pytest.approx(566760000 / 192710000 - 1)
+    assert new_cfo_change["rate"] is None
     for payload in (before, after):
         payload["changes"] = [c for c in payload["changes"] if c["metric"] != "operating_cash_flow"]
         payload.pop("calculation_method")

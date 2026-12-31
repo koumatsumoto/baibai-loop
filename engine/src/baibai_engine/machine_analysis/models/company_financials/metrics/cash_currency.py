@@ -71,19 +71,25 @@ class CashCurrencyBasis:
         unit = self.known_unit(row, field)
         if unit is not None:
             return unit != "JPY"
-        # Only the two explicitly witnessed fiscal years can contain ambiguous cash units.
-        # Exact JPY observations remain usable; older and future periods are not classified.
+        # A missing witness in the other fiscal year cannot undo this year's evidence.
+        # Exact JPY observations remain usable; unwitnessed periods are not classified.
+        fiscal_year = (row.period_start, row.fiscal_year_end)
         return bool(
-            self.interim_unit is not None
-            and self.prior_unit is not None
-            and row.ticker == self.record.ticker
+            row.ticker == self.record.ticker
             and accounting_standard(row) == "IFRS"
             and statement_basis(row) == "consolidated"
-            and (row.period_start, row.fiscal_year_end)
-            in {
-                (self.record.source_period_start, self.record.source_period_end),
-                (self.contrast.prior_fiscal_start, self.contrast.prior_fiscal_end),
-            }
+            and (
+                (
+                    self.interim_unit is not None
+                    and fiscal_year
+                    == (self.record.source_period_start, self.record.source_period_end)
+                )
+                or (
+                    self.prior_unit is not None
+                    and fiscal_year
+                    == (self.contrast.prior_fiscal_start, self.contrast.prior_fiscal_end)
+                )
+            )
             and row.period_start is not None
             and row.period_end is not None
             and row.fiscal_year_end is not None

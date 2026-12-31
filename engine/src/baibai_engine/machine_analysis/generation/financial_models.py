@@ -261,7 +261,7 @@ def generate_financial_and_price_models(
                 else ""
             )
             + (
-                "-mixed-cash-currency-v1" if financial.get("reported_jquants_cash_currency") else ""
+                "-mixed-cash-currency-v2" if financial.get("reported_jquants_cash_currency") else ""
             ),
             payload=normalize_json_object(
                 {
