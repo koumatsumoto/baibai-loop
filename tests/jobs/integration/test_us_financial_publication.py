@@ -85,6 +85,7 @@ def _financial_input(
     ppe_cash=(15, 3),
     annual_cash=False,
     preceding_cash=False,
+    short_annual_comparison=False,
 ):
     if previous is None:
         sample = sec_fixture._master()
@@ -261,7 +262,9 @@ def _financial_input(
         )
     if annual_cash:
         current = SecReportedDuration(date(2025, 10, 1), date(2026, 9, 30))
-        prior = SecReportedDuration(date(2024, 10, 1), date(2025, 9, 30))
+        prior = SecReportedDuration(
+            date(2024, 11 if short_annual_comparison else 10, 1), date(2025, 9, 30)
+        )
         for concept in concepts.values():
             for point in concept["units"]["USD"]:
                 span = current if point["end"] == current.end.isoformat() else prior
@@ -279,7 +282,7 @@ def _financial_input(
             replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest()),
             replace(filing.filing, form="10-K"),
             current,
-            prior,
+            None if short_annual_comparison else prior,
             SecPublicFilingObservation(
                 cik,
                 filing.filing.accession,

@@ -52,8 +52,11 @@ def _publish_fixture(tmp_path, monkeypatch, *, archived):
         tmp_path / "source.sqlite", daily_bars=(("1301", DAY, 100, 1000),), short_sale_reports=()
     )
     current = LAKE_DATASETS[METRICS]
-    # A synthetic obsolete wire is test-only; no production reader for it.
-    metrics = replace(current, contract_version=7, columns=current.columns[:-1])
+    # Synthetic old v7 and the immediate v8 predecessor; no production reader for either.
+    obsolete_fields = {
+        7: {"balance_sheet_date", "reported_cash_currency_contrast"},
+        8: {"reported_cash_currency_contrast"},
+    }
     catalog = {name: LAKE_DATASETS[name] for name in datasets}
     version = SQLITE_SCHEMA_VERSION
     with closing(sqlite3.connect(source)) as connection, connection:
@@ -70,13 +73,16 @@ def _publish_fixture(tmp_path, monkeypatch, *, archived):
             record_count=1,
         )
         if archived:
-            catalog[METRICS] = metrics
-            version -= 1
+            excluded = obsolete_fields[archived]
+            catalog[METRICS] = replace(
+                current,
+                contract_version=archived,
+                columns=tuple(column for column in current.columns if column.name not in excluded),
+            )
+            version = {7: 59, 8: 60}[archived]
             connection.execute(f"PRAGMA user_version={version}")
-            names = {column.name for column in metrics.columns}
-            for column in current.columns:
-                if column.name not in names:
-                    connection.execute(f'ALTER TABLE edinet_metrics DROP COLUMN "{column.name}"')
+            for name in sorted(excluded):
+                connection.execute(f'ALTER TABLE edinet_metrics DROP COLUMN "{name}"')
     mirror = tmp_path / "mirror"
     with monkeypatch.context() as exporter:
         exporter.setattr(writer, "SQLITE_SCHEMA_VERSION", version)
@@ -134,7 +140,7 @@ def _metrics(path):
         )
 
 
-@pytest.mark.parametrize("archived", [True, False], ids=["archived", "current"])
+@pytest.mark.parametrize("archived", [7, 8, None], ids=["archived-v7", "archived-v8", "current"])
 @pytest.mark.parametrize(
     ("mode", "transfer", "checks"),
     [
@@ -189,7 +195,7 @@ def test_implicit_market_requires_current_wire_before_mutation(
     if archived:
         assert result == 1
         assert output.out == ""
-        assert "this reader accepts only v8" in output.err
+        assert f"publishes contract v{archived}; this reader accepts only v9" in output.err
         assert target.read_bytes() == before
         assert working.read_bytes() == source_before
         assert reads == dict.fromkeys(keys, 1)
@@ -208,25 +214,28 @@ def test_implicit_market_requires_current_wire_before_mutation(
             assert working.read_bytes() == source_before
 
 
-def test_explicit_pin_cannot_restore_obsolete_derived_edinet_wire(tmp_path, monkeypatch, capsys):
-    mirror, pointer, manifests = _publish_fixture(tmp_path, monkeypatch, archived=True)
+@pytest.mark.parametrize("archived", [7, 8])
+def test_explicit_pin_cannot_restore_obsolete_derived_edinet_wire(
+    tmp_path, monkeypatch, capsys, archived
+):
+    mirror, pointer, manifests = _publish_fixture(tmp_path, monkeypatch, archived=archived)
     (mirror / current_release_pointer_key()).write_bytes(b"intentionally unreadable current")
     target = _target(tmp_path / "local-copy.sqlite", pointer)
     pin = _pinned(pointer)
     obj = manifests[METRICS].manifest.partitions[0].objects[0]
     before = target.read_bytes()
     assert _command("hydrate", mirror, target, *pin) == 1
-    assert "this reader accepts only v8" in capsys.readouterr().err
+    assert f"publishes contract v{archived}; this reader accepts only v9" in capsys.readouterr().err
     assert target.read_bytes() == before
     assert _command("dehydrate", mirror, target, *pin) == 1
-    assert "this reader accepts only v8" in capsys.readouterr().err
+    assert f"publishes contract v{archived}; this reader accepts only v9" in capsys.readouterr().err
     assert target.read_bytes() == before
     assert sha256_file(mirror / obj.key) == obj.sha256
     assert sha256_file(mirror / pointer.manifest_key) == pointer.manifest_sha256
 
 
 def test_portfolio_current_does_not_need_edinet_objects(tmp_path, monkeypatch, capsys):
-    mirror, pointer, manifests = _publish_fixture(tmp_path, monkeypatch, archived=False)
+    mirror, pointer, manifests = _publish_fixture(tmp_path, monkeypatch, archived=None)
     target = _target(tmp_path / "portfolio.sqlite", pointer)
     obj = manifests[METRICS].manifest.partitions[0].objects[0]
     (mirror / obj.key).unlink()
@@ -238,11 +247,12 @@ def test_portfolio_current_does_not_need_edinet_objects(tmp_path, monkeypatch, c
     assert _metrics(target) == (SQLITE_SCHEMA_VERSION, [])
 
 
+@pytest.mark.parametrize("archived", [7, 8])
 @pytest.mark.parametrize("portfolio_only", [False, True])
 def test_current_machine_pull_never_upgrades_an_archived_wire(
-    tmp_path, monkeypatch, portfolio_only
+    tmp_path, monkeypatch, portfolio_only, archived
 ):
-    mirror, pointer, _ = _publish_fixture(tmp_path, monkeypatch, archived=True)
+    mirror, pointer, _ = _publish_fixture(tmp_path, monkeypatch, archived=archived)
     market = tmp_path / "source.sqlite"
     with closing(sqlite3.connect(market)) as db, db:
         write_lake_store_origin(db, LakeStoreOrigin(pointer.release_id, pointer.manifest_sha256))
@@ -267,7 +277,9 @@ def test_current_machine_pull_never_upgrades_an_archived_wire(
     before = dict(store.values)
     work = tmp_path / "incoming"
     with (
-        pytest.raises(LakeReadError, match="this reader accepts only v8"),
+        pytest.raises(
+            LakeReadError, match=f"publishes contract v{archived}; this reader accepts only v9"
+        ),
         pull_current_machine(
             store, LocalMirrorSource(mirror), directory=work, portfolio_only=portfolio_only
         ),

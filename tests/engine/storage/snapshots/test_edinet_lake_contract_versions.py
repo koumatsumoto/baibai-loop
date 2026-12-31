@@ -10,6 +10,7 @@ from tests.helpers.edinet_csv_zip import csv_archive
 from tests.helpers.lake_policy import narrow_release_policy
 
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import (
+    decode_cash_currency_contrast,
     decode_ordinary_share_basis,
     decode_reported_cash_flow_evidence,
 )
@@ -52,13 +53,27 @@ SHARE_EVIDENCE = {
 }
 
 
-def test_current_v8_roundtrip_keeps_reported_cash_details_and_balance_date(tmp_path, monkeypatch):
+def test_current_v9_roundtrip_keeps_reported_cash_details_and_balance_date(tmp_path, monkeypatch):
     dataset = EDINET_METRICS
-    assert dataset.contract_version == 8
+    assert dataset.contract_version == 9
     narrow_release_policy(monkeypatch, datasets=(dataset.name,))
     policy = release_policy_for_profile("production")
     source = tmp_path / "current.sqlite"
     record, payload = _native_cash_evidence()
+    currency_source = Path(__file__).parents[3] / "fixtures/edinet/S100YUQZ-cash-currency.tsv"
+    currency = parse_csv_zip_metric_record(
+        ticker="6269",
+        doc_id="S100YUQZ",
+        doc_type_code="160",
+        content=csv_archive(currency_source.read_text(), encoding="utf-16-le"),
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 12, 31),
+        submit_datetime="2026-08-07 12:44",
+    )
+    assert currency.reported_cash_currency_contrast is not None
+    currency_payload = _metric_record_payload(
+        currency, extractor_revision=EDINET_METRIC_REVISION, source_document_revision="d" * 64
+    )
     assert (
         store_edinet_metrics(
             source,
@@ -83,13 +98,15 @@ def test_current_v8_roundtrip_keeps_reported_cash_details_and_balance_date(tmp_p
                     "extractor_revision": EDINET_METRIC_REVISION,
                 },
                 payload,
+                currency_payload,
             ],
         )
-        == 2
+        == 3
     )
     baseline = read_edinet_metric_baseline(source, NOW.date())
     assert baseline is not None
     assert baseline.rows["6466"].record == record
+    assert baseline.rows["6269"].record == currency
     assert baseline.rows["1826"].record.reported_cash_flow_evidence is None
     assert baseline.rows["1826"].record.balance_sheet_date == date(2026, 9, 30)
     mirror = tmp_path / "mirror"
@@ -102,7 +119,7 @@ def test_current_v8_roundtrip_keeps_reported_cash_details_and_balance_date(tmp_p
             created_at=NOW,
             build_id="current-edinet",
         )
-    assert exported.manifest.contract_version == 8
+    assert exported.manifest.contract_version == 9
     path, release = create_release(
         catalog={dataset.name: dataset},
         policy=policy,
@@ -159,6 +176,15 @@ def test_current_v8_roundtrip_keeps_reported_cash_details_and_balance_date(tmp_p
         assert connection.execute(
             "SELECT balance_sheet_date FROM edinet_metrics WHERE ticker='1826'"
         ).fetchone() == ("2026-09-30",)
+        (wire_currency,) = connection.execute(
+            "SELECT reported_cash_currency_contrast FROM edinet_metrics WHERE ticker='6269'"
+        ).fetchone()
+        assert (
+            decode_cash_currency_contrast(wire_currency) == currency.reported_cash_currency_contrast
+        )
+        assert connection.execute(
+            "SELECT reported_cash_currency_contrast FROM edinet_metrics WHERE ticker='1826'"
+        ).fetchone() == (None,)
 
 
 def _native_cash_evidence():

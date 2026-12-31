@@ -10,9 +10,10 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
-from math import isfinite
+from math import inf, isfinite
 from typing import Literal
 
 from baibai_engine.data_collection.providers.edinet.fields import issuer_code_in_report_qname
@@ -32,6 +33,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.share
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     CASH_MARGIN_SCOPE_UNCONFIRMED,
     REPORTED_DEBT_LOWER_BOUND,
+    EdinetCashCurrencyContrast,
     EdinetMetricRecord,
     balance_date_matches_filing,
 )
@@ -85,9 +87,7 @@ def parse_csv_zip_metric_record(
 
     sales = _single_metric(rows, _TAGS["sales"])
     if (
-        sales is None
-        and not _metric_values(rows, _TAGS["sales"])
-        and quality is TTMQuality.EXACT
+        quality is TTMQuality.EXACT
         and accounting_standard == "Japan GAAP"
         and period_start is not None
         and period_end is not None
@@ -97,16 +97,26 @@ def parse_csv_zip_metric_record(
             or (basis == "non_consolidated" and consolidation_dei == "false")
         )
     ):
-        sales = _annual_completed_service_sales(
-            statement_rows,
-            context=(
-                "CurrentYearDuration"
-                if basis == "consolidated"
-                else "CurrentYearDuration_NonConsolidatedMember"
-            ),
-            period_start=period_start,
-            period_end=period_end,
+        context = (
+            "CurrentYearDuration"
+            if basis == "consolidated"
+            else "CurrentYearDuration_NonConsolidatedMember"
         )
+        if sales is None and not _metric_values(rows, _TAGS["sales"]):
+            sales = _annual_completed_service_sales(
+                statement_rows, context=context, period_start=period_start, period_end=period_end
+            )
+        elif sales is not None:
+            operating_revenue = _annual_reported_operating_revenue(
+                statement_rows,
+                ticker=ticker,
+                context=context,
+                period_start=period_start,
+                period_end=period_end,
+                selected_sales=sales,
+            )
+            if operating_revenue is not None:
+                sales = operating_revenue
     ocf = _single_metric(rows, _TAGS["ocf"])
     operating_profit = _single_metric(rows, _TAGS["operating_profit"])
     cash = _single_metric(rows, _TAGS["cash"])
@@ -122,8 +132,7 @@ def parse_csv_zip_metric_record(
     )
     failures.extend(debt_failures)
     depreciation = _depreciation_metric(rows)
-    capex = _capex_metric(rows)
-    capex_abs = abs(capex) if capex is not None else None
+    capex_paid = _capex_metric(rows)
     annual = doc_type_code in {"120", "130"}
     interim = doc_type_code in {"160", "170"}
     if (
@@ -183,7 +192,7 @@ def parse_csv_zip_metric_record(
         if operating_profit is not None and depreciation is not None
         else None
     )
-    fcf = ocf - capex_abs if ocf is not None and capex_abs is not None else None
+    fcf = ocf - capex_paid if ocf is not None and capex_paid is not None else None
     net_cash = (
         cash - debt
         if cash is not None and debt is not None and REPORTED_DEBT_LOWER_BOUND not in debt_failures
@@ -195,7 +204,7 @@ def parse_csv_zip_metric_record(
         ("ocf", ocf),
         ("cash", cash),
         ("investment_securities", investment_securities),
-        ("capex", capex_abs),
+        ("capex", capex_paid),
     ):
         if value is None:
             failures.append(f"metric_unavailable:{name}")
@@ -216,7 +225,7 @@ def parse_csv_zip_metric_record(
         ttm_quality_pcfr=quality if ocf is not None else TTMQuality.UNAVAILABLE,
         operating_profit_ttm=operating_profit,
         depreciation_and_amortization_ttm=depreciation,
-        capex_ttm=capex_abs,
+        capex_ttm=capex_paid,
         ocf_receivables_cash_effect=details.get("ocf_receivables_cash_effect"),
         ocf_inventories_cash_effect=details.get("ocf_inventories_cash_effect"),
         ocf_payables_cash_effect=details.get("ocf_payables_cash_effect"),
@@ -282,6 +291,16 @@ def parse_csv_zip_metric_record(
             basis=basis,
             doc_type_code=doc_type_code,
         ),
+        reported_cash_currency_contrast=(
+            _reported_cash_currency_contrast(
+                native_rows, ticker, period_start, period_end, submit_datetime
+            )
+            if doc_type_code == "160"
+            and accounting_standard == "IFRS"
+            and consolidation_dei == "true"
+            and basis == "consolidated"
+            else None
+        ),
         balance_sheet_date=_reported_balance_date(
             native_rows,
             rows,
@@ -294,7 +313,7 @@ def parse_csv_zip_metric_record(
             debt=debt,
             securities=investment_securities,
         ),
-        capex_source="purchase_of_fixed_assets" if capex_abs is not None else None,
+        capex_source="purchase_of_fixed_assets" if capex_paid is not None else None,
         failure_reasons=tuple(dict.fromkeys(failures)),
     )
 
@@ -471,11 +490,13 @@ def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
         raise EDINETProviderError("zip_invalid") from exc
     with archive:
         rows: list[dict[str, str]] = []
-        for name in archive.namelist():
-            if not name.lower().endswith(".csv"):
+        for member in archive.infolist():
+            if not member.filename.lower().endswith(".csv"):
                 continue
-            with archive.open(name) as handle:
-                raw = handle.read()
+            try:
+                raw = archive.read(member)
+            except (EOFError, OSError, zipfile.BadZipFile, zlib.error) as exc:
+                raise EDINETProviderError("zip_invalid") from exc
             text = _decode_csv(raw)
             reader = csv.DictReader(io.StringIO(text), delimiter="\t")
             headers = ["".join(name.split()) for name in (reader.fieldnames or [])]
@@ -1087,15 +1108,25 @@ def _depreciation_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
     return depreciation + goodwill if depreciation is not None and goodwill is not None else None
 
 
+def equipment_cash_paid[Amount: (int, float)](amount: Amount | None) -> Amount | None:
+    """A reported acquisition outflow, not a positive reversal or receipt."""
+    if amount is None or not -inf < amount <= 0:
+        return None
+    return abs(amount)
+
+
 def _capex_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
     totals = _metric_values(rows, _TAGS["capex_total"])
     if totals:
         # A reported but unresolved total is not an absent total. Do not hide
         # conflicting, missing or non-JPY source values behind component sums.
-        return next(iter(totals.values()))
-    tangible = _single_metric(rows, _TAGS["capex_tangible"])
-    intangible = _single_metric(rows, _TAGS["capex_intangible"])
-    return tangible + intangible if tangible is not None and intangible is not None else None
+        return equipment_cash_paid(next(iter(totals.values())))
+    tangible = equipment_cash_paid(_single_metric(rows, _TAGS["capex_tangible"]))
+    intangible = equipment_cash_paid(_single_metric(rows, _TAGS["capex_intangible"]))
+    if tangible is None or intangible is None:
+        return None
+    combined = tangible + intangible
+    return combined if isfinite(combined) else None
 
 
 def _operating_cash_details(
@@ -1127,8 +1158,8 @@ def _capex_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]
     ppe = _single_metric(rows, _TAGS["capex_tangible"])
     intangible = _single_metric(rows, _TAGS["capex_intangible"])
     return {
-        "capex_ppe_reported": abs(ppe) if ppe is not None else None,
-        "capex_intangible_reported": abs(intangible) if intangible is not None else None,
+        "capex_ppe_reported": equipment_cash_paid(ppe),
+        "capex_intangible_reported": equipment_cash_paid(intangible),
     }
 
 
@@ -1183,6 +1214,27 @@ def exact_jpy_amounts[CashAmount: (int, float)](
     return result
 
 
+def _annual_fiscal_period_matches(
+    rows: Sequence[Mapping[str, str]], period_start: date, period_end: date
+) -> bool:
+    return all(
+        reported_dei_value(rows, name) == value
+        for name, value in (
+            ("CurrentFiscalYearStartDate", period_start.isoformat()),
+            ("CurrentFiscalYearEndDate", period_end.isoformat()),
+            ("CurrentPeriodEndDate", period_end.isoformat()),
+        )
+    )
+
+
+def _positive_integer_yen(raw: str | None) -> int | None:
+    text = csv_amount_text(raw)
+    if not 1 <= len(text) <= 16 or not text.isascii() or not text.isdecimal():
+        return None
+    value = int(text)
+    return value if 0 < value <= 2**53 else None
+
+
 def _annual_completed_service_sales(
     rows: Sequence[Mapping[str, str]],
     *,
@@ -1196,28 +1248,69 @@ def _annual_completed_service_sales(
     equivalent. The caller already established the annual statement and excludes
     even unresolved existing sales concepts. No general contract subtotal alias.
     """
-    if any(
-        reported_dei_value(rows, name) != value
-        for name, value in (
-            ("CurrentFiscalYearStartDate", period_start.isoformat()),
-            ("CurrentFiscalYearEndDate", period_end.isoformat()),
-            ("CurrentPeriodEndDate", period_end.isoformat()),
-        )
-    ):
+    if not _annual_fiscal_period_matches(rows, period_start, period_end):
         return None
-
-    def positive_integer_yen(raw: str | None) -> int | None:
-        text = csv_amount_text(raw)
-        if not 1 <= len(text) <= 16 or not text.isascii() or not text.isdecimal():
-            return None
-        value = int(text)
-        return value if 0 < value <= 2**53 else None
 
     completed = "jppfs_cor:ContractsCompletedRevOA"
     summary = "jpcrp_cor:NetSalesSummaryOfBusinessResults"
-    values = exact_jpy_amounts(rows, (completed, summary), context, positive_integer_yen)
+    values = exact_jpy_amounts(rows, (completed, summary), context, _positive_integer_yen)
     amount = values.get(completed)
     return float(amount) if amount is not None and amount == values.get(summary) else None
+
+
+def _annual_reported_operating_revenue(
+    rows: Sequence[Mapping[str, str]],
+    *,
+    ticker: str,
+    context: str,
+    period_start: date,
+    period_end: date,
+    selected_sales: float,
+) -> float | None:
+    """Use a proved reported operating-revenue total, not a constructed sum.
+
+    Some Japanese annual statements explicitly report NetSales as only one
+    operating-revenue component. The same-statement total and statutory
+    summary must agree exactly. A separately reported secondary revenue
+    distinguishes this case from an unrelated/overlapping sales alias.
+    """
+    if not 0 < selected_sales <= 2**53:
+        return None
+    sales = "jppfs_cor:NetSales"
+    total = "jppfs_cor:OperatingRevenue1"
+    summary = "jpcrp_cor:OperatingRevenue1SummaryOfBusinessResults"
+    secondary = ("jppfs_cor:OtherOperatingRevenue1RevOA", "jppfs_cor:OperatingRevenue2")
+    concepts = (sales, total, summary, *secondary)
+    # Normal filings without this specific total need no extra DEI scans.
+    present = {
+        element
+        for row in rows
+        if _row_context(row) == context and (element := _row_element(row)) in concepts
+    }
+    secondary_present = present.intersection(secondary)
+    if (
+        not {sales, total, summary} <= present
+        or len(secondary_present) != 1
+        or reported_dei_value(rows, "SecurityCode") != ticker + "0"
+        or reported_dei_value(rows, "TypeOfCurrentPeriod") != "FY"
+        or not _annual_fiscal_period_matches(rows, period_start, period_end)
+    ):
+        return None
+    values = exact_jpy_amounts(rows, concepts, context, _positive_integer_yen)
+    direct_sales, direct_total = values.get(sales), values.get(total)
+    other = values.get(next(iter(secondary_present)))
+    if (
+        direct_sales is None
+        or direct_sales != selected_sales
+        or direct_total is None
+        or direct_total <= direct_sales
+        or values.get(summary) != direct_total
+        or other is None
+    ):
+        return None
+    # Totals can be reported at independently rounded precision. Neither the
+    # visible components nor a tolerance-based equivalence derive this amount.
+    return float(direct_total)
 
 
 def _reported_cash_flow_evidence(
@@ -1251,3 +1344,125 @@ def _reported_cash_flow_evidence(
             if isfinite(value)
         )
     )
+
+
+def _reported_cash_currency_contrast(
+    rows: Sequence[Mapping[str, str]],
+    ticker: str,
+    period_start: date | None,
+    period_end: date | None,
+    submit_datetime: str | None,
+) -> EdinetCashCurrencyContrast | None:
+    """An exact mixed-unit source, not a general non-JPY statement parser."""
+    ocf_main = "jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS"
+    if not any(
+        row.get("要素ID") == ocf_main
+        and row.get("コンテキストID") == "InterimDuration"
+        and row.get("ユニットID") == "USD"
+        for row in rows
+    ):
+        return None
+
+    def dei(name: str) -> str | None:
+        return reported_dei_value(rows, name)
+
+    if (
+        dei("SecurityCode") != ticker + "0"
+        or not dei("EDINETCode")
+        or dei("AccountingStandards") != "IFRS"
+        or dei("WhetherConsolidatedFinancialStatementsArePrepared") != "true"
+        or dei("TypeOfCurrentPeriod") != "HY"
+        or any(
+            dei(flag) != "false"
+            for flag in ("AmendmentFlag", "ReportAmendmentFlag", "XBRLAmendmentFlag")
+        )
+        or not period_start
+        or not period_end
+        or dei("CurrentFiscalYearStartDate") != period_start.isoformat()
+        or dei("CurrentFiscalYearEndDate") != period_end.isoformat()
+    ):
+        return None
+
+    def dei_date(name: str) -> date | None:
+        raw = dei(name)
+        try:
+            value = date.fromisoformat(raw or "")
+        except ValueError:
+            return None
+        return value if value.isoformat() == raw else None
+
+    interim = dei_date("CurrentPeriodEndDate")
+    prior_start = dei_date("PreviousFiscalYearStartDate")
+    prior_end = dei_date("PreviousFiscalYearEndDate")
+    if (
+        interim is None
+        or prior_start is None
+        or prior_end is None
+        or not prior_start < prior_end == period_start - timedelta(days=1)
+        or not balance_date_matches_filing(
+            interim, "160", period_start, period_end, submit_datetime
+        )
+    ):
+        return None
+
+    # Only explicit literal cell amounts, not a magnitude-based currency inference.
+    def exact(concept: str, context: str, units: tuple[str, ...]) -> dict[str, int] | None:
+        found: dict[str, int] = {}
+        for row in rows:
+            if row.get("要素ID") != concept or row.get("コンテキストID") != context:
+                continue
+            unit, raw = row.get("ユニットID"), row.get("値")
+            if (
+                not unit
+                or unit not in units
+                or not raw
+                or not raw.isascii()
+                or len(raw) > 17
+                or not (raw[1:] if raw[0] in "+-" else raw).isdigit()
+            ):
+                return None
+            amount = int(raw)
+            if abs(amount) > 2**53 or (unit in found and found[unit] != amount):
+                return None
+            found[unit] = amount
+        return found if set(found) == set(units) else None
+
+    cash_main = "jpigp_cor:CashAndCashEquivalentsIFRS"
+    ocf_summary = "jpcrp_cor:CashFlowsFromUsedInOperatingActivitiesIFRSSummaryOfBusinessResults"
+    cash_summary = "jpcrp_cor:CashAndCashEquivalentsIFRSSummaryOfBusinessResults"
+    main_ocf = exact(ocf_main, "InterimDuration", ("USD",))
+    main_cash = exact(cash_main, "InterimInstant", ("USD",))
+    main_prior_cash = exact(cash_main, "Prior1YearInstant", ("USD",))
+    interim_ocf = exact(ocf_summary, "InterimDuration", ("USD", "JPY"))
+    interim_cash = exact(cash_summary, "InterimInstant", ("USD", "JPY"))
+    prior_ocf = exact(ocf_summary, "Prior1YearDuration", ("USD", "JPY"))
+    prior_cash = exact(cash_summary, "Prior1YearInstant", ("USD", "JPY"))
+    if (
+        main_ocf is None
+        or main_cash is None
+        or main_prior_cash is None
+        or interim_ocf is None
+        or interim_cash is None
+        or prior_ocf is None
+        or prior_cash is None
+        or main_ocf["USD"] != interim_ocf["USD"]
+        or main_cash["USD"] != interim_cash["USD"]
+        or main_prior_cash["USD"] != prior_cash["USD"]
+    ):
+        return None
+    try:
+        return EdinetCashCurrencyContrast(
+            interim_end=interim,
+            prior_fiscal_start=prior_start,
+            prior_fiscal_end=prior_end,
+            interim_cfo_usd=interim_ocf["USD"],
+            interim_cfo_jpy=interim_ocf["JPY"],
+            interim_cash_eq_usd=interim_cash["USD"],
+            interim_cash_eq_jpy=interim_cash["JPY"],
+            prior_fy_cfo_usd=prior_ocf["USD"],
+            prior_fy_cfo_jpy=prior_ocf["JPY"],
+            prior_fy_cash_eq_usd=prior_cash["USD"],
+            prior_fy_cash_eq_jpy=prior_cash["JPY"],
+        )
+    except ValueError:
+        return None

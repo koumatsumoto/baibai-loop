@@ -19,6 +19,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
     canonical_cash_evidence,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCashCurrencyContrast,
     EdinetMetricRecord,
     EdinetOrdinaryShareEvidence,
 )
@@ -82,6 +83,9 @@ def normalize_metric_record(record: Mapping[str, Any]) -> EdinetMetricRecord:
             record.get("reported_cash_flow_evidence")
         ),
         balance_sheet_date=decode_balance_sheet_date(record.get("balance_sheet_date")),
+        reported_cash_currency_contrast=decode_cash_currency_contrast(
+            record.get("reported_cash_currency_contrast")
+        ),
     )
 
 
@@ -100,6 +104,19 @@ _ORDINARY_SHARE_BASIS: TypeAdapter[EdinetOrdinaryShareEvidence] = TypeAdapter(
     EdinetOrdinaryShareEvidence
 )
 _CASH_FLOW_EVIDENCE = TypeAdapter(tuple[EdinetReportedCashFact, ...])
+_CASH_CURRENCY_CONTRAST = TypeAdapter(EdinetCashCurrencyContrast)
+
+
+def decode_cash_currency_contrast(value: Any) -> EdinetCashCurrencyContrast | None:
+    if value is None:
+        return None
+    return _CASH_CURRENCY_CONTRAST.validate_json(
+        value if isinstance(value, str) else json.dumps(value)
+    )
+
+
+def encode_cash_currency_contrast(value: EdinetCashCurrencyContrast) -> dict[str, Any]:
+    return cast(dict[str, Any], _CASH_CURRENCY_CONTRAST.dump_python(value, mode="json"))
 
 
 def decode_reported_cash_flow_evidence(value: Any) -> tuple[EdinetReportedCashFact, ...] | None:

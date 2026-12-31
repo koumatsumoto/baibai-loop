@@ -59,7 +59,7 @@ _METRIC_SELECT = (
     "financing_lease_repayments_cash_effect, "
     "financing_noncontrolling_dividends_cash_effect, reported_ordinary_share_basis, "
     "ocf_unearned_revenue_cash_effect, ocf_construction_advances_cash_effect, "
-    "reported_cash_flow_evidence, balance_sheet_date"
+    "reported_cash_flow_evidence, balance_sheet_date, reported_cash_currency_contrast"
 )
 
 
@@ -195,6 +195,7 @@ def _validate_deferred_coverage(
             or record.reported_ordinary_share_basis is not None
             or record.reported_cash_flow_evidence is not None
             or record.balance_sheet_date is not None
+            or record.reported_cash_currency_contrast is not None
             or any(isinstance(value, int | float) for value in asdict(record).values())
         ):
             raise EDINETMetricBaselineError(f"invalid deferred EDINET metric row for {key}")
