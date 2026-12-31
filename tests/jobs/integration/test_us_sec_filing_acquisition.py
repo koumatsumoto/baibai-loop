@@ -1033,9 +1033,7 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
 
     # Reopen the real existing reader using only the producer's persisted originals.
     calls = wire.starts[:]
-    replayed = read_fixed_us_sec_financial(
-        store, target, cutoff=wire.clock, previous_reference=None
-    )
+    replayed = read_fixed_us_sec_financial(store, target, cutoff=wire.clock)
     assert replayed is not None
     observations = replayed.sec.by_issuer[_CIK]
     assert observations.periodic_period_end == date(2026, 9, 30)
@@ -1058,7 +1056,6 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
             store,
             target,
             cutoff=originals[_FY].index.received_at - timedelta(microseconds=1),
-            previous_reference=None,
         )
         is None
     )
@@ -1126,12 +1123,7 @@ def test_no_older_year_is_substituted_for_an_unusable_nearest_year(target, block
     assert result.outcomes == {(_CIK, _ACC_A): "ready"}  # This is raw acquisition only.
     assert set(result.checkpoint.checkpoint.issuers[_CIK].filings) == {_ACC_A}
     assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 2
-    assert (
-        read_fixed_us_sec_financial(
-            store, target, cutoff=target.price_close_at, previous_reference=None
-        )
-        is None
-    )
+    assert read_fixed_us_sec_financial(store, target, cutoff=target.price_close_at) is None
 
 
 def test_two_pending_quarters_share_one_bridge_for_the_newest_reporting_period(target):
