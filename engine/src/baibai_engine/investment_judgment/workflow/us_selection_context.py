@@ -914,7 +914,27 @@ def _reported_annual_cash_detail(
     ):
         return None
     reported = _reported_revenue(revenue.current, period, source=source)
-    if reported is None or not isinstance(amount := reported["revenue_usd"], int) or amount <= 0:
+    if reported is None:
+        # A known missing or unresolved revenue definition cannot establish a
+        # sales margin, but it need not discard the independent same-filing cash
+        # and equipment payments. Contradictory source identities still fail.
+        if isinstance(revenue.current, SecRevenueAmbiguity):
+            if len(revenue.current.candidates) < 2 or any(
+                _reported_revenue(candidate, period, source=source) is None
+                for candidate in revenue.current.candidates
+            ):
+                return None
+            reason: str = revenue.current.reason
+        elif revenue.current in ("no_fact_for_scope", "unmapped_concept_or_unit"):
+            reason = revenue.current
+        else:
+            return None
+        reported = {
+            "revenue_usd": None,
+            "revenue_concept": None,
+            "revenue_unavailable_reason": reason,
+        }
+    elif not isinstance(amount := reported["revenue_usd"], int) or amount <= 0:
         return None
     kind, concept, interpretation = _CASH_PAYMENT_ROLES[0]
     detail = _reported_cash_payment_note(
