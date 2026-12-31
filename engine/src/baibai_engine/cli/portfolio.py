@@ -282,9 +282,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     if args.command == "event-draft":
         return _run_event_draft(args, now=now)
     if args.command == "override-draft":
-        return _run_override_draft(args)
+        return _run_override_draft(args, now=now)
     if args.command == "meta-draft":
-        return _run_meta_draft(args)
+        return _run_meta_draft(args, now=now)
     raise AssertionError(f"unreachable command: {args.command!r}")
 
 
@@ -330,7 +330,7 @@ def _run_event_draft(args: argparse.Namespace, *, now: datetime | None) -> int:
     return 0
 
 
-def _run_override_draft(args: argparse.Namespace) -> int:
+def _run_override_draft(args: argparse.Namespace, *, now: datetime | None) -> int:
     try:
         override = HumanOverride.model_validate(
             {
@@ -343,7 +343,7 @@ def _run_override_draft(args: argparse.Namespace) -> int:
                 "expires_at": args.expires_at.isoformat(),
             }
         )
-        draft = build_override_draft(LedgerStoreService(args.db), override)
+        draft = build_override_draft(LedgerStoreService(args.db), override, now=now)
         write_draft(args.out, draft)
     except (OSError, ValueError, LedgerConflictError, PortfolioLedgerError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -356,7 +356,7 @@ def _run_override_draft(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_meta_draft(args: argparse.Namespace) -> int:
+def _run_meta_draft(args: argparse.Namespace, *, now: datetime | None) -> int:
     if (args.estimated_exit_tax_rate_bps is None) != (args.estimated_exit_tax_basis is None):
         print("error: exit tax rate and basis must be specified together", file=sys.stderr)
         return 2
@@ -366,6 +366,7 @@ def _run_meta_draft(args: argparse.Namespace) -> int:
             as_of=args.as_of,
             estimated_exit_tax_rate_bps=args.estimated_exit_tax_rate_bps,
             estimated_exit_tax_basis=args.estimated_exit_tax_basis,
+            now=now,
         )
         write_draft(args.out, draft)
     except (OSError, ValueError, LedgerConflictError, PortfolioLedgerError) as error:
