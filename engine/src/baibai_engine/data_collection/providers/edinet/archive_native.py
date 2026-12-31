@@ -8,7 +8,8 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,7 @@ from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
 from baibai_engine.storage.filesystem import write_bytes_atomic
 from baibai_engine.storage.json import canonical_json, write_json_atomic
 from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
@@ -198,6 +200,10 @@ class FixedEdinetArchives:
         return self._head.acquisition_scope.scope()
 
     @property
+    def allows_read_ahead(self) -> bool:
+        return isinstance(self._store, Boto3R2Store) and self._store.allows_read_ahead
+
+    @property
     def archive_keys(self) -> frozenset[tuple[str, int]]:
         return frozenset(self._entries)
 
@@ -231,6 +237,49 @@ class FixedEdinetArchives:
 
     def read_xbrl_zip(self, doc_id: str) -> bytes:
         return self.read_archive(doc_id, 1)
+
+
+def read_archive_batches[Result](
+    archives: FixedEdinetArchives,
+    doc_ids: Iterable[str],
+    *,
+    source_type: int,
+    read: Callable[[str], Result],
+) -> Generator[tuple[tuple[str, Result], ...]]:
+    """Admit fixed retained bodies in the existing bounded EDINET read groups.
+
+    The caller owns error handling and chooses whether the request scope permits
+    overlap. Each group is joined before it is consumed or a new one is admitted.
+    """
+    with ThreadPoolExecutor(max_workers=4) as workers:
+
+        def read_batch(batch: list[str]) -> tuple[tuple[str, Result], ...]:
+            return tuple(zip(batch, workers.map(read, batch), strict=True))
+
+        batch: list[str] = []
+        size = 0
+        first = True
+        retained = archives.archive_keys
+        for doc_id in doc_ids:
+            if (doc_id, source_type) not in retained:
+                continue
+            metadata = archives.metadata(doc_id, source_type)
+            assert metadata is not None
+            if first:
+                # Initialize the store's reusable client and preserve the initial
+                # failure boundary before admitting any concurrent reads.
+                yield ((doc_id, read(doc_id)),)
+                first = False
+                continue
+            # Bound declared retained bodies, not network wire traffic. A larger
+            # single ZIP keeps the existing exact reader's validation path.
+            if batch and (len(batch) == 4 or size + metadata.size > 32 * 1024**2):
+                yield read_batch(batch)
+                batch, size = [], 0
+            batch.append(doc_id)
+            size += metadata.size
+        if batch:
+            yield read_batch(batch)
 
 
 class EdinetArchiveL1:
