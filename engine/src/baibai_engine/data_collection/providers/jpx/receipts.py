@@ -7,7 +7,7 @@ import json
 import sqlite3
 import uuid
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import cast
@@ -206,38 +206,76 @@ def _read_bundle(conn: sqlite3.Connection, bundle_id: str) -> JPXSourceBundle:
     ).fetchone()
     if row is None:
         raise JPXBundleError(f"JPX bundle is not retained: {bundle_id}")
+
+    def responses() -> Iterator[Sequence[object]]:
+        yield from conn.execute(
+            "SELECT bundle_id, resource_name, requested_url, received_at_utc, received_on, "
+            "content_type, body_gzip FROM jpx_source_responses WHERE bundle_id = ?",
+            (bundle_id,),
+        ).fetchall()
+
+    return decode_retained_bundle(bundle_id, row, responses())
+
+
+def decode_retained_bundle(
+    bundle_id: str,
+    header: Sequence[object],
+    response_rows: Iterable[Sequence[object]],
+) -> JPXSourceBundle:
+    """Validate the same physical native rows from SQLite or a fixed Lake bundle."""
+    row = header
     try:
+        if len(row) != 7 or row[0] != bundle_id:
+            raise JPXBundleError("invalid JPX bundle header identity")
         if row[1] not in COLLECTION_NAMES:
             raise JPXBundleError("invalid JPX collection")
-        asof_date = date.fromisoformat(row[2])
-        started_at = _require_utc(datetime.fromisoformat(row[3]), "bundle start")
+        asof_date = date.fromisoformat(cast(str, row[2]))
+        started_at = _require_utc(datetime.fromisoformat(cast(str, row[3])), "bundle start")
         if row[4] != started_at.date().isoformat():
             raise JPXBundleError("JPX bundle start day differs from UTC timestamp")
-        expected = _decode_manifest(row[5])
+        expected = _decode_manifest(cast(str | None, row[5]))
         completed_at = (
-            _require_utc(datetime.fromisoformat(row[6]), "bundle completion")
+            _require_utc(datetime.fromisoformat(cast(str, row[6])), "bundle completion")
             if row[6] is not None
             else None
         )
-        rows = conn.execute(
-            "SELECT resource_name, requested_url, received_at_utc, received_on, "
-            "content_type, body_gzip FROM jpx_source_responses "
-            "WHERE bundle_id = ? ORDER BY resource_name",
-            (bundle_id,),
-        ).fetchall()
+        # Fixed Lake response rows need the same identity and uniqueness guard
+        # as the native SQLite primary key. Reject these before decoding bodies.
+        rows = tuple(response_rows)
+        names: set[str] = set()
+        for response in rows:
+            if len(response) != 7 or response[0] != bundle_id:
+                raise JPXBundleError("invalid JPX response bundle identity")
+            name = response[1]
+            if not isinstance(name, str) or not name:
+                raise JPXBundleError("invalid JPX resource name")
+            if name in names:
+                raise JPXBundleError("duplicate JPX resource name")
+            names.add(name)
         responses: list[JPXBundleReceipt] = []
-        for resource_name, url, received_text, received_on, content_type, body_gzip in rows:
+        # The SQLite owner previously read ORDER BY resource_name. Preserve it
+        # across differently ordered retained response partitions too.
+        for (
+            _,
+            resource_name,
+            raw_url,
+            received_text,
+            received_on,
+            content_type,
+            body_gzip,
+        ) in sorted(rows, key=lambda item: cast(str, item[1])):
+            url = cast(str, raw_url)
             _require_jpx_url(url)
-            received_at = _require_utc(datetime.fromisoformat(received_text), "response capture")
+            received_at = _require_utc(
+                datetime.fromisoformat(cast(str, received_text)), "response capture"
+            )
             if received_at < started_at or received_on != received_at.date().isoformat():
                 raise JPXBundleError("JPX response capture day or order is invalid")
-            if not isinstance(resource_name, str) or not resource_name:
-                raise JPXBundleError("invalid JPX resource name")
             if not isinstance(content_type, str) or not isinstance(body_gzip, bytes):
                 raise JPXBundleError("invalid JPX response payload")
             responses.append(
                 JPXBundleReceipt(
-                    resource_name,
+                    cast(str, resource_name),
                     JPXResponse(url, received_at, content_type, gzip.decompress(body_gzip)),
                 )
             )
@@ -275,7 +313,7 @@ def read_complete_bundle(conn: sqlite3.Connection, bundle_id: str) -> JPXSourceB
     bundle = read_bundle(conn, bundle_id)
     if bundle.completed_at is None:
         raise JPXBundleError("JPX bundle is incomplete")
-    _require_exact_membership(bundle)
+    # decode_retained_bundle already verifies exact membership for a completed bundle.
     return bundle
 
 

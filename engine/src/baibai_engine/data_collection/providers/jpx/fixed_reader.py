@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
 from datetime import date, datetime, timedelta
 from typing import cast
 
 import duckdb
 
-from baibai_engine.data_collection.providers.jpx.contract import JPX_SOURCE_BUNDLES_DDL
 from baibai_engine.data_collection.providers.jpx.receipts import (
     JPXBundleError,
     JPXSourceBundle,
     _decode_manifest,
-    read_complete_bundle,
+    decode_retained_bundle,
 )
 from baibai_engine.data_collection.providers.jpx.snapshot_contracts import (
     JPX_SOURCE_BUNDLES,
@@ -146,8 +143,8 @@ def read_fixed_complete_bundle(
 ) -> JPXSourceBundle:
     """Load only the named header month and its recorded response months.
 
-    Use the native receipt owner for the exact member, body and clock validation.
-    The SQLite staging of these few rows is in memory, never a new Market copy.
+    Pass the verified physical rows directly to the native receipt owner for
+    exact membership, body and clock validation. No temporary database is needed.
     """
     headers = accepted_dataset(release, JPX_SOURCE_BUNDLES)
     responses = accepted_dataset(release, JPX_SOURCE_RESPONSES)
@@ -173,10 +170,4 @@ def read_fixed_complete_bundle(
             if first <= partition_period(part, responses.partition_by) <= last
         )
         response_rows = _bundle_rows(session, cache, responses, response_parts, bundle_id)
-    with closing(sqlite3.connect(":memory:")) as connection:
-        connection.executescript(JPX_SOURCE_BUNDLES_DDL)
-        connection.execute("INSERT INTO jpx_source_bundles VALUES (?, ?, ?, ?, ?, ?, ?)", header)
-        connection.executemany(
-            "INSERT INTO jpx_source_responses VALUES (?, ?, ?, ?, ?, ?, ?)", response_rows
-        )
-        return read_complete_bundle(connection, bundle_id)
+    return decode_retained_bundle(bundle_id, header, response_rows)
