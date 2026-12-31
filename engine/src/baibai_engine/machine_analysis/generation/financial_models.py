@@ -204,7 +204,7 @@ def generate_financial_and_price_models(
                 )
                 else ""
             )
-            + ("-completed-stock-exchange-v1" if earnings.stock_exchange_effective_on else "")
+            + ("-completed-stock-exchange-v2" if earnings.stock_exchange_effective_on else "")
             + (f"-{FORECAST_PDF_REVISION}" if forecast_pdfs else "")
             + ("-edinet-comparisons-v2" if reported else "")
             + ("-edinet-cash-bridge-sources-v2" if cash_bridge_sources else "")

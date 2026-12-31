@@ -215,7 +215,7 @@ def completed_exchange(*, effective, new_group):
         source_url="https://example.invalid/synthetic",
         source_sha256="a" * 64,
         disclosure_number="synthetic-completed-stock-exchange",
-        published_on=effective,
+        documented_on=effective,
         parent_legal_name="親株式会社",
         child_legal_name="子株式会社",
         ordinary_shares_delivered=30,
