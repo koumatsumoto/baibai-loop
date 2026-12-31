@@ -81,6 +81,32 @@ def _archive_available(receipt: ArchiveMetadata, cutoff: datetime) -> bool:
 type SourceFieldRequest = tuple[str, str]
 type SourceLabelRequest = tuple[str, str]
 
+# US GAAP's retained EDINET half-year archive can contain a tagged JPY
+# business-results summary but no tagged main cash/debt statements. These
+# requests are raw source evidence, not additional EDINET metric aliases.
+_USGAAP_JPY_SUMMARY_FIELDS = frozenset(
+    {
+        ("jpcrp_cor:RevenuesUSGAAPSummaryOfBusinessResults", "InterimDuration"),
+        (
+            "jpcrp_cor:CashFlowsFromUsedInOperatingActivitiesUSGAAPSummaryOfBusinessResults",
+            "InterimDuration",
+        ),
+        ("jpcrp_cor:CashAndCashEquivalentsUSGAAPSummaryOfBusinessResults", "InterimInstant"),
+        ("jpcrp_cor:TotalAssetsUSGAAPSummaryOfBusinessResults", "InterimInstant"),
+    }
+)
+
+
+def usgaap_summary_source_requests(
+    requests: tuple[SourceFieldRequest, ...], labels: tuple[SourceLabelRequest, ...]
+) -> bool:
+    return (
+        bool(requests)
+        and not labels
+        and all(request in _USGAAP_JPY_SUMMARY_FIELDS for request in requests)
+    )
+
+
 _EXACT_CONTEXT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _STANDARD_SOURCE_QNAME = re.compile(
     r"(?:jpcrp_cor|jppfs_cor|jpigp_cor|jpdei_cor):[A-Za-z_][A-Za-z0-9_.-]*"
@@ -160,7 +186,7 @@ def read_selected_edinet_fields(
     document_type: str,
     submitted_at: datetime,
     expected_period: tuple[date, date],
-    basis: str,
+    basis: str | None,
     cutoff: datetime,
     requests: tuple[SourceFieldRequest, ...],
     pinned_source: Filing | None = None,
@@ -169,16 +195,23 @@ def read_selected_edinet_fields(
     """Exact keys and literal label matches in the selected statement, not model inputs."""
     correction = document_type in {"130", "170"}
     annual = document_type in {"120", "130"}
+    usgaap_summary = (
+        basis is None
+        and document_type == "160"
+        and pinned_source is None
+        and usgaap_summary_source_requests(requests, labels)
+    )
     receipt = reader.archives.metadata(doc_id, 5)
     if (
         doc_id != reader.selected_doc_id
         or document_type not in {"120", "130", "160", "170"}
         or (correction and (not (requests or labels) or pinned_source is not None))
-        or basis not in {"consolidated", "non_consolidated"}
+        or (not usgaap_summary and basis not in {"consolidated", "non_consolidated"})
         or submitted_at > cutoff
         or receipt is None
         or not _archive_available(receipt, cutoff)
         or receipt.stored_on < submitted_at.astimezone(UTC).date()
+        or (usgaap_summary and receipt.received_at_utc is None)
         or (receipt.received_at_utc is not None and receipt.received_at_utc < submitted_at)
         or (
             pinned_source is not None
@@ -193,8 +226,17 @@ def read_selected_edinet_fields(
         return reported_dei_value(rows, name)
 
     standard, issuer = dei("AccountingStandards"), dei("EDINETCode")
+    if usgaap_summary:
+        if (
+            standard != "US GAAP"
+            or dei("WhetherConsolidatedFinancialStatementsArePrepared") != "true"
+        ):
+            return None
+        # This is the scope declared in the original, not a scope inferred
+        # for the unavailable EDINET metric projection.
+        basis = "consolidated"
     if (
-        standard not in {"Japan GAAP", "IFRS"}
+        (not usgaap_summary and standard not in {"Japan GAAP", "IFRS"})
         or not issuer
         or dei("SecurityCode") != ticker + "0"
         or dei("WhetherConsolidatedFinancialStatementsArePrepared")
@@ -234,6 +276,13 @@ def read_selected_edinet_fields(
             return None
     expected_kind = "FY" if annual else "HY"
     correction_target = None
+    if usgaap_summary and (
+        amended != "false"
+        or (dei("ReportAmendmentFlag"), dei("XBRLAmendmentFlag")) != ("false", "false")
+        or period_kind != "HY"
+        or current_end_text is None
+    ):
+        return None
     if correction:
         # A named read of the selected amended archive is not a reconstructed
         # statement. Identify the target as reported in this archive alone.
@@ -286,6 +335,17 @@ def read_selected_edinet_fields(
         or current_end_text != expected_period[1].isoformat()
     ):
         return None
+    if usgaap_summary:
+        for concept, context in requests:
+            candidates = [
+                row for row in rows if row["要素ID"] == concept and row["コンテキストID"] == context
+            ]
+            if candidates and (
+                any(row["ユニットID"] != "JPY" for row in candidates)
+                or exact_jpy_amounts(rows, (concept,), context, _integer_amount).get(concept)
+                is None
+            ):
+                return None
     columns = {
         "値": "raw_value",
         "ユニットID": "unit_id",
@@ -347,7 +407,11 @@ def read_selected_edinet_fields(
             if labels
             else {}
         ),
-        "read_semantics": "exact_reported_cells_not_interpreted_facts",
+        "read_semantics": (
+            "reported_usgaap_jpy_summary_not_main_statement_or_model_metric"
+            if usgaap_summary
+            else "exact_reported_cells_not_interpreted_facts"
+        ),
     }
 
 
