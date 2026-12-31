@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
     _accounting_observation_key,
     _AccountingObservationKey,
     _actual_rows,
+    _latest_complete_row,
     _latest_non_null_row,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
@@ -32,6 +33,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     accounting_period_identity,
     accounting_standard,
+    comparable_reporting_basis,
     latest_disclosure_candidates,
     reporting_basis_rows,
     statement_basis,
@@ -1017,33 +1019,41 @@ def _book_period_shares(
     return own
 
 
-def _reported_equity_matches_bps(summaries: Sequence[JQuantsFinancialSummary]) -> bool:
-    """両経路を照合できる最新の開示行だけで判定する。繰越後の金額差は根拠にしない。"""
-    for summary in sorted(_actual_rows(summaries), key=_accounting_observation_key, reverse=True):
-        if (
-            summary.bps is None
-            or summary.total_assets is None
-            or summary.equity_to_asset_ratio is None
-            or summary.shares_outstanding is None
-        ):
-            continue
-        row_shares = _book_period_shares(summaries, summary)
-        row_yen = summary.total_assets * summary.equity_to_asset_ratio
-        if row_shares is None or row_yen <= 0:
-            continue
-        row_bps_equity = summary.bps * row_shares
-        if row_bps_equity <= 0:
-            # 普通株の簿価がゼロ以下なら、前期の一致で正の自己資本を採用できない。
-            return False
-        return abs(
-            row_yen / row_bps_equity - 1.0
-        ) <= _COMMON_EQUITY_BASIS_TOLERANCE or _reported_equity_routes_overlap(
-            reported_ratio=summary.equity_to_asset_ratio,
-            bps=summary.bps,
-            shares=row_shares,
-            total_assets=summary.total_assets,
-        )
-    return False
+def _reported_equity_matches_bps(
+    summaries: Sequence[JQuantsFinancialSummary],
+    bps_row: JQuantsFinancialSummary,
+    equity_row: JQuantsFinancialSummary,
+) -> bool:
+    """Only an agreement still valid in the selected BPS period supports the yen route."""
+    period = accounting_period_identity(bps_row)
+    if period != accounting_period_identity(equity_row) and not comparable_reporting_basis(
+        (bps_row, equity_row)
+    ):
+        return False
+    witness = _latest_complete_row(
+        [row for row in summaries if accounting_period_identity(row) == period],
+        ("bps", "total_assets", "equity_to_asset_ratio", "shares_outstanding", "treasury_shares"),
+    )
+    if (
+        witness is None
+        or witness.bps is None
+        or witness.bps <= 0
+        or witness.total_assets is None
+        or witness.equity_to_asset_ratio is None
+        or (shares := _book_period_shares(summaries, witness)) is None
+    ):
+        return False
+    row_yen = witness.total_assets * witness.equity_to_asset_ratio
+    if row_yen <= 0:
+        return False
+    return abs(
+        row_yen / (witness.bps * shares) - 1.0
+    ) <= _COMMON_EQUITY_BASIS_TOLERANCE or _reported_equity_routes_overlap(
+        reported_ratio=witness.equity_to_asset_ratio,
+        bps=witness.bps,
+        shares=shares,
+        total_assets=witness.total_assets,
+    )
 
 
 def _shares_excluding_treasury(
