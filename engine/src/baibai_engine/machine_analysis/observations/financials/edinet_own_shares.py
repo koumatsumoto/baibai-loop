@@ -10,36 +10,30 @@ from __future__ import annotations
 
 import calendar
 import re
-import unicodedata
 from datetime import date, datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
-from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from baibai_engine.data_collection.providers.edinet.archive_native import NativeArchive
-from baibai_engine.data_collection.providers.edinet.fields import (
-    filing_submitted_at,
-    is_usable_filing_status,
-    parse_sec_code,
-)
 from baibai_engine.data_collection.providers.edinet.list_native import NativeListReceipt
-from baibai_engine.data_collection.providers.edinet.list_projection import decode_list_response
-from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl import (
-    XSI,
     Instance,
     SourceFormatError,
-    read_instance,
-    xml_root,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_report_sources import (
+    ExplicitReportForm,
+    compact_text,
+    element_text,
+    text_block_fragment,
 )
 
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element  # nosec B405 -- type only
 
-_JST = ZoneInfo("Asia/Tokyo")
-_CONTEXT = "FilingDateInstant"
+_ORIGINAL = ExplicitReportForm("220", "170000", "230", "own_shares")
+_CORRECTION = ExplicitReportForm("230", "170001", "230", "own_shares")
 _DAY = r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日"
 
 
@@ -118,44 +112,8 @@ class EdinetOwnShareReport(BaseModel):
     correction: EdinetOwnShareCorrection | None = None
 
 
-def _compact(text: str) -> str:
-    return "".join(unicodedata.normalize("NFKC", text).split())
-
-
-def _text(element: Element) -> str:
-    return _compact("".join(element.itertext()))
-
-
-def _namespace(instance: Instance, prefix: str, taxonomy: str) -> str:
-    uri = instance.namespaces.get(prefix, "")
-    if not re.fullmatch(
-        rf"http://disclosure\.edinet-fsa\.go\.jp/taxonomy/{taxonomy}/[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}/{prefix}",
-        uri,
-    ):
-        raise SourceFormatError("own_shares_taxonomy_unsupported")
-    return uri
-
-
-def _fact(instance: Instance, uri: str, name: str) -> str:
-    facts = instance.root.findall(f"{{{uri}}}{name}")
-    if (
-        len(facts) != 1
-        or facts[0].get("contextRef") != _CONTEXT
-        or facts[0].get(f"{{{XSI}}}nil") in {"true", "1"}
-        or len(facts[0]) != 0
-        or not facts[0].text
-    ):
-        raise SourceFormatError("own_shares_fact_absent_or_ambiguous:" + name)
-    return facts[0].text or ""
-
-
-def _fragment(value: str) -> Element:
-    # Escaped XHTML is a second XML document. Use the same bounded, DTD-free parser.
-    return xml_root(("<root>" + value + "</root>").encode("utf-8"))[0]
-
-
 def _dates(value: str) -> tuple[date, date]:
-    match = re.fullmatch(r"自" + _DAY + r"至" + _DAY, _compact(value))
+    match = re.fullmatch(r"自" + _DAY + r"至" + _DAY, compact_text(value))
     if not match:
         raise SourceFormatError("own_shares_reporting_period_unknown")
     try:
@@ -172,7 +130,7 @@ def _heading_date(fragment: Element, expected: date) -> None:
     dates = {
         match.groups()
         for cell in fragment.iter("td")
-        if (match := re.fullmatch(_DAY + "現在", _text(cell)))
+        if (match := re.fullmatch(_DAY + "現在", element_text(cell)))
     }
     if len(dates) != 1 or tuple(map(int, next(iter(dates)))) != (
         expected.year,
@@ -186,7 +144,7 @@ def _rows(table: Element) -> list[tuple[str, ...]]:
     # In the observed form, cell boundaries survive colspans; no inference from
     # merged text, and no generic reconstruction of arbitrary spanning layouts.
     return [
-        tuple(_text(cell) for cell in row if cell.tag in {"td", "th"})
+        tuple(element_text(cell) for cell in row if cell.tag in {"td", "th"})
         for section in table
         if section.tag in {"thead", "tbody", "tr"}
         for row in ((section,) if section.tag == "tr" else section.findall("tr"))
@@ -231,7 +189,7 @@ def _holding(
     issued, treasury = fields["発行済株式総数"], fields["保有自己株式数"]
     if not 0 <= treasury < issued:
         raise SourceFormatError("own_shares_invalid_issued_treasury_pair")
-    content = _text(fragment)
+    content = element_text(fragment)
     if "約定日基準" in content or "約定日ベース" in content:
         raise SourceFormatError("own_shares_holding_trade_basis_unsupported")
     basis: Literal["settlement_date", "reported_month_end"] = (
@@ -255,7 +213,7 @@ def _holding(
 
 def _explicit_none(fragment: Element) -> bool:
     return next(fragment.iter("table"), None) is None and any(
-        _text(p) == "該当事項はありません。" for p in fragment.iter("p")
+        element_text(p) == "該当事項はありません。" for p in fragment.iter("p")
     )
 
 
@@ -281,7 +239,7 @@ def _purchases(
     if _explicit_none(fragment):
         return ()
     _heading_date(fragment, end)
-    content = _text(fragment)
+    content = element_text(fragment)
     if not any(
         phrase in content
         for phrase in (
@@ -325,81 +283,6 @@ def _purchases(
     return tuple(trades)
 
 
-def _security_code(value: object) -> str:
-    try:
-        return parse_sec_code(value)
-    except EDINETProviderError as exc:
-        raise SourceFormatError("own_shares_security_identity_invalid") from exc
-
-
-def _required_source(
-    receipt: NativeListReceipt,
-    archive: NativeArchive,
-    as_of: date,
-    known_at: datetime,
-    *,
-    parent_doc_id: str | None = None,
-    linked_correction_doc_id: str | None = None,
-) -> tuple[str, str, datetime]:
-    meta = archive.metadata
-    received = meta.received_at_utc
-    if (
-        known_at.utcoffset() is None
-        or as_of > known_at.astimezone(_JST).date()
-        or received is None
-        or received > known_at
-        or receipt.received_at > known_at
-        or meta.source_type != 1
-    ):
-        raise SourceFormatError("own_shares_source_time_or_type_invalid")
-    rows = decode_list_response(receipt.decoded().body, doc_date=receipt.doc_date)[1]
-    matched = [row for row in rows if row.get("docID") == meta.doc_id]
-    if len(matched) != 1:
-        raise SourceFormatError("own_shares_list_identity_missing_or_ambiguous")
-    row = matched[0]
-    # Original or the explicitly supplied first linked 230 counterpart only.
-    expected_type, expected_form = ("220", "170000") if parent_doc_id is None else ("230", "170001")
-    if (
-        row.get("docTypeCode") != expected_type
-        or row.get("ordinanceCode") != "010"
-        or row.get("formCode") != expected_form
-        or row.get("parentDocID") != parent_doc_id
-        or row.get("docInfoEditStatus") != "0"
-        or row.get("xbrlFlag") != "1"
-        or not is_usable_filing_status(
-            row.get("legalStatus"), row.get("disclosureStatus"), row.get("withdrawalStatus")
-        )
-    ):
-        raise SourceFormatError("own_shares_list_source_unsupported")
-    if any(
-        other.get("parentDocID") == meta.doc_id
-        and (
-            other.get("withdrawalStatus") == "1"
-            or (
-                other.get("docTypeCode") == "230" and other.get("docID") != linked_correction_doc_id
-            )
-        )
-        for other in rows
-    ):
-        raise SourceFormatError("own_shares_known_correction_or_withdrawal")
-    ticker = _security_code(row.get("secCode"))
-    edinet = row.get("edinetCode")
-    if not isinstance(edinet, str) or not re.fullmatch(r"E[0-9]{5}", edinet):
-        raise SourceFormatError("own_shares_issuer_identity_missing")
-    submitted_value = row.get("submitDateTime")
-    if not isinstance(submitted_value, str):
-        raise SourceFormatError("own_shares_submission_unknown")
-    submitted = filing_submitted_at(submitted_value)
-    if (
-        submitted.date() != receipt.doc_date
-        or submitted.date() > as_of
-        or submitted > receipt.received_at
-        or submitted > received
-    ):
-        raise SourceFormatError("own_shares_submission_time_mismatch")
-    return ticker, edinet, submitted
-
-
 def _report_instance(
     archive: NativeArchive,
     ticker: str,
@@ -409,31 +292,24 @@ def _report_instance(
     cover_date: date,
     amendment_parent: str | None = None,
 ) -> tuple[Instance, str]:
-    instance = read_instance(archive.content, include_labels=False)
-    context = instance.contexts.get(_CONTEXT)
+    instance = _ORIGINAL.instance(archive, edinet, submitted)
+    dei = _ORIGINAL.namespace(instance, "jpdei_cor", "jpdei")
+    sbr = _ORIGINAL.namespace(instance, "jpcrp-sbr_cor", "jpcrp-sbr")
     if (
-        context is None
-        or context.issuer_id != edinet + "-000"
-        or context.period_start is not None
-        or context.period_end != submitted.date().isoformat()
-        or context.dimensions
-    ):
-        raise SourceFormatError("own_shares_filing_context_mismatch")
-    dei = _namespace(instance, "jpdei_cor", "jpdei")
-    sbr = _namespace(instance, "jpcrp-sbr_cor", "jpcrp-sbr")
-    if (
-        _fact(instance, dei, "EDINETCodeDEI") != edinet
-        or _security_code(_fact(instance, dei, "SecurityCodeDEI")) != ticker
-        or _fact(instance, dei, "AmendmentFlagDEI") != ("true" if amendment_parent else "false")
-        or _compact(_fact(instance, dei, "DocumentTypeDEI")) != "第十七号様式"
-        or _fact(instance, sbr, "FilingDateCoverPage") != cover_date.isoformat()
+        _ORIGINAL.fact(instance, dei, "EDINETCodeDEI") != edinet
+        or _ORIGINAL.security_code(_ORIGINAL.fact(instance, dei, "SecurityCodeDEI")) != ticker
+        or _ORIGINAL.fact(instance, dei, "AmendmentFlagDEI")
+        != ("true" if amendment_parent else "false")
+        or compact_text(_ORIGINAL.fact(instance, dei, "DocumentTypeDEI")) != "第十七号様式"
+        or _ORIGINAL.fact(instance, sbr, "FilingDateCoverPage") != cover_date.isoformat()
     ):
         raise SourceFormatError("own_shares_filing_identity_mismatch")
     if amendment_parent is not None and (
-        _fact(instance, dei, "IdentificationOfDocumentSubjectToAmendmentDEI") != amendment_parent
-        or _fact(instance, dei, "ReportAmendmentFlagDEI") != "true"
-        or _fact(instance, dei, "XBRLAmendmentFlagDEI") != "false"
-        or _fact(instance, dei, "NumberOfSubmissionDEI") != "2"
+        _ORIGINAL.fact(instance, dei, "IdentificationOfDocumentSubjectToAmendmentDEI")
+        != amendment_parent
+        or _ORIGINAL.fact(instance, dei, "ReportAmendmentFlagDEI") != "true"
+        or _ORIGINAL.fact(instance, dei, "XBRLAmendmentFlagDEI") != "false"
+        or _ORIGINAL.fact(instance, dei, "NumberOfSubmissionDEI") != "2"
     ):
         raise SourceFormatError("own_shares_correction_identity_mismatch")
     return instance, sbr
@@ -451,7 +327,7 @@ def read_own_share_report(
     """Read one original and optional explicit first disposal correction, not the latest report."""
     if (correction_list_receipt is None) != (correction_archive is None):
         raise SourceFormatError("own_shares_correction_requires_both_sources")
-    ticker, edinet, submitted = _required_source(
+    ticker, edinet, submitted = _ORIGINAL.source(
         list_receipt,
         archive,
         as_of,
@@ -463,21 +339,24 @@ def read_own_share_report(
     instance, sbr = _report_instance(
         archive, ticker, edinet, submitted, cover_date=submitted.date()
     )
-    if _text(_fragment(_fact(instance, sbr, "ClassesOfSharesTextBlock"))) != "株式の種類普通株式":
+    if (
+        element_text(text_block_fragment(_ORIGINAL.fact(instance, sbr, "ClassesOfSharesTextBlock")))
+        != "株式の種類普通株式"
+    ):
         raise SourceFormatError("own_shares_ordinary_class_unproved")
-    start, end = _dates(_fact(instance, sbr, "ReportingPeriodCoverPage"))
+    start, end = _dates(_ORIGINAL.fact(instance, sbr, "ReportingPeriodCoverPage"))
     if end >= submitted.date() or end > as_of:
         raise SourceFormatError("own_shares_month_after_cutoff")
     issued, treasury, settlement_basis, includes_odd_lots = _holding(
-        _fragment(_fact(instance, sbr, "HoldingOfTreasurySharesTextBlock")), end
+        text_block_fragment(_ORIGINAL.fact(instance, sbr, "HoldingOfTreasurySharesTextBlock")), end
     )
     purchase_reason: str | None = None
     purchases: tuple[ReportedTreasuryPurchase, ...] | None = None
     try:
         purchases = (
             *_purchases(
-                _fragment(
-                    _fact(
+                text_block_fragment(
+                    _ORIGINAL.fact(
                         instance, sbr, "AcquisitionsByResolutionOfBoardOfDirectorsMeetingTextBlock"
                     )
                 ),
@@ -486,8 +365,10 @@ def read_own_share_report(
                 "board",
             ),
             *_purchases(
-                _fragment(
-                    _fact(instance, sbr, "AcquisitionsByResolutionOfShareholdersMeetingTextBlock")
+                text_block_fragment(
+                    _ORIGINAL.fact(
+                        instance, sbr, "AcquisitionsByResolutionOfShareholdersMeetingTextBlock"
+                    )
                 ),
                 start,
                 end,
@@ -498,7 +379,11 @@ def read_own_share_report(
         purchase_reason = str(error)
     try:
         disposals_none = (
-            _explicit_none(_fragment(_fact(instance, sbr, "DisposalsOfTreasurySharesTextBlock")))
+            _explicit_none(
+                text_block_fragment(
+                    _ORIGINAL.fact(instance, sbr, "DisposalsOfTreasurySharesTextBlock")
+                )
+            )
             or None
         )
     except SourceFormatError:
@@ -605,7 +490,7 @@ def _read_disposal_correction(
     receipt: NativeListReceipt,
     archive: NativeArchive,
 ) -> EdinetOwnShareCorrection:
-    ticker, edinet, submitted = _required_source(
+    ticker, edinet, submitted = _CORRECTION.source(
         receipt,
         archive,
         original.as_of,
@@ -636,14 +521,14 @@ def _read_disposal_correction(
         "AcquisitionsByResolutionOfShareholdersMeetingTextBlock",
     )
     if any(
-        _fact(original_instance, original_sbr, fact) != _fact(instance, sbr, fact)
+        _ORIGINAL.fact(original_instance, original_sbr, fact) != _ORIGINAL.fact(instance, sbr, fact)
         for fact in unchanged_facts
     ):
         raise SourceFormatError("own_shares_correction_changes_original_basis_or_purchases")
     if original.original_disposals_reported_none is not True:
         raise SourceFormatError("own_shares_original_disposition_not_explicit_none")
     disposals = _corrected_placement(
-        _fragment(_fact(instance, sbr, "DisposalsOfTreasurySharesTextBlock")),
+        text_block_fragment(_ORIGINAL.fact(instance, sbr, "DisposalsOfTreasurySharesTextBlock")),
         original.month_start,
         original.month_end,
     )
