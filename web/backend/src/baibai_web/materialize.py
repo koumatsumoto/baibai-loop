@@ -29,7 +29,7 @@ def export_read_models(
 ) -> list[Path]:
     app = root / APPLICATION_DB_PATH
     market_path = root / MARKET_DB_PATH
-    ledger = DbLedgerSource(app, market_path)
+    ledger = DbLedgerSource(app, market_path, listing=current_jp_listing)
     market = CurrentJpMarketSource(listing=current_jp_listing)
     dashboard = build_dashboard(ledger, market)
     directory = output_dir / "views"

@@ -12,9 +12,15 @@ from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 
+from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices.sessions import (
-    available_price_through,
+    PriceSessionAvailability,
     latest_eligible_close_date,
+    price_session_availability,
+)
+from baibai_engine.machine_analysis.observations.stocks.current_reader import (
+    CurrentListingSection,
+    read_current_jp_master,
 )
 from baibai_engine.portfolio.holdings.execution_matching import unresolved_sale_ids
 from baibai_engine.portfolio.holdings.market_observations import (
@@ -142,6 +148,8 @@ def holding_quote_basis_is_confirmed(
     ticker: str,
     sqlite_path: Path,
     connection: sqlite3.Connection,
+    availability: PriceSessionAvailability,
+    expected_row: bool,
 ) -> bool:
     """Check held share units using a quote from the caller's read snapshot."""
     episode = history.open_by_ticker.get(ticker)
@@ -155,12 +163,11 @@ def holding_quote_basis_is_confirmed(
     # part of the complete bar interval. Still check any received actions through now.
     through = quote.price_as_of
     if last_trade_day > through:
-        received_through = available_price_through(
-            connection,
-            through=latest_eligible_close_date(history.as_of),
-            at=history.as_of,
-        )
-        through = max(through, min(last_trade_day, received_through))
+        through = max(through, min(last_trade_day, availability.available_through))
+    if expected_row and availability.confirmed_full_session is not None:
+        # A confirmed full-day response and a same-session listing imply
+        # a row should exist; its absence cannot prove unchanged share units.
+        through = max(through, availability.confirmed_full_session)
     return market_basis_is_confirmed(
         basis="shares",
         sqlite_path=sqlite_path,
@@ -199,6 +206,26 @@ def holding_market_price(
     )
 
 
+def _expected_listed_tickers(
+    listing: CurrentListingSection | None,
+    *,
+    availability: PriceSessionAvailability,
+    tickers: tuple[str, ...],
+    now: datetime,
+) -> frozenset[str]:
+    session = availability.confirmed_full_session
+    if not tickers or listing is None or session is None or listing.slice.session != session:
+        return frozenset()
+    try:
+        master = read_current_jp_master(
+            listing, as_of=session, evaluation_time=now, tickers=tickers
+        )
+    except (JQuantsProviderError, ValueError):
+        # An optional unavailable listing cannot prove a row was expected.
+        return frozenset()
+    return frozenset(master.securities) if master is not None else frozenset()
+
+
 def current_portfolio(
     ledger: PortfolioLedgerDocument,
     *,
@@ -207,10 +234,13 @@ def current_portfolio(
     state: ReplayedPortfolioState | None = None,
     connection: sqlite3.Connection | None = None,
     basis: HoldingBasis | None = None,
+    listing: CurrentListingSection | None = None,
 ) -> PortfolioSnapshot:
     """Value all holdings and realized matches from one market snapshot.
 
     A supplied basis belongs to the same market read and replay cutoff.
+    A fixed listing master proves expected rows only for a confirmed same-day
+    full response; callers without that evidence retain the ordinary quote policy.
     """
     if state is None:
         state = replay_events_through(ledger.events, now)
@@ -227,23 +257,55 @@ def current_portfolio(
                 basis = read_holding_basis(ledger, now=now, connection=connection)
             require_closed_holding_basis(basis)
             tickers = tuple(ticker for ticker, lots in state.lots.items() if lots)
-            quotes = read_unadjusted_closes(
-                sqlite_path=sqlite_path, tickers=tickers, at=now, connection=connection
-            )
-            for ticker in tickers:
-                quote = quotes.get(ticker)
-                confirmed = holding_quote_basis_is_confirmed(
-                    basis.history,
-                    quote=quote,
-                    ticker=ticker,
+            if tickers:
+                eligible_day = latest_eligible_close_date(now)
+                confirm_session = (
+                    listing.slice.session
+                    if listing is not None
+                    and listing.slice.market == "JP"
+                    and 0
+                    <= (eligible_day - listing.slice.session).days
+                    <= PORTFOLIO_POLICY["valuation"]["market_price_max_age_days"]
+                    else None
+                )
+                availability = price_session_availability(
+                    connection, through=eligible_day, at=now, confirm_session=confirm_session
+                )
+                quotes = read_unadjusted_closes(
                     sqlite_path=sqlite_path,
+                    tickers=tickers,
+                    at=now,
                     connection=connection,
+                    availability=availability,
                 )
-                price = holding_market_price(
-                    ticker=ticker, quote=quote, basis_confirmed=confirmed, now=now
+                # The usual same-session quotes do not need a listing projection.
+                later_complete = availability.confirmed_full_session
+                expected = _expected_listed_tickers(
+                    listing,
+                    availability=availability,
+                    tickers=tuple(
+                        ticker
+                        for ticker, quote in quotes.items()
+                        if later_complete is not None and quote.price_as_of < later_complete
+                    ),
+                    now=now,
                 )
-                if price is not None:
-                    prices[ticker] = price
+                for ticker in tickers:
+                    quote = quotes.get(ticker)
+                    confirmed = holding_quote_basis_is_confirmed(
+                        basis.history,
+                        quote=quote,
+                        ticker=ticker,
+                        sqlite_path=sqlite_path,
+                        connection=connection,
+                        availability=availability,
+                        expected_row=ticker in expected,
+                    )
+                    price = holding_market_price(
+                        ticker=ticker, quote=quote, basis_confirmed=confirmed, now=now
+                    )
+                    if price is not None:
+                        prices[ticker] = price
     return summarize_portfolio(
         ledger,
         state,
