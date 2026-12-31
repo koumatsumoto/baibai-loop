@@ -13,9 +13,11 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 )
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import USSecInputs
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
-from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
-from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+from baibai_engine.machine_analysis.screening.financial_discovery_contract import (
+    GrowthDiscovery,
     USFinancialDiscovery,
+)
+from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USIssuerCapitalization,
     USQuarterEndEquity,
     USTTMOperatingIncome,
