@@ -32,6 +32,7 @@ DEBT_NC = "LongTermDebtNoncurrent"
 CURRENT_DEBT = "DebtCurrent"
 CP = "CommercialPaper"
 REDEEMABLE_NCI = "RedeemableNoncontrollingInterestEquityCarryingAmount"
+NCI = "MinorityInterest"
 FINANCE_C = "FinanceLeaseLiabilityCurrent"
 FINANCE_NC = "FinanceLeaseLiabilityNoncurrent"
 OPERATING_C = "OperatingLeaseLiabilityCurrent"
@@ -208,7 +209,7 @@ def test_current_debt_and_commercial_paper_remain_separate_report_end_facts(end,
     ]
 
 
-@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI])
+@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI])
 def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
     source = _annual(date(2026, 10, 31))
     source = _with_facts(
@@ -251,7 +252,7 @@ def test_redeemable_nci_carrying_amount_is_the_selected_instant_only(
     current = _row(source, current_amount)
     other = _row(source, current_amount + 1, accn=f"{_ALPHABET}-26-000088")
     competitors = {
-        "MinorityInterest": {"USD": [_row(source, 2000000)]},
+        NCI: {"USD": [_row(source, 2000000)]},
         "OtherLiabilitiesCurrent": {"USD": [_row(source, 87400000)]},
     }
     source = _with_facts(source, {**competitors, REDEEMABLE_NCI: {"USD": [older, current, other]}})
@@ -266,12 +267,42 @@ def test_redeemable_nci_carrying_amount_is_the_selected_instant_only(
             f"us-gaap:{REDEEMABLE_NCI}",
             Decimal(current_amount),
             (f"/facts/us-gaap/{REDEEMABLE_NCI}/units/USD/1",),
-        )
+        ),
+        (f"us-gaap:{NCI}", Decimal(2000000), (f"/facts/us-gaap/{NCI}/units/USD/0",)),
     ]
     # Permanent equity or current liabilities after a redemption reclassification
     # do not establish the current temporary-equity carrying amount.
     prior_only = _with_facts(source, {REDEEMABLE_NCI: {"USD": [older]}})
-    assert _observe(prior_only) is None
+    permanent_only = _observe(prior_only)
+    assert permanent_only is not None
+    assert permanent_only.facts == result.facts[1:]
+
+
+def test_permanent_nci_is_pinned_to_the_report_end_not_a_cash_distribution():
+    source = _annual(date(2026, 10, 31))
+    source = _with_facts(
+        source,
+        {
+            # IMMR 10-Q at 2026-10-31 reports these amounts; reduced synthetic binding.
+            NCI: {
+                "USD": [
+                    _row(source, 270240000, end="2026-04-30"),
+                    _row(source, 282546000),
+                    _row(source, 999, accn=f"{_ALPHABET}-26-000088"),
+                ]
+            },
+            "PaymentsOfDividendsMinorityInterest": {
+                "USD": [_row(source, 3776000, start="2026-05-01")]
+            },
+        },
+    )
+    result = _observe(source)
+    assert result is not None
+    assert [(row.concept, row.amount, row.fact_paths) for row in result.facts] == [
+        (f"us-gaap:{NCI}", Decimal(282546000), (f"/facts/us-gaap/{NCI}/units/USD/1",))
+    ]
+    assert result.measurement_date == date(2026, 10, 31)
+    assert result.companyfacts_body_sha256 == source.capture.body_sha256
 
 
 def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classes(monkeypatch):
@@ -329,7 +360,7 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         {"val": "42"},
     ],
 )
-@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI])
+@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI])
 def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
     source = _with_index(_quarter(_ALPHABET))
     source = _with_facts(source, {tag: {"USD": [_row(source, 42, **updates)]}})

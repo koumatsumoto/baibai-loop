@@ -641,6 +641,16 @@ def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str,
             "その他の短期資金、担保・資金使途・満期は原表で確認。"
             "償還可能な非支配持分の帳簿額は債務や契約上の清算額と同一視しない。"
             "総債務、純現金、利用可能現金、普通株主への分配余力は推定しない。"
+            + (
+                "通常の非支配持分が報告されているため、帰属先と資金移動制約の確認までは"
+                "連結CFと現預金を普通株主に全額帰属させない。"
+                "非支配株主への配当実支払は帰属割合ではない。"
+                if any(
+                    row.concept == "us-gaap:MinorityInterest" and row.amount > 0
+                    for row in balance.facts
+                )
+                else ""
+            )
         ),
     }
 
