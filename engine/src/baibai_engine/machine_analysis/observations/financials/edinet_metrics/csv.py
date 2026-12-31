@@ -498,13 +498,20 @@ def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
             except (EOFError, OSError, zipfile.BadZipFile, zlib.error) as exc:
                 raise EDINETProviderError("zip_invalid") from exc
             text = _decode_csv(raw)
-            reader = csv.DictReader(io.StringIO(text), delimiter="\t")
-            headers = ["".join(name.split()) for name in (reader.fieldnames or [])]
-            required = {"要素ID", "コンテキストID", "ユニットID", "値"}
-            if len(headers) != len(set(headers)) or not required.issubset(headers):
-                raise EDINETProviderError("csv_parse_failed: missing or duplicate native headers")
-            reader.fieldnames = headers
-            rows.extend(dict(row) for row in reader if row)
+            try:
+                reader = csv.DictReader(io.StringIO(text), delimiter="\t")
+                headers = ["".join(name.split()) for name in (reader.fieldnames or [])]
+                required = {"要素ID", "コンテキストID", "ユニットID", "値"}
+                if len(headers) != len(set(headers)) or not required.issubset(headers):
+                    raise EDINETProviderError(
+                        "csv_parse_failed: missing or duplicate native headers"
+                    )
+                reader.fieldnames = headers
+                rows.extend(dict(row) for row in reader if row)
+            except csv.Error as exc:
+                # The native parser can reject either its header or a later value.
+                # Keep the whole filing in the existing provider-failure boundary.
+                raise EDINETProviderError("csv_parse_failed") from exc
     return rows
 
 

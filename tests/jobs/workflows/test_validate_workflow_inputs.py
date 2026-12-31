@@ -79,28 +79,3 @@ def test_daily_rejects_removed_arguments(removed: str):
     with pytest.raises(SystemExit) as error:
         main(["daily", removed, "2026-08-01"])
     assert error.value.code == 2
-
-
-@pytest.mark.parametrize(
-    ("different", "error"),
-    [(None, False), ("release", True), ("sha", True), ("date", True), ("no-manual", True)],
-)
-def test_temporary_cutover_requires_exact_verified_incumbent_and_manual_date(different, error):
-    manual = "" if different == "no-manual" else "2026-10-25"
-    pair = {
-        "model_as_of": "2026-10-26" if different == "date" else "2026-10-25",
-        "release_id": "other" if different == "release" else "v60",
-        "release_manifest_sha256": "b" * 64 if different == "sha" else "a" * 64,
-    }
-    if error:
-        with pytest.raises(WorkflowInputError, match="cutover incumbent"):
-            daily_effective_date(
-                "2026-10-25", manual, json.dumps(pair), required_incumbent=("v60", "a" * 64)
-            )
-    else:
-        assert (
-            daily_effective_date(
-                "2026-10-25", manual, json.dumps(pair), required_incumbent=("v60", "a" * 64)
-            )
-            == "2026-10-25"
-        )

@@ -37,7 +37,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const unweighted = scenarios.every(s => s.probability == null)
   const groups = unweighted ? priceScenarioGroups(scenarios) : scenarios.map(scenario => [scenario])
   const hasDistributions = scenarios.some(s => Number(s.distributions) > 0)
-  const returnLabel = '累計価格収益率（配当抜き）'
+  const returnLabel = '累計価格収益率（配当抜き・費用前）'
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
   const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.price_return_fraction)))) || 1
   return (

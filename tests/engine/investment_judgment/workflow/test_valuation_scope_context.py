@@ -687,3 +687,136 @@ def test_debt_floor_uses_only_the_same_reported_standalone_balance_and_allows_ze
     assert note["consolidation_basis"] == "non_consolidated"
     assert note["reported_cash_yen"] == 0
     assert note["reported_debt_lower_bound_yen"] == 1
+
+
+def _dated_cash_crossing(ticker, *, cash_eq=1200, cash=200):
+    model = _financial_model(ticker, edinet_scope="consolidated", book_scope="consolidated")
+    model.payload.update(
+        as_of="2026-12-01",
+        expected_price_date="2026-11-30",
+        earnings_price={
+            "price_date": "2026-11-30",
+            "price_yen": 100,
+            "market_cap_yen": 1000,
+            "shares_ex_treasury": 10,
+        },
+    )
+    model.payload["financial"].update(
+        market_cap=1000,
+        market_price_yen=100,
+        shares_ex_treasury=10,
+        cash=cash,
+        cash_eq=cash_eq,
+        debt=None,
+        net_cash=None,
+        net_cash_to_market_cap=None,
+        ev_ebitda=None,
+        cash_to_market_cap=cash_eq / 1000,
+        cash_eq_source={
+            "accounting_standard": "JP",
+            "statement_basis": "consolidated",
+            "period_end": "2026-03-31",
+            "disclosed_at": "2026-05-13",
+            "disclosure_number": "20260513528851",
+        },
+        edinet_reported_balances={
+            "amount_unit": "JPY",
+            "consolidation_basis": "consolidated",
+            "source_doc_id": "S100ZHAG",
+            "source_submit_datetime": "2026-11-13 15:30",
+            "measurement_date": {"date": "2026-09-30", "reason": None},
+            "amounts": {"cash": cash, "debt": None, "net_cash": None},
+        },
+    )
+    return model
+
+
+@pytest.mark.parametrize(("cash_eq", "cash"), [(1200, 200), (600, 1200), (0, 1200)])
+def test_named_cash_timing_comparison_warns_on_either_crossing_without_debt_inference(
+    tmp_path, cash_eq, cash
+):
+    model = _dated_cash_crossing("7122", cash_eq=cash_eq, cash=cash)
+    market = GeneratedModel(
+        model_id="market_context",
+        subject=model.subject,
+        calculation_revision="fixture",
+        # A cash timing/definition warning has no sector valuation or entry implication.
+        payload={"master": {"sector_33": "銀行業", "snapshot_date": _DAY.isoformat()}},
+    )
+    path = tmp_path / "runs.sqlite"
+    saved = _saved_models(path, model.subject, model, market)
+    before = path.read_bytes()
+    note = generated_inputs.evidence_notes(saved, model)["reported_cash_timing_comparison"]
+    assert note["jquants_cash_equivalents_measurement_date"] == "2026-03-31"
+    assert note["edinet_cash_measurement_date"] == "2026-09-30"
+    assert note["jquants_cash_equivalents_disclosure_number"] == "20260513528851"
+    assert note["edinet_source_doc_id"] == "S100ZHAG"
+    assert note["jquants_cash_equivalents_yen"] == cash_eq
+    assert note["edinet_cash_yen"] == cash
+    assert note["market_cap_yen"] == 1000
+    assert note["recorded_cash_to_market_cap"] == cash_eq / 1000
+    assert "純現金" in note["interpretation"]
+    assert "測定日" in note["interpretation"]
+    named = _model_context(saved, {model.subject})["securities"][model.subject]
+    assert named["reported_cash_timing_comparison"] == note
+    projected = named["models"]["company_financials"]["financial"]
+    assert projected["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
+    # The pre-existing bank reader moves the FCF ratio to its own caveat.
+    assert projected["reported_cash_flow_basis"]["reported_cfo_less_capex_to_market_cap"] == 0.025
+    assert {
+        key: value for key, value in projected.items() if key != "reported_cash_flow_basis"
+    } == {key: value for key, value in model.payload["financial"].items() if key != "fcf_yield"}
+    assert (
+        "reported_cash_timing_comparison"
+        not in _model_context(saved, set())["securities"][model.subject]
+    )
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("financial", "cash_eq"), 1000),
+        (("financial", "cash"), 1000),
+        (("financial", "cash_to_market_cap"), 1.21),
+        (("financial", "cash_to_market_cap"), None),
+        (("financial", "cash_eq"), True),
+        (("financial", "cash"), -200),
+        (("financial", "cash_eq_source", "period_end"), "2026-09-30"),
+        (("financial", "cash_eq_source", "period_end"), None),
+        (("financial", "cash_eq_source", "disclosed_at"), "2026-03-30"),
+        (("financial", "cash_eq_source", "disclosure_number"), None),
+        (("financial", "cash_eq_source", "statement_basis"), "nonconsolidated"),
+        (("financial", "cash_eq_source", "accounting_standard"), None),
+        (("financial", "cash_eq_source", "accounting_standard"), "IFRS"),
+        (("financial", "edinet_reported_balances", "amount_unit"), "USD"),
+        (("financial", "edinet_reported_balances", "source_doc_id"), None),
+        (("financial", "edinet_reported_balances", "measurement_date", "date"), None),
+        (("financial", "edinet_reported_balances", "measurement_date", "date"), "2026-02-30"),
+        (("financial", "edinet_reported_balances", "measurement_date", "date"), "2026-12-01"),
+        (("financial", "edinet_reported_balances", "source_submit_datetime"), "2026-09-29 10:00"),
+        (("financial", "edinet_reported_balances", "source_submit_datetime"), "2026-12-02 10:00"),
+        (("financial", "edinet_reported_balances", "amounts", "cash"), 201),
+        (("financial", "market_cap"), 999),
+        (("financial", "shares_ex_treasury"), 9),
+        (("earnings_price", "price_date"), "2026-11-27"),
+        (("earnings_price", "price_yen"), 99),
+        (("earnings_price", "market_cap_yen"), 999),
+        (("expected_price_date",), None),
+    ],
+)
+def test_cash_timing_comparison_refuses_unknown_mismatched_or_stale_source(path, value):
+    model = _dated_cash_crossing("7122")
+    node = model.payload
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    assert "reported_cash_timing_comparison" not in generated_inputs.valuation_warnings(
+        model.payload
+    )
+
+
+@pytest.mark.parametrize(("cash_eq", "cash"), [(1000, 200), (1200, 1000), (1200, 1100)])
+def test_cash_timing_comparison_only_strict_market_cap_crossing(cash_eq, cash):
+    payload = _dated_cash_crossing("7122", cash_eq=cash_eq, cash=cash).payload
+    assert "reported_cash_timing_comparison" not in generated_inputs.valuation_warnings(payload)

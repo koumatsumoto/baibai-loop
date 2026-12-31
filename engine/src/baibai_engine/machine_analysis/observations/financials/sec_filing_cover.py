@@ -41,6 +41,10 @@ _GAAP = re.compile(r"https?://fasb\.org/us-gaap/[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?"
 _OPERATING_SUBTOTAL_HEADING = (
     "operating profit (loss) (before general and administrative expenses):"
 )
+_OPERATING_SUBTOTAL_PROBE = re.compile(
+    r"\s+".join(re.escape(word) for word in _OPERATING_SUBTOTAL_HEADING.split())
+)
+_PARENT_EQUITY_PROBE = re.compile(r"shareholders['’]\s+equity:")
 _INERT_HTML_DOCTYPE = re.compile(r"<!DOCTYPE\s+html\s*>", re.IGNORECASE)
 _DECLARATION = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _NON_VISIBLE = re.compile(
@@ -334,6 +338,33 @@ def _visible_statement_rows(
     return visible, tables
 
 
+_TOTAL_EQUITY_CONCEPT = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+_COMPETING_EQUITY_CONCEPTS = (
+    "StockholdersEquity",
+    "MinorityInterest",
+    "RedeemableNoncontrollingInterestEquityCarryingAmount",
+)
+_SUBTOTAL_CONCEPTS = frozenset({"OperatingIncomeLoss", "GeneralAndAdministrativeExpense"})
+
+
+def _scope_candidates(
+    root: ET.Element, namespaces: dict[str, str]
+) -> tuple[bool, set[str], set[str]]:
+    """Collect only cheap necessary facts from the verified parsed primary."""
+    totals: set[str] = set()
+    competing: set[str] = set()
+    subtotal_concepts: set[str] = set()
+    for node in root.iter(f"{_IX}nonFraction"):
+        concept = node.get("name", "").partition(":")[2]
+        if concept in _SUBTOTAL_CONCEPTS and _gaap_fact(node, concept, namespaces):
+            subtotal_concepts.add(concept)
+        elif concept == _TOTAL_EQUITY_CONCEPT and _gaap_fact(node, concept, namespaces):
+            totals.add(node.get("contextRef", ""))
+        elif concept in _COMPETING_EQUITY_CONCEPTS and _gaap_fact(node, concept, namespaces):
+            competing.add(node.get("contextRef", ""))
+    return subtotal_concepts == _SUBTOTAL_CONCEPTS, totals, competing
+
+
 def _pre_gna_operating_periods(
     root: ET.Element, namespaces: dict[str, str], issuer: str
 ) -> frozenset[SecReportedDuration]:
@@ -402,33 +433,32 @@ def _pre_gna_operating_periods(
 
 
 def _complete_parent_equity_dates(
-    root: ET.Element, namespaces: dict[str, str], issuer: str
+    root: ET.Element,
+    namespaces: dict[str, str],
+    issuer: str,
+    total_refs: set[str],
+    competing_refs: set[str],
 ) -> frozenset[date]:
     """Prove the complete displayed parent portion; CompanyFacts owns the amounts."""
+    # Every potentially relevant total in the exact same context is already
+    # competing: no need to walk the entity periods or displayed statement.
+    if not total_refs - competing_refs:
+        return frozenset()
     instants = {
         ref: period
         for ref, period in _entity_context_periods(root, _contexts(root), issuer).items()
         if isinstance(period, date)
     }
+    candidate_dates = {instants[ref] for ref in total_refs if ref in instants}
+    # A competing direct parent or minority fact, including hidden facts and
+    # alternative GAAP prefixes, excludes only its exact entity instant.
+    competing_dates = {instants[ref] for ref in competing_refs if ref in instants}
+    if not candidate_dates - competing_dates:
+        return frozenset()
     units = _usd_units(root, namespaces)
-    # Preserve the directly reported parent or minority scope, including an
-    # alternative QName prefix and hidden facts. Absence is not zero.
-    competing_dates = {
-        instants[node.get("contextRef", "")]
-        for node in root.iter(f"{_IX}nonFraction")
-        if node.get("contextRef", "") in instants
-        and any(
-            _gaap_fact(node, concept, namespaces)
-            for concept in (
-                "StockholdersEquity",
-                "MinorityInterest",
-                "RedeemableNoncontrollingInterestEquityCarryingAmount",
-            )
-        )
-    }
     visible, tables = _visible_statement_rows(root)
     components = tuple(tag.removeprefix("us-gaap:") for tag in SEC_PARENT_EQUITY_COMPONENTS)
-    tags = (*components, "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest")
+    tags = (*components, _TOTAL_EQUITY_CONCEPT)
     proven: set[date] = set()
     for table in tables:
         rows = [(row, _row_label(row).replace("’", "'")) for row in table]
@@ -575,20 +605,6 @@ class SecFilingCoverReader:
     listing_keys: frozenset[ListingKey] | None = None
 
     @cached_property
-    def _has_subtotal_heading(self) -> bool:
-        return b"(before general and administrative expenses)" in self.capture.body
-
-    @cached_property
-    def _may_need_parent_equity_scope(self) -> bool:
-        body = self.capture.body
-        return (
-            b'name="us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"'
-            in body
-            and b'name="us-gaap:StockholdersEquity"' not in body
-            and b'name="us-gaap:MinorityInterest"' not in body
-        )
-
-    @cached_property
     def _evidence(
         self,
     ) -> (
@@ -606,29 +622,32 @@ class SecFilingCoverReader:
         root, namespaces = parsed
         issuer = SecEdgarQuery("submissions", self.filing.issuer_cik).cik
         fields = _cover_fields(root, namespaces, issuer)
-        # Avoid additional traversal for ordinary filings; parse the primary only once.
+        # Use the same verified parse as the listing cover; cheap structural
+        # gates within the proofs exclude ordinary filings without changing scope.
+        subtotal_possible, total_refs, competing_refs = _scope_candidates(root, namespaces)
+        parent_possible = bool(total_refs - competing_refs)
+        # A displayed heading may cross spans or use character references and
+        # different capitalization. One transient text projection is a cheap
+        # superset of exact visible rows; only the proofs establish their scope.
+        text = "".join(root.itertext()).casefold() if subtotal_possible or parent_possible else ""
         subtotals = (
             _pre_gna_operating_periods(root, namespaces, issuer)
-            if self._has_subtotal_heading
+            if subtotal_possible and _OPERATING_SUBTOTAL_PROBE.search(text)
             else frozenset()
         )
         parent_equity = (
-            _complete_parent_equity_dates(root, namespaces, issuer)
-            if self._may_need_parent_equity_scope
+            _complete_parent_equity_dates(root, namespaces, issuer, total_refs, competing_refs)
+            if parent_possible and _PARENT_EQUITY_PROBE.search(text)
             else frozenset()
         )
         return fields, subtotals, parent_equity
 
     @property
     def operating_income_subtotals(self) -> frozenset[SecReportedDuration]:
-        if not self._has_subtotal_heading:
-            return frozenset()
         evidence = self._evidence
         return frozenset() if isinstance(evidence, str) else evidence[1]
 
     def parent_equity_scope(self, report_end: date) -> SecParentEquityScope | None:
-        if not self._may_need_parent_equity_scope:
-            return None
         evidence = self._evidence
         if isinstance(evidence, str) or report_end not in evidence[2]:
             return None
