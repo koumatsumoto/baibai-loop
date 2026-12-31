@@ -235,3 +235,18 @@ def test_missing_or_unbound_split_pair_is_not_inferred(ticker, disclosure, pages
     result = extract_forecast_pages(evidence(ticker, disclosure), pages)
     assert result.eps_split_basis is None
     assert result.kind is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (NISHIKAWA[0].replace("85.54", "8,5.54"), NISHIKAWA[1]),
+        (NISHIKAWA[0], NISHIKAWA[1].replace("855円40銭", "8,55円40銭")),
+        (NISHIKAWA[0].replace("△9.3", "△9,3"), NISHIKAWA[1]),
+    ],
+)
+def test_continued_summary_invalid_grouping_cannot_prove_share_units(first, second):
+    # Derived anomalies in the existing issuer-text excerpt; not an actual corrupted PDF.
+    got = extract_forecast_pages(evidence("7500", "20261107568328"), [first, second])
+    assert got.kind is None
+    assert got.eps_split_basis is None
