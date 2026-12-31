@@ -16,7 +16,7 @@ from baibai_engine.primitives.time import JST
 
 
 def unresolved_holding_units(
-    connection: sqlite3.Connection,
+    connection: sqlite3.Connection | None,
     *,
     executions: tuple[ExecutionEvent, ...],
     closed_sale_ids: frozenset[str],
@@ -24,7 +24,7 @@ def unresolved_holding_units(
     through: date,
     conversions_by_ticker: Mapping[str, tuple[ShareConversionEvent, ...]],
 ) -> tuple[frozenset[str], frozenset[str]]:
-    """Use received actions for both sale matches and explicitly changed open units."""
+    """Check received actions; absent Market evidence cannot confirm a carried unit."""
     by_ticker: dict[str, list[ExecutionEvent]] = defaultdict(list)
     for trade in executions:
         by_ticker[trade.ticker].append(trade)
@@ -41,20 +41,28 @@ def unresolved_holding_units(
             end = last_sale.occurred_at.astimezone(JST).date()
         else:
             continue
-        actions = unmatched_share_actions(
-            connection,
-            ticker=ticker,
-            after=trades[0].occurred_at.astimezone(JST).date(),
-            through=end,
-            conversions=conversions_by_ticker.get(ticker, ()),
+        actions = (
+            unmatched_share_actions(
+                connection,
+                ticker=ticker,
+                after=trades[0].occurred_at.astimezone(JST).date(),
+                through=end,
+                conversions=conversions_by_ticker.get(ticker, ()),
+            )
+            if connection is not None
+            else None
         )
         if opened is not None:
             first_buy_day = opened.first_buy.occurred_at.astimezone(JST).date()
-            if any(day > first_buy_day and kind in {"1", "2"} for day, kind in actions):
+            if (
+                first_buy_day < through
+                if actions is None
+                else any(day > first_buy_day and kind in {"1", "2"} for day, kind in actions)
+            ):
                 unresolved_open.add(ticker)
-        if last_sale is None or not actions:
+        if last_sale is None or actions == ():
             continue
-        days = tuple(day for day, _ in actions)
+        days = tuple(day for day, _ in actions) if actions is not None else None
         held_from: date | None = None
         in_open_episode = False
         for trade in trades:
@@ -67,7 +75,11 @@ def unresolved_holding_units(
                 if held_from is None:
                     held_from = day
             elif held_from is not None:
-                if bisect_right(days, held_from) < bisect_right(days, day):
+                if (
+                    held_from < day
+                    if days is None
+                    else bisect_right(days, held_from) < bisect_right(days, day)
+                ):
                     unresolved.add(trade.execution_id)
                     if in_open_episode:
                         unresolved_open.add(ticker)

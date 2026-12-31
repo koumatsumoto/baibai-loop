@@ -16,12 +16,14 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     read_current_jp_master,
 )
 from baibai_engine.portfolio.holdings.valuation import (
+    HoldingBasis,
     UnresolvedHoldingQuantityError,
     current_portfolio,
     read_holding_basis,
 )
 from baibai_engine.portfolio.ledger.events import (
     PortfolioLedgerDocument,
+    ReplayedPortfolioState,
     replay_events_through,
     summarize_portfolio,
 )
@@ -38,7 +40,11 @@ _LOGGER = logging.getLogger(__name__)
 
 class DbLedgerSource:
     def __init__(
-        self, db_path: Path, market_db_path: Path, *, listing: CurrentListingSection | None = None
+        self,
+        db_path: Path,
+        market_db_path: Path | None,
+        *,
+        listing: CurrentListingSection | None = None,
     ) -> None:
         self._path = db_path
         self._market_path = market_db_path
@@ -75,22 +81,18 @@ class DbLedgerSource:
             return None
         state = replay_events_through(document.events, now, include_executions=True)
         if market_db_path is None:
-            return PortfolioRead(
-                summarize_portfolio(document, state, {}), executions=state.executions
-            )
-        unresolved = frozenset[str]()
-        unresolved_open = frozenset[str]()
+            return _unvalued_portfolio(document, state, now=now)
+        basis: HoldingBasis | None = None
         try:
             with ExitStack() as reads:
                 connection = market_connection
-                basis = None
-                if state.executions and (connection is not None or market_db_path.exists()):
+                if state.executions:
                     if connection is None:
+                        if not market_db_path.exists():
+                            return _unvalued_portfolio(document, state, now=now)
                         connection = reads.enter_context(closing(connect_market(market_db_path)))
                         connection.execute("BEGIN")
                     basis = read_holding_basis(document, now=now, connection=connection)
-                    unresolved = basis.unresolved_sale_ids
-                    unresolved_open = basis.unresolved_open_tickers
                 snapshot = current_portfolio(
                     document,
                     sqlite_path=market_db_path,
@@ -101,43 +103,57 @@ class DbLedgerSource:
                     listing=listing,
                 )
         except UnresolvedHoldingQuantityError as error:
-            snapshot = replace(
-                summarize_portfolio(
-                    document,
-                    state,
-                    {},
-                    unresolved_sale_ids=unresolved,
-                    unresolved_holding_tickers=unresolved_open,
-                ),
-                holdings_market_value_yen=None,
-                total_capital_yen=None,
-                estimated_exit_tax_yen=None,
-                warnings=(),
-            )
-            return PortfolioRead(
-                snapshot,
-                str(error),
-                holding_quantity_unresolved=True,
-                executions=state.executions,
-                unresolved_sale_ids=unresolved,
-            )
+            return _unvalued_portfolio(document, state, now=now, basis=basis, error=str(error))
         except (OSError, SQLiteSchemaError, sqlite3.Error, ValueError):
             # Only this presentation boundary may retain unvalued ledger facts on a
             # market read failure. Judgment readers still reject the broken store.
-            snapshot = summarize_portfolio(
-                document,
-                state,
-                {},
-                unresolved_sale_ids=unresolved,
-                unresolved_holding_tickers=unresolved_open,
+            return _unvalued_portfolio(
+                document, state, now=now, basis=basis, error="市場評価を読み取れません。"
             )
-            return PortfolioRead(
-                snapshot,
-                "市場評価を読み取れません。",
-                executions=state.executions,
-                unresolved_sale_ids=unresolved,
-            )
-        return PortfolioRead(snapshot, executions=state.executions, unresolved_sale_ids=unresolved)
+        return PortfolioRead(
+            snapshot,
+            executions=state.executions,
+            unresolved_sale_ids=basis.unresolved_sale_ids if basis is not None else frozenset(),
+        )
+
+
+def _unvalued_portfolio(
+    document: PortfolioLedgerDocument,
+    state: ReplayedPortfolioState,
+    *,
+    now: datetime,
+    basis: HoldingBasis | None = None,
+    error: str | None = None,
+) -> PortfolioRead:
+    if basis is None:
+        # A failed unit query is not the same observation as a successful
+        # query with no actions. A later price-only failure retains its basis.
+        basis = read_holding_basis(document, now=now, connection=None)
+        if basis.unresolved_sale_ids or basis.unresolved_open_tickers:
+            error = "市場データを読めず、株数変更の有無を照合できません。"
+    snapshot = summarize_portfolio(
+        document,
+        state,
+        {},
+        unresolved_sale_ids=basis.unresolved_sale_ids,
+        unresolved_holding_tickers=basis.unresolved_open_tickers,
+    )
+    closed_unresolved = basis.unresolved_closed_episode is not None
+    if closed_unresolved:
+        snapshot = replace(
+            snapshot,
+            holdings_market_value_yen=None,
+            total_capital_yen=None,
+            estimated_exit_tax_yen=None,
+            warnings=(),
+        )
+    return PortfolioRead(
+        snapshot,
+        error,
+        holding_quantity_unresolved=closed_unresolved,
+        executions=state.executions,
+        unresolved_sale_ids=basis.unresolved_sale_ids,
+    )
 
 
 class CurrentJpMarketSource:
