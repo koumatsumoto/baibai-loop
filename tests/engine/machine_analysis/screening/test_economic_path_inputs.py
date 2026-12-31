@@ -1097,6 +1097,91 @@ def test_reported_cash_generation_keeps_existing_paths_and_is_separate_from_prof
     assert result["coordinates"] == [coordinate]
 
 
+def _missing_annual_sales(data):
+    financial = data["company_financials"]["financial"]
+    flows = financial["edinet_reported_flows"]
+    flows["amounts"]["sales"] = None
+    flows["annual_quality"]["sales"] = "unavailable"
+    financial["edinet_failure_reasons"] = "metric_unavailable:sales"
+    return financial
+
+
+@pytest.mark.parametrize("cash_only", [False, True])
+def test_missing_reported_annual_sales_keeps_exact_cash_price_without_margin(cash_only):
+    data = _reported_cash_payload()
+    if cash_only:
+        data.pop("company_growth")
+        data["company_financials"]["earnings_price"].update(
+            earnings_yield=None,
+            profit_ttm_yen=None,
+            profit_components=[],
+            unavailable_reason="unavailable_annual_profit",
+        )
+    before = project(data)
+    _missing_annual_sales(data)
+    after = project(data)
+    old_cash = active(before, "reported_cash_generation")
+    cash = {
+        **old_cash,
+        "business_value": None,
+        "business_value_reason": "reported_annual_sales_unavailable",
+    }
+    assert after == {
+        **before,
+        "coordinates": [cash if item == old_cash else item for item in before["coordinates"]],
+    }
+    meta = metadata()
+    selection = evaluate_discovery_rows(meta, tickers=("1234",), rows={"1234": after})
+    codec = TypeAdapter(ScreeningSelection)
+    assert codec.validate_python(codec.dump_python(selection, mode="json")) == selection
+
+
+@pytest.mark.parametrize(
+    ("change", "value"),
+    [
+        ("sales_omitted", None),
+        ("sales", 0),
+        ("sales", -1),
+        ("sales", 4000),
+        ("sales_quality", "exact"),
+        ("reason", None),
+        ("reason", "entity_scale_mismatch,metric_unavailable:sales"),
+        ("source_doc_id", "other"),
+        ("consolidation", "non_consolidated"),
+        ("market_cap", 12500),
+    ],
+)
+def test_cash_price_only_requires_explicit_missing_sales_and_retains_source_gates(change, value):
+    data = _reported_cash_payload()
+    financial = _missing_annual_sales(data)
+    flows = financial["edinet_reported_flows"]
+    if change == "sales_omitted":
+        del flows["amounts"]["sales"]
+    elif change == "sales":
+        flows["amounts"]["sales"] = value
+    elif change == "sales_quality":
+        flows["annual_quality"]["sales"] = value
+    elif change == "reason":
+        financial["edinet_failure_reasons"] = value
+    elif change == "source_doc_id":
+        flows["source_doc_id"] = value
+    elif change == "consolidation":
+        flows["consolidation_basis"] = value
+    elif change == "market_cap":
+        financial["market_cap"] = value
+    result = project(data)
+    assert active(result, "reported_cash_generation") is None
+
+
+def test_cash_price_only_does_not_add_an_independent_price_review_without_exact_price():
+    data = _reported_cash_price_gap_payload()
+    _missing_annual_sales(data)
+    result = project(data)
+    assert result["coordinates"] == []
+    assert result["screening_lane"] == "no_current_hypothesis"
+    assert not any(reason.startswith("financial:") for reason in result["missing"])
+
+
 @pytest.mark.parametrize("cash_only", [False, True])
 def test_discontinued_operations_cash_margin_is_unavailable_without_losing_price(cash_only):
     data = _reported_cash_payload()
