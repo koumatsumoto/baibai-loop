@@ -61,14 +61,14 @@ def row(**changes):
     )
 
 
-def snapshot(*rows, edinet=None, capital_actions=(), adjustment_events=(), price=10.0):
+def snapshot(*rows, edinet=None, capital_actions=(), adjustment_events=(), price=10.0, as_of=AS_OF):
     return build_financial_snapshot(
         price,
         rows,
         edinet,
         DEFAULT_TTM_RULES,
         adjustment_events=adjustment_events,
-        asof_date=AS_OF,
+        asof_date=as_of,
         capital_actions=capital_actions,
     )
 
@@ -422,17 +422,179 @@ def test_unresolved_same_day_bps_conflict_cannot_be_treated_as_an_omission(corre
     "document_type",
     ["2QFinancialStatements_NonConsolidated_JP", "2QFinancialStatements_Consolidated_IFRS"],
 )
-def test_earlier_bps_agreement_does_not_certify_equity_of_a_different_reporting_basis(
-    document_type,
-):
+def test_independent_newer_book_survives_a_different_older_reporting_basis(document_type):
     current = later_capital(
         document_type=document_type, total_assets=6000, equity_to_asset_ratio=0.6
     )
     result = snapshot(row(), current)
-    assert result.same_state_equity_source["disclosure_number"] == "h1-capital"
-    assert result.book_equity["disclosure_number"] == "q1"
-    assert result.book_equity["amount_yen"] == 2400
-    assert result.pbr == pytest.approx(1300 / 2400)
+    assert result.same_state_equity_source is None
+    assert result.book_equity["disclosure_number"] == "h1-capital"
+    assert result.book_equity["amount_yen"] == 3600
+    assert result.pbr == pytest.approx(1300 / 3600)
+
+
+@pytest.mark.parametrize(
+    ("ticker", "prior", "current", "price", "expected_book"),
+    [
+        # Reconstructed issuer iXBRL and saved selected operands, not stored vendor bytes.
+        # 3719: TDnet 20260326590383 / 20261118583049.
+        (
+            "3719",
+            row(
+                document_type="FYFinancialStatements_NonConsolidated_JP",
+                disclosed_at=date(2026, 3, 27),
+                disclosed_time="16:00:00",
+                disclosure_number="20260326590383",
+                fiscal_period="FY",
+                period_start=date(2025, 1, 1),
+                period_end=date(2025, 12, 31),
+                fiscal_year_end=date(2025, 12, 31),
+                total_assets=5_059_000_000,
+                equity_to_asset_ratio=0.403,
+                bps=74.59,
+                shares_outstanding=27_871_232,
+                treasury_shares=518_037,
+            ),
+            row(
+                document_type="3QFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 11, 19),
+                disclosed_time="08:30:00",
+                disclosure_number="20261118583049",
+                fiscal_period="3Q",
+                period_start=date(2026, 1, 1),
+                period_end=date(2026, 9, 30),
+                fiscal_year_end=date(2026, 12, 31),
+                total_assets=5_414_000_000,
+                equity_to_asset_ratio=0.286,
+                bps=None,
+                shares_outstanding=37_621_232,
+                treasury_shares=518_037,
+            ),
+            51,
+            1_548_404_000,
+        ),
+        # 7603: TDnet 20260420506891 / 20261009548704; new consolidation.
+        (
+            "7603",
+            row(
+                document_type="FYFinancialStatements_NonConsolidated_JP",
+                disclosed_at=date(2026, 4, 20),
+                disclosed_time="17:00:00",
+                disclosure_number="20260420506891",
+                fiscal_period="FY",
+                period_start=date(2025, 3, 1),
+                period_end=date(2026, 2, 28),
+                fiscal_year_end=date(2026, 2, 28),
+                total_assets=7_093_000_000,
+                equity_to_asset_ratio=0.253,
+                bps=70.19,
+                shares_outstanding=25_747_638,
+                treasury_shares=136_355,
+            ),
+            row(
+                document_type="2QFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 10, 9),
+                disclosed_time="17:00:00",
+                disclosure_number="20261009548704",
+                fiscal_period="2Q",
+                period_start=date(2026, 3, 1),
+                period_end=date(2026, 8, 31),
+                fiscal_year_end=date(2027, 2, 28),
+                total_assets=9_684_000_000,
+                equity_to_asset_ratio=0.324,
+                bps=None,
+                shares_outstanding=89_107_638,
+                treasury_shares=136_355,
+            ),
+            22,
+            3_137_616_000,
+        ),
+        # 5851: TDnet 20260211555223 / 20261103563347; old treasury is dash, not zero.
+        (
+            "5851",
+            row(
+                document_type="FYFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 2, 12),
+                disclosed_time="15:30:00",
+                disclosure_number="20260211555223",
+                fiscal_period="FY",
+                period_start=date(2025, 1, 1),
+                period_end=date(2025, 12, 31),
+                fiscal_year_end=date(2025, 12, 31),
+                total_assets=343_734_000_000,
+                equity_to_asset_ratio=0.522,
+                bps=5642.00,
+                shares_outstanding=31_809_471,
+                treasury_shares=None,
+            ),
+            row(
+                document_type="3QFinancialStatements_Consolidated_JP",
+                disclosed_at=date(2026, 11, 5),
+                disclosed_time="15:30:00",
+                disclosure_number="20261103563347",
+                fiscal_period="3Q",
+                period_start=date(2026, 1, 1),
+                period_end=date(2026, 9, 30),
+                fiscal_year_end=date(2026, 12, 31),
+                total_assets=338_902_000_000,
+                equity_to_asset_ratio=0.543,
+                bps=None,
+                shares_outstanding=31_809_471,
+                treasury_shares=414_361,
+            ),
+            2613,
+            184_023_786_000,
+        ),
+    ],
+)
+def test_newest_independent_book_after_older_bps_reproduces_saved_regression(
+    ticker,
+    prior,
+    current,
+    price,
+    expected_book,
+):
+    result = snapshot(
+        replace(prior, ticker=ticker),
+        replace(current, ticker=ticker),
+        price=price,
+        as_of=date(2026, 12, 31),
+    )
+    assert result.book_equity["disclosure_number"] == current.disclosure_number
+    assert result.book_equity["measurement_date"] == current.period_end
+    assert result.book_equity["statement_basis"] == "consolidated"
+    assert result.book_equity["amount_yen"] == pytest.approx(expected_book)
+    assert result.same_state_equity_source is None
+    assert result.pbr == pytest.approx(result.market_cap / expected_book)
+
+
+def test_previous_period_bps_conflict_does_not_discard_newer_independent_book():
+    older = row()
+    conflict = replace(older, disclosure_number="uncertain", disclosed_time=None, bps=55)
+    current = later_capital(total_assets=6000, equity_to_asset_ratio=0.6)
+    result = snapshot(older, conflict, current)
+    assert result.book_equity["disclosure_number"] == "h1-capital"
+    assert result.pbr == pytest.approx(1300 / 3600)
+
+
+def test_newer_period_bps_conflict_does_not_revive_older_equity():
+    latest = later_capital(bps=30)
+    conflict = replace(latest, disclosure_number="uncertain", disclosed_time=None, bps=55)
+    result = snapshot(row(), latest, conflict)
+    assert result.book_equity is None
+    assert result.pbr is None
+    assert result.same_state_equity_yen == 2400
+
+
+def test_masked_reported_bps_is_not_an_omitted_bps():
+    events = (JQuantsAdjustmentFactorEvent("1001", date(2026, 9, 1), 0.5, None),)
+    reported = snapshot(row(), adjustment_events=events)
+    omitted = snapshot(row(bps=None), adjustment_events=events)
+    assert reported.same_state_equity_yen == omitted.same_state_equity_yen == 2400
+    assert reported.same_state_equity_source["disclosure_number"] == "q1"
+    assert reported.book_equity is None
+    assert omitted.book_equity["amount_yen"] == 2400
+    assert reported.pbr is omitted.pbr is None
 
 
 def test_reported_precision_can_reconcile_small_equity_ratios():

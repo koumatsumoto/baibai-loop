@@ -225,6 +225,12 @@ def _without_share_basis(summary: JQuantsFinancialSummary) -> JQuantsFinancialSu
         cumulative_eps=None,
         forecast_eps=None,
         bps=None,
+        unresolved_actual_fields=tuple(
+            sorted(
+                set(summary.unresolved_actual_fields)
+                | ({"bps"} if summary.bps is not None else set())
+            )
+        ),
         dps_forecast_annual=(0.0 if summary.dps_forecast_annual == 0 else None),
         shares_outstanding=None,
         average_shares=None,
@@ -1019,17 +1025,11 @@ def _book_period_shares(
     return own
 
 
-def _reported_equity_matches_bps(
-    summaries: Sequence[JQuantsFinancialSummary],
-    bps_row: JQuantsFinancialSummary,
-    equity_row: JQuantsFinancialSummary,
-) -> bool:
-    """Only an agreement still valid in the selected BPS period supports the yen route."""
+def _reported_equity_bps_agreement(
+    summaries: Sequence[JQuantsFinancialSummary], bps_row: JQuantsFinancialSummary
+) -> bool | None:
+    """Distinguish a valid agreement, a demonstrated difference and missing evidence."""
     period = accounting_period_identity(bps_row)
-    if period != accounting_period_identity(equity_row) and not comparable_reporting_basis(
-        (bps_row, equity_row)
-    ):
-        return False
     witness = _latest_complete_row(
         [row for row in summaries if accounting_period_identity(row) == period],
         ("bps", "total_assets", "equity_to_asset_ratio", "shares_outstanding", "treasury_shares"),
@@ -1037,14 +1037,15 @@ def _reported_equity_matches_bps(
     if (
         witness is None
         or witness.bps is None
-        or witness.bps <= 0
         or witness.total_assets is None
         or witness.equity_to_asset_ratio is None
         or (shares := _book_period_shares(summaries, witness)) is None
     ):
-        return False
+        return None
     row_yen = witness.total_assets * witness.equity_to_asset_ratio
-    if row_yen <= 0:
+    if row_yen <= 0 and witness.bps <= 0:
+        return None
+    if row_yen <= 0 or witness.bps <= 0:
         return False
     return abs(
         row_yen / (witness.bps * shares) - 1.0
@@ -1053,6 +1054,37 @@ def _reported_equity_matches_bps(
         bps=witness.bps,
         shares=shares,
         total_assets=witness.total_assets,
+    )
+
+
+def _can_use_reported_equity(
+    summaries: Sequence[JQuantsFinancialSummary],
+    historical_capital: Sequence[JQuantsFinancialSummary],
+    bps_row: JQuantsFinancialSummary | None,
+    equity_row: JQuantsFinancialSummary,
+) -> bool:
+    """Prefer a valid newer independent balance; don't let older missing evidence veto it."""
+    equity_period = accounting_period_identity(equity_row)
+    if bps_row is None:
+        return not any(
+            accounting_period_identity(row) >= equity_period
+            and (row.bps is not None or "bps" in row.unresolved_actual_fields)
+            for row in summaries
+        )
+    bps_period = accounting_period_identity(bps_row)
+    if equity_period < bps_period:
+        return False
+    if equity_period == bps_period:
+        return (
+            _accounting_observation_key(equity_row) >= _accounting_observation_key(bps_row)
+            and _reported_equity_bps_agreement(historical_capital, bps_row) is True
+        )
+    # An actual past difference in the same reporting basis can evidence ordinary/non-common
+    # attribution. Missing evidence or a different basis cannot certify OR disqualify a
+    # newly reported, independently valid yen amount.
+    return (
+        not comparable_reporting_basis((bps_row, equity_row))
+        or _reported_equity_bps_agreement(historical_capital, bps_row) is not False
     )
 
 
