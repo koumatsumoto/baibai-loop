@@ -33,6 +33,8 @@ from baibai_engine.primitives.time import JST
 _AFTER_PPE_AND_INTANGIBLE = "operating_cash_flow_after_ppe_and_intangible"
 _AFTER_REPORTED_LEASE = "operating_cash_flow_after_ppe_intangible_and_lease_repayments"
 _AFTER_PPE_REPORTED_LEASE = "operating_cash_flow_after_ppe_and_lease_repayments"
+_AFTER_INTANGIBLE = "operating_cash_flow_after_intangible"
+_AFTER_INTANGIBLE_REPORTED_LEASE = "operating_cash_flow_after_intangible_and_lease_repayments"
 _WC_EFFECT_KEYS = (
     "ocf_receivables_cash_effect",
     "ocf_inventories_cash_effect",
@@ -649,6 +651,42 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
             }
         return {}
     if (
+        ppe is None
+        and {"capex_ppe_reported", "capex", "free_cash_flow"} <= amounts.keys()
+        and amounts["capex"] is None
+        and amounts["free_cash_flow"] is None
+        and values.get("edinet_source_doc_id") == flows["source_doc_id"]
+        and all(
+            type(value) is int or (type(value) is float and isfinite(value))
+            for value in (ocf, intangible)
+        )
+        and cast(float, intangible) >= 0
+    ):
+        # A reported intangible acquisition is observable even when PPE is unknown.
+        # Do not make it the combined acquisition amount or a complete free cash flow.
+        after_intangible = cast(float, ocf) - cast(float, intangible)
+        lease = _reported_lease_adjustment(
+            amounts, after_intangible, after_lease_key=_AFTER_INTANGIBLE_REPORTED_LEASE
+        )
+        scope = (
+            "財務CFに別掲のリース返済も控除した部分額を示す。借入金・社債の元本は含めない。"
+            if lease
+            else "リース・借入金・社債の返済は未控除。"
+        )
+        return {
+            "reported_cash_after_intangible": {
+                **basis,
+                "capex_intangible_reported": intangible,
+                _AFTER_INTANGIBLE: after_intangible,
+                **lease,
+                "interpretation": (
+                    f"{period_note}営業CFから同じ原本の無形固定資産の報告取得額だけを控除した部分額。"
+                    f"有形固定資産の取得単独額は未確定。別掲・合算の取得支出も未控除。{scope}"
+                    "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                ),
+            }
+        }
+    if (
         not isinstance(ocf, (int, float))
         or isinstance(ocf, bool)
         or not isinstance(ppe, (int, float))
@@ -755,6 +793,8 @@ def _reported_cash_flow_notes(
                     for key in (
                         "operating_cash_flow_after_ppe",
                         _AFTER_PPE_REPORTED_LEASE,
+                        _AFTER_INTANGIBLE,
+                        _AFTER_INTANGIBLE_REPORTED_LEASE,
                         _AFTER_PPE_AND_INTANGIBLE,
                         _AFTER_REPORTED_LEASE,
                         _AFTER_CAPEX_EXCLUDING_THREE_WC,

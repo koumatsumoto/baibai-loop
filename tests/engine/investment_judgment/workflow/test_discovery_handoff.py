@@ -274,6 +274,123 @@ def test_named_cash_views_retain_ppe_and_lease_without_inventing_intangible(
             assert (partial_key in warning["affected_amounts"]) == (expected is not None)
 
 
+@pytest.mark.parametrize(
+    ("source", "ocf", "intangible", "lease", "after", "after_lease"),
+    [
+        ("S100ZDX4", 28_938_000, 341_080_000, None, -312_142_000, None),
+        ("S100ZHPX", 1_987_000_000, 437_000_000, -2_937_000_000, 1_550_000_000, -1_387_000_000),
+        ("fixture", 12, 0, 0, 12, 12),
+        ("fixture", -12, 4, 1, -16, None),
+    ],
+)
+def test_named_cash_views_retain_intangible_only_as_partial(
+    tmp_path, capsys, source, ocf, intangible, lease, after, after_lease
+):
+    # Exact reported values for the first two rows; a synthetic funding-sector envelope.
+    financial = {
+        "financial": {
+            "edinet_source_doc_id": source,
+            "edinet_reported_flows": {
+                "source_doc_id": source,
+                "amount_unit": "JPY",
+                "period_kind": "interim",
+                "consolidation_basis": "consolidated",
+                "amounts": {
+                    "operating_cash_flow": ocf,
+                    "capex_ppe_reported": None,
+                    "capex_intangible_reported": intangible,
+                    "capex": None,
+                    "free_cash_flow": None,
+                    "financing_lease_repayments_cash_effect": lease,
+                },
+            },
+        }
+    }
+    evidence, packets = _read_named_cash_views(
+        tmp_path, capsys, financial, sector="証券・商品先物取引業"
+    )
+    after_key = "operating_cash_flow_after_intangible"
+    lease_key = "operating_cash_flow_after_intangible_and_lease_repayments"
+    for view in [evidence, *packets]:
+        assert "reported_cash_after_ppe" not in view
+        assert "reported_cash_after_capex" not in view
+        note = view["reported_cash_after_intangible"]
+        assert note["source_doc_id"] == source
+        assert note["capex_intangible_reported"] == intangible
+        assert note[after_key] == after
+        assert "有形固定資産の取得単独額は未確定" in note["interpretation"]
+        assert "別掲・合算の取得支出も未控除" in note["interpretation"]
+        assert "中間期" in note["interpretation"]
+        assert "分配余力ではない" in note["interpretation"]
+        assert "operating_cash_flow_after_ppe_and_intangible" not in note
+        if after_lease is None:
+            assert lease_key not in note
+            assert "financing_lease_repayments_cash_effect" not in note
+        else:
+            assert note["financing_lease_repayments_cash_effect"] == lease
+            assert note[lease_key] == after_lease
+        assert after_key in view["cash_flow_warning"]["affected_amounts"]
+        assert (lease_key in view["cash_flow_warning"]["affected_amounts"]) is (
+            after_lease is not None
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "unknown_source",
+        "different_source",
+        "missing_ppe",
+        "known_ppe",
+        "aggregate",
+        "missing_aggregate",
+        "negative_intangible",
+        "bool_intangible",
+        "missing_ocf",
+        "usd",
+    ],
+)
+def test_intangible_partial_requires_explicit_unavailable_combined_amount(change):
+    from baibai_engine.investment_judgment.workflow.generated_inputs import reported_cash_notes
+
+    amounts = {
+        "operating_cash_flow": 12,
+        "capex_ppe_reported": None,
+        "capex_intangible_reported": 4,
+        "capex": None,
+        "free_cash_flow": None,
+    }
+    flows = {
+        "source_doc_id": "fixture",
+        "amount_unit": "JPY",
+        "period_kind": "annual",
+        "consolidation_basis": "non_consolidated",
+        "amounts": amounts,
+    }
+    values = {"edinet_source_doc_id": "fixture", "edinet_reported_flows": flows}
+    if change == "unknown_source":
+        values.pop("edinet_source_doc_id")
+    elif change == "different_source":
+        values["edinet_source_doc_id"] = "other"
+    elif change == "missing_ppe":
+        amounts.pop("capex_ppe_reported")
+    elif change == "known_ppe":
+        amounts["capex_ppe_reported"] = 0
+    elif change == "aggregate":
+        amounts.update(capex=4, free_cash_flow=8)
+    elif change == "missing_aggregate":
+        amounts.pop("capex")
+    elif change == "negative_intangible":
+        amounts["capex_intangible_reported"] = -1
+    elif change == "bool_intangible":
+        amounts["capex_intangible_reported"] = True
+    elif change == "missing_ocf":
+        amounts["operating_cash_flow"] = None
+    elif change == "usd":
+        flows["amount_unit"] = "USD"
+    assert "reported_cash_after_intangible" not in reported_cash_notes(values)
+
+
 def _read_named_cash_views(tmp_path, capsys, financial, *, sector="石油・石炭製品"):
     runs = tmp_path / "runs"
     gen = generation().model_copy(
