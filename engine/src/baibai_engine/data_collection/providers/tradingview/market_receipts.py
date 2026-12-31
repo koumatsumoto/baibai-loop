@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
 
 from mcp.types import CallToolResult
 
 from baibai_engine.data_collection.providers.tradingview.market_models import (
+    MARKET_GROUP,
     MARKET_SOURCE_ID,
     MarketToolCapture,
 )
@@ -16,6 +20,7 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     store_document,
 )
+from baibai_engine.data_collection.receipts.native_sources.store import validate_current_schema
 
 SOURCE_URL = "https://mcp.tradingview.com/mcp"
 
@@ -98,3 +103,46 @@ def decode_market_capture(
         received_at_utc=datetime.fromisoformat(fetched_at),
         result=CallToolResult.model_validate_json(payload),
     )
+
+
+def validate_market_handoff(directory: Path, *, canonical: Path | None = None) -> dict[str, object]:
+    """Only the explicit finite documents belong in a manual market handoff."""
+    report = json.loads((directory / "result.json").read_text())
+    references = report["market_receipts"]
+    if (
+        report["group"] != MARKET_GROUP
+        or not isinstance(references, list)
+        or not 1 <= len(references) <= 3
+        or [item["source_id"] for item in report["sources"]] != [MARKET_SOURCE_ID]
+    ):
+        raise ValueError("market capture handoff scope changed")
+    expected = {ref["receipt_id"] for ref in references}
+    if len(expected) != len(references):
+        raise ValueError("market handoff repeats receipt identity")
+    with closing(
+        sqlite3.connect((directory / "receipts.sqlite").resolve().as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        validate_current_schema(conn)
+        for table in (
+            "economic_source_records",
+            "economic_source_runs",
+            "economic_source_record_confirmations",
+            "economic_source_collection_confirmations",
+        ):
+            if conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]:  # nosec B608
+                raise ValueError("market packet contains unrelated source rows")
+        actual = set(conn.execute("SELECT source_id,request_key FROM economic_source_documents"))
+        if actual != {(MARKET_SOURCE_ID, identity) for identity in expected}:
+            raise ValueError("market handoff contains unrelated documents")
+        for ref in references:
+            read_market_capture(conn, ref["receipt_id"], expected_sha256=ref["sha256"])
+    if canonical is not None:
+        with closing(sqlite3.connect(canonical.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            for ref in references:
+                if conn.execute(
+                    "SELECT 1 FROM economic_source_documents WHERE source_id=? AND request_key=?",
+                    (MARKET_SOURCE_ID, ref["receipt_id"]),
+                ).fetchone():
+                    # 別packで同じIDを別時刻へ再利用しても、旧引用を曖昧にしない。
+                    read_market_capture(conn, ref["receipt_id"], expected_sha256=ref["sha256"])
+    return cast("dict[str, object]", report)

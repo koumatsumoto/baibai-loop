@@ -50,6 +50,13 @@ def test_fixed_economic_integration_does_not_import_live_acquisition_or_cli(tmp_
     report = tmp_path / "result.json"
     report.write_text(json.dumps({"group": "fred_csv", "sources": [{"source_id": SOURCE}]}))
     before = (receipt.read_bytes(), report.read_bytes())
+    market_capture = capture(receipt_id="cold-market")
+    original = tmp_path / "market.json"
+    original.write_text(market_capture.model_dump_json(by_alias=True))
+    market = tmp_path / "market"
+    prepare_market_captures([original], market)
+    market_files = (market / "receipts.sqlite", market / "result.json")
+    market_before = tuple(path.read_bytes() for path in market_files)
     code = """
 import sys
 from pathlib import Path
@@ -57,19 +64,25 @@ from tools.diagnostics import inspect_economic_confirmation_gaps
 from baibai_jobs.integration.economic_sources import integrate
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 from baibai_engine.data_collection.receipts.native_sources.handoff import validate_handoff
+from baibai_engine.data_collection.providers.tradingview.market_receipts import validate_market_handoff
 packet = Path(sys.argv[1])
+market = Path(sys.argv[3])
 for standalone in (False, True):
     validate_handoff(packet, "fred_csv", sys.argv[2], standalone=standalone)
+assert validate_market_handoff(market)["group"] == "tradingview_market"
 for name in (
     "baibai_jobs.integration.economic_handoff",
+    "baibai_jobs.acquisition.market_context",
+    "baibai_engine.machine_analysis.observations.prices.tradingview_market",
     "baibai_jobs.observability.discord",
     "baibai_engine.cli",
     "baibai_engine.data_collection.acquisition.refresh",
 ):
     assert not any(m == name or m.startswith(name + ".") for m in sys.modules), name
 """
-    subprocess.run([sys.executable, "-c", code, str(tmp_path), SOURCE], check=True)
+    subprocess.run([sys.executable, "-c", code, str(tmp_path), SOURCE, str(market)], check=True)
     assert (receipt.read_bytes(), report.read_bytes()) == before
+    assert tuple(path.read_bytes() for path in market_files) == market_before
 
 
 @pytest.fixture

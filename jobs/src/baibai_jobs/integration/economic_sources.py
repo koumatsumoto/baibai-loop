@@ -18,6 +18,9 @@ from typing import Any, Protocol
 
 from baibai_engine.data_collection.acquisition.policy import acquisition_groups
 from baibai_engine.data_collection.providers.tradingview.market_models import MARKET_GROUP
+from baibai_engine.data_collection.providers.tradingview.market_receipts import (
+    validate_market_handoff,
+)
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     validate_collection_confirmations,
 )
@@ -48,7 +51,6 @@ from baibai_jobs.acquisition.economic_input_retirement import (
     temporary_economic_input_failure,
 )
 from baibai_jobs.acquisition.economic_staging import FRED_HANDOFF_NAMESPACE, stage_prefix
-from baibai_jobs.acquisition.market_context import validate_packet
 from baibai_jobs.acquisition.receipts import (
     ReceiptStore,
     available_handoffs,
@@ -183,7 +185,7 @@ def integrate(
                 group = str(entry["source"]).removeprefix("economic-")
                 try:
                     if group == MARKET_GROUP:
-                        validate_packet(packet, canonical=canonical)
+                        validate_market_handoff(packet, canonical=canonical)
                     else:
                         validate_handoff(packet, group)
                 except sqlite3.DatabaseError as error:
