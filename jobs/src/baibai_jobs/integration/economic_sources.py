@@ -21,7 +21,10 @@ from baibai_engine.data_collection.providers.tradingview.market_models import MA
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     validate_collection_confirmations,
 )
-from baibai_engine.data_collection.receipts.native_sources.handoff import accept_rechecks
+from baibai_engine.data_collection.receipts.native_sources.handoff import (
+    accept_rechecks,
+    validate_handoff,
+)
 from baibai_engine.data_collection.receipts.native_sources.store import (
     DEFAULT_DB_PATH,
     EconomicSchemaError,
@@ -53,7 +56,6 @@ from baibai_jobs.acquisition.receipts import (
     seal_integrated,
 )
 from baibai_jobs.acquisition.source_inputs import GuardedInputStore, publish_input
-from baibai_jobs.integration.economic_handoff import validate_handoff
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 from baibai_jobs.publication.lease import _load_handle, verify_held
 

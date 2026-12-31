@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -37,6 +39,37 @@ from baibai_jobs.publication.lease import LeaseError, _save_handle, acquire, rel
 DAY = date(2020, 1, 1)
 AT = datetime(2026, 11, 1, tzinfo=UTC)
 SOURCE = "fred-payems"
+
+
+def test_fixed_economic_integration_does_not_import_live_acquisition_or_cli(tmp_path):
+    receipt = tmp_path / "receipts.sqlite"
+    with closing(initialize_database(receipt)) as conn, conn:
+        confirm_source_response(
+            conn, source_id=SOURCE, fetched_at=AT, records_by_day={DAY: [{"value": "A"}]}
+        )
+    report = tmp_path / "result.json"
+    report.write_text(json.dumps({"group": "fred_csv", "sources": [{"source_id": SOURCE}]}))
+    before = (receipt.read_bytes(), report.read_bytes())
+    code = """
+import sys
+from pathlib import Path
+from tools.diagnostics import inspect_economic_confirmation_gaps
+from baibai_jobs.integration.economic_sources import integrate
+from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
+from baibai_engine.data_collection.receipts.native_sources.handoff import validate_handoff
+packet = Path(sys.argv[1])
+for standalone in (False, True):
+    validate_handoff(packet, "fred_csv", sys.argv[2], standalone=standalone)
+for name in (
+    "baibai_jobs.integration.economic_handoff",
+    "baibai_jobs.observability.discord",
+    "baibai_engine.cli",
+    "baibai_engine.data_collection.acquisition.refresh",
+):
+    assert not any(m == name or m.startswith(name + ".") for m in sys.modules), name
+"""
+    subprocess.run([sys.executable, "-c", code, str(tmp_path), SOURCE], check=True)
+    assert (receipt.read_bytes(), report.read_bytes()) == before
 
 
 @pytest.fixture
