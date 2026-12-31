@@ -363,6 +363,10 @@ def _reported_comparison(
     excluded = ("non-gaap", "non gaap", "adjusted", "segment")
     if not income_title:
         return None
+    # A substring of UNCONSOLIDATED, or a NON- / NON qualifier, is not the
+    # explicitly consolidated statement. Only inspect the adjacent title.
+    if search(r"\w$|\bnon[-\u2010-\u2015 ]+$", prefix):
+        return None
     # Only inspect the adjacent heading qualifier, not earlier news-release prose.
     if search(r"\b(?:non[- ]gaap|adjusted|segment)[\s)\]:-]*(?:condensed\s*)?$", prefix):
         return None
