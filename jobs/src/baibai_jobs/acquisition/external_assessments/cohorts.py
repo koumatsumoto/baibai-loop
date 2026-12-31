@@ -25,14 +25,51 @@ from baibai_engine.machine_analysis.observations.external_assessments.models imp
     QuantsScoreObservation,
 )
 from baibai_engine.storage.json import canonical_json
-from baibai_jobs.acquisition.external_assessments.collection import (
-    PARSE_FAILURE_REASONS as external_assessment_parse_failure_reasons,
-)
-from baibai_jobs.acquisition.external_assessments.collection import SOURCES
-from baibai_jobs.acquisition.external_assessments.collection import (
-    CollectionOutcome as ExternalAssessmentCollectionOutcome,
-)
 from baibai_jobs.acquisition.external_assessments.identity import PLAN_FORMAT
+
+SOURCES: tuple[ExternalAssessmentSource, ...] = ("monex", "kabumap")
+
+
+PARSE_FAILURE_REASONS = frozenset(
+    {
+        "source_identity",
+        "ticker_identity",
+        "missing_theory_table",
+        "changed_theory_table",
+        "changed_theory_label",
+        "changed_theory_cell",
+        "incomplete_theory_table",
+        "unexpected_numeric_cell",
+        "missing_official_iframe",
+        "changed_official_iframe_route",
+        "changed_official_iframe_binding",
+        "missing_ticker_identity",
+        "no_estimates_identity_unconfirmed",
+        "missing_rating_section",
+        "changed_rating_table",
+        "changed_rating_headers",
+        "changed_rating_cell",
+        "response_encoding",
+        "missing_analyst_forecast",
+        "unconfirmed_no_analyst_coverage",
+        "changed_analyst_forecast",
+        "conflicting_forecast_period",
+        "missing_quants_date",
+        "missing_quants_scores",
+        "changed_quants_score",
+    }
+)
+
+
+@dataclass(frozen=True)
+class CollectionOutcome:
+    source: ExternalAssessmentSource
+    ticker: str
+    status: str
+    reason: str | None = None
+    http_status: int | None = None
+    attempt_id: str | None = None
+
 
 MAX_COHORT_TICKERS = 50
 DEFAULT_COHORT_TICKERS = 50
@@ -46,7 +83,7 @@ _OBSERVATION_MODELS: dict[str, type[Observation]] = {
 }
 type PairState = Literal["success", "normal_null", "failure", "unattempted"]
 _STATES = frozenset({"success", "normal_null", "failure", "unattempted"})
-_FAILURE_REASONS = external_assessment_parse_failure_reasons | frozenset(
+_FAILURE_REASONS = PARSE_FAILURE_REASONS | frozenset(
     {
         "access_denied",
         "rate_limited",
@@ -290,7 +327,7 @@ def new_result(plan: RunPlan, cohort_index: int) -> CohortResult:
 def record_outcome(
     plan: RunPlan,
     result: CohortResult,
-    outcome: ExternalAssessmentCollectionOutcome,
+    outcome: CollectionOutcome,
     observation: Observation | None = None,
 ) -> CohortResult:
     validate_result(plan, result)

@@ -86,7 +86,7 @@ def test_market_projection_preserves_recovery_and_only_blocks_late_replacements(
         )
     )
     monkeypatch.setattr(
-        "baibai_jobs.integration.sources._replay",
+        "baibai_jobs.integration.sources.replay_jpx_handoff",
         lambda *args, **kwargs: ReplayResult(
             report={"projection_failures": ["bundle"] if projection_failed else []},
             complete=not projection_failed,
@@ -165,10 +165,10 @@ def _mixed_handoffs(tmp_path, monkeypatch, *, corrupt_market=False, market_repor
         ("download_fixed", R2Error("transport unavailable"), True),
         ("download_fixed", LakeCASConflict("conditional generation changed"), True),
         ("download_fixed", LakePublishError("R2 is only source-contract text"), False),
-        ("_replay", sqlite3.DatabaseError("canonical corruption"), True),
-        ("_replay", sqlite3.OperationalError("canonical storage unavailable"), True),
-        ("_replay", OSError("canonical I/O failed"), True),
-        ("_replay", sqlite3.IntegrityError("source identity conflicts"), False),
+        ("replay_jpx_handoff", sqlite3.DatabaseError("canonical corruption"), True),
+        ("replay_jpx_handoff", sqlite3.OperationalError("canonical storage unavailable"), True),
+        ("replay_jpx_handoff", OSError("canonical I/O failed"), True),
+        ("replay_jpx_handoff", sqlite3.IntegrityError("source identity conflicts"), False),
     ],
 )
 def test_apply_preserves_global_and_source_local_error_scope(
@@ -180,7 +180,7 @@ def test_apply_preserves_global_and_source_local_error_scope(
     original = getattr(integration, operation)
 
     def fail_market(*args, **kwargs):
-        if operation == "_replay" or args[1]["market"]:
+        if operation == "replay_jpx_handoff" or args[1]["market"]:
             raise error
         return original(*args, **kwargs)
 

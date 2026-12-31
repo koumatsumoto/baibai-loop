@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -35,6 +36,35 @@ from baibai_jobs.integration.replay_result import ReplayResult
 # one as-of day. Keep these contracts explicit rather than using a provider LWW.
 _GLOBAL_COLLECTIONS = {"earnings_calendar", "capital_policy", "delistings"}
 _COLLECTIONS = _GLOBAL_COLLECTIONS | {"regulations", "financial_statements", "capital_actions"}
+
+
+JPX_COLLECTION_BY_SOURCE = {
+    "jpx-earnings": "earnings_calendar",
+    "jpx-regulations": "regulations",
+    "jpx-financial-pdfs": "financial_statements",
+    "jpx-capital-actions": "capital_actions",
+}
+
+
+def jpx_bundle_ids(report: object) -> tuple[str, ...]:
+    values = report.get("bundle_ids") if isinstance(report, dict) else None
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise ValueError("invalid JPX handoff bundle_ids")
+    return tuple(values)
+
+
+def replay_jpx_handoff(source: str, database: Path, directory: Path) -> ReplayResult:
+    if source not in JPX_COLLECTION_BY_SOURCE:
+        raise ValueError("unsupported market handoff source")
+    report = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+    if not isinstance(report, dict) or report.get("source") != source:
+        raise ValueError("handoff source differs from the publication plan")
+    return import_handoff(
+        directory / "receipts.sqlite",
+        database,
+        jpx_bundle_ids(report),
+        collection=JPX_COLLECTION_BY_SOURCE[source],
+    )
 
 
 def export_handoff(
