@@ -407,7 +407,6 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         {"form": "10-K"},
         {"end": "2026-01-25"},
         {"start": "2026-01-01"},
-        {"val": -1},
         {"val": None},
         {"val": "42"},
     ],
@@ -461,6 +460,32 @@ def test_restricted_cash_reported_concepts_are_separate_not_inferred_availabilit
         (f"us-gaap:{tag}", Decimal(value), (f"/facts/us-gaap/{tag}/units/USD/1",))
         for tag, value in observed
     ]
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        CASH,
+        CURRENT_DEBT,
+        CP,
+        REDEEMABLE_NCI,
+        NCI,
+        LONG_TERM_DEBT,
+        OPERATING_NC,
+        CASH_WITH_RESTRICTED,
+    ],
+)
+def test_only_ordinary_noncontrolling_equity_accepts_a_negative_instant_amount(tag):
+    source = _with_index(_quarter(_ALPHABET))
+    source = _with_facts(source, {tag: {"USD": [_row(source, -2000)]}})
+    observed = _observe(source)
+    if tag != NCI:
+        assert observed is None
+    else:
+        assert observed is not None
+        assert [(fact.concept, fact.amount, fact.fact_paths) for fact in observed.facts] == [
+            (f"us-gaap:{NCI}", Decimal(-2000), (f"/facts/us-gaap/{NCI}/units/USD/0",))
+        ]
 
 
 def test_wrong_binding_or_clock_cannot_impute_report_end_balances():

@@ -5,13 +5,12 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
-from baibai_engine.portfolio.ledger.events import round_valuation_yen
+from baibai_engine.portfolio.ledger.events import reservation_last_valid_day, round_valuation_yen
 from baibai_engine.primitives.time import JST
 from baibai_web.readmodel.builders.presentation import (
     execution_view,
     holding_view,
     percentage,
-    reservation_last_valid_day,
 )
 from baibai_web.readmodel.models import (
     DashboardView,

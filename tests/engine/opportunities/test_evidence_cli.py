@@ -54,6 +54,8 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         earnings_price={"price_date": "2026-10-22"},
         expected_price_date="2026-10-23",
         financial={
+            "edinet_source_doc_id": "annual",
+            "edinet_capex_source": "purchase_of_fixed_assets",
             "edinet_reported_balances": {
                 "consolidation_basis": "consolidated",
                 "document_type": "120",
@@ -73,6 +75,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
                     "operating_cash_flow": 60,
                     "capex_ppe_reported": 40,
                     "capex_intangible_reported": 20,
+                    "capex": 60,
                     "free_cash_flow": 0,
                 },
                 "filing_fiscal_period": period,

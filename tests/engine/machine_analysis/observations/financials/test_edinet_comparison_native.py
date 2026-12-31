@@ -40,12 +40,32 @@ from baibai_engine.data_collection.providers.edinet.list_native import (
     NativeListReceipt,
 )
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
+from baibai_engine.data_collection.providers.edinet.selection import (
+    select_document_candidates,
+    select_folded_candidates,
+)
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     read_edinet_input,
     retain_edinet_input,
 )
 from baibai_engine.machine_analysis.observations.disclosures import edinet_document_store
 from baibai_engine.machine_analysis.observations.financials import edinet_comparison_reader as owner
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.eligibility import (
+    read_eligible_edinet_metrics,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.planning import (
+    make_metric_extraction_plan,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
+    EDINET_METRIC_REVISION,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
+    _metric_record_payload,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
+    store_edinet_metrics,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.integration.edinet_archive_native import materialize_archives
 from baibai_jobs.integration.edinet_list_native import materialize_lists
@@ -470,3 +490,170 @@ def test_sparse_annual_correction_still_requires_own_xbrl_security_identity(monk
     assert revised.reason == "comparison_security_mismatch"
     assert revised.source_sha256 == hashlib.sha256(body).hexdigest()
     assert not revised.pairs
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_parent",
+        "withdrawn_origin",
+        "late_parent_link",
+        "known_withdrawal",
+        "legal_status_only",
+        "unrelated_parent_after_edit",
+        "explicit_null_after_edit",
+    ],
+)
+def test_explicit_withdrawal_final_graph_protects_csv_and_comparisons(work, case):
+    # The saved excerpt is a real source. The withdrawal and its descendants
+    # below are synthetic list events, not reports ever attributed to the issuer.
+    root = metadata() | {"doc_date": "2026-07-24"}
+    child = correction() | {"doc_date": "2026-07-25"}
+    grandchild = correction("S100NEXT", "S100FIX") | {
+        "doc_date": "2026-07-26",
+        "submitDateTime": "2026-07-26 15:31",
+    }
+    unrelated = metadata() | {
+        "doc_date": "2026-07-24",
+        "docID": "S100OTHER",
+        "seqNumber": 243,
+        "secCode": "83060",
+        "edinetCode": "E03606",
+    }
+    withdrawal = {
+        "doc_date": "2026-07-27",
+        "seqNumber": 1,
+        "docID": "S100EVENT",
+        "parentDocID": root["docID"],
+        "withdrawalStatus": "1",
+        "docInfoEditStatus": "0",
+        "disclosureStatus": "0",
+        "legalStatus": "0",
+        "opeDateTime": "2026-07-27 10:00",
+    }
+    edit = child | {
+        "doc_date": "2026-07-27",
+        "seqNumber": 2,
+        "opeDateTime": "2026-07-27 11:00",
+        "docInfoEditStatus": "1",
+    }
+    healthy = [root, child, grandchild, unrelated]
+    if case == "missing_parent":
+        documents = [child, grandchild, unrelated, withdrawal]
+    elif case == "withdrawn_origin":
+        documents = [root | {"withdrawalStatus": "2"}, *healthy[1:]]
+    elif case == "late_parent_link":
+        documents = [root, child | {"parentDocID": None}, grandchild, unrelated, withdrawal, edit]
+    elif case == "known_withdrawal":
+        documents = [*healthy, withdrawal]
+    elif case == "legal_status_only":
+        documents = [root | {"legalStatus": "0"}, *healthy[1:]]
+    elif case == "explicit_null_after_edit":
+        documents = [child, grandchild, unrelated, withdrawal, edit | {"parentDocID": None}]
+    else:
+        # The missing parent's notification cannot invalidate a different final,
+        # explicitly corrected ancestry. No guessed cancellation of the later edit.
+        alternate = root | {"docID": "S100ALT", "seqNumber": 244}
+        documents = [
+            alternate,
+            child,
+            grandchild,
+            unrelated,
+            withdrawal,
+            edit | {"parentDocID": "S100ALT"},
+        ]
+    withdrawn = case not in {
+        "legal_status_only",
+        "unrelated_parent_after_edit",
+        "explicit_null_after_edit",
+    }
+
+    path = work / "withdrawal-market.sqlite"
+    for day in sorted({d["doc_date"] for d in documents}):
+        rows = [d for d in documents if d["doc_date"] == day]
+        store_edinet_documents(
+            path,
+            date.fromisoformat(day),
+            rows,
+            response_json=json.dumps(
+                {"metadata": {"resultset": {"count": len(rows)}}, "results": rows}
+            ),
+        )
+    # A valid older metric can otherwise be silently reused for the grandchild.
+    previous = select_document_candidates(healthy)
+    metric_rows = []
+    for candidate in previous.candidates.values():
+        record = EdinetMetricRecord(
+            ticker=candidate.ticker,
+            source_doc_id=candidate.doc_id,
+            document_type=candidate.doc_type_code,
+            source_submit_datetime=candidate.submit_datetime,
+            source_period_start=candidate.period_start,
+            source_period_end=candidate.period_end,
+            ocf_ttm=100,
+        )
+        metric_rows.append(
+            _metric_record_payload(
+                record,
+                extractor_revision=EDINET_METRIC_REVISION,
+                source_document_revision=candidate.source_document_revision,
+            )
+        )
+    assert store_edinet_metrics(path, ASOF, metric_rows) == 2
+    raw = archive()
+    bodies = {
+        (d["docID"], 1): raw for d in documents if d["docID"] in {"S100YRSR", "S100FIX", "S100NEXT"}
+    }
+    with closing(sqlite3.connect(path)) as connection:
+        for (doc_id, source_type), body in bodies.items():
+            retain_source_archive(connection, doc_id, source_type, body, stored_on=ASOF)
+        connection.commit()
+    store, fixed = fixed_archives(bodies)
+    before = path.read_bytes(), dict(store.values)
+    with closing(sqlite3.connect(path)) as connection:
+        history = edinet_document_store.ObservedFilingHistory.read(connection, through=ASOF)
+        selection = select_folded_candidates(history.filings, history.quarantined)
+        plan = make_metric_extraction_plan(
+            selection=selection, baseline=None, extractor_revision=EDINET_METRIC_REVISION
+        )
+        sql = owner.read_comparison_population(connection, as_of=ASOF, filing_history=history)
+        native = owner.read_comparison_population(
+            connection, as_of=ASOF, filing_history=history, archives=fixed
+        )
+    assert sql == native
+    if case == "withdrawn_origin":
+        # The refreshed origin is already unavailable. Its other original flags
+        # are evidence, not an excuse to synthesize a separate operation.
+        original = next(row for row in history.filings if row["docID"] == "S100YRSR")
+        assert original["legalStatus"] == root["legalStatus"]
+    assert selection.candidates["8306"].doc_id == "S100OTHER"
+    assert "8306" in read_eligible_edinet_metrics(path, ASOF, filing_history=history)
+    ids = {row.source_doc_id: row for row in sql["436A"]}
+    for doc_id in ("S100FIX", "S100NEXT"):
+        assert ids[doc_id].source_sha256 == hashlib.sha256(raw).hexdigest()
+    if withdrawn:
+        assert "436A" not in selection.candidates
+        assert all(candidate.ticker != "436A" for candidate in plan.archive_candidates)
+        assert "436A" not in read_eligible_edinet_metrics(path, ASOF, filing_history=history)
+        for doc_id in ("S100FIX", "S100NEXT"):
+            assert ids[doc_id].reason == "comparison_document_unavailable"
+            assert not ids[doc_id].pairs
+    elif case == "explicit_null_after_edit":
+        # An explicit later metadata correction removed the known final link.
+        # Do not invent a withdrawal timestamp for that now-unresolved ancestry.
+        folded = {row["docID"]: row for row in history.filings}
+        assert folded["S100FIX"]["parentDocID"] is None
+        assert folded["S100FIX"]["withdrawalStatus"] == "0"
+        assert folded["S100NEXT"]["withdrawalStatus"] == "0"
+    else:
+        assert selection.candidates["436A"].doc_id == "S100NEXT"
+        assert any(candidate.ticker == "436A" for candidate in plan.archive_candidates)
+        assert "436A" in read_eligible_edinet_metrics(path, ASOF, filing_history=history)
+        assert ids["S100FIX"].pairs
+        assert ids["S100NEXT"].pairs
+    if case in {"missing_parent", "unrelated_parent_after_edit", "explicit_null_after_edit"}:
+        assert len(history.quarantined) == 1
+        assert history.quarantined[0].target_doc_id == "S100YRSR"
+    else:
+        assert not history.quarantined
+    assert (path.read_bytes(), dict(store.values)) == before

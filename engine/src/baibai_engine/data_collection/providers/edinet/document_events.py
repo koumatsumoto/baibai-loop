@@ -160,6 +160,24 @@ def canonicalize_document_events(
             current["disclosureStatus"] = "0"
     if parents_changed:
         _validate_parent_graph(origins)
+    # The final retained relationships can identify descendants even if the
+    # withdrawal had no retained parent, or an origin was already withdrawn
+    # without a separate operation. Do not invent the time of withdrawal.
+    withdrawn_parents = {
+        parent
+        for parent in children
+        if parent in origins
+        and text_or_none(coalesce_field(origins[parent], "withdrawalStatus", "withdrawal_status"))
+        == "2"
+    }
+    withdrawn_parents.update(
+        event.target_doc_id
+        for event in quarantined
+        if event.event_type == "withdrawal" and event.target_doc_id is not None
+    )
+    for parent in withdrawn_parents:
+        for child in children.get(parent, ()):
+            _tombstone_document_tree(child, origins=origins, children=children)
     selected_origins: list[dict[str, Any]] = []
     for origin in origins.values():
         origin_date = text_or_none(coalesce_field(origin, "doc_date"))

@@ -45,6 +45,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     SecFilingIndexCapture,
     read_sec_public_filing_index,
 )
+from baibai_engine.machine_analysis.screening.contracts import USFinancialSelection, USSelectionRow
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
@@ -448,20 +449,23 @@ def test_native_reuses_only_already_received_prior_primary_scope(
     store, _, current_cover, cutoff = originals
     instrument = "us:alpaca:class-c"
     prior_received_at = current_cover.received_at + timedelta(seconds=1)
+    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
+    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
     before = read_fixed_us_sec_financial(
         store, target, cutoff=prior_received_at - timedelta(microseconds=1)
     )
     assert before is not None
     a = before.operands_by_instrument[instrument]
     assert a.annual.amount_usd == 140
-    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
-    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
+    assert parse.call_count == 1
+    parse.reset_mock()
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     b = after.operands_by_instrument[instrument]
     excludes_ttm = prior_cover_scope is True
-    # Same current quarter, cash, shares and equity; a distinct prior original is
-    # parsed only if the explicit scope marker can be present, never fetched anew.
+    # Same current quarter, cash, shares and equity. A distinct prior original
+    # already received by cutoff is parsed once even if the display marker is
+    # not present; XML serialization cannot establish its absence. No new fetch.
     assert after.sec.by_issuer[sec._CIK] == before.sec.by_issuer[sec._CIK]
     assert b == replace(
         a,
@@ -469,7 +473,7 @@ def test_native_reuses_only_already_received_prior_primary_scope(
         annual=None if excludes_ttm else a.annual,
         available_at=prior_received_at if excludes_ttm else a.available_at,
     )
-    assert parse.call_count == 1 + int(bool(prior_cover_scope))
+    assert parse.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -606,7 +610,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v54"
+    assert result.reference == bundle + ":recipe:native-fiscal-v55"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -648,7 +652,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v54"
+    assert result.reference == bundle + ":recipe:native-fiscal-v55"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1189,6 +1193,15 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
     [
         ("Common Stock", "available", True, "input_unresolved", ("quarter_comparatives_missing",)),
         ("Preferred Stock", "available", False, "not_selected", ()),
+        ("2.600% Junior Subordinated Notes due 2028", "available", False, "not_selected", ()),
+        ("Preferred Stock", "too_late", None, "input_unresolved", ("common_stock_unverified",)),
+        (
+            "Preferred Stock",
+            "wrong_document",
+            None,
+            "input_unresolved",
+            ("common_stock_unverified",),
+        ),
         ("Common Stock", "too_late", None, "input_unresolved", ("common_stock_unverified",)),
         ("Common Stock", "wrong_document", None, "input_unresolved", ("common_stock_unverified",)),
         ("Common Stock", "mixed", True, "input_unresolved", ("quarter_comparatives_missing",)),
@@ -1235,7 +1248,61 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     prior_start, parent_equity = annual_columns
     balance_only = prior_start.month == 2
     if balance_only and (expected_stock is not True or parent_equity is None):
-        assert result is None  # No comparable flow or covered ordinary equity to publish.
+        excluded = (
+            {"us:alpaca:class-c"}
+            if expected_stock is False
+            else {"us:alpaca:class-a"}
+            if cover_state == "mixed"
+            else set()
+        )
+        if not excluded:
+            assert result is None  # No comparable flow, covered equity or disproved common class.
+            return
+        assert result is not None
+        assert result.sec.by_issuer[cik].periodic == ()
+        assert result.sec.by_issuer[cik].periodic_accession == accession
+        assert set(result.operands_by_instrument) == excluded
+        for index, (instrument, symbol) in enumerate(
+            (("us:alpaca:class-c", "GOOG"), ("us:alpaca:class-a", "GOOGL"))
+        ):
+            operands = result.operands_by_instrument.get(instrument)
+            is_excluded = instrument in excluded
+            if is_excluded:
+                assert operands is not None
+                assert operands.common_stock is False
+                assert operands.available_at == annual_cover.received_at
+                assert operands.equity is operands.annual is operands.capitalization is None
+                assert operands.listing_cover_witness is None
+            else:
+                assert operands is None
+            projected = project_us_listing_financials(
+                instrument,
+                ("XNAS", symbol),
+                price_session=target.price_session,
+                price_ready=True,
+                cutoff=cutoff,
+                sec=result.sec,
+                operands_by_instrument=result.operands_by_instrument,
+            )
+            assert projected.common_stock is (False if is_excluded else None)
+            assert projected.discovery.growth.state == (
+                "not_selected" if is_excluded else "input_unresolved"
+            )
+            assert not projected.discovery.admits_research
+            row = USSelectionRow(
+                instrument_id=f"us:alpaca:{UUID(int=index + 1)}",
+                primary_mic="XNAS",
+                symbol=symbol,
+                technical_state="matched",
+                price_ready=True,
+                missing_current=False,
+                financial=USFinancialSelection(
+                    common_stock=projected.common_stock,
+                    growth=projected.discovery.growth,
+                    operating_recovery=None,
+                ),
+            )
+            assert row.admits_research is (not is_excluded)
         return
     assert result is not None
     assert result.sec.by_issuer[cik].periodic_accession == accession
@@ -2177,7 +2244,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v54"
+    assert after.reference == bundle + ":recipe:native-fiscal-v55"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2309,7 +2376,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v54")
+    assert result.reference.endswith(":recipe:native-fiscal-v55")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
@@ -2417,3 +2484,55 @@ def test_shared_issuer_companyfacts_decode_once_per_exact_reopen(target, origina
     # A later invocation re-verifies the exact body, not a cross-issuer or process cache.
     assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == expected
     assert len(decodes) == 2
+
+
+@pytest.mark.parametrize("annual_columns", [(date(2024, 2, 1), None)])
+def test_balance_only_noncommon_proof_does_not_promote_unusable_ordinary_family_hint(
+    target, originals
+):
+    store, quarter, front_page, cutoff = originals
+    target, _ = _family_replay_fixture(
+        store, target, quarter, front_page, cutoff, "valid", "XASE", "NYSE", "NYSE American"
+    )
+    saved = read_sec_intake_current(store)
+    cik = quarter.filing.issuer_cik
+    refs = saved.checkpoint.issuers[cik]
+    (accession,) = refs.filings.keys() - {quarter.filing.accession}
+    original = refs.filings[accession]
+    assert original.index is not None
+    rows = cover._row("Preferred Stock", symbol="GOOG", venue="Nasdaq")
+    rows += cover._row("Common Stock", symbol="FAMX", venue="NYSE American", ref="family")
+    contexts = cover._context(cik=cik) + cover._context(ref="family", cik=cik)
+    raw = cover._capture(rows, contexts=contexts).body
+    annual_cover = front_page.model_copy(
+        update={
+            "url": original.index.url.rsplit("/", 1)[0] + "/example-10k.htm",
+            "body_sha256": sha256(raw).hexdigest(),
+            "size": len(raw),
+        }
+    )
+    write_sec_original(store, annual_cover, raw)
+    annual_only = refs.model_copy(
+        update={"filings": {accession: original.model_copy(update={"cover": annual_cover})}}
+    )
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": {cik: annual_only}}), previous=saved
+    )
+
+    before = read_fixed_us_sec_financial(
+        store, target, cutoff=annual_cover.received_at - timedelta(microseconds=1)
+    )
+    assert before is None
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert result is not None
+    assert result.sec.by_issuer[cik].periodic_accession == accession
+    assert result.sec.by_issuer[cik].periodic == ()
+    assert result.sec.by_issuer[cik].symbols == ("GOOG", "GOOGL")
+    assert set(result.sec.by_instrument) == {"us:alpaca:class-c", "us:alpaca:class-a"}
+    assert result.sec.unbound["hint"] == "precise_cover_unverified"
+    assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
+    known = result.operands_by_instrument["us:alpaca:class-c"]
+    assert known.common_stock is False
+    assert (
+        known.equity is known.annual is known.capitalization is known.listing_cover_witness is None
+    )
