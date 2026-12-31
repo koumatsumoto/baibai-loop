@@ -7,6 +7,7 @@ import { OpportunityDetail } from '../src/components/OpportunityDetail'
 import { renderReportMarkup as renderToStaticMarkup } from './report-markup'
 
 const hintText = vi.hoisted(() => vi.fn())
+const COVERAGE_EXPLANATION = '収録数はレポートに記載された評価観点の数で、データの充足やモデルの生成状況を示すものではありません。'
 
 vi.mock('../src/components/InfoHint', async original => {
   const real = await original<typeof import('../src/components/InfoHint')>()
@@ -118,7 +119,9 @@ describe('model chart in a published opportunity', () => {
     expect(html).toContain('収録 7/7')
     expect(html.match(/−2 強い逆風/g)).toHaveLength(7)
     expect(html).not.toContain('未収録')
+    expect(html).not.toContain(COVERAGE_EXPLANATION)
     expect(hintText).toHaveBeenCalledTimes(1)
+    expect(hintText.mock.calls[0][0]).toContain(COVERAGE_EXPLANATION)
     expect(hintText.mock.calls[0][0]).toContain('信頼度は根拠の確かさで、勝率ではありません。')
     expect(hintText.mock.calls[0][0]).not.toContain('未収録')
   })
@@ -129,7 +132,9 @@ describe('model chart in a published opportunity', () => {
     const missing = '未収録は評価が掲載されていない状態で、中立や未調査を意味しません。'
     expect(html).toContain('>未収録<')
     expect(html).not.toContain(missing)
+    expect(html).not.toContain(COVERAGE_EXPLANATION)
     expect(hintText).toHaveBeenCalledTimes(1)
+    expect(hintText.mock.calls[0][0]).toContain(COVERAGE_EXPLANATION)
     expect(hintText.mock.calls[0][0]).toContain('信頼度は根拠の確かさで、勝率ではありません。')
     expect(hintText.mock.calls[0][0]).toContain(missing)
   })

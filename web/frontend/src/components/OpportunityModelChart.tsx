@@ -33,6 +33,7 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
           </div>
           <InfoHint label="モデルの強さと信頼度">
             追い風は割安の仮説を支える材料、逆風はそれを弱める材料です。信頼度は根拠の確かさで、勝率ではありません。
+            収録数はレポートに記載された評価観点の数で、データの充足やモデルの生成状況を示すものではありません。
             {assessments.length < 7 && ' 未収録は評価が掲載されていない状態で、中立や未調査を意味しません。'}
           </InfoHint>
         </div>
