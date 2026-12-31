@@ -34,6 +34,7 @@ from baibai_engine.portfolio.ledger.events import (
     ExecutionEvent,
     PortfolioLedgerDocument,
     ShareConversionEvent,
+    snapshot_to_payload,
 )
 from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService, _event_values
@@ -1133,7 +1134,7 @@ def test_reopened_ticker_inherits_unresolved_apparent_close_before_next_sale(
     assert (db.read_bytes(), market.read_bytes()) == before
 
 
-def _whole_yen_ratio_view(tmp_path, mocker, *, buy_price, opening_cash, price):
+def _whole_yen_ratio_view(tmp_path, mocker, *, buy_price, opening_cash, price, reservation=None):
     db, market = tmp_path / "app.sqlite", tmp_path / "market.sqlite"
     ledger = PortfolioLedgerDocument.model_validate(
         {
@@ -1156,8 +1157,27 @@ def _whole_yen_ratio_view(tmp_path, mocker, *, buy_price, opening_cash, price):
                     "quantity": 100,
                     "price_yen": str(buy_price),
                     "sector": "synthetic",
+                    "common_factors": ["synthetic-factor"],
                     "occurred_at": "2026-09-04T09:15:00+09:00",
                 },
+                *(
+                    [
+                        {
+                            "type": "reservation",
+                            "event_id": "reserved",
+                            "reservation_id": "reserved",
+                            "order_id": "reserved",
+                            "ticker": reservation[0],
+                            "sector": "synthetic",
+                            "common_factors": ["synthetic-factor"],
+                            "quantity": 100,
+                            "price_guard_yen": str(reservation[1]),
+                            "occurred_at": "2026-09-07T09:15:00+09:00",
+                        }
+                    ]
+                    if reservation is not None
+                    else []
+                ),
             ],
         }
     )
@@ -1195,17 +1215,20 @@ def _whole_yen_ratio_view(tmp_path, mocker, *, buy_price, opening_cash, price):
         )
     mocker.patch.object(dashboard, "datetime").now.return_value = NOW
     before = db.read_bytes(), market.read_bytes()
-    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
+    source = DbLedgerSource(db, market)
+    view = build_dashboard(source, CurrentJpMarketSource())
+    portfolio = source.snapshot(now=NOW)
+    assert portfolio is not None
     assert (db.read_bytes(), market.read_bytes()) == before
     assert view.valuation_error is None
-    return view
+    return view, portfolio.snapshot
 
 
 @pytest.mark.parametrize(("price", "pnl", "expected"), [(2009, 900, 0.45), (1991, -900, -0.45)])
 def test_exact_yen_marks_keep_half_step_pnl_until_one_decimal_formatter(
     tmp_path, mocker, price, pnl, expected
 ):
-    view = _whole_yen_ratio_view(
+    view, _ = _whole_yen_ratio_view(
         tmp_path, mocker, buy_price=2000, opening_cash=1_000_000, price=price
     )
     assert view.holdings[0].market_value_yen == price * 100
@@ -1220,7 +1243,7 @@ def test_exact_yen_marks_keep_half_step_pnl_until_one_decimal_formatter(
     [(1_994_600, 19.9), (1_995_000, 20.0), (1_999_000, 20.0), (2_000_000, 20.0)],
 )
 def test_dry_powder_threshold_remains_unrounded(tmp_path, mocker, available, display_ratio):
-    view = _whole_yen_ratio_view(
+    view, snapshot = _whole_yen_ratio_view(
         tmp_path,
         mocker,
         buy_price=80000,
@@ -1232,9 +1255,107 @@ def test_dry_powder_threshold_remains_unrounded(tmp_path, mocker, available, dis
     warnings = [w for w in view.warnings if w.code == "portfolio.dry-powder"]
     assert len(warnings) == int(available < 2_000_000)
     if warnings:
-        assert warnings[0].actual_pct == round(100 * available / 10_000_000, 2)
+        assert warnings[0].actual_pct == display_ratio
         assert warnings[0].warning_pct == 20
+        saved = next(
+            w
+            for w in snapshot_to_payload(snapshot)["warnings"]
+            if w["code"] == "portfolio.dry-powder"
+        )
+        assert saved["actual_pct"] == round(100 * available / 10_000_000, 2)
+        assert "exposure_yen" not in saved
     assert view.cash_pct == display_ratio
+
+
+@pytest.mark.parametrize(
+    ("price", "display_ratio", "warns"),
+    [(10_000, 10.0, False), (10_001, 10.0, True), (10_046, 10.0, True), (10_051, 10.1, True)],
+)
+def test_same_exposure_and_deployed_amount_use_one_display_rounding(
+    tmp_path, mocker, price, display_ratio, warns
+):
+    view, snapshot = _whole_yen_ratio_view(
+        tmp_path, mocker, buy_price=price, opening_cash=10_000_000, price=price
+    )
+    assert view.total_capital_yen == 10_000_000
+    assert view.deployed_pct == display_ratio
+    warnings = [w for w in view.warnings if w.scope == "ticker"]
+    assert len(warnings) == int(warns)
+    if warns:
+        assert warnings[0].actual_pct == display_ratio
+        assert warnings[0].warning_pct == 10
+        saved = next(w for w in snapshot_to_payload(snapshot)["warnings"] if w["scope"] == "ticker")
+        assert saved["actual_pct"] == round(price / 1000, 2)
+        assert "exposure_yen" not in saved
+
+
+@pytest.mark.parametrize(
+    ("price", "reservation", "deployed", "expected"),
+    [
+        (10_000, ("2331", 60), 10.0, {("ticker", "2331"): 10.1}),
+        (
+            35_046,
+            None,
+            35.0,
+            {("ticker", "2331"): 35.0, ("common_factor", "synthetic-factor"): 35.0},
+        ),
+        (
+            40_040,
+            ("8929", 6),
+            40.0,
+            {
+                ("ticker", "2331"): 40.0,
+                ("sector", "synthetic"): 40.0,
+                ("common_factor", "synthetic-factor"): 40.0,
+            },
+        ),
+        (
+            40_040,
+            ("8929", 20),
+            40.0,
+            {
+                ("ticker", "2331"): 40.0,
+                ("sector", "synthetic"): 40.1,
+                ("common_factor", "synthetic-factor"): 40.1,
+            },
+        ),
+    ],
+)
+def test_concentration_uses_each_exact_scope_including_buy_reservations(
+    tmp_path, mocker, price, reservation, deployed, expected
+):
+    view, snapshot = _whole_yen_ratio_view(
+        tmp_path,
+        mocker,
+        buy_price=price,
+        opening_cash=10_000_000,
+        price=price,
+        reservation=reservation,
+    )
+    assert view.total_capital_yen == 10_000_000
+    assert view.deployed_pct == deployed
+    assert view.reserved_cash_yen == (0 if reservation is None else reservation[1] * 100)
+    assert {(w.scope, w.key): w.actual_pct for w in view.warnings} == expected
+    for warning in snapshot_to_payload(snapshot)["warnings"]:
+        raw_exposure = price * 100 + (
+            reservation[1] * 100
+            if reservation is not None
+            and (warning["scope"] != "ticker" or reservation[0] == "2331")
+            else 0
+        )
+        assert warning["actual_pct"] == round(raw_exposure * 100 / 10_000_000, 2)
+        assert "exposure_yen" not in warning
+
+
+def test_warning_retains_sub_yen_exposure_until_display_projection(tmp_path, mocker):
+    view, snapshot = _whole_yen_ratio_view(
+        tmp_path, mocker, buy_price=10_046, opening_cash=10_000_000, price=10_045.9999
+    )
+    warning = next(w for w in snapshot.warnings if w.scope == "ticker")
+    assert warning.exposure_yen == Decimal("1004599.99")
+    assert warning.actual_pct == 10.05
+    assert view.deployed_pct == 10.0
+    assert next(w for w in view.warnings if w.scope == "ticker").actual_pct == view.deployed_pct
 
 
 @pytest.mark.parametrize("kind", ["1", "3"])

@@ -90,23 +90,28 @@ def build_dashboard(
         for item in snapshot.active_reservations
     ]
     reservations.sort(key=lambda item: (item.expires_at is None, item.expires_at))
-    warnings = [
-        WarningView(
-            code=item.code,
-            scope=item.scope,
-            key=item.key,
-            actual_pct=item.actual_pct,
-            warning_pct=item.warning_pct,
-            overridden=item.overridden,
+    total = snapshot.total_capital_yen
+    warnings = []
+    for item in snapshot.warnings:
+        # Warnings already use the unrounded ratio for policy. Round the exact
+        # same exposure/total once using the portfolio display's ratio owner.
+        actual_pct = percentage(item.exposure_yen, total, digits=1)
+        assert actual_pct is not None  # A warning is generated only with positive known capital.
+        warnings.append(
+            WarningView(
+                code=item.code,
+                scope=item.scope,
+                key=item.key,
+                actual_pct=actual_pct,
+                warning_pct=item.warning_pct,
+                overridden=item.overridden,
+            )
         )
-        for item in snapshot.warnings
-    ]
     holdings_market_value = snapshot.holdings_market_value_yen
     displayed_holdings_value = round_valuation_yen(holdings_market_value)
     deployed_cost = snapshot.deployed_cost_yen
     available_cash = snapshot.available_cash_yen
     reserved_cash = snapshot.reserved_cash_yen
-    total = snapshot.total_capital_yen
     valuation_as_of = (
         None
         if any(item.market_price_as_of is None for item in holdings)
