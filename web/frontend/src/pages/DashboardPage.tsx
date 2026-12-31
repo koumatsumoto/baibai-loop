@@ -356,17 +356,23 @@ const PortfolioSection = memo(function PortfolioSection({ data, executions }: { 
   if (!data.ledger_exists) {
     return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center type-body text-muted-foreground">資産台帳がありません。</CardContent></Card>
   }
+  // The warning decision is already made on the raw ratio; display the same cash percentage as the overview.
+  const displayedWarnings = data.warnings.map(warning =>
+    warning.code === 'portfolio.dry-powder' && data.cash_pct !== null
+      ? { ...warning, actual_pct: data.cash_pct }
+      : warning
+  )
   return (
     <>
       <PortfolioAllocationCard data={data} />
       {data.holdings.length > 0 ? (
-        <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
+        <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} quantityUnresolved={data.holding_quantity_unresolved} warnings={displayedWarnings} />
       ) : (
         <Card className="gap-0 overflow-hidden border-dashed py-0 shadow-none">
           <CardContent className="py-8 text-center type-body text-muted-foreground">
             {holdingQuantityNotice(data.holding_quantity_unresolved) ?? '保有銘柄はありません。'}
           </CardContent>
-          <PortfolioWarnings warnings={data.warnings} />
+          <PortfolioWarnings warnings={displayedWarnings} />
         </Card>
       )}
       {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}

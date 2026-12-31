@@ -982,3 +982,107 @@ def test_received_share_action_after_sale_marks_only_the_open_share_basis(
     assert view.holding_quantity_unresolved is False
     assert view.valuation_error is None
     assert (db.read_bytes(), market.read_bytes()) == before
+
+
+def _whole_yen_ratio_view(tmp_path, mocker, *, buy_price, opening_cash, price):
+    db, market = tmp_path / "app.sqlite", tmp_path / "market.sqlite"
+    ledger = PortfolioLedgerDocument.model_validate(
+        {
+            "schema_version": 3,
+            "portfolio_scope": "repository_only",
+            "as_of": NOW,
+            "events": [
+                {
+                    "type": "opening_balance",
+                    "event_id": "opening",
+                    "occurred_at": "2026-09-04T08:00:00+09:00",
+                    "amount_yen": opening_cash,
+                },
+                {
+                    "type": "execution",
+                    "event_id": "buy",
+                    "execution_id": "buy",
+                    "ticker": "2331",
+                    "side": "buy",
+                    "quantity": 100,
+                    "price_yen": str(buy_price),
+                    "sector": "synthetic",
+                    "occurred_at": "2026-09-04T09:15:00+09:00",
+                },
+            ],
+        }
+    )
+    seed_ledger(db, ledger)
+    seed_daily_bars(
+        market,
+        [("2331", "2026-09-04", buy_price, 1.0), ("2331", NOW.date().isoformat(), price, 1.0)],
+    )
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.executemany(
+            "INSERT INTO jquants_market_calendar VALUES (?, ?)",
+            [
+                ("2026-09-04", "1"),
+                ("2026-09-05", "0"),
+                ("2026-09-06", "0"),
+                (NOW.date().isoformat(), "1"),
+            ],
+        )
+        add_source_coverage(
+            connection,
+            source="jquants_market_calendar",
+            coverage_key="synthetic-calendar",
+            min_date="2026-09-04",
+            max_date=NOW.date().isoformat(),
+            record_count=4,
+        )
+        add_source_coverage(
+            connection,
+            source="jquants_daily_bars",
+            coverage_key="native:2026-09-07",
+            min_date=NOW.date().isoformat(),
+            max_date=NOW.date().isoformat(),
+            fetched_at_utc="2026-09-07T08:00:00+00:00",
+            record_count=1,
+        )
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    before = db.read_bytes(), market.read_bytes()
+    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
+    assert (db.read_bytes(), market.read_bytes()) == before
+    assert view.valuation_error is None
+    return view
+
+
+@pytest.mark.parametrize(("price", "pnl", "expected"), [(2009, 900, 0.45), (1991, -900, -0.45)])
+def test_exact_yen_marks_keep_half_step_pnl_until_one_decimal_formatter(
+    tmp_path, mocker, price, pnl, expected
+):
+    view = _whole_yen_ratio_view(
+        tmp_path, mocker, buy_price=2000, opening_cash=1_000_000, price=price
+    )
+    assert view.holdings[0].market_value_yen == price * 100
+    assert view.holdings[0].unrealized_pnl_yen == pnl
+    assert view.unrealized_pnl_yen == pnl
+    assert view.holdings[0].unrealized_pnl_pct == expected
+    assert view.unrealized_pnl_pct == expected
+
+
+@pytest.mark.parametrize(
+    ("available", "display_ratio"),
+    [(1_994_600, 19.9), (1_995_000, 20.0), (1_999_000, 20.0), (2_000_000, 20.0)],
+)
+def test_dry_powder_threshold_remains_unrounded(tmp_path, mocker, available, display_ratio):
+    view = _whole_yen_ratio_view(
+        tmp_path,
+        mocker,
+        buy_price=80000,
+        opening_cash=available + 8_000_000,
+        price=(10_000_000 - available) // 100,
+    )
+    assert view.total_capital_yen == 10_000_000
+    assert view.available_cash_yen == available
+    warnings = [w for w in view.warnings if w.code == "portfolio.dry-powder"]
+    assert len(warnings) == int(available < 2_000_000)
+    if warnings:
+        assert warnings[0].actual_pct == round(100 * available / 10_000_000, 2)
+        assert warnings[0].warning_pct == 20
+    assert view.cash_pct == display_ratio

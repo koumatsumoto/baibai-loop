@@ -30,7 +30,7 @@ export function ExecutionHistoryCard({ executions }: { executions: ExecutionView
             // Consumed lot costs already reflect splits and partial sales.
             const purchaseCost = item.purchase_lots.reduce((total, lot) => total + lot.cost_yen, 0)
             const realizedPnlPct = item.gross_pnl_yen === null || purchaseCost === 0
-              ? null : item.gross_pnl_yen / purchaseCost * 100
+              ? null : item.gross_pnl_yen * 100 / purchaseCost
             return (
               <li className="grid min-w-0 gap-1.5 p-3 wrap-anywhere" key={`${item.occurred_on}:${item.ticker}:${index}`}>
                 <dl className="grid min-w-0 gap-1.5 md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] md:gap-x-3">
