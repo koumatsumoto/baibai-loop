@@ -606,7 +606,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v53"
+    assert result.reference == bundle + ":recipe:native-fiscal-v54"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -648,7 +648,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v53"
+    assert result.reference == bundle + ":recipe:native-fiscal-v54"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1727,6 +1727,32 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
             ]
         }
     }
+    # Separate current instant; the older annual aggregate must not replace it.
+    gaap["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"] = {
+        "units": {
+            "USD": [
+                {
+                    "accn": period.filing.accession,
+                    "form": "10-Q",
+                    "end": str(period.report_end),
+                    "val": 10,
+                },
+                {"accn": years[0]["accn"], "form": "10-K", "end": years[0]["end"], "val": 90},
+            ]
+        }
+    }
+    gaap["RestrictedCashAndCashEquivalentsAtCarryingValue"] = {
+        "units": {
+            "USD": [
+                {
+                    "accn": period.filing.accession,
+                    "form": "10-Q",
+                    "end": str(period.report_end),
+                    "val": 0,
+                },
+            ]
+        }
+    }
     gaap["RedeemableNoncontrollingInterestEquityCarryingAmount"] = {
         "units": {
             "USD": [
@@ -1777,6 +1803,10 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     assert issuer.reported_balance_facts.measurement_date == period.report_end
     assert issuer.reported_balance_facts.facts[0].amount == 8
     assert issuer.reported_balance_facts.facts[1].amount == 187080000
+    assert {fact.concept: fact.amount for fact in issuer.reported_balance_facts.facts[2:]} == {
+        "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": 10,
+        "us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue": 0,
+    }
     assert (
         issuer.reported_balance_facts.companyfacts_body_sha256
         == cash.current.companyfacts_body_sha256
@@ -2147,7 +2177,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v53"
+    assert after.reference == bundle + ":recipe:native-fiscal-v54"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2279,7 +2309,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v53")
+    assert result.reference.endswith(":recipe:native-fiscal-v54")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":

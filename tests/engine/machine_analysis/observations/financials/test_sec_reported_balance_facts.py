@@ -27,6 +27,18 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 )
 
 CASH = "CashAndCashEquivalentsAtCarryingValue"
+CASH_WITH_RESTRICTED = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+RESTRICTED = "RestrictedCashAndCashEquivalents"
+RESTRICTED_AT_CARRY = "RestrictedCashAndCashEquivalentsAtCarryingValue"
+RESTRICTED_CURRENT = "RestrictedCashCurrent"
+RESTRICTED_NONCURRENT = "RestrictedCashNoncurrent"
+RESTRICTED_TAGS = (
+    CASH_WITH_RESTRICTED,
+    RESTRICTED,
+    RESTRICTED_AT_CARRY,
+    RESTRICTED_CURRENT,
+    RESTRICTED_NONCURRENT,
+)
 DEBT_C = "LongTermDebtCurrent"
 DEBT_NC = "LongTermDebtNoncurrent"
 LONG_TERM_DEBT = "LongTermDebt"
@@ -146,7 +158,7 @@ def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end,
                 tag: {"USD": [_row(source, 459257393)]}
                 for tag in (
                     "CashEquivalentsAtCarryingValue",
-                    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+                    CASH_WITH_RESTRICTED,
                 )
             },
         )
@@ -160,11 +172,20 @@ def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end,
     assert actual.publicly_observed_by == source.publicly_observed_by
     assert actual.scope == "filing_entity"
     assert actual.unit == "USD"
-    assert [(row.concept, row.amount, row.fact_paths) for row in actual.facts] == [
+    expected = [
         (f"us-gaap:{tag}", Decimal(val), (f"/facts/us-gaap/{tag}/units/USD/1",))
         for tag, val in zip(TAGS, amounts, strict=True)
         if val is not None
     ]
+    if amounts[0] is None:
+        expected.append(
+            (
+                f"us-gaap:{CASH_WITH_RESTRICTED}",
+                Decimal(459257393),
+                (f"/facts/us-gaap/{CASH_WITH_RESTRICTED}/units/USD/0",),
+            )
+        )
+    assert [(row.concept, row.amount, row.fact_paths) for row in actual.facts] == expected
 
 
 @pytest.mark.parametrize(
@@ -235,7 +256,9 @@ def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
     ]
 
 
-@pytest.mark.parametrize("tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, LONG_TERM_DEBT])
+@pytest.mark.parametrize(
+    "tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, LONG_TERM_DEBT, *RESTRICTED_TAGS]
+)
 def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
     source = _annual(date(2026, 10, 31))
     source = _with_facts(
@@ -345,9 +368,7 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
             OPERATING_NC: {"USD": [_row(source, -1)]},
             # A near alias or a combined debt/lease concept does not fill the missing lane.
             "LongTermDebtAndFinanceLeaseObligationsCurrent": {"USD": [_row(source, 90)]},
-            "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": {
-                "USD": [_row(source, 100)]
-            },
+            CASH_WITH_RESTRICTED: {"USD": [_row(source, 100)]},
         },
     )
     result = _observe(source)
@@ -359,6 +380,11 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
             tuple(f"/facts/us-gaap/{CASH}/units/USD/{i}" for i in (0, 1)),
         ),
         ("us-gaap:" + FINANCE_NC, Decimal("12.25"), (f"/facts/us-gaap/{FINANCE_NC}/units/USD/0",)),
+        (
+            f"us-gaap:{CASH_WITH_RESTRICTED}",
+            Decimal(100),
+            (f"/facts/us-gaap/{CASH_WITH_RESTRICTED}/units/USD/0",),
+        ),
     ]
     subjects = _subjects(_ALPHABET, "GOOG", "GOOGL")
     (issuer,) = observe_sec_issuer_financials(subjects, {_ALPHABET: source}, cutoff=_CUTOFF)
@@ -386,11 +412,55 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         {"val": "42"},
     ],
 )
-@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI])
+@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, CASH_WITH_RESTRICTED])
 def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
     source = _with_index(_quarter(_ALPHABET))
     source = _with_facts(source, {tag: {"USD": [_row(source, 42, **updates)]}})
     assert _observe(source) is None
+
+
+@pytest.mark.parametrize(
+    "observed",
+    [
+        # IMMR-like combined amount is not the exact arithmetic sum of these two literals.
+        ((CASH, 99289000), (CASH_WITH_RESTRICTED, 121611000), (RESTRICTED, 22300000)),
+        # RVTY-like separately reported current and noncurrent restricted cash.
+        (
+            (CASH, 592799000),
+            (CASH_WITH_RESTRICTED, 593966000),
+            (RESTRICTED_CURRENT, 600000),
+            (RESTRICTED_NONCURRENT, 567000),
+        ),
+        # POR-like combined amount must not fill unobserved cash-only.
+        ((CASH_WITH_RESTRICTED, 69000000),),
+        # COO-like explicit zero is separate from an unobserved restricted concept.
+        ((CASH, 118300000), (CASH_WITH_RESTRICTED, 118300000), (RESTRICTED_AT_CARRY, 0)),
+    ],
+)
+def test_restricted_cash_reported_concepts_are_separate_not_inferred_availability(observed):
+    source = _annual(date(2026, 10, 31))
+    source = _with_facts(
+        source,
+        {
+            tag: {
+                "USD": [
+                    _row(source, value + 1, end=source.prior_year.end.isoformat()),
+                    _row(source, value),
+                    _row(source, value + 2, accn=f"{_ALPHABET}-26-000088"),
+                ]
+            }
+            for tag, value in observed
+        },
+    )
+    result = _observe(source)
+    assert result is not None
+    assert result.measurement_date == source.report_end
+    assert result.scope == "filing_entity"
+    assert result.companyfacts_body_sha256 == source.capture.body_sha256
+    assert [(row.concept, row.amount, row.fact_paths) for row in result.facts] == [
+        (f"us-gaap:{tag}", Decimal(value), (f"/facts/us-gaap/{tag}/units/USD/1",))
+        for tag, value in observed
+    ]
 
 
 def test_wrong_binding_or_clock_cannot_impute_report_end_balances():
