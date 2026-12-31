@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.financial_documents import canonical_financial_document
 
 from baibai_engine.machine_analysis.models.company_financials.earnings import (
     earnings_price,
@@ -414,9 +415,6 @@ def test_unknown_disclosure_time_is_preserved():
 
 
 def test_native_accounting_flags_preserve_false_blank_missing_and_known_change():
-    from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-        normalize_financial_summary,
-    )
 
     raw = {
         "Code": "10010",
@@ -439,7 +437,7 @@ def test_native_accounting_flags_preserve_false_blank_missing_and_known_change()
         "SigChgInC": "true",
         "MatChgSub": "",
     }
-    row = normalize_financial_summary(raw)
+    row = canonical_financial_document(raw)
     assert row is not None
     result = observation([row])
     assert result.profit_ttm_yen == 100
@@ -487,7 +485,7 @@ def test_native_accounting_flags_preserve_false_blank_missing_and_known_change()
         "SigChgInC": "",
         "MatChgSub": "true",
     }
-    q1, old_q1 = normalize_financial_summary(current), normalize_financial_summary(prior)
+    q1, old_q1 = canonical_financial_document(current), canonical_financial_document(prior)
     assert q1 is not None
     assert old_q1 is not None
     ttm = observation([row, q1, old_q1])

@@ -7,6 +7,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from baibai_engine.machine_analysis.observations.financials.financial_documents import (
+    read_canonical_financial_summary,
+)
+from baibai_engine.machine_analysis.observations.financials.jquants_models import (
+    JQuantsFinancialSummary,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_normalization import (
     normalize_financial_summaries,
 )
@@ -15,6 +21,14 @@ from baibai_engine.storage.sqlite.source_cache.coverage import (
     record_range_source_coverage,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
+
+
+def canonical_financial_document(record: dict[str, Any]) -> JQuantsFinancialSummary:
+    """Decode a valid document fixture through the source and model owners."""
+    [(ticker, day, identity, payload)] = normalize_financial_summaries([record]).rows
+    return read_canonical_financial_summary(
+        payload, ticker=ticker, disclosed_at=day, disclosure_number=identity
+    )
 
 
 def seed_legacy_financial_sqlite(

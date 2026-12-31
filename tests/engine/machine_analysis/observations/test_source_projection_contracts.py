@@ -28,7 +28,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write
     store_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
     project_financial_documents,
     read_canonical_financial_summary,
 )
@@ -124,12 +123,17 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_end=date(2024, 8, 14),
             )
             with closing(sqlite3.connect(db)) as conn:
-                row = conn.execute("SELECT document_payload FROM jquants_fin_summaries").fetchone()
+                ticker, day, identity, payload = conn.execute(
+                    "SELECT ticker, disclosed_at, disclosure_number, document_payload "
+                    "FROM jquants_fin_summaries"
+                ).fetchone()
 
-            raw = json.loads(row[0])
+            raw = json.loads(payload)
             self.assertNotIn("ShOutFY", raw)
             self.assertEqual((raw["AvgSh"], raw["TrShFY"]), ("7563857", "352373"))
-            summary = normalize_financial_summary(raw)
+            summary = read_canonical_financial_summary(
+                payload, ticker=ticker, disclosed_at=day, disclosure_number=identity
+            )
             assert summary is not None
             self.assertIsNone(summary.shares_outstanding)
             self.assertEqual(summary.average_shares, 7_563_857.0)

@@ -4,7 +4,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime
 
 import pytest
-from tests.helpers.financial_documents import document
+from tests.helpers.financial_documents import canonical_financial_document, document
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -14,7 +14,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
     ForecastPdfEvidence,
@@ -116,7 +115,7 @@ def test_missing_wrong_period_or_competing_annual_note_has_no_new_observation(no
 
 
 def stmt(number, day, *, annual):
-    return normalize_financial_summary(
+    return canonical_financial_document(
         document(
             number,
             day=day,
@@ -234,7 +233,7 @@ def test_same_document_conflicting_pdf_annuals_remain_unresolved():
 
 def test_new_fiscal_period_does_not_revive_old_explicit_pdf_dividend():
     old = stmt("latest", "2026-11-12", annual="")
-    new = normalize_financial_summary(
+    new = canonical_financial_document(
         document(
             "new-year",
             day="2027-05-15",

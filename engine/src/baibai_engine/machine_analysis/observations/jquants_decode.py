@@ -27,6 +27,12 @@ def parse_jquants_code_parts(code: object, *, require_text: bool = False) -> tup
         raise JQuantsProviderError(f"invalid J-Quants code: {code!r}") from exc
 
 
+def financial_field_text(value: Any) -> str | None:
+    """Read native financial text using the provider's retained missing markers."""
+    text = str(value).strip() if value is not None else ""
+    return None if text in {"", "nan", "NaN", "NaT", "<NA>"} else text
+
+
 def normalize_ex_right_type(value: Any) -> str | None:
     """Keep the source event kind; unknown future values are not relabelled as splits."""
     return None if is_missing_scalar(value) else str(value).strip() or None

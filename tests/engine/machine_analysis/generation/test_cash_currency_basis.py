@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
+from tests.helpers.financial_documents import canonical_financial_document
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -19,9 +20,6 @@ from baibai_engine.machine_analysis.models.company_financials.reported_flows imp
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
-)
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 
@@ -44,7 +42,7 @@ def record(text=None, *, document_type="160", ticker="6269", period_end=ASOF):
 
 
 def documents():
-    rows = [normalize_financial_summary(row) for row in json.loads(JQ.read_text())]
+    rows = [canonical_financial_document(row) for row in json.loads(JQ.read_text())]
     assert all(row is not None for row in rows)
     return {row.fiscal_period + ":" + row.period_end.isoformat(): row for row in rows}
 

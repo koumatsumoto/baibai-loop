@@ -13,12 +13,9 @@ from baibai_engine.machine_analysis.observations.financials.jquants_models impor
     JQuantsFinancialSummary,
 )
 from baibai_engine.machine_analysis.observations.jquants_decode import (
-    JQuantsProviderError,
+    financial_field_text,
     has_period_slot,
-    parse_date,
-    parse_jquants_code_parts,
     parse_optional_date,
-    provider_record_payload,
     to_float,
     to_period,
 )
@@ -81,38 +78,14 @@ def accounting_period_identity(
     )
 
 
-def normalize_financial_summary(record: Mapping[str, Any]) -> JQuantsFinancialSummary | None:
-    """Decode stored provider fields without changing historical observation semantics."""
-    ticker, common_code = parse_jquants_code_parts(record.get("Code"))
-    if not common_code:
-        return None
-    return _decode_summary(record, ticker=ticker, disclosed_at=parse_date(record.get("DiscDate")))
-
-
 def read_canonical_financial_summary(
     payload: str, *, ticker: str, disclosed_at: str, disclosure_number: str
 ) -> JQuantsFinancialSummary:
     """Use the identity already established by the native day normalizer."""
-    return _decode_summary(
-        json.loads(payload),
-        ticker=ticker,
-        disclosed_at=date.fromisoformat(disclosed_at),
-        disclosure_number=disclosure_number,
-        canonical_payload=payload,
-    )
-
-
-def _decode_summary(
-    record: Mapping[str, Any],
-    *,
-    ticker: str,
-    disclosed_at: date,
-    disclosure_number: str | None = None,
-    canonical_payload: str | None = None,
-) -> JQuantsFinancialSummary:
+    record = json.loads(payload)
     return JQuantsFinancialSummary(
         ticker=ticker,
-        disclosed_at=disclosed_at,
+        disclosed_at=date.fromisoformat(disclosed_at),
         cumulative_eps=to_float(record.get("EPS")),
         bps=to_float(record.get("BPS")),
         shares_outstanding=to_float(record.get("ShOutFY")),
@@ -137,24 +110,15 @@ def _decode_summary(
         dividend_year_end=to_float(record.get("DivFY")),
         dividend_total_annual=to_float(record.get("DivTotalAnn")),
         average_shares=to_float(record.get("AvgSh")),
-        disclosure_number=(
-            required_disclosure_number(record) if disclosure_number is None else disclosure_number
-        ),
+        disclosure_number=disclosure_number,
         disclosed_time=_disclosed_time(record.get("DiscTime")),
-        document_type=_text(record.get("DocType")),
-        document_payload=(
-            provider_record_payload(record) if canonical_payload is None else canonical_payload
-        ),
+        document_type=financial_field_text(record.get("DocType")),
+        document_payload=payload,
     )
 
 
-def _text(value: Any) -> str | None:
-    text = str(value).strip() if value is not None else ""
-    return None if text in {"", "nan", "NaN", "NaT", "<NA>"} else text
-
-
 def _disclosed_time(value: Any) -> str | None:
-    text = _text(value)
+    text = financial_field_text(value)
     if text is None:
         return None
     try:
@@ -162,14 +126,6 @@ def _disclosed_time(value: Any) -> str | None:
     except ValueError:
         return None
     return parsed.isoformat() if parsed.tzinfo is None else None
-
-
-def required_disclosure_number(record: Mapping[str, Any]) -> str:
-    """Use the native disclosure identity; a content digest is not a disclosure number."""
-    number = _text(record.get("DiscNo"))
-    if number is None:
-        raise JQuantsProviderError("financial source record has no native DiscNo")
-    return number
 
 
 def disclosure_revision(row: JQuantsFinancialSummary) -> tuple[date, str]:
