@@ -1500,14 +1500,21 @@ def read_edinet_pair_research(
         )
     ):
         return
-    totals = {}
+    totals: dict[str, int | None] = {}
     for key in _TAGS:
         x, y, z = fy.amounts[key], cur.amounts[key], prior.amounts[key]
-        amount = x + y - z if x is not None and y is not None and z is not None else None
+        if x is None or y is None or z is None:
+            totals[key] = None
+            continue
+        # Gross acquisition payments cannot be established by a negative
+        # preceding half masked by positive current-period acquisition.
+        preceding_half = x - z
         totals[key] = (
-            None if key != "operating_cash_flow" and amount is not None and amount < 0 else amount
+            None if key != "operating_cash_flow" and preceding_half < 0 else preceding_half + y
         )
-    cfo, ppe, intangible = (totals[k] for k in _TAGS)
+    cfo = totals["operating_cash_flow"]
+    ppe = totals["ppe_acquisitions"]
+    intangible = totals["intangible_acquisitions"]
     # Same exact standard concept, and known in all three periods. In particular
     # net tax is not inferred from paid/refund and ambiguous JGAAP roles stay so.
     common = (
