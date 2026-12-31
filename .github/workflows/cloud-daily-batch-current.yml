@@ -279,7 +279,7 @@ jobs:
           fi
           private_step materialize uv run python -m baibai_web.materialize "${args[@]}"
           PORTFOLIO_VIEWS_PHASE_LOG=1 private_step upload-portfolio-views \
-            jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" --require-current-main 3>&1
+            jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" 3>&1
           printf 'portfolio_views_exit_code=0\n'
 
       - name: Release publication lease

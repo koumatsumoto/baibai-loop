@@ -37,9 +37,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class DbLedgerSource:
-    def __init__(self, db_path: Path, market_db_path: Path) -> None:
+    def __init__(
+        self, db_path: Path, market_db_path: Path, *, listing: CurrentListingSection | None = None
+    ) -> None:
         self._path = db_path
         self._market_path = market_db_path
+        self._listing = listing
 
     def _document(self) -> PortfolioLedgerDocument | None:
         def load() -> PortfolioLedgerDocument | None:
@@ -73,6 +76,7 @@ class DbLedgerSource:
                     state=state,
                     connection=connection,
                     basis=basis,
+                    listing=self._listing,
                 )
         except UnresolvedHoldingQuantityError as error:
             snapshot = replace(

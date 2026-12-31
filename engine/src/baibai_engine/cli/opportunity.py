@@ -415,8 +415,8 @@ def _retained_edinet_own_shares(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _selected_edinet_source(
-    financial: object, document_type: str
-) -> tuple[str, str, str, str, str] | None:
+    financial: object, document_type: str, *, usgaap_summary_requested: bool = False
+) -> tuple[str, str, str | None, str, str] | None:
     """The selected EDINET observation, not the latest J-Quants statement."""
     if (
         not isinstance(financial, dict)
@@ -437,17 +437,32 @@ def _selected_edinet_source(
         not isinstance(doc, str)
         or doc != financial.get("edinet_source_doc_id")
         or not isinstance(submitted, str)
-        or basis not in ("consolidated", "non_consolidated")
         or not isinstance(period, dict)
     ):
         return None
     start, end = period.get("start"), period.get("end")
     if not isinstance(start, str) or not isinstance(end, str):
         return None
+    if basis not in ("consolidated", "non_consolidated"):
+        # A named raw request may read only the verified US GAAP summary of a
+        # selected unsupported archive. Unknown model scope is not defaulted.
+        failures = financial.get("edinet_failure_reasons")
+        if not (
+            usgaap_summary_requested
+            and document_type == "160"
+            and basis is None
+            and financial.get("consolidation_basis") is None
+            and financial.get("cash_bridge_sources") is None
+            and isinstance(failures, str)
+            and "accounting_standard_dei_unsupported" in failures.split(",")
+            and financial.get("edinet_source_period_start") == start
+            and financial.get("edinet_source_period_end") == end
+        ):
+            return None
     return doc, submitted, basis, start, end
 
 
-def _selected_annual_cash_source(financial: object) -> tuple[str, str, str, str, str] | None:
+def _selected_annual_cash_source(financial: object) -> tuple[str, str, str | None, str, str] | None:
     return _selected_edinet_source(financial, "120")
 
 
@@ -510,6 +525,7 @@ def _edinet_research_evidence(
         read_edinet_pair_research,
         read_selected_edinet_fields,
         read_selected_interim_research,
+        usgaap_summary_source_requests,
     )
     from baibai_engine.storage.objects.r2 import (
         LakePublishError,
@@ -537,7 +553,11 @@ def _edinet_research_evidence(
         interim = None
     document_type = financial.get("edinet_document_type") if isinstance(financial, dict) else None
     selected = (
-        _selected_edinet_source(financial, document_type)
+        _selected_edinet_source(
+            financial,
+            document_type,
+            usgaap_summary_requested=usgaap_summary_source_requests(requests, labels),
+        )
         if (requests or labels) and isinstance(document_type, str)
         else None
     )
@@ -621,6 +641,7 @@ def _edinet_research_evidence(
                             )
                     if annual is not None:
                         doc, submitted, annual_basis, start, end = annual
+                        assert annual_basis is not None
                         annual_result = read_annual_cash_research(
                             model.subject,
                             fixed.archives,
@@ -637,6 +658,7 @@ def _edinet_research_evidence(
                         research: Iterator[tuple[str, dict[str, object]]]
                         if interim is not None:
                             doc, submitted, interim_basis, start, end = interim
+                            assert interim_basis is not None
                             research = read_selected_interim_research(
                                 model.subject,
                                 reader,

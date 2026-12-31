@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import sqlite3
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TypedDict
 
@@ -54,7 +55,7 @@ class OptionSeriesReader:
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
-        self._readings: dict[date, tuple[datetime, OptionIvReadings]] = {}
+        self._readings: dict[tuple[str, date], tuple[datetime, OptionIvReadings]] = {}
 
     def read(
         self,
@@ -63,27 +64,48 @@ class OptionSeriesReader:
         start: date,
         end: date,
     ) -> tuple[ObservationRecord, ...]:
-        if series.unit != "percent":
-            raise ValueError(f"option series {series.series_id} has inconsistent unit")
-        field = _READING_FIELDS[series.reading_key]
-        observations = []
-        for chain in read_snapshots(self._connection, start, end, source_id=series.source_id):
-            cached = self._readings.get(chain.observed_at)
+        return self.read_many((series,), start=start, end=end)[series.series_id]
+
+    def read_many(
+        self,
+        series: Sequence[SeriesDefinition],
+        *,
+        start: date,
+        end: date,
+    ) -> dict[str, tuple[ObservationRecord, ...]]:
+        """Emit the requested readings from one exact adopted chain window."""
+        if not series:
+            return {}
+        source_id = series[0].source_id
+        if any(item.source_id != source_id for item in series):
+            raise ValueError("option readings require one source")
+        fields = []
+        for item in series:
+            if item.unit != "percent":
+                raise ValueError(f"option series {item.series_id} has inconsistent unit")
+            fields.append((item, _READING_FIELDS[item.reading_key]))
+        observations: dict[str, list[ObservationRecord]] = {item.series_id: [] for item in series}
+        if len(observations) != len(series):
+            raise ValueError("duplicate option reading series")
+        for chain in read_snapshots(self._connection, start, end, source_id=source_id):
+            key = (source_id, chain.observed_at)
+            cached = self._readings.get(key)
             if cached is None or cached[0] != chain.fetched_at:
                 rows = _OPTION_ROWS.validate_json(gzip.decompress(chain.payload))
                 readings = option_iv_readings(quotes_from_records(rows), chain.observed_at)
-                self._readings[chain.observed_at] = (chain.fetched_at, readings)
+                self._readings[key] = (chain.fetched_at, readings)
             else:
                 readings = cached[1]
-            value = getattr(readings, field)
-            if value is None:
-                continue
-            observations.append(
-                reading_observation(
-                    series,
-                    observed_at=chain.observed_at,
-                    value=value,
-                    vintage_at=chain.fetched_at,
+            for item, field in fields:
+                value = getattr(readings, field)
+                if value is None:
+                    continue
+                observations[item.series_id].append(
+                    reading_observation(
+                        item,
+                        observed_at=chain.observed_at,
+                        value=value,
+                        vintage_at=chain.fetched_at,
+                    )
                 )
-            )
-        return tuple(observations)
+        return {series_id: tuple(rows) for series_id, rows in observations.items()}

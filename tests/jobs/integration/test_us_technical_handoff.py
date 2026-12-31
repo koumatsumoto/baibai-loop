@@ -647,7 +647,7 @@ def test_split_packet_is_only_reachable_by_pinned_acquire(
         pytest.fail("private technical acquisition must not touch a handoff store or database")
 
     monkeypatch.setattr(source_handoff, "Boto3R2Store", unexpected_io)
-    monkeypatch.setattr(source_handoff, "_replay", unexpected_io)
+    monkeypatch.setattr(source_handoff, "replay_jpx_handoff", unexpected_io)
     monkeypatch.setattr(source_handoff, "_export", unexpected_io)
     actions_out = tmp_path / "actions-output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(actions_out))

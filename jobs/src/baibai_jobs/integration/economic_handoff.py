@@ -14,14 +14,12 @@ from zoneinfo import ZoneInfo
 
 from baibai_engine.cli.environment import load_project_env
 from baibai_engine.data_collection.acquisition.policy import (
-    acquisition_group_sources,
-)
-from baibai_engine.data_collection.acquisition.policy import (
     acquisition_groups as economic_acquisition_groups,
 )
 from baibai_engine.data_collection.acquisition.policy import (
     explicit_recovery_ranges as economic_explicit_recovery_ranges,
 )
+from baibai_engine.data_collection.acquisition.policy import selected_sources
 from baibai_engine.data_collection.acquisition.refresh import (
     SourceRefreshFailure as EconomicSourceRefreshFailure,
 )
@@ -32,14 +30,12 @@ from baibai_engine.data_collection.catalog import load_sources as load_economic_
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_receipts as export_economic_receipts,
 )
+from baibai_engine.data_collection.receipts.native_sources.handoff import validate_handoff
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import (
     retain_rechecks as retain_economic_rechecks,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import (
     DEFAULT_DB_PATH as DEFAULT_ECONOMIC_DB_PATH,
-)
-from baibai_engine.data_collection.receipts.native_sources.store import (
-    RECEIPT_KEYS as ECONOMIC_RECEIPT_KEYS,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import EconomicSchemaError
 from baibai_engine.data_collection.receipts.native_sources.store import (
@@ -59,13 +55,6 @@ from baibai_jobs.acquisition.economic_staging import (
 )
 from baibai_jobs.observability.discord import is_expected_pmi_refusal
 from baibai_jobs.schedule import acquisition_target_date
-
-
-def selected_sources(group: str, source_id: str = "") -> list[str]:
-    members = [source.source_id for source in acquisition_group_sources(group)]
-    if not members or (source_id and source_id not in members):
-        raise ValueError("source must belong to the selected acquisition group")
-    return [source_id] if source_id else members
 
 
 def acquire(
@@ -139,41 +128,6 @@ def acquire(
             print(f"expected_unavailable={str(expected_unavailable).lower()}", file=stream)
     print(json.dumps(report, ensure_ascii=False))
     return int(any(isinstance(item, EconomicSourceRefreshFailure) for item in outcomes))
-
-
-def validate_handoff(
-    directory: Path,
-    group: str,
-    source_id: str | None = None,
-    *,
-    standalone: bool = False,
-) -> None:
-    allowed = selected_sources(group)
-    report = json.loads((directory / "result.json").read_text(encoding="utf-8"))
-    expected = [row["source_id"] for row in report["sources"]]
-    if (
-        report["group"] != group
-        or not expected
-        or len(set(expected)) != len(expected)
-        or not set(expected) <= set(allowed)
-        or (source_id is not None and expected != selected_sources(group, source_id))
-    ):
-        raise ValueError("economic handoff selection differs from the requested source plan")
-    source = directory / "receipts.sqlite"
-    uri = source.resolve().as_uri() + "?mode=ro"
-    if standalone:
-        # The staging owner already checked for live sidecars and fences this read.
-        uri += "&immutable=1"
-    with closing(sqlite3.connect(uri, uri=True)) as conn:
-        validate_economic_schema(conn)
-        for table in (
-            *ECONOMIC_RECEIPT_KEYS,
-            "economic_source_record_confirmations",
-            "economic_source_collection_confirmations",
-        ):
-            actual = {row[0] for row in conn.execute(f"SELECT DISTINCT source_id FROM {table}")}  # nosec B608
-            if not actual <= set(expected):
-                raise ValueError("economic handoff contains another acquisition group's receipts")
 
 
 def main(argv: list[str] | None = None) -> int:

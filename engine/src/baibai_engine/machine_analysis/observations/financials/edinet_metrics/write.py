@@ -18,6 +18,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_decode import
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedPostPeriodIssue,
+    EdinetCompletedPostPeriodTreasuryDisposal,
 )
 from baibai_engine.machine_analysis.observations.normalization import (
     normalize_ticker_or_none,
@@ -145,7 +146,10 @@ def _edinet_metric_rows(
             normalize_metric_record(record)
             if record.get("reported_cash_flow_evidence") is not None
             or record.get("balance_sheet_date") is not None
-            or isinstance(ordinary_basis, EdinetCompletedPostPeriodIssue)
+            or isinstance(
+                ordinary_basis,
+                EdinetCompletedPostPeriodIssue | EdinetCompletedPostPeriodTreasuryDisposal,
+            )
             else None
         )
         cash_evidence = normalized.reported_cash_flow_evidence if normalized is not None else None

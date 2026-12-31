@@ -129,15 +129,18 @@ def read_store_snapshot(
     rules = load_reading_rules(rules_path)
     fixed: dict[tuple[str, date, date], tuple[ObservationRecord, ...]] = {}
     unavailable: dict[str, UnavailableObservationError] = {}
+    ranges = reading_observation_ranges(series=definitions.series, rules=rules, asof=asof)
     source_reader = build_store_observation_reader(
         connection,
         series=definitions.series,
         selected=fixed if connection.in_transaction else None,
+        requested=ranges if connection.in_transaction else None,
     )
-    ranges = reading_observation_ranges(series=definitions.series, rules=rules, asof=asof)
     # Resolve the underlying series before formulas, regardless of registry order.
     for item in sorted(definitions.series, key=lambda item: item.provider == "derived"):
         key = item.series_id, *ranges[item.series_id]
+        if key in fixed:
+            continue
         try:
             fixed[key] = tuple(source_reader(*key))
         except UnavailableObservationError as error:

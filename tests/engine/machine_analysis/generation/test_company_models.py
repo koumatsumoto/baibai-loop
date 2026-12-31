@@ -34,6 +34,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
+from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 
 ASOF = date(2026, 8, 31)
@@ -1236,3 +1237,131 @@ def test_source_cash_evidence_is_published_only_as_independent_reported_facts():
     flows.pop("reported_cash_flow_evidence")
     assert saved.payload == baseline[0].payload
     assert generated[1:] == baseline[1:]
+
+
+@pytest.mark.parametrize(
+    (
+        "current_scope",
+        "edinet_scope",
+        "balance_date_known",
+        "expected_current",
+        "current_cash",
+        "case",
+    ),
+    [
+        ("Consolidated", "non_consolidated", True, False, None, "older_source"),
+        ("NonConsolidated", "consolidated", True, False, None, "older_source"),
+        ("Consolidated", "consolidated", True, True, None, "older_source"),
+        ("NonConsolidated", "non_consolidated", True, True, None, "older_source"),
+        # Unknown balance timing does not establish that the balance predates
+        # the current reporting scope. The known older FY flow is separate.
+        ("Consolidated", "non_consolidated", False, False, None, "older_source"),
+        # A current-scope independently reported JQ cash value remains usable.
+        ("Consolidated", "non_consolidated", True, False, 160.0, "older_source"),
+        # A different but same-day/later EDINET source is not proven outdated.
+        ("Consolidated", "non_consolidated", True, False, None, "same_source_day"),
+        ("Consolidated", "non_consolidated", True, False, None, "later_source_day"),
+        ("Consolidated", "non_consolidated", True, False, None, "late_old_correction"),
+        ("NonConsolidated", "consolidated", True, True, None, "ambiguous_new_basis"),
+    ],
+)
+def test_current_price_ratios_do_not_promote_an_older_opposite_reporting_scope(
+    current_scope, edinet_scope, balance_date_known, expected_current, current_cash, case
+):
+    original_scope = "Consolidated" if edinet_scope == "consolidated" else "NonConsolidated"
+    annual = replace(
+        document(),
+        document_type=f"FYFinancialStatements_{original_scope}_JP",
+        cash_eq=200.0,
+        total_assets=1000.0,
+        equity_to_asset_ratio=0.6,
+        cfo=150.0,
+        disclosed_time="15:30:00",
+    )
+    quarterly = replace(
+        annual,
+        document_type=f"1QFinancialStatements_{current_scope}_JP",
+        fiscal_period="1Q",
+        fiscal_year_end=date(2027, 3, 31),
+        period_start=date(2026, 4, 1),
+        period_end=date(2026, 6, 30),
+        disclosed_at=date(2026, 8, 13),
+        disclosure_number="latest-q1",
+        cash_eq=current_cash,
+        cfo=None,
+    )
+    reported_start, reported_end, filing = {
+        "same_source_day": (date(2025, 7, 1), quarterly.period_end, "2026-08-20 15:30"),
+        "later_source_day": (date(2025, 8, 1), date(2026, 7, 31), "2026-08-20 15:30"),
+    }.get(case, (annual.period_start, annual.period_end, "2026-06-25 15:30"))
+    record = EdinetMetricRecord(
+        ticker="1001",
+        source_doc_id="S100OLD",
+        document_type="120",
+        source_period_start=reported_start,
+        source_period_end=reported_end,
+        source_submit_datetime=filing,
+        consolidation_basis=edinet_scope,
+        cash=250.0,
+        debt=50.0,
+        net_cash=200.0,
+        total_assets=1000.0,
+        sales_ttm=1000.0,
+        ocf_ttm=150.0,
+        capex_ttm=30.0,
+        fcf_ttm=120.0,
+        ebitda_ttm=100.0,
+        ttm_quality_p_s=TTMQuality.EXACT,
+        ttm_quality_pcfr=TTMQuality.EXACT,
+        ttm_quality_fcf=TTMQuality.EXACT,
+        ttm_quality_ev_ebitda=TTMQuality.EXACT,
+        balance_sheet_date=reported_end if balance_date_known else None,
+    )
+    documents = (annual, quarterly)
+    if case == "late_old_correction":
+        documents += (replace(annual, disclosed_at=ASOF, disclosure_number="old-fy-correction"),)
+    elif case == "ambiguous_new_basis":
+        # An amountless scope amendment does not itself prove a compatible
+        # current amount, and an older current-basis claim is not conclusive.
+        documents += (
+            replace(
+                quarterly,
+                document_type=f"1QFinancialStatements_{original_scope}_JP",
+                disclosure_number="latest-q1-amendment",
+                disclosed_time="16:00:00",
+                total_assets=None,
+                equity_to_asset_ratio=None,
+                sales=None,
+                profit=None,
+                shares_outstanding=None,
+                treasury_shares=None,
+            ),
+        )
+    result = generate(
+        documents=documents,
+        bars=(PriceBar(ASOF, 10.0, None),),
+        edinet=record,
+    )[0].payload
+    financial = result["financial"]
+    assert financial["market_cap"] == 800.0
+    if case != "ambiguous_new_basis":
+        assert financial["book_equity"]["measurement_date"] == "2026-06-30"
+    assert financial["cash_eq"] == (200.0 if current_cash is None else current_cash)
+    assert financial["cash_eq_source"]["period_end"] == (
+        "2026-03-31" if current_cash is None else "2026-06-30"
+    )
+    assert financial["cash"] == 250.0
+    assert financial["debt"] == 50.0
+    assert financial["net_cash"] == 200.0
+    assert financial["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 120.0
+    assert financial["edinet_reported_flows"]["annual_quality"]["free_cash_flow"] == "exact"
+    assert financial["edinet_reported_balances"]["consolidation_basis"] == edinet_scope
+    assert financial["cash_to_market_cap"] == (
+        current_cash / 800.0 if current_cash is not None else (0.25 if expected_current else None)
+    )
+    expect_edinet_ratio = expected_current or case in {"same_source_day", "later_source_day"}
+    assert financial["net_cash_to_market_cap"] == (
+        0.25 if expect_edinet_ratio or not balance_date_known else None
+    )
+    assert financial["fcf_yield"] == (0.15 if expect_edinet_ratio else None)
+    assert financial["ev_ebitda"] == (6.0 if expect_edinet_ratio else None)

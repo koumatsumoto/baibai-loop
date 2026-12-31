@@ -43,13 +43,16 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.ratios imp
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CompletedCapitalAction,
     CompletedOrdinaryTreasuryPurchase,
+    EdinetCompletedTreasuryDisposalAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
+    accounting_period_identity,
     accounting_standard,
     forecast_source_trace,
     latest_forecast_source,
+    latest_reporting_basis_matches,
     reporting_basis_rows,
     statement_basis,
 )
@@ -71,7 +74,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsDailyBar,
 )
 
-VALUATION_CALCULATION_REVISION = "continuous-annual-input-v69-edinet-ordinary-share-basis"
+VALUATION_CALCULATION_REVISION = "continuous-annual-input-v70-reported-scope-price-basis"
 
 
 def _reported_source(
@@ -257,6 +260,24 @@ def build_financial_snapshot(
     cfo_row = _latest_actual_row(summaries, field_names=("cfo",))
     # 予想通知や遅れて届いた旧期の訂正は、当期BSの繰越基準を進めない。
     latest_actual = _latest_actual_row(reporting_basis_rows(summaries))
+
+    def older_opposite_scope(basis: str | None, day: date | None) -> bool:
+        # A strictly newer, unambiguous reported basis can disqualify an old
+        # amount as a current price ratio, without erasing the old observation.
+        if (
+            latest_actual is None
+            or latest_actual.period_end is None
+            or day is None
+            or not day < latest_actual.period_end <= latest_actual.disclosed_at
+            or {statement_basis(latest_actual), basis} != {"consolidated", "nonconsolidated"}
+        ):
+            return False
+        period = accounting_period_identity(latest_actual)
+        return latest_reporting_basis_matches(
+            [row for row in summaries if accounting_period_identity(row) == period],
+            latest_actual,
+        )
+
     # 欠測項目ごとに繰越元が異なる。値・経過日数・出典は必ず同じ行から取る。
     cash_eq_row = _latest_non_null_row(summaries, "cash_eq")
     assets_row = _latest_non_null_row(summaries, "total_assets")
@@ -314,8 +335,13 @@ def build_financial_snapshot(
         and action.effective_date > forecast.disclosed_at
         for action in capital_actions
     )
+    disposal_after_forecast = forecast is not None and any(
+        isinstance(action, EdinetCompletedTreasuryDisposalAction)
+        and action.effective_date > forecast.disclosed_at
+        for action in capital_actions
+    )
     if (
-        (exchange_on is not None or purchase_after_forecast)
+        (exchange_on is not None or purchase_after_forecast or disposal_after_forecast)
         and forecast is not None
         and forecast.forecast_eps is not None
         and forecast_eps is None
@@ -327,6 +353,8 @@ def build_financial_snapshot(
         earnings_source["eps_price_basis"] = (
             "post_exchange_basis_unconfirmed"
             if exchange_on is not None
+            else "post_treasury_disposal_basis_unconfirmed"
+            if disposal_after_forecast
             else "post_treasury_purchase_basis_unconfirmed"
         )
     elif eps_price_basis is not None and earnings_source is not None:
@@ -384,6 +412,13 @@ def build_financial_snapshot(
         and edinet_metrics.balance_sheet_date is not None
         and edinet_metrics.balance_sheet_date >= scope_on
     )
+    edinet_scope = edinet_metrics.consolidation_basis if edinet_metrics is not None else None
+    if edinet_scope == "non_consolidated":
+        edinet_scope = "nonconsolidated"
+    if edinet_metrics is not None:
+        edinet_balance_current = edinet_balance_current and not older_opposite_scope(
+            edinet_scope, edinet_metrics.balance_sheet_date
+        )
     # The EDINET selected period alone is not proof that a reconstructed TTM
     # uses only post-combination operands. Only its full annual period clears.
     edinet_flow_current = scope_on is None or (
@@ -395,6 +430,10 @@ def build_financial_snapshot(
         and edinet_metrics.document_type in {"120", "130"}
         and is_annual_period(edinet_metrics.source_period_start, edinet_metrics.source_period_end)
     )
+    if edinet_metrics is not None and edinet_metrics.document_type in {"120", "130"}:
+        edinet_flow_current = edinet_flow_current and not older_opposite_scope(
+            edinet_scope, edinet_metrics.source_period_end
+        )
     latest_enterprise_value = (
         (latest_market_cap + debt - cash)
         if latest_market_cap is not None
@@ -448,7 +487,10 @@ def build_financial_snapshot(
         and bps_row.bps is not None
         and (bps_period_shares := _book_period_shares(historical_capital, bps_row)) is not None
         and not any(
-            not isinstance(action.source, CompletedOrdinaryTreasuryPurchase)
+            not isinstance(
+                action.source,
+                CompletedOrdinaryTreasuryPurchase | EdinetCompletedTreasuryDisposalAction,
+            )
             and action.supersedes(bps_row.period_end, bps_row.shares_outstanding)
             for action in action_units
         )
@@ -534,11 +576,11 @@ def build_financial_snapshot(
         market_cap=latest_market_cap,
         cash_to_market_cap=_safe_ratio(
             cash_eq
-            if scope_on is None
-            or (
-                cash_eq_row is not None
-                and cash_eq_row.period_end is not None
-                and cash_eq_row.period_end >= scope_on
+            if cash_eq_row is not None
+            and not older_opposite_scope(statement_basis(cash_eq_row), cash_eq_row.period_end)
+            and (
+                scope_on is None
+                or (cash_eq_row.period_end is not None and cash_eq_row.period_end >= scope_on)
             )
             else None,
             latest_market_cap,

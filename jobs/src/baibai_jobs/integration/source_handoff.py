@@ -25,10 +25,13 @@ from baibai_jobs.acquisition.economic_staging import (
     load_handoff,
     save_handoff,
 )
+from baibai_jobs.integration.jpx_handoff import (
+    JPX_COLLECTION_BY_SOURCE,
+    jpx_bundle_ids,
+    replay_jpx_handoff,
+)
 from baibai_jobs.integration.jpx_handoff import export_handoff as export_jpx_handoff
-from baibai_jobs.integration.jpx_handoff import import_handoff as import_jpx_handoff
 from baibai_jobs.integration.market_l1_cycle import L1PriceStage, run_market_l1_cycle
-from baibai_jobs.integration.replay_result import ReplayResult
 
 FINANCIAL_HISTORY_DAYS = 2200
 # Re-read recent filings because a provider can publish a past disclosure late.
@@ -50,12 +53,6 @@ SOURCES = (
     "jpx-capital-actions",
 )
 _EDINET_SOURCES = {"edinet-list", "edinet-metrics", "edinet-facts"}
-_JPX_COLLECTION = {
-    "jpx-earnings": "earnings_calendar",
-    "jpx-regulations": "regulations",
-    "jpx-financial-pdfs": "financial_statements",
-    "jpx-capital-actions": "capital_actions",
-}
 
 
 def _workflow_output(*lines: str) -> None:
@@ -71,11 +68,14 @@ def _export(
     database: Path,
     directory: Path,
 ) -> bool:
-    if source not in _JPX_COLLECTION:
+    if source not in JPX_COLLECTION_BY_SOURCE:
         raise ValueError("unsupported market handoff source")
     directory.mkdir(parents=True, exist_ok=True)
     bundles = export_jpx_handoff(
-        database, directory / "receipts.sqlite", since=since, collection=_JPX_COLLECTION[source]
+        database,
+        directory / "receipts.sqlite",
+        since=since,
+        collection=JPX_COLLECTION_BY_SOURCE[source],
     )
     report: dict[str, object] = {
         "source": source,
@@ -87,27 +87,6 @@ def _export(
         report["acquisition"] = {"status": "received"}
     write_json_atomic(directory / "result.json", report)
     return bool(bundles)
-
-
-def _jpx_bundle_ids(report: object) -> tuple[str, ...]:
-    values = report.get("bundle_ids") if isinstance(report, dict) else None
-    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
-        raise ValueError("invalid JPX handoff bundle_ids")
-    return tuple(values)
-
-
-def _replay(source: str, database: Path, directory: Path) -> ReplayResult:
-    if source not in _JPX_COLLECTION:
-        raise ValueError("unsupported market handoff source")
-    report = json.loads((directory / "result.json").read_text(encoding="utf-8"))
-    if not isinstance(report, dict) or report.get("source") != source:
-        raise ValueError("handoff source differs from the publication plan")
-    return import_jpx_handoff(
-        directory / "receipts.sqlite",
-        database,
-        _jpx_bundle_ids(report),
-        collection=_JPX_COLLECTION[source],
-    )
 
 
 def _prior_jpx_regulation_receipts(asof: date, started: datetime, directory: Path) -> Path | None:
@@ -752,15 +731,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("individual TradingView is archived; only a fixed download remains")
         database = args.database or MARKET_DB_PATH
         if args.command == "replay-copy":
-            replay = _replay(args.source, database, directory)
+            replay = replay_jpx_handoff(args.source, database, directory)
             print(json.dumps(replay.report, sort_keys=True))
             return int(not replay.complete)
         if args.command in {"stage", "download"}:
             if args.stage_id is None:
                 raise ValueError("--stage-id is required")
-            if args.command == "stage" and args.source in _JPX_COLLECTION:
+            if args.command == "stage" and args.source in JPX_COLLECTION_BY_SOURCE:
                 report = json.loads((directory / "result.json").read_text(encoding="utf-8"))
-                if not _jpx_bundle_ids(report):
+                if not jpx_bundle_ids(report):
                     raise ValueError("JPX handoff requires an original bundle")
             with closing(
                 Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")

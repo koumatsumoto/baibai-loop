@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
@@ -24,6 +25,43 @@ _RECEIPT_CLOCKS = {
     "economic_source_documents": "fetched_at",
     "economic_source_runs": "started_at",
 }
+
+
+def validate_handoff(
+    directory: Path,
+    group: str,
+    source_id: str | None = None,
+    *,
+    standalone: bool = False,
+) -> None:
+    """Bind a saved receipt packet to its exact ordinary acquisition group."""
+    from baibai_engine.data_collection.acquisition.policy import selected_sources
+
+    allowed = selected_sources(group)
+    report = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+    expected = [row["source_id"] for row in report["sources"]]
+    if (
+        report["group"] != group
+        or not expected
+        or len(set(expected)) != len(expected)
+        or not set(expected) <= set(allowed)
+        or (source_id is not None and expected != selected_sources(group, source_id))
+    ):
+        raise ValueError("economic handoff selection differs from the requested source plan")
+    source = directory / "receipts.sqlite"
+    uri = source.resolve().as_uri() + "?mode=ro"
+    if standalone:
+        # The staging owner already checked for live sidecars and fences this read.
+        uri += "&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        store.validate_current_schema(conn)
+        for table in (
+            *store.RECEIPT_KEYS,
+            *store.CONFIRMATION_TABLES,
+        ):
+            actual = {row[0] for row in conn.execute(f"SELECT DISTINCT source_id FROM {table}")}  # nosec B608
+            if not actual <= set(expected):
+                raise ValueError("economic handoff contains another acquisition group's receipts")
 
 
 def export_receipts(

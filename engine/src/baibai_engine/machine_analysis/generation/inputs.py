@@ -24,7 +24,7 @@ from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, M
 from baibai_engine.machine_analysis.generation.economic_inputs import EconomicModelInput
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     EdinetModelInput,
-    bind_completed_edinet_issue,
+    bind_completed_edinet_capital_action,
     bind_existing_consolidated_exchanges,
 )
 from baibai_engine.machine_analysis.generation.listing_events import (
@@ -71,7 +71,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observation_population,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
-    combine_completed_issue_witnesses,
+    combine_completed_capital_witnesses,
     read_capital_action_observations,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
@@ -639,9 +639,9 @@ def read_and_generate_models(
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
                 forecast_pdfs=forecast_pdfs.get(ticker, ()),
-                capital_actions=combine_completed_issue_witnesses(
+                capital_actions=combine_completed_capital_witnesses(
                     completed_actions.get(ticker, ()),
-                    bind_completed_edinet_issue(
+                    bind_completed_edinet_capital_action(
                         edinet.get(ticker),
                         edinet_input.archives if edinet_input is not None else None,
                         cutoff,

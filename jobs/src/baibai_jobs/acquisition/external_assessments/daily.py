@@ -29,6 +29,7 @@ from baibai_engine.storage.objects.r2 import (
 )
 from baibai_jobs.acquisition.cooldown import extend, quota_key, read_deadline
 from baibai_jobs.acquisition.external_assessments.cohorts import (
+    SOURCES,
     CohortResult,
     RunPlan,
     make_plan,
@@ -36,10 +37,7 @@ from baibai_jobs.acquisition.external_assessments.cohorts import (
     record_outcome,
     summarize,
 )
-from baibai_jobs.acquisition.external_assessments.collection import (
-    DEFAULT_PAIR_TIME_LIMIT_SECONDS,
-    SOURCES,
-)
+from baibai_jobs.acquisition.external_assessments.collection import DEFAULT_PAIR_TIME_LIMIT_SECONDS
 from baibai_jobs.acquisition.external_assessments.collection import (
     collect_pair as external_assessment_collect_pair,
 )

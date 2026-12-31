@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     close_conflicts_with_jquants_row,
 )
 from baibai_engine.machine_analysis.observations.prices.sessions import (
+    PriceSessionAvailability,
     available_price_through,
     latest_eligible_close_date,
 )
@@ -59,6 +60,7 @@ def read_unadjusted_closes(
     tickers: tuple[str, ...],
     at: datetime,
     connection: sqlite3.Connection | None = None,
+    availability: PriceSessionAvailability | None = None,
 ) -> dict[str, UnadjustedCloseObservation]:
     """Read each ticker's latest stored row other than a no-trade observation.
 
@@ -66,7 +68,7 @@ def read_unadjusted_closes(
     no new price. Any other latest row still has to provide an unadjusted close
     consistent with its bounds and activity; malformed rows are not skipped.
     The holding reader separately checks share units and quote age. A supplied
-    connection belongs to the caller.
+    connection and availability belong to the same caller-pinned read.
     """
     if not tickers:
         return {}
@@ -83,7 +85,11 @@ def read_unadjusted_closes(
         version_row = conn.execute("PRAGMA user_version").fetchone()
         if version_row is None or int(version_row[0]) != SQLITE_SCHEMA_VERSION:
             raise SQLiteSchemaError("market quote requires the current market schema")
-        price_through = available_price_through(conn, through=latest_close_date, at=at).isoformat()
+        price_through = (
+            availability.available_through
+            if availability is not None
+            else available_price_through(conn, through=latest_close_date, at=at)
+        ).isoformat()
 
         quotes: dict[str, UnadjustedCloseObservation] = {}
         # Only the placeholder tuples are interpolated; all values are bound.
@@ -226,20 +232,22 @@ def market_basis_is_confirmed(
     return True
 
 
-def unmatched_share_action_days(
+def unmatched_share_actions(
     connection: sqlite3.Connection,
     *,
     ticker: str,
     after: date,
     through: date,
     conversions: tuple[ShareConversionEvent, ...] = (),
-) -> tuple[date, ...]:
+) -> tuple[tuple[date, str | None], ...]:
     """Read actual, unmatched unit-action observations without a quote or calendar.
 
     A recorded missing or contradictory split ratio cannot confirm sold units.
     An explicit unknown action kind is a signal even with a unit or missing ratio.
     Ordinary blank factors without an action and known rights issues alone do
-    not establish a share-unit change; this is not a price-coverage check.
+    not establish a share-unit change; this is not a price-coverage check. Return
+    the received kind as well as the day so explicit unit changes are distinct
+    from ambiguous actions when checking an open holding before any sale.
     """
     confirmed_days = {
         event.occurred_on.isoformat()
@@ -261,7 +269,7 @@ def unmatched_share_action_days(
         (ticker, after.isoformat(), through.isoformat(), *sorted(confirmed_days)),
     ).fetchall()
     return tuple(
-        date.fromisoformat(str(traded_at))
+        (date.fromisoformat(str(traded_at)), kind if isinstance(kind, str) else None)
         for traded_at, factor, kind in rows
         if not matches_share_conversion(
             conversions,

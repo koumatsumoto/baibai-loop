@@ -1689,6 +1689,8 @@ _CASH_DIVIDENDS = "jppfs_cor:CashDividendsPaidFinCF"
 _IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 _IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
 _IFRS_DIVIDENDS = "jpigp_cor:DividendsPaidFinCFIFRS"
+_IFRS_SHARE_ISSUANCE = "jpigp_cor:ProceedsFromIssuanceOfSharesFinCFIFRS"
+_IFRS_NCI_CONTRIBUTION = "jpigp_cor:CapitalContributionFromNonControllingInterestsFinCFIFRS"
 
 
 def _financing_fact(concept, context, amount):
@@ -1839,6 +1841,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
                 (_SHARE_ISSUANCE, year, "JPY", "897000000"),
                 (_CASH_DIVIDENDS, year, "JPY", "-471069000"),
                 (_IFRS_DIVIDENDS, year, "JPY", "-420"),
+                (_IFRS_SHARE_ISSUANCE, year, "JPY", "0"),
+                (_IFRS_NCI_CONTRIBUTION, year, "JPY", "18"),
             ]
         },
         extra_rows=[
@@ -1874,6 +1878,14 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             (_IFRS_DIVIDENDS, "InterimDuration" + other_scope, "JPY", "-99"),
             (_IFRS_DIVIDENDS, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:DividendsPaidFinCFIFRS", current, "JPY", "-99"),
+            # 9434 selected consolidated interim original, with opposite-scope controls.
+            (_IFRS_SHARE_ISSUANCE, current, "JPY", "12840000000"),
+            (_IFRS_SHARE_ISSUANCE, prior, "JPY", "18770000000"),
+            (_IFRS_NCI_CONTRIBUTION, current, "JPY", "16885000000"),
+            (_IFRS_NCI_CONTRIBUTION, prior, "JPY", "53591000000"),
+            (_IFRS_SHARE_ISSUANCE, "InterimDuration" + other_scope, "JPY", "99"),
+            (_IFRS_NCI_CONTRIBUTION, "InterimInstant" + suffix, "JPY", "99"),
+            ("issuer:ProceedsFromIssuanceOfSharesFinCFIFRS", current, "JPY", "99"),
             (_TREASURY_PURCHASE, "InterimDuration" + other_scope, "JPY", "-99"),
             (_TREASURY_PURCHASE, "InterimInstant" + suffix, "JPY", "-99"),
             ("issuer:PurchaseOfTreasuryStockFinCF", current, "JPY", "-99"),
@@ -1917,6 +1929,11 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     else:
         expected.append(_financing_fact(_IFRS_DIVIDENDS, current, -210_147_000_000))
         expected_prior.append(_financing_fact(_IFRS_DIVIDENDS, prior, -209_026_000_000))
+        expected.append(_financing_fact(_IFRS_SHARE_ISSUANCE, current, 12_840_000_000))
+        expected_prior.append(_financing_fact(_IFRS_SHARE_ISSUANCE, prior, 18_770_000_000))
+        if basis == "consolidated":
+            expected.append(_financing_fact(_IFRS_NCI_CONTRIBUTION, current, 16_885_000_000))
+            expected_prior.append(_financing_fact(_IFRS_NCI_CONTRIBUTION, prior, 53_591_000_000))
     assert periods["interim"].pop("reported_financing_cash_facts") == expected
     assert periods["comparative_interim"].pop("reported_financing_cash_facts") == expected_prior
     if standard == "IFRS" and basis == "non_consolidated":
@@ -1934,6 +1951,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             )
         else:
             expected_annual.append(_financing_fact(_IFRS_DIVIDENDS, year, -420))
+            expected_annual.append(_financing_fact(_IFRS_SHARE_ISSUANCE, year, 0))
+            expected_annual.append(_financing_fact(_IFRS_NCI_CONTRIBUTION, year, 18))
         assert periods["annual"].pop("reported_financing_cash_facts") == expected_annual
     assert result == baseline
     assert result["arithmetic_fcf"] == 115
@@ -1944,6 +1963,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     [
         ("Japan GAAP", _LEASE, _NCI_DIVIDEND),
         ("IFRS", _IFRS_DIVIDENDS, _IFRS_NCI_DIVIDEND),
+        ("IFRS", _IFRS_SHARE_ISSUANCE, _IFRS_NCI_DIVIDEND),
+        ("IFRS", _IFRS_NCI_CONTRIBUTION, _IFRS_NCI_DIVIDEND),
     ],
 )
 @pytest.mark.parametrize(
@@ -1954,6 +1975,7 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
         ([("JPY", "-9"), ("JPY", "-10")], None),
         ([("JPY", "-9"), ("USD", "-9")], None),
         ([("JPY", "10")], 10),
+        ([("JPY", "-10")], -10),
     ],
 )
 def test_financing_reported_sign_zero_and_exact_fact_conflict(
@@ -6722,3 +6744,227 @@ def test_operating_investment_conflict_keeps_other_reported_adjustment(
     assert result["periods"]["interim"][_OPERATING_INVESTMENT_FACTS_KEY] == [
         _operating_investment_fact(partnership, context, 9)
     ]
+
+
+_USGAAP_SUMMARY = (
+    ("jpcrp_cor:RevenuesUSGAAPSummaryOfBusinessResults", "InterimDuration", "2158639000000"),
+    ("jpcrp_cor:TotalAssetsUSGAAPSummaryOfBusinessResults", "InterimInstant", "6527174000000"),
+    (
+        "jpcrp_cor:CashFlowsFromUsedInOperatingActivitiesUSGAAPSummaryOfBusinessResults",
+        "InterimDuration",
+        "139312000000",
+    ),
+    (
+        "jpcrp_cor:CashAndCashEquivalentsUSGAAPSummaryOfBusinessResults",
+        "InterimInstant",
+        "381338000000",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "actual",
+        "known_basis",
+        "wrong_issuer",
+        "wrong_period",
+        "wrong_standard",
+        "missing_scope",
+        "conflicting_scope",
+        "amended",
+        "wrong_unit",
+        "conflicting_amount",
+        "unknown_receipt",
+        "unlisted_request",
+        "label_request",
+    ],
+)
+def test_selected_usgaap_summary_original_cells_only(tmp_path, monkeypatch, case):
+    # S100ZF9F exact publicly disclosed DEI and four summary cells. The test
+    # ZIP is a reduced source excerpt; mutations are synthetic counterexamples.
+    text = (Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZF9F.tsv").read_text()
+    lines = text.splitlines()
+    if case == "wrong_issuer":
+        text = text.replace('"63010"', '"99990"')
+    elif case == "wrong_standard":
+        text = text.replace('"US GAAP"', '"IFRS"')
+    elif case in {"missing_scope", "conflicting_scope"}:
+        scope = next(
+            line for line in lines if "WhetherConsolidatedFinancialStatementsArePreparedDEI" in line
+        )
+        if case == "missing_scope":
+            text = text.replace(scope + "\n", "")
+        else:
+            text += scope.replace('"true"', '"false"') + "\n"
+    elif case == "amended":
+        flag = next(line for line in lines if ":ReportAmendmentFlagDEI" in line)
+        text = text.replace(flag, flag.replace('"false"', '"true"'))
+    elif case == "wrong_unit":
+        text = text.replace('"JPY"\t"円"\t"139312000000"', '"USD"\t"ドル"\t"139312000000"')
+    elif case == "conflicting_amount":
+        amount = next(line for line in lines if '"139312000000"' in line)
+        text += amount.replace('"139312000000"', '"1"') + "\n"
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    doc = "S100ZF9F"
+    raw = csv_archive(text, encoding="utf-16-le")
+    artifact = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+    if case == "unknown_receipt":
+        artifact = NativeArchive(
+            artifact.metadata.model_copy(update={"received_at_utc": None}), raw
+        )
+    fixed = native.publish((artifact,))
+    reader = owner.SelectedEdinetResearchReader(fixed, doc)
+    requests = tuple((qname, context) for qname, context, _ in _USGAAP_SUMMARY)
+    if case == "unlisted_request":
+        requests += ((_SOFTWARE, "InterimDuration"),)
+    result = owner.read_selected_edinet_fields(
+        "6301",
+        reader,
+        doc_id=doc,
+        document_type="160",
+        submitted_at=datetime(2026, 11, 12, 2, 6, tzinfo=UTC),
+        expected_period=(
+            date(2026, 4, 1),
+            date(2027, 4, 30) if case == "wrong_period" else date(2027, 3, 31),
+        ),
+        basis="consolidated" if case == "known_basis" else None,
+        cutoff=AT,
+        requests=requests,
+        labels=(("営業", "InterimDuration"),) if case == "label_request" else (),
+    )
+    if case != "actual":
+        assert result is None
+        return
+    assert result is not None
+    assert (
+        result["read_semantics"] == "reported_usgaap_jpy_summary_not_main_statement_or_model_metric"
+    )
+    assert result["issuer"] == "E01532"
+    assert result["accounting_standard"] == "US GAAP"
+    assert result["consolidation_basis"] == "consolidated"
+    assert result["reported_current_period_end"] == "2026-09-30"
+    assert result["source"]["sha256"] == artifact.metadata.sha256
+    assert [
+        (field["source_concept"], field["source_context"], field["rows"][0]["raw_value"])
+        for field in result["fields"]
+    ] == list(_USGAAP_SUMMARY)
+    assert all(field["rows"][0]["unit_id"] == "JPY" for field in result["fields"])
+
+
+def test_selected_usgaap_summary_requires_explicit_unsupported_model_and_field_request():
+    from baibai_engine.cli.opportunity import _selected_edinet_source
+
+    period = {"start": "2026-04-01", "end": "2027-03-31"}
+    financial = {
+        "edinet_document_type": "160",
+        "edinet_source_doc_id": "S100ZF9F",
+        "edinet_source_submit_datetime": "2026-11-12 11:06",
+        "consolidation_basis": None,
+        "edinet_failure_reasons": "accounting_standard_dei_unsupported",
+        "edinet_source_period_start": period["start"],
+        "edinet_source_period_end": period["end"],
+        "edinet_reported_flows": {
+            "source_doc_id": "S100ZF9F",
+            "period_kind": "interim",
+            "consolidation_basis": None,
+            "filing_fiscal_period": period,
+        },
+    }
+    requests = tuple((qname, context) for qname, context, _ in _USGAAP_SUMMARY)
+    requested = owner.usgaap_summary_source_requests(requests, ())
+    assert requested
+    assert _selected_edinet_source(financial, "160", usgaap_summary_requested=requested) == (
+        "S100ZF9F",
+        "2026-11-12 11:06",
+        None,
+        "2026-04-01",
+        "2027-03-31",
+    )
+    assert _selected_edinet_source(financial, "160") is None
+    for changed in (
+        {"edinet_failure_reasons": "consolidation_dei_unavailable"},
+        {"edinet_source_period_end": "2027-04-30"},
+        {"cash_bridge_sources": {"interim": {"doc_id": "S100ZF9F"}}},
+        {"consolidation_basis": "consolidated"},
+    ):
+        assert (
+            _selected_edinet_source(
+                {**financial, **changed}, "160", usgaap_summary_requested=requested
+            )
+            is None
+        )
+
+
+@pytest.mark.parametrize("standard", ["IFRS", "Japan GAAP"])
+@pytest.mark.parametrize("ambiguous_purchase", [False, True])
+def test_ifrs_investment_purchase_and_sale_are_separate_reported_cash_lines(
+    tmp_path, monkeypatch, standard, ambiguous_purchase
+):
+    # Actual S100ZDGN current/prior amounts; the other periods/context and
+    # contradictory inputs are synthetic, not additional source observations.
+    purchase = "jpigp_cor:PurchaseOfInvestmentsInvCFIFRS"
+    sale = "jpigp_cor:ProceedsFromSaleOfInvestmentsInvCFIFRS"
+    _, _, archives, select = saved(
+        tmp_path,
+        monkeypatch,
+        standard=standard,
+        basis="consolidated",
+        annual_case={"cash_facts": {"CurrentYearDuration": _facts({purchase: "0", sale: "12"})}},
+        cash_facts={
+            "InterimDuration": _facts({purchase: "-432942000000", sale: "267879000000"}),
+            "Prior1InterimDuration": _facts({purchase: "-90702000000", sale: "22512000000"}),
+        },
+        extra_rows=[
+            (purchase, "CurrentYearDuration", "JPY", "-7"),
+            (sale, "InterimDuration_NonConsolidatedMember", "JPY", "999"),
+            (purchase, "InterimInstant", "JPY", "-999"),
+            *([(purchase, "InterimDuration", "USD", "-999")] if ambiguous_purchase else []),
+            (sale.replace("jpigp_cor:", "issuer:"), "InterimDuration", "JPY", "999"),
+            (
+                "jpigp_cor:PaymentsForAcquisitionOfBusinessesInvCFIFRS",
+                "InterimDuration",
+                "JPY",
+                "-9",
+            ),
+        ],
+    )
+
+    def read():
+        return read_cash_bridge("1234", select()["1234"], archives, basis="consolidated", cutoff=AT)
+
+    result = read()
+    assert result is not None
+    key = "reported_capital_allocation_facts"
+    for name, context, values in (
+        ("annual", "CurrentYearDuration", (0, 12)),
+        ("interim", "InterimDuration", (-432_942_000_000, 267_879_000_000)),
+        ("comparative_interim", "Prior1InterimDuration", (-90_702_000_000, 22_512_000_000)),
+    ):
+        period = result["periods"][name]
+        facts = period.get(key, [])
+        investment = [row for row in facts if row["source_concept"] in (purchase, sale)]
+        if standard == "IFRS":
+            expected = [
+                _allocation_fact(sale, context, values[1], "investment_sale_proceeds", "investing"),
+                _allocation_fact(purchase, context, values[0], "investment_purchase", "investing"),
+            ]
+            if ambiguous_purchase and name == "interim":
+                expected = expected[:1]
+            assert investment == expected
+            remainder = [row for row in facts if row not in investment]
+            if remainder:
+                period[key] = remainder
+            else:
+                period.pop(key)
+        else:
+            assert not investment
+    assert result["arithmetic_fcf"] == 115
+    assert all(
+        row["source_concept"] not in (purchase, sale)
+        for row in result["reported_cash_ttm_evidence"]
+    )
+    with monkeypatch.context() as baseline:
+        baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, purchase)
+        baseline.delitem(owner._CAPITAL_ALLOCATION_CONCEPTS, sale)
+        assert result == read()

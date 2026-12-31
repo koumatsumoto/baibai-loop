@@ -304,6 +304,81 @@ def test_cli_reuses_research_calculate_without_writing(
 
 
 @pytest.mark.parametrize(
+    ("settlement_on", "timing", "status"),
+    [
+        ("2028-11-22", [("2028-11-21", None, None)], 2),
+        ("2028-11-22", [("2028-11-22", None, None)], 2),
+        ("2028-11-22", [("2028-11-20", None, None)], 0),
+        (
+            "2028-11-24",
+            [("2028-11-20", None, None), (None, None, None), (None, None, "2028-11-21")],
+            2,
+        ),
+        (None, [("2028-11-20", "2028-11-21", None), (None, None, "2028-11-21")], 2),
+        (
+            "2028-11-22",
+            [("2028-11-20", None, None), ("2028-11-20", None, None), (None, None, "2028-11-22")],
+            0,
+        ),
+        ("2028-11-22", [("2028-11-20", "2028-11-21", "2028-11-22")], 0),
+        (None, [("2028-11-22", None, None)], 0),
+    ],
+)
+def test_cli_partial_dividend_dates_must_fit_before_later_effective_bound(
+    tmp_path, capsys, settlement_on, timing, status
+):
+    raw = _case(
+        settlement_on=settlement_on,
+        special_dividend_adjustments=[
+            {
+                "special_dividend_per_share_yen": "38",
+                "reference_close_yen": "2518",
+                "reference_window_start": "2028-11-01" if window_end else None,
+                "reference_window_end": window_end,
+                "final_record_date": record_date,
+                "effective_on": effective_on,
+            }
+            for window_end, record_date, effective_on in timing
+        ],
+    )
+    path = tmp_path / "partial-dividend-dates.json"
+    path.write_text(json.dumps(raw))
+    before = path.read_bytes()
+    assert workspace_cli.main(["calculate", "--cash-share-cb", str(path)]) == status
+    output = capsys.readouterr()
+    assert path.read_bytes() == before
+    if status == 2:
+        assert output.out == ""
+        assert "dividend adjustment dates cannot fit" in output.err
+        return
+
+    result = json.loads(output.out)
+    date_fields = (
+        "reference_window_start",
+        "reference_window_end",
+        "final_record_date",
+        "effective_on",
+    )
+    for actual, expected in zip(
+        result["dividend_adjustments"], raw["special_dividend_adjustments"], strict=True
+    ):
+        assert {name: actual[name] for name in date_fields} == {
+            name: expected[name] for name in date_fields
+        }
+    # These dates only validate the assumed sequence. Do not fill dates or change the arithmetic.
+    undated = _case(
+        special_dividend_adjustments=[
+            {k: v for k, v in event.items() if k not in date_fields}
+            for event in raw["special_dividend_adjustments"]
+        ]
+    )
+    baseline = calculate_cash_share_cb(CashShareCBInput.model_validate(undated))
+    assert result["separate_settlement_vwap"] == baseline["separate_settlement_vwap"]
+    assert result["conversion_price_yen"] == baseline["conversion_price_yen"]
+    assert result["fixed_point"] == baseline["fixed_point"]
+
+
+@pytest.mark.parametrize(
     "change",
     [
         {"conversion_price_yen": "0"},
