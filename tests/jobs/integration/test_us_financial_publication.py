@@ -31,6 +31,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SEC_SUPPLEMENTAL_CASH_CONCEPTS,
     SecPublicFilingObservation,
     SecReportedDuration,
+    SecRevenueAmbiguity,
     sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
@@ -1797,6 +1798,113 @@ def test_us_annual_cash_inspection_keeps_exact_revenue_and_capitalization_basis(
     result = _reported_annual_cash_detail(changed, price_session=session)
     assert result["issuer_capitalization_usd"] is None
     assert model.payload == original
+
+
+@pytest.mark.parametrize(
+    ("preceding", "reason"),
+    [
+        (False, "no_fact_for_scope"),
+        (True, "unmapped_concept_or_unit"),
+        (False, "semantic_equivalence_unverified"),
+        (True, "conflicting_amounts"),
+    ],
+)
+def test_positive_annual_cash_does_not_require_resolved_revenue(tmp_path, preceding, reason):
+    ready = _financial_input(
+        annual_cash=not preceding,
+        preceding_cash=preceding,
+        total_cash=(25, 14),
+        income=(None, 10),
+    )
+    target = ready.technical.rows[0].target
+    ready = _with_price(ready, target)
+    issuer = ready.financial.sec.by_issuer[sec_fixture._CIK]
+    field = "preceding_annual_cash" if preceding else "periodic"
+    rows = getattr(issuer, field)
+    revenue = next(r for r in rows if r.metric == "revenue")
+    current = revenue.current
+    if reason in {"semantic_equivalence_unverified", "conflicting_amounts"}:
+        alternative = replace(
+            current,
+            concept="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+            amount=current.amount + int(reason == "conflicting_amounts"),
+        )
+        unavailable = SecRevenueAmbiguity((current, alternative))
+    else:
+        unavailable = reason
+    changed = replace(
+        issuer,
+        **{
+            field: tuple(
+                replace(r, current=unavailable) if r.metric == "revenue" else r for r in rows
+            )
+        },
+    )
+    ready = replace(
+        ready,
+        financial=replace(
+            ready.financial,
+            sec=replace(
+                ready.financial.sec,
+                by_issuer={**ready.financial.sec.by_issuer, issuer.issuer_cik: changed},
+            ),
+        ),
+    )
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, ready) == "published"
+    before = sha256(path.read_bytes()).digest()
+    normal = _read(path)
+    view = read_us_discovery_context(
+        path=path,
+        as_of=ready.technical.price_session,
+        known_at=datetime.now(UTC),
+        generation_id=normal["generation_id"],
+        selection_id=normal["screening_selection_id"],
+        page=0,
+        question="reported_cash_generation",
+        all_rows=True,
+    )
+    (subject,) = view["subjects"]
+    assert view["purpose"] == "screening_input_inspection"
+    assert view["selection_sha256"] == normal["selection_sha256"]
+    assert not subject["admits_research"]
+    detail = subject["reported_annual_cash_generation"]
+    assert detail["annual_source_role"] == ("preceding_annual" if preceding else "selected_annual")
+    assert detail["operating_cash_flow"] == 25
+    assert detail["capex_ppe_reported"] == 15
+    assert detail["operating_cash_flow_after_ppe"] == 10
+    assert detail["revenue_usd"] is detail["revenue_concept"] is None
+    assert detail["revenue_unavailable_reason"] == reason
+    assert detail["prior"]["operating_cash_flow_after_ppe"] == 11
+    with pytest.raises(ValueError, match="does not describe the selected"):
+        require_saved_us_candidate(
+            path,
+            generation_id=view["generation_id"],
+            selection_id=view["screening_selection_id"],
+            selection_sha256=view["selection_sha256"],
+            session=ready.technical.price_session,
+            known_at=datetime.now(UTC),
+            listing=(subject["primary_mic"], subject["symbol"]),
+            issuer_cik=sec_fixture._CIK,
+        )
+    model = read_generation(normal["generation_id"], path=path, market="US").result(
+        "company_financials", target.instrument_id
+    )
+    payload = loads(dumps(model.payload))
+    paid = next(r for r in payload["issuer_observations"][field] if r["metric"] == "ppe_cash_paid")
+    paid["current"]["companyfacts_receipt_id"] = "different:receipt"
+    assert (
+        _reported_annual_cash_detail(payload, price_session=ready.technical.price_session) is None
+    )
+    if isinstance(unavailable, SecRevenueAmbiguity):
+        payload = loads(dumps(model.payload))
+        raw = next(r for r in payload["issuer_observations"][field] if r["metric"] == "revenue")
+        raw["current"]["candidates"][0]["companyfacts_receipt_id"] = "different:receipt"
+        assert (
+            _reported_annual_cash_detail(payload, price_session=ready.technical.price_session)
+            is None
+        )
+    assert sha256(path.read_bytes()).digest() == before
 
 
 def test_financial_coverage_distinguishes_the_same_gap_before_and_after_model_binding(tmp_path):
