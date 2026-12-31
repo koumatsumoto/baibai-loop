@@ -469,3 +469,65 @@ def test_dividend_adjustment_keeps_the_authors_valid_sequence(mode):
     assert [row["effective_on"] for row in result["dividend_adjustments"]] == [
         event.get("effective_on") for event in adjustments
     ]
+
+
+@pytest.mark.parametrize("groups", [[18, *([1] * 31)], [*([1] * 31), 18]])
+def test_rounded_fixed_point_finds_integer_between_iteration_cycle(groups):
+    # The contract input is synthetic: do not infer actual notification grouping.
+    result = calculate_cash_share_cb(
+        CashShareCBInput.model_validate(_case(settlement_group_bond_counts=groups))
+    )
+    fixed = result["fixed_point"]
+    assert result["conversion_price_yen"] == "2163.6"
+    assert fixed["gross_excess_shares_at_continuous_price"] == 395642
+    assert fixed["gross_excess_shares_at_rounded_fixed_point"] == 395643
+    assert fixed["rounding_gap_yen"] is None
+    assert Decimal(fixed["rounded_fixed_point_price_yen"]) == pytest.approx(
+        Decimal(39600000000) / Decimal(14773415 + 395643), abs=Decimal("1e-20")
+    )
+
+
+@pytest.mark.parametrize(
+    ("face", "conversion", "existing", "equity", "groups", "expected"),
+    [
+        ("100", "10", 10, "0", [1], 0),
+        ("100", "10", 10, "100", [1], 0),
+        ("100", "10", 10, "101", [1], 0),
+        ("100", "10", 10, "125", [1], 1),
+        ("100", "10", 10, "137.5", [1], None),
+        ("100", "10", 10, "137.4" + "9" * 60, [1], 1),
+        ("37.5", "2.5", 7, "260.5", [2, 1], 28),
+        ("25", "5", 5, "101", [1, 1, 1], 6),
+        ("1e-10000", "10", 10, "1000", [1], 0),
+    ],
+)
+def test_integer_equilibrium_matches_quantized_small_contracts(
+    face, conversion, existing, equity, groups, expected
+):
+    result = calculate_cash_share_cb(
+        CashShareCBInput.model_validate(
+            _case(
+                face_value_yen_per_bond=face,
+                bond_count=sum(groups),
+                settlement_group_bond_counts=groups,
+                share_unit=100,
+                conversion_price_yen=conversion,
+                existing_shares=existing,
+                equity_value_yen_with_bond_liability=equity,
+                special_dividend_adjustments=[],
+                settlement_vwap_yen=None,
+                reference_close_sensitivity_yen=[],
+            )
+        )
+    )
+    fixed = result["fixed_point"]
+    assert fixed["gross_excess_shares_at_rounded_fixed_point"] == expected
+    if expected is None:
+        assert fixed["rounded_fixed_point_price_yen"] is None
+        lower, upper = map(Decimal, fixed["rounding_gap_yen"])
+        assert lower < upper
+    else:
+        assert fixed["rounding_gap_yen"] is None
+        assert Decimal(fixed["rounded_fixed_point_price_yen"]) == pytest.approx(
+            Decimal(equity) / (existing + expected), abs=Decimal("1e-20")
+        )

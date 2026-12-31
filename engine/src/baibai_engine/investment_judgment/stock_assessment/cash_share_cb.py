@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal, localcontext
+from fractions import Fraction
 from itertools import pairwise
+from math import ceil
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -313,22 +315,58 @@ def _fixed_point(
         if undiluted <= conversion
         else (equity + total_face) / (existing + total_face / conversion)
     )
-    price = continuous
-    seen: set[int] = set()
     rounded_price: Decimal | None = None
     rounding_gap: tuple[Decimal, Decimal] | None = None
     shares = 0
-    for _ in range(100):
-        shares = _settlement_shares(face, conversion, price, groups, share_unit)[0] if price else 0
-        new_price = equity / (existing + shares)
-        if new_price == price:
-            rounded_price = price
-            break
-        if shares in seen:
-            rounding_gap = (min(price, new_price), max(price, new_price))
-            break  # a share-rounding discontinuity can have no exact fixed point
-        seen.add(shares)
-        price = new_price
+    # A strict below-conversion comparison is safe at the retained Decimal precision.
+    # Even an arbitrarily tiny face/equity cannot make a positive gross share here.
+    if not equity or undiluted < conversion or total_face < conversion:
+        rounded_price = undiluted
+    else:
+        # Find an exact gross-share equilibrium, not a price iteration cycle.
+        # For n new shares the per-bond excess is face/conversion - face*(existing+n)/equity.
+        # The sum of each group's nonnegative floor is nonincreasing in n.
+        # Fractions keep the integer decision exact even at a Decimal rounding boundary.
+        equity_exact, conversion_exact, face_exact = (
+            Fraction(equity),
+            Fraction(conversion),
+            Fraction(face),
+        )
+        nominal, face_to_equity = face_exact / conversion_exact, face_exact / equity_exact
+        total_face_exact = face_exact * sum(groups)
+        continuous_shares = max(
+            Fraction(0),
+            total_face_exact
+            * (equity_exact - conversion_exact * existing)
+            / (conversion_exact * (equity_exact + total_face_exact)),
+        )
+
+        def mapped(n: int) -> int:
+            excess = max(Fraction(0), nominal - face_to_equity * (existing + n))
+            return sum(int(excess * group) for group in groups)
+
+        # Relative to the continuous crossing, each group's floor loses less than
+        # one share. The first integer where mapped(n) <= n is within this bracket.
+        upper = ceil(continuous_shares)
+        lower = max(0, upper - len(groups))
+        while lower < upper:
+            middle = (lower + upper) // 2
+            if mapped(middle) > middle:
+                lower = middle + 1
+            else:
+                upper = middle
+        shares = lower
+        proposed = mapped(shares)
+        if proposed == shares:
+            rounded_price = equity / (existing + shares)
+        else:
+            # No root: the two mapped prices straddle the adjacent integer crossing.
+            rounding_gap = (
+                equity / (existing + mapped(shares - 1)),
+                equity / (existing + proposed),
+            )
+    if rounded_price == continuous:
+        rounded_price = continuous  # Retain the identical continuous Decimal representation.
     gross, delivered, cash_settled = (
         _settlement_shares(face, conversion, continuous, groups, share_unit)
         if continuous
