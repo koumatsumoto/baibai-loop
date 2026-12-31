@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
 )
 from baibai_engine.primitives.time import JST
 
-REVISION = "issuer-forecast-pdf-v2"
+REVISION = "issuer-forecast-pdf-v3"
 type ForecastKind = Literal[
     "point",
     "range",
@@ -41,8 +41,11 @@ _CONTINUED_ORDINARY_SPLIT_PLAN = (
     _DATE + r"(?:を効力発生日として、|付で)普通株式(\d+)株につき(\d+)株の割合で株式分割"
     r"(?:を実施する予定です。|を行う予定です。|を行うことを決議いたしました。|を行います。)"
 )
+# Match the whole table shape first, including a malformed competing row.
 _NUMBER = r"[△−-]?\d[\d,]*(?:\.\d+)?"
 _CELL = rf"{_NUMBER}(?:\s*[~〜～]\s*{_NUMBER})?"
+_VALID_NUMBER = r"[△−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_VALID_CELL = re.compile(rf"{_VALID_NUMBER}(?:\s*[~〜～]\s*{_VALID_NUMBER})?")
 _JP_FIELDS: tuple[Metric, ...] = ("sales", "operating_profit", "ordinary_profit", "profit", "eps")
 _IFRS_FIELDS: tuple[Metric, ...] = ("sales", "operating_profit", "profit", "eps")
 
@@ -90,6 +93,8 @@ def _day(parts: Sequence[str]) -> date:
 
 
 def _numeric(value: str) -> float:
+    if re.fullmatch(_VALID_NUMBER, value) is None:
+        raise ValueError("forecast_pdf_number_grouping_invalid")
     return float(value.replace(",", "").replace("△", "-").replace("−", "-"))
 
 
@@ -112,24 +117,30 @@ def _annual_period(match: re.Match[str]) -> tuple[date, date]:
     return start, end
 
 
-def _annual_table(first: str, compact: str, standard: Standard) -> tuple[ForecastBound, ...] | None:
+def _annual_table(
+    first: str, heading_end: int, standard: Standard
+) -> tuple[ForecastBound, ...] | None:
     # 表見出し・額と増減率の列順が明示された定型短信に限定する。
     headers = {
         "JP": "売上高営業利益経常利益親会社株主に帰属する当期純利益1株当たり当期純利益",
         "IFRS": "売上収益営業利益親会社の所有者に帰属する当期利益基本的1株当たり当期利益",
     }
     fields = _JP_FIELDS if standard == "JP" else _IFRS_FIELDS
-    if headers[standard] + "百万円%" * (len(fields) - 1) + "円銭" not in compact:
-        return None
     pattern = (
         r"(?m)^\s*通期\s+"
         + r"\s+".join(rf"({_CELL}|[―−-])" for _ in range(2 * len(fields) - 1))
         + r"(?=\s*(?:\(注\)|$|\n[123]\.))"
     )
     rows = list(re.finditer(pattern, first))
-    if len(rows) != 1:
+    if len(rows) != 1 or (
+        headers[standard] + "百万円%" * (len(fields) - 1) + "円銭"
+        not in _compact(first[: rows[0].start()])[heading_end:]
+    ):
         return None
-    values = rows[0].groups()[::2]
+    cells = rows[0].groups()
+    if any(value not in {"―", "−", "-"} and not _VALID_CELL.fullmatch(value) for value in cells):
+        return None
+    values = cells[::2]
     return tuple(
         _bound(metric, text)
         for metric, text in zip(fields, values, strict=True)
@@ -170,11 +181,12 @@ def _announced_eps_split(
     plan, note = plans[0], notes[0]
     try:
         effective_on = _day(plan.groups()[:3])
+        before_eps = _numeric(f"{note[1]}{note[2]}.{note[3]}")
     except ValueError:
         return None
     before_units, after_units = int(plan[4]), int(plan[5])
     return _validated_eps_split(
-        before_eps=_numeric(f"{note[1]}{note[2]}.{note[3]}"),
+        before_eps=before_eps,
         after_eps=eps.lower,
         effective_on=effective_on,
         before_units=before_units,
@@ -231,6 +243,8 @@ def _split_point_row(
     ):
         return None
     row = rows[0]
+    if any(not re.fullmatch(_VALID_NUMBER, value) for value in row.groups()):
+        return None
     return row, tuple(
         _bound(metric, amount) for metric, amount in zip(_JP_FIELDS, row.groups()[::2], strict=True)
     )
@@ -406,13 +420,14 @@ def _annual_dividend_split(
     plan, note = plans[0], notes[0]
     try:
         effective_on = _day(plan.groups()[:3])
+        annual_amount = _numeric(f"{note[1]}.{note[2] or '00'}")
     except ValueError:
         return None
     before_units, after_units = int(plan[4]), int(plan[5])
     if not (published < effective_on <= end and 0 < before_units < after_units):
         return None
     return ForecastDividendSplitBasis(
-        annual_before_split_yen=_numeric(f"{note[1]}.{note[2] or '00'}"),
+        annual_before_split_yen=annual_amount,
         effective_on=effective_on,
         before_units=before_units,
         after_units=after_units,
@@ -456,7 +471,7 @@ def _extract_earnings_forecast_pages(
         base = base.model_copy(update={"published_on": published, "evidence_page": 1})
         annual = list(
             re.finditer(
-                r"3\.\d{4}年\d{1,2}月期の(連結|個別)業績予想\("
+                r"3\.(\d{4})年(\d{1,2})月期の(連結|個別)業績予想\("
                 + _DATE
                 + r"[~〜～]"
                 + _DATE
@@ -474,7 +489,9 @@ def _extract_earnings_forecast_pages(
         if len(annual) == 1 and standard is not None:
             match = annual[0]
             start, end = _annual_period(match)
-            basis: Basis = "consolidated" if match[1] == "連結" else "nonconsolidated"
+            if (int(match[1]), int(match[2])) != (end.year, end.month):
+                raise ValueError("forecast_period_invalid")
+            basis: Basis = "consolidated" if match[3] == "連結" else "nonconsolidated"
             section = compact[match.end() :]
             # 連結予想を記載しない理由が、明示された通期個別予想への移行の場合。
             scope = re.search(
@@ -512,7 +529,7 @@ def _extract_earnings_forecast_pages(
                 return current.model_copy(update={"kind": "withdrawn"})
             if re.search(r"(?:連結)?業績予想は(?:開示|記載)しておりません", section):
                 return current.model_copy(update={"kind": "not_disclosed"})
-            values = _annual_table(first, compact, standard)
+            values = _annual_table(first, match.end(), standard)
             if values:
                 kind = "range" if any(v.lower != v.upper for v in values) else "point"
                 return current.model_copy(
@@ -524,7 +541,8 @@ def _extract_earnings_forecast_pages(
                         ),
                     }
                 )
-            raise ValueError("forecast_pdf_annual_table_unsupported")
+            # The dated annual header can still witness the independent dividend note.
+            return current.model_copy(update={"reason": "forecast_pdf_annual_table_unsupported"})
         if len(pages) >= 2 and "株式分割" in compact:
             split_point = _two_page_split_point(
                 base, first, unicodedata.normalize("NFKC", pages[1]), published=published

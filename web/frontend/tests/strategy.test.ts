@@ -379,19 +379,18 @@ describe('strategy publication display', () => {
     expect(chart.match(/bg-foreground/g) ?? []).toHaveLength(prior < 0 ? 3 : 0)
   })
 
-  it.each([null, undefined])('keeps the two-row chart if the previous reference amount is absent locally (%s)', prior => {
+  it.each([null, undefined, 1.5])('rejects an invalid prior adjustment when a research case is supplied (%s)', prior => {
     const comparison = {
       ...discovery,
       research_case: {
         ...discovery.research_case,
-        interpretation: { ...discovery.research_case.interpretation, prior_year_cash_after_adjustments_yen: prior as unknown as number },
+        interpretation: { ...discovery.research_case.interpretation, prior_year_cash_after_adjustments_yen: prior },
       },
     }
-    const html = render(createElement(StrategyDiscoveryCard, { comparison, review: discoveryReview }))
-    const chart = html.match(/<figure[^>]*><figcaption[^>]*>[^<]*調整感応<\/figcaption>[\s\S]*?<\/figure>/)?.[0] ?? ''
-    expect(chart).toContain('同じ年度の報告額と分析上の調整感応')
-    expect(chart).not.toContain('調整後の参考額（前年度）')
-    expect(chart.match(/width:/g)).toHaveLength(2)
+    const reviews = { ...synthetic.reviews, discovery: discoveryReview }
+    // Undefined is omitted from the actual JSON wire body, not a valid missing amount.
+    const wire = JSON.parse(JSON.stringify({ ...synthetic, reviews, discovery_comparison: comparison }))
+    expect(() => parseStrategyView(wire)).toThrow('Invalid strategy view')
   })
 
   it('keeps the three nested discovery measures distinct, explaining the change beside its count', () => {

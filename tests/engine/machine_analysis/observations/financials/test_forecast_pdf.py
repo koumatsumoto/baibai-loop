@@ -333,7 +333,7 @@ def test_company_model_keeps_forecast_scope_and_unchanged_growth_technical():
     assert payload["forecast_pdf_evidence"] == [item.model_dump(mode="json")]
     assert payload["earnings_forecast_source"]["status"] == "range"
     assert payload["per_forward"] is None
-    assert "issuer-forecast-pdf-v2" in new["company_financials"].calculation_revision
+    assert "issuer-forecast-pdf-v3" in new["company_financials"].calculation_revision
     future = item.model_copy(update={"published_on": date(2026, 12, 25)})
     assert generate([future]) == old
     with pytest.raises(ValueError, match="different ticker"):
@@ -448,3 +448,237 @@ def test_no_split_pair_from_other_units_ambiguous_plans_or_forecast_ranges(plan,
     item = extract_forecast_pages(evidence(), [JP_HEADER + table + plan + note])
     assert item.eps_split_basis is None
     assert item.bounds  # unrelated valid observations survive an unsupported note
+
+
+def _point_with_eps(eps, *, header=JP_HEADER):
+    return header + _POINT_TABLE.replace("157.39", eps).replace("933 1.1", "935 1.1")
+
+
+@pytest.mark.parametrize(
+    ("malformed", "replacement"),
+    [
+        ("157.39", "212,77"),
+        ("157.39", "2,12.77"),
+        ("157.39", "212,,770"),
+        ("157.39", "212,"),
+        ("3,100", "3,,100"),
+        ("4.4", "4,4"),
+    ],
+)
+def test_invalid_grouping_cannot_supply_forecast_eps(malformed, replacement):
+    raw = rows(statement("latest", "2026-11-13", FEPS="", FNP="", FOdP=""))
+    item = extract_forecast_pages(
+        evidence(), [JP_HEADER + _POINT_TABLE.replace(malformed, replacement)]
+    )
+    assert item.kind is None
+    assert item.bounds == ()
+    assert snapshot(raw, [item]).per_forward is None
+
+
+@pytest.mark.parametrize(
+    ("raw_eps", "expected"),
+    [("1,212.77", 1212.77), ("1212.77", 1212.77), ("△212.77", -212.77), ("0.00", 0.0)],
+)
+def test_valid_grouping_sign_and_explicit_zero_preserved(raw_eps, expected):
+    item = extract_forecast_pages(evidence(), [_point_with_eps(raw_eps)])
+    assert item.kind == "point"
+    assert item.bounds[-1].lower == item.bounds[-1].upper == expected
+
+
+def test_unreadable_latest_annual_cell_does_not_claim_new_confirmation():
+    older = statement("old", "2026-08-10", FEPS="238.47", FNP="1050000000")
+    item = extract_forecast_pages(evidence(), [_point_with_eps("212,77")])
+    raw = rows(older, statement("latest", "2026-11-13", FEPS="", FNP="", FOdP=""))
+    got = snapshot(raw, [item])
+    assert got.per_forward == pytest.approx(1275 / 238.47)
+    assert got.earnings_forecast_source["disclosure_number"] == "old"
+    assert got.earnings_forecast_source["disclosed_at"] == "2026-08-10"
+    native = snapshot(rows(older, statement("latest", "2026-11-13", FEPS="212.77")), [item])
+    assert native.per_forward == pytest.approx(1275 / 212.77)
+    assert native.earnings_forecast_source["disclosure_number"] == "latest"
+
+
+def test_malformed_competing_row_does_not_disappear_to_make_one_valid_row():
+    table = (
+        _POINT_TABLE
+        + "(注) 予想表の別記載\n"
+        + "通期 "
+        + _POINT_TABLE.split("通期 ", 1)[1].replace("157.39", "15,7.39")
+    )
+    item = extract_forecast_pages(evidence(), [JP_HEADER + table])
+    assert item.kind is None
+
+
+def test_invalid_split_prose_never_manufactures_a_pre_split_value():
+    item = extract_forecast_pages(
+        evidence(),
+        [JP_HEADER + _POINT_TABLE + _EPS_PLAN + _EPS_NOTE.replace("314円77銭", "3,14円77銭")],
+    )
+    assert item.kind == "point"
+    assert item.bounds[-1].lower == 157.39
+    assert item.eps_split_basis is None
+
+
+@pytest.mark.parametrize(
+    ("shown", "native", "rounding", "confirmed"),
+    [
+        ("100.01", "100.02", "truncate_below_unit", False),
+        ("100.02", "100.03", "truncate_below_unit", False),
+        ("-100.01", "-100.02", "truncate_below_unit", False),
+        ("100.01", "100.019", "truncate_below_unit", True),
+        ("100.01", "100.009", "truncate_below_unit", False),
+        ("0.00", "0.01", "truncate_below_unit", False),
+        ("100.01", "100.015", "round_to_unit", True),
+        ("100.02", "100.025", "round_to_unit", True),
+        ("100.02", "100.0251", "round_to_unit", False),
+    ],
+)
+def test_forecast_pdf_comparison_uses_exact_display_boundary(shown, native, rounding, confirmed):
+    header = (
+        JP_HEADER if rounding == "truncate_below_unit" else JP_HEADER.replace("切捨て", "四捨五入")
+    )
+    item = extract_forecast_pages(evidence(), [_point_with_eps(shown, header=header)])
+    raw = rows(statement("latest", "2026-11-13", FEPS=native, FNP="935000000", FOdP="1100000000"))
+    got = snapshot(raw, [item])
+    assert got.earnings_forecast_source["status"] == ("confirmed" if confirmed else "unresolved")
+    assert got.forecast_eps_yen == (float(native) if confirmed else None)
+    assert got.forecast_profit_yen == (935_000_000 if confirmed else None)
+    assert got.forecast_ordinary_profit_yen == (1_100_000_000 if confirmed else None)
+    assert got.earnings_forecast_source["pdf_source_sha256"] == item.source_sha256
+    assert got.dps_forecast_annual == 15
+
+
+@pytest.mark.parametrize(
+    ("pdf_a", "pdf_b", "sha"), [(None, "b", "b"), ("a", "b", None), ("a", "a", "a")]
+)
+def test_simultaneous_point_filings_keep_only_unambiguous_pdf_provenance(pdf_a, pdf_b, sha):
+    raw = rows(
+        statement("a", "2026-11-13", FEPS="212.77", FNP="935000000", FOdP="1100000000"),
+        statement("b", "2026-11-13", FEPS="212.77", FNP="935000000", FOdP="1100000000"),
+    )
+    pdfs = [
+        extract_forecast_pages(
+            evidence(number, source_sha256=digest * 64), [_point_with_eps("212.77")]
+        )
+        for number, digest in (("a", pdf_a), ("b", pdf_b))
+        if digest is not None
+    ]
+    # Two distinct disclosures can cite identical PDF content.
+    results = [snapshot(raw, pdfs), snapshot(raw[::-1], pdfs[::-1])]
+    for got in results:
+        trace = got.earnings_forecast_source
+        assert trace["status"] == "confirmed"
+        assert trace["candidate_disclosure_numbers"] == "a,b"
+        assert trace["pdf_evidence_kind"] == "point"
+        assert trace["pdf_source_sha256"] == (sha * 64 if sha is not None else None)
+        assert got.per_forward == pytest.approx(1275 / 212.77)
+    assert results[0].earnings_forecast_source == results[1].earnings_forecast_source
+
+
+def test_pdf_conflict_reason_survives_a_more_complete_simultaneous_row():
+    raw = rows(
+        statement("a", "2026-11-13", FEPS="212.77", FNP="935000000", FOdP="1100000000"),
+        statement("b", "2026-11-13", FEPS="212.77", FNP="935000000", FOdP="1100000000"),
+    )
+    item = extract_forecast_pages(evidence("b"), [_point_with_eps("212.78")])
+    for order in (raw, raw[::-1]):
+        got = snapshot(order, [item])
+        trace = got.earnings_forecast_source
+        assert trace["status"] == "unresolved"
+        assert trace["reason"] == "forecast_pdf_source_conflict"
+        assert trace["candidate_disclosure_numbers"] == "a,b"
+        assert trace["pdf_source_sha256"] == item.source_sha256
+        assert got.per_forward is None
+
+
+def test_invalid_grouping_in_one_range_endpoint_does_not_open_a_range():
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE.replace("227.56", "227,56")])
+    assert item.kind is None
+    assert item.bounds == ()
+
+
+@pytest.mark.parametrize(("eps", "valid"), [("198.47", True), ("1,98.47", False)])
+def test_scope_transition_uses_the_same_numeric_grouping_contract(eps, valid):
+    text = (
+        "2026年11月13日\nコード番号 9999\n"
+        "非連結決算への移行及び通期個別業績予想の修正\n"
+        "連結子会社が存在しなくなるため、当社は非連結決算へ移行します。\n"
+        "通期個別業績予想数値の修正(2026年7月1日～2027年6月30日)\n"
+        "(単位:百万円)売上高 営業利益 経常利益 当期純利益 1株当たり当期純利益\n"
+        f"今回修正予想 B 1,200 250 240 200 {eps}\n"
+    )
+    item = extract_forecast_pages(evidence(), [text])
+    assert item.kind == ("scope_transition" if valid else None)
+    if valid:
+        assert item.bounds[-1].lower == 198.47
+    else:
+        assert item.bounds == ()
+
+
+@pytest.mark.parametrize("placement", ["before_annual_heading", "after_row", "valid", "spaced"])
+def test_annual_forecast_requires_header_between_period_and_row(placement):
+    cover, heading = JP_HEADER.split("3.", 1)
+    headers, row = _POINT_TABLE.split("通期 ", 1)
+    if placement == "before_annual_heading":
+        text = cover + _POINT_TABLE + "3." + heading + "予想は次頁。\n"
+    elif placement == "after_row":
+        text = JP_HEADER + "通期 " + row + "(注) 参考\n" + headers
+    elif placement == "spaced":
+        text = JP_HEADER.replace("連結業績予想", "連結 業績 予想") + _POINT_TABLE
+    else:
+        text = JP_HEADER + _POINT_TABLE
+    item = extract_forecast_pages(evidence(), [text])
+    got = snapshot(rows(statement("latest", "2026-11-13", FEPS="", FNP="", FOdP="")), [item])
+    if placement in {"valid", "spaced"}:
+        assert item.kind == "point"
+        assert got.per_forward == pytest.approx(1275 / 157.39)
+    else:
+        assert item.kind is None
+        assert got.per_forward is None
+
+
+@pytest.mark.parametrize(
+    ("heading", "valid", "end", "basis"),
+    [
+        (JP_HEADER.replace("2027年6月期", "2026年6月期"), False, END, "consolidated"),
+        (JP_HEADER.replace("2027年6月期", "2027年7月期"), False, END, "consolidated"),
+        (JP_HEADER, True, END, "consolidated"),
+        (
+            JP_HEADER.replace("2027年6月30日", "2027年6月15日"),
+            True,
+            date(2027, 6, 15),
+            "consolidated",
+        ),
+        (JP_HEADER.replace("連結", "個別"), True, END, "nonconsolidated"),
+    ],
+)
+def test_annual_label_agrees_with_period_end(heading, valid, end, basis):
+    item = extract_forecast_pages(evidence(), [heading + _POINT_TABLE])
+    assert item.kind == ("point" if valid else None)
+    if valid:
+        assert item.period_end == end
+        assert item.statement_basis == basis
+    else:
+        assert item.reason == "forecast_period_invalid"
+        assert item.bounds == ()
+
+
+@pytest.mark.parametrize(
+    ("note", "state"),
+    [
+        ("通期業績予想を取り下げることといたします。", "withdrawn"),
+        ("連結業績予想は開示しておりません。", "not_disclosed"),
+        (
+            (
+                "非連結決算へ移行するため、連結業績予想は記載しておりません。"
+                "連結決算から非連結決算へ移行することによる業績予想の修正については、"
+                "2026年9月14日公表"
+            ),
+            "scope_reference",
+        ),
+    ],
+)
+def test_valid_title_preserves_explicit_nonpoint_annual_evidence(note, state):
+    item = extract_forecast_pages(evidence(), [JP_HEADER + note])
+    assert item.kind == state
+    assert item.period_end == END

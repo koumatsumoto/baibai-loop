@@ -114,12 +114,11 @@ function candidateList(items: OpportunityItem[], search: string) {
       scale = Math.max(scale, Math.abs(Number(range.low.price_return_fraction)), Math.abs(Number(range.high.price_return_fraction)))
     }
   }
-  const choices = rows.filter(({ item }) => (
-    !supportedOnly || item.conclusion === 'supported'
-  ) && (ticker !== null
+  const matches = rows.filter(({ item }) => ticker !== null
     ? normalizedSearch(item.ticker) === normalizedSearch(ticker)
     : normalizedSearch(item.ticker).includes(query) || normalizedSearch(item.company_name ?? '').includes(query)
-  )).map(({ item, range }) => {
+  )
+  const choices = matches.filter(({ item }) => !supportedOnly || item.conclusion === 'supported').map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
     const { Icon, color, label } = CONCLUSION_MARKS[item.conclusion]
     const kind = item.probability_kind && PROBABILITY_KINDS[item.probability_kind]
@@ -174,7 +173,7 @@ function candidateList(items: OpportunityItem[], search: string) {
       ),
     }
   })
-  return { choices, scale }
+  return { choices, scale, matchingCount: matches.length }
 }
 
 function OpportunityChoiceLink({ id, search, current, children }: {
@@ -227,7 +226,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
     if (supportedOnly) next.set('conclusion', 'supported')
     setParams(next, { replace: true, state: { opportunitySearchEdit: true } })
   }
-  const { choices, scale } = useMemo(() => candidateList(items, search), [items, search])
+  const { choices, scale, matchingCount } = useMemo(() => candidateList(items, search), [items, search])
   const shown = choices.length === items.length ? `${items.length}件` : `${choices.length}/${items.length}件`
   const showsDiscount = items.some(item => item.comparison_quote_price != null && item.value_discount != null)
   const showsPriceReturns = items.some(item => item.scenarios.length > 0)
@@ -276,7 +275,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           <CircleCheck aria-hidden="true" />支持のみ
         </Button>
       </div>
-      {choices.length === 0 && <p className="px-5 py-6 text-center type-body text-muted-foreground" role="status">該当する公開レポートはありません。</p>}
+      {choices.length === 0 && <p className="px-5 py-6 text-center type-body text-muted-foreground" role="status">{matchingCount > 0 ? `支持は0件。「支持のみ」を外すと${matchingCount}件表示されます。` : '該当する公開レポートはありません。'}</p>}
       <ul className="divide-y [&>li]:relative">
         {choices.map(({ id, search, sectorIcon, chartButton, content }) => (
           <li key={id}>

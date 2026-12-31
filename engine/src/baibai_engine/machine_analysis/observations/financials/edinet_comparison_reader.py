@@ -7,7 +7,6 @@ import json
 import sqlite3
 import time
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from threading import Lock
 from typing import Any, TextIO
@@ -19,7 +18,10 @@ from baibai_engine.data_collection.providers.edinet.annual_filings import (
     annual_identity_compatible,
     usable_document,
 )
-from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
+from baibai_engine.data_collection.providers.edinet.archive_native import (
+    FixedEdinetArchives,
+    read_archive_batches,
+)
 from baibai_engine.data_collection.providers.edinet.document_events import (
     QuarantinedDocumentEvent,
 )
@@ -307,51 +309,22 @@ def _native_archive_contents(
     failure: Exception | None = None
     admission = Lock()
 
-    def read(doc_id: str) -> tuple[str, bytes] | None:
+    def read(doc_id: str) -> bytes | None:
         nonlocal failure
         with admission:
             if failure is not None:
                 return None
         try:
-            return doc_id, archives.read_xbrl_zip(doc_id)
+            return archives.read_xbrl_zip(doc_id)
         except Exception as error:
             with admission:
                 if failure is None:
                     failure = error
             return None
 
-    with ThreadPoolExecutor(max_workers=4) as workers:
-
-        def read_batch(batch: list[str]) -> Iterator[tuple[str, bytes]]:
-            # Join this batch before yielding or admitting another one. A failure
-            # stops new reads; at most four already admitted reads can finish.
-            results = list(workers.map(read, batch))
-            if failure is not None:
-                raise failure
-            for item in results:
-                assert item is not None
-                yield item
-
-        batch: list[str] = []
-        size = 0
-        first = True
-        retained = archives.archive_keys
-        for doc_id in doc_ids:
-            if (doc_id, 1) not in retained:
-                continue
-            metadata = archives.metadata(doc_id, 1)
-            assert metadata is not None
-            if first:
-                # Preserve the initial failure boundary and initialize the
-                # store's reusable client before concurrent reads begin.
-                yield doc_id, archives.read_xbrl_zip(doc_id)
-                first = False
-                continue
-            # Bound normal retained bodies, not wire bytes or whole-process RSS.
-            # A larger single ZIP keeps the existing reader's validation path.
-            if batch and (len(batch) == 4 or size + metadata.size > 32 * 1024**2):
-                yield from read_batch(batch)
-                batch, size = [], 0
-            batch.append(doc_id)
-            size += metadata.size
-        yield from read_batch(batch)
+    for batch in read_archive_batches(archives, doc_ids, source_type=1, read=read):
+        if failure is not None:
+            raise failure
+        for doc_id, content in batch:
+            assert content is not None
+            yield doc_id, content
