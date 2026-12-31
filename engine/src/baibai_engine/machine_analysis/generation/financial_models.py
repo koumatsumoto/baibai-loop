@@ -206,7 +206,7 @@ def generate_financial_and_price_models(
             )
             + "-accounting-flags-v3"
             "-cf-details-v2-book-source-v6-balance-context-v4-cfo-source-v1"
-            f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
+            f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v3"
             + (
                 "-edinet-completed-post-period-ordinary-issue-v1"
                 if any(
