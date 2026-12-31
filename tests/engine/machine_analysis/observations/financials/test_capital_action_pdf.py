@@ -467,7 +467,10 @@ def test_completed_exchange_observes_legal_boundary_not_share_quantity(monkeypat
     )
     assert isinstance(action, subject.CompletedStockExchange)
     assert action.effective_date == date(2026, 12, 1)
-    assert action.published_on == date(2026, 12, 1)
+    assert action.documented_on == date(2026, 12, 1)
+    assert not hasattr(action, "published_on")
+    assert action.after_as_of(date(2026, 12, 30))
+    assert not action.after_as_of(EXCHANGE_CLOCK.date())
     assert action.new_consolidation is True
     assert action.ordinary_shares_delivered is None
     assert not hasattr(action, "issued_shares")
@@ -562,3 +565,144 @@ def test_joint_legal_post_requires_exact_parent_identity_and_keeps_delivered_onl
             known_at=EXCHANGE_CLOCK,
             issuer_names={ticker: parent.removeprefix("株式会社").removesuffix("株式会社")},
         ).completed[ticker] == (action,)
+
+
+@pytest.mark.parametrize(
+    ("ticker", "page_date", "parent", "child", "p", "c", "quantity", "numeric"),
+    [
+        (
+            "2927",
+            "2026年12月15日",
+            "株式会社AFC-HDアムスライフサイエンス",
+            "株式会社さいか屋",
+            "AFC-HD",
+            "さいか屋",
+            "AFC-HDが割当交付した普通株式の合計は1,030,713株です。",
+            1_030_713,
+        ),
+        (
+            "9236",
+            "2026年12月4日",
+            "ジャパンM&Aソリューション株式会社",
+            "SBI辻・本郷M&A株式会社",
+            "JMA",
+            "STH",
+            (
+                "JMAが交付した普通株式の総数は1,108,943株であり、このうち40,695株はJMAが保有する"
+                "自己株式を充当し、残る1,068,248株について新たに普通株式を発行しました。"
+            ),
+            1_108_943,
+        ),
+    ],
+)
+def test_legal_post_literal_delivered_total_and_receipt_day_not_document_day(
+    tmp_path,
+    monkeypatch,
+    ticker,
+    page_date,
+    parent,
+    child,
+    p,
+    c,
+    quantity,
+    numeric,
+):
+    # Selected exact wording of JPX 20261221500115 and 20261204591822. Both
+    # signed dates precede the actual 12/31 capture, and their current
+    # publication clock is not a retained independent fact.
+    heading = "株式交換に係る事後開示書面"
+    punctuation = "、" if ticker == "2927" else ""
+    texts = [
+        heading + page_date + parent + child,
+        (
+            f"{parent}(以下{punctuation}「{p}」といいます。)"
+            f"{child}(以下{punctuation}「{c}」といいます。)"
+            f"は、株式交換契約に基づき、{page_date}を効力発生日として、{p}を株式交換完全親会社、"
+            f"{c}を株式交換完全子会社とする株式交換(以下{punctuation}「本株式交換」といいます。)"
+            "を行いました。"
+            f"本株式交換が効力を生じた日(会社法施行規則第190条第1号){page_date}"
+        ),
+        quantity,
+    ]
+    disclosure = "20261221500115" if ticker == "2927" else "20261204591822"
+    url = f"https://www2.jpx.co.jp/disc/{ticker}0/1401{disclosure}.pdf"
+    received = datetime(2026, 12, 31, 5, tzinfo=UTC)
+
+    receipt_day = received.date()
+
+    def parse(*, as_of=receipt_day, known=received):
+        return subject.extract_capital_action_observation(
+            b"%PDF-synthetic",
+            source_url=url,
+            received_at=received,
+            as_of=as_of,
+            known_at=known,
+        )
+
+    monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _: texts)
+    action = parse()
+    assert isinstance(action, subject.CompletedStockExchange)
+    assert action.documented_on == action.effective_date
+    assert action.ordinary_shares_delivered == numeric
+    assert action.new_consolidation is None
+    assert not hasattr(action, "published_on")
+    assert not hasattr(action, "issued_shares")
+    assert not hasattr(action, "treasury_shares")
+    # The written effective date and URL identity are not publication clocks.
+    assert parse(as_of=action.documented_on) is None
+    assert parse(as_of=received.date().replace(day=30)) is None
+    assert parse(known=received.replace(hour=4)) is None
+    assert action.after_as_of(received.date().replace(day=30))
+    assert not action.after_as_of(received.date())
+
+    observed_master = (
+        "ＡＦＣ−ＨＤアムスライフサイエンス" if ticker == "2927" else "ジャパンＭ＆Ａソリューション"
+    )
+    with closing(open_connection(tmp_path / "observed-master.sqlite")) as conn, conn:
+        resource = "pdf:" + disclosure
+        bundle = create_bundle(conn, "capital_actions", receipt_day, received, ((resource, url),))
+        retain_bundle_response(
+            conn, bundle, resource, JPXResponse(url, received, "application/pdf", b"%PDF-synthetic")
+        )
+        complete_bundle(conn, bundle)
+        assert subject.read_capital_action_observations(
+            conn,
+            as_of=receipt_day,
+            tickers=[ticker],
+            known_at=received,
+            issuer_names={ticker: observed_master},
+        ).completed[ticker] == (action,)
+        assert not subject.read_capital_action_observations(
+            conn,
+            as_of=receipt_day,
+            tickers=[ticker],
+            known_at=received,
+            issuer_names={ticker: observed_master + "別会社"},
+        ).completed
+
+    # The pre-disclosure 2927 20261221500281 was posted together with the
+    # post form. Capture after the proposed completion does not establish it.
+    texts[0] = texts[0].replace("事後開示", "事前開示")
+    assert parse() is None
+    texts[0] = texts[0].replace("事前開示", "事後開示")
+    if ticker == "9236":
+        texts[2] = quantity.replace("1,068,248", "1,068,249")
+        assert parse() is None
+
+
+def test_completed_exchange_as_of_receipt_day_is_jst(monkeypatch):
+    monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _: [EXCHANGE_NOTICE])
+    received = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)
+    common = dict(source_url=EXCHANGE_URL, received_at=received, known_at=received)
+    assert (
+        subject.extract_capital_action_observation(
+            b"%PDF-synthetic", as_of=date(2026, 12, 30), **common
+        )
+        is None
+    )
+    assert isinstance(
+        subject.extract_capital_action_observation(
+            b"%PDF-synthetic", as_of=date(2026, 12, 31), **common
+        ),
+        subject.CompletedStockExchange,
+    )

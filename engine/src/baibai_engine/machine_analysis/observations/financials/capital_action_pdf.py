@@ -108,7 +108,7 @@ class CompletedStockExchange:
     source_url: str
     source_sha256: str
     disclosure_number: str
-    published_on: date
+    documented_on: date
     parent_legal_name: str
     child_legal_name: str
     ordinary_shares_delivered: int | None
@@ -116,7 +116,13 @@ class CompletedStockExchange:
     description: str
 
     def after_as_of(self, as_of: date) -> bool:
-        return self.effective_date > as_of or self.published_on > as_of
+        # A signed document date is not the official publication timestamp.
+        # This receipt has no separately anchored publication clock.
+        return (
+            self.effective_date > as_of
+            or self.documented_on > as_of
+            or self.received_at.astimezone(JST).date() > as_of
+        )
 
 
 type JpxCompletedCapitalAction = (
@@ -419,7 +425,7 @@ def _completed_exchange_notice(
         r"コード(?:番号|:):?" + re.escape(ticker) + r"(?:[^0-9A-Z]|$)", header
     ):
         return None
-    published = re.search(_DATE, header)
+    documented_match = re.search(_DATE, header)
     issuer = re.search(r"会社名([^。]+?株式会社)代表者名", header)
     completion = re.search(
         r"本日"
@@ -429,18 +435,18 @@ def _completed_exchange_notice(
         + r"(?:\(以下「本株式交換」といいます。\))?を完了(?:いたしました|しました)。",
         header,
     )
-    if not published or not issuer or not completion:
+    if not documented_match or not issuer or not completion:
         return None
     try:
-        publication = date(*map(int, published.groups()))
+        documented = date(*map(int, documented_match.groups()))
         effective = date(*map(int, completion.groups()[:3]))
     except ValueError:
         return None
     child = completion[4]
-    if effective != publication or not child.startswith("株式会社"):
+    if effective != documented or not child.startswith("株式会社"):
         return None
     expanded = True if "新たに" + child + "を連結子会社とし" in header else None
-    return publication, effective, issuer[1], child, expanded
+    return documented, effective, issuer[1], child, expanded
 
 
 def _completed_exchange_post(
@@ -452,20 +458,20 @@ def _completed_exchange_post(
     cover = texts[0]
     if not re.search(r"株式交換に(?:係る|関する)事後開示(?:書面|書類)", cover):
         return None
-    publication_match = re.search(_DATE, cover)
-    if publication_match is None:
+    documented_match = re.search(_DATE, cover)
+    if documented_match is None:
         return None
-    names = cover[publication_match.end() :]
+    names = cover[documented_match.end() :]
     text = "".join(texts[1:])
     effective_matches = re.findall(r"(?:本)?株式交換が効力を生じた日\([^)]{0,70}\)" + _DATE, text)
     if len(effective_matches) != 1:
         return None
     try:
-        publication = date(*map(int, publication_match.groups()))
+        documented = date(*map(int, documented_match.groups()))
         effective = date(*map(int, effective_matches[0]))
     except ValueError:
         return None
-    if publication < effective:
+    if documented < effective:
         return None
     # Cover includes the two signed companies, without a code. Bind the listed
     # aliases to those exact names and the completed contract, not ordering.
@@ -475,7 +481,7 @@ def _completed_exchange_post(
         if not all(name.startswith("株式会社") or name.endswith("株式会社") for name in pair):
             continue
         aliases = [
-            re.search(re.escape(name) + r"\(.{0,150}?以下「([^」]+)」", text) for name in pair
+            re.search(re.escape(name) + r"\(.{0,150}?以下、?「([^」]+)」", text) for name in pair
         ]
         if any(alias is None for alias in aliases):
             continue
@@ -492,7 +498,7 @@ def _completed_exchange_post(
                 + r"(?:とし)?、"
                 + c
                 + r"を(?:[^。]{0,100}?\(株式交換完全子会社\)|株式交換完全子会社)"
-                + r"とする株式交換(?:\(以下「本株式交換」といいます。\))?を行いました。"
+                + r"とする株式交換(?:\(以下、?「本株式交換」といいます。\))?を行いました。"
             )
             # A date may be zero-padded in the original; the legal effective
             # heading and the actual past-tense execution bind the same event.
@@ -512,10 +518,30 @@ def _completed_exchange_post(
                 p + r"が割当交付した[^。]{0,40}?普通株式の(?:総数|合計|数の合計)は([\d,]+)株です。",
                 text,
             )
-            if len(quantities) == 1:
+            # The parent can also report an explicit delivered total with
+            # its issuance/treasury split. Retain the reported total, never
+            # use the tally as a current gross or treasury share observation.
+            split_delivery = re.findall(
+                p
+                + r"が交付した普通株式の総数は([\d,]+)株であり、このうち"
+                + r"([\d,]+)株は"
+                + p
+                + r"が保有する自己株式を充当し、"
+                + r"残る([\d,]+)株について新たに普通株式を発行しました。",
+                text,
+            )
+            if len(quantities) + len(split_delivery) != 1:
+                continue
+            if split_delivery:
+                amount, used_treasury, newly_issued = (
+                    int(value.replace(",", "")) for value in split_delivery[0]
+                )
+                if amount != used_treasury + newly_issued:
+                    continue
+            else:
                 amount = int(quantities[0].replace(",", ""))
-                if 0 < amount <= 2**53:
-                    candidates.append((publication, effective, parent, child, amount))
+            if 0 < amount <= 2**53:
+                candidates.append((documented, effective, parent, child, amount))
     return candidates[0] if len(candidates) == 1 else None
 
 
@@ -527,17 +553,18 @@ def _extract_completed_stock_exchange(
     ticker, disclosure_number = disclosure_identity(source_url)
     released = _completed_exchange_notice(texts, ticker)
     if released is not None:
-        published, effective, parent, child, expanded = released
+        documented, effective, parent, child, expanded = released
         delivered = None
         description = "completed_stock_exchange_notice"
     else:
         signed = _completed_exchange_post(texts)
         if signed is None:
             return None
-        published, effective, parent, child, delivered = signed
+        documented, effective, parent, child, delivered = signed
         expanded = None
         description = "completed_stock_exchange_legal_post"
-    if published > min(as_of, received_at.astimezone(JST).date()):
+    received_on = received_at.astimezone(JST).date()
+    if documented > received_on or received_on > as_of:
         return None
     return CompletedStockExchange(
         ticker=ticker,
@@ -546,7 +573,7 @@ def _extract_completed_stock_exchange(
         source_url=source_url,
         source_sha256=hashlib.sha256(content).hexdigest(),
         disclosure_number=disclosure_number,
-        published_on=published,
+        documented_on=documented,
         parent_legal_name=parent,
         child_legal_name=child,
         ordinary_shares_delivered=delivered,
@@ -556,7 +583,9 @@ def _extract_completed_stock_exchange(
 
 
 def _legal_entity_name(name: str) -> str:
-    compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name))
+    # J-Quants display uses U+2212 between AFC and HD, the signed issuer
+    # name uses ASCII hyphen. Normalize only this observed punctuation glyph.
+    compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name)).replace("\u2212", "-")
     return compact.removeprefix("株式会社").removesuffix("株式会社")
 
 
