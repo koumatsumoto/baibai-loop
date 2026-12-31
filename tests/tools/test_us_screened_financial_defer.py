@@ -139,6 +139,8 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
     prior_before = prior_accepted - timedelta(microseconds=1)
     prior_accession = prior["filing"]["accession"]
     prior_url = sec_filing_index_url(cik, prior_accession)
+    prior_document = prior_url.rsplit("/", 1)[0] + "/prior.htm"
+    current_document = fact["source_url"].rsplit("/", 1)[0] + "/current.htm"
     assert prior_url == prior["publicly_observed_by"]["index_url"]
     assert prior_accepted < datetime.fromisoformat(prior["companyfacts_received_at"])
     for period_end, citations in (
@@ -150,6 +152,10 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
                 (prior_url + "#financial", prior_before, 2),
                 (prior_url + "#financial", prior_accepted, 0),
                 (prior_url, prior_accepted + timedelta(seconds=1), 0),
+                (prior_document, prior_before, 2),
+                (prior_document + "#financial", prior_before, 2),
+                (prior_document, prior_accepted, 0),
+                (prior_document, prior_accepted + timedelta(seconds=1), 0),
                 (sec_filing_index_url("0000123456", prior_accession), prior_before, 0),
                 ("https://issuer.example/investors/earnings", prior_before, 0),
             ),
@@ -161,6 +167,14 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
                 (fact["source_url"], accepted, 0),
                 (fact["source_url"] + "#:~:text=Operating%20Income", before, 2),
                 (fact["source_url"] + "#:~:text=Operating%20Income", accepted, 0),
+                (current_document, before, 2),
+                (current_document + "#financial", before, 2),
+                (current_document, accepted, 0),
+                (current_document, accepted.astimezone(timezone(timedelta(hours=-5))), 0),
+                (current_document, accepted + timedelta(seconds=1), 0),
+                (current_document + "?source=other", before, 0),
+                (current_document.rsplit("/", 1)[0] + "/nested/current.htm", before, 0),
+                (current_document.rsplit("/", 1)[0] + "/current.xml", before, 0),
                 (sec_filing_index_url(cik, "0000000001-25-000001") + "#financial", before, 0),
                 (sec_filing_index_url(cik, "0000000001-25-000001"), before, 0),
                 (sec_filing_index_url("0000123456", issuer["periodic_accession"]), before, 0),
@@ -181,6 +195,26 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
             assert captured.err == ("FAIL draft\n" if expected else "")
             if expected:
                 assert not captured.out
+    with pytest.raises(ValueError, match="SEC filing citation precedes EDGAR acceptance"):
+        _check_selected_filing_clock(
+            cik, issuer, ((fact["source_url"], accepted), (current_document, before))
+        )
+    _check_selected_filing_clock(
+        cik,
+        issuer,
+        (
+            (
+                sec_filing_index_url("0000123456", issuer["periodic_accession"]).rsplit("/", 1)[0]
+                + "/current.htm",
+                before,
+            ),
+            (
+                sec_filing_index_url(cik, "0000000001-25-000001").rsplit("/", 1)[0]
+                + "/current.htm",
+                before,
+            ),
+        ),
+    )
     # A previous accession is not a clock authority without a valid same-filing
     # preceding annual scope and canonical retained index.
     for field, value in (
@@ -192,9 +226,13 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
             for column in (row["current"], row["prior"]):
                 if isinstance(column, dict) and column.get("publicly_observed_by") is not None:
                     column["publicly_observed_by"][field] = value
-        _check_selected_filing_clock(cik, unproved, ((prior_url, prior_before),))
+        _check_selected_filing_clock(
+            cik, unproved, ((prior_url, prior_before), (prior_document, prior_before))
+        )
     _check_selected_filing_clock(
-        cik, {**issuer, "preceding_annual_cash": None}, ((prior_url, prior_before),)
+        cik,
+        {**issuer, "preceding_annual_cash": None},
+        ((prior_url, prior_before), (prior_document, prior_before)),
     )
     draft = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", draft, *flags], now=report_prepared) == 0
@@ -263,6 +301,9 @@ def test_screened_report_checks_only_the_exact_year_end_release_acceptance(retai
     _check_selected_filing_clock(
         issuer.issuer_cik, raw, (("https://investor.analog.com/earnings", before),)
     )
+    # Only the already pinned release index/exhibit URL carries its 8-K clock.
+    other_release_doc = release.exhibit_url.rsplit("/", 1)[0] + "/unbound.htm"
+    _check_selected_filing_clock(issuer.issuer_cik, raw, ((other_release_doc, before),))
 
 
 @pytest.mark.parametrize(
@@ -309,6 +350,7 @@ def test_selected_annual_without_comparatives_uses_independent_filing_clock(
     filing = financial.sec_fixture._filing().filing
     accepted = filing.accepted_at
     url = sec_filing_index_url(cik, accession)
+    document = url.rsplit("/", 1)[0] + "/annual.htm"
     for key in ("reported_balance_facts", "reported_common_shares"):
         witness = issuer.get(key)
         if witness is not None:
@@ -345,6 +387,14 @@ def test_selected_annual_without_comparatives_uses_independent_filing_clock(
         (url, accepted, 0),
         (url, accepted + timedelta(seconds=1), 0),
         (url + "#balance", accepted, 0),
+        (document, accepted - timedelta(microseconds=1), 2 if balance or shares else 0),
+        (
+            document + "#balance",
+            accepted - timedelta(microseconds=1),
+            2 if balance or shares else 0,
+        ),
+        (document, accepted, 0),
+        (document, accepted + timedelta(seconds=1), 0),
         (sec_filing_index_url("0000123456", accession), accepted - timedelta(seconds=1), 0),
         (sec_filing_index_url(cik, "0000000001-25-000001"), accepted - timedelta(seconds=1), 0),
         ("https://issuer.example/ir", accepted - timedelta(seconds=1), 0),
@@ -378,12 +428,12 @@ def test_selected_annual_without_comparatives_uses_independent_filing_clock(
         for key in ("reported_balance_facts", "reported_common_shares"):
             if changed.get(key) is not None:
                 changed[key]["publicly_observed_by"][field] = value
-        _check_selected_filing_clock(cik, changed, ((url, before),))
+        _check_selected_filing_clock(cik, changed, ((url, before), (document, before)))
     if balance:
         changed = {**issuer, "reported_common_shares": None}
         changed = deepcopy(changed)
         changed["reported_balance_facts"]["measurement_date"] = "2025-09-30"
-        _check_selected_filing_clock(cik, changed, ((url, before),))
+        _check_selected_filing_clock(cik, changed, ((url, before), (document, before)))
     for field, value in (
         ("issuer_cik", "0000123456"),
         ("accession", "0000000001-25-000001"),
@@ -393,9 +443,9 @@ def test_selected_annual_without_comparatives_uses_independent_filing_clock(
         for key in ("reported_balance_facts", "reported_common_shares"):
             if changed.get(key) is not None:
                 changed[key]["filing"][field] = value
-        _check_selected_filing_clock(cik, changed, ((url, before),))
+        _check_selected_filing_clock(cik, changed, ((url, before), (document, before)))
     if balance and shares:
         changed = deepcopy(issuer)
         changed["reported_balance_facts"]["publicly_observed_by"]["receipt_id"] = ""
         with pytest.raises(ValueError, match="SEC filing citation precedes EDGAR acceptance"):
-            _check_selected_filing_clock(cik, changed, ((url, before),))
+            _check_selected_filing_clock(cik, changed, ((url, before), (document, before)))

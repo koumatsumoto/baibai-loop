@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
+from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
     read_latest_us_discovery_id_from_connection,
@@ -1078,6 +1079,22 @@ def _read_reported_annual_cash(
     return details, {"common_price_ready": len(scope), "financial_models_read": models_read}
 
 
+def _earliest_sec_filing_citation(
+    issuer_cik: str, accession: str, citations: tuple[tuple[str, datetime], ...]
+) -> datetime | None:
+    # A canonical document path supplies only the known accession's acceptance
+    # floor, not proof that the cited file or financial claim was verified.
+    matching = []
+    for source, at in citations:
+        try:
+            query = SecFilingDocumentQuery(issuer_cik, accession, source.rsplit("/", 1)[-1])
+        except ValueError:
+            continue
+        if source == query.url:
+            matching.append(at)
+    return min(matching, default=None)
+
+
 def _check_selected_filing_clock(
     issuer_cik: str,
     raw: JsonValue,
@@ -1103,11 +1120,11 @@ def _check_selected_filing_clock(
         if any(source in release_sources and at < release.accepted_at for source, at in citations):
             raise ValueError("SEC filing citation precedes EDGAR acceptance")
     # A preceding annual source used in the cash research is independently
-    # pinned. Its known EDGAR acceptance is also a floor for an index citation.
+    # pinned. Its known EDGAR acceptance is also a floor for a same-filing citation.
     if observations is not None and (preceding := _preceding_annual_scope(observations)):
         annual, prior_accession, _ = preceding
         prior_url = sec_filing_index_url(issuer_cik, prior_accession)
-        prior_observed = min((at for source, at in citations if source == prior_url), default=None)
+        prior_observed = _earliest_sec_filing_citation(issuer_cik, prior_accession, citations)
         if prior_observed is not None:
             prior_source = next(
                 fact
@@ -1123,7 +1140,7 @@ def _check_selected_filing_clock(
             ):
                 raise ValueError("SEC filing citation precedes EDGAR acceptance")
     url = sec_filing_index_url(issuer_cik, accession)
-    observed = min((at for source, at in citations if source == url), default=None)
+    observed = _earliest_sec_filing_citation(issuer_cik, accession, citations)
     if observed is None:
         return
     if observations is None:
