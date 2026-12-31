@@ -33,6 +33,7 @@ from baibai_engine.portfolio.ledger.events import (
     ContributionEvent,
     ExecutionEvent,
     PortfolioLedgerDocument,
+    ShareConversionEvent,
 )
 from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService, _event_values
@@ -998,6 +999,137 @@ def test_received_share_action_after_sale_marks_only_the_open_share_basis(
     assert view.available_cash_yen == cli["available_cash_yen"]
     assert view.holding_quantity_unresolved is False
     assert view.valuation_error is None
+    assert (db.read_bytes(), market.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("mode", "unresolved", "quantity", "cost", "gross", "cash"),
+    [
+        ("same-day", True, 100, 70_000, None, 10_120_500),
+        ("later-day", True, 100, 70_000, None, 10_120_500),
+        ("partial-sell", True, 100, 70_000, None, 10_130_500),
+        ("other-ticker", True, 100, 70_000, None, 10_120_500),
+        ("confirmed", False, 300, 169_000, 6_000, 10_120_500),
+        ("confirmed-close", False, 100, 70_000, 17_000, 10_230_500),
+        ("closed-gap", False, 100, 70_000, -93_000, 10_120_500),
+        ("rights", False, 100, 70_000, -93_000, 10_120_500),
+        ("unread", True, 100, 70_000, None, 10_120_500),
+    ],
+)
+def test_reopened_ticker_inherits_unresolved_apparent_close_before_next_sale(
+    holding_case, tmp_path, mocker, mode, unresolved, quantity, cost, gross, cash
+):
+    _, market, ledger = holding_case
+    db = tmp_path / "reentry.sqlite"
+    now = NOW + timedelta(days=1) if mode == "later-day" else NOW
+    ticker = "5678" if mode == "other-ticker" else "2331"
+    sale = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="reported-full-sale",
+            execution_id="reported-full-sale",
+            occurred_at="2026-09-03T10:00:00+09:00"
+            if mode == "closed-gap"
+            else "2026-09-07T10:00:00+09:00",
+            ticker="2331",
+            side="sell",
+            quantity=400 if mode == "confirmed-close" else 200,
+            price_yen="550",
+        )
+    )
+    buy = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="reported-reentry",
+            execution_id="reported-reentry",
+            occurred_at="2026-09-08T12:00:00+09:00"
+            if mode == "later-day"
+            else "2026-09-07T12:00:00+09:00",
+            ticker=ticker,
+            side="buy",
+            quantity=200 if mode == "partial-sell" else 100,
+            price_yen="700",
+            sector="サービス業",
+            common_factors=("labor-automation",),
+        )
+    )
+    events = (*ledger.events, sale, buy)
+    if mode == "partial-sell":
+        events += (
+            sale.model_copy(
+                update={
+                    "event_id": "partial-after-reentry",
+                    "execution_id": "partial-after-reentry",
+                    "occurred_at": datetime(2026, 9, 7, 14, tzinfo=ZoneInfo("Asia/Tokyo")),
+                    "quantity": 100,
+                    "price_yen": Decimal(800),
+                }
+            ),
+        )
+    if mode in {"confirmed", "confirmed-close"}:
+        conversion = ShareConversionEvent.model_validate(
+            dict(
+                type="share_conversion",
+                event_id="confirmed-split",
+                action_id="confirmed-split",
+                ticker="2331",
+                occurred_at="2026-09-04T00:00:00+09:00",
+                occurred_on="2026-09-04",
+                confirmed_at="2026-09-04T12:00:00+09:00",
+                numerator=2,
+                denominator=1,
+                quantity_before=200,
+                quantity_after=400,
+                source_ref="synthetic-confirmed-conversion",
+            )
+        )
+        events = (*ledger.events, conversion, sale, buy)
+    document = PortfolioLedgerDocument.model_validate(
+        ledger.model_dump(mode="python")
+        | {
+            "schema_version": 4
+            if mode in {"confirmed", "confirmed-close"}
+            else ledger.schema_version,
+            "as_of": now,
+            "events": [event.model_dump(mode="json") for event in events],
+        }
+    )
+    seed_ledger(db, document)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=.5, ex_right_type=? "
+            "WHERE ticker='2331' AND traded_at='2026-09-04'",
+            ("3" if mode == "rights" else "1",),
+        )
+    mocker.patch.object(dashboard, "datetime").now.return_value = now
+    before = db.read_bytes(), market.read_bytes()
+
+    view = build_dashboard(
+        DbLedgerSource(db, None if mode == "unread" else market), CurrentJpMarketSource()
+    )
+    assert view.holding_quantity_unresolved is unresolved
+    assert view.ledger_error is None
+    assert view.realized_gross_pnl_yen == gross
+    assert (view.available_cash_yen, view.reserved_cash_yen) == (cash, 119_000)
+    row = next(item for item in view.holdings if item.ticker == ticker)
+    assert (row.quantity, row.deployed_cost_yen) == (quantity, cost)
+    assert row.quantity_unresolved is (unresolved and ticker == "2331")
+    wire = next(
+        item for item in view.model_dump(mode="json")["holdings"] if item["ticker"] == ticker
+    )
+    assert wire.get("quantity_unresolved", False) is row.quantity_unresolved
+    sales = [item for item in view.executions if item.side == "sell"]
+    first_sale = sales[-1]
+    assert first_sale.quantity == (400 if mode == "confirmed-close" else 200)
+    assert first_sale.price_yen == "550"
+    assert first_sale.gross_pnl_yen == gross
+    if unresolved:
+        assert view.total_capital_yen is None
+        assert all(sale.gross_pnl_yen is None and not sale.purchase_lots for sale in sales)
+    elif mode in {"confirmed", "confirmed-close"}:
+        assert first_sale.purchase_lots[0].quantity == "200"
+        assert first_sale.purchase_lots[0].price_yen == "1040"
+        assert first_sale.purchase_lots[0].converted
     assert (db.read_bytes(), market.read_bytes()) == before
 
 

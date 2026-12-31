@@ -1,7 +1,5 @@
 """保有の表示と日付・比率の変換。"""
 
-from datetime import date, datetime, timedelta
-
 from baibai_engine.portfolio.ledger.events import (
     ExecutionHistoryEntry,
     HoldingSnapshot,
@@ -10,11 +8,6 @@ from baibai_engine.portfolio.ledger.events import (
 )
 from baibai_engine.primitives.time import JST as _JST
 from baibai_web.readmodel.models import ExecutionView, HoldingView, PurchaseLotView
-
-
-def reservation_last_valid_day(expires_at: datetime) -> date:
-    """Display an exclusive reservation deadline on its last valid JST day."""
-    return (expires_at.astimezone(_JST) - timedelta(microseconds=1)).date()
 
 
 def holding_view(holding: HoldingSnapshot, *, security_name: str | None) -> HoldingView:

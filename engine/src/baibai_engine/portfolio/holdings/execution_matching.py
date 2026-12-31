@@ -64,13 +64,8 @@ def unresolved_holding_units(
             continue
         days = tuple(day for day, _ in actions) if actions is not None else None
         held_from: date | None = None
-        in_open_episode = False
         for trade in trades:
             day = trade.occurred_at.astimezone(JST).date()
-            # Keep the exact first buy identity of the current episode, not a
-            # date which may also belong to a closed episode.
-            if opened is not None and trade.execution_id == opened.first_buy.execution_id:
-                in_open_episode = True
             if trade.side == "buy":
                 if held_from is None:
                     held_from = day
@@ -81,10 +76,11 @@ def unresolved_holding_units(
                     else bisect_right(days, held_from) < bisect_right(days, day)
                 ):
                     unresolved.add(trade.execution_id)
-                    if in_open_episode:
+                    # An unverified apparent exit may still leave old units
+                    # behind a later reentry. Neither sale nor open basis is proven.
+                    if opened is not None:
                         unresolved_open.add(ticker)
-                    # Without a matched split, an apparent full sale may not actually close
-                    # the holding. Preserve the earlier start for later sales.
+                    # Preserve the earlier start for later sales.
                 elif trade.execution_id in closed_sale_ids:
                     held_from = None
     return frozenset(unresolved), frozenset(unresolved_open)

@@ -25,6 +25,7 @@ from baibai_engine.portfolio.ledger.events import (
     ExecutionEvent,
     ReleaseEvent,
     ReservationEvent,
+    reservation_last_valid_day,
 )
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_engine.primitives.time import JST
@@ -123,7 +124,7 @@ def build_limit_outcomes(*, app_db: Path, market_db: Path, asof: date) -> dict[s
             "一部約定後に残りが失効した注文は失効に数え、継続中・取消・拒否・判断変更は除く。"
             "安値差（%）は（観測した期間安値÷指値−1）×100。"
             "安値が指値を下回ると負になる。比較可能な失効注文だけで中央値を示す。"
-            "期間は発注日から失効日まで（日本時間、両端を含み、記録済みの期限日を上限とする）。"
+            "期間は発注日から失効日まで（日本時間、両端を含み、記録済みの最終有効日を上限とする）。"
             "発注前や期限後の同日価格も含み得るため、約定の可否や逸失利益、指値の効果は判断できない。"
             "参照IDの有無は集計区分であり、承認や注文条件を示さない。"
         ),
@@ -210,7 +211,7 @@ def _order_outcome(
     window_end = min(release.occurred_at.astimezone(JST).date(), asof)
     if reservation.expires_at is not None:
         # 遅れて記帳した解放やcash拘束の終了は、注文期限を延ばさない。
-        window_end = min(window_end, reservation.expires_at.astimezone(JST).date())
+        window_end = min(window_end, reservation_last_valid_day(reservation.expires_at))
     lows = _order_lows(connection, reservation.ticker, placed_on, window_end)
     unavailable_reason = None
     if not lows:
