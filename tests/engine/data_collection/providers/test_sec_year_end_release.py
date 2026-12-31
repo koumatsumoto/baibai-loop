@@ -196,6 +196,76 @@ def test_wrong_scope_period_number_or_annual_currency_anchor_is_not_replaced(bef
     assert _read(exhibit_body=_EXHIBIT.replace(before, after)) is None
 
 
+def _adi_candidate(body):
+    _, exhibit = _documents(exhibit_body=body)
+    return is_sec_year_end_exhibit_candidate(
+        exhibit, current_end=date(2026, 10, 31), prior_end=_PRIOR, cutoff=_CUTOFF
+    )
+
+
+def _with_second_statement(first, second):
+    extra = second.split(b"<html><body>", 1)[1].split(b"</body></html>", 1)[0]
+    return first.replace(b"</body></html>", extra + b"</body></html>")
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        b"UNCONSOLIDATED STATEMENTS OF INCOME",
+        b"NON-CONSOLIDATED STATEMENTS OF INCOME",
+        b"NON CONSOLIDATED STATEMENTS OF INCOME",
+        "NON‑CONSOLIDATED STATEMENTS OF INCOME".encode(),
+        b"STATEMENTS OF INCOME",
+    ],
+)
+def test_scope_without_explicit_consolidation_does_not_supply_q4(heading):
+    other = _EXHIBIT.replace(b"CONSOLIDATED STATEMENTS OF INCOME", heading)
+    assert (_adi_candidate(other), _read(exhibit_body=other)) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        b"UNCONSOLIDATED STATEMENTS OF INCOME",
+        b"NON-CONSOLIDATED STATEMENTS OF INCOME",
+        b"NON CONSOLIDATED STATEMENTS OF INCOME",
+        "NON‑CONSOLIDATED STATEMENTS OF INCOME".encode(),
+    ],
+)
+def test_nonconsolidated_statement_does_not_compete_with_consolidated(heading):
+    # The nearby standalone entity could have the same annual anchor but a
+    # different quarterly amount; scope, not the convenient figure, resolves it.
+    other = _EXHIBIT.replace(b"CONSOLIDATED STATEMENTS OF INCOME", heading).replace(
+        b"4,373,420", b"4,000,000"
+    )
+    original = _read()
+    assert original is not None
+    for body in (_with_second_statement(_EXHIBIT, other), _with_second_statement(other, _EXHIBIT)):
+        candidate = _adi_candidate(body)
+        value = _read(exhibit_body=body)
+        assert candidate
+        assert value is not None
+        assert value == replace(
+            original,
+            exhibit_sha256=value.exhibit_sha256,
+            exhibit_receipt_id=value.exhibit_receipt_id,
+        )
+
+
+def test_explicit_consolidated_heading_keeps_local_scope_and_rejects_two_eligible_tables():
+    prose = _EXHIBIT.replace(
+        b"<p>CONSOLIDATED STATEMENTS OF INCOME</p>",
+        b"<p>Unconsolidated affiliate information.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>",
+    )
+    assert _adi_candidate(prose)
+    assert _read(exhibit_body=prose) is not None
+
+    second = _EXHIBIT.replace(b"4,373,420", b"4,000,000")
+    competing = _with_second_statement(_EXHIBIT, second)
+    assert not _adi_candidate(competing)
+    assert _read(exhibit_body=competing) is None
+
+
 def test_metadata_bounds_source_and_clock_before_exhibit_value_is_available():
     sub = _submissions()
     annual = read_sec_periodic_submission_metadata(sub, _ANNUAL, cutoff=_CUTOFF)
