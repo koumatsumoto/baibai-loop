@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from fractions import Fraction
 from math import gcd, isclose, isfinite
@@ -115,6 +115,11 @@ class WithdrawalEvent(_EventBase):
     amount_yen: Annotated[int, Field(gt=0)]
 
 
+def reservation_last_valid_day(expires_at: datetime) -> date:
+    """The last JST date intersecting an exclusive reservation deadline."""
+    return (expires_at.astimezone(JST) - timedelta(microseconds=1)).date()
+
+
 class ReservationEvent(_EventBase):
     type: Literal["reservation"]
     side: Literal["buy", "sell"] = "buy"
@@ -148,13 +153,14 @@ class ReservationEvent(_EventBase):
     @model_validator(mode="after")
     def _expiry_follows_reservation(self) -> ReservationEvent:
         if self.expires_at is not None:
-            invalid_expiry = (
-                self.expires_at.astimezone(JST).date() < self.occurred_on
+            # A date-only replay key is not the actual order time.
+            earliest_order_time = (
+                datetime.combine(self.occurred_on, time.min, tzinfo=JST)
                 if self.occurred_on is not None
-                else self.expires_at <= self.occurred_at
+                else self.occurred_at
             )
-            if invalid_expiry:
-                raise ValueError("expires_at must not precede the reported order")
+            if self.expires_at <= earliest_order_time:
+                raise ValueError("expires_at must be later than the earliest possible order time")
         if len(set(self.common_factors)) != len(self.common_factors):
             raise ValueError("common_factors must not contain duplicates")
         if self.common_factors != tuple(sorted(self.common_factors)):
@@ -847,7 +853,8 @@ def replay_events_through(
                         raise PortfolioLedgerError("sell execution below limit price")
                 # A confirmed conversion applies to the continuous holding,
                 # not to which original FIFO lot remains after earlier sales.
-                if event.quantity % board_lot and event.ticker not in converted_holdings:
+                converted_episode = event.ticker in converted_holdings
+                if event.quantity % board_lot and not converted_episode:
                     raise PortfolioLedgerError(
                         f"execution quantity must be a multiple of board_lot {board_lot}"
                     )
@@ -862,7 +869,11 @@ def replay_events_through(
                         raise PortfolioLedgerError("sell execution exceeds uncommitted holding")
                 purchase_lots: list[ConsumedPurchaseLot] | None = [] if include_executions else None
                 consumed_cost = _consume_fifo(
-                    lots[event.ticker], event.quantity, event.ticker, purchase_lots=purchase_lots
+                    lots[event.ticker],
+                    event.quantity,
+                    event.ticker,
+                    allow_fractional_cost=converted_episode,
+                    purchase_lots=purchase_lots,
                 )
                 if event.reservation_id is not None:
                     assert reservation is not None
@@ -1149,6 +1160,7 @@ def _consume_fifo(
     quantity: int,
     ticker: str,
     *,
+    allow_fractional_cost: bool,
     purchase_lots: list[ConsumedPurchaseLot] | None,
 ) -> int:
     available = sum(lot.quantity for lot in lots)
@@ -1162,7 +1174,7 @@ def _consume_fifo(
         lot = lots[0]
         consumed = min(lot.quantity, remaining)
         if (
-            not lot.converted
+            not allow_fractional_cost
             and (lot.allocation_cost_yen * consumed / lot.allocation_quantity).denominator != 1
         ):
             raise PortfolioLedgerError("sell FIFO cost must resolve to whole yen")

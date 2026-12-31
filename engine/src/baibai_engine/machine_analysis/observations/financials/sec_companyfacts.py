@@ -138,6 +138,14 @@ class SecReportedBalanceAmount:
     amount: Decimal
     fact_paths: tuple[str, ...]
 
+    @property
+    def amount_is_valid(self) -> bool:
+        # Ordinary noncontrolling equity can have a deficit; cash and liability
+        # carrying amounts retain their nonnegative reporting constraint.
+        return self.amount.is_finite() and (
+            self.concept == "us-gaap:MinorityInterest" or self.amount >= 0
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class SecReportedBalanceFacts:
@@ -221,6 +229,12 @@ type SecReportedConcept = (
         "us-gaap:PaymentsOfDividendsCommonStock",
         "us-gaap:RepaymentsOfLongTermDebt",
         "us-gaap:ProceedsFromIssuanceOfLongTermDebt",
+        "us-gaap:IncomeTaxesPaidNet",
+        "us-gaap:InterestPaidNet",
+        "us-gaap:PaymentsToAcquireInvestments",
+        "us-gaap:ProceedsFromSaleMaturityAndCollectionsOfInvestments",
+        "us-gaap:ProceedsFromIssuanceOfCommonStock",
+        "us-gaap:ProceedsFromIssuanceOrSaleOfEquity",
     ]
 )
 
@@ -265,6 +279,12 @@ type _Metric = Literal[
     "common_stock_dividends_cash_paid",
     "long_term_debt_repayments_cash_paid",
     "long_term_debt_issuance_cash_received",
+    "income_taxes_paid_net",
+    "interest_paid_excluding_capitalized",
+    "investment_purchase_cash_paid",
+    "investment_sale_maturity_collection_cash_received",
+    "common_stock_issuance_cash_received",
+    "equity_issuance_or_sale_cash_received",
 ]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
@@ -291,6 +311,15 @@ SEC_CASH_COMPARISON_CONCEPTS: tuple[tuple[_Metric, SecReportedConcept], ...] = (
     ("common_stock_dividends_cash_paid", "us-gaap:PaymentsOfDividendsCommonStock"),
     ("long_term_debt_repayments_cash_paid", "us-gaap:RepaymentsOfLongTermDebt"),
     ("long_term_debt_issuance_cash_received", "us-gaap:ProceedsFromIssuanceOfLongTermDebt"),
+    ("income_taxes_paid_net", "us-gaap:IncomeTaxesPaidNet"),
+    ("interest_paid_excluding_capitalized", "us-gaap:InterestPaidNet"),
+    ("investment_purchase_cash_paid", "us-gaap:PaymentsToAcquireInvestments"),
+    (
+        "investment_sale_maturity_collection_cash_received",
+        "us-gaap:ProceedsFromSaleMaturityAndCollectionsOfInvestments",
+    ),
+    ("common_stock_issuance_cash_received", "us-gaap:ProceedsFromIssuanceOfCommonStock"),
+    ("equity_issuance_or_sale_cash_received", "us-gaap:ProceedsFromIssuanceOrSaleOfEquity"),
 )
 SEC_SUPPLEMENTAL_CASH_CONCEPTS = tuple(
     (metric, concept)
@@ -486,9 +515,11 @@ def observe_sec_reported_balance_facts(
             observed = _read_amount(source, report_end, concept)
         except (ValueError, ArithmeticError):
             continue
-        if isinstance(observed, str) or observed[0] < 0:
+        if isinstance(observed, str):
             continue
-        facts.append(SecReportedBalanceAmount(concept, *observed))
+        fact = SecReportedBalanceAmount(concept, *observed)
+        if fact.amount_is_valid:
+            facts.append(fact)
     if not facts:
         return None
     return SecReportedBalanceFacts(

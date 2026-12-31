@@ -621,7 +621,7 @@ def test_share_conversion_preserves_the_original_broker_fill(tmp_path):
     assert sum(lot.quantity for lot in _state(service).lots["1234"]) == 200
 
 
-def _mixed_converted_service(tmp_path, *, orders=(), sell_guard="1750"):
+def _mixed_converted_service(tmp_path, *, orders=(), sell_guard="1750", later_price="1800"):
     """100 old shares become 50; the next, unconverted purchase adds 100."""
     raw = _ledger().model_dump(mode="json")
     raw["events"].append(
@@ -633,7 +633,7 @@ def _mixed_converted_service(tmp_path, *, orders=(), sell_guard="1750"):
             ticker="1234",
             side="buy",
             quantity=100,
-            price_yen="1800",
+            price_yen=later_price,
             sector="synthetic",
         )
     )
@@ -673,12 +673,18 @@ def _converted_sale(service, quantity, identity, when, *, reserved=False):
 
 
 @pytest.mark.parametrize("chunks", [(150,), (50, 100), (100, 50), (50, 50, 50)])
-def test_odd_sale_after_converted_fifo_lot_is_exhausted(tmp_path, mocker, chunks):
+@pytest.mark.parametrize("later_price", ["1800", "1800.01"])
+def test_odd_sale_after_converted_fifo_lot_is_exhausted(tmp_path, mocker, chunks, later_price):
     reserved = len(chunks) == 3
-    service = _mixed_converted_service(tmp_path, orders=("sell",) if reserved else ())
+    service = _mixed_converted_service(
+        tmp_path, orders=("sell",) if reserved else (), later_price=later_price
+    )
+    later_cost = int(100 * Decimal(later_price))
+    gross = 277500 - 100000 - later_cost
     start, head = service.load_with_head()
-    assert _state(service).available_cash_yen == 720000
+    assert _state(service).available_cash_yen == 900000 - later_cost
     all_sales = []
+    sold_quantity = 0
     for i, qty in enumerate(chunks):
         when = NOW - timedelta(hours=5) + timedelta(minutes=i)
 
@@ -695,17 +701,29 @@ def test_odd_sale_after_converted_fifo_lot_is_exhausted(tmp_path, mocker, chunks
         assert report() is None
         assert service.load_with_head() == after
         all_sales.append(f"sale-{i}")
+        sold_quantity += qty
+        consumed_cost = (
+            min(sold_quantity, 50) * 100000 // 50 + max(0, sold_quantity - 50) * later_cost // 100
+        )
+        state = _state(service)
+        assert state.realized_gross_pnl_yen == sold_quantity * 1850 - consumed_cost
+        assert (
+            sum(lot.cost_yen for lot in state.lots["1234"]) == 100000 + later_cost - consumed_cost
+        )
     saved, final_head = service.load_with_head()
     assert all(event in saved.events for event in start.events)
     assert final_head == head + len(chunks)
     state = replay_events_through(saved.events, NOW, include_executions=True)
-    assert state.available_cash_yen == 997500
-    assert state.realized_gross_pnl_yen == -2500
+    assert state.available_cash_yen == 1000000 + gross
+    assert state.realized_gross_pnl_yen == gross
     assert state.lots["1234"] == []
     assert not state.active_reservations
     sales = [item for item in state.executions if item.event.side == "sell"]
     assert [item.event.execution_id for item in sales] == all_sales
-    assert sum(sum(lot.cost_yen for lot in entry.purchase_lots) for entry in sales) == 280000
+    assert (
+        sum(sum(lot.cost_yen for lot in entry.purchase_lots) for entry in sales)
+        == 100000 + later_cost
+    )
     assert sum(sum(lot.quantity for lot in entry.purchase_lots) for entry in sales) == 150
     for entry in sales:
         for lot in entry.purchase_lots:
@@ -713,12 +731,12 @@ def test_odd_sale_after_converted_fifo_lot_is_exhausted(tmp_path, mocker, chunks
     if chunks == (100, 50):
         first, last = sales
         assert first.gross_pnl_yen == -5000
-        assert last.gross_pnl_yen == 2500
+        assert last.gross_pnl_yen == 92500 - (later_cost - later_cost // 2)
         (lot,) = last.purchase_lots
         assert (lot.purchase.execution_id, lot.quantity, lot.cost_yen, lot.converted) == (
             "later-buy",
             50,
-            90000,
+            later_cost - later_cost // 2,
             False,
         )
 
@@ -733,8 +751,8 @@ def test_odd_sale_after_converted_fifo_lot_is_exhausted(tmp_path, mocker, chunks
     view = dashboard.build_dashboard(
         DbLedgerSource(tmp_path / "app.sqlite", market), CurrentJpMarketSource()
     )
-    assert view.total_capital_yen == 997500
-    assert view.realized_gross_pnl_yen == -2500
+    assert view.total_capital_yen == 1000000 + gross
+    assert view.realized_gross_pnl_yen == gross
     assert view.holding_quantity_unresolved is False
     assert view.holdings == []
     observed_sales = [entry for entry in reversed(view.executions) if entry.side == "sell"]
@@ -873,3 +891,63 @@ def test_release_after_partial_sell_does_not_value_unfilled_shares(
     assert sold.gross_pnl_yen == -3750
     assert sold.purchase_lots[0].cost_yen == 50000
     assert ((tmp_path / "app.sqlite").read_bytes(), market.read_bytes()) == before
+
+
+def test_converted_cost_allocation_does_not_cross_new_holding(tmp_path):
+    service = _mixed_converted_service(tmp_path, later_price="1800.01")
+    when = NOW - timedelta(hours=3)
+    close = _converted_sale(service, 150, "true-full-sale", when)
+    assert close is not None
+    apply_draft(service, close, human_confirmed=True, now=NOW)
+    assert not _state(service).lots["1234"]
+    reopened, _ = build_broker_fact_draft(
+        service,
+        lambda _: "1234",
+        decision_reference=None,
+        direct_fact=True,
+        status="filled",
+        occurred_at=when + timedelta(minutes=1),
+        ticker="1234",
+        quantity=1000,
+        price_yen=Decimal("10.123"),
+        execution_id="new-ordinary-buy",
+        sector="synthetic",
+        now=NOW,
+    )
+    assert reopened is not None
+    apply_draft(service, reopened, human_confirmed=True, now=NOW)
+    before = service.load_with_head()
+    bytes_before = (tmp_path / "app.sqlite").read_bytes()
+    with pytest.raises(PortfolioLedgerError, match="sell FIFO cost must resolve to whole yen"):
+        build_sell_execution_draft(
+            service,
+            occurred_at=when + timedelta(minutes=2),
+            ticker="1234",
+            quantity=100,
+            price_yen=Decimal("11"),
+            execution_id="new-ordinary-sell",
+            now=NOW,
+        )
+    assert service.load_with_head() == before
+    assert (tmp_path / "app.sqlite").read_bytes() == bytes_before
+
+
+def test_converted_cost_allocation_does_not_round_reported_proceeds(tmp_path):
+    service = _mixed_converted_service(tmp_path, later_price="1800.01")
+    before = service.load_with_head()
+    bytes_before = (tmp_path / "app.sqlite").read_bytes()
+    # Fifty shares at 1850.01 produce a fractional actual cash notional.
+    with pytest.raises(
+        PortfolioLedgerError, match="sell execution notional must reconcile to whole yen"
+    ):
+        build_sell_execution_draft(
+            service,
+            occurred_at=NOW,
+            ticker="1234",
+            quantity=50,
+            price_yen=Decimal("1850.01"),
+            execution_id="fractional-proceeds",
+            now=NOW,
+        )
+    assert service.load_with_head() == before
+    assert (tmp_path / "app.sqlite").read_bytes() == bytes_before

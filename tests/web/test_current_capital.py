@@ -23,7 +23,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
 )
-from baibai_engine.portfolio.holdings import valuation
+from baibai_engine.portfolio.holdings import execution_matching, valuation
 from baibai_engine.portfolio.ledger.drafts import (
     apply_draft,
     build_sell_execution_draft,
@@ -33,6 +33,7 @@ from baibai_engine.portfolio.ledger.events import (
     ContributionEvent,
     ExecutionEvent,
     PortfolioLedgerDocument,
+    ShareConversionEvent,
 )
 from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService, _event_values
@@ -901,6 +902,23 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
         assert [lot.price_yen for lot in late.purchase_lots] == ["990"]
     assert early.gross_pnl_yen == 6_000
     assert [lot.price_yen for lot in early.purchase_lots] == ["1040"]
+    # A quote-only error after the unit check must not discard the proven
+    # realized match of the earlier sale or mark an independent holding.
+    mocker.patch.object(
+        valuation, "read_unadjusted_closes", side_effect=sqlite3.OperationalError("synthetic")
+    )
+    failed = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
+    assert failed.valuation_error == "市場評価を読み取れません。"
+    assert failed.holding_quantity_unresolved is False
+    assert failed.realized_gross_pnl_yen == view.realized_gross_pnl_yen
+    assert failed.executions == view.executions
+    assert failed.available_cash_yen == view.available_cash_yen
+    assert failed.reserved_cash_yen == view.reserved_cash_yen
+    assert {item.ticker: item.quantity_unresolved for item in failed.holdings} == {
+        item.ticker: item.quantity_unresolved for item in view.holdings
+    }
+    assert all(item.market_value_yen is None for item in failed.holdings)
+
     assert (db.read_bytes(), market.read_bytes()) == before
 
 
@@ -981,6 +999,137 @@ def test_received_share_action_after_sale_marks_only_the_open_share_basis(
     assert view.available_cash_yen == cli["available_cash_yen"]
     assert view.holding_quantity_unresolved is False
     assert view.valuation_error is None
+    assert (db.read_bytes(), market.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("mode", "unresolved", "quantity", "cost", "gross", "cash"),
+    [
+        ("same-day", True, 100, 70_000, None, 10_120_500),
+        ("later-day", True, 100, 70_000, None, 10_120_500),
+        ("partial-sell", True, 100, 70_000, None, 10_130_500),
+        ("other-ticker", True, 100, 70_000, None, 10_120_500),
+        ("confirmed", False, 300, 169_000, 6_000, 10_120_500),
+        ("confirmed-close", False, 100, 70_000, 17_000, 10_230_500),
+        ("closed-gap", False, 100, 70_000, -93_000, 10_120_500),
+        ("rights", False, 100, 70_000, -93_000, 10_120_500),
+        ("unread", True, 100, 70_000, None, 10_120_500),
+    ],
+)
+def test_reopened_ticker_inherits_unresolved_apparent_close_before_next_sale(
+    holding_case, tmp_path, mocker, mode, unresolved, quantity, cost, gross, cash
+):
+    _, market, ledger = holding_case
+    db = tmp_path / "reentry.sqlite"
+    now = NOW + timedelta(days=1) if mode == "later-day" else NOW
+    ticker = "5678" if mode == "other-ticker" else "2331"
+    sale = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="reported-full-sale",
+            execution_id="reported-full-sale",
+            occurred_at="2026-09-03T10:00:00+09:00"
+            if mode == "closed-gap"
+            else "2026-09-07T10:00:00+09:00",
+            ticker="2331",
+            side="sell",
+            quantity=400 if mode == "confirmed-close" else 200,
+            price_yen="550",
+        )
+    )
+    buy = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="reported-reentry",
+            execution_id="reported-reentry",
+            occurred_at="2026-09-08T12:00:00+09:00"
+            if mode == "later-day"
+            else "2026-09-07T12:00:00+09:00",
+            ticker=ticker,
+            side="buy",
+            quantity=200 if mode == "partial-sell" else 100,
+            price_yen="700",
+            sector="サービス業",
+            common_factors=("labor-automation",),
+        )
+    )
+    events = (*ledger.events, sale, buy)
+    if mode == "partial-sell":
+        events += (
+            sale.model_copy(
+                update={
+                    "event_id": "partial-after-reentry",
+                    "execution_id": "partial-after-reentry",
+                    "occurred_at": datetime(2026, 9, 7, 14, tzinfo=ZoneInfo("Asia/Tokyo")),
+                    "quantity": 100,
+                    "price_yen": Decimal(800),
+                }
+            ),
+        )
+    if mode in {"confirmed", "confirmed-close"}:
+        conversion = ShareConversionEvent.model_validate(
+            dict(
+                type="share_conversion",
+                event_id="confirmed-split",
+                action_id="confirmed-split",
+                ticker="2331",
+                occurred_at="2026-09-04T00:00:00+09:00",
+                occurred_on="2026-09-04",
+                confirmed_at="2026-09-04T12:00:00+09:00",
+                numerator=2,
+                denominator=1,
+                quantity_before=200,
+                quantity_after=400,
+                source_ref="synthetic-confirmed-conversion",
+            )
+        )
+        events = (*ledger.events, conversion, sale, buy)
+    document = PortfolioLedgerDocument.model_validate(
+        ledger.model_dump(mode="python")
+        | {
+            "schema_version": 4
+            if mode in {"confirmed", "confirmed-close"}
+            else ledger.schema_version,
+            "as_of": now,
+            "events": [event.model_dump(mode="json") for event in events],
+        }
+    )
+    seed_ledger(db, document)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=.5, ex_right_type=? "
+            "WHERE ticker='2331' AND traded_at='2026-09-04'",
+            ("3" if mode == "rights" else "1",),
+        )
+    mocker.patch.object(dashboard, "datetime").now.return_value = now
+    before = db.read_bytes(), market.read_bytes()
+
+    view = build_dashboard(
+        DbLedgerSource(db, None if mode == "unread" else market), CurrentJpMarketSource()
+    )
+    assert view.holding_quantity_unresolved is unresolved
+    assert view.ledger_error is None
+    assert view.realized_gross_pnl_yen == gross
+    assert (view.available_cash_yen, view.reserved_cash_yen) == (cash, 119_000)
+    row = next(item for item in view.holdings if item.ticker == ticker)
+    assert (row.quantity, row.deployed_cost_yen) == (quantity, cost)
+    assert row.quantity_unresolved is (unresolved and ticker == "2331")
+    wire = next(
+        item for item in view.model_dump(mode="json")["holdings"] if item["ticker"] == ticker
+    )
+    assert wire.get("quantity_unresolved", False) is row.quantity_unresolved
+    sales = [item for item in view.executions if item.side == "sell"]
+    first_sale = sales[-1]
+    assert first_sale.quantity == (400 if mode == "confirmed-close" else 200)
+    assert first_sale.price_yen == "550"
+    assert first_sale.gross_pnl_yen == gross
+    if unresolved:
+        assert view.total_capital_yen is None
+        assert all(sale.gross_pnl_yen is None and not sale.purchase_lots for sale in sales)
+    elif mode in {"confirmed", "confirmed-close"}:
+        assert first_sale.purchase_lots[0].quantity == "200"
+        assert first_sale.purchase_lots[0].price_yen == "1040"
+        assert first_sale.purchase_lots[0].converted
     assert (db.read_bytes(), market.read_bytes()) == before
 
 
@@ -1086,3 +1235,207 @@ def test_dry_powder_threshold_remains_unrounded(tmp_path, mocker, available, dis
         assert warnings[0].actual_pct == round(100 * available / 10_000_000, 2)
         assert warnings[0].warning_pct == 20
     assert view.cash_pct == display_ratio
+
+
+@pytest.mark.parametrize("kind", ["1", "3"])
+@pytest.mark.parametrize("failure", ["none", "missing", "unit_read"])
+def test_market_failure_cannot_restore_closed_sale_nav_or_matched_lots(
+    holding_case, tmp_path, mocker, monkeypatch, kind, failure
+):
+    db, market, _ = holding_case
+    service = LedgerStoreService(db)
+    draft = build_sell_execution_draft(
+        service,
+        occurred_at=NOW,
+        ticker="2331",
+        quantity=200,
+        price_yen=Decimal(550),
+        execution_id="synthetic-full-sale",
+    )
+    apply_draft(service, draft, human_confirmed=True)
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=.5, ex_right_type=? "
+            "WHERE traded_at='2026-09-04'",
+            (kind,),
+        )
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    before = db.read_bytes(), market.read_bytes()
+    names = CurrentJpMarketSource()
+    source = DbLedgerSource(db, market)
+    observed = build_dashboard(source, names)
+    assert observed.holding_quantity_unresolved is (kind == "1")
+    assert observed.realized_gross_pnl_yen == (None if kind == "1" else -93_000)
+    if failure == "none":
+        failed = build_dashboard(DbLedgerSource(db, None), names)
+    elif failure == "missing":
+        failed = build_dashboard(DbLedgerSource(db, tmp_path / "missing"), names)
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                execution_matching,
+                "unmatched_share_actions",
+                mocker.Mock(side_effect=sqlite3.OperationalError("synthetic")),
+            )
+            failed = build_dashboard(source, names)
+    assert (
+        failed.available_cash_yen,
+        failed.reserved_cash_yen,
+        failed.ledger_as_of,
+        failed.reservations,
+    ) == (
+        observed.available_cash_yen,
+        observed.reserved_cash_yen,
+        observed.ledger_as_of,
+        observed.reservations,
+    )
+    assert failed.available_cash_yen == 10_190_500
+    assert failed.reserved_cash_yen == 119_000
+    assert failed.ledger_error is None
+    assert failed.valuation_error is not None
+    assert failed.holding_quantity_unresolved
+    assert failed.holdings == []
+    assert failed.total_capital_yen is failed.holdings_market_value_yen is None
+    assert failed.realized_gross_pnl_yen is None
+    assert failed.cash_pct is failed.reserved_pct is failed.deployed_pct is None
+    assert failed.warnings == []
+    failed_sale, observed_sale = failed.executions[0], observed.executions[0]
+    assert (failed_sale.ticker, failed_sale.side, failed_sale.quantity, failed_sale.price_yen) == (
+        observed_sale.ticker,
+        observed_sale.side,
+        observed_sale.quantity,
+        observed_sale.price_yen,
+    )
+    assert failed_sale.gross_pnl_yen is None
+    assert failed_sale.purchase_lots == []
+    assert build_dashboard(source, names) == observed  # a successful retry restores exact evidence
+    assert (db.read_bytes(), market.read_bytes()) == before
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_market_failure_distinguishes_carried_and_intraday_sales(
+    holding_case, tmp_path, mocker, closed
+):
+    _, _, ledger = holding_case
+    db = tmp_path / "mixed-sales.sqlite"
+    events = list(ledger.events)
+
+    def execution(identity, ticker, when, side, quantity, price):
+        return ExecutionEvent.model_validate(
+            dict(
+                type="execution",
+                event_id=identity,
+                execution_id=identity,
+                occurred_at=when,
+                ticker=ticker,
+                side=side,
+                quantity=quantity,
+                price_yen=price,
+                **({"sector": "サービス業"} if side == "buy" else {}),
+            )
+        )
+
+    # One previously acquired holding, one independent intraday settlement,
+    # and a new purchase whose first day has no carried share interval.
+    events.extend(
+        (
+            execution(
+                "prior-sale",
+                "2331",
+                "2026-07-12T10:00:00+09:00",
+                "sell",
+                200 if closed else 100,
+                "1100",
+            ),
+            execution("same-day-buy", "9999", "2026-09-07T10:00:00+09:00", "buy", 100, "100"),
+            execution("same-day-sale", "9999", "2026-09-07T11:00:00+09:00", "sell", 100, "150"),
+            execution("new-holding", "9998", "2026-09-07T10:00:00+09:00", "buy", 100, "100"),
+        )
+    )
+    seed_ledger(
+        db,
+        ledger.model_copy(
+            update={
+                "as_of": NOW,
+                "events": tuple(sorted(events, key=lambda event: event.occurred_at)),
+            }
+        ),
+    )
+    before = db.read_bytes()
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    view = build_dashboard(DbLedgerSource(db, None), CurrentJpMarketSource())
+    assert view.ledger_error is None
+    assert view.valuation_error == "市場データを読めず、株数変更の有無を照合できません。"
+    assert view.realized_gross_pnl_yen is None
+    assert view.holding_quantity_unresolved is closed
+    assert view.total_capital_yen is None
+    sales = {item.ticker: item for item in view.executions if item.side == "sell"}
+    assert sales["2331"].gross_pnl_yen is None
+    assert sales["2331"].purchase_lots == []
+    assert sales["9999"].gross_pnl_yen == 5000
+    assert len(sales["9999"].purchase_lots) == 1
+    holdings = {item.ticker: item for item in view.holdings}
+    assert holdings["9998"].quantity == 100
+    assert holdings["9998"].quantity_unresolved is False
+    if closed:
+        assert "2331" not in holdings
+    else:
+        assert holdings["2331"].quantity == 100
+        assert holdings["2331"].deployed_cost_yen == 99000
+        assert holdings["2331"].quantity_unresolved is True
+    assert db.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["intraday", "buy_only", "carried_buy"])
+def test_no_market_does_not_invent_actions_or_hide_same_day_facts(tmp_path, mocker, mode):
+    db = tmp_path / "trade.sqlite"
+    document = load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
+    buy = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="buy",
+            execution_id="buy",
+            ticker="2331",
+            side="buy",
+            quantity=100,
+            price_yen="100",
+            sector="サービス業",
+            occurred_at="2026-09-04T10:00:00+09:00"
+            if mode == "carried_buy"
+            else "2026-09-07T10:00:00+09:00",
+        )
+    )
+    events = (*document.events[:2], buy)
+    if mode == "intraday":
+        sale = ExecutionEvent.model_validate(
+            dict(
+                type="execution",
+                event_id="sell",
+                execution_id="sell",
+                ticker="2331",
+                occurred_at="2026-09-07T11:00:00+09:00",
+                side="sell",
+                quantity=100,
+                price_yen="150",
+            )
+        )
+        events += (sale,)
+    seed_ledger(db, document.model_copy(update={"as_of": NOW, "events": events}))
+    before = db.read_bytes()
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    view = build_dashboard(DbLedgerSource(db, None), CurrentJpMarketSource())
+    assert view.holding_quantity_unresolved is False
+    if mode == "intraday":
+        assert view.realized_gross_pnl_yen == 5000
+        assert view.executions[0].gross_pnl_yen == 5000
+        assert len(view.executions[0].purchase_lots) == 1
+        assert view.total_capital_yen == 10_405_000
+        assert view.valuation_error is None
+        assert view.holdings == []
+    else:
+        assert view.realized_gross_pnl_yen == 0
+        assert view.total_capital_yen is None
+        assert view.holdings[0].quantity == 100
+        assert view.holdings[0].quantity_unresolved is (mode == "carried_buy")
+        assert (view.valuation_error is not None) is (mode == "carried_buy")
+    assert db.read_bytes() == before

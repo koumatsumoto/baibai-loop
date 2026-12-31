@@ -95,14 +95,25 @@ class HoldingBasis:
     unresolved_sale_ids: frozenset[str]
     unresolved_open_tickers: frozenset[str]
 
+    @property
+    def unresolved_closed_episode(self) -> HoldingEpisode | None:
+        return next(
+            (
+                episode
+                for episode in self.history.closed_episodes
+                if episode.last_trade.execution_id in self.unresolved_sale_ids
+            ),
+            None,
+        )
+
 
 def read_holding_basis(
     ledger: PortfolioLedgerDocument,
     *,
     now: datetime,
-    connection: sqlite3.Connection,
+    connection: sqlite3.Connection | None,
 ) -> HoldingBasis:
-    """Detect unresolved sale and open holding units without requiring prices."""
+    """Detect unresolved units without quotes, including carried units if Market is unread."""
     history = prepare_holding_history(ledger, now=now)
     unresolved, unresolved_open = unresolved_holding_units(
         connection,
@@ -123,13 +134,13 @@ class UnresolvedHoldingQuantityError(ValueError):
 
 def require_closed_holding_basis(basis: HoldingBasis) -> None:
     """Do not let a reported full sale erase a known unresolved share-unit change."""
-    for episode in basis.history.closed_episodes:
-        if episode.last_trade.execution_id in basis.unresolved_sale_ids:
-            raise UnresolvedHoldingQuantityError(
-                f"{episode.first_buy.ticker}: 保有中の株数変更を照合できず、"
-                "全売却後の数量を確認できません。"
-                "分割・併合後の確認済み数量の記帳が必要です。"
-            )
+    episode = basis.unresolved_closed_episode
+    if episode is not None:
+        raise UnresolvedHoldingQuantityError(
+            f"{episode.first_buy.ticker}: 保有中の株数変更を照合できず、"
+            "全売却後の数量を確認できません。"
+            "分割・併合後の確認済み数量の記帳が必要です。"
+        )
 
 
 def holding_quote_basis_is_confirmed(
