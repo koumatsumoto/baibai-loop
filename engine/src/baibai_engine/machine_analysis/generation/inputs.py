@@ -16,6 +16,7 @@ from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 
+from baibai_engine.data_collection.providers.edinet.fields import document_period
 from baibai_engine.data_collection.receipts.public_pages.receipt_set import SelectedReceiptReader
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.comparison_evidence import SavedComparisonEvidence
@@ -24,6 +25,7 @@ from baibai_engine.machine_analysis.generation.economic_inputs import EconomicMo
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     EdinetModelInput,
     bind_completed_edinet_issue,
+    bind_existing_consolidated_exchanges,
 )
 from baibai_engine.machine_analysis.generation.listing_events import (
     read_listing_exit_designations,
@@ -524,8 +526,6 @@ def read_and_generate_models(
             if edinet_input is not None
             else {}
         )
-        # Keep the results, not the full filing graph, through model assembly.
-        del filing_history
         phase_started = _phase_progress("pdf_financials")
         pdf_statements = read_pdf_statements(
             connection, as_of=as_of, tickers=subjects, known_at=evaluation_time
@@ -544,6 +544,43 @@ def read_and_generate_models(
                 else None
             ),
         )
+        completed_actions = capital_action_observations.completed
+        if edinet_input is not None and completed_actions:
+            # Reuse the already selected current/preceding annual family.
+            # Do not search or retrieve unrelated issuers' original archives.
+            prior_ids = {
+                cash_bridge_sources[ticker].annual.doc_id
+                for ticker in completed_actions
+                if ticker in cash_bridge_sources
+            }
+            prior_periods = {}
+            for filing in filing_history.filings:
+                if filing["docID"] in prior_ids:
+                    start, end = document_period(filing)
+                    if start is not None and end is not None:
+                        prior_periods[filing["docID"]] = (start, end)
+            completed_actions = {
+                ticker: bind_existing_consolidated_exchanges(
+                    actions,
+                    edinet.get(ticker),
+                    edinet_input.archives,
+                    cutoff=cutoff,
+                    as_of=as_of,
+                    preceding_annual=(
+                        cash_bridge_sources[ticker].annual
+                        if ticker in cash_bridge_sources
+                        else None
+                    ),
+                    preceding_period=(
+                        prior_periods.get(cash_bridge_sources[ticker].annual.doc_id)
+                        if ticker in cash_bridge_sources
+                        else None
+                    ),
+                )
+                for ticker, actions in completed_actions.items()
+            }
+        # Keep the results, not the full filing graph, through model assembly.
+        del filing_history
         nonpublic_events = read_nonpublic_events(connection, as_of=as_of, cutoff=cutoff)
         listing_exits = read_listing_exit_designations(connection, as_of=as_of, cutoff=cutoff)
         special_cautions = read_special_caution_designations(connection, as_of=as_of, cutoff=cutoff)
@@ -613,7 +650,7 @@ def read_and_generate_models(
                 pdf_statements=pdf_statements.get(ticker, ()),
                 forecast_pdfs=forecast_pdfs.get(ticker, ()),
                 capital_actions=combine_completed_issue_witnesses(
-                    capital_action_observations.completed.get(ticker, ()),
+                    completed_actions.get(ticker, ()),
                     bind_completed_edinet_issue(
                         edinet.get(ticker),
                         edinet_input.archives if edinet_input is not None else None,
