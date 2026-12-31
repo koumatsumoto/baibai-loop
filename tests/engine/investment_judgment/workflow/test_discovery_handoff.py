@@ -876,6 +876,104 @@ def test_ppe_only_cash_views_show_partial_three_line_timing_sensitivity(
 
 
 @pytest.mark.parametrize(
+    ("doc_id", "ocf", "ppe", "intangible", "inventory", "effects", "expected"),
+    [
+        # Fixed 12/30 JP production model: 3431, 1951, 1814. The source is
+        # the reported interim period, not a reconstructed annual amount.
+        (
+            "S100ZFN5",
+            3_444_000_000,
+            2_773_000_000,
+            None,
+            None,
+            (6_804_000_000, -715_000_000, -763_000_000),
+            (5_326_000_000, -4_655_000_000),
+        ),
+        (
+            "S100ZCIM",
+            50_857_000_000,
+            3_225_000_000,
+            1_491_000_000,
+            None,
+            (93_978_000_000, -20_189_000_000, -2_694_000_000),
+            (71_095_000_000, -24_954_000_000),
+        ),
+        (
+            "S100ZB80",
+            -9_208_000_000,
+            42_000_000,
+            60_000_000,
+            None,
+            (-7_381_000_000, -3_331_000_000, -1_309_000_000),
+            (-12_021_000_000, 2_711_000_000),
+        ),
+        ("explicit_zero", 100, 40, 10, None, (0, 0, 0), (0, 50)),
+        ("missing_inventory_key", 100, 40, 10, "absent", (10, -5, 20), None),
+        ("known_inventory", 100, 40, 10, 0, (10, -5, 20), None),
+        ("missing_advance", 100, 40, None, None, (10, -5, None), None),
+        ("invalid_advance", 100, 40, 10, None, (10, -5, False), None),
+    ],
+)
+def test_named_cash_views_construction_timing_without_inventory(
+    tmp_path, capsys, doc_id, ocf, ppe, intangible, inventory, effects, expected
+):
+    capex = ppe + intangible if intangible is not None else None
+    amounts = {
+        "operating_cash_flow": ocf,
+        "capex_ppe_reported": ppe,
+        "capex_intangible_reported": intangible,
+        "capex": capex,
+        "free_cash_flow": ocf - capex if capex is not None else None,
+        "ocf_receivables_cash_effect": effects[0],
+        "ocf_payables_cash_effect": effects[1],
+        "ocf_construction_advances_cash_effect": effects[2],
+    }
+    if inventory != "absent":
+        amounts["ocf_inventories_cash_effect"] = inventory
+    financial = {
+        "financial": {
+            "edinet_source_doc_id": doc_id,
+            "edinet_capex_source": "purchase_of_fixed_assets" if capex is not None else None,
+            "edinet_reported_flows": {
+                "source_doc_id": doc_id,
+                "amount_unit": "JPY",
+                "period_kind": "interim",
+                "consolidation_basis": "consolidated",
+                "amounts": amounts,
+            },
+        }
+    }
+    # No business-type inference: the existing unknown-business warning must
+    # include the newly exposed same-source timing subtotal too.
+    evidence, packets = _read_named_cash_views(tmp_path, capsys, financial, sector=None)
+    effect_key = "reported_receivables_payables_construction_advances_cash_effect"
+    suffix = "_excluding_receivables_payables_construction_advances_effect"
+    base_key = "operating_cash_flow_after_ppe"
+    subtotal_key = base_key + ("_and_intangible" if capex is not None else "") + suffix
+    for view in [evidence, *packets]:
+        note = view["reported_cash_after_ppe"]
+        assert note["source_doc_id"] == doc_id
+        assert note[base_key] == ocf - ppe
+        assert ("operating_cash_flow_after_ppe_and_intangible" in note) is (capex is not None)
+        assert (subtotal_key in view["cash_flow_warning"]["affected_amounts"]) is (
+            expected is not None
+        )
+        assert ("reported_receivables_inventory_payables_cash_effect" in note) is (inventory == 0)
+        if expected is None:
+            assert effect_key not in note
+            assert subtotal_key not in note
+            assert "未成工事受入金" not in note["interpretation"]
+        else:
+            assert note[effect_key] == expected[0]
+            assert note[subtotal_key] == expected[1]
+            assert "棚卸資産の増減額は未確認" in note["interpretation"]
+            assert "未成工事支出金等" in note["interpretation"]
+            assert "継続的な現金創出額の推定ではない" in note["interpretation"]
+            if capex is None:
+                assert "無形固定資産の取得額は不明で未控除" in note["interpretation"]
+
+
+@pytest.mark.parametrize(
     ("sector", "reason"), [("銀行業", "bank_funding_flows"), (None, "business_model_unverified")]
 )
 @pytest.mark.parametrize("missing_receivables", [False, True])
