@@ -22,7 +22,7 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
     read_current_jp_master,
 )
-from baibai_engine.portfolio.holdings.execution_matching import unresolved_sale_ids
+from baibai_engine.portfolio.holdings.execution_matching import unresolved_holding_units
 from baibai_engine.portfolio.holdings.market_observations import (
     UnadjustedCloseObservation,
     market_basis_is_confirmed,
@@ -102,28 +102,19 @@ def read_holding_basis(
     now: datetime,
     connection: sqlite3.Connection,
 ) -> HoldingBasis:
-    """Detect unresolved sale units even when execution details were not replayed."""
+    """Detect unresolved sale and open holding units without requiring prices."""
     history = prepare_holding_history(ledger, now=now)
-    unresolved = unresolved_sale_ids(
+    unresolved, unresolved_open = unresolved_holding_units(
         connection,
         executions=history.executions,
         closed_sale_ids=frozenset(
             episode.last_trade.execution_id for episode in history.closed_episodes
         ),
+        open_by_ticker=history.open_by_ticker,
+        through=now.astimezone(JST).date(),
         conversions_by_ticker=history.conversions_by_ticker,
     )
-    # The same sale match makes the remaining lot units uncertain. Start each
-    # open episode at its exact buy ID, not a date that could also name a closed one.
-    unresolved_open: set[str] = set()
-    if unresolved:
-        starts = {episode.first_buy.execution_id for episode in history.open_by_ticker.values()}
-        opened: set[str] = set()
-        for trade in history.executions:
-            if trade.execution_id in starts:
-                opened.add(trade.ticker)
-            if trade.ticker in opened and trade.execution_id in unresolved:
-                unresolved_open.add(trade.ticker)
-    return HoldingBasis(history, unresolved, frozenset(unresolved_open))
+    return HoldingBasis(history, unresolved, unresolved_open)
 
 
 class UnresolvedHoldingQuantityError(ValueError):

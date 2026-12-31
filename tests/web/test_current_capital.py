@@ -173,7 +173,10 @@ def test_materialized_holding_distinguishes_a_missing_expected_row_from_no_trade
     assert payload["available_cash_yen"] == 10080500
     assert holding["quantity"] == 200
     assert holding["deployed_cost_yen"] == 203000
-    assert "quantity_unresolved" not in holding
+    if held_row == "split":
+        assert holding["quantity_unresolved"] is True
+    else:
+        assert "quantity_unresolved" not in holding
     assert holding["market_price_as_of"] == payload["valuation_as_of"] == expected
     assert holding["market_value_yen"] == (None if mark is None else 200 * mark)
     assert (app.read_bytes(), market.read_bytes()) == before
@@ -250,9 +253,24 @@ def holding_case(tmp_path):
     return db, market, ledger
 
 
-@pytest.mark.parametrize("market_state", ["confirmed", "no_trade", "mixed_price", "zero_factor"])
+@pytest.mark.parametrize(
+    ("market_state", "unresolved", "expected_mark"),
+    [
+        ("confirmed", False, True),
+        ("no_trade", False, True),
+        ("mixed_price", False, False),
+        ("split", True, False),
+        ("consolidation", True, False),
+        ("zero_factor", True, False),
+        ("missing_ratio", True, False),
+        ("rights", False, True),
+        ("unknown_kind", False, False),
+        ("split_first_buy_day", False, True),
+        ("split_after_cutoff", False, True),
+    ],
+)
 def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
-    holding_case, monkeypatch, market_state
+    holding_case, monkeypatch, market_state, unresolved, expected_mark
 ):
     db, market, ledger = holding_case
 
@@ -269,12 +287,27 @@ def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
                 "UPDATE jquants_daily_bars SET close=NULL,volume=? WHERE traded_at='2026-09-04'",
                 (None if market_state == "no_trade" else 1,),
             )
-        elif market_state == "zero_factor":
+        elif market_state == "split_after_cutoff":
             connection.execute(
-                "UPDATE jquants_daily_bars SET adjustment_factor=0, ex_right_type='1' "
-                "WHERE traded_at='2026-07-01'"
+                "INSERT INTO jquants_daily_bars(ticker,traded_at,adjustment_factor,ex_right_type) "
+                "VALUES ('2331','2026-09-08',.5,'1')"
             )
-    missing = market_state not in {"confirmed", "no_trade"}
+        elif market_state != "confirmed":
+            factor, kind, day = {
+                "split": (0.5, "1", "2026-07-01"),
+                "consolidation": (2.0, "2", "2026-07-01"),
+                "zero_factor": (0, "1", "2026-07-01"),
+                "missing_ratio": (None, "1", "2026-07-01"),
+                "rights": (0.8, "3", "2026-07-01"),
+                "unknown_kind": (0.5, None, "2026-07-01"),
+                "split_first_buy_day": (0.5, "1", "2026-06-03"),
+            }[market_state]
+            connection.execute(
+                "UPDATE jquants_daily_bars SET adjustment_factor=?, ex_right_type=? "
+                "WHERE traded_at=?",
+                (factor, kind, day),
+            )
+    missing = not expected_mark
     expected_price_date = None if missing else date(2026, 9, 3 if market_state == "no_trade" else 4)
     listing = CurrentListingMarket(
         ListingSlice(
@@ -309,6 +342,7 @@ def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
     assert view.available_cash_yen == 10080500
     assert view.holdings[0].company_name == "保有企業"
     assert view.holdings[0].quantity == 200
+    assert view.holdings[0].quantity_unresolved is unresolved
     assert view.holdings[0].deployed_cost_yen == 203000
     assert view.holdings[0].market_value_yen == (None if missing else 200000)
     assert view.total_capital_yen == (None if missing else 10399500)
@@ -531,6 +565,8 @@ def test_materialize_values_reported_buy_using_latest_confirmed_share_basis(
     assert payload["available_cash_yen"] == 760_000
     assert holding["quantity"] == 200
     assert holding["deployed_cost_yen"] == 240_000
+    # A first buy on the action day is already on that day's share basis.
+    assert "quantity_unresolved" not in holding
     assert holding["market_price_as_of"] == payload["valuation_as_of"] == expected
     assert holding["market_value_yen"] == (None if mark is None else 200 * mark)
     assert payload["total_capital_yen"] == (None if mark is None else 760_000 + 200 * mark)
@@ -862,4 +898,84 @@ def test_execution_history_only_hides_matching_for_a_sale_after_an_unrecorded_sp
         assert [lot.price_yen for lot in late.purchase_lots] == ["990"]
     assert early.gross_pnl_yen == 6_000
     assert [lot.price_yen for lot in early.purchase_lots] == ["1040"]
+    assert (db.read_bytes(), market.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("sold", "reentry", "unresolved"), [(100, False, True), (200, True, False)]
+)
+def test_received_share_action_after_sale_marks_only_the_open_share_basis(
+    holding_case, tmp_path, mocker, capsys, sold, reentry, unresolved
+):
+    _, market, ledger = holding_case
+    db = tmp_path / "new-episode.sqlite"
+    sale = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="first-sale",
+            execution_id="first-sale",
+            occurred_at="2026-07-12T10:00:00+09:00",
+            ticker="2331",
+            side="sell",
+            quantity=sold,
+            price_yen="1100",
+        )
+    )
+    holdings = dict(sector="サービス業", common_factors=("labor-automation",))
+    extra = ExecutionEvent.model_validate(
+        dict(
+            type="execution",
+            event_id="reentry",
+            execution_id="reentry",
+            occurred_at="2026-07-24T10:00:00+09:00",
+            ticker="2331",
+            side="buy",
+            quantity=100,
+            price_yen="500",
+            **holdings,
+        )
+    )
+    other = extra.model_copy(
+        update={"event_id": "other-buy", "execution_id": "other-buy", "ticker": "9999"}
+    )
+    events = (*ledger.events, sale, *((extra,) if reentry else ()), other)
+    seed_ledger(db, ledger.model_copy(update={"as_of": NOW, "events": events}))
+    # Provide a full unaffected quote basis for the independent holding.
+    seed_daily_bars(
+        market,
+        [
+            ("9999", (date(2026, 7, 24) + timedelta(days=i)).isoformat(), 520.0, 1.0)
+            for i in range(43)
+            if (date(2026, 7, 24) + timedelta(days=i)).weekday() < 5
+        ],
+    )
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=.5,ex_right_type='1' "
+            "WHERE ticker='2331' AND traded_at='2026-07-20'"
+        )
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    before = db.read_bytes(), market.read_bytes()
+    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
+    mocker.patch.object(portfolio_cli, "MARKET_DB_PATH", market)
+    assert portfolio_cli.main(["ledger", "--db", str(db)], now=NOW) == 0
+    cli = yaml.safe_load(capsys.readouterr().out)
+    row = next(item for item in view.holdings if item.ticker == "2331")
+    assert row.quantity == 100
+    assert row.quantity_unresolved is unresolved
+    assert row.deployed_cost_yen == (50_000 if reentry else 99_000)
+    assert row.market_value_yen == (None if unresolved else 100_000)
+    actual = next(item for item in cli["holdings"] if item["ticker"] == "2331")
+    assert actual.get("quantity_unresolved", False) is unresolved
+    other_holding = next(item for item in view.holdings if item.ticker == "9999")
+    assert not other_holding.quantity_unresolved
+    assert other_holding.market_value_yen == 52_000
+    assert (
+        view.realized_gross_pnl_yen
+        == cli["realized_gross_pnl_yen"]
+        == (17_000 if reentry else 6_000)
+    )
+    assert view.available_cash_yen == cli["available_cash_yen"]
+    assert view.holding_quantity_unresolved is False
+    assert view.valuation_error is None
     assert (db.read_bytes(), market.read_bytes()) == before

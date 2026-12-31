@@ -307,11 +307,14 @@ def _market(tmp_path):
 def test_confirmed_conversion_revalues_the_current_portfolio(tmp_path):
     service = _service(tmp_path)
     market = _market(tmp_path)
-    assert current_portfolio(service.load(), sqlite_path=market, now=NOW).total_capital_yen is None
+    unconfirmed = current_portfolio(service.load(), sqlite_path=market, now=NOW)
+    assert unconfirmed.total_capital_yen is None
+    assert unconfirmed.holdings[0].quantity_unresolved
     _apply(service)
     portfolio = current_portfolio(service.load(), sqlite_path=market, now=NOW)
     assert portfolio.total_capital_yen == 1000000
     assert portfolio.holdings[0].quantity == 200
+    assert not portfolio.holdings[0].quantity_unresolved
     assert portfolio.holdings[0].deployed_cost_yen == 100000
     assert portfolio.holdings[0].market_value_yen is not None
     _sell(service, 100, "partial-sale")

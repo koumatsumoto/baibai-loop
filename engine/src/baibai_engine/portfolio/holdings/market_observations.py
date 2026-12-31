@@ -232,20 +232,22 @@ def market_basis_is_confirmed(
     return True
 
 
-def unmatched_share_action_days(
+def unmatched_share_actions(
     connection: sqlite3.Connection,
     *,
     ticker: str,
     after: date,
     through: date,
     conversions: tuple[ShareConversionEvent, ...] = (),
-) -> tuple[date, ...]:
+) -> tuple[tuple[date, str | None], ...]:
     """Read actual, unmatched unit-action observations without a quote or calendar.
 
     A recorded missing or contradictory split ratio cannot confirm sold units.
     An explicit unknown action kind is a signal even with a unit or missing ratio.
     Ordinary blank factors without an action and known rights issues alone do
-    not establish a share-unit change; this is not a price-coverage check.
+    not establish a share-unit change; this is not a price-coverage check. Return
+    the received kind as well as the day so explicit unit changes are distinct
+    from ambiguous actions when checking an open holding before any sale.
     """
     confirmed_days = {
         event.occurred_on.isoformat()
@@ -267,7 +269,7 @@ def unmatched_share_action_days(
         (ticker, after.isoformat(), through.isoformat(), *sorted(confirmed_days)),
     ).fetchall()
     return tuple(
-        date.fromisoformat(str(traded_at))
+        (date.fromisoformat(str(traded_at)), kind if isinstance(kind, str) else None)
         for traded_at, factor, kind in rows
         if not matches_share_conversion(
             conversions,
