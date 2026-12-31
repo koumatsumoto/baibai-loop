@@ -765,38 +765,61 @@ def _resolve_capital_basis(
             accounting_period_identity(issued_row) == accounting_period_identity(treasury_row)
             and issued_row.disclosed_at == treasury_row.disclosed_at
         )
-        incomparable_time = same_period_day and (
-            not issued_row.disclosed_time
-            or not treasury_row.disclosed_time
-            or issued_row.disclosed_time == treasury_row.disclosed_time
-        )
-        if incomparable_time:
-            # Keep a fully observed pair when all candidates agree; never manufacture
-            # the pair from two partial documents with unresolved chronology.
-            complete = [
+        if same_period_day and issued_row is not treasury_row:
+            # An unknown clock can join the latest known-time cohort, but it
+            # does not revive a complete pair superseded by a known correction.
+            # A common witness must belong to *both* effective field cohorts.
+            day_rows = [
                 row
                 for row in capital_rows
                 if accounting_period_identity(row) == accounting_period_identity(issued_row)
                 and row.disclosed_at == issued_row.disclosed_at
+            ]
+
+            def cohort(field: str) -> list[JQuantsFinancialSummary]:
+                return latest_disclosure_candidates(
+                    [
+                        row
+                        for row in day_rows
+                        if getattr(row, field) is not None or field in row.unresolved_actual_fields
+                    ]
+                )
+
+            issued_cohort = cohort("shares_outstanding")
+            treasury_cohort = cohort("treasury_shares")
+            treasury_witnesses = {id(row) for row in treasury_cohort}
+            complete = [
+                row
+                for row in issued_cohort
+                if id(row) in treasury_witnesses
                 and row.shares_outstanding == issued
                 and row.treasury_shares == treasury
             ]
+            treasury_time = treasury_row.disclosed_time
             if complete:
                 issued_row = treasury_row = complete[0]
+            elif (
+                treasury_time
+                and all(row.disclosed_time for row in treasury_cohort)
+                and any(
+                    row.disclosed_time and row.disclosed_time > treasury_time
+                    for row in issued_cohort
+                )
+            ):
+                # Keep the established later-issued reason even when the
+                # availability representative has an unknown clock.
+                return _CapitalBasisResolution(
+                    issued, treasury, None, "indeterminate_treasury_after_later_issued_observation"
+                )
+            elif (
+                any(not row.disclosed_time for row in (*issued_cohort, *treasury_cohort))
+                or issued_row.disclosed_time == treasury_time
+            ):
+                return _CapitalBasisResolution(
+                    issued, treasury, None, "conflicting_capital_document_sources"
+                )
         issued_source_key = _accounting_observation_key(issued_row)
         treasury_source_key = _accounting_observation_key(treasury_row)
-        if (
-            incomparable_time
-            and issued_row.disclosure_number is not None
-            and treasury_row.disclosure_number is not None
-            and issued_row.disclosure_number != treasury_row.disclosure_number
-        ):
-            return _CapitalBasisResolution(
-                issued=issued,
-                treasury=treasury,
-                shares_ex_treasury=None,
-                failure_reason="conflicting_capital_document_sources",
-            )
         if issued_source_key != treasury_source_key:
             issued_at_treasury = treasury_row.shares_outstanding
             if issued_at_treasury is None:
