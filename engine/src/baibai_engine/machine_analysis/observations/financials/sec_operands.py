@@ -7,8 +7,10 @@ from decimal import Context, Decimal, Inexact, localcontext
 from typing import Literal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SEC_PARENT_EQUITY_COMPONENTS,
     SecFilingWitness,
     SecIssuerUsdObservation,
+    SecParentEquityScope,
     SecPublicFilingObservation,
     SecReportedDuration,
     _cik,
@@ -129,7 +131,7 @@ def observe_sec_quarter_inputs(
     ):
         operating_margin_applicable = True
     amounts = SecFinancialOperands(
-        _parent_equity(quarterly, index, quarter.report_end),
+        _parent_equity(quarterly, index, quarter.report_end, quarter.parent_equity_scope),
         _ttm_operating_income(quarterly, quarter, prior_fiscal_year, cutoff=cutoff),
     )
     return amounts, operating_margin_applicable
@@ -165,11 +167,14 @@ def observe_sec_year_end_equity(
     if isinstance(pinned, str):
         return pinned
     source, index = pinned
-    return _parent_equity(source, index, year.report_end)
+    return _parent_equity(source, index, year.report_end, year.parent_equity_scope)
 
 
 def _parent_equity(
-    source: _PinnedCompanyFacts, index: SecPublicFilingObservation, end: date
+    source: _PinnedCompanyFacts,
+    index: SecPublicFilingObservation,
+    end: date,
+    scope: SecParentEquityScope | None = None,
 ) -> SecParentEquity | SecOperandUnavailable:
     try:
         result = _read_amount(source, end, "us-gaap:StockholdersEquity")
@@ -186,10 +191,28 @@ def _parent_equity(
                 return result
             minority = _read_amount(source, end, "us-gaap:MinorityInterest")
             if isinstance(minority, str):
-                return result
-            with localcontext(_AMOUNT_CONTEXT) as context:
-                amount = context.subtract(total[0], minority[0])
-            paths = total[1] + minority[1]
+                # A complete, visible parent equity section can prove the scope
+                # of the otherwise inclusive tag; do not impute zero minority.
+                if scope != SecParentEquityScope(
+                    source.filing.issuer_cik, source.filing.accession, end
+                ):
+                    return result
+                components = []
+                for concept in SEC_PARENT_EQUITY_COMPONENTS:
+                    part = _read_amount(source, end, concept)
+                    if isinstance(part, str):
+                        return result
+                    components.append(part)
+                with localcontext(_AMOUNT_CONTEXT) as context:
+                    combined = sum((part[0] for part in components), Decimal(0))
+                    if components[0][0] != 0 or context.compare(combined, total[0]) != 0:
+                        return result
+                amount = total[0]  # Return the original reported total, not a constructed equity.
+                paths = total[1] + tuple(path for _, refs in components for path in refs)
+            else:
+                with localcontext(_AMOUNT_CONTEXT) as context:
+                    amount = context.subtract(total[0], minority[0])
+                paths = total[1] + minority[1]
         else:
             amount, paths = result
     except (ValueError, ArithmeticError):

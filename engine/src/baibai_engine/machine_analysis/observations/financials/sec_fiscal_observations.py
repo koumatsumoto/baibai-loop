@@ -13,6 +13,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecComparativeResult,
     SecFilingWitness,
     SecIssuerUsdObservation,
+    SecParentEquityScope,
     SecPublicFilingObservation,
     SecReportedBalanceFacts,
     SecReportedCommonShares,
@@ -38,6 +39,7 @@ class SecFiscalQuarterInput:
     prior_fiscal_start: date
     publicly_observed_by: SecPublicFilingObservation | None = None
     operating_income_subtotals: frozenset[SecReportedDuration] = frozenset()
+    parent_equity_scope: SecParentEquityScope | None = None
 
     @property
     def report_end(self) -> date:
@@ -67,6 +69,7 @@ class SecFiscalYearInput:
     prior_year: SecReportedDuration | None
     publicly_observed_by: SecPublicFilingObservation | None = None
     operating_income_subtotals: frozenset[SecReportedDuration] = frozenset()
+    parent_equity_scope: SecParentEquityScope | None = None
 
     @property
     def report_end(self) -> date:

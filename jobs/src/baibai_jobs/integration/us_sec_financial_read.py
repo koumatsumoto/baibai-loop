@@ -95,7 +95,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v51"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v52"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -667,6 +667,8 @@ def _read_fixed(
                         cover_observations[instrument_id] = cover_match
             if subtotals := cover_reader.operating_income_subtotals:
                 period = replace(period, operating_income_subtotals=subtotals)
+            if parent_scope := cover_reader.parent_equity_scope(period.report_end):
+                period = replace(period, parent_equity_scope=parent_scope)
         promoted = {
             instrument_id: association
             for instrument_id, association in stocks[cik]

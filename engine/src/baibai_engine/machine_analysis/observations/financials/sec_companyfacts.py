@@ -159,6 +159,29 @@ class SecReportedBalanceFacts:
     scope: Literal["filing_entity"] = "filing_entity"
 
 
+type SecParentEquityComponent = Literal[
+    "us-gaap:PreferredStockValue",
+    "us-gaap:CommonStockValue",
+    "us-gaap:AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+    "us-gaap:RetainedEarningsAccumulatedDeficit",
+]
+SEC_PARENT_EQUITY_COMPONENTS: tuple[SecParentEquityComponent, ...] = (
+    "us-gaap:PreferredStockValue",
+    "us-gaap:CommonStockValue",
+    "us-gaap:AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+    "us-gaap:RetainedEarningsAccumulatedDeficit",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SecParentEquityScope:
+    """The complete parent-only equity section is visible in the same primary."""
+
+    issuer_cik: str
+    accession: str
+    period_end: date
+
+
 @dataclass(frozen=True, slots=True)
 class SecRevenueAmbiguity:
     """Both native concepts match. Preserve evidence without choosing a sales measure."""
@@ -896,6 +919,7 @@ def _read_amount(
     period: SecReportedDuration | date,
     concept: SecReportedConcept
     | SecBalanceConcept
+    | SecParentEquityComponent
     | Literal[
         "us-gaap:StockholdersEquity",
         "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
