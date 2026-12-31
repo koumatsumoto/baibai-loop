@@ -523,6 +523,8 @@ def reported_financing_cash_concepts(
             ),
             "jppfs_cor:PurchaseOfTreasuryStockFinCF",
             "jppfs_cor:ProceedsFromDisposalOfTreasuryStockFinCF",
+            "jppfs_cor:ProceedsFromSalesOfTreasuryStockFinCF",
+            "jppfs_cor:ProceedsFromIssuanceOfCommonStockFinCF",
             "jppfs_cor:CashDividendsPaidFinCF",
         )
     if accounting_standard == "IFRS" and (not annual or basis == "consolidated"):
