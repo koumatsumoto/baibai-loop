@@ -1108,6 +1108,45 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/期待収益率|勝率|NaN|Infinity/)
   })
 
+  it('keeps exact terminal-price ranges independent of input order and decimal rounding', () => {
+    const low = { ...item.scenarios[0], label: '境界直下',
+      terminal_value: '112.349999999999999999', profit_per_share: '12.349999999999999999',
+      return_fraction: '0.12349999999999999999', price_return_fraction: '0.12349999999999999999' }
+    const high = { ...item.scenarios[0], label: '丸め境界',
+      terminal_value: '112.35', profit_per_share: '12.35', return_fraction: '0.1235', price_return_fraction: '0.1235' }
+    // This pair collapses under Number but not the published decimal values or their labels.
+    expect(Number(low.price_return_fraction)).toBe(Number(high.price_return_fraction))
+    for (const ordered of [[low, high], [high, low]]) {
+      for (const weighted of [false, true]) {
+        const entry: OpportunityItem = { ...item,
+          scenarios: ordered.map(row => ({ ...row, probability: weighted ? '0.5' : null })),
+          expected_profit_per_share: weighted ? '12.3499999999999999995' : null,
+          expected_return: weighted ? '0.123499999999999999995' : null,
+          probability_kind: weighted ? 'subjective' : null,
+          probability_basis: weighted ? '同じ重みの合成条件' : null,
+          probability_of_gain: weighted ? '1' : null,
+        }
+        const { items } = parseOpportunityView({ ...frame, items: [entry] }, 'us')
+        const { html } = renderListWithHint(items)
+        expect(html).toContain('条件別価格収益率（配当抜き・累計の最小・最大） 境界直下：12.3% ／ 丸め境界：12.4%')
+        expect(html).not.toContain('全2条件で同じ価格収益率')
+        const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: items[0] }))
+        expect(detail).toContain('12.3%')
+        expect(detail).toContain('12.4%')
+      }
+    }
+    const almost = { ...low, label: '同じ表示桁の別条件',
+      terminal_value: '112.349999999999999998', profit_per_share: '12.349999999999999998',
+      return_fraction: '0.12349999999999999998', price_return_fraction: '0.12349999999999999998' }
+    const sameRounded = renderListWithHint([{ ...item, scenarios: [low, almost] }]).html
+    expect(sameRounded).toContain('同じ表示桁の別条件：12.3% ／ 境界直下：12.3%')
+    expect(sameRounded).not.toContain('全2条件で同じ価格収益率')
+    const small = (value: '9' | '10', rate: string, profit: string) => ({ ...item.scenarios[0],
+      label: value, terminal_value: value, profit_per_share: profit, return_fraction: rate, price_return_fraction: rate })
+    const integerOrder = renderListWithHint([{ ...item, scenarios: [small('10', '-0.9', '-90'), small('9', '-0.91', '-91')] }]).html
+    expect(integerOrder).toContain('9：-91.0% ／ 10：-90.0%')
+  })
+
   it('uses the same market range scale after searching, including the excluded extremes', () => {
     const entries = [
       { ...item, assessment_id: 'smaller', ticker: 'AAA', company_name: '検索対象', conclusion: 'supported' as const },
@@ -1179,7 +1218,7 @@ describe('published opportunities', () => {
     // Equal former total returns no longer hide a difference in the price outcome.
     expect(tied).toContain('別の仮定：8.0% ／ 基本：10.0%')
     const priceTied = render({ ...item, expected_return: null, scenarios: [ordinary,
-      { ...ordinary, label: '分配あり', distributions: '2', profit_per_share: '12', return_fraction: '0.12' }] })
+      { ...ordinary, label: '分配あり', terminal_value: '110.0', distributions: '2', profit_per_share: '12', return_fraction: '0.12' }] })
     expect(priceTied.replace(/<!--.*?-->/g, '')).toContain('全2条件で同じ価格収益率（配当抜き） 10.0%')
     const noCases = render({ ...item, scenarios: [] })
     expect(noCases).not.toMatch(/1株価格損益|期待収益率/)
