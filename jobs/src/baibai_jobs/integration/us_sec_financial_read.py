@@ -426,13 +426,14 @@ def read_fixed_us_sec_financial(
     target: USSecDailyTarget,
     *,
     cutoff: datetime,
-    previous_reference: str | None,
     within_budget: Callable[[], bool] | None = None,
     parallel_window: timedelta | None = None,
     on_partial_transport: Callable[[], None] | None = None,
 ) -> USFinancialPublicationInput | None:
     """Reopen exact receipts; an optional runtime budget never alters the evidence cutoff.
 
+    Reopening is required even for an identical reference; the prepared-pair
+    writer owns unchanged-packet detection.
     A budget stop returns no candidate, not a smaller, differently qualified
     publication. It does not cancel a checkpoint/original read already in flight.
     A bounded worker group is opt-in and only used with the native one-attempt R2 window.
@@ -458,7 +459,6 @@ def read_fixed_us_sec_financial(
                 store,
                 target,
                 cutoff=cutoff,
-                previous_reference=previous_reference,
                 admission=admission,
             )
             admission.check_budget()
@@ -474,7 +474,6 @@ def _read_fixed(
     target: USSecDailyTarget,
     *,
     cutoff: datetime,
-    previous_reference: str | None,
     admission: _ReplayAdmission,
 ) -> USFinancialPublicationInput | None:
     unavailable: set[tuple[str, str]] = set()
@@ -533,8 +532,6 @@ def _read_fixed(
         ).hexdigest()
     )
     reference += _NATIVE_REPLAY_SUFFIX
-    if reference == previous_reference:
-        return None
 
     directory = checked(partial(read_saved_sec_directory, store, proof.directory))
     # The current provider directory, not the master that happened to be used
@@ -876,8 +873,6 @@ def _read_fixed(
         # Keep independent verified outputs without claiming that every named original
         # was reopened. A recovered read of the same bundle must not be deduplicated.
         reference += _INCOMPLETE_REPLAY + sha256(canonical_json(sorted(unavailable))).hexdigest()
-        if reference == previous_reference:
-            return None
         admission.partial_transport = transport_only
         operands = {key: replace(value, reference=reference) for key, value in operands.items()}
     return USFinancialPublicationInput(reference, sec, operands)

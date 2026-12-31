@@ -582,7 +582,6 @@ def _prepare_pinned_financial(
             store_within(deadline),
             pin.target,
             cutoff=cutoff,
-            previous_reference=None,
             within_budget=within_budget,
             parallel_window=deadline - cutoff,
             on_partial_transport=note_partial_transport,

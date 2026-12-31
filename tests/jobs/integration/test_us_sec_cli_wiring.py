@@ -1108,9 +1108,7 @@ def test_named_original_reaches_l2_without_waiting_for_roster_submissions(target
     )
     assert result.research_latest == "ready"
     requests = list(wire.starts)
-    financial = read_fixed_us_sec_financial(
-        store, target, cutoff=target.price_close_at, previous_reference=None
-    )
+    financial = read_fixed_us_sec_financial(store, target, cutoff=target.price_close_at)
     assert financial is not None
     assert financial.sec.by_issuer[_CIK].periodic_accession == _ACC_A
     assert financial.sec.by_instrument["us:alpaca:class-c"].reported_ticker.issuer_cik == _CIK
@@ -1175,9 +1173,7 @@ def test_manual_saved_prepare_replays_only_exact_retained_inputs(
     pin = PreparedUSFinancialPin.from_split(
         decode_wire(split_body), sha256=sha256(split_body).hexdigest(), body=split_body
     )
-    complete = read_fixed_us_sec_financial(
-        store, pin.target, cutoff=prior_clock, previous_reference=None
-    )
+    complete = read_fixed_us_sec_financial(store, pin.target, cutoff=prior_clock)
     assert complete is not None
     assert ":incomplete:" not in complete.reference
     # Set up a previous recipe on exactly the same saved input, not a new SEC receipt.
@@ -1257,8 +1253,21 @@ def test_manual_saved_prepare_replays_only_exact_retained_inputs(
         assert read_prepared_us_pair(store, cutoff=prior_clock) is None
         new_body = store.values[prepared_key].body
         store.put_keys.clear()
+        store.get_keys.clear()
         assert us_market_daily.main(args) == 0
         assert json.loads(capsys.readouterr().out)["sec_prepared"] == "unchanged"
+        assert not store.put_keys
+        assert store.values[prepared_key].body == new_body
+
+        # The same reference does not prove the original is still readable.
+        cover = read_sec_intake_current(store).checkpoint.issuers[_CIK].filings[_ACC_A].cover
+        cover_key = SEC_ORIGINAL_OBJECT_PREFIX + cover.body_sha256
+        assert cover_key in store.get_keys
+        del store.values[cover_key]
+        store.get_keys.clear()
+        assert us_market_daily.main(args) == 1
+        assert json.loads(capsys.readouterr().out)["sec_prepared"] == "partial"
+        assert cover_key in store.get_keys
         assert not store.put_keys
         assert store.values[prepared_key].body == new_body
     else:

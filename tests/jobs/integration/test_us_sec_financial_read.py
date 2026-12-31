@@ -326,12 +326,12 @@ def originals(
 def test_native_filing_and_cover_are_replayed_only_at_their_actual_clocks(target, originals):
     store, period, cover, cutoff = originals
     before_cover = read_fixed_us_sec_financial(
-        store, target, cutoff=cover.received_at - timedelta(microseconds=1), previous_reference=None
+        store, target, cutoff=cover.received_at - timedelta(microseconds=1)
     )
     assert before_cover is not None
     assert not before_cover.operands_by_instrument
     assert reader.incomplete_sec_replay_base(before_cover.reference) is None
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == period.report_end
     (instrument,) = result.operands_by_instrument
@@ -351,7 +351,7 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     monkeypatch.setattr(sec_edgar, "_admitted_recent_submissions", parsed)
     parse = Mock(wraps=sec_filing_cover._parse_xhtml)
     monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     assert set(result.sec.by_instrument) == {"us:alpaca:class-a", "us:alpaca:class-c"}
     assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
@@ -365,13 +365,11 @@ def test_native_explicit_pre_gna_subtotal_replaces_no_other_facts(target, origin
     with monkeypatch.context() as old:
         old.setattr(reader, "_NATIVE_REPLAY_SUFFIX", ":recipe:native-fiscal-v50")
         old.setattr(sec_filing_cover, "_pre_gna_operating_periods", lambda *_: frozenset())
-        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     parse = Mock(wraps=sec_filing_cover._parse_xhtml)
     monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     assert parse.call_count == 1
     assert before.reference.partition(":recipe:")[0] == after.reference.partition(":recipe:")[0]
@@ -417,16 +415,14 @@ def test_native_reuses_only_already_received_prior_primary_scope(
     instrument = "us:alpaca:class-c"
     prior_received_at = current_cover.received_at + timedelta(seconds=1)
     before = read_fixed_us_sec_financial(
-        store, target, cutoff=prior_received_at - timedelta(microseconds=1), previous_reference=None
+        store, target, cutoff=prior_received_at - timedelta(microseconds=1)
     )
     assert before is not None
     a = before.operands_by_instrument[instrument]
     assert a.annual.amount_usd == 140
     parse = Mock(wraps=sec_filing_cover._parse_xhtml)
     monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     b = after.operands_by_instrument[instrument]
     excludes_ttm = prior_cover_scope is True
@@ -457,9 +453,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     write_sec_intake_current(
         store, saved.checkpoint.model_copy(update={"issuers": issuers}), previous=saved
     )
-    assert (
-        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
-    )
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) is None
 
 
 @pytest.mark.parametrize(
@@ -526,22 +520,16 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
                 "_common_stock",
                 lambda title: None if title == quarter_cover_title else common_stock(title),
             )
-        previous = read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=None
-        )
+        previous = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert previous is not None
     if legacy_title:
         assert previous.operands_by_instrument["us:alpaca:class-c"].common_stock is None
-    result = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=previous.reference
-    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
     assert result.reference == bundle + ":recipe:native-fiscal-v51"
-    later = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
-    )
+    later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
     assert later.sec.cutoff > result.sec.cutoff
@@ -556,16 +544,11 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert stock.annual.period.end == period.report_end
     assert stock.annual.period.start == date(2025, 10, 1)
 
-    def no_original_read(*_, **__):
-        pytest.fail("same eligible proof must not read the native originals again")
-
-    monkeypatch.setattr(store, "get_verified_object", no_original_read)
-    assert (
-        read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=result.reference
-        )
-        is None
-    )
+    # An identical reference still needs the exact retained bodies.
+    read = Mock(wraps=store.get_verified_object)
+    monkeypatch.setattr(store, "get_verified_object", read)
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == result
+    assert any(call.kwargs["sha256"] == cover.body_sha256 for call in read.call_args_list)
 
 
 @pytest.mark.parametrize("quarter_cover_title", ["Example Inc. Common Stock ($0.50 par value)"])
@@ -579,16 +562,12 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
             "_FIELD_NAMES",
             sec_filing_cover._FIELD_NAMES - {"EntityRegistrantName"},
         )
-        previous = read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=None
-        )
+        previous = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert previous is not None
     instrument = "us:alpaca:class-c"
     before = previous.operands_by_instrument[instrument]
     assert before.common_stock is None
-    result = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=previous.reference
-    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert result.reference == bundle + ":recipe:native-fiscal-v51"
@@ -605,12 +584,9 @@ def test_native_replay_projects_derived_parent_equity_with_unchanged_filing_iden
     target, originals
 ):
     store, period, _, cutoff = originals
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
-    previous = result.reference.partition(":recipe:")[0] + ":recipe:native-fiscal-v33"
-    reopened = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=previous
-    )
+    reopened = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert reopened == result
     stock = result.operands_by_instrument["us:alpaca:class-c"]
     assert stock.equity is not None
@@ -673,15 +649,13 @@ def test_first_financial_replay_reuses_only_the_exact_submissions_receipt(
     monkeypatch.setattr(store, "get_verified_object", counted)
     with monkeypatch.context() as uncached:
         uncached.setattr(reader, "_MAX_REUSED_SUBMISSIONS_BYTES", preclose.size - 1)
-        baseline = read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=None
-        )
+        baseline = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert len(fetched) == 2
     fetched.clear()
     industry = Mock(wraps=reader.observe_sec_issuer_industry)
     monkeypatch.setattr(reader, "observe_sec_issuer_industry", industry)
     monkeypatch.setattr(reader, "_MAX_REUSED_SUBMISSIONS_BYTES", preclose.size)
-    first = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    first = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert len(fetched) == (1 if financial_source == "same" else 2)
     assert industry.call_count == 1  # Even a second receipt can have identical bytes.
     assert first == baseline
@@ -726,7 +700,6 @@ def test_failed_cover_read_keeps_its_partial_reference_and_transport_disposition
         store,
         target,
         cutoff=cutoff,
-        previous_reference=None,
         on_partial_transport=lambda: transient.append(True),
     )
     assert expiry
@@ -736,9 +709,7 @@ def test_failed_cover_read_keeps_its_partial_reference_and_transport_disposition
     assert partial.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
     assert not partial.operands_by_instrument  # Only the cover could not be reopened.
 
-    recovered = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=partial.reference
-    )
+    recovered = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert recovered is not None  # Same checkpoint, successful read of the same original.
     assert recovered.reference != partial.reference
     assert reader.incomplete_sec_replay_base(partial.reference) == recovered.reference
@@ -821,7 +792,7 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
     issuer = issuer.model_copy(update={"companyfacts": _save_sec_original(store, captured)})
     checkpoint = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, cik: issuer}})
     write_sec_intake_current(store, checkpoint, previous=saved)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     outcome = result.operands_by_instrument["us:alpaca:class-c"]
     assert outcome.operating_margin_applicable is expected
@@ -883,10 +854,10 @@ def test_quarter_recovery_uses_the_latest_observed_sic_without_rebinding_the_lis
     write_sec_intake_current(store, checkpoint, previous=saved)
     if later == "period":
         before = read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff - timedelta(microseconds=1), previous_reference=None
+            store, target, cutoff=cutoff - timedelta(microseconds=1)
         )
         assert before is None
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     instrument = "us:alpaca:class-c"
     assert result.sec.by_instrument[instrument].reported_ticker.body_sha256 == roster.body_sha256
@@ -920,9 +891,7 @@ def test_empty_current_price_scope_does_not_read_issuer_originals(target, origin
         return get_verified(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", track)
-    assert (
-        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
-    )
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) is None
     assert reads == [proof.directory.body_sha256]
 
 
@@ -986,7 +955,7 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
         return get_verified(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", track_read)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     own = result.sec.by_instrument[instruments["GOOG"]].reported_ticker
     assert own.receipt_id == old.submissions[sec._CIK].receipt_id
@@ -999,13 +968,8 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
         instruments[missing[0]]: "submissions_missing",
     }
     original_reads = list(reads)
-    assert (
-        read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=result.reference
-        )
-        is None
-    )
-    assert reads == original_reads
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == result
+    assert reads == original_reads * 2
 
     technical_symbol = deferred[0][0]
     technical_id = instruments[technical_symbol]
@@ -1080,9 +1044,7 @@ def test_expired_replay_budget_does_not_start_checkpoint_io(target, originals, m
 
     monkeypatch.setattr(store, "get_checked_object", no_io)
     assert (
-        read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=None, within_budget=lambda: False
-        )
+        read_fixed_us_sec_financial(store, target, cutoff=cutoff, within_budget=lambda: False)
         is None
     )
 
@@ -1092,7 +1054,7 @@ def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
     target, originals, monkeypatch, explicit_stop
 ):
     store, _, _, cutoff = originals
-    baseline = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    baseline = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert baseline is not None
     assert baseline.operands_by_instrument
     raw = store.get_verified_object
@@ -1113,7 +1075,6 @@ def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
             store,
             target,
             cutoff=cutoff,
-            previous_reference=None,
             within_budget=lambda: elapsed[0] < 20,
             on_partial_transport=lambda: transported.append(True),
         )
@@ -1127,17 +1088,12 @@ def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
     assert len(started) == 1
     assert not transported
     monkeypatch.setattr(store, "get_verified_object", raw)
-    assert (
-        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
-        == baseline
-    )
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == baseline
 
 
 def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(target, originals):
     store, period, _, _ = originals
-    result = read_fixed_us_sec_financial(
-        store, target, cutoff=period.capture.received_at, previous_reference=None
-    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=period.capture.received_at)
     assert result is not None
     known = result.sec.by_issuer[sec._CIK]
     assert known.periodic_period_end == date(2025, 12, 31)
@@ -1197,7 +1153,7 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
         previous=saved,
     )
 
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     prior_start, parent_equity = annual_columns
     balance_only = prior_start.month == 2
     if balance_only and (expected_stock is not True or parent_equity is None):
@@ -1248,9 +1204,7 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     if balance_only:
         corrected_at = cutoff + timedelta(minutes=1)
         _observe_amendment(store, operands.equity.period_end, received_at=corrected_at)
-        corrected = read_fixed_us_sec_financial(
-            store, target, cutoff=corrected_at, previous_reference=result.reference
-        )
+        corrected = read_fixed_us_sec_financial(store, target, cutoff=corrected_at)
         assert corrected.sec.by_issuer[cik].periodic == "annual_amendment_unresolved"
         assert not corrected.operands_by_instrument
 
@@ -1351,7 +1305,7 @@ def test_year_end_release_only_supplements_the_selected_annual_original(
 
     read = Mock(side_effect=read_release)
     monkeypatch.setattr(reader, "read_retained_sec_year_end_release", read)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     issuer = result.sec.by_issuer[cik]
     instrument = "us:alpaca:class-c"
@@ -1415,7 +1369,7 @@ def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sa
         column for column in operating if column["accn"] != accession
     ]
     _replace_companyfacts(store, cik, facts, cutoff)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     by_name = {row.metric: row for row in result.sec.by_issuer[cik].periodic}
     assert (by_name["revenue"].current.amount, by_name["revenue"].prior.amount) == (300, 200)
@@ -1460,7 +1414,7 @@ def test_sec_quarterly_recovery_does_not_require_cumulative_operating_income(
     if case == "missing_ytd":
         gaap[inclusive]["units"]["USD"].pop()
     _replace_companyfacts(store, cik, facts, cutoff)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     if case == "missing_ytd":
         assert result is None
         return
@@ -1520,15 +1474,13 @@ def test_unindexed_quarter_amendment_does_not_reissue_disputed_current_facts(
     target, originals, current, document
 ):
     store, period, _, cutoff = originals
-    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
     observed_at = cutoff + timedelta(minutes=1)
     amended = period.report_end if current else date(2026, 6, 30)
     _observe_amendment(store, amended, received_at=observed_at, form="10-Q/A", document=document)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=observed_at, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None
     assert after.reference != before.reference
     issuer = after.sec.by_issuer[sec._CIK]
@@ -1556,7 +1508,7 @@ def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invali
     ]
     gaap["NetCashProvidedByUsedInOperatingActivities"] = {"units": {"USD": years}}
     _replace_companyfacts(store, period.filing.issuer_cik, facts, cutoff)
-    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     assert before.sec.by_issuer[period.filing.issuer_cik].preceding_annual_cash is not None
     assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
@@ -1594,9 +1546,7 @@ def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invali
         return read(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", open_original)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=observed, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=observed)
     assert after is not None
     assert after.sec.by_issuer[cik].periodic == state
     assert after.sec.by_issuer[cik].preceding_annual_cash is None
@@ -1622,16 +1572,14 @@ def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
     target, originals, amended_end, ttm_expected
 ):
     store, period, _, cutoff = originals
-    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     old = before.operands_by_instrument["us:alpaca:class-c"]
     assert old.annual.amount_usd == 140
 
     observed_at = cutoff + timedelta(minutes=1)
     _observe_amendment(store, amended_end, received_at=observed_at)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=observed_at, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None
     issuer = after.sec.by_issuer[sec._CIK]
     assert issuer.periodic_accession == period.filing.accession
@@ -1731,7 +1679,7 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
             update={"issuers": {cik: refs.model_copy(update={"filings": filings})}}
         )
         write_sec_intake_current(store, checkpoint, previous=saved)
-    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     issuer = before.sec.by_issuer[cik]
     assert issuer.periodic_accession == period.filing.accession
@@ -1761,9 +1709,7 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
 
     changed_at = cutoff + timedelta(minutes=1)
     _observe_amendment(store, amended_end, received_at=changed_at)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=changed_at, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=changed_at)
     assert after is not None
     current = after.sec.by_issuer[cik]
     assert current.periodic_accession == issuer.periodic_accession
@@ -1791,15 +1737,13 @@ def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(targ
     )
     checkpoint = saved.checkpoint.model_copy(update={"issuers": {sec._CIK: annual}})
     write_sec_intake_current(store, checkpoint, previous=saved)
-    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     assert isinstance(before.sec.by_issuer[sec._CIK].periodic, tuple)
 
     observed_at = cutoff + timedelta(minutes=1)
     _observe_amendment(store, date(2025, 12, 31), received_at=observed_at)
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=observed_at, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None  # A deliberate unavailable year must replace the saved original.
     issuer = after.sec.by_issuer[sec._CIK]
     assert issuer.periodic == "annual_amendment_unresolved"
@@ -1872,7 +1816,7 @@ def test_identity_receipts_are_consumed_before_fetching_another_serial_issuer(
 
     monkeypatch.setattr(reader, "read_saved_sec_json", read)
     monkeypatch.setattr(reader, "observe_sec_issuer_industry", observe)
-    outcome = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    outcome = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert reads == sorted([sec._CIK, sec._OTHER])
     assert tuple(outcome.sec.by_instrument) == tuple(
         row.instrument_id for row in target.listing.slice.rows
@@ -1899,9 +1843,9 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
     monkeypatch.setattr(store, "get_verified_object", lost)
     if failure == "stop":
         with pytest.raises(R2OperationStopped):
-            read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+            read_fixed_us_sec_financial(store, target, cutoff=cutoff)
         return
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     assert (reader.incomplete_sec_replay_base(result.reference) is not None) == (
         failure == "missing_identity"
@@ -1949,7 +1893,7 @@ def test_after_close_current_issuer_originals_are_usable_without_a_matching_old_
         store, checkpoint.model_copy(update={"identity": proof}), previous=saved
     )
 
-    result = read_fixed_us_sec_financial(store, current, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, current, cutoff=cutoff)
     assert result is not None
     assert result.sec.price_close_at == target.price_close_at
     assert result.sec.directory_received_at == directory_at > target.price_close_at
@@ -1961,15 +1905,10 @@ def test_after_close_current_issuer_originals_are_usable_without_a_matching_old_
     assert result.operands_by_instrument["us:alpaca:refreshed-class-c"].equity.amount_usd == 80
 
     assert (
-        read_fixed_us_sec_financial(store, current, cutoff=directory_at, previous_reference=None)
+        read_fixed_us_sec_financial(store, current, cutoff=directory_at)
         is None  # The SEC submission itself is still in the future, not just its filing cover.
     )
-    assert (
-        read_fixed_us_sec_financial(
-            store, current, cutoff=cutoff, previous_reference=result.reference
-        )
-        is None
-    )
+    assert read_fixed_us_sec_financial(store, current, cutoff=cutoff) == result
 
 
 @pytest.mark.parametrize(("form", "older_end"), [("10-Q", "2026-06-30"), ("10-K", "2024-12-31")])
@@ -2023,7 +1962,7 @@ def test_unused_historical_index_does_not_block_current_financials(
         return native_get(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", get)
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result.sec.by_issuer[cik].periodic_accession == period.filing.accession
     stock = result.operands_by_instrument["us:alpaca:class-c"]
     assert stock.equity.amount_usd == 80
@@ -2049,9 +1988,7 @@ def test_unavailable_required_index_never_falls_back(target, originals, monkeypa
         return native_get(key, **kwargs)
 
     monkeypatch.setattr(store, "get_verified_object", get)
-    assert (
-        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
-    )
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) is None
 
 
 @pytest.mark.parametrize("bare_collision", [False, True])
@@ -2125,13 +2062,11 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
             "_compact_match",
             lambda *_: "no_matching_context",
         )
-        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     assert set(before.operands_by_instrument) == {"us:alpaca:class-c"}
 
-    after = read_fixed_us_sec_financial(
-        store, target, cutoff=cutoff, previous_reference=before.reference
-    )
+    after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
     assert after.reference == bundle + ":recipe:native-fiscal-v51"
@@ -2157,12 +2092,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
             operands_by_instrument=after.operands_by_instrument,
         ).model
         assert model.payload["operands"]["capitalization"] is None
-    assert (
-        read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=after.reference
-        )
-        is None
-    )
+    assert read_fixed_us_sec_financial(store, target, cutoff=cutoff) == after
 
 
 def _family_replay_fixture(
@@ -2264,11 +2194,11 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     target, originals, case, mic, generic, precise, basis
 ):
     store, period, original_cover, cutoff = originals
-    exact = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    exact = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     target, cover_ref = _family_replay_fixture(
         store, target, period, original_cover, cutoff, case, mic, generic, precise
     )
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
     assert result.reference.endswith(":recipe:native-fiscal-v51")
