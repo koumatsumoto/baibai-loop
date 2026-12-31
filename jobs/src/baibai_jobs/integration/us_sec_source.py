@@ -1516,16 +1516,28 @@ class USSecDailySource:
         companyfacts_no_matching_row: set[SecPeriodicAccession] = set()
         additional: list[SecPeriodicAccession] = []
         if scope is not None and proof is not None:
-            # Both kinds of work use the same existing limit. Only retained
-            # current identity Submissions of an uninspected, unqueued issuer
-            # can use a cold slot; named research keeps its one exact request.
+            # Both kinds of work use the same existing limit. An empty first
+            # inspection applies only to the old original; a changed, newer
+            # retained identity receipt can re-enter without discarding any filings
+            # or CompanyFacts. Named research keeps its one exact request.
             cold: tuple[tuple[str, SecRawReceipt], ...] = ()
             if research_key is None:
                 queued = {cik for cik, _ in (*plan.requested, *plan.deferred)}
                 cold = tuple(
                     (cik, ref)
                     for cik, ref in sorted(proof.submissions.items())
-                    if cik in scope and cik not in issuers and cik not in queued
+                    if cik in scope
+                    and cik not in queued
+                    and (
+                        (prior := issuers.get(cik)) is None
+                        or (
+                            prior.submissions is not None
+                            and prior.companyfacts is None
+                            and not prior.filings
+                            and ref.received_at > prior.submissions.received_at
+                            and ref.body_sha256 != prior.submissions.body_sha256
+                        )
+                    )
                 )
                 plan = plan.share_with_cold(max_filings=max_filings, cold_count=len(cold))
             work = self._filing_work(
