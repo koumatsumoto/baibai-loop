@@ -139,6 +139,8 @@ def _financial_input(
             ("PaymentsOfDividendsPreferredStockAndPreferenceStock", (6, 7)),
             ("PaymentsForRepurchaseOfCommonStock", (11, 12)),
             ("PaymentsOfDividendsCommonStock", (0, 8)),
+            ("RepaymentsOfLongTermDebt", (17, 18)),
+            ("ProceedsFromIssuanceOfLongTermDebt", (19, 0)),
         ):
             concepts[tag] = {
                 "units": {
@@ -209,6 +211,8 @@ def _financial_input(
             "preferred_dividends_cash_paid": (9, 10),
             "common_stock_repurchases_cash_paid": (13, 14),
             "common_stock_dividends_cash_paid": (15, 16),
+            "long_term_debt_repayments_cash_paid": (23, 24),
+            "long_term_debt_issuance_cash_received": (25, 26),
         }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
@@ -632,6 +636,8 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
         ),
         ("common_stock_repurchases_cash_paid", "PaymentsForRepurchaseOfCommonStock", "11", "12"),
         ("common_stock_dividends_cash_paid", "PaymentsOfDividendsCommonStock", "0", "8"),
+        ("long_term_debt_repayments_cash_paid", "RepaymentsOfLongTermDebt", "17", "18"),
+        ("long_term_debt_issuance_cash_received", "ProceedsFromIssuanceOfLongTermDebt", "19", "0"),
     ):
         row = rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1411,6 +1417,8 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
             "preferred_dividends_cash_paid",
             "common_stock_repurchases_cash_paid",
             "common_stock_dividends_cash_paid",
+            "long_term_debt_repayments_cash_paid",
+            "long_term_debt_issuance_cash_received",
         }
         preferred = next(
             row for row in supplemental["rows"] if row["metric"] == "preferred_dividends_cash_paid"
@@ -1650,6 +1658,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "preferred_dividends_cash_paid",
         "common_stock_repurchases_cash_paid",
         "common_stock_dividends_cash_paid",
+        "long_term_debt_repayments_cash_paid",
+        "long_term_debt_issuance_cash_received",
     ]
     for metric, pair in {
         "other_productive_assets_cash_paid": (7, 5),
@@ -1660,6 +1670,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "preferred_dividends_cash_paid": (6, 7),
         "common_stock_repurchases_cash_paid": (11, 12),
         "common_stock_dividends_cash_paid": (0, 8),
+        "long_term_debt_repayments_cash_paid": (17, 18),
+        "long_term_debt_issuance_cash_received": (19, 0),
     }.items():
         row = latest_rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1700,6 +1712,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "preferred_dividends_cash_paid": "9",
         "common_stock_repurchases_cash_paid": "13",
         "common_stock_dividends_cash_paid": "15",
+        "long_term_debt_repayments_cash_paid": "23",
+        "long_term_debt_issuance_cash_received": "25",
     }.items():
         assert amounts[metric] == amount
     for row in supplemental["rows"]:
@@ -1710,6 +1724,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     assert current_facts["preferred_dividends_cash_paid"].current.amount == 6
     assert current_facts["common_stock_repurchases_cash_paid"].current.amount == 11
     assert current_facts["common_stock_dividends_cash_paid"].current.amount == 0
+    assert current_facts["long_term_debt_repayments_cash_paid"].current.amount == 17
+    assert current_facts["long_term_debt_issuance_cash_received"].prior.amount == 0
 
     saved = read_publication(path=path, market="US")
     generation = read_generation(saved.selection.generation_id, path=path, market="US")
