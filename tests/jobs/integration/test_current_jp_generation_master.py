@@ -523,6 +523,7 @@ def _us_industry(closed, received):
         "same_split",
         "same_split_boundary",
         "rejected_us_publication",
+        "rejected_context_source",
         "retained_eligible",
     ],
 )
@@ -559,7 +560,9 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
         ),
         observation.split_sha256,
         "3" * 64,
-        us_industry=observation,
+        us_industry=replace(observation, split_sha256="0" * 64)
+        if admission == "rejected_context_source"
+        else observation,
         history_boundaries_sha256="e" * 64 if admission == "same_split_boundary" else None,
         history_boundaries_received_at=observation.received_at + timedelta(seconds=1)
         if admission == "same_split_boundary"
@@ -601,14 +604,7 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
         def retain(path, **options):
             return seed_us(path, **{**options, "previous": previous})
 
-        def read_retained(_store, *, us_session, cutoff, admitted_sha256):
-            assert us_session == observation.latest_session
-            assert cutoff >= observation.received_at
-            assert admitted_sha256 == observation.split_sha256
-            return observation
-
         monkeypatch.setattr(job, "seed_us_publication", retain)
-        monkeypatch.setattr(job, "read_retained_us_industry", read_retained)
 
     def read_ready(_store, *, cutoff, previous_sha256, **_):
         split_reads.append(cutoff)
@@ -642,7 +638,7 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
     )
     before, after = (g.result("market_context", "market") for g in (baseline, saved))
     assert after.calculation_revision == before.calculation_revision
-    if admission not in {"new_split", "same_split_boundary", "retained_eligible"}:
+    if admission not in {"new_split", "same_split", "same_split_boundary", "retained_eligible"}:
         assert saved.inputs == baseline.inputs
         assert after.payload == before.payload
         return

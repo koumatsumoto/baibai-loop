@@ -20,9 +20,6 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     SavedAlpacaSIPDay,
     read_alpaca_sip_day,
 )
-from baibai_engine.machine_analysis.models.market_context.us_industry import (
-    USIndustryMarketObservation,
-)
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
@@ -53,7 +50,6 @@ from baibai_jobs.integration.us_split_wire import (
     _calendar,
     decode_wire,
     encode_source,
-    retained_split_industry,
     source_from_wire,
 )
 from baibai_jobs.integration.us_technical_input import ReadUSSplitArchive, ReadyUSSplit
@@ -365,26 +361,6 @@ def read_current_us_technical(
     except (OSError, ValueError, LakePublishError, zstd.ZstdError):
         # Log no payload or credential; unavailable optional US evidence must not stop JP.
         _LOG.warning("current US split input could not be read or admitted")
-        return None
-
-
-def read_retained_us_industry(
-    store: CheckedObjectMetadataReader, *, us_session: date, cutoff: datetime, admitted_sha256: str
-) -> USIndustryMarketObservation | None:
-    """Reuse the admitted US session and exact split without contacting Alpaca."""
-    try:
-        found = _current(store, admitted_sha256=admitted_sha256)
-        if found is None:
-            return None
-        data, metadata = found
-        if metadata.metadata.get("sha256") != admitted_sha256:
-            return None
-        wire = decode_wire(data)
-        if wire.session != us_session or wire.cutoff > cutoff:
-            return None
-        return retained_split_industry(wire, admitted_sha256)
-    except (OSError, ValueError, LakePublishError, zstd.ZstdError):
-        _LOG.warning("retained US industry input could not be read or admitted")
         return None
 
 

@@ -9,6 +9,9 @@ from datetime import UTC, date, datetime
 from math import isfinite, log
 from zoneinfo import ZoneInfo
 
+from pydantic import TypeAdapter, ValidationError
+
+US_INDUSTRY_CALCULATION_REVISION = "us-sip-etf-context-v1"
 US_INDUSTRY_BENCHMARKS = ("SPY", "SOXX")
 _NY = ZoneInfo("America/New_York")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -46,6 +49,48 @@ class USIndustryMarketObservation:
             "soxx_minus_spy_log_pp": self.soxx_minus_spy_log_pp,
             "jp_preopen_proven": False,
         }
+
+
+_SAVED_OBSERVATION = TypeAdapter(USIndustryMarketObservation)
+
+
+def read_saved_us_industry_market_observation(
+    payload: object, *, cutoff_at: datetime
+) -> USIndustryMarketObservation | None:
+    """Restore the admitted observation itself, without replaying vendor prices."""
+    if not isinstance(payload, dict) or cutoff_at.utcoffset() is None:
+        return None
+    try:
+        observation = _SAVED_OBSERVATION.validate_python(payload)
+    except ValidationError:
+        return None
+    close, receipt = observation.us_session_close_at, observation.received_at
+    if (
+        observation.to_dict() != payload
+        or payload.get("jp_preopen_proven") is not False
+        or any(
+            type(payload.get(key)) not in (int, float)
+            for key in ("spy_log_return_pct", "soxx_log_return_pct", "soxx_minus_spy_log_pp")
+        )
+        or observation.previous_session >= observation.latest_session
+        or _SHA256.fullmatch(observation.split_sha256) is None
+        or close.utcoffset() is None
+        or receipt.utcoffset() is None
+        or close.astimezone(_NY).date() != observation.latest_session
+        or not close <= receipt <= cutoff_at
+        or not all(
+            isfinite(value)
+            for value in (
+                observation.spy_log_return_pct,
+                observation.soxx_log_return_pct,
+                observation.soxx_minus_spy_log_pp,
+            )
+        )
+        or observation.soxx_minus_spy_log_pp
+        != observation.soxx_log_return_pct - observation.spy_log_return_pct
+    ):
+        return None
+    return observation
 
 
 def calculate_us_industry_market_observation(

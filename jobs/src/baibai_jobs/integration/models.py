@@ -45,9 +45,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.models.company_growth.models import (
     InputRelease as ModelInputRelease,
 )
-from baibai_engine.machine_analysis.models.market_context.us_industry import (
-    USIndustryMarketObservation,
-)
 from baibai_engine.machine_analysis.observations.prices.calendar_reader import read_market_calendar
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     read_local_listing_market,
@@ -94,7 +91,6 @@ from baibai_jobs.integration.us_history_current import open_current_us_split_arc
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
-    read_retained_us_industry,
 )
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 from baibai_jobs.integration.us_technical_publication import (
@@ -102,6 +98,7 @@ from baibai_jobs.integration.us_technical_publication import (
     previous_financial_reference,
     previous_history_boundaries_sha256,
     previous_source_sha256,
+    read_admitted_us_industry,
     seed_us_publication,
 )
 from baibai_jobs.publication.datasets import LAKE_DATASETS
@@ -372,8 +369,6 @@ def integrate_models(
     edinet_input: InputSnapshot | None = None,
     current_master: PinnedGenerationMaster | None = None,
     read_us_split: Callable[[datetime, str | None], ReadyUSSplit | None] | None = None,
-    read_retained_industry: Callable[[date, datetime, str], USIndustryMarketObservation | None]
-    | None = None,
     base: PointerSnapshot | None = None,
     machine_store: MachineWriteStore | None = None,
     bucket: str | None = None,
@@ -471,38 +466,18 @@ def integrate_models(
             source_key=SPLIT_CURRENT_KEY,
             cutoff=evaluation_time,
         )
-        us_industry = None
-        # A finance/history-only publication already replayed its split. Reading current again
-        # could lose that observation if acquisition advanced during the US write.
-        if (
-            us_status == "published"
-            and us_input is not None
-            and (
-                us_input.sha256 != prior_digest
-                or us_input.financial is not None
-                or us_input.history_boundaries_sha256 is not None
-            )
-            and us_input.us_industry is not None
-            and _industry_applies_to_jp(
-                prepared.source_snapshot.path,
-                us_session=us_input.us_industry.latest_session,
-                as_of=as_of,
-            )
-        ):
-            us_industry = us_input.us_industry
         del us_input  # Release the full US model panel before JP model work.
-        if (
-            us_status == "retained"
-            and prior_digest is not None
-            and read_retained_industry is not None
+        us_industry = (
+            read_admitted_us_industry(
+                next_runs, source_key=SPLIT_CURRENT_KEY, cutoff=evaluation_time
+            )
+            if us_status != "absent"
+            else None
+        )
+        if us_industry is not None and not _industry_applies_to_jp(
+            prepared.source_snapshot.path, us_session=us_industry.latest_session, as_of=as_of
         ):
-            head = read_publication_headers(next_runs, selection_ids={"US": None})["US"]
-            if head is not None and _industry_applies_to_jp(
-                prepared.source_snapshot.path, us_session=head.model_as_of, as_of=as_of
-            ):
-                us_industry = read_retained_industry(
-                    head.model_as_of, evaluation_time, prior_digest
-                )
+            us_industry = None
         phase_started = _phase_progress("economic_input")
         economic_requests = (
             store.serial_requests(min_interval_seconds=0.25)
@@ -809,9 +784,6 @@ def main(argv: list[str] | None = None) -> int:
         ):
             # No scheduler edge or wait for US. Read at the owner's existing input freeze.
             result = integrate_models(
-                read_retained_industry=lambda session, cutoff, digest: read_retained_us_industry(
-                    split_store, us_session=session, cutoff=cutoff, admitted_sha256=digest
-                ),
                 read_us_split=lambda cutoff, previous: read_current_us_technical(
                     split_store,
                     cutoff=cutoff,

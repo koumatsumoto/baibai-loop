@@ -7,6 +7,7 @@ import pytest
 
 from baibai_engine.machine_analysis.models.market_context.us_industry import (
     calculate_us_industry_market_observation,
+    read_saved_us_industry_market_observation,
 )
 
 PREVIOUS = date(2025, 11, 26)
@@ -49,6 +50,41 @@ def test_exact_official_sessions_expose_log_units_and_distinct_receipt() -> None
         "soxx_minus_spy_log_pp": pytest.approx((log(1.02) - log(1.01)) * 100),
         "jp_preopen_proven": False,
     }
+
+
+def test_saved_observation_round_trip_preserves_clocks_and_values():
+    observed = _observation()
+    assert observed is not None
+    payload = observed.to_dict()
+    assert read_saved_us_industry_market_observation(payload, cutoff_at=RECEIPT) == observed
+    assert (
+        read_saved_us_industry_market_observation(
+            payload, cutoff_at=RECEIPT - timedelta(microseconds=1)
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"price_basis": "total_return"},
+        {"jp_preopen_proven": True},
+        {"jp_preopen_proven": 0},
+        {"latest_session": PREVIOUS.isoformat()},
+        {"received_at": RECEIPT.replace(tzinfo=None).isoformat()},
+        {"split_sha256": "wrong digest"},
+        {"spy_log_return_pct": float("nan")},
+        {"soxx_minus_spy_log_pp": 100.0},
+    ],
+)
+def test_saved_observation_does_not_invent_missing_or_changed_scope(changes):
+    observed = _observation()
+    assert observed is not None
+    assert (
+        read_saved_us_industry_market_observation(observed.to_dict() | changes, cutoff_at=RECEIPT)
+        is None
+    )
 
 
 @pytest.mark.parametrize("symbol", ["SPY", "SOXX"])
@@ -100,3 +136,12 @@ def test_flat_spread_is_a_present_observation_not_missing() -> None:
     )
     assert observed is not None
     assert observed.soxx_minus_spy_log_pp == 0.0
+    assert (
+        read_saved_us_industry_market_observation(observed.to_dict(), cutoff_at=RECEIPT) == observed
+    )
+    assert (
+        read_saved_us_industry_market_observation(
+            observed.to_dict() | {"spy_log_return_pct": False}, cutoff_at=RECEIPT
+        )
+        is None
+    )
