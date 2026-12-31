@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
 )
+from baibai_engine.portfolio.holdings import valuation
 from baibai_engine.portfolio.ledger.drafts import (
     apply_draft,
     build_sell_execution_draft,
@@ -47,6 +48,159 @@ from baibai_web.sources.db_sources import (
 )
 
 NOW = datetime.fromisoformat("2026-09-07T18:00:00+09:00")
+
+
+@pytest.mark.parametrize(
+    ("receipt", "listing_state", "held_row", "expected"),
+    [
+        ("ok", "listed", "missing", None),
+        ("ok", "listed", "no-trade", "2026-09-04"),
+        ("ok", "listed", "close", "2026-09-07"),
+        ("ok", "listed", "split", None),
+        ("partial", "listed", "missing", "2026-09-04"),
+        ("unreceived", "listed", "missing", "2026-09-04"),
+        ("preclose", "listed", "missing", "2026-09-04"),
+        ("future", "listed", "missing", "2026-09-04"),
+        ("wrong-scope", "listed", "missing", "2026-09-04"),
+        ("ok", "unavailable", "missing", "2026-09-04"),
+        ("ok", "absent-issue", "missing", "2026-09-04"),
+        ("ok", "scheduled", "missing", "2026-09-04"),
+        ("ok", "stale", "missing", "2026-09-04"),
+        ("ok", "future-listing", "missing", "2026-09-04"),
+        ("ok", "future-listing-receipt", "missing", "2026-09-04"),
+        ("ok", "wrong-class", "missing", "2026-09-04"),
+    ],
+)
+def test_materialized_holding_distinguishes_a_missing_expected_row_from_no_trade(
+    holding_case, tmp_path, mocker, capsys, receipt, listing_state, held_row, expected
+):
+    db, market_fixture, ledger = holding_case
+    app, market = tmp_path / APPLICATION_DB_PATH, tmp_path / MARKET_DB_PATH
+    app.parent.mkdir(parents=True, exist_ok=True)
+    market.parent.mkdir(parents=True, exist_ok=True)
+    app.write_bytes(db.read_bytes())
+    market.write_bytes(market_fixture.read_bytes())
+    # The later full-day result has only another issue unless the held issue
+    # is explicitly emitted. The ledger had no trade on the new session.
+    seed_daily_bars(market, [("9999", "2026-09-07", 100.0, 1.0)])
+    if held_row != "missing":
+        seed_daily_bars(
+            market,
+            [
+                (
+                    "2331",
+                    "2026-09-07",
+                    1100 if held_row == "close" else None,
+                    0.5 if held_row == "split" else 1.0,
+                )
+            ],
+        )
+    with closing(sqlite3.connect(market)) as connection, connection:
+        add_source_coverage(
+            connection,
+            source="jquants_daily_bars",
+            coverage_key="native:2026-09-04",
+            min_date="2026-09-04",
+            max_date="2026-09-04",
+            fetched_at_utc="2026-09-04T08:00:00+00:00",
+        )
+        if receipt != "unreceived":
+            add_source_coverage(
+                connection,
+                source="jquants_daily_bars",
+                coverage_key="native:2026-09-07",
+                min_date="2026-09-04" if receipt == "wrong-scope" else "2026-09-07",
+                max_date="2026-09-07",
+                fetched_at_utc={
+                    "preclose": "2026-09-07T06:00:00+00:00",
+                    "future": "2026-09-07T10:00:00+00:00",
+                }.get(receipt, "2026-09-07T08:00:00+00:00"),
+                status="partial" if receipt == "partial" else "ok",
+                record_count=1 if held_row == "missing" else 2,
+            )
+        if held_row == "split":
+            connection.execute(
+                "UPDATE jquants_daily_bars SET ex_right_type='1' "
+                "WHERE ticker='2331' AND traded_at='2026-09-07'"
+            )
+    listing = None
+    if listing_state != "unavailable":
+        session = (
+            NOW.date() - timedelta(days=3)
+            if listing_state == "stale"
+            else NOW.date() + timedelta(days=1)
+            if listing_state == "future-listing"
+            else NOW.date()
+        )
+        code = (
+            "99990"
+            if listing_state == "absent-issue"
+            else "23311"
+            if listing_state == "wrong-class"
+            else "23310"
+        )
+        listing = CurrentListingMarket(
+            ListingSlice(
+                "JP",
+                session,
+                (
+                    ListingMasterRow(
+                        ("XTKS", code),
+                        "合成企業",
+                        "common_stock",
+                        "scheduled" if listing_state == "scheduled" else "listed",
+                        japan=JapanListingAttributes("011", "プライム", "サービス業"),
+                    ),
+                ),
+            ),
+            source="jquants-equities-master",
+            received_at=NOW + timedelta(minutes=1)
+            if listing_state == "future-listing-receipt"
+            else NOW,
+            received_count=1,
+        )
+    mocker.patch.object(dashboard, "datetime").now.return_value = NOW
+    before = app.read_bytes(), market.read_bytes()
+    output = tmp_path / "web-out"
+    listing_projection = mocker.spy(valuation, "read_current_jp_master")
+    export_read_models(tmp_path, output, current_jp_listing=listing)
+    payload = json.loads((output / "views/portfolio-dashboard.json").read_text())
+    holding = payload["holdings"][0]
+    mark = None if expected is None else 1000 if expected == "2026-09-04" else 1100
+    assert payload["ledger_error"] is None
+    assert payload["valuation_error"] is None
+    assert payload["ledger_as_of"] == ledger.as_of.isoformat()
+    assert payload["available_cash_yen"] == 10080500
+    assert holding["quantity"] == 200
+    assert holding["deployed_cost_yen"] == 203000
+    assert "quantity_unresolved" not in holding
+    assert holding["market_price_as_of"] == payload["valuation_as_of"] == expected
+    assert holding["market_value_yen"] == (None if mark is None else 200 * mark)
+    assert (app.read_bytes(), market.read_bytes()) == before
+    if held_row == "close":
+        assert listing_projection.call_count == 0
+    if receipt == "ok" and listing_state == "listed" and held_row == "missing":
+        # The CLI/no-listing read has no same-day listing witness.
+        mocker.patch.object(portfolio_cli, "MARKET_DB_PATH", market)
+        assert portfolio_cli.main(["ledger", "--db", str(app)], now=NOW) == 0
+        cli = yaml.safe_load(capsys.readouterr().out)
+        assert cli["holdings"][0]["market_value_yen"] == 200000
+        statements: list[str] = []
+        with closing(sqlite3.connect(market)) as connection:
+            connection.execute("BEGIN")
+            connection.set_trace_callback(statements.append)
+            snapshot = valuation.current_portfolio(
+                ledger, sqlite_path=market, now=NOW, connection=connection, listing=listing
+            )
+        assert snapshot.holdings[0].market_value_yen is None
+        assert (
+            sum(
+                "FROM source_coverage" in statement and "source='jquants_daily_bars'" in statement
+                for statement in statements
+            )
+            == 1
+        )
+        assert (app.read_bytes(), market.read_bytes()) == before
 
 
 @pytest.mark.parametrize(

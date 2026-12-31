@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     close_conflicts_with_jquants_row,
 )
 from baibai_engine.machine_analysis.observations.prices.sessions import (
+    PriceSessionAvailability,
     available_price_through,
     latest_eligible_close_date,
 )
@@ -59,6 +60,7 @@ def read_unadjusted_closes(
     tickers: tuple[str, ...],
     at: datetime,
     connection: sqlite3.Connection | None = None,
+    availability: PriceSessionAvailability | None = None,
 ) -> dict[str, UnadjustedCloseObservation]:
     """Read each ticker's latest stored row other than a no-trade observation.
 
@@ -66,7 +68,7 @@ def read_unadjusted_closes(
     no new price. Any other latest row still has to provide an unadjusted close
     consistent with its bounds and activity; malformed rows are not skipped.
     The holding reader separately checks share units and quote age. A supplied
-    connection belongs to the caller.
+    connection and availability belong to the same caller-pinned read.
     """
     if not tickers:
         return {}
@@ -83,7 +85,11 @@ def read_unadjusted_closes(
         version_row = conn.execute("PRAGMA user_version").fetchone()
         if version_row is None or int(version_row[0]) != SQLITE_SCHEMA_VERSION:
             raise SQLiteSchemaError("market quote requires the current market schema")
-        price_through = available_price_through(conn, through=latest_close_date, at=at).isoformat()
+        price_through = (
+            availability.available_through
+            if availability is not None
+            else available_price_through(conn, through=latest_close_date, at=at)
+        ).isoformat()
 
         quotes: dict[str, UnadjustedCloseObservation] = {}
         # Only the placeholder tuples are interpolated; all values are bound.
