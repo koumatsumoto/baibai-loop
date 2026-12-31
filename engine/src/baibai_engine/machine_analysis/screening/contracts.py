@@ -19,8 +19,8 @@ from baibai_engine.machine_analysis.screening.discovery_contract import (
     DiscoverySelection as DiscoverySelection,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
-from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
-from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+from baibai_engine.machine_analysis.screening.financial_discovery_contract import (
+    GrowthDiscovery,
     RecoveryInputGap,
     USOperatingRecovery,
     admits_financial_research,

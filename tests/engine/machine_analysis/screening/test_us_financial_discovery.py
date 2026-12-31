@@ -28,9 +28,11 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     observe_sec_issuer_financials,
     with_reported_year_end_quarter,
 )
+from baibai_engine.machine_analysis.screening.financial_discovery_contract import (
+    USOperatingRecovery,
+)
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USIssuerCapitalization,
-    USOperatingRecovery,
     USQuarterEndEquity,
     USTTMOperatingIncome,
     evaluate_us_financial_discovery,

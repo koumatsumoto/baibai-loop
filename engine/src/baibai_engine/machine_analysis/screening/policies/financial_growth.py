@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
@@ -22,14 +21,7 @@ from baibai_engine.machine_analysis.models.company_growth.reading import (
     metric_value,
     same_comparison_endpoints,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class GrowthDiscovery:
-    state: Literal["research_candidate", "input_unresolved", "not_selected"]
-    matched_paths: tuple[str, ...]
-    missing: tuple[str, ...]
-
+from baibai_engine.machine_analysis.screening.financial_discovery_contract import GrowthDiscovery
 
 type GrowthCheck = Literal["met", "not_met", "missing", "not_applicable"]
 _ROUTES = {

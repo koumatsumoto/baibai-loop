@@ -36,7 +36,7 @@ from baibai_engine.machine_analysis.screening.contracts import (
     USSelectionRow,
     USTechnicalPolicy,
 )
-from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
+from baibai_engine.machine_analysis.screening.financial_discovery_contract import GrowthDiscovery
 from baibai_engine.machine_analysis.screening.selection_query import (
     read_latest_publication_input,
     read_publication_headers,
