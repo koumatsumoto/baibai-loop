@@ -18,6 +18,13 @@ from typing import Annotated, Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.opportunities.collections import (
+    read_reviewed_collection,
+    read_serving_collection,
+    reviewed_instrument,
+    serving_generation,
+    valued_records,
+)
 from baibai_engine.opportunities.model import ReviewedOpportunity
 from baibai_engine.opportunities.public_view import OpportunityView
 from baibai_engine.opportunities.store import accept_revision, read_current
@@ -54,10 +61,6 @@ class _ShareClassRegistrationError(ValueError):
 class ServingStore(ObjectStore, CheckedObjectMetadataReader, Protocol): ...
 
 
-def _version(content: dict[str, object]) -> str:
-    return sha256(encode_json(content).encode()).hexdigest()
-
-
 def project_current(path: Path, market: Market, *, published_at: datetime) -> OpportunityView:
     """Only reviewed public views enter the projection. A missing source is not empty."""
     return _project(read_current(path, market), market, published_at=published_at)
@@ -77,13 +80,9 @@ def _project(
     if market not in ("JP", "US"):
         raise ValueError("a supported market is required")
     _require_reviewed_by(records, published_at)
-    items = [
-        record.public_view()
-        for record in records
-        if record.assessment.current_value_per_share is not None
-    ]
+    items = [record.public_view() for record in valued_records(records)]
     status: Literal["ready", "empty"] = "ready" if items else "empty"
-    generation = _version(
+    generation = serving_generation(
         {
             "schema_version": 1,
             "market": market,
@@ -112,21 +111,10 @@ def _source_key(market: Market) -> str:
 def _serving_version(before: SavedObject | None, market: Market) -> str:
     if before is None:
         return "absent"
-    stored = json.loads(before.payload)
-    if (
-        not isinstance(stored, dict)
-        or stored.get("schema_version") != 1
-        or stored.get("market") != market
-    ):
-        raise LakePublishError("invalid opportunity serving object")
-    generation, stamp = stored.pop("generation", None), stored.pop("published_at", None)
-    if (
-        not isinstance(stamp, str)
-        or datetime.fromisoformat(stamp).utcoffset() is None
-        or generation != _version(stored)
-    ):
-        raise LakePublishError("invalid opportunity serving generation")
-    return str(generation)
+    try:
+        return read_serving_collection(before.payload, market).generation
+    except ValueError:
+        raise LakePublishError("invalid opportunity serving object") from None
 
 
 def _write(store: ServingStore, key: str, payload: bytes, before: SavedObject | None) -> None:
@@ -152,25 +140,11 @@ def _publish_view(
     return generation
 
 
-def _instrument(row: ReviewedOpportunity) -> tuple[str, str]:
-    return row.assessment.ticker, row.assessment.share_class
-
-
 def _records(saved: SavedObject, market: Market) -> tuple[ReviewedOpportunity, ...]:
-    obj = json.loads(saved.payload)
-    if (
-        not isinstance(obj, dict)
-        or obj.get("schema_version") != 1
-        or obj.get("market") != market
-        or not isinstance(rows := obj.get("records"), list)
-        or not rows
-    ):
-        raise LakePublishError("invalid reviewed opportunity source")
-    records = tuple(ReviewedOpportunity.model_validate(row) for row in rows)
-    keys = [_instrument(record) for record in records]
-    if any(r.assessment.market != market for r in records) or keys != sorted(set(keys)):
-        raise LakePublishError("invalid reviewed source membership")
-    return records
+    try:
+        return read_reviewed_collection(saved.payload, market)
+    except ValueError:
+        raise LakePublishError("invalid reviewed opportunity source") from None
 
 
 def stage_reviewed(
@@ -188,16 +162,16 @@ def stage_reviewed(
     incoming = read_current(path, market)
     if not incoming:
         raise ValueError("no reviewed findings for this market")
-    if allow_new_share_classes - {_instrument(row) for row in incoming}:
+    if allow_new_share_classes - {reviewed_instrument(row) for row in incoming}:
         raise _ShareClassRegistrationError("allowed share class does not match an incoming finding")
     key = _source_key(market)
     before = read_private(private, key, max_bytes=_MAX_BYTES)
-    current = {_instrument(r): r for r in _records(before, market)} if before else {}
+    current = {reviewed_instrument(r): r for r in _records(before, market)} if before else {}
     prior_classes: dict[str, set[str]] = {}
     for ticker, share_class in current:
         prior_classes.setdefault(ticker, set()).add(share_class)
     for row in incoming:
-        instrument = _instrument(row)
+        instrument = reviewed_instrument(row)
         ticker, share_class = instrument
         known_classes = prior_classes.get(ticker)
         if (
@@ -353,7 +327,7 @@ def bind_verified_edition(
     """Reproduce the authenticated wire body from the exact staged signed source."""
     if sha256(source_payload).hexdigest() != source_sha256:
         raise ValueError("verified opportunity source SHA differs")
-    rows = _records(SavedObject(source_payload, ""), market)
+    rows = read_reviewed_collection(source_payload, market)
     # The stage owner emitted these canonical signed envelopes; do not normalize a
     # different source into a plausible replacement for its pinned bytes.
     canonical_source = encode_json(
@@ -373,7 +347,7 @@ def bind_verified_edition(
     if receipt.model_dump(mode="json") != receipt_value or receipt.market != market:
         raise ValueError("invalid authenticated verification receipt")
     view = _project(rows, market, published_at=_clock(receipt.collection_published_at))
-    valued = tuple(row for row in rows if row.assessment.current_value_per_share is not None)
+    valued = valued_records(rows)
     ids = tuple(row.assessment_id for row in valued)
     if (
         len(set(ids)) != len(ids)
@@ -467,7 +441,7 @@ def read_verified_assessments(
     if assessment_ids is None:
         # The full delivered cohort can reproduce the same current projection
         # without requiring another serving read or reconstructing hidden rows.
-        keys = tuple(_instrument(row) for row in result)
+        keys = tuple(reviewed_instrument(row) for row in result)
         view = _project(
             result,
             edition.receipt.market,
