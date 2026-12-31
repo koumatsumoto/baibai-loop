@@ -610,6 +610,90 @@ def test_detected_recut_of_a_comparative_period_never_mixes_annual_bases(annual_
     assert res.equity.amount_usd == Decimal(80)
 
 
+@pytest.mark.parametrize(
+    ("variant", "withheld"),
+    [
+        ("exact_recut", True),
+        ("same_revenue", False),
+        ("different_revenue_concept", False),
+        ("missing_discontinued", False),
+        ("different_total", False),
+        ("same_continuing", False),
+        ("revenue_conflict", False),
+        ("different_currency", False),
+        ("wrong_period", False),
+        ("complete_income_bridge", False),
+    ],
+)
+def test_exact_continuing_discontinued_reallocation_without_ytd_operating_bridge(variant, withheld):
+    # HON 2026-Q3: a reduced synthetic receipt with the exact reported values
+    # observed in the prior 10-K and latest 10-Q (USD millions).
+    q, annual, cutoff = _calendar_interim_packet(
+        "Q3", date(2026, 9, 30), date(2025, 9, 30), (8127, 2991, 2563, 1062, 866)
+    )
+    revenue = "RevenueFromContractWithCustomerExcludingAssessedTax"
+    continuing = (
+        "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
+    )
+    discontinued = "IncomeLossFromDiscontinuedOperationsNetOfTax"
+
+    def report_recut(gaap):
+        for tag, old, new in (
+            (revenue, 9437, 4929),
+            (continuing, 1895, 954),
+            (discontinued, -36, 905),
+        ):
+            gaap[tag] = {
+                "units": {
+                    "USD": [
+                        _amount(old, filing=annual.filing, period=q.prior_quarter),
+                        _amount(new, filing=q.filing, period=q.prior_quarter),
+                    ]
+                }
+            }
+        revenues = gaap[revenue]["units"]["USD"]
+        revenues.append(_amount(4994, filing=q.filing, period=q.current_quarter))
+        discontinued_rows = gaap[discontinued]["units"]["USD"]
+        continuing_rows = gaap[continuing]["units"]["USD"]
+        if variant == "same_revenue":
+            revenues[1]["val"] = 9437
+        elif variant == "different_revenue_concept":
+            gaap["Revenues"] = {"units": {"USD": [revenues.pop(1)]}}
+        elif variant == "missing_discontinued":
+            discontinued_rows.pop(1)
+        elif variant == "different_total":
+            discontinued_rows[1]["val"] = 900
+        elif variant == "same_continuing":
+            continuing_rows[1]["val"] = 1895
+            discontinued_rows[1]["val"] = -36
+        elif variant == "revenue_conflict":
+            revenues.append(dict(revenues[0], val=9438))
+        elif variant == "different_currency":
+            gaap[discontinued]["units"]["EUR"] = [discontinued_rows.pop(1)]
+        elif variant == "wrong_period":
+            discontinued_rows[1]["start"] = q.prior_fiscal_start.isoformat()
+        elif variant == "complete_income_bridge":
+            gaap["OperatingIncomeLoss"]["units"]["USD"].append(
+                _amount(
+                    2563,
+                    filing=annual.filing,
+                    period=SecReportedDuration(q.prior_fiscal_start, q.prior_quarter.end),
+                )
+            )
+
+    q, annual = _edit(q, annual, report_recut)
+    result = observe_sec_financial_operands(q, annual, expected_cik=_CIK, cutoff=cutoff)
+    if withheld:
+        assert result.ttm_operating_income == "incomparable_periods"
+    else:
+        assert result.ttm_operating_income.amount_usd == Decimal(8555)
+    assert result.equity.amount_usd == Decimal(80)
+    # Reported current and comparative quarters and the original annual amount remain facts.
+    rows = q.observe(issuer_cik=_CIK, cutoff=cutoff)
+    op = next(row for row in rows if row.metric == "operating_income")
+    assert (op.current.amount, op.prior.amount) == (1062, 866)
+
+
 def test_mixed_ytd_periods_fiscal_gap_and_capture_vintages_are_not_ttm():
     q, annual, cutoff = _packet(cadence="53")
     res = observe_sec_financial_operands(
