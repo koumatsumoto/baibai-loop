@@ -25,10 +25,11 @@ from baibai_engine.portfolio.holdings.valuation import current_portfolio
 from baibai_engine.portfolio.ledger.drafts import apply_draft, build_sell_execution_draft
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
+from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key, release_manifest_key
 from baibai_engine.storage.snapshots.models import NativeL1SourceRef, canonical_lake_model_bytes
-from baibai_engine.storage.snapshots.objects import LakeObjectCache, open_lake
+from baibai_engine.storage.snapshots.objects import LakeObjectCache, LakeObjectRejected, open_lake
 from baibai_engine.storage.snapshots.reader import partition_period, resolve_current_release
 from baibai_engine.storage.snapshots.release import LakeReleasePointer, create_release
 from baibai_engine.storage.snapshots.sources import sha256_file
@@ -416,7 +417,19 @@ def test_current_operation_reuses_dashboard_and_failure_boundary(
 
 
 @pytest.mark.parametrize(
-    "mode", ["fixed", "missing_body", "store_init", "bad_listing", "blocked_output"]
+    "mode",
+    [
+        "fixed",
+        "missing_body",
+        "store_init",
+        "bad_listing",
+        "blocked_output",
+        "market_rejected_403",
+        "market_rejected_429",
+        "market_stopped",
+        "lake_rejected",
+        "store_stopped",
+    ],
 )
 def test_materialize_current_cli_uses_private_scope_and_keeps_status(
     portfolio_lake, tmp_path, monkeypatch, mocker, mode, caplog
@@ -447,16 +460,37 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
         side_effect=lambda cache, *, objects, bucket: original(cache, objects=objects, bucket=None),
     )
 
+    rejected_source = mocker.Mock() if mode == "lake_rejected" else None
+    if rejected_source is not None:
+        rejected_source.read_bytes.side_effect = LakeObjectRejected("synthetic")
+
     @contextmanager
     def source(*, mirror, bucket):
+        if rejected_source is not None:
+            yield rejected_source
+            return
         with open_lake(mirror=mirror, bucket=None) as (_, cache):
             yield cache.source
 
     if mode == "store_init":
         mocker.patch.object(portfolio_current, "Boto3R2Store", side_effect=OSError("synthetic"))
+    elif mode == "store_stopped":
+        mocker.patch.object(
+            portfolio_current,
+            "Boto3R2Store",
+            side_effect=R2OperationStopped("synthetic", http_status=403),
+        )
     else:
         mocker.patch.object(portfolio_current, "Boto3R2Store", return_value=store)
     mocker.patch.object(portfolio_current, "open_lake_source", source)
+    rejected_download = None
+    if mode in {"market_rejected_403", "market_rejected_429", "market_stopped"}:
+        error = (
+            R2OperationStopped("synthetic", http_status=403)
+            if mode == "market_stopped"
+            else R2Error("synthetic", http_status=int(mode.rsplit("_", 1)[1]))
+        )
+        rejected_download = mocker.patch.object(store, "download_file", side_effect=error)
     root = tmp_path / "application"
     (root / "engine/src/baibai_engine").mkdir(parents=True)
     (root / "pyproject.toml").write_text("")
@@ -496,9 +530,18 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
     )
     assert (
         code
-        == {"fixed": 0, "missing_body": 3, "store_init": 3, "bad_listing": 1, "blocked_output": 1}[
-            mode
-        ]
+        == {
+            "fixed": 0,
+            "missing_body": 3,
+            "store_init": 3,
+            "bad_listing": 1,
+            "blocked_output": 1,
+            "market_rejected_403": 1,
+            "market_rejected_429": 1,
+            "market_stopped": 1,
+            "lake_rejected": 1,
+            "store_stopped": 1,
+        }[mode]
     )
     generated = output / "views/portfolio-dashboard.json"
     if code in (0, 3):
@@ -516,6 +559,16 @@ def test_materialize_current_cli_uses_private_scope_and_keeps_status(
             assert data["executions"][0]["purchase_lots"] == []
     else:
         assert not generated.exists()
+    if rejected_download is not None:
+        assert rejected_download.call_count == 1
+    if rejected_source is not None:
+        assert rejected_source.read_bytes.call_count == 1
+    if mode.startswith("market_rejected_") or mode in {
+        "market_stopped",
+        "lake_rejected",
+        "store_stopped",
+    }:
+        assert LISTING_MASTER_CURRENT_KEY not in store.get_keys
     assert "synthetic stale Market" not in caplog.text
     assert str(root) not in caplog.text
     assert before == (app.read_bytes(), market.read_bytes(), store.values)
