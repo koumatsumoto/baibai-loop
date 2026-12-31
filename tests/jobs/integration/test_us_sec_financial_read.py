@@ -90,8 +90,24 @@ def quarter_registrant_name():
 
 
 @pytest.fixture
+def quarter_operating_subtotal():
+    return False
+
+
+@pytest.fixture
+def prior_cover_scope():
+    return None
+
+
+@pytest.fixture
 def originals(
-    target, annual_columns, quarter_cover_title, quarter_parent_equity, quarter_registrant_name
+    target,
+    annual_columns,
+    quarter_cover_title,
+    quarter_parent_equity,
+    quarter_registrant_name,
+    quarter_operating_subtotal,
+    prior_cover_scope,
 ):
     annual_prior_start, parent_equity = annual_columns
     store = _Store()
@@ -208,7 +224,18 @@ def originals(
     cover_rows = cover._row(quarter_cover_title, symbol="GOOG", venue="Nasdaq")
     if quarter_registrant_name is not None:
         cover_rows += cover._registrant_row(quarter_registrant_name, ref="a")
-    cover_body = cover._capture(cover_rows, contexts=cover._context(cik=cik)).body
+    cover_capture = cover._capture(cover_rows, contexts=cover._context(cik=cik))
+    if quarter_operating_subtotal:
+        cover_capture = cover.subtotal_capture(
+            cover_capture,
+            (
+                ("q-current", cik, periodic.current_quarter.start, periodic.report_end, 30),
+                ("q-prior", cik, periodic.prior_quarter.start, periodic.prior_quarter.end, 20),
+                ("y-current", cik, periodic.current_fiscal_start, periodic.report_end, 90),
+                ("y-prior", cik, periodic.prior_fiscal_start, periodic.prior_quarter.end, 70),
+            ),
+        )
+    cover_body = cover_capture.body
 
     def html_ref(url, raw, captured_at):
         ref = SecRawReceipt(
@@ -227,6 +254,23 @@ def originals(
         str(periodic.report_end).encode(), str(annual_end).encode()
     )
     annual_index = html_ref(sec_filing_index_url(cik, annual_accession), annual_body, stamp)
+    annual_cover = None
+    if prior_cover_scope is not None:
+        annual_front = cover._capture(
+            cover._row("Common Stock", symbol="GOOG", venue="Nasdaq"),
+            contexts=cover._context(cik=cik),
+        )
+        if prior_cover_scope:
+            columns = (
+                ("fy-current", cik, date(2025, 1, 1), annual_end, 120),
+                ("fy-prior", cik, annual_prior_start, date(2024, 12, 31), 110),
+            )
+            annual_front = cover.subtotal_capture(
+                annual_front,
+                columns[1:] if prior_cover_scope == "comparison_only" else columns,
+            )
+        annual_url = annual_index.url.rsplit("/", 1)[0] + "/example-10k.htm"
+        annual_cover = html_ref(annual_url, annual_front.body, stamp + timedelta(seconds=3))
     primary_url = index_url.rsplit("/", 1)[0] + "/" + document
     front_page = html_ref(primary_url, cover_body, stamp + timedelta(seconds=2))
     points = SecIssuerReceipts(
@@ -234,7 +278,7 @@ def originals(
         companyfacts=facts_ref,
         filings={
             accession: SecFilingReceipts(index=index, cover=front_page),
-            annual_accession: SecFilingReceipts(index=annual_index),
+            annual_accession: SecFilingReceipts(index=annual_index, cover=annual_cover),
         },
     )
     write_sec_intake_current(
@@ -313,6 +357,89 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
     assert result.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
     assert parse.call_count == parsed.call_count == 1
+
+
+@pytest.mark.parametrize("quarter_operating_subtotal", [True])
+def test_native_explicit_pre_gna_subtotal_replaces_no_other_facts(target, originals, monkeypatch):
+    store, period, _, cutoff = originals
+    with monkeypatch.context() as old:
+        old.setattr(reader, "_NATIVE_REPLAY_SUFFIX", ":recipe:native-fiscal-v50")
+        old.setattr(sec_filing_cover, "_pre_gna_operating_periods", lambda *_: frozenset())
+        before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
+    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=before.reference
+    )
+    assert after is not None
+    assert parse.call_count == 1
+    assert before.reference.partition(":recipe:")[0] == after.reference.partition(":recipe:")[0]
+    left = before.sec.by_issuer[sec._CIK]
+    right = after.sec.by_issuer[sec._CIK]
+    assert left.periodic_accession == right.periodic_accession == period.filing.accession
+    assert isinstance(left.periodic, tuple)
+    assert isinstance(right.periodic, tuple)
+    for a, b in zip(left.periodic, right.periodic, strict=True):
+        if a.metric == "operating_income":
+            assert a.current.amount == 30
+            assert a.prior.amount == 20
+            assert b == replace(a, current="no_fact_for_scope", prior="no_fact_for_scope")
+        else:
+            assert a == b
+    assert left.reported_balance_facts == right.reported_balance_facts
+    assert left.preceding_annual_cash == right.preceding_annual_cash
+    a = before.operands_by_instrument["us:alpaca:class-c"]
+    b = after.operands_by_instrument["us:alpaca:class-c"]
+    assert a.annual.amount_usd == 140
+    assert b == replace(a, annual=None, reference=b.reference)
+    old_projection, new_projection = (
+        project_us_listing_financials(
+            "us:alpaca:class-c",
+            ("XNAS", "GOOG"),
+            price_session=target.price_session,
+            price_ready=False,
+            cutoff=cutoff,
+            sec=result.sec,
+            operands_by_instrument=result.operands_by_instrument,
+        )
+        for result in (before, after)
+    )
+    assert "profit_growth" in old_projection.discovery.growth.matched_paths
+    assert not new_projection.discovery.admits_research
+
+
+@pytest.mark.parametrize("prior_cover_scope", [False, "comparison_only", True])
+def test_native_reuses_only_already_received_prior_primary_scope(
+    target, originals, prior_cover_scope, monkeypatch
+):
+    store, _, current_cover, cutoff = originals
+    instrument = "us:alpaca:class-c"
+    prior_received_at = current_cover.received_at + timedelta(seconds=1)
+    before = read_fixed_us_sec_financial(
+        store, target, cutoff=prior_received_at - timedelta(microseconds=1), previous_reference=None
+    )
+    assert before is not None
+    a = before.operands_by_instrument[instrument]
+    assert a.annual.amount_usd == 140
+    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
+    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=before.reference
+    )
+    assert after is not None
+    b = after.operands_by_instrument[instrument]
+    excludes_ttm = prior_cover_scope is True
+    # Same current quarter, cash, shares and equity; a distinct prior original is
+    # parsed only if the explicit scope marker can be present, never fetched anew.
+    assert after.sec.by_issuer[sec._CIK] == before.sec.by_issuer[sec._CIK]
+    assert b == replace(
+        a,
+        reference=b.reference,
+        annual=None if excludes_ttm else a.annual,
+        available_at=prior_received_at if excludes_ttm else a.available_at,
+    )
+    assert parse.call_count == 1 + int(bool(prior_cover_scope))
 
 
 def test_latest_period_needs_its_own_matching_public_index(target, originals):
@@ -411,7 +538,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v50"
+    assert result.reference == bundle + ":recipe:native-fiscal-v51"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -464,7 +591,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     )
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v50"
+    assert result.reference == bundle + ":recipe:native-fiscal-v51"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -2007,7 +2134,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     )
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v50"
+    assert after.reference == bundle + ":recipe:native-fiscal-v51"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2144,7 +2271,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v50")
+    assert result.reference.endswith(":recipe:native-fiscal-v51")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
