@@ -196,6 +196,130 @@ def test_wrong_scope_period_number_or_annual_currency_anchor_is_not_replaced(bef
     assert _read(exhibit_body=_EXHIBIT.replace(before, after)) is None
 
 
+@pytest.mark.parametrize(
+    ("metric", "before", "after"),
+    [
+        ("revenue", b"15,179,047", b"12,179,047"),
+        ("revenue", b"11,019,707", b"10,019,707"),
+        ("income", b"5,858,189", b"2,000,000"),
+        ("income", b"2,932,496", b"(2,932,496)"),
+    ],
+)
+def test_explicit_usd_cannot_hide_incompatible_reported_annual_pair(metric, before, after):
+    # Synthetic conflict in a four-column statement; the original ADI receipt is normal.
+    body = _EXHIBIT.replace(b"In thousands,", b"In thousands of USD,").replace(before, after)
+    assert _adi_candidate(body)
+    assert _read(exhibit_body=body) is None
+    expected_key = (
+        "expected_annual_revenue_usd"
+        if metric == "revenue"
+        else "expected_annual_operating_income_usd"
+    )
+    other_key = (
+        "expected_annual_operating_income_usd"
+        if metric == "revenue"
+        else "expected_annual_revenue_usd"
+    )
+    assert _read(exhibit_body=body, **{other_key: None}) is None
+    # The missing annual metric is not a contradictory observation.
+    assert _read(exhibit_body=body, **{expected_key: None}) is not None
+
+
+@pytest.mark.parametrize("delta", [-501, -500, -499, 0, 499, 500, 501])
+def test_explicit_usd_thousand_column_rounding_is_not_an_annual_conflict(delta):
+    body = _EXHIBIT.replace(b"In thousands,", b"In thousands of USD,")
+    expected = (_REVENUE_USD[0] + delta, _REVENUE_USD[1])
+    assert _adi_candidate(body)
+    value = _read(exhibit_body=body, expected_annual_revenue_usd=expected)
+    assert (value is not None) == (abs(delta) <= 500)
+    # Without stated USD, the existing exact annual currency anchor is unchanged.
+    assert (_read(expected_annual_revenue_usd=expected) is not None) == (delta == 0)
+
+
+@pytest.mark.parametrize("delta", [-500_001, -500_000, 0, 500_000, 500_001])
+def test_explicit_usd_million_column_rounding_keeps_only_compatible_annuals(delta):
+    body = _EXHIBIT.replace(b"In thousands,", b"In millions of USD,")
+    for before, after in (
+        (b"4,373,420", b"4,373"),
+        (b"3,076,117", b"3,076"),
+        (b"15,179,047", b"15,179"),
+        (b"11,019,707", b"11,020"),
+        (b"1,868,514", b"1,869"),
+        (b"945,212", b"945"),
+        (b"5,858,189", b"5,858"),
+        (b"2,932,496", b"2,932"),
+    ):
+        body = body.replace(before, after)
+    value = _read(
+        exhibit_body=body,
+        expected_annual_revenue_usd=(15_179_000_000, 11_020_000_000),
+        expected_annual_operating_income_usd=(5_858_000_000, 2_932_000_000 + delta),
+    )
+    assert _adi_candidate(body)
+    assert (value is not None) == (abs(delta) <= 500_000)
+
+
+def test_explicit_usd_unavailable_annual_pairs_are_not_conflicting():
+    body = _EXHIBIT.replace(b"In thousands,", b"In thousands of USD,")
+    value = _read(
+        exhibit_body=body,
+        expected_annual_revenue_usd=None,
+        expected_annual_operating_income_usd=None,
+    )
+    assert _adi_candidate(body)
+    assert value is not None
+    assert value == replace(
+        _read(),
+        exhibit_sha256=value.exhibit_sha256,
+        exhibit_receipt_id=value.exhibit_receipt_id,
+    )
+    assert (
+        _read(
+            expected_annual_revenue_usd=None,
+            expected_annual_operating_income_usd=None,
+        )
+        is None
+    )
+
+
+def test_explicit_usd_without_annual_columns_does_not_invent_annual_conflict():
+    body = (
+        b"<html><body><p>CONSOLIDATED STATEMENTS OF INCOME</p><p>(In thousands of USD)</p>"
+        b"<table><tr><td>Three Months Ended</td></tr>"
+        b"<tr><td>Oct. 31, 2026</td><td>Nov. 1, 2025</td></tr>"
+        b"<tr><td>Revenue</td><td>$4,373,420</td><td>$3,076,117</td></tr>"
+        b"<tr><td>Operating income</td><td>1,868,514</td><td>945,212</td></tr>"
+        b"</table></body></html>"
+    )
+    assert _adi_candidate(body)
+    value = _read(exhibit_body=body, expected_annual_revenue_usd=(1, 2))
+    assert value is not None
+    assert value == replace(
+        _read(),
+        exhibit_sha256=value.exhibit_sha256,
+        exhibit_receipt_id=value.exhibit_receipt_id,
+    )
+    assert (
+        _read(
+            exhibit_body=body,
+            expected_annual_revenue_usd=None,
+            expected_annual_operating_income_usd=None,
+        )
+        == value
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_annual_conflict_cannot_select_one_of_two_statements(reverse):
+    normal = _EXHIBIT.replace(b"In thousands,", b"In thousands of USD,")
+    conflict = normal.replace(b"15,179,047", b"12,179,047").replace(b"1,868,514", b"500,000")
+    first, second = (conflict, normal) if reverse else (normal, conflict)
+    combined = _with_second_statement(first, second)
+    assert _read(exhibit_body=normal) is not None
+    assert not _adi_candidate(combined)
+    assert _read(exhibit_body=combined) is None
+
+
 def _adi_candidate(body):
     _, exhibit = _documents(exhibit_body=body)
     return is_sec_year_end_exhibit_candidate(
@@ -250,6 +374,46 @@ def test_nonconsolidated_statement_does_not_compete_with_consolidated(heading):
             exhibit_sha256=value.exhibit_sha256,
             exhibit_receipt_id=value.exhibit_receipt_id,
         )
+
+
+@pytest.mark.parametrize("dash", ["-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015"])
+@pytest.mark.parametrize("fragmented", [False, True])
+@pytest.mark.parametrize("position", ["prefix", "suffix", "both"])
+def test_non_gaap_heading_variants_never_compete_with_gaap(dash, fragmented, position):
+    # Synthetic variants of the ADI excerpt, not a claim of actual non-GAAP publication.
+    qualifier = (
+        f"<span>NON</span><span>{dash}</span><span>GAAP</span>" if fragmented else f"NON{dash}GAAP"
+    ).encode()
+    base = b"CONSOLIDATED STATEMENTS OF INCOME"
+    heading = qualifier + b" " + base if position in ("prefix", "both") else base
+    if position in ("suffix", "both"):
+        heading += b"</p><p>(" + qualifier + b")"
+    non_gaap = _EXHIBIT.replace(base, heading).replace(b"1,868,514", b"500,000")
+    assert (_adi_candidate(non_gaap), _read(exhibit_body=non_gaap)) == (False, None)
+
+    original = _read()
+    assert original is not None
+    for body in (
+        _with_second_statement(_EXHIBIT, non_gaap),
+        _with_second_statement(non_gaap, _EXHIBIT),
+    ):
+        assert _adi_candidate(body)
+        value = _read(exhibit_body=body)
+        assert value is not None
+        assert value == replace(
+            original,
+            exhibit_sha256=value.exhibit_sha256,
+            exhibit_receipt_id=value.exhibit_receipt_id,
+        )
+
+
+def test_non_gaap_prose_before_consolidated_heading_does_not_disqualify():
+    body = _EXHIBIT.replace(
+        b"<p>CONSOLIDATED STATEMENTS OF INCOME</p>",
+        "<p>NON‑GAAP disclosure.</p><p>CONSOLIDATED STATEMENTS OF INCOME</p>".encode(),
+    )
+    assert _adi_candidate(body)
+    assert _read(exhibit_body=body) is not None
 
 
 def test_explicit_consolidated_heading_keeps_local_scope_and_rejects_two_eligible_tables():

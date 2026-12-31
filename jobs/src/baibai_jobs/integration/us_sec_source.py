@@ -92,7 +92,6 @@ from baibai_engine.storage.objects.r2 import (
     VerifiedObjectMetadataReader,
 )
 from baibai_jobs.integration.us_sec_daily import (
-    USSecDailyTarget,
     USSecIdentityStatus,
     USSecIdentityTarget,
     latest_periodic_accession,
@@ -1208,24 +1207,6 @@ class USSecDailySource:
             if scanned_through is None and days:
                 return
 
-    def queue_periodic_filings(
-        self,
-        target: USSecDailyTarget,
-        *,
-        deadline: datetime,
-        max_filings: int,
-        expected_index_days: Sequence[date] | None = None,
-    ) -> tuple[SavedSecIntakeCurrent | None, USSecIntakePlan]:
-        """Discover native dates without acquiring issuer documents (replay/test boundary)."""
-        result = self._run_periodics(
-            target,
-            deadline=deadline,
-            max_filings=max_filings,
-            expected_index_days=expected_index_days,
-            acquire_originals=False,
-        )
-        return result.checkpoint, result.plan
-
     def advance_periodic_filings(
         self,
         target: USSecIdentityTarget,
@@ -1236,36 +1217,11 @@ class USSecDailySource:
         exact_listing: bool = False,
     ) -> USSecFilingsAdvance:
         """Advance the stored SEC cursor and attempt one bounded group of pending originals."""
-        return self._run_periodics(
-            target,
-            deadline=deadline,
-            max_filings=max_filings,
-            expected_index_days=None,
-            acquire_originals=True,
-            research_listing=research_listing,
-            exact_listing=exact_listing,
-        )
-
-    def _run_periodics(
-        self,
-        target: USSecIdentityTarget,
-        *,
-        deadline: datetime,
-        max_filings: int,
-        expected_index_days: Sequence[date] | None,
-        acquire_originals: bool,
-        research_listing: tuple[str, str] | None = None,
-        exact_listing: bool = False,
-    ) -> USSecFilingsAdvance:
         # The day plan belongs to the EDGAR service, not the exchange's trading calendar.
         # Do not treat an unpublished, missing or failed expected index as an empty day.
         checked = self._clock()
         if checked.utcoffset() is None or deadline.utcoffset() is None:
             raise ValueError("SEC intake clocks must be timezone-aware")
-        if expected_index_days is not None and any(
-            day >= checked.astimezone(_NY).date() for day in expected_index_days
-        ):
-            raise ValueError("do not start an open EDGAR index day")
         if type(max_filings) is not int or max_filings < 0:
             raise ValueError("SEC intake requires a nonnegative filing limit")
         store = self.store_within(deadline)
@@ -1279,8 +1235,6 @@ class USSecDailySource:
                 started=checked,
                 deadline=deadline,
                 max_filings=max_filings,
-                expected_index_days=expected_index_days,
-                acquire_originals=acquire_originals,
                 research_listing=research_listing,
                 exact_listing=exact_listing,
             )
@@ -1426,8 +1380,6 @@ class USSecDailySource:
         started: datetime,
         deadline: datetime,
         max_filings: int,
-        expected_index_days: Sequence[date] | None,
-        acquire_originals: bool,
         research_listing: tuple[str, str] | None,
         exact_listing: bool,
     ) -> USSecFilingsAdvance:
@@ -1472,7 +1424,7 @@ class USSecDailySource:
         research_key = None
         observed = None
         named_rows = None
-        if acquire_originals and research_listing is not None:
+        if research_listing is not None:
             selection = self._named_latest_filing(
                 research_listing,
                 directory,
@@ -1507,19 +1459,14 @@ class USSecDailySource:
                     research_latest="already_saved" if supplemented == previous else "ready",
                 )
             # Named intake changes the one request, not the checkpoint, writer or normal replay.
-            max_filings, expected_index_days = 1, ()
-        if scope is not None:
-            index_days: Iterable[date | USSecIndexDiscoveryStatus] = (
-                self._discover_index_days(
-                    transport,
-                    started=started,
-                    deadline=deadline,
-                    scanned_through=checkpoint.scanned_through,
-                )
-                if expected_index_days is None
-                else iter(sorted(set(expected_index_days)))
-            )
-            for day in index_days:
+            max_filings = 1
+        elif scope is not None:
+            for day in self._discover_index_days(
+                transport,
+                started=started,
+                deadline=deadline,
+                scanned_through=checkpoint.scanned_through,
+            ):
                 if isinstance(day, str):
                     discovery_status = day
                     break
@@ -1568,7 +1515,7 @@ class USSecDailySource:
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
         companyfacts_no_matching_row: set[SecPeriodicAccession] = set()
         additional: list[SecPeriodicAccession] = []
-        if acquire_originals and scope is not None and proof is not None:
+        if scope is not None and proof is not None:
             # Both kinds of work use the same existing limit. An empty first
             # inspection applies only to the old original; a changed, newer
             # retained identity receipt can re-enter without discarding any filings

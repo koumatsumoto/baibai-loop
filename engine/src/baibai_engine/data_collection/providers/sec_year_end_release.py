@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
-from re import fullmatch, search
+from re import fullmatch, search, sub
 from urllib.parse import urljoin
 
 from baibai_engine.data_collection.providers.sec_edgar import (
@@ -294,6 +294,12 @@ def _footnoted_sales_row(
     return total
 
 
+@dataclass(frozen=True, slots=True)
+class _ReportedComparison:
+    quarter: tuple[int, int, int, int]
+    annual_incompatible: bool
+
+
 def _reported_comparison(
     table: _Table,
     *,
@@ -302,7 +308,7 @@ def _reported_comparison(
     expected_revenue_usd: tuple[int, int] | None,
     expected_operating_income_usd: tuple[int, int] | None,
     require_usd: bool,
-) -> tuple[int, int, int, int] | None:
+) -> _ReportedComparison | None:
     rows = table.rows
     if len(rows) < 4:
         return None
@@ -359,7 +365,9 @@ def _reported_comparison(
     else:
         statement_title = _INCOME_TITLE
         revenue_labels = {"revenue", "net sales"}
-    prefix, income_title, title = title.lower().rpartition(statement_title)
+    # Normalize only the heading probe; adjacent scope guards still decide.
+    title = sub(r"\bnon\s*[-\u2010-\u2015]\s*gaap\b", "non-gaap", title.lower())
+    prefix, income_title, title = title.rpartition(statement_title)
     excluded = ("non-gaap", "non gaap", "adjusted", "segment")
     if not income_title:
         return None
@@ -413,7 +421,25 @@ def _reported_comparison(
     )
     if require_usd and not (tied_to_annual_usd or (explicit_usd and not operations_layout)):
         return None
-    return revenue[0], revenue[1], profit[0], profit[1]
+    # Explicit currency does not reconcile a known, incompatible audited annual
+    # column. Keep a potentially rounded difference within half the display unit.
+    annual_incompatible = (
+        len(ends) == 4
+        and explicit_usd
+        and not operations_layout
+        and any(
+            expected is not None
+            and any(
+                2 * abs(reported - actual) > units[0]
+                for reported, actual in zip(column[2:], expected, strict=True)
+            )
+            for column, expected in (
+                (revenue, expected_revenue_usd),
+                (profit, expected_operating_income_usd),
+            )
+        )
+    )
+    return _ReportedComparison((revenue[0], revenue[1], profit[0], profit[1]), annual_incompatible)
 
 
 def read_sec_year_end_release(
@@ -497,7 +523,9 @@ def _read_exhibit_comparison(
         )
         is not None
     ]
-    return pairs[0] if len(pairs) == 1 else None
+    # Do not promote the other table by discarding a known incompatible
+    # annual comparison before deciding whether the exhibit is unambiguous.
+    return pairs[0].quarter if len(pairs) == 1 and not pairs[0].annual_incompatible else None
 
 
 def is_sec_year_end_exhibit_candidate(

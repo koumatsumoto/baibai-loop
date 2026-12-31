@@ -1620,10 +1620,11 @@ def test_blocked_submissions_refresh_does_not_count_its_filings_as_attempted(tar
     store = _Store()
     deadline = target.price_close_at
     respond = _ExpectedArchive.request
+    delay = False
 
     def slow_directory(archive, request):
         result = respond(archive, request)
-        if str(request.url) == _QUARTER.directory_url:
+        if delay and str(request.url) == _QUARTER.directory_url:
             archive.clock = deadline - timedelta(seconds=30)
         return result
 
@@ -1631,10 +1632,11 @@ def test_blocked_submissions_refresh_does_not_count_its_filings_as_attempted(tar
         active.setattr(_ExpectedArchive, "request", slow_directory)
         wire = _native(store, target)  # The retained Submissions predates both accessions.
     first, second = ((_CIK, accession) for accession in wire.rows)
-    saved, _ = wire.source.queue_periodic_filings(
-        target, deadline=deadline, max_filings=1, expected_index_days=(_FILING_DAY,)
-    )
-    assert saved.checkpoint.pending == (first, second)
+    discovered = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=0)
+    assert discovered.plan.requested == ()
+    assert discovered.outcomes == {}
+    assert discovered.checkpoint.checkpoint.pending == (first, second)
+    delay = True
     start = len(wire.starts)
 
     result = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=1)
@@ -1860,15 +1862,12 @@ def test_annual_q4_release_is_optional_and_keeps_the_periodic_checkpoint(target,
         announce_release[0] = True
         started = len(wire.starts)
         # A normal market advance must not revisit this completed 10-K.
-        regular = wire.source._run_periodics(
-            target,
-            deadline=target.price_close_at,
-            max_filings=1,
-            expected_index_days=(),
-            acquire_originals=True,
+        regular = wire.source.advance_periodic_filings(
+            target, deadline=target.price_close_at, max_filings=1
         )
         assert regular.checkpoint == original_checkpoint
-        assert len(wire.starts) == started
+        assert wire.starts[started:] == [_QUARTER.directory_url]
+        started = len(wire.starts)
         named = USSecIdentityTarget(target.listing)
         repaired = wire.source.advance_periodic_filings(
             named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
