@@ -456,6 +456,7 @@ def _save_sec_recipe(store, pin, version, cutoff):
         (_WED + timedelta(days=1), "finance_rotation"),
         (_WED + timedelta(days=1), "prices"),
         (_MON, "retain"),
+        (_MON, "retain_rotation"),
         (_MON, "finance"),
         (_MON, "finance_rotation"),
         (_MON, "prices"),
@@ -512,12 +513,13 @@ def test_jp_uses_only_the_native_split_admitted_into_current_us(
     monkeypatch.setattr(integration, "read_machine_current", read_machine_current)
 
     second = first + timedelta(minutes=1)
-    updated = original if update == "retain" else _save_sec_recipe(store, pin, 8, second)
+    retained = update in {"retain", "retain_rotation"}
+    updated = original if retained else _save_sec_recipe(store, pin, 8, second)
     current = _advance_split(pin) if update == "prices" else pin
     if update == "prices":
         # The latest verified wire changes, without manufacturing a new bar receipt.
         store.store_object(SPLIT_CURRENT_KEY, current.body)
-    elif update == "finance_rotation":
+    elif update in {"finance_rotation", "retain_rotation"}:
         # Acquisition may advance current after US admission, before JP generation.
         def advance_after_admission(*args, **kwargs):
             result = seed_us_publication(*args, **kwargs)
@@ -525,14 +527,17 @@ def test_jp_uses_only_the_native_split_admitted_into_current_us(
             return result
 
         monkeypatch.setattr(integration, "seed_us_publication", advance_after_admission)
+    reads_before = store.get_keys.count(SPLIT_CURRENT_KEY)
     status, notice = jp._run_cli(tmp_path, name, listing=jp_context_case.listing)
     assert status == 0
-    assert notice["us_technical_publication"] == ("retained" if update == "retain" else "published")
+    assert notice["us_technical_publication"] == ("retained" if retained else "published")
+    if retained:
+        assert store.get_keys.count(SPLIT_CURRENT_KEY) - reads_before == 1
     us = read_publication(path=runs, market="US").generation
-    assert (us.generation_id == before_id) == (update == "retain")
+    assert (us.generation_id == before_id) == retained
     assert us.inputs["split"].descriptor["split_sha256"] == current.split_sha256
     assert us.inputs["financial"].reference == updated
-    assert us.evaluation_time == (first if update == "retain" else second)
+    assert us.evaluation_time == (first if retained else second)
     generation = read_generation(notice["generation_id"], path=runs)
     assert generation.as_of == jp._DAY
     payload = generation.result("market_context", "market").payload

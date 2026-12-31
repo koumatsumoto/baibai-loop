@@ -24,14 +24,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 )
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaHTTPReceipt
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
-from baibai_engine.machine_analysis.models.market_context.us_industry import (
-    US_INDUSTRY_BENCHMARKS,
-    USIndustryMarketObservation,
-    calculate_us_industry_market_observation,
-)
-from baibai_jobs.integration.us_daily_plan import _verified_window
 from baibai_jobs.integration.us_split_starter import USSplitStarterSource
-from baibai_jobs.integration.us_technical_input import _fixed_panel
 
 WIRE_LIMIT = 24 * 1024 * 1024
 EXPANDED_LIMIT = 96 * 1024 * 1024
@@ -74,52 +67,6 @@ def _calendar(data: _Calendar) -> tuple[AlpacaCalendarReading, AlpacaHTTPReceipt
     if reading.problem:
         raise ValueError("invalid saved split calendar")
     return reading, wire
-
-
-def retained_split_industry(wire: SplitWire, digest: str) -> USIndustryMarketObservation | None:
-    """Project just the benchmark batches from bytes already admitted by the retained US head."""
-    benchmarks = set(US_INDUSTRY_BENCHMARKS)
-    if not benchmarks.issubset(wire.raw_priced_symbols):
-        return None
-    window = _verified_window(
-        (_calendar(row)[0] for row in wire.calendars),
-        cutoff=wire.cutoff,
-        expected_price_session=wire.session,
-    )
-    if window is None or window[1][-1] != wire.raw_closed_at:
-        return None
-    days = window[0].trading_dates
-    captures = [
-        _capture(raw, end_at=wire.end_at)
-        for raw in wire.captures
-        if benchmarks.intersection(raw[1][0])
-    ]
-    # Use the requested range and the ETF pages' actual receipt, not a later JP run time.
-    by_day = {day: i for i, day in enumerate(days)}
-    if any(c.query.start not in by_day for c in captures):
-        return None
-    first = {symbol: by_day[c.query.start] for c in captures for symbol in c.query.symbols}
-    panel = _fixed_panel(
-        captures,
-        days=days,
-        first=first,
-        not_before=window[2],
-        cutoff=wire.cutoff,
-        trial=False,
-        closed_session_pin=True,
-        collect_industry=True,
-    )
-    if panel is None or (industry := panel[1]) is None:
-        return None
-    return calculate_us_industry_market_observation(
-        previous_session=industry.previous_session,
-        latest_session=wire.session,
-        us_session_close_at=wire.raw_closed_at,
-        received_at=industry.received_at,
-        split_sha256=digest,
-        closes=industry.closes,
-        cutoff_at=wire.cutoff,
-    )
 
 
 def _reader(pages: Iterator[_Page]) -> Callable[[str], BarsResponse]:

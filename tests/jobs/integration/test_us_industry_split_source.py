@@ -1,3 +1,6 @@
+import gzip
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
@@ -27,15 +30,20 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.primitives.json import encode_json
+from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.acquisition.us_history_boundaries import BOUNDARY_SOURCE_KEY
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
+    _current,
     read_current_us_technical,
-    read_retained_us_industry,
 )
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.integration.us_split_wire import encode_source
-from baibai_jobs.integration.us_technical_publication import seed_us_publication
+from baibai_jobs.integration.us_technical_publication import (
+    read_admitted_us_industry,
+    seed_us_publication,
+)
 
 NY = ZoneInfo("America/New_York")
 
@@ -44,7 +52,7 @@ NY = ZoneInfo("America/New_York")
     ("kind", "reads_body"),
     [("other_generation", False), ("no_etag", False), ("no_size", False), ("wrong_body", True)],
 )
-def test_industry_read_checks_the_admitted_digest_before_consuming_body(
+def test_split_recovery_read_checks_the_expected_digest_before_consuming_body(
     monkeypatch, kind, reads_body
 ):
     payload = b"other current generation"
@@ -62,12 +70,8 @@ def test_industry_read_checks_the_admitted_digest_before_consuming_body(
         del headers["ContentLength"]
     store = make_store()
     calls = bind(monkeypatch, store, headers)
-    assert (
-        read_retained_us_industry(
-            store, us_session=_CLOSE.date(), cutoff=_CUTOFF, admitted_sha256=admitted
-        )
-        is None
-    )
+    with pytest.raises(LakePublishError):
+        _current(store, admitted_sha256=admitted)
     assert calls == [{"Bucket": "fixture", "Key": SPLIT_CURRENT_KEY}]
     assert body.reads == ([len(payload) + 1] if reads_body else [])
     assert body.closed
@@ -184,51 +188,46 @@ def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch, tmp_
         read_current_us_technical(store, cutoff=source.cutoff_at - timedelta(microseconds=1))
         is None
     )
-    us_session = _CLOSE.astimezone(NY).date()
 
-    # Compare the four actual ETF closes independently of listing-observation dates.
-    def retained(day=us_session, cutoff=source.cutoff_at, pinned=digest):
-        return read_retained_us_industry(
-            store, us_session=day, cutoff=cutoff, admitted_sha256=pinned
+    # The actual native publisher is the source of both readers, not another R2 read.
+    def publish_and_read(name, ready, expected):
+        path = tmp_path / f"{name}.sqlite"
+        assert (
+            seed_us_publication(
+                path,
+                previous=None,
+                ready=ready,
+                source_key=SPLIT_CURRENT_KEY,
+                cutoff=source.cutoff_at,
+            )
+            == "published"
         )
+        published = read_publication(path=path, market="US")
+        assert published is not None
+        context = read_research_model_inputs(
+            published.generation.generation_id,
+            targets=(f"us:alpaca:{UUID(int=1)}",),
+            path=path,
+            market="US",
+        )
+        assert context is not None
+        assert (
+            read_admitted_us_industry(path, source_key=SPLIT_CURRENT_KEY, cutoff=source.cutoff_at)
+            == expected
+        )
+        return published.selection, context
 
-    assert retained() == result.us_industry
-    if case in {"complete", "missing_prior"}:
-        # Follow the production publisher through to the actual one-issuer L3 reader.
-        # Lack of a valid benchmark must not erase or promote a company.
-        def publish_and_read(name, ready):
-            path = tmp_path / f"{name}.sqlite"
-            assert (
-                seed_us_publication(
-                    path,
-                    previous=None,
-                    ready=ready,
-                    source_key=SPLIT_CURRENT_KEY,
-                    cutoff=source.cutoff_at,
-                )
-                == "published"
-            )
-            published = read_publication(path=path, market="US")
-            assert published is not None
-            context = read_research_model_inputs(
-                published.generation.generation_id,
-                targets=(f"us:alpaca:{UUID(int=1)}",),
-                path=path,
-                market="US",
-            )
-            assert context is not None
-            return published.selection, context
-
-        selection, ctx = publish_and_read("native", result)
-        row = ctx.result("market_context", "market")
-        if result.us_industry is None:
-            assert row is None
-            assert "market" not in ctx.subject_plan
-        else:
-            observed = result.us_industry
-            assert row is not None
-            assert row.payload == {"us_industry": observed.to_dict()}
-            assert ctx.subject_plan["market"].scope == "market"
+    selection, ctx = publish_and_read("native", result, result.us_industry)
+    row = ctx.result("market_context", "market")
+    if result.us_industry is None:
+        assert row is None
+        assert "market" not in ctx.subject_plan
+    else:
+        observed = result.us_industry
+        assert row is not None
+        assert row.payload == {"us_industry": observed.to_dict()}
+        assert ctx.subject_plan["market"].scope == "market"
+        if case == "complete":
             for name, invalid in (
                 ("unavailable", None),
                 ("another-source", replace(observed, split_sha256="0" * 64)),
@@ -238,36 +237,52 @@ def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch, tmp_
                     replace(observed, received_at=source.cutoff_at + timedelta(seconds=1)),
                 ),
             ):
-                plain, without = publish_and_read(name, replace(result, us_industry=invalid))
+                plain, without = publish_and_read(name, replace(result, us_industry=invalid), None)
                 assert without.result("market_context", "market") is None
                 assert plain.result == selection.result
                 assert plain.universe_tickers == selection.universe_tickers
                 assert plain.generation_id != selection.generation_id
-    if case == "complete":
-        adapter, body = make_store(), Body(wire)
-        calls = bind(
-            monkeypatch,
-            adapter,
-            response(body, ContentLength=len(wire), Metadata={"sha256": digest}),
-        )
-        with adapter.fixed_get_worker_scope(lambda: None):
+            path = tmp_path / "native.sqlite"
             assert (
-                read_retained_us_industry(
-                    adapter, us_session=us_session, cutoff=source.cutoff_at, admitted_sha256=digest
+                read_admitted_us_industry(
+                    path,
+                    source_key=SPLIT_CURRENT_KEY,
+                    cutoff=source.cutoff_at - timedelta(microseconds=1),
                 )
-                == result.us_industry
+                is None
             )
-        assert len(calls) == 1
-        assert body.reads == [len(wire) + 1]
-        assert body.closed
-        assert retained(day=us_session - timedelta(days=1)) is None
-        assert retained(day=us_session + timedelta(days=1)) is None
-        assert retained(cutoff=source.cutoff_at - timedelta(microseconds=1)) is None
-        assert retained(pinned="0" * 64) is None
-        store.store_object(SPLIT_CURRENT_KEY, b"broken")
-        assert retained(pinned=sha256(b"broken").hexdigest()) is None
-        assert retained() is None
-        assert not store.put_keys
+            assert (
+                read_admitted_us_industry(path, source_key="wrong-source", cutoff=source.cutoff_at)
+                is None
+            )
+            before = tuple(store.get_keys)
+            store.store_object(SPLIT_CURRENT_KEY, b"broken")
+            assert (
+                read_admitted_us_industry(
+                    path, source_key=SPLIT_CURRENT_KEY, cutoff=source.cutoff_at
+                )
+                == observed
+            )
+            # A well-formed stored market row from a different split is not this generation's evidence.
+            other = replace(observed, split_sha256="0" * 64).to_dict()
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute(
+                    "UPDATE generated_model SET payload_gzip=? WHERE generation_id=? AND model_id=? AND subject=?",
+                    (
+                        gzip.compress(encode_json({"us_industry": other}).encode(), mtime=0),
+                        ctx.generation_id,
+                        "market_context",
+                        "market",
+                    ),
+                )
+            assert (
+                read_admitted_us_industry(
+                    path, source_key=SPLIT_CURRENT_KEY, cutoff=source.cutoff_at
+                )
+                is None
+            )
+            assert tuple(store.get_keys) == before
+            assert not store.put_keys
     if case in {"raw_zero", "raw_missing", "unrelated_raw_missing"}:
         assert {model.payload["ticker"] for model in result.technical.models} == {
             "AAPL",

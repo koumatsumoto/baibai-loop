@@ -21,7 +21,13 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
     ModelGenerationStream,
 )
+from baibai_engine.machine_analysis.generation.query import read_model_inputs
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
+from baibai_engine.machine_analysis.models.market_context.us_industry import (
+    US_INDUSTRY_CALCULATION_REVISION,
+    USIndustryMarketObservation,
+    read_saved_us_industry_market_observation,
+)
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
     USDiscoverySelection,
@@ -31,7 +37,10 @@ from baibai_engine.machine_analysis.screening.contracts import (
     USTechnicalPolicy,
 )
 from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
-from baibai_engine.machine_analysis.screening.selection_query import read_latest_publication_input
+from baibai_engine.machine_analysis.screening.selection_query import (
+    read_latest_publication_input,
+    read_publication_headers,
+)
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     US_FINANCIAL_REVISION,
@@ -267,7 +276,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         and technical.closed_at <= observation.received_at <= technical.cutoff_at
     ):
         # One descriptive benchmark pair, not issuer exposure, a valuation or a candidate.
-        context_revision = "us-sip-etf-context-v1"
+        context_revision = US_INDUSTRY_CALCULATION_REVISION
         shared = (
             GeneratedModel.model_validate(
                 {
@@ -297,6 +306,59 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         ModelGenerationStream(header, subjects, chain(technical.models, financial_models, shared))
     )
     ScreeningSelectionStore(path).publish(f"selection-{generation_id}-{policy.method}", selection)
+
+
+def read_admitted_us_industry(
+    path: Path, *, source_key: str, cutoff: datetime
+) -> USIndustryMarketObservation | None:
+    """Read only the selected US shared row in the owner's private next Runs."""
+    if cutoff.utcoffset() is None:
+        return None
+    try:
+        head = read_publication_headers(path, selection_ids={"US": None})["US"]
+        if head is None:
+            return None
+        saved = read_model_inputs(head.generation_id, subjects=("market",), path=path, market="US")
+        if saved is None or (saved.as_of, saved.evaluation_time) != (
+            head.model_as_of,
+            head.evaluation_time,
+        ):
+            return None
+        source = saved.inputs.get("split")
+        row = saved.result("market_context", "market")
+        if (
+            source is None
+            or source.kind != "native_l1"
+            or source.reference != source_key
+            or source.descriptor is None
+            or row is None
+            or row.calculation_revision != US_INDUSTRY_CALCULATION_REVISION
+            or saved.evaluation_time > cutoff
+        ):
+            return None
+        descriptor = source.descriptor
+        raw_cutoff = descriptor.get("cutoff_at")
+        if descriptor.get("basis") != "fixed_vendor_split_at_receipt" or not isinstance(
+            raw_cutoff, str
+        ):
+            return None
+        split_cutoff = datetime.fromisoformat(raw_cutoff)
+        if split_cutoff.utcoffset() is None or split_cutoff > saved.evaluation_time:
+            return None
+        observation = read_saved_us_industry_market_observation(
+            row.payload.get("us_industry"), cutoff_at=split_cutoff
+        )
+        if (
+            observation is None
+            or descriptor.get("split_sha256") != observation.split_sha256
+            or descriptor.get("session") != observation.latest_session.isoformat()
+            or saved.as_of != observation.latest_session
+        ):
+            return None
+        return observation
+    except ValueError:
+        # Optional malformed observation/header is not a new source or observation.
+        return None
 
 
 def seed_us_publication(
