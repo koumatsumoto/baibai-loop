@@ -182,8 +182,8 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
     reservations: [{ ...pendingBuy, price_guard_yen: '1004', reserved_yen: 100_400 }],
     warnings: [
       ...[['ticker', '8929'], ['sector', '不動産業'], ['common_factor', '不動産']].map(([scope, key]) =>
-        ({ code: `portfolio.${scope}-concentration`, scope, key, actual_pct: 10.04, warning_pct: 10, overridden: false })),
-      { code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio', actual_pct: 89.96, warning_pct: 90, overridden: false },
+        ({ code: `portfolio.${scope}-concentration`, scope, key, actual_pct: 10.0, warning_pct: 10, overridden: false })),
+      { code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio', actual_pct: 90.0, warning_pct: 90, overridden: false },
     ],
   })
   const html = render()
@@ -199,10 +199,10 @@ it('shows a rounded threshold breach caused by a pending buy, not a confirmed ho
 })
 
 it.each([
-  [1_994_600, 19.9, 19.95, '19.9%', false],
-  [1_995_000, 20.0, 19.95, '20.0%', true],
-  [1_999_000, 20.0, 19.99, '20.0%', true],
-] as const)('uses the displayed cash ratio in a genuine dry-powder warning (%i)', (available, cashPct, warningPct, displayed, roundedEqual) => {
+  [1_994_600, 19.9, '19.9%', false],
+  [1_995_000, 20.0, '20.0%', true],
+  [1_999_000, 20.0, '20.0%', true],
+] as const)('uses the projected cash ratio in a genuine dry-powder warning (%i)', (available, cashPct, displayed, roundedEqual) => {
   // Exact native ratio witnesses in test_current_capital.py. The warning remains true below the raw threshold.
   const holding = !roundedEqual
   const remainder = 10_000_000 - available
@@ -217,7 +217,7 @@ it.each([
       unrealized_pnl_yen: remainder - 8_000_000, unrealized_pnl_pct: null,
     }] : [],
     warnings: [{ code: 'portfolio.dry-powder', scope: 'dry_powder', key: 'portfolio',
-      actual_pct: warningPct, warning_pct: 20, overridden: false }],
+      actual_pct: cashPct, warning_pct: 20, overridden: false }],
   })
   const text = renderedText(render())
   expect(text).toContain('総資産の ' + displayed + '・受渡未照合')

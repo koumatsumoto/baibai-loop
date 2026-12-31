@@ -462,6 +462,7 @@ class PortfolioWarning:
     code: str
     scope: str
     key: str
+    exposure_yen: ValuationYen
     actual_pct: float
     warning_pct: float
     overridden: bool
@@ -1326,6 +1327,7 @@ def _portfolio_warnings(
                         code=f"portfolio.{scope}-concentration",
                         scope=scope,
                         key=scope_key,
+                        exposure_yen=exposure,
                         actual_pct=actual_pct,
                         warning_pct=warning_pct,
                         overrides=active_overrides,
@@ -1341,6 +1343,7 @@ def _portfolio_warnings(
                 code="portfolio.dry-powder",
                 scope="dry_powder",
                 key="portfolio",
+                exposure_yen=available_cash,
                 actual_pct=dry_powder_pct,
                 warning_pct=dry_powder_warning,
                 overrides=active_overrides,
@@ -1354,6 +1357,7 @@ def _warning(
     code: str,
     scope: str,
     key: str,
+    exposure_yen: ValuationYen,
     actual_pct: float,
     warning_pct: float,
     overrides: Mapping[tuple[str, str], HumanOverride],
@@ -1363,6 +1367,7 @@ def _warning(
         code=code,
         scope=scope,
         key=key,
+        exposure_yen=exposure_yen,
         actual_pct=actual_pct,
         warning_pct=warning_pct,
         overridden=override is not None,
