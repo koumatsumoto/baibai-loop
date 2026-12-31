@@ -33,13 +33,15 @@ from baibai_jobs.integration.us_history_plan import plan_us_sip_history
 from baibai_jobs.integration.us_history_projection import (
     ArchiveActivity,
     ArchiveMark,
-    SealedHistoryPeriod,
-    _write_projection,
     advance_current_history,
-    project_us_history,
     read_archive_marks,
 )
 from baibai_jobs.integration.us_history_scope import USHistoryRoster, history_period_prefix
+from baibai_jobs.integration.us_history_seed import (
+    SealedHistoryPeriod,
+    _write_projection,
+    project_us_history,
+)
 
 
 @pytest.fixture
