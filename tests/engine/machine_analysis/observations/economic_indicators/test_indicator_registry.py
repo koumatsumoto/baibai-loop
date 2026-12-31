@@ -42,6 +42,7 @@ class IndicatorsRegistryTests(unittest.TestCase):
             "jp.policy_rate": ("boj_timeseries", "policy"),
             "jp.10y": ("mof_jgb", "rates"),
             "jp.unemployment": ("estat_dashboard", "labor"),
+            "jp.job_openings_ratio": ("estat_dashboard", "labor"),
             "jp.nominal_wage_index": ("estat_dashboard", "labor"),
             "jp.real_effective_exchange_rate": ("fred_csv", "fx"),
             "jp.cpi.services": ("estat", "inflation"),
@@ -73,6 +74,13 @@ class IndicatorsRegistryTests(unittest.TestCase):
         self.assertEqual(
             by_id["jp.unemployment"].reading_key,
             "0301010000020020010",
+        )
+        self.assertEqual(
+            by_id["jp.job_openings_ratio"].reading_key,
+            "0301020001000010010",
+        )
+        self.assertEqual(
+            by_id["jp.job_openings_ratio"].source_id, "estat-dashboard-job-openings-ratio"
         )
 
         self.assertEqual(

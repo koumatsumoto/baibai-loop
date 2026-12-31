@@ -562,3 +562,78 @@ def test_missing_or_changed_selection_object_is_an_integrity_failure(tmp_path):
     store.store_object(key, b"{}")
     with pytest.raises(LakePublishError, match="missing or changed"):
         rebuild_economic_input(store, path, saved)
+
+
+def test_job_openings_direct_read_pins_real_receipt_and_does_not_fall_back_to_ci(tmp_path):
+    path = tmp_path / "raw.sqlite"
+    remote = MemoryR2Store()
+    old, direct = "estat-job-openings-ci", "estat-dashboard-job-openings-ratio"
+    month, previous = date(2026, 11, 1), date(2026, 10, 1)
+    received = datetime(2026, 12, 31, 1, 10, 30, tzinfo=UTC)
+    asof = date(2026, 12, 30)
+
+    def reading(saved):
+        result = rebuild_economic_input(remote, path, saved).context
+        return next(
+            row
+            for row in result["reading"]["series"]
+            if row["series_id"] == "jp.job_openings_ratio"
+        )
+
+    def retain_direct(period, value, clock):
+        with closing(initialize_database(path)) as connection, connection:
+            store_snapshot(
+                connection,
+                source_id=direct,
+                observed_at=period,
+                fetched_at=clock,
+                records=[
+                    {
+                        "@indicator": "0301020001000010010",
+                        "@unit": "104",
+                        "@stat": "00450222",
+                        "@regionCode": "00000",
+                        "@time": f"{period:%Y%m}00",
+                        "@cycle": "1",
+                        "@regionRank": "2",
+                        "@isSeasonal": "2",
+                        "@isProvisional": "0",
+                        "$": value,
+                    }
+                ],
+            )
+
+    with closing(initialize_database(path)) as connection, connection:
+        store_snapshot(
+            connection,
+            source_id=old,
+            observed_at=previous,
+            fetched_at=received - timedelta(days=1),
+            records=[{"@unit": "倍", "$": "9.99"}],
+        )
+    # An old CI receipt does not substitute for an unseeded direct source.
+    session = EconomicInputSession(remote)
+    absent = session.retain(path, as_of=asof, evaluation_time=received - timedelta(seconds=1))
+    assert reading(absent)["latest_value"] is None
+
+    retain_direct(previous, "1.19", received)
+    retain_direct(month, "1.20", received)
+    saved = EconomicInputSession(remote).retain(
+        path, as_of=asof, evaluation_time=received + timedelta(minutes=1)
+    )
+    chosen = root(remote, saved)
+    assert direct in chosen["sources"]
+    assert old not in chosen["sources"]
+    assert direct in chosen["record_ranges"]
+    assert old not in chosen["record_ranges"]
+    expected = reading(saved)
+    assert expected["latest_value"] == 1.20
+    assert expected["observed_at"] == month.isoformat()
+    assert expected["vintage_at"] == received.isoformat()
+    assert expected["unit"] == "ratio"
+    retain_direct(month, "1.21", received + timedelta(hours=1))
+    assert reading(saved) == expected
+    with closing(initialize_database(path)) as connection:
+        assert next(read_snapshots(connection, previous, previous, source_id=old)).records == (
+            {"@unit": "倍", "$": "9.99"},
+        )

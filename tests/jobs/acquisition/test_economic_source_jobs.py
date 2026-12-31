@@ -105,6 +105,89 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
         )
 
 
+def test_real_consumption_uses_existing_fred_group_and_preserves_receipts(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.acquisition.policy import retains_all_returned_periods
+    from baibai_engine.data_collection.catalog import require_source
+    from baibai_engine.data_collection.providers import fred
+    from baibai_engine.data_collection.receipts.native_sources.confirmations import (
+        collection_digest,
+    )
+    from baibai_engine.data_collection.receipts.native_sources.planning_inputs import has_day_input
+    from baibai_engine.data_collection.receipts.native_sources.records import (
+        read_receipt_snapshots,
+        read_snapshot_rows,
+    )
+    from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+        load_definitions,
+    )
+
+    source_id = "fred-pcec96"
+    source = require_source(source_id)
+    assert (source.provider, source.provider_series_id, source.frequency, source.acquisition) == (
+        "fred_csv",
+        "PCEC96",
+        "monthly",
+        "daily",
+    )
+    assert source_id in selected_sources("fred_csv")
+    assert selected_sources("fred_csv", source_id) == [source_id]
+    assert retains_all_returned_periods(source)
+    assert not has_day_input("economic-fred_csv")
+    assert all(series.source_id != source_id for series in load_definitions().series)
+
+    # Selected original receipt anchors, followed by a synthetic correction and omission.
+    # No acquisition window can silently drop the earlier returned observations.
+    body = (
+        "observation_date,PCEC96\n"
+        "2007-01-01,11181.0\n2008-10-01,11192.5\n2020-04-01,11798.6\n"
+        "2025-11-01,16615.4\n2026-10-01,16980.1\n2026-11-01,17037.7\n"
+    )
+    responses = iter(
+        [body.encode(), body.replace("16980.1", ".").replace("17037.7", "17040.0").encode()]
+    )
+    calls = []
+
+    def fetch(_session, url, **kwargs):
+        calls.append((url, kwargs["params"]))
+        return next(responses)
+
+    monkeypatch.setattr(fred, "fetch_bytes", fetch)
+    database = tmp_path / "economic.sqlite"
+    with closing(initialize_database(database)):
+        pass
+    first, latest = date(2007, 1, 1), date(2026, 11, 1)
+    assert acquire("fred_csv", source_id, date(2026, 12, 31), tmp_path / "first", database) == 0
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, first, latest, source_id=source_id))
+        receipt = snapshots[-1].fetched_at
+        assert len(snapshots) == 6
+        assert snapshots[-1].records[0]["PCEC96"] == "17037.7"
+    assert acquire("fred_csv", source_id, date(2026, 12, 31), tmp_path / "next", database) == 0
+    assert calls == [(source.source_url, None)] * 2
+    with closing(open_read_only_connection(database)) as conn:
+        snapshots = tuple(read_snapshots(conn, first, latest, source_id=source_id))
+        assert [item.records[0]["PCEC96"] for item in snapshots[-2:]] == [".", "17040.0"]
+        original = tuple(
+            read_receipt_snapshots(conn, first, latest, source_id=source_id, fetched_at=receipt)
+        )
+        assert [item.records[0]["PCEC96"] for item in original][-3:] == [
+            "16615.4",
+            "16980.1",
+            "17037.7",
+        ]
+        # The current edition can use unchanged older anchors; the common
+        # confirmation clock proves that edition, not the per-day change clock.
+        checked_at, digest = conn.execute(
+            "SELECT checked_at, content_sha256 FROM economic_source_collection_confirmations "
+            "WHERE source_id=?",
+            (source_id,),
+        ).fetchone()
+        rows = tuple(read_snapshot_rows(conn, first, latest, source_id=source_id))
+        assert {row[-1] for row in rows} == {checked_at}
+        assert rows[0][2] != rows[-1][2]
+        assert collection_digest(conn, source_id, checked_at) == digest
+
+
 @pytest.mark.parametrize(
     ("source_id", "series_id", "frequency", "cells"),
     [
@@ -204,19 +287,6 @@ def test_h8_nonbank_lending_is_native_research_source_not_market_indicator(tmp_p
                 ("2026-09-01", "7817"),
                 ("2026-10-01", "7820"),
                 ("2026-11-01", "7906"),
-            ],
-        ),
-        (
-            "fred-pcec96",
-            "PCEC96",
-            "monthly",
-            [
-                ("2007-01-01", "11181.0"),
-                ("2008-10-01", "11192.5"),
-                ("2020-04-01", "11798.6"),
-                ("2025-11-01", "16615.4"),
-                ("2026-10-01", "16980.1"),
-                ("2026-11-01", "17037.7"),
             ],
         ),
         (
