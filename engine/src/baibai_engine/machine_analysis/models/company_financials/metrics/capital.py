@@ -550,8 +550,9 @@ def stock_exchange_boundaries(
         return None, None, None
 
     boundaries: list[tuple[date, str]] = []
-    for effective in sorted({a.effective_date for a in exchanges}):
-        witnesses = {a.new_consolidation for a in exchanges if a.effective_date == effective}
+    for identity in sorted({a.legal_event_identity for a in exchanges}):
+        effective = identity[0]
+        witnesses = {a.new_consolidation for a in exchanges if a.legal_event_identity == identity}
         if True in witnesses:
             boundaries.append((effective, POST_COMBINATION_SCOPE_UNOBSERVED))
             continue

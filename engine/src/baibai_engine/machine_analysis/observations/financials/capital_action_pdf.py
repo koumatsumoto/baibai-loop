@@ -99,6 +99,24 @@ class EdinetCompletedOrdinaryIssueAction:
 
 
 @dataclass(frozen=True, slots=True)
+class ExistingConsolidationEvidence:
+    """A completed exchange's separately retained pre-exchange relationship witness."""
+
+    source_doc_id: str
+    source_archive_sha256: str
+    source_submitted_at: datetime
+    source_received_at: datetime
+    source_concept: str
+    source_context: str
+    source_value_sha256: str
+    source_period_start: date
+    source_period_end: date
+    contract_on: date
+    planned_effective_on: date
+    reported_relationship: str
+
+
+@dataclass(frozen=True, slots=True)
 class CompletedStockExchange:
     """Completed ordinary attribution change; allotment is neither issuance nor net shares."""
 
@@ -114,6 +132,16 @@ class CompletedStockExchange:
     ordinary_shares_delivered: int | None
     new_consolidation: bool | None
     description: str
+    existing_consolidation_evidence: ExistingConsolidationEvidence | None = None
+
+    @property
+    def legal_event_identity(self) -> tuple[date, str, str, str]:
+        return (
+            self.effective_date,
+            self.ticker,
+            _compact_legal_name(self.parent_legal_name),
+            _compact_legal_name(self.child_legal_name),
+        )
 
     def after_as_of(self, as_of: date) -> bool:
         # A signed document date is not the official publication timestamp.
@@ -122,6 +150,11 @@ class CompletedStockExchange:
             self.effective_date > as_of
             or self.documented_on > as_of
             or self.received_at.astimezone(JST).date() > as_of
+            or (
+                self.existing_consolidation_evidence is not None
+                and self.existing_consolidation_evidence.source_received_at.astimezone(JST).date()
+                > as_of
+            )
         )
 
 
@@ -582,11 +615,15 @@ def _extract_completed_stock_exchange(
     )
 
 
+def _compact_legal_name(name: str) -> str:
+    # Preserve legal affixes between two signed names; normalize only the
+    # observed punctuation glyph and display spacing/width.
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", name)).replace("\u2212", "-")
+
+
 def _legal_entity_name(name: str) -> str:
-    # J-Quants display uses U+2212 between AFC and HD, the signed issuer
-    # name uses ASCII hyphen. Normalize only this observed punctuation glyph.
-    compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name)).replace("\u2212", "-")
-    return compact.removeprefix("株式会社").removesuffix("株式会社")
+    # J-Quants master display may omit the legal entity affix.
+    return _compact_legal_name(name).removeprefix("株式会社").removesuffix("株式会社")
 
 
 def extract_capital_action_observation(

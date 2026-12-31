@@ -4,25 +4,39 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import tempfile
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+import unicodedata
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator
 
 from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
+from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
 from baibai_engine.data_collection.providers.edinet.list_native import FixedEdinetLists
+from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.generation.contracts import Digest, InputSnapshot
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
+    CompletedCapitalAction,
+    CompletedStockExchange,
     EdinetCompletedOrdinaryIssueAction,
+    ExistingConsolidationEvidence,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+    Filing,
+    SelectedEdinetResearchReader,
+    read_selected_edinet_fields,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedPostPeriodIssue,
     EdinetMetricRecord,
 )
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectMetadataReader, ObjectStore
 
 INPUT_FORMAT: Final = "edinet-input-v1"
@@ -90,6 +104,226 @@ def bind_completed_edinet_issue(
         source_doc_id=record.source_doc_id,
         source_submit_datetime=record.source_submit_datetime,
         issue=issue,
+    )
+
+
+_EXCHANGE_NOTE = (
+    "jpcrp_cor:NotesSignificantEventsAfterReportingPeriodConsolidatedFinancialStatementsTextBlock"
+)
+_EXCHANGE_NOTE_CONTEXT = "CurrentYearDuration"
+_EXCHANGE_DAY = r"20[0-9]{2}年[0-9]{1,2}月[0-9]{1,2}日"
+
+
+def _note_text(value: str) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", value)).replace("\u2212", "-")
+
+
+def _note_day(value: str) -> date:
+    year, month, day = value.rstrip("日").replace("年", "-").replace("月", "-").split("-")
+    return date(int(year), int(month), int(day))
+
+
+def _existing_group_contract(
+    text: str, *, action: CompletedStockExchange
+) -> tuple[date, str] | None:
+    """Exact retained signed contract note, not an ownership or accounting-flag inference."""
+    text = _note_text(text)
+    parent, child = map(
+        re.escape, map(_note_text, (action.parent_legal_name, action.child_legal_name))
+    )
+    heading = r"\(重要な後発事象\)\(株式交換契約の締結\)"
+    party = r"\(以下「([^」]+)」といいます。\)"
+    names = re.match(heading + parent + party + "及び" + child + party + "は、", text)
+    if names is None:
+        return None
+    parent_alias, child_alias = names.groups()
+    p, c = map(re.escape, (parent_alias, child_alias))
+    role = (
+        p
+        + r"を株式交換完全親会社、"
+        + c
+        + r"を株式交換完全子会社とする株式交換\(以下「本株式交換」といいます。\)"
+    )
+    agreement = re.match(
+        r"("
+        + _EXCHANGE_DAY
+        + r")開催の取締役会において、"
+        + role
+        + r"を行うことを決議し、("
+        + _EXCHANGE_DAY
+        + r")付で株式交換契約を締結いたしました。",
+        text[names.end() :],
+    )
+    purpose = re.findall(r"1\.本株式交換の目的(.*?)2\.本株式交換の要旨", text)
+    schedule = re.findall(
+        r"2\.本株式交換の要旨\(1\)本株式交換の日程(.*?)\(2\)本株式交換の方式", text
+    )
+    relationship = f"{parent_alias}は{child_alias}を連結子会社としております。"
+    if (
+        agreement is None
+        or len(purpose) != 1
+        or len(schedule) != 1
+        or purpose[0].count(relationship) != 1
+    ):
+        return None
+    contracts = re.findall(
+        r"株式交換契約締結日(" + _EXCHANGE_DAY + r")(" + _EXCHANGE_DAY + r")", schedule[0]
+    )
+    effective = re.findall(
+        r"本株式交換の効力発生日(" + _EXCHANGE_DAY + r")\(予定\)(" + _EXCHANGE_DAY + r")\(予定\)",
+        schedule[0],
+    )
+    if len(contracts) != 1 or len(effective) != 1:
+        return None
+    try:
+        contract = _note_day(agreement[1])
+        if (
+            _note_day(agreement[2]) != contract
+            or any(_note_day(value) != contract for value in contracts[0])
+            or any(_note_day(value) != action.effective_date for value in effective[0])
+        ):
+            return None
+    except ValueError:
+        return None
+    return contract, relationship
+
+
+def bind_existing_consolidated_exchanges(
+    actions: Sequence[CompletedCapitalAction],
+    record: EdinetMetricRecord | None,
+    archives: FixedEdinetArchives | None,
+    *,
+    cutoff: datetime,
+    as_of: date,
+    preceding_annual: Filing | None = None,
+    preceding_period: tuple[date, date] | None = None,
+) -> tuple[CompletedCapitalAction, ...]:
+    """Bind a same-event prior-group note only to an independently completed exchange."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("EDINET cutoff must be timezone-aware")
+    if record is None or archives is None or record.consolidation_basis != "consolidated":
+        return tuple(actions)
+    unresolved = tuple(
+        action
+        for action in actions
+        if isinstance(action, CompletedStockExchange)
+        and action.ticker == record.ticker
+        and action.new_consolidation is None
+        and not action.after_as_of(as_of)
+        and action.received_at <= cutoff
+        and not any(
+            isinstance(other, CompletedStockExchange)
+            and other.legal_event_identity == action.legal_event_identity
+            and other.new_consolidation is not None
+            for other in actions
+        )
+    )
+    if not unresolved:
+        return tuple(actions)
+    if record.document_type == "120":
+        if not (
+            record.source_doc_id
+            and record.source_submit_datetime
+            and record.source_period_start
+            and record.source_period_end
+        ):
+            return tuple(actions)
+        doc_id = record.source_doc_id
+        try:
+            submitted = filing_submitted_at(record.source_submit_datetime)
+        except ValueError:
+            return tuple(actions)
+        period = record.source_period_start, record.source_period_end
+        pinned = None
+    elif (
+        record.document_type == "160"
+        and preceding_annual is not None
+        and preceding_period is not None
+    ):
+        doc_id, submitted = preceding_annual.doc_id, preceding_annual.submitted_at
+        period = preceding_period
+        pinned = preceding_annual
+    else:
+        return tuple(actions)
+    eligible = tuple(
+        a
+        for a in unresolved
+        if period[1] < a.effective_date and submitted.astimezone(JST).date() < a.effective_date
+    )
+    receipt = archives.metadata(doc_id, 5)
+    if (
+        not eligible
+        or receipt is None
+        or receipt.received_at_utc is None
+        or (
+            receipt.received_at_utc > cutoff
+            or receipt.received_at_utc.astimezone(JST).date() > as_of
+        )
+    ):
+        return tuple(actions)
+    try:
+        source = read_selected_edinet_fields(
+            record.ticker,
+            SelectedEdinetResearchReader(archives, doc_id),
+            doc_id=doc_id,
+            document_type="120",
+            submitted_at=submitted,
+            expected_period=period,
+            basis="consolidated",
+            cutoff=cutoff,
+            requests=((_EXCHANGE_NOTE, _EXCHANGE_NOTE_CONTEXT),),
+            pinned_source=pinned,
+        )
+    except (EDINETProviderError, LakePublishError, OSError, ValueError):
+        # Optional corroboration must not convert an unavailable original into
+        # a fact or prevent the existing unknown-scope generation.
+        return tuple(actions)
+    if source is None:
+        return tuple(actions)
+    fields = source.get("fields")
+    if not isinstance(fields, list) or len(fields) != 1 or not isinstance(fields[0], dict):
+        return tuple(actions)
+    field = fields[0]
+    rows = field.get("rows")
+    if (
+        field.get("source_concept") != _EXCHANGE_NOTE
+        or field.get("source_context") != _EXCHANGE_NOTE_CONTEXT
+        or not isinstance(rows, list)
+        or len(rows) != 1
+        or not isinstance(rows[0], dict)
+        or rows[0].get("unit_id") != "－"
+        or not isinstance((raw := rows[0].get("raw_value")), str)
+    ):
+        return tuple(actions)
+    replacements = {}
+    for action in eligible:
+        evidence = _existing_group_contract(raw, action=action)
+        if evidence is None:
+            continue
+        contract, relationship = evidence
+        if not period[1] < contract <= submitted.astimezone(JST).date():
+            continue
+        replacements[action] = replace(
+            action,
+            new_consolidation=False,
+            existing_consolidation_evidence=ExistingConsolidationEvidence(
+                source_doc_id=doc_id,
+                source_archive_sha256=receipt.sha256,
+                source_submitted_at=submitted,
+                source_received_at=receipt.received_at_utc,
+                source_concept=_EXCHANGE_NOTE,
+                source_context=_EXCHANGE_NOTE_CONTEXT,
+                source_value_sha256=hashlib.sha256(raw.encode()).hexdigest(),
+                source_period_start=period[0],
+                source_period_end=period[1],
+                contract_on=contract,
+                planned_effective_on=action.effective_date,
+                reported_relationship=relationship,
+            ),
+        )
+    return tuple(
+        replacements.get(action, action) if isinstance(action, CompletedStockExchange) else action
+        for action in actions
     )
 
 
