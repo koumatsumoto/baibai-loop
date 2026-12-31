@@ -435,6 +435,61 @@ def test_explicit_write_rejection_never_retries_or_republishes(tmp_path, status)
     assert not private.values
 
 
+def test_witness_cli_stops_after_explicit_write_rejection(tmp_path, monkeypatch, capsys):
+    from botocore.exceptions import ClientError
+
+    db = tmp_path / "source.sqlite"
+    _save_finding(db)
+    kwargs = _inputs(db)
+    paths = {}
+    for name in ("source_payload", "expected_ids_payload", "verification_payload"):
+        paths[name] = tmp_path / name
+        paths[name].write_bytes(kwargs[name])
+
+    monkeypatch.setenv("R2_ACCOUNT_ID", "a" * 32)
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "fake")
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "fake")
+    monkeypatch.setenv("R2_STORES_BUCKET", "private")
+    monkeypatch.delenv("R2_STOP_ON_REJECTION", raising=False)
+    monkeypatch.delenv("R2_REJECTION_STOP_FILE", raising=False)
+    client = Mock()
+    client.get_object.side_effect = ClientError(
+        {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+        "GetObject",
+    )
+    client.put_object.side_effect = ClientError(
+        {"Error": {"Code": "AccessDenied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+        "PutObject",
+    )
+    monkeypatch.setattr(Boto3R2Store, "_client", lambda *_args, **_kwargs: client)
+    assert (
+        main(
+            [
+                "publish-opportunities",
+                "--record-verification",
+                "--market",
+                "JP",
+                "--source-file",
+                str(paths["source_payload"]),
+                "--source-sha256",
+                kwargs["source_sha256"],
+                "--expected-ids-file",
+                str(paths["expected_ids_payload"]),
+                "--verification-receipt",
+                str(paths["verification_payload"]),
+                "--baseline",
+            ]
+        )
+        == 1
+    )
+    assert [call[0] for call in client.method_calls] == ["get_object", "put_object"]
+    assert client.put_object.call_args.kwargs["IfNoneMatch"] == "*"
+    assert client.put_object.call_args.kwargs["Key"] == client.get_object.call_args.kwargs["Key"]
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "witness failed: R2OperationStopped" in captured.err
+
+
 def test_lost_ack_exact_readback_and_resume_same_receipt_no_duplicate(tmp_path):
     db = tmp_path / "source.sqlite"
     _save_finding(db)
