@@ -13,8 +13,11 @@ from pydantic import BaseModel, ConfigDict
 
 from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EDINET_CB_DISPOSAL_ELEMENT,
     EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EDINET_TREASURY_DISPOSAL_ELEMENT,
     EdinetCompletedPostPeriodIssue,
+    EdinetCompletedPostPeriodTreasuryDisposal,
     EdinetOrdinaryShareBasis,
 )
 from baibai_engine.primitives.dates import add_months_clamped
@@ -47,6 +50,30 @@ def _positive_shares(rows: Sequence[Mapping[str, str]], element: str, context: s
         return None
     amount = int(value)
     return amount if 0 < amount <= 2**53 else None
+
+
+def _unchanged_ordinary_gross(rows: Sequence[Mapping[str, str]]) -> int | None:
+    # Reported year-end and filing-date ordinary/all-class counts agree.
+    issued = _positive_shares(rows, _YEAR_END, _ORDINARY)
+    if issued is None or any(
+        _positive_shares(rows, element, context) != issued
+        for element, context in (
+            (_YEAR_END, _FILING),
+            (_FILING_DATE, _ORDINARY),
+            (_FILING_DATE, _FILING),
+            (_SUMMARY, "CurrentYearInstant_NonConsolidatedMember"),
+        )
+    ):
+        return None
+    if any(
+        row.get("要素ID") in {_YEAR_END, _FILING_DATE}
+        and (row.get("コンテキストID") or "").startswith(f"{_FILING}_")
+        and row.get("コンテキストID") != _ORDINARY
+        and (row.get("値") or "").strip() not in {"", "0", "－"}
+        for row in rows
+    ):
+        return None
+    return issued
 
 
 def ordinary_share_basis(
@@ -85,26 +112,8 @@ def ordinary_share_basis(
         and re.search(r"(?<![0-9])2\.?自己株式に関する事項該当事項はありません。?$", text)
         is not None
     )
-    issued = _positive_shares(rows, _YEAR_END, _ORDINARY)
-    # The total and ordinary class must agree. Two dated filing columns are
-    # reported counts; the filing-date column can omit unreported option exercise.
-    if issued is None or any(
-        _positive_shares(rows, element, context) != issued
-        for element, context in (
-            (_YEAR_END, _FILING),
-            (_FILING_DATE, _ORDINARY),
-            (_FILING_DATE, _FILING),
-            (_SUMMARY, "CurrentYearInstant_NonConsolidatedMember"),
-        )
-    ):
-        return None
-    if any(
-        row.get("要素ID") in {_YEAR_END, _FILING_DATE}
-        and (row.get("コンテキストID") or "").startswith(f"{_FILING}_")
-        and row.get("コンテキストID") != _ORDINARY
-        and (row.get("値") or "").strip() not in {"", "0", "－"}
-        for row in rows
-    ):
+    issued = _unchanged_ordinary_gross(rows)
+    if issued is None:
         return None
     if not annual_note_proven and not _major_shareholders_no_treasury(
         rows, text, period_end, issued
@@ -575,6 +584,164 @@ def completed_post_period_issue_basis(
         period_end_treasury_shares=_period_end_treasury(rows, interim_end, issued),
         issue_price_yen=price,
         gross_proceeds_yen=gross,
+        archive_sha256=hashlib.sha256(content).hexdigest(),
+        archive_received_at_utc=archive_received_at_utc,
+    )
+
+
+def completed_post_period_treasury_disposal_basis(
+    rows: Sequence[Mapping[str, str]],
+    *,
+    ticker: str,
+    content: bytes,
+    doc_type: str,
+    period_start: date | None,
+    period_end: date | None,
+    submit_datetime: str | None,
+    archive_received_at_utc: datetime | None,
+) -> EdinetCompletedPostPeriodTreasuryDisposal | None:
+    """The retained JP consolidated annual face-cash CB settlement layout only."""
+    if (
+        doc_type != "120"
+        or period_start is None
+        or period_end is None
+        or submit_datetime is None
+        or archive_received_at_utc is None
+        or archive_received_at_utc.utcoffset() != timedelta(0)
+    ):
+        return None
+    try:
+        submitted = filing_submitted_at(submit_datetime)
+        filed = submitted.date()
+    except ValueError:
+        return None
+    if (
+        not period_start <= period_end < filed
+        or archive_received_at_utc < submitted
+        or any(
+            _source_value(rows, f"jpdei_cor:{tag}", _FILING, "－") != expected
+            for tag, expected in (
+                ("SecurityCodeDEI", ticker + "0"),
+                ("AccountingStandardsDEI", "Japan GAAP"),
+                ("WhetherConsolidatedFinancialStatementsArePreparedDEI", "true"),
+                ("TypeOfCurrentPeriodDEI", "FY"),
+                ("CurrentFiscalYearStartDateDEI", period_start.isoformat()),
+                ("CurrentFiscalYearEndDateDEI", period_end.isoformat()),
+                ("CurrentPeriodEndDateDEI", period_end.isoformat()),
+                ("AmendmentFlagDEI", "false"),
+            )
+        )
+        or _source_value(rows, _ISSUED_CLASS, _ORDINARY, "－") != "普通株式"
+    ):
+        return None
+    issued = _unchanged_ordinary_gross(rows)
+    if issued is None:
+        return None
+    table = _source_value(rows, _ISSUED_TABLE, _FILING, "－")
+    cb = _source_value(rows, EDINET_CB_DISPOSAL_ELEMENT, _FILING, "－")
+    treasury = _source_value(rows, EDINET_TREASURY_DISPOSAL_ELEMENT, _FILING, "－")
+    if table is None or cb is None or treasury is None:
+        return None
+    table, cb, treasury = _compact(table), _compact(cb), _compact(treasury)
+    gross_text = f"{issued:,}{issued:,}"
+    if f"普通株式{gross_text}" not in table or f"計{gross_text}" not in table:
+        return None
+    table_dates = re.findall(
+        r"事業年度末現在発行数\(株\)\(" + _DATE + r"\)提出日現在発行数\(株\)\(" + _DATE + r"\)",
+        table,
+    )
+    completed = re.findall(
+        r"当該決議に基づき、当社は"
+        + _DATE
+        + r"付で本新株予約権付社債の全部を取得し、同日付で消却した。"
+        r"取得の対価として、本社債の額面金額相当額の金銭("
+        + _NUMBER
+        + r")百万円及び当社普通株式("
+        + _NUMBER
+        + r")株\(自己株式を充当\)を交付した。",
+        cb,
+    )
+    treasury_completion = re.findall(
+        _DATE + r"付で[^。]*?新株予約権付社債を取得した際に、"
+        r"その対価の一部として自己株式を交付したものであります。",
+        treasury,
+    )
+    excluded_dates = re.findall(
+        r"当期間における取得自己株式数には、"
+        + _DATE
+        + r"から有価証券報告書提出日までに取得した株式数は含めておりません。",
+        treasury,
+    )
+    if not (
+        len(table_dates) == len(completed) == len(treasury_completion) == len(excluded_dates) == 1
+        and "取得条項(額面現金決済型)" in cb
+        and "本有価証券報告書提出日現在、本新株予約権付社債の残高はない。" in cb
+    ):
+        return None
+    try:
+        if (
+            _date_parts(table_dates[0][:3]) != period_end
+            or _date_parts(table_dates[0][3:]) != filed
+        ):
+            return None
+        delivered = _date_parts(completed[0][:3])
+        excluded = _date_parts(excluded_dates[0])
+        if (
+            not period_end < delivered <= filed
+            or _date_parts(treasury_completion[0]) != delivered
+            or not period_end < excluded <= filed
+        ):
+            return None
+        cash_million, shares = (int(value.replace(",", "")) for value in completed[0][3:])
+        if not 0 < shares <= 2**53 or not 0 < cash_million <= 2**53 // 1_000_000:
+            return None
+        # The flattened Type5 table has no separator between quantities. Match
+        # the independently stated share quantity before reading the adjacent
+        # disposal amount; do not infer it from the price or cash consideration.
+        share_text = re.escape(completed[0][-1])
+        reported = re.findall(
+            r"その他\(新株予約権付社債の取得に伴う自己株式の交付\)"
+            + _TWO_PLACEHOLDERS
+            + share_text
+            + r"("
+            + _NUMBER
+            + r")保有自己株式数("
+            + _NUMBER
+            + r")"
+            + _DASH
+            + r"("
+            + _NUMBER
+            + r")"
+            + _DASH,
+            treasury,
+        )
+        if len(reported) != 1:
+            return None
+        disposal_million, old_treasury, partial_treasury = (
+            int(value.replace(",", "")) for value in reported[0]
+        )
+        if (
+            not 0 < disposal_million <= 2**53 // 1_000_000
+            or not 0 < old_treasury < issued
+            or not 0 <= partial_treasury < issued
+            or old_treasury - shares != partial_treasury
+        ):
+            return None
+    except ValueError:
+        return None
+    return EdinetCompletedPostPeriodTreasuryDisposal(
+        period_start=period_start,
+        period_end=period_end,
+        filed_on=filed,
+        delivered_on=delivered,
+        period_end_ordinary_shares=issued,
+        filing_date_ordinary_shares=issued,
+        period_end_treasury_shares=old_treasury,
+        reported_subsequent_treasury_shares=partial_treasury,
+        ordinary_shares_delivered=shares,
+        cash_consideration_yen=cash_million * 1_000_000,
+        reported_disposal_amount_yen=disposal_million * 1_000_000,
+        treasury_acquisitions_excluded_from=excluded,
         archive_sha256=hashlib.sha256(content).hexdigest(),
         archive_received_at_utc=archive_received_at_utc,
     )

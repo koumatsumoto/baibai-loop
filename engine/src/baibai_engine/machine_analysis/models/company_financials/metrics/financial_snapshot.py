@@ -43,6 +43,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.ratios imp
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CompletedCapitalAction,
     CompletedOrdinaryTreasuryPurchase,
+    EdinetCompletedTreasuryDisposalAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
@@ -334,8 +335,13 @@ def build_financial_snapshot(
         and action.effective_date > forecast.disclosed_at
         for action in capital_actions
     )
+    disposal_after_forecast = forecast is not None and any(
+        isinstance(action, EdinetCompletedTreasuryDisposalAction)
+        and action.effective_date > forecast.disclosed_at
+        for action in capital_actions
+    )
     if (
-        (exchange_on is not None or purchase_after_forecast)
+        (exchange_on is not None or purchase_after_forecast or disposal_after_forecast)
         and forecast is not None
         and forecast.forecast_eps is not None
         and forecast_eps is None
@@ -347,6 +353,8 @@ def build_financial_snapshot(
         earnings_source["eps_price_basis"] = (
             "post_exchange_basis_unconfirmed"
             if exchange_on is not None
+            else "post_treasury_disposal_basis_unconfirmed"
+            if disposal_after_forecast
             else "post_treasury_purchase_basis_unconfirmed"
         )
     elif eps_price_basis is not None and earnings_source is not None:
@@ -479,7 +487,10 @@ def build_financial_snapshot(
         and bps_row.bps is not None
         and (bps_period_shares := _book_period_shares(historical_capital, bps_row)) is not None
         and not any(
-            not isinstance(action.source, CompletedOrdinaryTreasuryPurchase)
+            not isinstance(
+                action.source,
+                CompletedOrdinaryTreasuryPurchase | EdinetCompletedTreasuryDisposalAction,
+            )
             and action.supersedes(bps_row.period_end, bps_row.shares_outstanding)
             for action in action_units
         )
