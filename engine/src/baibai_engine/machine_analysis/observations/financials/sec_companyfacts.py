@@ -118,6 +118,7 @@ type SecBalanceConcept = Literal[
     "us-gaap:DebtCurrent",
     "us-gaap:CommercialPaper",
     "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount",
+    "us-gaap:MinorityInterest",
 ]
 _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:CashAndCashEquivalentsAtCarryingValue",
@@ -130,6 +131,7 @@ _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:DebtCurrent",
     "us-gaap:CommercialPaper",
     "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount",
+    "us-gaap:MinorityInterest",
 )
 
 
@@ -897,7 +899,6 @@ def _read_amount(
     | Literal[
         "us-gaap:StockholdersEquity",
         "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
-        "us-gaap:MinorityInterest",
         "us-gaap:CostOfRevenue",
         "us-gaap:CostOfGoodsAndServicesSold",
         "us-gaap:GrossProfit",

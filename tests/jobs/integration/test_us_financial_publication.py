@@ -162,6 +162,7 @@ def _financial_input(
             ("DebtCurrent", 12),
             ("CommercialPaper", 0),
             ("RedeemableNoncontrollingInterestEquityCarryingAmount", 187080000),
+            ("MinorityInterest", 282546000),
         ):
             concepts[tag] = {
                 "units": {
@@ -501,6 +502,7 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:DebtCurrent": "12",
         "us-gaap:CommercialPaper": "0",
         "us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount": "187080000",
+        "us-gaap:MinorityInterest": "282546000",
     }
     before = reported_issuer_cash_notes(prior_payload)
     after = reported_issuer_cash_notes(payload)
@@ -528,6 +530,20 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         == 0
     )
     assert loads(capsys.readouterr().out)["reported_balance_facts"] == note
+
+    assert (
+        "帰属先と資金移動制約の確認までは連結CFと現預金を普通株主に全額帰属させない"
+        in note["interpretation"]
+    )
+    nci = next(fact for fact in balance["facts"] if fact["concept"] == "us-gaap:MinorityInterest")
+    nci["amount"] = "0"
+    zero = reported_issuer_cash_notes(payload)["reported_balance_facts"]
+    assert "連結CFと現預金を普通株主に全額帰属させない" not in zero["interpretation"]
+    assert (
+        next(row for row in zero["facts"] if row["concept"] == "us-gaap:MinorityInterest")["amount"]
+        == "0"
+    )
+    nci["amount"] = "282546000"
 
     # A wrong report date cannot turn a stored balance into current evidence.
     balance["measurement_date"] = "2026-06-30"
