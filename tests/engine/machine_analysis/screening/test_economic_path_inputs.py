@@ -820,15 +820,15 @@ def owner_generation(
 
 def test_owner_fy_and_cumulative_quarter_reach_economic_coordinates(monkeypatch):
     generation = owner_generation()
-    comparisons_for = CompanyGrowthReader.comparisons_for
+    comparisons_for = CompanyGrowthReader._comparisons_for
     quarter_scans = 0
 
-    def counted(reader, observations):
+    def counted(reader, observation):
         nonlocal quarter_scans
-        quarter_scans += sum(item.measurement == "quarter" for item in observations)
-        return comparisons_for(reader, observations)
+        quarter_scans += observation.measurement == "quarter"
+        return comparisons_for(reader, observation)
 
-    monkeypatch.setattr(CompanyGrowthReader, "comparisons_for", counted)
+    monkeypatch.setattr(CompanyGrowthReader, "_comparisons_for", counted)
     row = project_discovery_row("1001", models=generation.models, metadata=generation)
     assert quarter_scans == 1
     paths = {item["path_id"]: item for item in row["coordinates"]}

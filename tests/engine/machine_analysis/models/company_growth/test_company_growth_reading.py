@@ -87,7 +87,7 @@ def test_reader_uses_owner_periods_comparisons_and_prior_sources_without_rewriti
     assert prior.period_end == date(2024, 3, 31)
     assert metric_value(prior, "sales", disclosed_by=date(2024, 5, 15)) == 1000.0
     assert metric_value(prior, "sales", disclosed_by=date(2024, 5, 14)) is None
-    assert reader.saved_observation(fy) in payload["periods"][1]["observations"]
+    assert reader.year_over_year(fy.model_copy(), "sales") == ()
     assert reader.saved_change(change) in payload["changes"]
     assert canonical_json(payload) == before
 
@@ -111,37 +111,16 @@ def test_retired_calculation_methods_are_not_current_growth(method):
         read_policy_growth(payload)
 
 
-def test_current_reader_keeps_saved_number_representation():
+def test_saved_change_uses_identity_even_for_equal_typed_changes():
     payload = saved_growth()
-    reported = next(
-        o for o in payload["periods"][-1]["observations"] if o["measurement"] == "reported"
-    )
-    reported["metrics"]["sales"]["value"] = 400
-    reported["metrics"]["sales"].pop("reason")
-    before = canonical_json(payload)
-    reader = CompanyGrowthReader(payload)
-    evidence = reader.saved_observation(reader.observation(reader.latest_period, "reported"))
-    assert type(evidence["metrics"]["sales"]["value"]) is int
-    assert "reason" not in evidence["metrics"]["sales"]
-    assert canonical_json(payload) == before
-
-
-def test_saved_evidence_uses_identity_even_for_equal_typed_observations_and_changes():
-    payload = saved_growth()
-    state = deepcopy(payload["periods"][-1])
-    state["observations"][0].pop("share_basis")
-    payload["periods"].append(state)
     duplicate = deepcopy(payload["changes"][-1])
     duplicate.pop("margin_points")
     payload["changes"].append(duplicate)
     reader = CompanyGrowthReader(payload)
-    assert reader.model.periods[-2].observations[0] == reader.model.periods[-1].observations[0]
-    assert (
-        reader.saved_observation(reader.model.periods[-1].observations[0])
-        is state["observations"][0]
-    )
     assert reader.model.changes[-2] == reader.model.changes[-1]
     assert reader.saved_change(reader.model.changes[-1]) is duplicate
+    with pytest.raises(ValueError, match="comparison does not belong"):
+        reader.saved_change(reader.model.changes[-1].model_copy())
 
 
 @pytest.mark.parametrize("measurement", ["quarter", "annual_ttm"])
@@ -195,4 +174,3 @@ def test_absent_and_generated_unavailable_growth_remain_distinct(generated):
     assert reader.latest_full_fy is None
     assert reader.observation(None, "quarter") is None
     assert reader.year_over_year(None, "sales") == ()
-    assert reader.saved_observation(None) == {}
