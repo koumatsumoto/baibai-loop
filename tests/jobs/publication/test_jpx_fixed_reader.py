@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -163,7 +164,16 @@ def test_fixed_balance_reads_exact_cross_month_bundle(tmp_path, monkeypatch, cap
     monkeypatch.setattr(fixed_reader, "materialize_partitions", scoped)
     monkeypatch.setattr(pypdf, "PdfReader", pdf)
     before = source.read_bytes()
-    assert main(common + fixed) == 0
+    connect = sqlite3.connect
+
+    def no_staging(path, *args, **kwargs):
+        if path == ":memory:":
+            pytest.fail("fixed Lake read must not stage native rows in SQLite")
+        return connect(path, *args, **kwargs)
+
+    with monkeypatch.context() as direct:
+        direct.setattr(sqlite3, "connect", no_staging)
+        assert main(common + fixed) == 0
     evidence = json.loads(capsys.readouterr().out)
     assert evidence.pop("release_id") == fixed[1]
     assert evidence.pop("release_manifest_sha256") == fixed[3]

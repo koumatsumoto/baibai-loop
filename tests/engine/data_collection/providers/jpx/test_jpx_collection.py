@@ -18,6 +18,7 @@ from baibai_engine.data_collection.providers.jpx.receipts import (
     complete_bundle,
     create_bundle,
     declare_bundle_resources,
+    decode_retained_bundle,
     read_bundle,
     read_complete_bundle,
     retain_bundle_response,
@@ -319,6 +320,48 @@ def test_write_error_rolls_back_and_read_rejects_corrupt_or_missing(tmp_path: Pa
         conn.commit()
         with pytest.raises(JPXBundleError, match="missing or unexpected"):
             read_complete_bundle(conn, bundle_id)
+    finally:
+        conn.close()
+
+
+def test_retained_row_decoder_preserves_native_bundle_and_rejects_broken_members(tmp_path):
+    conn = open_connection(tmp_path / "market.sqlite")
+    try:
+        bundle_id = create_bundle(
+            conn,
+            "earnings_calendar",
+            RECEIVED.date(),
+            START,
+            (("index", INDEX), ("workbook", FILE)),
+        )
+        retain_bundle_response(conn, bundle_id, "workbook", _response(FILE, b"workbook"))
+        retain_bundle_response(conn, bundle_id, "index", _response(INDEX, b"index"))
+        complete_bundle(conn, bundle_id)
+        header = conn.execute(
+            "SELECT * FROM jpx_source_bundles WHERE bundle_id=?", (bundle_id,)
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT * FROM jpx_source_responses WHERE bundle_id=? ORDER BY resource_name DESC",
+            (bundle_id,),
+        ).fetchall()
+        native = read_complete_bundle(conn, bundle_id)
+        assert decode_retained_bundle(bundle_id, header, rows) == native
+        assert [receipt.resource_name for receipt in native.responses] == ["index", "workbook"]
+
+        with pytest.raises(JPXBundleError, match="duplicate JPX resource name"):
+            decode_retained_bundle(bundle_id, header, [*rows, rows[0]])
+        wrong_owner = ("different", *rows[0][1:])
+        with pytest.raises(JPXBundleError, match="response bundle identity"):
+            decode_retained_bundle(bundle_id, header, [wrong_owner, rows[1]])
+        corrupt_body = (*rows[0][:-1], b"not gzip")
+        with pytest.raises(JPXBundleError, match="corrupt retained JPX bundle"):
+            decode_retained_bundle(bundle_id, header, [corrupt_body, rows[1]])
+        wrong_day = (*rows[0][:4], START.date().isoformat(), *rows[0][5:])
+        with pytest.raises(JPXBundleError, match="response capture day or order"):
+            decode_retained_bundle(bundle_id, header, [wrong_day, rows[1]])
+        late_header = (*header[:6], (RECEIVED + timedelta(seconds=1)).isoformat())
+        with pytest.raises(JPXBundleError, match="completion time differs"):
+            decode_retained_bundle(bundle_id, late_header, rows)
     finally:
         conn.close()
 
