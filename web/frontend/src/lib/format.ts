@@ -114,19 +114,29 @@ export function formatModeledProfit(value: string, currency: ReportCurrency): st
   return formatDerivedAmount(value, currency, 'profit')
 }
 
-/** Price movement for presentation, using the original share's terminal price and raw quote.
- * Subtract the saved decimal amounts before display rounding (not the adjusted comparison price).
- */
-export function formatPriceProfit(terminal: string, quote: string, currency: ReportCurrency): string {
+function decimalDelta(left: string, right: string) {
   const parts = (value: string) => {
     const [whole, fraction = ''] = value.split('.')
     return { whole, fraction }
   }
-  const t = parts(terminal)
-  const p = parts(quote)
-  const places = Math.max(t.fraction.length, p.fraction.length)
+  const a = parts(left)
+  const b = parts(right)
+  const places = Math.max(a.fraction.length, b.fraction.length)
   const units = (value: ReturnType<typeof parts>) => BigInt(value.whole + value.fraction.padEnd(places, '0'))
-  const delta = units(t) - units(p)
+  return { delta: units(a) - units(b), places }
+}
+
+/** Compare saved decimal amounts before display rounding or Number conversion. */
+export function compareDecimalAmounts(left: string, right: string) {
+  const { delta } = decimalDelta(left, right)
+  return delta < 0n ? -1 : delta > 0n ? 1 : 0
+}
+
+/** Price movement for presentation, using the original share's terminal price and raw quote.
+ * Subtract the saved decimal amounts before display rounding (not the adjusted comparison price).
+ */
+export function formatPriceProfit(terminal: string, quote: string, currency: ReportCurrency): string {
+  const { delta, places } = decimalDelta(terminal, quote)
   const magnitude = (delta < 0n ? -delta : delta).toString().padStart(places + 1, '0')
   const decimal = places ? magnitude.slice(0, -places) + '.' + magnitude.slice(-places) : magnitude
   return formatModeledProfit((delta < 0n ? '-' : '') + decimal, currency)

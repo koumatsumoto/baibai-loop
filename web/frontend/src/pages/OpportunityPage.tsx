@@ -19,7 +19,7 @@ import { SectorIcon } from '../components/SectorIcon'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
-import { formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
+import { compareDecimalAmounts, formatComparisonFraction, formatLocalAmount, formatProbability } from '../lib/format'
 import { REPORT_WIDE_VIEW, reportFocusTarget, startsMarketListAtTop } from '../lib/nav'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
@@ -40,8 +40,9 @@ function scenarioRange(item: OpportunityItem) {
   let low = first
   let high = first
   for (const sample of others) {
-    if (Number(sample.price_return_fraction) < Number(low.price_return_fraction)) low = sample
-    if (Number(sample.price_return_fraction) > Number(high.price_return_fraction)) high = sample
+    // Every scenario here has the same positive quote; exact terminal prices give the price-only order.
+    if (compareDecimalAmounts(sample.terminal_value, low.terminal_value) < 0) low = sample
+    if (compareDecimalAmounts(sample.terminal_value, high.terminal_value) > 0) high = sample
   }
   // A weighted value with no distributions already expresses the same single price outcome.
   if (low === high && item.expected_return != null && item.scenarios.every(s => Number(s.distributions) === 0)) return null
