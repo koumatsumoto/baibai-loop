@@ -52,6 +52,7 @@ def parse_csv_zip_metric_record(
     period_start: date | None = None,
     period_end: date | None = None,
     archive_received_at_utc: datetime | None = None,
+    hy_amendment_parent: tuple[str, str] | None = None,
 ) -> EdinetMetricRecord:
     native_rows = read_csv_zip_rows(content)
     if not native_rows:
@@ -85,7 +86,14 @@ def parse_csv_zip_metric_record(
     if basis == "non_consolidated":
         failures.append("non_consolidated_fallback")
 
-    sales = _single_metric(rows, _TAGS["sales"])
+    sales_observations = _metric_observations(rows, _TAGS["sales"])
+    preferred_sales = next(
+        (sales_observations[tag] for tag in _TAGS["sales"] if tag in sales_observations), set()
+    )
+    sales = next(iter(preferred_sales)) if len(preferred_sales) == 1 else None
+    # Distinct finite JPY observations of the preferred current concept are
+    # not an absent sales observation. Keep both outcomes numerically unknown.
+    sales_conflict = len({v for v in preferred_sales if v is not None and isfinite(v)}) > 1
     if (
         quality is TTMQuality.EXACT
         and accounting_standard == "Japan GAAP"
@@ -102,7 +110,7 @@ def parse_csv_zip_metric_record(
             if basis == "consolidated"
             else "CurrentYearDuration_NonConsolidatedMember"
         )
-        if sales is None and not _metric_values(rows, _TAGS["sales"]):
+        if sales is None and not sales_observations:
             sales = _annual_completed_service_sales(
                 statement_rows, context=context, period_start=period_start, period_end=period_end
             )
@@ -207,7 +215,11 @@ def parse_csv_zip_metric_record(
         ("capex", capex_paid),
     ):
         if value is None:
-            failures.append(f"metric_unavailable:{name}")
+            failures.append(
+                "metric_conflict:sales"
+                if name == "sales" and sales_conflict
+                else f"metric_unavailable:{name}"
+            )
     if debt is None:
         failures.append("metric_unavailable:debt")
 
@@ -304,6 +316,12 @@ def parse_csv_zip_metric_record(
         balance_sheet_date=_reported_balance_date(
             native_rows,
             rows,
+            ticker=ticker,
+            hy_amendment_parent=(
+                hy_amendment_parent
+                if hy_amendment_parent is not None and hy_amendment_parent[0] != doc_id
+                else None
+            ),
             doc_type=doc_type_code,
             basis=basis,
             period_start=period_start,
@@ -752,9 +770,9 @@ def _accounting_standard_rows(
     return [], None, "accounting_standard_dei_unsupported"
 
 
-def _metric_values(
+def _metric_observations(
     rows: Sequence[Mapping[str, str]], tags: tuple[str, ...]
-) -> dict[str, float | None]:
+) -> dict[str, set[float | None]]:
     grouped: dict[str, set[float | None]] = {}
     for row in rows:
         name = _metric_element(_row_element(row))
@@ -763,8 +781,15 @@ def _metric_values(
         values = grouped.setdefault(name, set())
         if row.get("ユニットID") == "JPY":
             values.add(_csv_value(row.get("値")))
+    return grouped
+
+
+def _metric_values(
+    rows: Sequence[Mapping[str, str]], tags: tuple[str, ...]
+) -> dict[str, float | None]:
     return {
-        name: next(iter(values)) if len(values) == 1 else None for name, values in grouped.items()
+        name: next(iter(values)) if len(values) == 1 else None
+        for name, values in _metric_observations(rows, tags).items()
     }
 
 
@@ -800,6 +825,8 @@ def _reported_balance_date(
     native_rows: Sequence[Mapping[str, str]],
     rows: Sequence[Mapping[str, str]],
     *,
+    ticker: str,
+    hy_amendment_parent: tuple[str, str] | None,
     doc_type: str,
     basis: str | None,
     period_start: date | None,
@@ -837,10 +864,48 @@ def _reported_balance_date(
     if (
         raw_date != measured.isoformat()
         or reported_dei_value(native_rows, "CurrentFiscalYearStartDate") != period_start.isoformat()
-        or reported_dei_value(native_rows, "CurrentFiscalYearEndDate") != period_end.isoformat()
         or not balance_date_matches_filing(measured, doc_type, period_start, period_end, submitted)
     ):
         return None
+    fiscal_end_raw = reported_dei_value(native_rows, "CurrentFiscalYearEndDate")
+    if fiscal_end_raw == period_end.isoformat():
+        # Existing list representation: the selected endpoint is the fiscal-year end.
+        if not annual and measured == period_end:
+            return None
+    else:
+        # Some HY list records instead name the actual current endpoint.
+        # The original proves it directly; a correction must additionally match
+        # the source-qualified original HY parent and issuer from the fixed list.
+        try:
+            fiscal_end = date.fromisoformat(fiscal_end_raw or "")
+        except ValueError:
+            return None
+        flags = tuple(
+            reported_dei_value(native_rows, flag)
+            for flag in ("AmendmentFlag", "ReportAmendmentFlag", "XBRLAmendmentFlag")
+        )
+        original_hy = doc_type == "160" and flags == ("false", "false", "false")
+        corrected_hy = (
+            doc_type == "170"
+            and hy_amendment_parent is not None
+            and flags in {("true", "true", "false"), ("true", "false", "true")}
+            and reported_dei_value(native_rows, "IdentificationOfDocumentSubjectToAmendment")
+            == hy_amendment_parent[0]
+            and reported_dei_value(native_rows, "EDINETCode") == hy_amendment_parent[1]
+        )
+        if (
+            not (original_hy or corrected_hy)
+            or measured != period_end
+            or fiscal_end_raw != fiscal_end.isoformat()
+            or fiscal_end <= measured
+            or reported_dei_value(native_rows, "TypeOfCurrentPeriod") != "HY"
+            or reported_dei_value(native_rows, "SecurityCode") != ticker + "0"
+            or not reported_dei_value(native_rows, "EDINETCode")
+            or reported_dei_value(native_rows, "AccountingStandards") not in {"IFRS", "Japan GAAP"}
+            or reported_dei_value(native_rows, "WhetherConsolidatedFinancialStatementsArePrepared")
+            != ("true" if basis == "consolidated" else "false")
+        ):
+            return None
 
     def at_instant(fact: Mapping[str, str]) -> bool:
         return (
@@ -1399,6 +1464,7 @@ def _reported_cash_currency_contrast(
         or prior_start is None
         or prior_end is None
         or not prior_start < prior_end == period_start - timedelta(days=1)
+        or interim >= period_end
         or not balance_date_matches_filing(
             interim, "160", period_start, period_end, submit_datetime
         )
