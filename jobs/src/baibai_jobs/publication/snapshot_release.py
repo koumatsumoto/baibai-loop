@@ -8,7 +8,6 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +19,7 @@ from baibai_engine.storage.objects.r2 import (
     LakePublishError,
     ObjectStore,
     RemoteObject,
+    ordered_object_heads,
 )
 from baibai_engine.storage.snapshots.keys import (
     current_release_pointer_key as lake_current_release_pointer_key,
@@ -536,9 +536,8 @@ def _stage_release(
     # Only small HEAD responses overlap. Sealing, PUT and full readback remain
     # serial so publication does not multiply its large-object scratch space.
     unique_uploads = tuple(dict.fromkeys(uploads))
-    with ThreadPoolExecutor(max_workers=8) as workers:
-        heads = workers.map(publication.store.head, inventory, buffersize=8)
-        for upload, existing in zip(unique_uploads, heads, strict=True):
+    with ordered_object_heads(publication.store, inventory, key=lambda item: item) as heads:
+        for upload, (_, existing) in zip(unique_uploads, heads, strict=True):
             key, path, content_type, expected_sha256, expected_size = upload
             publication.head_requests += 1
             _ensure_immutable(
