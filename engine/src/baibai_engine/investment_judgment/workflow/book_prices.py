@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+from bisect import bisect_left
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from math import isclose, isfinite
-from statistics import median
 from typing import Any, Literal
 
 from pydantic import JsonValue
@@ -123,37 +124,63 @@ def _observed(
     )
 
 
+type _PeerKey = tuple[str | None, str, tuple[object, ...] | None]
+
+
+def _excluding_own(values: list[float], own: float) -> dict[str, Any]:
+    count = len(values) - 1
+    if count == 0:
+        return {"count": 0, "median_pbr": None}
+    # One equal value is enough; only the positions of the remaining middle values matter.
+    excluded = bisect_left(values, own)
+    left = (count - 1) // 2
+    right = count // 2
+    low = values[left + (left >= excluded)]
+    high = values[right + (right >= excluded)]
+    return {"count": count, "median_pbr": low if left == right else (low + high) / 2}
+
+
 @dataclass(frozen=True, slots=True)
 class BookPriceComparison:
     maximum: float
     sectors: Mapping[str, str | None]
     prices: Mapping[str, _BookPrice]
     nonpositive_books: Mapping[str, _NonpositiveBook] = field(default_factory=dict)
+    _sector_counts: Counter[str | None] = field(init=False, repr=False, compare=False)
+    _peers: dict[_PeerKey, list[float]] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        peers: dict[_PeerKey, list[float]] = defaultdict(list)
+        for ticker, sector in self.sectors.items():
+            if (price := self.prices.get(ticker)) is None:
+                continue
+            scopes = (None, sector) if sector else (None,)
+            basis = price.basis
+            for scope in scopes:
+                peers[(scope, price.price_date, None)].append(price.value)
+                if basis is not None:
+                    peers[(scope, price.price_date, basis)].append(price.value)
+        for values in peers.values():
+            values.sort()
+        object.__setattr__(self, "_peers", peers)
+        object.__setattr__(self, "_sector_counts", Counter(self.sectors.values()))
 
     def detail(self, ticker: str) -> dict[str, Any]:
         own = self.prices[ticker]
         basis = own.basis
         sector = self.sectors[ticker]
 
-        def comparison(sector_only: bool) -> dict[str, Any]:
-            others = [
-                t
-                for t, s in self.sectors.items()
-                if t != ticker and (not sector_only or s == sector)
-            ]
-            dated = [
-                p for t in others if (p := self.prices.get(t)) and p.price_date == own.price_date
-            ]
-            exact = None if basis is None else [p.value for p in dated if p.basis == basis]
+        def comparison(scope: str | None) -> dict[str, Any]:
+            dated = self._peers[(scope, own.price_date, None)]
             return {
-                "other_companies": len(others),
-                "same_price_date": {
-                    "count": len(dated),
-                    "median_pbr": median(p.value for p in dated) if dated else None,
-                },
+                "other_companies": (
+                    len(self.sectors) if scope is None else self._sector_counts[scope]
+                )
+                - 1,
+                "same_price_date": _excluding_own(dated, own.value),
                 "same_book_basis": (
-                    {"count": len(exact), "median_pbr": median(exact) if exact else None}
-                    if exact is not None
+                    _excluding_own(self._peers[(scope, own.price_date, basis)], own.value)
+                    if basis is not None
                     else None
                 ),
             }
@@ -166,8 +193,8 @@ class BookPriceComparison:
             "book_method": own.method,
             "statement_basis": own.statement_basis,
             "accounting_standard": own.standard,
-            "market": comparison(False),
-            "sector": comparison(True) if sector else None,
+            "market": comparison(None),
+            "sector": comparison(sector) if sector else None,
         }
 
 

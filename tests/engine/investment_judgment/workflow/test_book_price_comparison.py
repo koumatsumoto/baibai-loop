@@ -90,6 +90,34 @@ def test_unknown_book_standard_or_sector_does_not_form_a_peer_group():
     assert result["market"]["same_book_basis"] is None
 
 
+@pytest.mark.parametrize(
+    ("values", "medians"),
+    [
+        ((1,), (None,)),
+        ((1, 3), (3, 1)),
+        ((1, 1, 3), (2, 2, 1)),
+        ((1, 2, 2, 3), (2, 2, 2, 2)),
+        ((1, 2, 3, 4), (3, 3, 2, 2)),
+    ],
+)
+def test_same_basis_peer_median_excludes_exactly_one_company(values, medians):
+    sectors = {str(index): "s" for index in range(len(values))}
+    prices = {
+        str(index): _observed(_payload(value), _DAY, date.fromisoformat(_DAY))
+        for index, value in enumerate(values)
+    }
+    comparison = BookPriceComparison(1, sectors, prices)
+    for index, expected in enumerate(medians):
+        detail = comparison.detail(str(index))
+        peers = {"count": len(values) - 1, "median_pbr": expected}
+        assert detail["market"] == {
+            "other_companies": len(values) - 1,
+            "same_price_date": peers,
+            "same_book_basis": peers,
+        }
+        assert detail["sector"] == detail["market"]
+
+
 def test_assets_cli_uses_all_unfiltered_peers_and_same_book_period(tmp_path, capsys, monkeypatch):
     import baibai_engine.investment_judgment.workflow.book_prices as owner
 
