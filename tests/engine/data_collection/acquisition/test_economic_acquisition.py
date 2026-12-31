@@ -6,17 +6,109 @@ from datetime import UTC, date, datetime
 import pytest
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
-from baibai_engine.data_collection.catalog import load_sources
+from baibai_engine.data_collection.acquisition.documents import fetch_source_documents
+from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources
+from baibai_engine.data_collection.provider_registry import (
+    DOCUMENT_END_PROVIDERS,
+    DOCUMENT_NO_RANGE_PROVIDERS,
+    DOCUMENT_STREAM_END_PROVIDERS,
+)
+from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSource
 from baibai_engine.data_collection.receipts.native_sources import store as store
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
+    SourceDocumentMetadata,
     read_documents,
     store_document,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
-from baibai_engine.data_collection.transport.context import FetchContext, ProviderFetchStoppedError
+from baibai_engine.data_collection.transport.context import (
+    FetchContext,
+    IndicatorsProviderError,
+    ProviderFetchStoppedError,
+)
 
 DAY = date(2026, 7, 20)
+
+
+def test_document_provider_groups_match_catalog_and_dispatch_once(mocker):
+    # Autospec checks the actual provider signatures, not an invented common adapter.
+    groups = (
+        (DOCUMENT_END_PROVIDERS, "fetch_document", True, False, False),
+        (DOCUMENT_NO_RANGE_PROVIDERS, "fetch_document", False, False, False),
+        (DOCUMENT_STREAM_END_PROVIDERS, "fetch_documents", True, False, True),
+        ((SpGlobalPmiSource,), "fetch_documents", True, True, True),
+    )
+    providers = [provider.spec.name for group, *_ in groups for provider in group]
+    assert len(providers) == len(set(providers))
+    assert set(providers) == DOCUMENT_PROVIDERS
+    catalog = load_sources()
+    assert {
+        source.provider for source in catalog.values() if source.provider in DOCUMENT_PROVIDERS
+    } == DOCUMENT_PROVIDERS
+    body = SourceDocument(
+        source_id="synthetic",
+        request_key="first",
+        source_url="https://example.com/one",
+        content_type="text/plain",
+        fetched_at=datetime(2026, 7, 20, tzinfo=UTC),
+        payload=b"first",
+        metadata={},
+    )
+    second = replace(body, request_key="second", payload=b"second")
+    mocks = {}
+    for group, method, has_end, has_reusable, multiple in groups:
+        for provider in group:
+            selected = [body, second] if multiple else [body]
+            mocked = mocker.patch.object(
+                provider, method, autospec=True, return_value=iter(selected) if multiple else body
+            )
+            mocks[provider.spec.name] = mocked, provider, has_end, has_reusable, multiple
+    # Real configured source identities, including the four different PMI definitions.
+    reusable = {
+        "first": SourceDocumentMetadata(
+            source_id=body.source_id,
+            request_key=body.request_key,
+            source_url=body.source_url,
+            content_type=body.content_type,
+            fetched_at=body.fetched_at,
+            metadata=body.metadata,
+        )
+    }
+    end = date(2026, 7, 21)
+    with FetchContext() as context:
+        for source in (
+            *catalog.values(),
+            replace(catalog["spglobal-jp-pmi-mfg"], provider="unknown"),
+        ):
+            for mocked, *_ in mocks.values():
+                mocked.reset_mock()
+            request = fetch_source_documents(
+                source, start=DAY, end=end, context=context, reusable=reusable
+            )
+            if source.provider not in DOCUMENT_PROVIDERS:
+                with pytest.raises(
+                    IndicatorsProviderError, match="unsupported document source provider"
+                ):
+                    list(request)
+                assert not any(mocked.called for mocked, *_ in mocks.values())
+                continue
+            mocked, provider, has_end, has_reusable, multiple = mocks[source.provider]
+            mocked.return_value = iter([body, second]) if multiple else body
+            assert not any(mocked.called for mocked, *_ in mocks.values())  # Lazy acquisition.
+            assert list(request) == ([body, second] if multiple else [body])
+            assert mocked.call_count == 1
+            instance, actual_source = mocked.call_args.args
+            assert type(instance) is provider
+            assert actual_source is source
+            expected = {"session": context.session, "context": context}
+            if has_end:
+                expected["end"] = end
+            if has_reusable:
+                expected.update(start=DAY, reusable=reusable)
+                assert mocked.call_args.kwargs["reusable"] is reusable
+            assert mocked.call_args.kwargs == expected
+            assert not any(other.called for other, *_ in mocks.values() if other is not mocked)
 
 
 @pytest.mark.parametrize(

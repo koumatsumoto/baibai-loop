@@ -63,6 +63,22 @@ NATIVE_RECORD_PROVIDERS = (
 )
 
 
+# Document acquisition has three distinct common calling contracts. PMI's
+# bounded recovery metadata and start date remain its own explicit contract.
+DOCUMENT_END_PROVIDERS = (
+    CaoConsumerConfidenceSource,
+    MetiCommerceChannelsSource,
+    MetiItaFoodDemandSource,
+    MetiPlasticFilmSource,
+    MhlwDispensingMediasSource,
+    MlitExistingHousingSource,
+    MlitPrimeOrdersSource,
+    ZenshinhorenCreditGuaranteeSource,
+)
+DOCUMENT_NO_RANGE_PROVIDERS = (MatsuiMarginSource, TsrBankruptciesSource)
+DOCUMENT_STREAM_END_PROVIDERS = (CicInstallmentSource, MhlwLaborEconomySource)
+
+
 def provider_spec(name: str) -> ProviderSpec:
     for spec in registered_specs():
         if spec.name == name:
@@ -74,17 +90,8 @@ def registered_specs() -> tuple[ProviderSpec, ...]:
     return (
         *(provider.spec for provider in NATIVE_RECORD_PROVIDERS),
         SpGlobalPmiSource.spec,
-        CaoConsumerConfidenceSource.spec,
-        CicInstallmentSource.spec,
-        TsrBankruptciesSource.spec,
-        MhlwDispensingMediasSource.spec,
-        MhlwLaborEconomySource.spec,
-        MlitExistingHousingSource.spec,
-        MlitPrimeOrdersSource.spec,
-        ZenshinhorenCreditGuaranteeSource.spec,
-        MetiCommerceChannelsSource.spec,
-        MetiItaFoodDemandSource.spec,
-        MetiPlasticFilmSource.spec,
-        MatsuiMarginSource.spec,
+        *(provider.spec for provider in DOCUMENT_END_PROVIDERS),
+        *(provider.spec for provider in DOCUMENT_NO_RANGE_PROVIDERS),
+        *(provider.spec for provider in DOCUMENT_STREAM_END_PROVIDERS),
         OptionChainSource.spec,
     )
