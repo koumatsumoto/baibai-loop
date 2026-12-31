@@ -24,6 +24,10 @@ from baibai_engine.data_collection.providers.alpaca_http import (
     receive_alpaca,
     receive_paper_calendar,
 )
+from baibai_engine.data_collection.receipts.fixed_us import (
+    alpaca_wire_receipt_fields,
+    calendar_proof_record,
+)
 from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     parse_retry_after_deadline,
@@ -178,29 +182,8 @@ def paced_sip_bar_reader(
     return read_bar_page, wait_and_retry
 
 
-def _page_spec(wire: AlpacaHTTPReceipt, *, digest: str) -> dict[str, object]:
-    return {
-        "request_url": wire.url,
-        "response_url": wire.url,
-        "status": wire.response.status_code,
-        "complete": True,
-        "redirected": False,
-        "received_at": wire.response.received_at.isoformat(),
-        "sha256": digest,
-    }
-
-
 def write_calendar_proof(path: Path, *, wire: AlpacaHTTPReceipt, start: date, end: date) -> str:
-    body = wire.response.body
-    write_json_atomic(
-        path,
-        {
-            **_page_spec(wire, digest=sha256(body).hexdigest()),
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-            "body": body.decode("utf-8"),
-        },
-    )
+    write_json_atomic(path, calendar_proof_record(wire, start=start, end=end))
     return sha256(path.read_bytes()).hexdigest()
 
 
@@ -217,7 +200,7 @@ def write_bars_proof(
         name = f"page-{page.page_number:02d}.json"
         write_bytes_atomic(directory / name, page.response.body)
         member = {
-            **_page_spec(wire, digest=page.body_sha256),
+            **alpaca_wire_receipt_fields(wire, digest=page.body_sha256),
             "file": name,
             "headers": dict(wire.headers),
         }

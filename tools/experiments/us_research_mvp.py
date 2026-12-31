@@ -4,32 +4,34 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime
-from hashlib import sha256
+from collections.abc import Sequence
+from datetime import date, datetime
 from math import isfinite
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from httpx2 import ByteStream, Headers, MockTransport, Request, Response
+from httpx2 import ByteStream, MockTransport, Request, Response
 
-from baibai_engine.data_collection.providers.alpaca import (
-    PAGE_LIMIT,
-    AlpacaBarsFeed,
-    BarsCapture,
-    BarsResponse,
-    DailyBarsQuery,
-    capture_daily_bars,
-)
+from baibai_engine.data_collection.providers.alpaca import DailyBarsQuery
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecEdgarReceipt,
     SecReportedTicker,
     capture_sec_edgar,
     observe_reported_ticker,
+)
+from baibai_engine.data_collection.receipts.fixed_us import (
+    FixedBodyLoader,
+    FixedReceiptRecord,
+    adjacent_body_loader,
+    complete_single_hop,
+    fixed_content_headers,
+    read_fixed_alpaca_capture,
+    read_fixed_iso_day,
+    read_fixed_receipt_clock,
+    read_fixed_response,
 )
 from baibai_engine.machine_analysis.models.company_financials.reported_comparisons import (
     sec_reported_change,
@@ -62,86 +64,20 @@ from baibai_engine.machine_analysis.observations.prices.alpaca_normalization imp
     normalize_alpaca_daily_bars,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.primitives.json import unique_json_object
 
 _SCHEMA = "us-research-receipts-v1"
 _NY = ZoneInfo("America/New_York")
-_CONTENT_HEADERS = {
-    "content-type",
-    "content-length",
-    "content-encoding",
-    "content-range",
-    "transfer-encoding",
-}
-type _Record = dict[str, Any]
-type _Loader = Callable[[str], bytes]
-
-
-def _unique_manifest_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate field in fixed US research receipt manifest")
-    return result
-
-
-def _clock(value: str) -> datetime:
-    stamp = datetime.fromisoformat(value)
-    if stamp.utcoffset() is None or not re.search(r"(?:Z|[+-][0-9]{2}:[0-5][0-9])\Z", value):
-        raise ValueError("fixed receipt clocks require a Z or ±HH:MM offset")
-    # fromisoformat silently truncates; do not collapse a later receipt into the cutoff.
-    if any(fraction[6:].strip("0") for fraction in re.findall(r"[.,]([0-9]+)", value)):
-        raise ValueError("fixed receipt clocks require exact microsecond precision")
-    return stamp.astimezone(UTC)
-
-
-def _day(value: str) -> date:
-    day = date.fromisoformat(value)
-    if day.isoformat() != value:
-        raise ValueError("fixed periods require ISO dates")
-    return day
-
-
-def _native(row: _Record, load: _Loader) -> tuple[bytes, int, datetime]:
-    body = load(row["file"])
-    if sha256(body).hexdigest() != row["sha256"]:
-        raise ValueError("raw body SHA-256 mismatch")
-    status = row["status"]
-    if type(status) is not int or not 100 <= status <= 599:
-        raise ValueError("invalid captured HTTP status")
-    return body, status, _clock(row["received_at"])
-
-
-def _content_headers(record: _Record) -> Headers:
-    raw = record.get("headers", {})
-    if not isinstance(raw, dict) or any(
-        not isinstance(key, str) or not isinstance(value, str) for key, value in raw.items()
-    ):
-        raise ValueError("invalid captured response headers")
-    return Headers({key: value for key, value in raw.items() if key.lower() in _CONTENT_HEADERS})
-
-
-def _whole_identity_headers(record: _Record, body: bytes) -> Headers:
-    """Check recorded wire claims about these fixed, unencoded original bytes."""
-    headers = _content_headers(record)
-    length = headers.get("Content-Length")
-    transfer = headers.get("Transfer-Encoding")
-    if (
-        "Content-Range" in headers
-        or headers.get("Content-Encoding", "identity").strip().lower() != "identity"
-        or (transfer is not None and (transfer.strip().lower() != "chunked" or length is not None))
-        or (length is not None and (length.strip().lstrip("0") or "0") != str(len(body)))
-    ):
-        raise ValueError("incomplete, encoded or inconsistent original response")
-    return headers
 
 
 def _recorded_sec(
-    query: SecEdgarQuery, record: _Record, load: _Loader
+    query: SecEdgarQuery, record: FixedReceiptRecord, load: FixedBodyLoader
 ) -> SecEdgarReceipt | Literal["transport_error"]:
     attempt_id = record["attempt_id"]
     if not isinstance(attempt_id, str):
         raise ValueError("a fixed SEC attempt ID must be a UUID string")
-    body, status, received = _native(record, load)
-    headers = _content_headers(record)
+    body, status, received = read_fixed_response(record, load)
+    headers = fixed_content_headers(record)
 
     def recorded_response(request: Request) -> Response:
         return Response(status, stream=ByteStream(body), headers=headers, request=request)
@@ -155,25 +91,17 @@ def _recorded_sec(
     )
 
 
-def _complete_single_hop(record: _Record, url: str) -> bool:
-    return (
-        record.get("request_url") == record.get("response_url") == url
-        and record.get("complete") is True
-        and record.get("redirected") is False
-    )
-
-
 def _ticker_identity(
-    subject: _Record, symbol: str, cik: str, load: _Loader, cutoff: datetime
+    subject: FixedReceiptRecord, symbol: str, cik: str, load: FixedBodyLoader, cutoff: datetime
 ) -> SecReportedTicker | str:
     record = subject.get("submissions")
     if record is None:
         return "sec_identity:submissions_receipt_missing"
     try:
-        if _clock(record["received_at"]) > cutoff:
+        if read_fixed_receipt_clock(record["received_at"]) > cutoff:
             return "sec_identity:not_yet_received"
         query = SecEdgarQuery("submissions", cik)
-        if not _complete_single_hop(record, query.url):
+        if not complete_single_hop(record, query.url):
             return "sec_identity:submissions_response_scope_unverified"
         receipt = _recorded_sec(query, record, load)
         if isinstance(receipt, str):
@@ -184,63 +112,10 @@ def _ticker_identity(
         return "sec_identity:invalid_fixed_submissions"
 
 
-def _fixed_alpaca_capture(
-    spec: _Record,
-    symbols: tuple[str, ...],
-    load: _Loader,
-    cutoff: datetime,
-    *,
-    adjustment: Literal["raw", "split"] = "split",
-    feed: AlpacaBarsFeed = "iex",
-    page_limit: int = PAGE_LIMIT,
-    end_at: datetime | None = None,
-) -> BarsCapture | str:
-    try:
-        pages = spec["pages"]
-        if not isinstance(pages, list) or not pages:
-            return "alpaca_receipt_missing"
-        # Even an empty terminal page defines completeness. Do not read future bodies.
-        if any(_clock(page["received_at"]) > cutoff for page in pages):
-            return "alpaca_chain_not_yet_received"
-        query = DailyBarsQuery(
-            symbols,
-            _day(spec["start"]),
-            _day(spec["end"]),
-            "-",
-            adjustment,
-            feed=feed,
-            page_limit=page_limit,
-            end_at=end_at,
-        )
-        receipts = iter(pages)
-
-        def recorded_response(url: str) -> BarsResponse:
-            page = next(receipts, None)
-            if page is None:
-                raise OSError("no fixed receipt for next page")
-            if not _complete_single_hop(page, url):
-                raise ValueError("Alpaca page was not fully received from the fixed query")
-            body, status, received = _native(page, load)
-            if status == 200:
-                _whole_identity_headers(page, body)
-            return BarsResponse(status, received, body)
-
-        capture = capture_daily_bars(
-            query, request_id=spec["request_id"], transport=recorded_response
-        )
-        if capture.failure is not None:
-            return f"alpaca_incomplete:{capture.failure}"
-        if next(receipts, None) is not None:
-            return "alpaca_invalid_fixed_receipt"
-        return capture
-    except (KeyError, TypeError, ValueError, OSError, ArithmeticError):
-        return "alpaca_invalid_fixed_receipt"
-
-
 def _alpaca(
-    spec: _Record, symbols: tuple[str, ...], load: _Loader, cutoff: datetime
+    spec: FixedReceiptRecord, symbols: tuple[str, ...], load: FixedBodyLoader, cutoff: datetime
 ) -> tuple[tuple[AlpacaDailyObservation, ...], str | None]:
-    capture = _fixed_alpaca_capture(spec, symbols, load, cutoff)
+    capture = read_fixed_alpaca_capture(spec, symbols, load, cutoff)
     if isinstance(capture, str):
         return (), capture
     try:
@@ -249,7 +124,7 @@ def _alpaca(
         return (), "alpaca_invalid_fixed_receipt"
 
 
-def _filing(record: _Record) -> SecFilingWitness:
+def _filing(record: FixedReceiptRecord) -> SecFilingWitness:
     form = record["form"]
     if form not in ("10-Q", "10-Q/A", "10-K"):
         raise ValueError("requires an independently pinned supported periodic filing")
@@ -259,17 +134,20 @@ def _filing(record: _Record) -> SecFilingWitness:
         accession=record["accession"],
         form=form,
         receipt_id=record["receipt_id"],
-        accepted_at=_clock(record["accepted_at"]),
-        received_at=_clock(record["received_at"]),
-        published_at=None if published is None else _clock(published),
+        accepted_at=read_fixed_receipt_clock(record["accepted_at"]),
+        received_at=read_fixed_receipt_clock(record["received_at"]),
+        published_at=None if published is None else read_fixed_receipt_clock(published),
         publication_ref=record["publication_ref"],
     )
 
 
 def _public_index(
-    record: _Record | None, load: _Loader, filing: SecFilingWitness, cutoff: datetime
+    record: FixedReceiptRecord | None,
+    load: FixedBodyLoader,
+    filing: SecFilingWitness,
+    cutoff: datetime,
 ) -> SecPublicFilingObservation | None:
-    if record is None or (observed_at := _clock(record["received_at"])) > cutoff:
+    if record is None or (observed_at := read_fixed_receipt_clock(record["received_at"])) > cutoff:
         return None
     return read_sec_public_filing_index(
         SecFilingIndexCapture(
@@ -281,7 +159,7 @@ def _public_index(
             redirected=record["redirected"],
             body_sha256=record["sha256"],
             body=load(record["file"]),
-            headers=tuple(_content_headers(record).multi_items()),
+            headers=tuple(fixed_content_headers(record).multi_items()),
         ),
         filing=filing,
         cutoff=cutoff,
@@ -310,8 +188,8 @@ def _sec_proof(
 
 
 def _sec(
-    subject: _Record,
-    load: _Loader,
+    subject: FixedReceiptRecord,
+    load: FixedBodyLoader,
     cutoff: datetime,
     *,
     compare: SecComparisonPeriods | None = None,
@@ -321,10 +199,10 @@ def _sec(
         return [], "sec_companyfacts_receipt_missing"
     evidence: list[str] = []
     try:
-        if _clock(source["received_at"]) > cutoff:
+        if read_fixed_receipt_clock(source["received_at"]) > cutoff:
             return [], "sec_companyfacts_not_yet_received"
         query = SecEdgarQuery("companyfacts", subject["cik"])
-        if not _complete_single_hop(source, query.url):
+        if not complete_single_hop(source, query.url):
             return [], "sec_companyfacts_response_scope_unverified"
         wire = _recorded_sec(query, source, load)
         if isinstance(wire, str):
@@ -339,7 +217,7 @@ def _sec(
         filing_record = subject.get("filing")
         if filing_record is None:
             return evidence, "sec_filing_witness_missing"
-        if _clock(filing_record["received_at"]) > cutoff:
+        if read_fixed_receipt_clock(filing_record["received_at"]) > cutoff:
             return evidence, "sec_filing_not_yet_received"
         public_index = filing_record.get("public_index")
         if filing_record["published_at"] is None:
@@ -350,7 +228,9 @@ def _sec(
         ):
             return evidence, "sec_filing_form_not_covered"
         filing = _filing(filing_record)
-        period = SecReportedDuration(_day(subject["period_start"]), _day(subject["period_end"]))
+        period = SecReportedDuration(
+            read_fixed_iso_day(subject["period_start"]), read_fixed_iso_day(subject["period_end"])
+        )
         is_annual = filing.form == "10-K"
         if is_annual and not period.fits_regular_fiscal_year:
             return evidence, "sec_period_outside_supported_fiscal_year"
@@ -531,21 +411,23 @@ def _label(value: object) -> str:
 
 
 def _fixed_scope(
-    bundle: _Record, *, max_subjects: int
-) -> tuple[list[_Record], tuple[str, ...], datetime]:
+    bundle: FixedReceiptRecord, *, max_subjects: int
+) -> tuple[list[FixedReceiptRecord], tuple[str, ...], datetime]:
     if bundle["schema"] != _SCHEMA:
         raise ValueError("unknown fixed receipt schema")
     subjects = bundle["subjects"]
     if not isinstance(subjects, list) or not 1 <= len(subjects) <= max_subjects:
         raise ValueError(f"choose between 1 and {max_subjects} fixed research subjects")
     symbols = tuple(subject["symbol"] for subject in subjects)
-    cutoff = _clock(bundle["cutoff"])
+    cutoff = read_fixed_receipt_clock(bundle["cutoff"])
     # Validate the native labels even if there is no usable page.
     DailyBarsQuery(symbols, cutoff.date(), cutoff.date(), "-", "split")
     return subjects, symbols, cutoff
 
 
-def _accept_iex_session(bundle: _Record, load: _Loader, *, expected: date) -> tuple[str, bool]:
+def _accept_iex_session(
+    bundle: FixedReceiptRecord, load: FixedBodyLoader, *, expected: date
+) -> tuple[str, bool]:
     _, symbols, cutoff = _fixed_scope(bundle, max_subjects=4)
     observations, problem = _alpaca(bundle["alpaca"], symbols, load, cutoff)
     lines = [
@@ -570,7 +452,7 @@ def _accept_iex_session(bundle: _Record, load: _Loader, *, expected: date) -> tu
     return "\n".join(lines) + "\n", all_matched
 
 
-def render_research(bundle: _Record, load: _Loader) -> str:
+def render_research(bundle: FixedReceiptRecord, load: FixedBodyLoader) -> str:
     """Compose actual provider adapters without executing a provider request or writing state."""
     subjects, symbols, cutoff = _fixed_scope(bundle, max_subjects=3)
     observations, problem = _alpaca(bundle["alpaca"], symbols, load, cutoff)
@@ -607,19 +489,21 @@ def render_research(bundle: _Record, load: _Loader) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _compare_sec_report(bundle: _Record, load: _Loader, args: Sequence[str]) -> str:
+def _compare_sec_report(
+    bundle: FixedReceiptRecord, load: FixedBodyLoader, args: Sequence[str]
+) -> str:
     if bundle["schema"] != _SCHEMA:
         raise ValueError("unknown fixed receipt schema")
     comparison: SecComparisonPeriods
     match args:
         case [cik, "FY", start, end]:
-            comparison = SecReportedDuration(_day(start), _day(end))
+            comparison = SecReportedDuration(read_fixed_iso_day(start), read_fixed_iso_day(end))
         case [cik, ("Q1" | "Q2" | "Q3") as quarter, start, end, fiscal_start, previous_start]:
             comparison = (
                 quarter,
-                SecReportedDuration(_day(start), _day(end)),
-                _day(fiscal_start),
-                _day(previous_start),
+                SecReportedDuration(read_fixed_iso_day(start), read_fixed_iso_day(end)),
+                read_fixed_iso_day(fiscal_start),
+                read_fixed_iso_day(previous_start),
             )
         case _:
             raise ValueError("specify FY and its prior dates, or Q1-Q3 and both fiscal starts")
@@ -648,7 +532,7 @@ def _compare_sec_report(bundle: _Record, load: _Loader, args: Sequence[str]) -> 
     notes, problem = _sec(
         fixed[0],
         load,
-        _clock(bundle["cutoff"]),
+        read_fixed_receipt_clock(bundle["cutoff"]),
         compare=comparison,
     )
     if problem is not None:
@@ -676,25 +560,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     modes.add_argument(
         "--accept-iex-session",
-        type=_day,
+        type=read_fixed_iso_day,
         metavar="YYYY-MM-DD",
         help="check each subject's latest eligible IEX date against the expected NY session",
     )
     return parser
-
-
-def _adjacent_loader(manifest: Path) -> _Loader:
-    root = manifest.resolve().parent
-
-    def read_native(name: str) -> bytes:
-        if Path(name).name != name or name in ("", ".", ".."):
-            raise ValueError("provider body file must be adjacent to the manifest")
-        path = (root / name).resolve()
-        if path.parent != root:
-            raise ValueError("provider body file escapes the designated directory")
-        return path.read_bytes()
-
-    return read_native
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -703,9 +573,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     manifest: Path = args.bundle
     exit_code = 0
     try:
-        read_native = _adjacent_loader(manifest)
+        read_native = adjacent_body_loader(manifest)
         bundle = json.loads(
-            manifest.read_text(encoding="utf-8"), object_pairs_hook=_unique_manifest_object
+            manifest.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object
         )
         if args.accept_iex_session is not None:
             report, matched = _accept_iex_session(

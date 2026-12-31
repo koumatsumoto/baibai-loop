@@ -14,16 +14,15 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
-from tools.experiments.us_research_mvp import _fixed_alpaca_capture
-from tools.experiments.us_research_report import (
-    CALENDAR_PROOF_MAX_BYTES,
-    _decode,
-    _transfer_time,
-    calendar_proof_from_bytes,
-)
-
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_http import BARS_BODY_MAX_BYTES
+from baibai_engine.data_collection.receipts.fixed_us import (
+    CALENDAR_PROOF_MAX_BYTES,
+    calendar_proof_from_bytes,
+    decode_fixed_json,
+    read_fixed_alpaca_capture,
+    read_transfer_time,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
 )
@@ -102,7 +101,7 @@ def _captures(
     for ordinal, digest in enumerate(digests, 1):
         batch = f"batch-{ordinal:03d}"
         raw = _member(directory, f"{batch}/capture.json", BARS_BODY_MAX_BYTES, digest=digest)
-        spec = _decode(raw)
+        spec = decode_fixed_json(raw)
         if not isinstance(spec, dict) or set(spec) != {
             "request_id",
             "start",
@@ -131,7 +130,7 @@ def _captures(
                 raise ValueError("provider body must be next to its capture")
             return _member(directory, f"{batch}/{name}", BARS_BODY_MAX_BYTES)
 
-        capture = _fixed_alpaca_capture(
+        capture = read_fixed_alpaca_capture(
             spec,
             tuple(symbols),
             load,
@@ -158,7 +157,7 @@ def _check_packet(
     if closed_session_pin and sample is not None:
         raise ValueError("closed-session replay cannot be used for a trial")
     directory = directory.resolve()
-    report = _decode(_member(directory, "result.json", _RESULT_MAX_BYTES))
+    report = decode_fixed_json(_member(directory, "result.json", _RESULT_MAX_BYTES))
     fields = {
         "source",
         "attempt_id",
@@ -186,7 +185,7 @@ def _check_packet(
     attempt, as_of = UUID(attempt_text), date.fromisoformat(date_text)
     if str(attempt) != attempt_text or as_of.isoformat() != date_text:
         raise ValueError("technical attempt and NY session require canonical IDs")
-    cutoff = _transfer_time(report["cutoff_at"])
+    cutoff = read_transfer_time(report["cutoff_at"])
     listing_sha = _digest(report["listing_master_sha256"])
     listing_bytes = _bounded_file(listing, LISTING_MASTER_MAX_BYTES)
     if sha256(listing_bytes).hexdigest() != listing_sha:
