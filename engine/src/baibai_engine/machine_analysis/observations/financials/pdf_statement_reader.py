@@ -9,13 +9,13 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Literal, overload
 
+from baibai_engine.data_collection.providers.jpx.models import disclosure_identity
 from baibai_engine.machine_analysis.observations.financials.forecast_pdf import (
     ForecastPdfEvidence,
     extract_forecast_pdf,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
     PdfStatement,
-    disclosure_identity,
     extract_pdf,
 )
 

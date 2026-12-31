@@ -12,12 +12,10 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from baibai_engine.data_collection.providers.jpx.models import disclosure_identity
 from baibai_engine.machine_analysis.observations.financials.forecast_units import (
     ForecastDividendSplitBasis,
     ForecastEpsSplitBasis,
-)
-from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
-    disclosure_identity,
 )
 from baibai_engine.primitives.time import JST
 

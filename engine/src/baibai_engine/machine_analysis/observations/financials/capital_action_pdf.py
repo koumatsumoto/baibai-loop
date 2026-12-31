@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from baibai_engine.data_collection.providers.jpx.models import disclosure_identity
 from baibai_engine.machine_analysis.observations.disclosures.listed_successor import (
     ListedSuccessorPlanEvidence,
     extract_listed_successor_plan,
@@ -25,9 +26,6 @@ from baibai_engine.machine_analysis.observations.disclosures.listed_successor im
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
-)
-from baibai_engine.machine_analysis.observations.financials.pdf_statements import (
-    disclosure_identity,
 )
 from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.time import JST
