@@ -114,7 +114,6 @@ from baibai_engine.machine_analysis.observations.prices.price_observation_reader
     read_price_day_inputs,
 )
 from baibai_engine.machine_analysis.observations.prices.price_reader import (
-    _adjustment_events_from_rows,
     read_latest_daily_bar_date,
 )
 from baibai_engine.machine_analysis.observations.prices.sessions import (
@@ -174,7 +173,6 @@ class PinnedGenerationMaster:
 @dataclass(frozen=True, slots=True)
 class _MarketPriceInputs:
     calendar: PriceCalendar
-    adjustment_events: dict[str, list[JQuantsAdjustmentFactorEvent]]
     day_states: PriceDayStates
     turnover_values: TurnoverValues
     prepared: PreparedMarketContext
@@ -186,6 +184,7 @@ class _MarketPriceInputs:
 class _IssuerPrices:
     ticker: str
     bars: Sequence[PriceBar]
+    adjustment_events: Sequence[JQuantsAdjustmentFactorEvent]
     price_path: dict[str, object]
     context: dict[str, object]
 
@@ -202,7 +201,6 @@ def _activity_prices(bars: Sequence[PriceBar], calendar: PriceCalendar) -> dict[
 def _read_market_price_inputs(
     path: Path, *, as_of: date, subjects: Sequence[str], master: MasterSnapshot | None
 ) -> _MarketPriceInputs:
-    events: dict[str, list[JQuantsAdjustmentFactorEvent]] = defaultdict(list)
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
         calendar = read_price_calendar(connection, as_of=as_of)
@@ -211,7 +209,6 @@ def _read_market_price_inputs(
             (window[0] for window in path_calendar.windows.values() if window is not None),
             default=path_calendar.expected_price_date or as_of,
         )
-        issuer_scope = canonical_json(subjects)
         turnover_start = min(
             (window[0] for size in (20, 60) if (window := path_calendar.windows[size]) is not None),
             default=path_calendar.expected_price_date or as_of,
@@ -224,14 +221,6 @@ def _read_market_price_inputs(
             turnover_start=turnover_start,
             turnover_tickers=subjects,
         )
-        action_rows = connection.execute(
-            "SELECT ticker,traded_at,adjustment_factor,ex_right_type FROM jquants_daily_bars "
-            "WHERE traded_at<=? AND (adjustment_factor!=1.0 OR ex_right_type IS NOT NULL) "
-            "AND ticker IN (SELECT value FROM json_each(?)) ORDER BY ticker,traded_at",
-            (as_of.isoformat(), issuer_scope),
-        )
-        for event in _adjustment_events_from_rows(action_rows):
-            events[event.ticker].append(event)
     phase_started = _phase_progress("price_series")
     benchmarks: dict[str, list[PriceBar]] = {}
     # Use actual calendar endpoints for relative prices and turnover, even if a
@@ -240,12 +229,10 @@ def _read_market_price_inputs(
 
     def market_bars() -> Iterator[tuple[str, list[PriceBar]]]:
         # Price adjustments only use factors after the quote through as_of.
-        # Full issuer bars and corporate-action evidence are read separately.
+        # The later full-issuer pass retains corporate actions from those same raw rows.
         tickers = (*subjects, *ETF_PRICE_BENCHMARKS, *common_stock_price_tickers(master))
-        for _, batch in iter_price_bar_batches(
-            path, start=shared_start, end=as_of, tickers=tickers
-        ):
-            for ticker, bars in batch.items():
+        for batch in iter_price_bar_batches(path, start=shared_start, end=as_of, tickers=tickers):
+            for ticker, bars in batch.bars.items():
                 if ticker in ETF_PRICE_BENCHMARKS:
                     benchmarks[ticker] = bars
                 yield ticker, bars
@@ -271,7 +258,6 @@ def _read_market_price_inputs(
     }
     return _MarketPriceInputs(
         calendar=path_calendar,
-        adjustment_events=events,
         day_states=day_states,
         turnover_values=turnover_values,
         prepared=prepared,
@@ -287,18 +273,20 @@ def _issuer_prices(
 ) -> Iterator[_IssuerPrices]:
     as_of = shared.calendar.as_of
     peer_samples: SectorPeerSamples = {}
-    for batch, prices in iter_price_bar_batches(path, start=date.min, end=as_of, tickers=subjects):
+    for batch in iter_price_bar_batches(
+        path, start=date.min, end=as_of, tickers=subjects, include_adjustment_events=True
+    ):
         contexts = build_security_market_contexts(
             sqlite_path=path,
-            tickers=batch,
+            tickers=batch.tickers,
             asof_date=as_of,
             prepared=shared.prepared,
-            price_bars_by_ticker=prices,
+            price_bars_by_ticker=batch.bars,
             calendar=shared.calendar,
             peer_samples=peer_samples,
         )
-        for ticker in batch:
-            bars: Sequence[PriceBar] = prices.get(ticker, [])
+        for ticker in batch.tickers:
+            bars: Sequence[PriceBar] = batch.bars.get(ticker, [])
             context = contexts[ticker]
             observation = observe_price_path(
                 bars,
@@ -329,7 +317,9 @@ def _issuer_prices(
                     turnover=turnover,
                     calendar=shared.calendar,
                 )
-            yield _IssuerPrices(ticker, bars, observation.payload, context)
+            yield _IssuerPrices(
+                ticker, bars, batch.adjustment_events.get(ticker, ()), observation.payload, context
+            )
 
 
 def _schedule_price_read(
@@ -638,7 +628,7 @@ def read_and_generate_models(
                 ticker=ticker,
                 financial_documents=documents.get(ticker, ()),
                 adjusted_bars=prices.bars,
-                adjustment_events=price_inputs.adjustment_events.get(ticker, ()),
+                adjustment_events=prices.adjustment_events,
                 sector=(
                     master.securities[ticker].sector_33
                     if master is not None and ticker in master.securities
