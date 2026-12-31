@@ -1657,6 +1657,8 @@ _FINANCE_LEASE = "jppfs_cor:RepaymentsOfFinanceLeaseObligationsFinCF"
 _NCI_DIVIDEND = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
 _TREASURY_PURCHASE = "jppfs_cor:PurchaseOfTreasuryStockFinCF"
 _TREASURY_DISPOSAL = "jppfs_cor:ProceedsFromDisposalOfTreasuryStockFinCF"
+_TREASURY_SALE = "jppfs_cor:ProceedsFromSalesOfTreasuryStockFinCF"
+_SHARE_ISSUANCE = "jppfs_cor:ProceedsFromIssuanceOfCommonStockFinCF"
 _CASH_DIVIDENDS = "jppfs_cor:CashDividendsPaidFinCF"
 _IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
 _IFRS_NCI_DIVIDEND = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
@@ -1794,8 +1796,9 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
     current = "InterimDuration" + suffix
     prior = "Prior1InterimDuration" + suffix
     year = "CurrentYearDuration" + suffix
-    # Dividend cash amounts follow 6678's published FY26/H1 statements; scope/currency
-    # contrasts and the other amounts are synthetic.
+    # Dividend cash amounts follow 6678's FY26/H1 statements. TOA (S100YFVG)
+    # reports both treasury sales and new issuance in CurrentYearDuration, JPY.
+    # Other amounts, dates, scope and currency contrasts are synthetic.
     _, _, archives, select = saved(
         tmp_path,
         monkeypatch,
@@ -1805,6 +1808,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             "extra_rows": [
                 (lease, year, "JPY", "-42"),
                 (_TREASURY_PURCHASE, year, "JPY", "-100"),
+                (_TREASURY_SALE, year, "JPY", "5984000000"),
+                (_SHARE_ISSUANCE, year, "JPY", "897000000"),
                 (_CASH_DIVIDENDS, year, "JPY", "-471069000"),
             ]
         },
@@ -1821,6 +1826,15 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             (_TREASURY_PURCHASE, current, "JPY", "-12"),
             (_TREASURY_DISPOSAL, current, "JPY", "9"),
             (_TREASURY_DISPOSAL, prior, "JPY", "0"),
+            (_TREASURY_SALE, current, "JPY", "8"),
+            (_SHARE_ISSUANCE, current, "JPY", "7"),
+            (_SHARE_ISSUANCE, current, "JPY", "7"),
+            (_SHARE_ISSUANCE, prior, "JPY", "0"),
+            (_TREASURY_SALE, prior, "JPY", "3"),
+            (_TREASURY_SALE, prior, "USD", "3"),
+            (_SHARE_ISSUANCE, "InterimDuration" + other_scope, "JPY", "99"),
+            (_TREASURY_SALE, "InterimInstant" + suffix, "JPY", "99"),
+            ("issuer:ProceedsFromIssuanceOfCommonStockFinCF", current, "JPY", "99"),
             (_TREASURY_PURCHASE, prior, "JPY", "－"),
             (_CASH_DIVIDENDS, current, "JPY", "-858908000"),
             (_CASH_DIVIDENDS, prior, "JPY", "-470616000"),
@@ -1855,12 +1869,15 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             [
                 _financing_fact(_TREASURY_PURCHASE, current, -12),
                 _financing_fact(_TREASURY_DISPOSAL, current, 9),
+                _financing_fact(_TREASURY_SALE, current, 8),
+                _financing_fact(_SHARE_ISSUANCE, current, 7),
                 _financing_fact(_CASH_DIVIDENDS, current, -858_908_000),
             ]
         )
         expected_prior.extend(
             [
                 _financing_fact(_TREASURY_DISPOSAL, prior, 0),
+                _financing_fact(_SHARE_ISSUANCE, prior, 0),
                 _financing_fact(_CASH_DIVIDENDS, prior, -470_616_000),
             ]
         )
@@ -1874,6 +1891,8 @@ def test_financing_comparison_does_not_change_old_cash_bridge_or_combine_aliases
             expected_annual.extend(
                 [
                     _financing_fact(_TREASURY_PURCHASE, year, -100),
+                    _financing_fact(_TREASURY_SALE, year, 5_984_000_000),
+                    _financing_fact(_SHARE_ISSUANCE, year, 897_000_000),
                     _financing_fact(_CASH_DIVIDENDS, year, -471_069_000),
                 ]
             )
