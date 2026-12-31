@@ -27,6 +27,10 @@ SOURCE_FILES = {
     "上場廃止警告": "delisting_warning.html",
 }
 FILE_A = "https://www.jpx.co.jp/listing/event-schedules/financial-announcement/kessan.xlsx"
+# Synthetic explicit empty section; absence of the domestic section is not empty.
+FILING_DEADLINES_EMPTY = (
+    "<h2>提出期限延長会社情報</h2><p>現在、該当する情報はありません。</p>".encode()
+)
 
 
 def _workbook(stamp: str, rows: list[list[str]]) -> bytes:

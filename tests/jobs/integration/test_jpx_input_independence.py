@@ -9,9 +9,17 @@ import pytest
 import requests
 from tests.helpers.edinet_native import empty_edinet_input
 from tests.helpers.http_doubles import FakeSession, html_response, response
-from tests.helpers.jpx_earnings import FILE_A, FIXTURES, SOURCE_FILES, _workbook, earnings
+from tests.helpers.jpx_earnings import (
+    FILE_A,
+    FILING_DEADLINES_EMPTY,
+    FIXTURES,
+    SOURCE_FILES,
+    _workbook,
+    earnings,
+)
 from tests.helpers.r2_store import MemoryR2Store
 
+from baibai_engine.data_collection.providers.jpx.discovery import FILING_DEADLINES_URL
 from baibai_engine.data_collection.providers.jpx.http import JPXHTTP
 from baibai_engine.data_collection.providers.jpx.receipts import (
     read_bundle,
@@ -74,6 +82,9 @@ def test_actual_acquisition_stage_and_daily_apply(source, failure, tmp_path, mon
             answers[list(answers)[-1]] = html_response(b"not a JPX table")
     if failure in {"first_http", "partial_http"}:
         answers[list(answers)[failure == "partial_http"]] = response(status_code=503)
+    primary_count = len(answers)
+    if source == "jpx-regulations":
+        answers[FILING_DEADLINES_URL] = html_response(FILING_DEADLINES_EMPTY)
     for url, answer in answers.items():
         answer.url = url
     session = FakeSession(by_url=answers)
@@ -104,10 +115,12 @@ def test_actual_acquisition_stage_and_daily_apply(source, failure, tmp_path, mon
     assert report["acquisition"]["status"] == (
         "failed" if failure in {"first_http", "partial_http"} else "received"
     )
-    assert len(report["bundle_ids"]) == 1
+    companion = source == "jpx-regulations" and failure in {"none", "parse"}
+    bundle_count = 1 + int(companion)
+    assert len(report["bundle_ids"]) == bundle_count
     bundle_id = report["bundle_ids"][0]
     expected_count = (
-        0 if failure == "first_http" else 1 if failure == "partial_http" else len(answers)
+        0 if failure == "first_http" else 1 if failure == "partial_http" else primary_count
     )
     assert not db.exists()
     with closing(sqlite3.connect(packet / "receipts.sqlite")) as exported:
@@ -157,7 +170,10 @@ def test_actual_acquisition_stage_and_daily_apply(source, failure, tmp_path, mon
         assert replay_code == (failure != "none")
         with closing(open_connection(target)) as canonical:
             assert read_bundle(canonical, bundle_id) == received
-            assert canonical.execute("SELECT COUNT(*) FROM jpx_source_bundles").fetchone()[0] == 1
+            assert (
+                canonical.execute("SELECT COUNT(*) FROM jpx_source_bundles").fetchone()[0]
+                == bundle_count
+            )
     assert session.calls == before_http
     assert {key: value.body for key, value in store.values.items()} == saved
     assert not any("source-inputs" in key for key in store.values)
@@ -186,10 +202,15 @@ def test_actual_acquisition_stage_and_daily_apply(source, failure, tmp_path, mon
         assert outcome["applied"] is True, outcome
         assert outcome["failed"] is (failure != "none")
         assert outcome["recovery"] is (failure != "none")
-        assert outcome["result"]["raw_rows_added"] == (0 if repeat else 1 + expected_count)
+        assert outcome["result"]["raw_rows_added"] == (
+            0 if repeat else 1 + expected_count + 2 * int(companion)
+        )
         with closing(open_connection(daily_market)) as canonical:
             assert read_bundle(canonical, bundle_id) == received
-            assert canonical.execute("SELECT COUNT(*) FROM jpx_source_bundles").fetchone()[0] == 1
+            assert (
+                canonical.execute("SELECT COUNT(*) FROM jpx_source_bundles").fetchone()[0]
+                == bundle_count
+            )
             projected = canonical.execute(f"SELECT COUNT(*) FROM {projection_table}").fetchone()[0]
             assert (projected > 0) is (failure == "none")
     assert session.calls == before_http

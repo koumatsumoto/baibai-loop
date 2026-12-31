@@ -14,7 +14,10 @@ from urllib.parse import urlparse
 from pydantic import ConfigDict
 from pydantic.dataclasses import dataclass
 
-from baibai_engine.data_collection.providers.jpx.discovery import earnings_urls
+from baibai_engine.data_collection.providers.jpx.discovery import (
+    FILING_DEADLINES_URL,
+    earnings_urls,
+)
 from baibai_engine.data_collection.providers.jpx.models import JPXAcquisitionError
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import (
     JPXEarningsCalendarEntry,
@@ -361,6 +364,98 @@ def parse_regulation_rows(
     if source_name == "上場廃止警告":
         return _parse_delisting_warning_html_rows(html, url)
     raise JPXProviderError(f"unsupported JPX HTML parser source: {source_name}")
+
+
+_FILING_DEADLINES_SECTION = "提出期限延長会社情報"
+_FILING_DEADLINES_HEADER = (
+    "銘柄名",
+    "コード",
+    "対象",
+    "本来の提出期限",
+    "延長後の提出期限",
+    "延長の理由",
+    "承認を受けた日",
+)
+
+
+@dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
+class FilingDeadlineExtension:
+    ticker: str
+    report: str
+    original_deadline: date
+    extended_deadline: date
+    approved_on: date
+
+
+def _filing_deadline_date(value: str) -> date:
+    match = re.fullmatch(r"(\d{4})/(\d{1,2})/(\d{1,2})", value)
+    if match is None:
+        raise ValueError("invalid filing deadline date")
+    year, month, day = map(int, match.groups())
+    return date(year, month, day)
+
+
+def parse_filing_deadline_extensions(
+    content: bytes, url: str, content_type_header: str
+) -> tuple[FilingDeadlineExtension, ...]:
+    """Read the current domestic table, not the separate continuing foreign-company section."""
+    error = "unexpected JPX filing deadline extension layout"
+    if (
+        url != FILING_DEADLINES_URL
+        or content_type_header.split(";", 1)[0].strip().lower() != "text/html"
+    ):
+        raise JPXProviderError(error)
+    indexer = _JpxHtmlIndexer()
+    indexer.feed(_decode_html_text(content, url, content_type_header))
+    tables = [table for table in indexer.tables if table.preceding_h2 == _FILING_DEADLINES_SECTION]
+    section = "".join(indexer.section_text.get(_FILING_DEADLINES_SECTION, ()))
+    explicit_empty = _TRADING_HALT_EMPTY_MARKER in section
+    if not tables and explicit_empty:
+        return ()
+    if len(tables) != 1 or not tables[0].rows:
+        raise JPXProviderError(error)
+    header, *rows = tables[0].rows
+    if tuple(re.sub(r"\s+", "", cell) for cell in header.cells) != _FILING_DEADLINES_HEADER:
+        raise JPXProviderError(error)
+    if not rows:
+        if explicit_empty:
+            return ()
+        raise JPXProviderError(error)
+    result: dict[tuple[str, str], FilingDeadlineExtension] = {}
+    try:
+        for row in rows:
+            if len(row.cells) != 7 or row.rowspans != ("1",) * 7 or row.colspans != ("1",) * 7:
+                raise ValueError("unexpected row")
+            name, ticker, report, original, extended, _reason, approval = row.cells
+            if (
+                not name
+                or re.fullmatch(
+                    r"\d{4}年(?:[1-9]|1[0-2])月期 (?:有価証券報告書|半期報告書)", report
+                )
+                is None
+            ):
+                raise ValueError("invalid report scope")
+            record = FilingDeadlineExtension(
+                normalize_ticker(ticker),
+                report,
+                _filing_deadline_date(original),
+                _filing_deadline_date(extended),
+                _filing_deadline_date(approval),
+            )
+            if (
+                record.original_deadline >= record.extended_deadline
+                or record.approved_on > record.extended_deadline
+            ):
+                raise ValueError("invalid deadline ordering")
+            key = (record.ticker, record.report)
+            if key in result and result[key] != record:
+                raise ValueError("conflicting deadline rows")
+            result[key] = record
+    except ValueError as exc:
+        raise JPXProviderError(error) from exc
+    if explicit_empty:
+        raise JPXProviderError(error)
+    return tuple(result.values())
 
 
 def _decode_html_text(content: bytes, url: str, content_type_header: str = "") -> str:

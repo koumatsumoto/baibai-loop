@@ -4,8 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import date, datetime
+from hashlib import sha256
 from sqlite3 import Connection
 
+from baibai_engine.data_collection.providers.jpx.discovery import (
+    FILING_DEADLINES_COLLECTION,
+    FILING_DEADLINES_RESOURCE,
+    FILING_DEADLINES_URL,
+)
+from baibai_engine.data_collection.providers.jpx.receipts import (
+    JPXBundleError,
+    read_complete_bundle,
+)
 from baibai_engine.machine_analysis.models.market_context.listing_exit_designation import (
     ListingExitDesignation,
     SpecialCautionDesignation,
@@ -16,6 +26,10 @@ from baibai_engine.machine_analysis.models.market_context.nonpublic_event import
     NonpublicEvent,
     parse_nonpublic_event,
 )
+from baibai_engine.machine_analysis.observations.disclosures.jpx_decode import (
+    parse_filing_deadline_extensions,
+)
+from baibai_engine.machine_analysis.observations.disclosures.jpx_models import JPXProviderError
 
 
 def _known(raw: object, cutoff: datetime) -> datetime | None:
@@ -138,3 +152,49 @@ def read_nonpublic_events(
         ):
             events[ticker] = event
     return events
+
+
+def read_filing_deadline_extensions(
+    connection: Connection, *, as_of: date, cutoff: datetime
+) -> dict[str, list[dict[str, str]]]:
+    # Like the regulation lists, clear only on a newer complete, valid list.
+    # No row means no observed extension, not proof of timely filing.
+    for bundle_id, completed in connection.execute(
+        "SELECT bundle_id,completed_at_utc FROM jpx_source_bundles "
+        "WHERE collection_name=? AND asof_date<=? AND completed_at_utc IS NOT NULL "
+        "ORDER BY asof_date DESC,completed_at_utc DESC,bundle_id DESC",
+        (FILING_DEADLINES_COLLECTION, as_of.isoformat()),
+    ):
+        if _known(completed, cutoff) is None:
+            continue
+        try:
+            bundle = read_complete_bundle(connection, bundle_id)
+            if bundle.expected_resources != ((FILING_DEADLINES_RESOURCE, FILING_DEADLINES_URL),):
+                continue
+            (receipt,) = bundle.responses
+            response = receipt.response
+            rows = parse_filing_deadline_extensions(
+                response.body, response.requested_url, response.content_type
+            )
+        except (JPXBundleError, JPXProviderError):
+            continue
+        if any(row.approved_on > as_of for row in rows):
+            continue
+        body_sha = sha256(response.body).hexdigest()
+        result: dict[str, list[dict[str, str]]] = {}
+        for row in rows:
+            result.setdefault(row.ticker, []).append(
+                {
+                    "report": row.report,
+                    "original_deadline": row.original_deadline.isoformat(),
+                    "extended_deadline": row.extended_deadline.isoformat(),
+                    "approved_on": row.approved_on.isoformat(),
+                    "observed_on": bundle.asof_date.isoformat(),
+                    "observed_at": response.received_at.isoformat(),
+                    "source_url": response.requested_url,
+                    "source_bundle_id": bundle.bundle_id,
+                    "source_sha256": body_sha,
+                }
+            )
+        return result
+    return {}

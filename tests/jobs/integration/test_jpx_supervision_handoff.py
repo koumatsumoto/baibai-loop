@@ -15,9 +15,12 @@ from tests.engine.machine_analysis.observations.disclosures.test_jpx_supervision
     row_html,
     section,
 )
-from tests.helpers.jpx_earnings import FIXTURES, SOURCE_FILES
+from tests.helpers.jpx_earnings import FILING_DEADLINES_EMPTY, FIXTURES, SOURCE_FILES
 
-from baibai_engine.data_collection.providers.jpx.discovery import REGULATION_URLS
+from baibai_engine.data_collection.providers.jpx.discovery import (
+    FILING_DEADLINES_URL,
+    REGULATION_URLS,
+)
 from baibai_engine.data_collection.providers.jpx.models import JPXAcquisitionError, JPXResponse
 from baibai_engine.data_collection.providers.jpx.supervision import CHECK, REVIEW
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -36,6 +39,7 @@ class Client:
             for name, url in REGULATION_URLS.items()
         }
         self.bodies[SUPERVISION] = ("text/html", supervision)
+        self.bodies[FILING_DEADLINES_URL] = ("text/html", FILING_DEADLINES_EMPTY)
         self.bodies.update({url: ("application/pdf", body) for url, body in (pdfs or {}).items()})
 
     def fetch(self, url: str) -> JPXResponse:
@@ -85,7 +89,7 @@ def test_reuse_exact_reason_then_changed_row_unknown_then_complete_absence(tmp_p
         "reused": 0,
         "failed": [],
     }
-    assert len(client.calls) == 5
+    assert len(client.calls) == 6
     assert replay(first, target).complete
     (old,) = rows(target)
     assert old[0:2] == ("7630", "nonpublic_related")
@@ -106,7 +110,7 @@ def test_reuse_exact_reason_then_changed_row_unknown_then_complete_absence(tmp_p
         second_client,
         prior_loader=lambda a, t: first / "receipts.sqlite",
     )
-    assert len(second_client.calls) == 4
+    assert len(second_client.calls) == 5
     assert report(second)["supervision_reasons"] == {
         "expected": 1,
         "received": 0,
@@ -188,7 +192,7 @@ def test_actual_current_corpus_staged_and_replayed_once(tmp_path):
     first, second, target = tmp_path / "first", tmp_path / "second", tmp_path / "market.sqlite"
     client = Client(body, pdfs)
     assert acquire("jpx-regulations", DAY, first, client)
-    assert len(client.calls) == 4 + 34
+    assert len(client.calls) == 5 + 34
     assert replay(first, target).complete
     prior = rows(target)
     assert len(prior) == 34
@@ -210,7 +214,7 @@ def test_actual_current_corpus_staged_and_replayed_once(tmp_path):
         second_client,
         prior_loader=lambda a, t: first / "receipts.sqlite",
     )
-    assert len(second_client.calls) == 4
+    assert len(second_client.calls) == 5
     assert report(second)["supervision_reasons"] == {
         "expected": 34,
         "received": 0,
@@ -221,3 +225,34 @@ def test_actual_current_corpus_staged_and_replayed_once(tmp_path):
     newer = rows(target)
     assert [(item[:2], item[3:]) for item in newer] == [(item[:2], item[3:]) for item in prior]
     assert all(a[2] != b[2] for a, b in zip(prior, newer, strict=True))
+
+
+@pytest.mark.parametrize("fault", ["unavailable", "invalid"])
+def test_optional_extension_list_failure_keeps_complete_regulations(tmp_path, fault):
+    client = Client(html(section(CHECK), section(REVIEW)))
+    if fault == "unavailable":
+        del client.bodies[FILING_DEADLINES_URL]
+    else:
+        client.bodies[FILING_DEADLINES_URL] = ("text/html", b"not a table")
+    target = tmp_path / "market.sqlite"
+    packet = tmp_path / "packet"
+    assert acquire("jpx-regulations", DAY, packet, client)
+    result = replay(packet, target)
+    assert result.complete
+    assert len(result.report["replayed_bundles"]) == 1
+    extension = report(packet)["bundle_ids"][-1]
+    assert result.report["filing_deadline_extensions_incomplete"] == (
+        [extension] if fault == "unavailable" else []
+    )
+    assert result.report["filing_deadline_extensions_invalid"] == (
+        [extension] if fault == "invalid" else []
+    )
+    # Original packets are retained even when their optional projection is unavailable.
+    with closing(open_connection(target)) as conn:
+        assert (
+            conn.execute(
+                "SELECT collection_name FROM jpx_source_bundles WHERE bundle_id=?", (extension,)
+            ).fetchone()[0]
+            == "filing_deadline_extensions"
+        )
+        assert conn.execute("SELECT count(*) FROM jpx_regulation_sources").fetchone()[0] >= 4

@@ -224,8 +224,9 @@ def test_multiple_subject_evidence_keeps_exact_observation_and_missing_state(
     assert all(row["observation"] is None for row in absent_rows)
 
 
+@pytest.mark.parametrize("kind", ["special", "extension", "both"])
 def test_market_context_evidence_separates_stock_price_events_and_shared_observations(
-    tmp_path, capsys
+    tmp_path, capsys, kind
 ):
     fixed = generation()
     stock = GeneratedModel(
@@ -250,6 +251,25 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
             },
         },
     )
+    extension = [
+        {
+            "report": "2026年3月期 半期報告書",
+            "extended_deadline": "2026-02-12",
+            "observed_on": "2026-01-05",
+            "observed_at": "2026-01-05T08:00:00+00:00",
+        }
+    ]
+    payload = dict(stock.payload)
+    if kind == "extension":
+        del payload["special_caution_designation"]
+    if kind != "special":
+        payload["filing_deadline_extensions"] = extension
+    stock = stock.model_copy(update={"payload": payload})
+    reliability_fields = [
+        key
+        for key in ("special_caution_designation", "filing_deadline_extensions")
+        if key in payload
+    ]
     shared = fixed.result("market_context", "market")
     sector = shared.model_copy(update={"subject": "sector:related"})
     unrelated = shared.model_copy(update={"subject": "sector:unrelated"})
@@ -297,9 +317,7 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
         "listing_exit_designation",
         "listed_successor_plan",
     ]
-    assert roles["issuer_financial_reliability_observation"]["payload_fields"] == [
-        "special_caution_designation"
-    ]
+    assert roles["issuer_financial_reliability_observation"]["payload_fields"] == reliability_fields
     assert roles["shared_context_read"] == "stock_and_shared"
     assert roles["shared_observations"] == [
         {"subject": "market", "scope": "market", "model_id": "market_context"},
@@ -321,7 +339,9 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
     )
     assert financial["issuer_financial_reliability_observation"] == {
         **roles["issuer_financial_reliability_observation"],
-        "observation": stock.payload["special_caution_designation"],
+        "observation": payload[reliability_fields[0]]
+        if len(reliability_fields) == 1
+        else {key: payload[key] for key in reliability_fields},
     }
     # The selected full detail carries the same financial interpretation,
     # with the original market observation only in its own model.
@@ -353,10 +373,8 @@ def test_market_context_evidence_separates_stock_price_events_and_shared_observa
         selected["issuer_financial_reliability_observation"]
         == roles["issuer_financial_reliability_observation"]
     )
-    assert (
-        selected["models"]["market_context"]["special_caution_designation"]
-        == stock.payload["special_caution_designation"]
-    )
+    for field in reliability_fields:
+        assert selected["models"]["market_context"][field] == stock.payload[field]
     assert not (tmp_path / "app.sqlite").exists()
     assert runs.read_bytes() == original
 

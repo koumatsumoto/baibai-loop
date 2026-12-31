@@ -274,10 +274,29 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
             "VALUES (?,?,?,?,?)",
             (str(day), "特別注意銘柄", "7034", "特別注意銘柄", f"{day}T08:00:00+00:00"),
         )
+    from tests.engine.machine_analysis.generation.test_filing_deadline_extensions import (
+        deadline_body,
+        save_extension,
+    )
+
+    stamp = datetime(2026, 1, 5, 8, tzinfo=UTC)
+    with closing(sqlite3.connect(path)) as connection:
+        save_extension(
+            connection,
+            stamp,
+            deadline_body(
+                "7034",
+                report="2026年3月期 半期報告書",
+                original="2025/11/16",
+                extended="2026/2/12",
+                approval="2025/11/16",
+            ),
+        )
     before = path.read_bytes()
     reader = mocker.spy(inputs, "read_nonpublic_events")
     exits_reader = mocker.spy(inputs, "read_listing_exit_designations")
     caution_reader = mocker.spy(inputs, "read_special_caution_designations")
+    deadline_reader = mocker.spy(inputs, "read_filing_deadline_extensions")
     with sealed_sqlite_snapshot(sqlite_path=path, mirror_root=tmp_path / "lake") as snapshot:
         complete = materialize_generation(
             inputs.read_and_generate_models(
@@ -293,7 +312,13 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
                 tickers=tickers,
             )
         )
-    assert reader.call_count == exits_reader.call_count == caution_reader.call_count == 1
+    assert (
+        reader.call_count
+        == exits_reader.call_count
+        == caution_reader.call_count
+        == deadline_reader.call_count
+        == 1
+    )
     assert complete.subject_plan["7630"] == complete.subject_plan["7034"]
     assert (
         complete.result("market_context", "7630").payload["nonpublic_event"]["reason_kind"]
@@ -313,9 +338,27 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
         "observed_at": f"{day}T08:00:00+00:00",
     }
     assert "special_caution_designation" not in complete.result("market_context", "4320").payload
+    assert (
+        complete.result("market_context", "7034").payload["filing_deadline_extensions"][0][
+            "extended_deadline"
+        ]
+        == "2026-02-12"
+    )
+    assert "filing_deadline_extensions" not in complete.result("market_context", "4320").payload
     for ticker in tickers:
         records = tuple(model for model in complete.models if model.subject == ticker)
         row = project_discovery_row(ticker, models=records, metadata=complete)
+        stripped = tuple(
+            model.model_copy(
+                update={
+                    "payload": {
+                        k: v for k, v in model.payload.items() if k != "filing_deadline_extensions"
+                    }
+                }
+            )
+            for model in records
+        )
+        assert row == project_discovery_row(ticker, models=stripped, metadata=complete)
         assert (row["screening_lane"] == "conditional_event_research") == (
             ticker in {"4320", "7630"}
         )
@@ -323,6 +366,7 @@ def test_sealed_model_generation_projects_only_positive_event(tmp_path, mocker):
             "nonpublic_event" not in model.payload
             and "listing_exit_designation" not in model.payload
             and "special_caution_designation" not in model.payload
+            and "filing_deadline_extensions" not in model.payload
             for model in records
             if model.model_id != "market_context"
         )
