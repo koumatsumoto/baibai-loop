@@ -301,3 +301,92 @@ def test_reported_forecast_period_is_not_an_annualized_multiple(
         assert note["period_days"] == days
         assert note["affected_ratios"] == [affected]
     assert json.dumps(payload, sort_keys=True) == original
+
+
+@pytest.mark.parametrize(
+    ("role", "start", "end", "amount", "status", "days"),
+    [
+        # 9628 actual irregular FY; 2301 and 2871 confirmed irregular forecast.
+        ("actual", "2025-04-01", "2026-08-31", 57, "actual_reported", 518),
+        ("forecast", "2026-11-01", "2028-03-31", 120, "confirmed", 517),
+        ("forecast", "2026-04-01", "2026-12-31", 50, "confirmed", 275),
+        ("actual", "2025-04-01", "2026-08-31", 0, "actual_reported", 518),
+        ("actual", "2025-04-01", "2026-08-31", None, "actual_reported", None),
+        ("actual", "2025-04-01", "2026-08-31", 57, "unresolved_split_basis", None),
+        ("forecast", "2026-04-01", "2026-12-31", 50, "unresolved", None),
+        ("forecast", "2026-04-01", "2026-12-31", True, "confirmed", None),
+        ("forecast", "2026-04-01", "2026-12-31", -1, "confirmed", None),
+        ("actual", "2026-04-01", "2027-03-31", 57, "actual_reported", None),
+        ("forecast", "2025-12-29", "2026-12-27", 50, "confirmed", None),
+        ("forecast", "2025-12-29", "2027-01-03", 50, "confirmed", None),
+        ("forecast", None, "2026-12-31", 50, "confirmed", None),
+        ("forecast", "2027-04-01", "2026-12-31", 50, "confirmed", None),
+    ],
+)
+def test_nonannual_dividend_note_distinguishes_actual_and_forecast_periods(
+    role, start, end, amount, status, days
+):
+    amount_field = f"dps_{role}_annual"
+    source_field = f"dividend_{role}_source"
+    source = {
+        "basis": "issuer_dividend",
+        "period_start": start,
+        "period_end": end,
+        **(
+            {"period_type": "FY"}
+            if role == "actual"
+            else {"status": status, "target_basis": "issuer_dividend"}
+        ),
+    }
+    payload = {
+        "financial": {
+            amount_field: amount,
+            source_field: source,
+            "dividend_actual_basis": status if role == "actual" else "unavailable",
+        }
+    }
+    original = json.dumps(payload, sort_keys=True)
+    note = valuation_warnings(payload).get("reported_dividend_period_basis")
+    if days is None:
+        assert note is None
+    else:
+        assert note[role] == {
+            "period_start": start,
+            "period_end": end,
+            "period_days": days,
+            "reported_field": amount_field,
+            "source_field": source_field,
+        }
+        assert ({"actual", "forecast"} - {role}).isdisjoint(note)
+        assert "年率換算" in note["interpretation"]
+    assert json.dumps(payload, sort_keys=True) == original
+
+
+def test_nonannual_dividend_note_preserves_both_independent_report_periods():
+    payload = {
+        "financial": {
+            "dividend_actual_basis": "actual_reported",
+            "dps_actual_annual": 57,
+            "dividend_actual_source": {
+                "basis": "issuer_dividend",
+                "period_type": "FY",
+                "period_start": "2025-04-01",
+                "period_end": "2026-08-31",
+            },
+            "dps_forecast_annual": 120,
+            "dividend_forecast_source": {
+                "basis": "issuer_dividend",
+                "status": "confirmed",
+                "target_basis": "issuer_dividend",
+                "period_start": "2026-11-01",
+                "period_end": "2028-03-31",
+            },
+        }
+    }
+    note = valuation_warnings(payload)["reported_dividend_period_basis"]
+    assert note["actual"]["period_days"] == 518
+    assert note["forecast"]["period_days"] == 517
+    payload["financial"]["dividend_forecast_source"]["target_basis"] = "unresolved"
+    assert "forecast" not in valuation_warnings(payload)["reported_dividend_period_basis"]
+    payload["financial"]["dividend_actual_source"]["basis"] = "unavailable"
+    assert "reported_dividend_period_basis" not in valuation_warnings(payload)
