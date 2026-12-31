@@ -1830,7 +1830,20 @@ def test_recovery_gap_survives_missing_equity_without_counting_a_stock_twice(tmp
     assert gaps["financial_coverage"]["recovery_input_gaps"] == ({reason: 1} if with_price else {})
     normal = _read(path)
     assert normal["financial_input_unresolved_count"] == gaps["subject_count"] == 2
-    assert normal["candidates"] == []
+    assert normal["financial_candidate_count"] == int(with_price)
+    assert row["admits_research"] is with_price
+    if with_price:
+        assert (
+            Decimal(row["financial"]["operating_recovery"]["operating_income_improvement_usd"])
+            == 25
+        )
+        (candidate,) = normal["candidates"]
+        assert candidate["instrument_id"] == target.instrument_id
+        assert candidate["financial_model"]["payload"]["operands"]["capitalization"] is None
+        assert candidate["financial_screening"] == row["financial"]
+    else:
+        assert row["financial"]["operating_recovery"] is None
+        assert normal["candidates"] == []
 
 
 @pytest.mark.parametrize(
@@ -1843,7 +1856,7 @@ def test_recovery_gap_survives_missing_equity_without_counting_a_stock_twice(tmp
     ],
     ids=["loss-narrows", "loss-widens", "non-common-class", "non-common-missing-quote"],
 )
-def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
+def test_recovery_admits_only_actual_improvement_with_price_and_keeps_cap_gap(
     tmp_path, common_stock, income, with_price, gap
 ):
     # No issuer cap, negative equity, no technical candidate.
@@ -1874,15 +1887,25 @@ def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
         "matched_paths": [],
         "missing": [],
     }
-    assert row["financial"]["operating_recovery"] is None
+    recovery = row["financial"]["operating_recovery"]
+    if gap:
+        assert Decimal(recovery["operating_income_improvement_usd"]) == 25
+        assert Decimal(recovery["operating_margin_improvement"]) > 0
+        assert set(recovery) == {"operating_income_improvement_usd", "operating_margin_improvement"}
+    else:
+        assert recovery is None
     assert row["financial"].get("recovery_input_gap") == (
         "issuer_capitalization_unverified" if gap else None
     )
-    assert not row["admits_research"]
+    assert row["admits_research"] is gap
     assert (row in _read(path, question="input_gap")["subjects"]) is (gap or not with_price)
-    assert _read(path, question="operating_recovery")["candidates"] == []
     normal = _read(path)
-    assert normal["candidates"] == []
+    assert _read(path, question="operating_recovery")["candidates"] == normal["candidates"]
+    assert normal["financial_candidate_count"] == len(normal["candidates"]) == int(gap)
+    if gap:
+        (candidate,) = normal["candidates"]
+        assert candidate["instrument_id"] == target.instrument_id
+        assert candidate["financial_model"]["payload"]["operands"]["capitalization"] is None
     # The other class always lacks its own common-stock evidence. Count this
     # additional class only when its independent recovery path lacks a price denominator.
     assert normal["financial_input_unresolved_count"] == 1 + int(gap)
@@ -1949,7 +1972,7 @@ def test_published_input_gap_compares_release_clock_against_the_actual_short_clo
     else:
         (member,) = missing_cap
         assert member["financial"]["recovery_input_gap"] == "issuer_capitalization_unverified"
-    assert not _read(negative)["candidates"]
+    assert len(_read(negative)["candidates"]) == int(not later)
 
 
 @pytest.mark.parametrize(

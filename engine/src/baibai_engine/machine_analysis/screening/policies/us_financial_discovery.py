@@ -62,9 +62,9 @@ class USIssuerCapitalization:
 
 @dataclass(frozen=True, slots=True)
 class USOperatingRecovery:
-    """The same two quarter-recovery coordinates used in JP, with a USD denominator."""
+    """Observed business improvement, not a price coordinate or a valuation."""
 
-    operating_improvement_to_capitalization: Decimal
+    operating_income_improvement_usd: Decimal
     operating_margin_improvement: Decimal
 
 
@@ -94,6 +94,7 @@ def evaluate_us_financial_discovery(
     equity: USQuarterEndEquity | None,
     annual: USTTMOperatingIncome | None,
     capitalization: USIssuerCapitalization | None,
+    price_ready: bool,
     price_close_at: datetime,
 ) -> USFinancialDiscovery:
     """Use point-in-time operands from the caller's fixed inputs; never fetch or rank."""
@@ -262,31 +263,29 @@ def evaluate_us_financial_discovery(
         }
         missing.add("quarter_revenue_basis_unresolved")
         growth = GrowthDiscovery(growth.state, growth.matched_paths, tuple(sorted(missing)))
-    # Like JP's economic path, observed improvement can be independently relevant
-    # even when the positive-net-assets Growth route is not met.
+    # Positive change divided by a positive issuer cap only repeated the
+    # observed sign. Keep the same close/time and business evidence, but admit
+    # a non-growth candidate for investigation without fabricating a price ratio.
     if (
-        operating_change is None
+        growth.state == "research_candidate"
+        or operating_change is None
         or operating_change <= 0
         or margin_change is None
         or margin_change <= 0
+        or not price_ready
         or not public_by_close
     ):
         return USFinancialDiscovery(growth)
-    if (
-        capitalization is None
-        or (capitalization.issuer_cik, capitalization.price_session)
-        != (issuer.issuer_cik, price_session)
-        or _positive(capitalization.amount_usd) != "met"
-    ):
-        # Only an otherwise supported recovery merits inspecting its missing denominator.
-        return USFinancialDiscovery(
-            growth,
-            recovery_input_gap="issuer_capitalization_unverified"
-            if growth.state != "research_candidate"
-            else None,
-        )
+    cap_verified = (
+        capitalization is not None
+        and (capitalization.issuer_cik, capitalization.price_session)
+        == (issuer.issuer_cik, price_session)
+        and _positive(capitalization.amount_usd) == "met"
+    )
     return USFinancialDiscovery(
-        growth, _recovery(operating_change, margin_change, capitalization.amount_usd)
+        growth,
+        USOperatingRecovery(operating_change, margin_change),
+        recovery_input_gap=None if cap_verified else "issuer_capitalization_unverified",
     )
 
 
@@ -352,18 +351,3 @@ def _margin_change(
             return after_operating / after_sales - before_operating / before_sales
         except ArithmeticError:
             return None
-
-
-def _recovery(
-    operating_change: Decimal, margin_change: Decimal, capitalization: Decimal
-) -> USOperatingRecovery | None:
-    with localcontext(_OBSERVATION_PRECISION):
-        try:
-            change_to_capitalization = operating_change / capitalization
-        except ArithmeticError:
-            return None
-    return (
-        USOperatingRecovery(change_to_capitalization, margin_change)
-        if change_to_capitalization > 0
-        else None
-    )
