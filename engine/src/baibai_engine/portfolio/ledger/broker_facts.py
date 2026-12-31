@@ -366,7 +366,7 @@ def _validate_report_time(
     occurrence: date,
     *,
     now: datetime | None,
-    instant_field: Literal["occurred_at", "confirmed_at"] = "occurred_at",
+    instant_field: Literal["occurred_at", "confirmed_at", "approved_at", "as_of"] = "occurred_at",
 ) -> datetime:
     if isinstance(occurrence, datetime) and occurrence.tzinfo is None:
         raise BrokerFactRecordingError(f"{instant_field} must include a timezone")
