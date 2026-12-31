@@ -612,44 +612,53 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         period_note += (
             "短信との総資産規模の照合不成立で現行財務の倍率に不採用。原本の報告額として読む。"
         )
-    if ppe is None and intangible is None:
-        capex, after_capex = amounts.get("capex"), amounts.get("free_cash_flow")
-        # EDINET's aggregate is a combined line or a sum of both components, never PPE alone.
-        if (
-            {"capex_ppe_reported", "capex_intangible_reported"} <= amounts.keys()
-            and values.get("edinet_source_doc_id") == flows["source_doc_id"]
-            and values.get("edinet_capex_source") == "purchase_of_fixed_assets"
-            and all(
-                type(value) is int or (type(value) is float and isfinite(value))
-                for value in (ocf, capex, after_capex)
-            )
-            and cast(float, capex) >= 0
-            and after_capex == cast(float, ocf) - cast(float, capex)
-        ):
-            lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
-            timing = _reported_three_wc_timing_sensitivity(amounts, cast(float, after_capex))
-            scope = (
-                "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
-                "借入金・社債の元本は含めない。"
-                if lease
-                else "取得の内訳、リース・借入返済を示すものではない。"
-            )
-            return {
-                "reported_cash_after_capex": {
-                    **basis,
-                    "capex_ppe_and_intangible_reported": capex,
-                    _AFTER_PPE_AND_INTANGIBLE: after_capex,
-                    **lease,
-                    **timing,
-                    "interpretation": (
-                        f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
-                        f"{scope}"
-                        "維持投資額の推定・年率換算・FCF・分配余力ではない。"
-                        + (_WC_TIMING_NOTE if timing else "")
-                    ),
-                },
-            }
-        return {}
+    # The saved same-filing aggregate is the owner of total acquisition and
+    # its cash difference. A rejected/absent total cannot be rebuilt from parts.
+    capex, after_capex = amounts.get("capex"), amounts.get("free_cash_flow")
+    aggregate_valid = (
+        {"capex_ppe_reported", "capex_intangible_reported"} <= amounts.keys()
+        and values.get("edinet_source_doc_id") == flows["source_doc_id"]
+        and values.get("edinet_capex_source") == "purchase_of_fixed_assets"
+        and all(
+            type(value) is int or (type(value) is float and isfinite(value))
+            for value in (ocf, capex, after_capex)
+        )
+        and cast(float, capex) >= 0
+        and after_capex == cast(float, ocf) - cast(float, capex)
+    )
+    components_explain_total = aggregate_valid and (
+        (type(ppe) is int or (type(ppe) is float and isfinite(ppe)))
+        and (type(intangible) is int or (type(intangible) is float and isfinite(intangible)))
+        and ppe >= 0
+        and intangible >= 0
+        and capex == ppe + intangible
+    )
+    if aggregate_valid and not components_explain_total:
+        lease = _reported_lease_adjustment(amounts, cast(float, after_capex))
+        timing = _reported_three_wc_timing_sensitivity(amounts, cast(float, after_capex))
+        scope = (
+            "取得の内訳は示さず、財務CFに別掲のリース返済後の額も示す。"
+            "借入金・社債の元本は含めない。"
+            if lease
+            else "取得の内訳、リース・借入返済を示すものではない。"
+        )
+        if ppe is not None or intangible is not None:
+            scope = "個別の取得科目から採用合計は説明せず、採用額を使う。" + scope
+        return {
+            "reported_cash_after_capex": {
+                **basis,
+                "capex_ppe_and_intangible_reported": capex,
+                _AFTER_PPE_AND_INTANGIBLE: after_capex,
+                **lease,
+                **timing,
+                "interpretation": (
+                    f"{period_note}営業CFから同じ原本に基づく有形・無形固定資産の取得合計を控除。"
+                    f"{scope}"
+                    "維持投資額の推定・年率換算・FCF・分配余力ではない。"
+                    + (_WC_TIMING_NOTE if timing else "")
+                ),
+            },
+        }
     if (
         ppe is None
         and {"capex_ppe_reported", "capex", "free_cash_flow"} <= amounts.keys()
@@ -711,7 +720,16 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         and (isinstance(intangible, int) or isfinite(intangible))
         and intangible >= 0
     ):
-        after_capex = ocf - ppe - intangible
+        result["capex_intangible_reported"] = intangible
+        if not components_explain_total:
+            result["interpretation"] = (
+                cast(str, result["interpretation"])
+                + "無形の個別報告額も併記するが、採用合計との一致は確認できないため"
+                "合算控除後は示さない。"
+            )
+            return {"reported_cash_after_ppe": result}
+        # Use the existing aggregate's adopted difference, not a second calculation.
+        after_capex = cast(float, after_capex)
         measures = "有形のみの差と、開示された有形・無形取得控除後の営業CF"
         excluded = "リース・借入金・社債の返済は未控除。"
         lease = _reported_lease_adjustment(amounts, after_capex)
@@ -723,7 +741,6 @@ def reported_cash_notes(values: dict[str, JsonValue]) -> dict[str, dict[str, obj
         result.update(timing)
         result.update(
             {
-                "capex_intangible_reported": intangible,
                 _AFTER_PPE_AND_INTANGIBLE: after_capex,
                 "interpretation": (
                     f"{period_note}{measures}を同じ原本から示す。{excluded}"

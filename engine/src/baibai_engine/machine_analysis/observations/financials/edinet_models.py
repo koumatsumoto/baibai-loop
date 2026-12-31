@@ -163,6 +163,41 @@ type EdinetOrdinaryShareEvidence = Annotated[
 ]
 
 
+@dataclass(frozen=True, slots=True, config=ConfigDict(strict=True, extra="forbid"))
+class EdinetCashCurrencyContrast:
+    """Literal USD main/JPY convenience reported cash figures; not FX conversions."""
+
+    interim_end: date
+    prior_fiscal_start: date
+    prior_fiscal_end: date
+    interim_cfo_usd: int
+    interim_cfo_jpy: int
+    interim_cash_eq_usd: int
+    interim_cash_eq_jpy: int
+    prior_fy_cfo_usd: int
+    prior_fy_cfo_jpy: int
+    prior_fy_cash_eq_usd: int
+    prior_fy_cash_eq_jpy: int
+
+    @model_validator(mode="after")
+    def _distinct_reported_amounts(self) -> Self:
+        flows = (
+            (self.interim_cfo_usd, self.interim_cfo_jpy),
+            (self.prior_fy_cfo_usd, self.prior_fy_cfo_jpy),
+        )
+        balances = (
+            (self.interim_cash_eq_usd, self.interim_cash_eq_jpy),
+            (self.prior_fy_cash_eq_usd, self.prior_fy_cash_eq_jpy),
+        )
+        if (
+            not self.prior_fiscal_start < self.prior_fiscal_end < self.interim_end
+            or any(a == b or a * b <= 0 or max(abs(a), abs(b)) > 2**53 for a, b in flows)
+            or any(a == b or min(a, b) <= 0 or max(a, b) > 2**53 for a, b in balances)
+        ):
+            raise ValueError("EDINET USD and JPY reported currency contrast is ambiguous")
+        return self
+
+
 @dataclass(frozen=True, slots=True, config=_MODEL_CONFIG)
 class EdinetMetricRecord:
     ticker: JpTicker
@@ -209,6 +244,7 @@ class EdinetMetricRecord:
     reported_ordinary_share_basis: EdinetOrdinaryShareEvidence | None = None
     reported_cash_flow_evidence: tuple[EdinetReportedCashFact, ...] | None = None
     balance_sheet_date: date | None = None
+    reported_cash_currency_contrast: EdinetCashCurrencyContrast | None = None
 
     @field_validator("reported_cash_flow_evidence")
     @classmethod
@@ -232,6 +268,22 @@ class EdinetMetricRecord:
             or all(value is None for value in (self.cash, self.debt, self.investment_securities))
         ):
             raise ValueError("EDINET balance date is outside the selected statement")
+        currencies = self.reported_cash_currency_contrast
+        if currencies is not None and (
+            self.document_type != "160"
+            or self.consolidation_basis != "consolidated"
+            or not self.source_doc_id
+            or self.source_period_start is None
+            or currencies.prior_fiscal_end != self.source_period_start - timedelta(days=1)
+            or not balance_date_matches_filing(
+                currencies.interim_end,
+                self.document_type,
+                self.source_period_start,
+                self.source_period_end,
+                self.source_submit_datetime,
+            )
+        ):
+            raise ValueError("EDINET cash currency contrast is outside the selected statement")
         facts = self.reported_cash_flow_evidence
         if facts is not None and (
             not self.source_doc_id

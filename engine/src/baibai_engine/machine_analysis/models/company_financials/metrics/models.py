@@ -54,6 +54,7 @@ class FinancialSnapshot:
     sales_ttm: float | None
     ocf_ttm: float | None
     ocf_ttm_period: dict[str, object] | None = None
+    reported_jquants_cash_currency: dict[str, object] | None = None
     # 基準日までの分割係数だけでは、予定の分割を先取りした予想EPSと株価の単位はそろわない。
     forecast_eps_yen: float | None = None
     forecast_profit_yen: float | None = None

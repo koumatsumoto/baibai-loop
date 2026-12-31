@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import date
 from math import isclose
 from typing import Literal
@@ -17,6 +18,10 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.capital im
     _period_capital_basis,
     _resolve_capital_basis,
     stock_exchange_boundaries,
+)
+from baibai_engine.machine_analysis.models.company_financials.metrics.cash_currency import (
+    CashCurrencyBasis,
+    select_cash_currency_basis,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.dividends import (
     _reported_dividend,
@@ -33,6 +38,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
     _latest_summary,
     _prior_year_summary,
     _reported_ttm,
+    _ReportedTTM,
     _ttm_value,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.ratios import (
@@ -93,6 +99,73 @@ def _reported_source(
         "disclosed_time": row.disclosed_time,
         "document_type": row.document_type,
     }
+
+
+def _unconfirmed_cash_currency(
+    basis: CashCurrencyBasis | None,
+    cfo: JQuantsFinancialSummary | None,
+    cash: JQuantsFinancialSummary | None,
+    ttm: _ReportedTTM,
+) -> tuple[bool, bool, bool, dict[str, object] | None]:
+    empty = (False, False, False, None)
+    if basis is None:
+        return empty
+    edinet, contrast = basis.record, basis.contrast
+    start, end = edinet.source_period_start, edinet.source_period_end
+    blocked_cfo = basis.not_proven_yen(cfo)
+    blocked_cash = basis.not_proven_yen(cash, "cash_eq")
+    blocked_ttm = any(basis.not_proven_yen(row) for row in ttm.components)
+    if not (blocked_cfo or blocked_cash or blocked_ttm):
+        return empty
+
+    def observed(
+        row: JQuantsFinancialSummary, field: Literal["cfo", "cash_eq"]
+    ) -> dict[str, object]:
+        # Other periods' currencies cannot be read off the amount or the issuer.
+        unit = basis.known_unit(row, field)
+        return {
+            "source": _reported_source(row, field),
+            "raw_amount": getattr(row, field),
+            "edinet_matched_unit": unit,
+        }
+
+    values: dict[str, object] = {}
+    if blocked_cfo and cfo is not None:
+        values["cfo"] = observed(cfo, "cfo")
+    if blocked_cash and cash is not None:
+        values["cash_eq"] = observed(cash, "cash_eq")
+    if blocked_ttm:
+        values["ocf_ttm_operands"] = [
+            {**observed(row, "cfo"), "coefficient": -1 if i == 2 else 1}
+            for i, row in enumerate(ttm.components)
+        ]
+    return (
+        blocked_cfo,
+        blocked_cash,
+        blocked_ttm,
+        {
+            "reason": "reported_cash_currency_unconfirmed_yen_basis",
+            "edinet_source_doc_id": edinet.source_doc_id,
+            "edinet_source_submit_datetime": edinet.source_submit_datetime,
+            "source_fiscal_period": {"start": start, "end": end},
+            "statement_basis": "consolidated",
+            "accounting_standard": "IFRS",
+            "reported_currency_contrast": asdict(contrast),
+            "interim_witness": {
+                "source": _reported_source(basis.interim, "cfo"),
+                "matched_unit": basis.interim_unit,
+            }
+            if basis.interim_unit is not None
+            else None,
+            "prior_fy_witness": {
+                "source": _reported_source(basis.prior, "cfo"),
+                "matched_unit": basis.prior_unit,
+            }
+            if basis.prior_unit is not None
+            else None,
+            "raw_observations": values,
+        },
+    )
 
 
 def _book_source(
@@ -156,11 +229,14 @@ def build_financial_snapshot(
     asof_date: date,
     pdf_selection: PdfFinancialSelection | None = None,
     capital_actions: Sequence[CompletedCapitalAction] = (),
+    cash_currency_basis: CashCurrencyBasis | None = None,
 ) -> FinancialSnapshot:
     if any(action.after_as_of(asof_date) for action in capital_actions):
         raise ValueError("capital action is after the model as-of date")
+    projected = FinancialDocumentsAt.rows_for(summaries, asof_date)
+    cash_currency_basis = cash_currency_basis or select_cash_currency_basis(projected, edinet)
     normalization = _normalize_summaries_with_status(
-        FinancialDocumentsAt.rows_for(summaries, asof_date),
+        projected,
         adjustment_events,
         asof_date,
     )
@@ -382,10 +458,17 @@ def build_financial_snapshot(
         operating_profit_ttm, _ = _ttm_value(summaries, "operating_profit", ttm_rules)
         sales_ttm, sales_quality = _ttm_value(summaries, "sales", ttm_rules)
     reported_ocf_ttm = _reported_ttm(summaries, "cfo", ttm_rules)
-    ocf_ttm, ocf_quality = reported_ocf_ttm.value_and_quality()
     # EDINETと短信の大きな規模差を検出する。通過しても同一時点・範囲の証明にはならない。
     edinet_usable = _edinet_passes_entity_scale_check(edinet, total_assets)
     edinet_metrics = edinet if edinet_usable else None
+    block_cfo, block_cash, block_ttm, cash_currency = _unconfirmed_cash_currency(
+        cash_currency_basis, cfo_row, cash_eq_row, reported_ocf_ttm
+    )
+    ocf_ttm, ocf_quality = (
+        (None, TTMQuality.UNAVAILABLE) if block_ttm else reported_ocf_ttm.value_and_quality()
+    )
+    if block_cash:
+        cash_eq = None
     debt_is_lower_bound = bool(edinet_metrics and edinet_metrics.debt_is_lower_bound)
     debt = edinet_metrics.debt if edinet_metrics and not debt_is_lower_bound else None
     cash = edinet_metrics.cash if edinet_metrics else None
@@ -559,9 +642,10 @@ def build_financial_snapshot(
         dps_forecast_annual=dividend_forecast.dps_forecast_annual if dividend_forecast else None,
         sales_ttm=sales_ttm,
         ocf_ttm=ocf_ttm,
-        ocf_ttm_period=reported_ocf_ttm.period_payload(),
+        ocf_ttm_period=None if block_ttm else reported_ocf_ttm.period_payload(),
+        reported_jquants_cash_currency=cash_currency,
         sales=sales_row.sales if sales_row else None,
-        cfo=cfo_row.cfo if cfo_row else None,
+        cfo=cfo_row.cfo if cfo_row is not None and not block_cfo else None,
         cfo_source=_reported_source(cfo_row, "cfo"),
         cash_eq=cash_eq,
         cash_eq_source=_reported_source(cash_eq_row, "cash_eq"),

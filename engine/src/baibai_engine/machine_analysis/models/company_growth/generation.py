@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from itertools import pairwise
+from typing import Literal
 
 from baibai_engine.machine_analysis.models.company_growth.calculations import (
     build_changes,
     build_period_states,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import (
+    CASH_CURRENCY_SUFFIX,
     COHORT_COMPARISON_REVISION,
     COHORT_PDF_COMPARISON_REVISION,
     COHORT_PDF_PRESENTATION_REVISION,
@@ -43,6 +45,8 @@ def generate_company_growth(
     end: date | None = None,
     pdf_input: PdfFinancialInput | None = None,
     pdf_input_reason: str | None = None,
+    unqualified_cfo_unit: Callable[[JQuantsFinancialSummary], Literal["USD", "unconfirmed"] | None]
+    | None = None,
 ) -> CompanyGrowth:
     """固定入力から成長観測を作り、表示だけを会計期末で絞る。"""
     ticker = normalize_ticker(ticker)
@@ -66,7 +70,7 @@ def generate_company_growth(
     native_anchor = pdf_input.native_anchor if pdf_input is not None else None
     # 窓外の前年値や後日訂正を先に落とすと、同じ期の値が表示範囲で変わる。
     states = apply_pdf_periods(
-        build_period_states(documents, sector=sector),
+        build_period_states(documents, sector=sector, unqualified_cfo_unit=unqualified_cfo_unit),
         selected_pdf,
         native_anchor=native_anchor,
         documents=documents,
@@ -86,6 +90,22 @@ def generate_company_growth(
     available = bool(displayed) or (
         pdf is not None and any(window_start <= item.period_end <= end for item in pdf.comparisons)
     )
+    revision = (
+        COHORT_PDF_PRESENTATION_REVISION
+        if selected_pdf is not None
+        and selected_pdf.current is not None
+        and selected_pdf.current.income_presentation is not None
+        else COHORT_PDF_COMPARISON_REVISION
+        if pdf is not None
+        else COHORT_COMPARISON_REVISION
+    )
+    if any(
+        value.reason == "currency_basis_unconfirmed"
+        for state in states
+        for item in state.observations
+        for value in item.metrics.values()
+    ):
+        revision += CASH_CURRENCY_SUFFIX
     return result.model_copy(
         update={
             "status": "available" if available else "unavailable",
@@ -93,13 +113,7 @@ def generate_company_growth(
             "pdf_supplement": pdf,
             "pdf_selection": selected_pdf,
             "pdf_input_reason": pdf_input_reason,
-            "calculation_method": COHORT_PDF_PRESENTATION_REVISION
-            if selected_pdf is not None
-            and selected_pdf.current is not None
-            and selected_pdf.current.income_presentation is not None
-            else COHORT_PDF_COMPARISON_REVISION
-            if pdf is not None
-            else COHORT_COMPARISON_REVISION,
+            "calculation_method": revision,
             "input_release": input_release,
             "periods": displayed,
             "changes": tuple(c for c in changes if window_start <= c.to_end <= end),

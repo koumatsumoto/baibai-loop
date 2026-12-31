@@ -890,3 +890,204 @@ def test_completed_service_sales_do_not_use_rounded_construction_subtotal():
     assert record.sales_ttm is None
     assert record.fcf_ttm == 3147769000
     assert "metric_unavailable:sales" in record.failure_reasons
+
+
+_OPERATING_REVENUE_DEI = (
+    *_SERVICE_DEI,
+    ("jpdei_cor:SecurityCodeDEI", "FilingDateInstant", "－", "21530"),
+    ("jpdei_cor:TypeOfCurrentPeriodDEI", "FilingDateInstant", "－", "FY"),
+)
+_REVENUE_NET = ("jppfs_cor:NetSales", "CurrentYearDuration", "連結", "1200")
+_REVENUE_TOTAL = ("jppfs_cor:OperatingRevenue1", "CurrentYearDuration", "連結", "1250")
+_REVENUE_SUMMARY = (
+    "jpcrp_cor:OperatingRevenue1SummaryOfBusinessResults",
+    "CurrentYearDuration",
+    "その他",
+    "1250",
+)
+_REVENUE_OTHER = (
+    "jppfs_cor:OtherOperatingRevenue1RevOA",
+    "CurrentYearDuration",
+    "連結",
+    "49",
+)
+_REVENUE_SECOND = ("jppfs_cor:OperatingRevenue2", "CurrentYearDuration", "連結", "49")
+_REVENUE_EXTERNAL = (
+    "jpcrp_cor:RevenuesFromExternalCustomers",
+    "CurrentYearDuration",
+    "その他",
+    "1250",
+)
+
+
+def _operating_revenue_case(
+    sales_rows=(_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_SUMMARY, _REVENUE_OTHER),
+    *,
+    dei_rows=_OPERATING_REVENUE_DEI,
+    context="CurrentYearDuration",
+    kind="120",
+):
+    return _parse(
+        kind,
+        [(element, context, label, value) for element, _, label, value in _SERVICE_CASH]
+        + list(sales_rows),
+        start=date(2025, 6, 1),
+        end=date(2026, 5, 31),
+        submitted="2026-08-25 15:00",
+        dei_rows=dei_rows,
+        ticker="2153",
+    )
+
+
+@pytest.mark.parametrize(
+    ("secondary", "external"),
+    [(_REVENUE_OTHER, (_REVENUE_EXTERNAL,)), (_REVENUE_SECOND, ())],
+)
+@pytest.mark.parametrize("kind", ["120", "130"])
+def test_annual_direct_operating_revenue_with_same_summary_is_not_a_sum(secondary, external, kind):
+    record = _operating_revenue_case(
+        (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_TOTAL, _REVENUE_SUMMARY, secondary, *external),
+        kind=kind,
+    )
+    # The independently reported total need not equal the separately rounded components.
+    assert record.sales_ttm == 1250
+    assert record.ttm_quality_p_s is TTMQuality.EXACT
+    assert record.ocf_ttm == 3_054_000_000
+    assert record.capex_ttm == 1_201_000_000
+    assert record.fcf_ttm == 1_853_000_000
+
+
+@pytest.mark.parametrize(
+    "sales_rows",
+    [
+        (_REVENUE_NET, _REVENUE_SUMMARY, _REVENUE_OTHER),
+        (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_OTHER),
+        (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_SUMMARY),
+        (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_SUMMARY, _REVENUE_OTHER, _REVENUE_SECOND),
+        (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_SUMMARY, (*_REVENUE_OTHER[:3], "0")),
+        (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_SUMMARY, (*_REVENUE_OTHER[:3], "－")),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_SUMMARY,
+            _REVENUE_OTHER,
+            (*_REVENUE_OTHER[:3], "51"),
+        ),
+        (_REVENUE_NET, _REVENUE_TOTAL, (*_REVENUE_SUMMARY[:3], "1251"), _REVENUE_OTHER),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_SUMMARY,
+            _REVENUE_OTHER,
+            (*_REVENUE_TOTAL[:3], "1251"),
+        ),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_OTHER,
+            (_REVENUE_SUMMARY[0], "Prior1YearDuration", *_REVENUE_SUMMARY[2:]),
+        ),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_OTHER,
+            (
+                _REVENUE_SUMMARY[0],
+                "CurrentYearDuration_NonConsolidatedMember",
+                *_REVENUE_SUMMARY[2:],
+            ),
+        ),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_OTHER,
+            (_REVENUE_SUMMARY[0], "CurrentYearDuration_SegmentMember", *_REVENUE_SUMMARY[2:]),
+        ),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_SUMMARY,
+            ("issuer:OtherOperatingRevenue1RevOA", *_REVENUE_OTHER[1:]),
+        ),
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_SUMMARY,
+            (*_REVENUE_OTHER[:3], "-49"),
+        ),
+    ],
+)
+def test_operating_revenue_never_replaces_sales_without_direct_current_proof(sales_rows):
+    record = _operating_revenue_case(sales_rows)
+    assert record.sales_ttm == 1200
+    assert record.fcf_ttm == 1_853_000_000
+
+
+@pytest.mark.parametrize(("value", "expected"), [("－", None), ("0", 0), ("-1", -1)])
+def test_operating_revenue_keeps_existing_unresolved_zero_or_negative_net_sales(value, expected):
+    record = _operating_revenue_case(
+        ((*_REVENUE_NET[:3], value), _REVENUE_TOTAL, _REVENUE_SUMMARY, _REVENUE_OTHER)
+    )
+    assert record.sales_ttm == expected
+    assert record.fcf_ttm == 1_853_000_000
+
+
+def test_operating_revenue_does_not_invent_sales_or_repair_conflicts():
+    assert (
+        _operating_revenue_case((_REVENUE_TOTAL, _REVENUE_SUMMARY, _REVENUE_OTHER)).sales_ttm
+        is None
+    )
+    assert (
+        _operating_revenue_case(
+            (
+                _REVENUE_NET,
+                (*_REVENUE_NET[:3], "1201"),
+                _REVENUE_TOTAL,
+                _REVENUE_SUMMARY,
+                _REVENUE_OTHER,
+            )
+        ).sales_ttm
+        is None
+    )
+    for extra in (
+        ("jpdei_cor:SecurityCodeDEI", "FilingDateInstant", "－", "99990"),
+        ("jpdei_cor:TypeOfCurrentPeriodDEI", "FilingDateInstant", "－", "HY"),
+        ("jpdei_cor:CurrentPeriodEndDateDEI", "FilingDateInstant", "－", "2026-05-30"),
+        (_REVENUE_SUMMARY[0], "CurrentYearDuration", "USD", "1250"),
+        (_REVENUE_TOTAL[0], "CurrentYearDuration", "USD", "1250"),
+        (_REVENUE_OTHER[0], "CurrentYearDuration", "USD", "49"),
+    ):
+        assert _operating_revenue_case(dei_rows=(*_OPERATING_REVENUE_DEI, extra)).sales_ttm == 1200
+
+
+def test_operating_revenue_preserves_explicit_standalone_scope():
+    context = "CurrentYearDuration_NonConsolidatedMember"
+    dei = tuple(
+        (element, row_context, unit, "false" if element == _CONSOLIDATION_DEI else value)
+        for element, row_context, unit, value in _OPERATING_REVENUE_DEI
+    )
+    record = _operating_revenue_case(
+        tuple(
+            (e, context, "個別", value)
+            for e, _, _, value in (_REVENUE_NET, _REVENUE_TOTAL, _REVENUE_SUMMARY, _REVENUE_SECOND)
+        ),
+        context=context,
+        dei_rows=dei,
+    )
+    assert record.consolidation_basis == "non_consolidated"
+    assert record.sales_ttm == 1250
+    assert record.fcf_ttm == 1_853_000_000
+
+
+def test_annual_operating_revenue_does_not_confuse_distinct_external_sales():
+    record = _operating_revenue_case(
+        (
+            _REVENUE_NET,
+            _REVENUE_TOTAL,
+            _REVENUE_SUMMARY,
+            _REVENUE_OTHER,
+            (*_REVENUE_EXTERNAL[:3], "1251"),
+        )
+    )
+    assert record.sales_ttm == 1250
+    assert record.fcf_ttm == 1_853_000_000

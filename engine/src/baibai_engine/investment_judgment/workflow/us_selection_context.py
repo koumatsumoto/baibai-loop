@@ -665,10 +665,7 @@ def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str,
         or not balance.companyfacts_receipt_id
         or len({row.concept for row in balance.facts}) != len(balance.facts)
         or not balance.facts
-        or any(
-            not row.amount.is_finite() or row.amount < 0 or not row.fact_paths
-            for row in balance.facts
-        )
+        or any(not row.amount_is_valid or not row.fact_paths for row in balance.facts)
     ):
         return None
     return {
@@ -684,7 +681,7 @@ def _reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str,
                 "連結CFと現預金を普通株主に全額帰属させない。"
                 "非支配株主への配当実支払は帰属割合ではない。"
                 if any(
-                    row.concept == "us-gaap:MinorityInterest" and row.amount > 0
+                    row.concept == "us-gaap:MinorityInterest" and row.amount != 0
                     for row in balance.facts
                 )
                 else ""
@@ -1144,6 +1141,32 @@ def _check_selected_filing_clock(
                 if observed < filing.accepted_at:
                     raise ValueError("SEC filing citation precedes EDGAR acceptance")
                 return
+
+    # A short comparative fiscal year may leave no comparable columns while
+    # retaining the selected 10-K's independent balance or DEI share evidence.
+    # Only its exact current filing/index witness supplies the acceptance floor.
+    for evidence in (observations.reported_balance_facts, observations.reported_common_shares):
+        if evidence is None:
+            continue
+        filing = evidence.filing
+        witness = evidence.publicly_observed_by
+        if (
+            (filing.issuer_cik, filing.accession) != (issuer_cik, accession)
+            or (witness.issuer_cik, witness.accession, witness.report_end, witness.index_url)
+            != (issuer_cik, accession, observations.periodic_period_end, url)
+            or (
+                isinstance(evidence, SecReportedBalanceFacts)
+                and evidence.measurement_date != observations.periodic_period_end
+            )
+            or not filing.receipt_id
+            or not evidence.companyfacts_receipt_id
+            or not witness.receipt_id
+            or filing.accepted_at.utcoffset() is None
+        ):
+            continue
+        if observed < filing.accepted_at:
+            raise ValueError("SEC filing citation precedes EDGAR acceptance")
+        return
 
 
 def require_saved_us_candidate(

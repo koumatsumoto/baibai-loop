@@ -7,6 +7,7 @@ import unittest
 import zipfile
 from datetime import date
 from io import BytesIO
+from math import copysign
 from pathlib import Path
 
 import pytest
@@ -487,6 +488,24 @@ def test_capex_total_components_and_period_are_not_mixed(subtests, standard):
             [(total, current, "-"), (tangible, current, "-1000"), (intangible, current, "-136")],
             0,
         ),
+        ("positive-total", [(total, current, "1136")], None),
+        (
+            "positive-total-does-not-fall-back",
+            [(total, current, "1"), (tangible, current, "-1000"), (intangible, current, "-136")],
+            None,
+        ),
+        ("mixed-sign", [(tangible, current, "-1000"), (intangible, current, "136")], None),
+        ("positive-components", [(tangible, current, "1000"), (intangible, current, "136")], None),
+        (
+            "explicit-zero-total-precedes-positive-component",
+            [(total, current, "0"), (tangible, current, "-1000"), (intangible, current, "136")],
+            0,
+        ),
+        (
+            "signed-zero-component",
+            [(tangible, current, "-1000"), (intangible, current, "-0")],
+            1000,
+        ),
         ("missing-intangible", [(tangible, current, "-1000")], None),
         ("missing-tangible", [(intangible, current, "-136")], None),
         ("prior-component", [(tangible, current, "-1000"), (intangible, prior, "-136")], None),
@@ -512,6 +531,9 @@ def test_capex_total_components_and_period_are_not_mixed(subtests, standard):
                 ),
             )
             assert record.capex_ttm == expected
+            if expected == 0:
+                assert record.capex_ttm is not None
+                assert copysign(1, record.capex_ttm) == 1
             assert record.fcf_ttm == (None if expected is None else 4857 - expected)
             assert ("metric_unavailable:capex" in record.failure_reasons) == (expected is None)
             assert "metric_unavailable:cash" in record.failure_reasons

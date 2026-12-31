@@ -153,9 +153,7 @@ def materialize_current(
                 source = reads.enter_context(open_lake_source(mirror=mirror, bucket=bucket))
             except (Exception, R2OperationStopped) as error:
                 _LOGGER.warning("portfolio market read failed (%s)", type(error).__name__)
-                dashboard = build_dashboard(
-                    DbLedgerSource(app, private / "unavailable-market"), CurrentJpMarketSource()
-                )
+                dashboard = build_dashboard(DbLedgerSource(app, None), CurrentJpMarketSource())
                 market_failed = True
             else:
                 portfolio = CurrentPortfolioSource(

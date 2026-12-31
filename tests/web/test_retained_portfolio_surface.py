@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
+from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import (
     JPXEarningsCalendarEntry,
@@ -176,7 +177,10 @@ def test_dashboard_read_errors_do_not_publish_internal_diagnostics(
     seed_ledger(
         app, load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
     )
-    before = app.read_bytes()
+    if boundary == "valuation":
+        # Fail only the quote/valuation stage, after a successful unit read.
+        seed_daily_bars(market, [("2331", "2026-09-04", 1000, 1.0)])
+    before = app.read_bytes(), market.read_bytes() if market.exists() else None
     diagnostic = "SYNTHETIC_PRIVATE_NOTE /private/SYNTHETIC_PATH SELECT SYNTHETIC_SQL"
     target = "load_ledger_document" if boundary == "ledger" else "current_portfolio"
     mocker.patch.object(db_sources, target, side_effect=error_type(diagnostic))
@@ -201,8 +205,7 @@ def test_dashboard_read_errors_do_not_publish_internal_diagnostics(
         assert dashboard["available_cash_yen"] is None
         assert dashboard["holdings"] == dashboard["reservations"] == []
     assert "SYNTHETIC_" not in json.dumps(dashboard)
-    assert app.read_bytes() == before
-    assert not market.exists()
+    assert (app.read_bytes(), market.read_bytes() if market.exists() else None) == before
 
 
 def test_invalid_saved_ledger_payload_does_not_escape_through_dashboard(tmp_path):
@@ -349,7 +352,12 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     assert dashboard["available_cash_yen"] == 10190500
     assert dashboard["reserved_cash_yen"] == 119000
     assert dashboard["deployed_cost_yen"] == 99000
-    assert dashboard["realized_gross_pnl_yen"] == 6000
+    assert dashboard["realized_gross_pnl_yen"] == (None if valuation_failed else 6000)
+    if valuation_failed:
+        assert dashboard["holdings"][0]["quantity_unresolved"] is True
+    else:
+        assert "quantity_unresolved" not in dashboard["holdings"][0]
+    assert dashboard["holding_quantity_unresolved"] is False
     assert dashboard["reservations"][0]["ticker"] == "8929"
     assert dashboard["reservations"][0]["company_name"] is None
     assert dashboard["reservations"][0]["remaining_quantity"] == 100
@@ -359,7 +367,9 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     assert dashboard["total_capital_yen"] is None
     assert dashboard["valuation_as_of"] is None
     if valuation_failed:
-        assert dashboard["valuation_error"] == "市場評価を読み取れません。"
+        assert (
+            dashboard["valuation_error"] == "市場データを読めず、株数変更の有無を照合できません。"
+        )
     else:
         assert dashboard["valuation_error"] is None
     if failed_source.startswith("names") and failed_source != "names_stat":
@@ -377,10 +387,10 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     assert "reservation_id" not in sale
     assert sale["price_yen"] == "1100"
     assert sale["quantity"] == 100
-    assert sale["gross_pnl_yen"] == 6000
+    assert sale["gross_pnl_yen"] == (None if valuation_failed else 6000)
     assert [
         (lot["price_yen"], lot["quantity"], lot["cost_yen"]) for lot in sale["purchase_lots"]
-    ] == [("1040", "100", 104000)]
+    ] == ([] if valuation_failed else [("1040", "100", 104000)])
     assert "synthetic-human-sale-note" not in json.dumps(dashboard)
     assert (app.read_bytes(), market.read_bytes()) == before
 

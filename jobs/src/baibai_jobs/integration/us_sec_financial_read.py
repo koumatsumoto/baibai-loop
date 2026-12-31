@@ -94,7 +94,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v54"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v55"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -823,8 +823,23 @@ def _read_fixed(
                 listing_cover_witness=observed if instrument_id in promoted else None,
             )
         if balance_only and not any(stock.equity is not None for stock in operands.values()):
-            # No comparable statements or usable balance independently worth publishing.
-            return None, {}, {}
+            # A proved non-common class remains excluded even when there are no
+            # comparable statements or usable ordinary equity. Do not promote
+            # otherwise unusable ordinary or family-hint operands on that basis.
+            operands = {
+                uid: stock for uid, stock in operands.items() if stock.common_stock is False
+            }
+            if not operands:
+                return None, {}, {}
+            observed_issuer = replace(
+                observed_issuer,
+                symbols=tuple(
+                    sorted(
+                        binding.listing_key[1] for uid, binding in admitted if uid not in promoted
+                    )
+                ),
+            )
+            promoted = {}
         return observed_issuer, operands, promoted
 
     work = (
