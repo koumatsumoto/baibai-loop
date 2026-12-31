@@ -3071,7 +3071,7 @@
     },
     "UsBankDelinquencySeries": {
       "additionalProperties": false,
-      "description": "Quarter-end loan delinquency rates; year-on-year only within one retained receipt.",
+      "description": "Quarter-end loan delinquency rates; year-on-year in one verified edition.",
       "properties": {
         "series_id": {
           "$ref": "#/$defs/UsBankDelinquencySeriesId"
@@ -3094,6 +3094,32 @@
             }
           ],
           "title": "Year On Year Pp"
+        },
+        "collection_checked_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collection Checked At"
+        },
+        "collection_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collection Sha256"
         }
       },
       "required": [

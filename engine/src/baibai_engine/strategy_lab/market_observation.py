@@ -541,7 +541,9 @@ class RenovationOrdersComparison(BaseModel):
         )
 
 
-def _delinquency_year_change(points: Sequence[MarketPoint]) -> float | None:
+def _delinquency_year_change(
+    points: Sequence[MarketPoint], *, collection_checked_at: datetime | None = None
+) -> float | None:
     if not points:
         return None
     latest = points[-1]
@@ -550,7 +552,8 @@ def _delinquency_year_change(points: Sequence[MarketPoint]) -> float | None:
         (
             point
             for point in points
-            if point.observed_at == prior_quarter and point.received_at == latest.received_at
+            if point.observed_at == prior_quarter
+            and (collection_checked_at is not None or point.received_at == latest.received_at)
         ),
         None,
     )
@@ -561,13 +564,19 @@ def _delinquency_year_change(points: Sequence[MarketPoint]) -> float | None:
 
 
 class UsBankDelinquencySeries(BaseModel):
-    """Quarter-end loan delinquency rates; year-on-year only within one retained receipt."""
+    """Quarter-end loan delinquency rates; year-on-year in one verified edition."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     series_id: UsBankDelinquencySeriesId
     points: Annotated[tuple[MarketPoint, ...], Field(max_length=8)]
     year_on_year_pp: float | None
+    collection_checked_at: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    collection_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def ordered_quarters(self) -> Self:
@@ -583,9 +592,16 @@ class UsBankDelinquencySeries(BaseModel):
             or (days and days[0] < add_months_clamped(days[-1], -21))
         ):
             raise ValueError("US bank delinquency requires ordered quarterly percentages")
-        if self.year_on_year_pp != _delinquency_year_change(self.points):
+        checked_at = self.collection_checked_at
+        if (checked_at is None) != (self.collection_sha256 is None) or (
+            checked_at is not None and any(point.received_at > checked_at for point in self.points)
+        ):
+            raise ValueError("US bank delinquency requires its complete confirmation proof")
+        if self.year_on_year_pp != _delinquency_year_change(
+            self.points, collection_checked_at=checked_at
+        ):
             raise ValueError(
-                "US bank delinquency change requires a same-receipt prior-year quarter"
+                "US bank delinquency change requires a same-edition prior-year quarter"
             )
         return self
 
@@ -675,6 +691,12 @@ class MarketObservation(BaseModel):
             for point in self.us_bank_delinquency.all_points()
         ):
             raise ValueError("US bank delinquency requires completed and received quarters")
+        if self.us_bank_delinquency is not None and any(
+            item.collection_checked_at is not None
+            and item.collection_checked_at.astimezone(JST).date() > self.as_of
+            for item in self.us_bank_delinquency.series
+        ):
+            raise ValueError("US bank delinquency confirmation is after its observation cutoff")
         return self
 
     def all_points(self) -> tuple[MarketPoint, ...]:
@@ -932,6 +954,7 @@ def _us_bank_delinquency(
     start = add_months_clamped(quarter, -27)
     end = add_months_clamped(quarter, -3)
     retained: dict[UsBankDelinquencySeriesId, tuple[MarketPoint, ...]] = {}
+    confirmations: dict[UsBankDelinquencySeriesId, tuple[datetime, str]] = {}
     for source_id, code in _US_BANK_DELINQUENCY_SERIES:
         source = sources[source_id]
         if (source.provider, source.provider_series_id, source.frequency) != (
@@ -940,6 +963,18 @@ def _us_bank_delinquency(
             "quarterly",
         ):
             raise ValueError("US bank delinquency source definition differs")
+        # FRED retains unchanged points at their original receipt clocks. A
+        # verified complete response, not equality of those clocks, proves the edition.
+        confirmation = connection.execute(
+            "SELECT checked_at,content_sha256 FROM economic_source_collection_confirmations "
+            "WHERE source_id=?",
+            (source_id,),
+        ).fetchone()
+        if confirmation is not None:
+            validate_collection_confirmations(connection, source_ids=frozenset({source_id}))
+            checked_at = datetime.fromisoformat(confirmation[0])
+            if checked_at.astimezone(JST).date() <= as_of:
+                confirmations[source_id] = (checked_at, confirmation[1])
         definition = SeriesDefinition(
             series_id=source_id,
             name=source_id,
@@ -967,9 +1002,14 @@ def _us_bank_delinquency(
     series = []
     for source_id, points in retained.items():
         window = tuple(point for point in points if point.observed_at >= first)
+        edition_at, digest = confirmations.get(source_id, (None, None)) if window else (None, None)
         series.append(
             UsBankDelinquencySeries(
-                series_id=source_id, points=window, year_on_year_pp=_delinquency_year_change(window)
+                series_id=source_id,
+                points=window,
+                year_on_year_pp=_delinquency_year_change(window, collection_checked_at=edition_at),
+                collection_checked_at=edition_at,
+                collection_sha256=digest,
             )
         )
     return UsBankDelinquencyObservation(unit="percent", series=tuple(series))

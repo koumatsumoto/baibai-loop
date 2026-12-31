@@ -190,6 +190,7 @@ class StrategyView(_StrategyContent):
         if self.market_observation is not None:
             volume = self.market_observation.existing_housing_volume
             consumption = self.market_observation.us_real_consumption
+            delinquency = self.market_observation.us_bank_delinquency
             if (
                 any(
                     point.received_at > self.published_at
@@ -199,6 +200,14 @@ class StrategyView(_StrategyContent):
                 or (
                     consumption is not None
                     and consumption.collection_checked_at > self.published_at
+                )
+                or (
+                    delinquency is not None
+                    and any(
+                        item.collection_checked_at is not None
+                        and item.collection_checked_at > self.published_at
+                        for item in delinquency.series
+                    )
                 )
             ):
                 raise ValueError("strategy publication precedes its economic observation receipts")

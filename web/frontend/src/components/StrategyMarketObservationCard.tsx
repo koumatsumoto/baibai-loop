@@ -35,7 +35,7 @@ const sourceReceipt = (item: MarketSeries) => {
 }
 
 function LineChart({ series, name, unit, baseMonth, quarterly = false }: {
-  series: { series_id: string, points: MarketPoint[] }[], name: string,
+  series: { series_id: string, points: MarketPoint[], collection_checked_at?: string | null }[], name: string,
   unit: MarketSeriesUnit, baseMonth?: string, quarterly?: boolean,
 }) {
   // Rebase only the drawing; MarketPoint remains the original published observation.
@@ -72,7 +72,7 @@ function LineChart({ series, name, unit, baseMonth, quarterly = false }: {
         const segments = points.map(({ point, value }, position) => {
           const previous = points[position - 1]?.point
           return previous && monthOrdinal(point.observed_at) - monthOrdinal(previous.observed_at) === (quarterly ? 3 : 1)
-            && (!quarterly || point.received_at === previous.received_at)
+            && (!quarterly || item.collection_checked_at != null || point.received_at === previous.received_at)
             ? `L${x(point)} ${y(value)}` : `M${x(point)} ${y(value)}`
         }).join(' ')
         const color = index === 0 ? 'stroke-chart-1' : 'stroke-chart-3'
@@ -235,7 +235,7 @@ const US_BANK_DELINQUENCY_LABELS = {
 export function StrategyUsBankDelinquencyCard({ observation }: { observation: UsBankDelinquencyObservation }) {
   return <SectionCard title="米国銀行貸出の延滞" hint={<div className="grid gap-2">
     <p>FRBの全商業銀行の季節調整済み四半期期末値。30日以上延滞して利息計上中の貸出と、利息非計上の貸出が、それぞれの貸出残高に占める割合です。商工業向け貸出（C&amp;I）は不動産貸出などを含む企業向け貸出全体ではなく、クレジットカードと母集団が異なります。</p>
-    <p>前年同期差は同じ実受領版の原値で計算し、表示時に丸めています。欠測・異なる受領版は線をつなぎません。民間貸出全体・個社の信用リスクや将来の景気の予測ではありません。</p>
+    <p>前年同期差は同じ保存受領または同じ完全応答で確認された原値で計算し、表示時に丸めています。欠測・同じ版と確認できない期間は線をつなぎません。民間貸出全体・個社の信用リスクや将来の景気の予測ではありません。</p>
     {observation.series.map(item => {
       const point = item.points.at(-1)
       return point && <p key={item.series_id}>{US_BANK_DELINQUENCY_LABELS[item.series_id]}：最新観測の保存受領 <time dateTime={point.received_at}>{formatJstDateTime(point.received_at)}</time>。</p>

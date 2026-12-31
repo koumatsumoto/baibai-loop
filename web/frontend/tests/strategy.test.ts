@@ -662,6 +662,27 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(path?.match(/L/g)).toHaveLength(1)
   })
 
+  it('connects consecutive quarters in one confirmed edition without rewriting their original receipts', () => {
+    const revised = '2029-12-30T03:04:48.737545Z'
+    const [first, second] = usCredit.series
+    const confirmed = { ...first, points: [
+      usQuarter('2028-07-01', 1.33), usQuarter('2028-10-01', 1.34),
+      usQuarter('2029-04-01', 1.28), usQuarter('2029-07-01', 0, revised),
+    ], year_on_year_pp: -1.33, collection_checked_at: revised, collection_sha256: 'a'.repeat(64) }
+    const credit = { ...usCredit, series: [confirmed, { ...second, points: [], year_on_year_pp: null }] }
+    const view = parseStrategyView(withUsCredit(credit))
+    expect(view.market_observation?.us_bank_delinquency?.series[0].points).toEqual(confirmed.points)
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html).toContain('前年同期差')
+    const chart = html.match(/<svg role="img" aria-label="米国銀行貸出の延滞率の四半期推移"[\s\S]*?<\/svg>/)?.[0]
+    const path = chart?.match(/<path d="([^"]+)"/)?.[1]
+    expect(path?.match(/M/g)).toHaveLength(2)
+    expect(path?.match(/L/g)).toHaveLength(2)
+    expect(() => parseStrategyView(withUsCredit({ ...credit, series: [
+      { ...confirmed, collection_sha256: undefined }, credit.series[1],
+    ] }))).toThrow()
+  })
+
   it('rejects invalid US credit series identity, quarter coordinates, missing comparison evidence and empty observations', () => {
     const [first, second] = usCredit.series
     for (const rows of [
