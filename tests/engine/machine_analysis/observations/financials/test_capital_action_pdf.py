@@ -1,6 +1,6 @@
 import json
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -108,7 +108,15 @@ def subsequent_fixture():
     return json.loads(path.read_text())
 
 
-def parse_subsequent(monkeypatch, fixture, *, texts=None, as_of=date(2026, 11, 12)):
+def parse_subsequent(
+    monkeypatch,
+    fixture,
+    *,
+    texts=None,
+    as_of=date(2026, 11, 12),
+    received_at=datetime(2026, 11, 12, 12, tzinfo=UTC),
+    known_at=None,
+):
     class Page:
         def __init__(self, text):
             self.text = text
@@ -124,9 +132,9 @@ def parse_subsequent(monkeypatch, fixture, *, texts=None, as_of=date(2026, 11, 1
     return subject.extract_capital_action_observation(
         b"%PDF-synthetic-excerpts",
         source_url=fixture["source_url"],
-        received_at=datetime(2026, 11, 12, 12, tzinfo=UTC),
+        received_at=received_at,
         as_of=as_of,
-        known_at=datetime(2026, 11, 12, 12, tzinfo=UTC),
+        known_at=received_at if known_at is None else known_at,
     )
 
 
@@ -215,6 +223,105 @@ def test_late_disclosure_reader_respects_both_publication_and_exact_receipt_cuto
         assert subject.read_capital_action_observations(
             conn, as_of=date(2026, 11, 12), tickers=["7640"], known_at=receipt
         ).completed["7640"] == (action,)
+
+
+# Reduced native-text fixture from the retained 8836 H1 (20261111573756).
+# It represents the reported gross ordinary total only, not treasury or cash.
+FULL_PREFERRED = {
+    "source_url": "https://www2.jpx.co.jp/disc/88360/140120261111573756.pdf",
+    "texts": [
+        (
+            "令和9年3月期第2四半期(中間期)決算短信〔日本基準〕(非連結)"
+            "令和8年11月13日上場会社名株式会社RISE上場取引所東コード番号8836URL"
+            "第2四半期(中間期)の業績(令和8年4月1日~令和8年9月30日)"
+        ),
+        (
+            "(3)発行済株式数(普通株式)1期末発行済株式数(自己株式を含む)"
+            "9年3月期中間期96,013,277株8年3月期96,013,277株2期末自己株式数9年3月期中間期66株"
+        ),
+        (
+            "(重要な後発事象)当社は、令和8年10月28日付で当社定款第15条に基づき、"
+            "親会社のJTMホールディングス株式会社より優先株式の全部を、"
+            "1株につき普通株式1株の割合で普通株式に転換する請求を受理しました。"
+            "また、令和8年10月28日開催の当社取締役会において、会社法第178条の規定に基づき"
+            "自己株式(優先株式)の消却を下記のとおり決議しております。"
+            "記1.転換請求者(親会社)の概要"
+            "2.転換状況1.銘柄名:株式会社RISEA種優先株式"
+            "2.転換請求前の交付株式数:6,244,307株3.転換請求による転換株式数:6,244,307株"
+            "4.転換請求前の未転換株式数:6,244,307株5.転換請求後の未転換株式数:0株"
+            "6.交付株式数:普通株式6,244,307株3.自己株式(優先株式)の消却"
+            "優先株式の普通株式への転換請求により取得した優先株式の消却を実施いたします。"
+            "1.消却する株式の銘柄名:株式会社RISEA種優先株式2.消却する株式数:6,244,307株"
+            "4.普通株式への転換および自己株式消却後の発行済株式の総数普通株式数102,257,584株"
+            "A種優先株式数0株発行済株式総数102,257,584株5.日程転換請求受理日令和8年10月28日"
+            "転換実施日令和8年10月28日自己株式消却日令和8年10月28日(転換実施日と同日)"
+        ),
+    ],
+}
+FULL_PREFERRED_CLOCK = datetime(2026, 12, 31, 9, 14, 20, 831945, tzinfo=UTC)
+
+
+def test_full_preferred_conversion_keeps_effective_publication_and_receipt_separate(monkeypatch):
+    args = {"received_at": FULL_PREFERRED_CLOCK, "as_of": date(2026, 12, 31)}
+    action = parse_subsequent(monkeypatch, FULL_PREFERRED, **args)
+    assert action is not None
+    assert isinstance(action, subject.CapitalAction)
+    assert (action.ticker, action.issued_shares, action.effective_date, action.published_on) == (
+        "8836",
+        102_257_584,
+        date(2026, 10, 28),
+        date(2026, 11, 13),
+    )
+    assert action.disclosure_number == "20261111573756"
+    assert action.received_at == FULL_PREFERRED_CLOCK
+    assert action.description == "completed_post_period_common_share_conversion_total"
+    assert not hasattr(action, "treasury_shares")
+    assert (
+        parse_subsequent(
+            monkeypatch, FULL_PREFERRED, received_at=FULL_PREFERRED_CLOCK, as_of=date(2026, 11, 12)
+        )
+        is None
+    )
+    assert (
+        parse_subsequent(
+            monkeypatch,
+            FULL_PREFERRED,
+            **args,
+            known_at=FULL_PREFERRED_CLOCK - timedelta(microseconds=1),
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("5.日程", "5.日程(予定)"),
+        ("受理しました。", "受理する予定です。"),
+        ("銘柄名:株式会社RISEA種優先株式", "銘柄名:株式会社別会社A種優先株式"),
+        ("転換請求後の未転換株式数:0株", "転換請求後の未転換株式数:1株"),
+        ("交付株式数:普通株式6,244,307株", "交付株式数:普通株式6,244,308株"),
+        ("102,257,584株", "102,257,585株"),
+        ("A種優先株式数0株", "A種優先株式数1株"),
+        ("転換実施日令和8年10月28日", "転換実施日令和8年10月29日"),
+        ("令和8年9月30日", "令和8年10月31日"),
+        ("令和8年10月28日", "令和8年2月30日"),
+        ("1期末発行済株式数(自己株式を含む)", "1期末発行済株式数"),
+    ],
+)
+def test_full_preferred_conversion_rejects_plans_or_inconsistent_facts(monkeypatch, before, after):
+    texts = [text.replace(before, after) for text in FULL_PREFERRED["texts"]]
+    assert texts != FULL_PREFERRED["texts"]
+    assert (
+        parse_subsequent(
+            monkeypatch,
+            FULL_PREFERRED,
+            texts=texts,
+            received_at=FULL_PREFERRED_CLOCK,
+            as_of=date(2026, 12, 31),
+        )
+        is None
+    )
 
 
 # Synthetic equivalents of the two observed table orders. No inferred treasury
