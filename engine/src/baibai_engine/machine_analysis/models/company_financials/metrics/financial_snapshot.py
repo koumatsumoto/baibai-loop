@@ -10,11 +10,11 @@ from typing import Literal
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
     ENTITY_SCALE_MISMATCH,
     _book_period_shares,
+    _can_use_reported_equity,
     _capital_action_units,
     _edinet_passes_entity_scale_check,
     _normalize_summaries_with_status,
     _period_capital_basis,
-    _reported_equity_matches_bps,
     _resolve_capital_basis,
     stock_exchange_boundaries,
 )
@@ -26,7 +26,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
     TTMRules,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.periods import (
-    _accounting_observation_key,
     _latest_actual_row,
     _latest_complete_row,
     _latest_non_null_row,
@@ -435,22 +434,11 @@ def build_financial_snapshot(
                 "equity_to_asset_ratio": common_equity_row.equity_to_asset_ratio,
             },
         )
-    # BPSの開示があれば、それより古い比率や普通株との整合を確かめられない比率に戻さない。
+    # 同一期のBPS訂正と独立した新しい期末簿価を区別する。
     equity_yen = None
     book_source = None
-    if common_equity_row is not None and (
-        (
-            bps_row is None
-            and not any(
-                row.bps is not None or "bps" in row.unresolved_actual_fields for row in summaries
-            )
-        )
-        or (
-            bps_row is not None
-            and _accounting_observation_key(common_equity_row)
-            >= _accounting_observation_key(bps_row)
-            and _reported_equity_matches_bps(historical_capital, bps_row, common_equity_row)
-        )
+    if common_equity_row is not None and _can_use_reported_equity(
+        summaries, historical_capital, bps_row, common_equity_row
     ):
         equity_yen = same_state_equity_yen
         book_source = same_state_equity_source
