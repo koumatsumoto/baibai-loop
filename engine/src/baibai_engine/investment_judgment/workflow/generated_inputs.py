@@ -130,6 +130,66 @@ def _reported_forecast_period_basis(financial: dict[str, JsonValue]) -> dict[str
     }
 
 
+def _reported_forecast_profit_basis(
+    financial: dict[str, JsonValue],
+) -> dict[str, object] | None:
+    """Separate the reported net-forecast multiple from recurring earnings."""
+
+    forecast = financial.get("earnings_forecast_source")
+    if not isinstance(forecast, dict) or forecast.get("status") != "confirmed":
+        return None
+    number = forecast.get("disclosure_number")
+    if (
+        forecast.get("basis") not in ("consolidated", "nonconsolidated")
+        or forecast.get("target_basis") != forecast.get("basis")
+        or not isinstance(number, str)
+        or not number
+        or any(
+            forecast.get(field) != number
+            for field in (
+                "forecast_eps_source_records",
+                "forecast_profit_source_records",
+                "forecast_ordinary_profit_source_records",
+            )
+        )
+    ):
+        return None
+    start, end = forecast.get("period_start"), forecast.get("period_end")
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        if date.fromisoformat(start) > date.fromisoformat(end):
+            return None
+    except ValueError:
+        return None
+    ordinary, profit = (
+        financial.get("forecast_ordinary_profit_yen"),
+        financial.get("forecast_profit_yen"),
+    )
+    if (
+        _reported_forecast_per_field(financial, forecast) != "per_forward"
+        or not _positive_ratio(financial.get("forecast_eps_yen"))
+        or not _positive_ratio(profit)
+        or not (
+            (type(ordinary) is int and ordinary <= 0)
+            or (type(ordinary) is float and isfinite(ordinary) and ordinary <= 0)
+        )
+    ):
+        return None
+    return {
+        "forecast_disclosure_number": number,
+        "period_start": start,
+        "period_end": end,
+        "forecast_profit_yen": profit,
+        "forecast_ordinary_profit_yen": ordinary,
+        "affected_ratios": ["per_forward"],
+        "interpretation": (
+            "会社予想の純利益は黒字だが経常利益はゼロ以下。"
+            "予想PERの低さだけで継続収益力を判断せず、利益差額の内訳を確認する。"
+        ),
+    }
+
+
 def _reported_dividend_period_basis(financial: dict[str, JsonValue]) -> dict[str, object] | None:
     """Keep actual and forecast reported dividend periods separate from the annual label."""
     periods: dict[str, object] = {}
@@ -534,6 +594,8 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     if isinstance(financial, dict):
         if (period := _reported_forecast_period_basis(financial)) is not None:
             warnings["reported_forecast_period_basis"] = period
+        if (profit_basis := _reported_forecast_profit_basis(financial)) is not None:
+            warnings["reported_forecast_profit_basis"] = profit_basis
         if (dividends := _reported_dividend_period_basis(financial)) is not None:
             warnings["reported_dividend_period_basis"] = dividends
         if (filing := reported_balance_filing(financial)) is not None:

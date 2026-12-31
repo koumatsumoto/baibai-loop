@@ -390,3 +390,194 @@ def test_nonannual_dividend_note_preserves_both_independent_report_periods():
     assert "forecast" not in valuation_warnings(payload)["reported_dividend_period_basis"]
     payload["financial"]["dividend_actual_source"]["basis"] = "unavailable"
     assert "reported_dividend_period_basis" not in valuation_warnings(payload)
+
+
+def _forecast_profit_payload(number, start, end, eps, profit, ordinary, ratio):
+    return {
+        "forecast_eps_yen": eps,
+        "forecast_profit_yen": profit,
+        "forecast_ordinary_profit_yen": ordinary,
+        "per_forward": ratio,
+        "earnings_forecast_source": {
+            "status": "confirmed",
+            "basis": "consolidated",
+            "target_basis": "consolidated",
+            "disclosure_number": number,
+            "period_start": start,
+            "period_end": end,
+            "forecast_eps_source_records": number,
+            "forecast_profit_source_records": number,
+            "forecast_ordinary_profit_source_records": number,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("scope", "key", "value", "expected"),
+    [
+        ("", "forecast_ordinary_profit_yen", 0, True),
+        ("", "forecast_ordinary_profit_yen", 1, False),
+        ("", "forecast_ordinary_profit_yen", None, False),
+        ("", "forecast_ordinary_profit_yen", False, False),
+        ("", "forecast_profit_yen", 0, False),
+        ("", "forecast_eps_yen", None, False),
+        ("", "per_forward", None, False),
+        ("source", "forecast_ordinary_profit_source_records", "other", False),
+        ("source", "forecast_profit_source_records", "other", False),
+        ("source", "forecast_eps_source_records", "other", False),
+        ("source", "period_start", "2028-01-01", False),
+        ("source", "target_basis", "nonconsolidated", False),
+        ("source", "status", "range", False),
+    ],
+)
+def test_forecast_profit_basis_requires_one_confirmed_comparable_period(
+    scope, key, value, expected
+):
+    financial = _forecast_profit_payload(
+        "20261015551759",
+        "2026-03-01",
+        "2027-02-28",
+        1378.7,
+        3573000000,
+        -589000000,
+        0.1885834481758178,
+    )
+    target = financial["earnings_forecast_source"] if scope else financial
+    target[key] = value
+    payload = {"financial": financial}
+    original = json.dumps(payload, sort_keys=True)
+    note = valuation_warnings(payload).get("reported_forecast_profit_basis")
+    assert (note is not None) == expected
+    if expected:
+        assert note["forecast_ordinary_profit_yen"] == value
+    assert json.dumps(payload, sort_keys=True) == original
+
+
+def test_named_jp_forecast_profit_basis_preserves_saved_amounts_and_ratios(tmp_path, capsys):
+    # Fixed JP 2026-12-30 closes and same-disclosure forecast values for actual
+    # 7815 and 9305: positive forecast EPS does not prove positive ordinary profit.
+    cases = (
+        (
+            "7815",
+            "20261015551759",
+            "2026-03-01",
+            "2027-02-28",
+            1378.7,
+            3573000000,
+            -589000000,
+            260,
+            0.1885834481758178,
+        ),
+        (
+            "9305",
+            "20261106567871",
+            "2026-04-01",
+            "2027-03-31",
+            166.46,
+            3500000000,
+            -380000000,
+            2131,
+            12.801874324161961,
+        ),
+    )
+    as_of = date(2027, 1, 1)
+    evaluated = datetime(2026, 12, 31, 19, 36, tzinfo=UTC)
+    models = []
+    for ticker, number, start, end, eps, profit, ordinary, price, ratio in cases:
+        financial = _forecast_profit_payload(number, start, end, eps, profit, ordinary, ratio)
+        financial["market_price_yen"] = price
+        models.append(
+            GeneratedModel(
+                subject=ticker,
+                model_id="company_financials",
+                calculation_revision="fixed-test",
+                payload={
+                    "as_of": as_of.isoformat(),
+                    "financial": financial,
+                    "expected_price_date": "2026-12-30",
+                    "earnings_price": {"price_date": "2026-12-30", "price_yen": price},
+                },
+            )
+        )
+    generation = ModelGeneration(
+        schema_version=2,
+        generation_id="valuation-forecast-profit-basis-fixture",
+        as_of=as_of,
+        evaluation_time=evaluated,
+        inputs={"market": InputSnapshot(kind="lake_release", reference="fixed", sha256="a" * 64)},
+        models=tuple(models),
+        subject_plan={
+            model.subject: GenerationSubject(scope="stock", model_ids=("company_financials",))
+            for model in models
+        },
+    )
+    path = tmp_path / "runs.sqlite"
+    publish_generation(generation, path=path)
+    before = path.read_bytes()
+    common = [
+        "--market",
+        "JP",
+        "--generation-id",
+        generation.generation_id,
+        "--runs-path",
+        str(path),
+    ]
+    assert (
+        evidence_main(
+            [
+                "evidence",
+                *common,
+                "--model",
+                "company_financials",
+                "--subject",
+                "7815",
+                "--subject",
+                "9305",
+            ]
+        )
+        == 0
+    )
+    rows = json.loads(capsys.readouterr().out)["observations"]
+    direct = {row["subject"]: row["reported_forecast_profit_basis"] for row in rows}
+    for row, model, case in zip(rows, models, cases, strict=True):
+        _, number, start, end, _, profit, ordinary, _, _ = case
+        note = direct[model.subject]
+        assert note["forecast_disclosure_number"] == number
+        assert (note["period_start"], note["period_end"]) == (start, end)
+        assert (note["forecast_profit_yen"], note["forecast_ordinary_profit_yen"]) == (
+            profit,
+            ordinary,
+        )
+        assert note["affected_ratios"] == ["per_forward"]
+        assert row["observation"] == model.model_dump(mode="json")
+    assert (
+        main(
+            [
+                "selection-context",
+                *common,
+                "--scope",
+                "specified_stocks",
+                "--request",
+                "予想利益比較",
+                "--ticker",
+                "7815",
+                "--compare-ticker",
+                "9305",
+                "--research-asof",
+                as_of.isoformat(),
+                "--db",
+                str(tmp_path / "app.sqlite"),
+            ],
+            now=evaluated + timedelta(hours=1),
+        )
+        == 0
+    )
+    securities = json.loads(capsys.readouterr().out)["model_inputs"]["securities"]
+    for model in models:
+        row = securities[model.subject]
+        assert row["reported_forecast_profit_basis"] == direct[model.subject]
+        shown = row["models"]["company_financials"]
+        assert "reported_forecast_profit_basis" not in shown
+        assert shown["financial"] == model.payload["financial"]
+    assert path.read_bytes() == before
+    assert not (tmp_path / "app.sqlite").exists()
