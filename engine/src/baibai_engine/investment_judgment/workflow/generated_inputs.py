@@ -258,8 +258,10 @@ def _valuation_scope_warning(model: dict[str, JsonValue]) -> dict[str, object] |
     }
 
 
-def _reported_cash_balance_comparison(financial: dict[str, JsonValue]) -> dict[str, object] | None:
-    """Expose a source-backed change of sign, not a new net-cash valuation."""
+def _reported_cash_balance_comparison(
+    payload: dict[str, JsonValue], financial: dict[str, JsonValue]
+) -> dict[str, object] | None:
+    """Expose material differences between reported cash definitions, not a new valuation."""
     balances, equivalents = (
         financial.get("edinet_reported_balances"),
         financial.get("cash_eq_source"),
@@ -297,12 +299,51 @@ def _reported_cash_balance_comparison(financial: dict[str, JsonValue]) -> dict[s
         return None
     reported_difference = cast(float, cash) - cast(float, debt)
     equivalents_difference = cast(float, cash_eq) - cast(float, debt)
+    price_context: dict[str, object] = {}
+    interpretation = (
+        "同じ期末・連単表示でも、現金の区分を変えると抽出債務との差の正負が反転します。"
+    )
     if not (
         reported_difference > 0 > equivalents_difference
         or equivalents_difference > 0 > reported_difference
     ):
-        return None
+        price, cap = payload.get("earnings_price"), financial.get("market_cap")
+        if (
+            not isinstance(price, dict)
+            or not _positive_ratio(cap)
+            or cap != price.get("market_cap_yen")
+            or not _positive_ratio(price.get("price_yen"))
+            or price.get("price_yen") != financial.get("market_price_yen")
+            or not _positive_ratio(price.get("shares_ex_treasury"))
+            or not 0
+            < min(reported_difference, equivalents_difference)
+            < cast(float, cap)
+            < max(reported_difference, equivalents_difference)
+        ):
+            return None
+        observed, as_of = price.get("price_date"), payload.get("as_of")
+        if (
+            not isinstance(observed, str)
+            or not isinstance(as_of, str)
+            or (observed != payload.get("expected_price_date"))
+        ):
+            return None
+        try:
+            if (
+                not date.fromisoformat(day)
+                <= date.fromisoformat(observed)
+                <= date.fromisoformat(as_of)
+            ):
+                return None
+        except ValueError:
+            return None
+        price_context = {"market_cap_yen": cap, "market_cap_price_date": observed}
+        interpretation = (
+            "同じ期末・連単表示の抽出債務との差が、現金区分によって"
+            "基準終値の時価総額を上回る場合と下回る場合があります。"
+        )
     return {
+        **price_context,
         "measurement_date": day,
         "statement_basis": scope,
         "edinet_source_doc_id": doc,
@@ -313,8 +354,7 @@ def _reported_cash_balance_comparison(financial: dict[str, JsonValue]) -> dict[s
         "edinet_cash_minus_reported_debt_yen": reported_difference,
         "jquants_cash_equivalents_minus_reported_debt_yen": equivalents_difference,
         "interpretation": (
-            "同じ期末・連単表示でも、現金の区分を変えると抽出債務との差の正負が反転します。"
-            "原本の現預金・現金同等物の調整注記と債務範囲を確認してください。"
+            interpretation + "原本の現預金・現金同等物の調整注記と債務範囲を確認してください。"
             "いずれも全債務の確認や自由に配れる現金ではありません。"
         ),
     }
@@ -390,7 +430,7 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
             warnings["reported_dividend_period_basis"] = dividends
         if (filing := reported_balance_filing(financial)) is not None:
             warnings["reported_balance_filing"] = filing
-        if (comparison := _reported_cash_balance_comparison(financial)) is not None:
+        if (comparison := _reported_cash_balance_comparison(payload, financial)) is not None:
             warnings["reported_cash_balance_comparison"] = comparison
         if (debt_floor := _reported_debt_lower_bound_context(financial)) is not None:
             warnings["reported_debt_lower_bound_context"] = debt_floor
