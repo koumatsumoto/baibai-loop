@@ -6722,3 +6722,153 @@ def test_operating_investment_conflict_keeps_other_reported_adjustment(
     assert result["periods"]["interim"][_OPERATING_INVESTMENT_FACTS_KEY] == [
         _operating_investment_fact(partnership, context, 9)
     ]
+
+
+_USGAAP_SUMMARY = (
+    ("jpcrp_cor:RevenuesUSGAAPSummaryOfBusinessResults", "InterimDuration", "2158639000000"),
+    ("jpcrp_cor:TotalAssetsUSGAAPSummaryOfBusinessResults", "InterimInstant", "6527174000000"),
+    (
+        "jpcrp_cor:CashFlowsFromUsedInOperatingActivitiesUSGAAPSummaryOfBusinessResults",
+        "InterimDuration",
+        "139312000000",
+    ),
+    (
+        "jpcrp_cor:CashAndCashEquivalentsUSGAAPSummaryOfBusinessResults",
+        "InterimInstant",
+        "381338000000",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "actual",
+        "known_basis",
+        "wrong_issuer",
+        "wrong_period",
+        "wrong_standard",
+        "missing_scope",
+        "conflicting_scope",
+        "amended",
+        "wrong_unit",
+        "conflicting_amount",
+        "unknown_receipt",
+        "unlisted_request",
+        "label_request",
+    ],
+)
+def test_selected_usgaap_summary_original_cells_only(tmp_path, monkeypatch, case):
+    # S100ZF9F exact publicly disclosed DEI and four summary cells. The test
+    # ZIP is a reduced source excerpt; mutations are synthetic counterexamples.
+    text = (Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZF9F.tsv").read_text()
+    lines = text.splitlines()
+    if case == "wrong_issuer":
+        text = text.replace('"63010"', '"99990"')
+    elif case == "wrong_standard":
+        text = text.replace('"US GAAP"', '"IFRS"')
+    elif case in {"missing_scope", "conflicting_scope"}:
+        scope = next(
+            line for line in lines if "WhetherConsolidatedFinancialStatementsArePreparedDEI" in line
+        )
+        if case == "missing_scope":
+            text = text.replace(scope + "\n", "")
+        else:
+            text += scope.replace('"true"', '"false"') + "\n"
+    elif case == "amended":
+        flag = next(line for line in lines if ":ReportAmendmentFlagDEI" in line)
+        text = text.replace(flag, flag.replace('"false"', '"true"'))
+    elif case == "wrong_unit":
+        text = text.replace('"JPY"\t"円"\t"139312000000"', '"USD"\t"ドル"\t"139312000000"')
+    elif case == "conflicting_amount":
+        amount = next(line for line in lines if '"139312000000"' in line)
+        text += amount.replace('"139312000000"', '"1"') + "\n"
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    doc = "S100ZF9F"
+    raw = csv_archive(text, encoding="utf-16-le")
+    artifact = NativeArchive.from_response(doc, 5, EdinetResponse(AT, raw))
+    if case == "unknown_receipt":
+        artifact = NativeArchive(
+            artifact.metadata.model_copy(update={"received_at_utc": None}), raw
+        )
+    fixed = native.publish((artifact,))
+    reader = owner.SelectedEdinetResearchReader(fixed, doc)
+    requests = tuple((qname, context) for qname, context, _ in _USGAAP_SUMMARY)
+    if case == "unlisted_request":
+        requests += ((_SOFTWARE, "InterimDuration"),)
+    result = owner.read_selected_edinet_fields(
+        "6301",
+        reader,
+        doc_id=doc,
+        document_type="160",
+        submitted_at=datetime(2026, 11, 12, 2, 6, tzinfo=UTC),
+        expected_period=(
+            date(2026, 4, 1),
+            date(2027, 4, 30) if case == "wrong_period" else date(2027, 3, 31),
+        ),
+        basis="consolidated" if case == "known_basis" else None,
+        cutoff=AT,
+        requests=requests,
+        labels=(("営業", "InterimDuration"),) if case == "label_request" else (),
+    )
+    if case != "actual":
+        assert result is None
+        return
+    assert result is not None
+    assert (
+        result["read_semantics"] == "reported_usgaap_jpy_summary_not_main_statement_or_model_metric"
+    )
+    assert result["issuer"] == "E01532"
+    assert result["accounting_standard"] == "US GAAP"
+    assert result["consolidation_basis"] == "consolidated"
+    assert result["reported_current_period_end"] == "2026-09-30"
+    assert result["source"]["sha256"] == artifact.metadata.sha256
+    assert [
+        (field["source_concept"], field["source_context"], field["rows"][0]["raw_value"])
+        for field in result["fields"]
+    ] == list(_USGAAP_SUMMARY)
+    assert all(field["rows"][0]["unit_id"] == "JPY" for field in result["fields"])
+
+
+def test_selected_usgaap_summary_requires_explicit_unsupported_model_and_field_request():
+    from baibai_engine.cli.opportunity import _selected_edinet_source
+
+    period = {"start": "2026-04-01", "end": "2027-03-31"}
+    financial = {
+        "edinet_document_type": "160",
+        "edinet_source_doc_id": "S100ZF9F",
+        "edinet_source_submit_datetime": "2026-11-12 11:06",
+        "consolidation_basis": None,
+        "edinet_failure_reasons": "accounting_standard_dei_unsupported",
+        "edinet_source_period_start": period["start"],
+        "edinet_source_period_end": period["end"],
+        "edinet_reported_flows": {
+            "source_doc_id": "S100ZF9F",
+            "period_kind": "interim",
+            "consolidation_basis": None,
+            "filing_fiscal_period": period,
+        },
+    }
+    requests = tuple((qname, context) for qname, context, _ in _USGAAP_SUMMARY)
+    requested = owner.usgaap_summary_source_requests(requests, ())
+    assert requested
+    assert _selected_edinet_source(financial, "160", usgaap_summary_requested=requested) == (
+        "S100ZF9F",
+        "2026-11-12 11:06",
+        None,
+        "2026-04-01",
+        "2027-03-31",
+    )
+    assert _selected_edinet_source(financial, "160") is None
+    for changed in (
+        {"edinet_failure_reasons": "consolidation_dei_unavailable"},
+        {"edinet_source_period_end": "2027-04-30"},
+        {"cash_bridge_sources": {"interim": {"doc_id": "S100ZF9F"}}},
+        {"consolidation_basis": "consolidated"},
+    ):
+        assert (
+            _selected_edinet_source(
+                {**financial, **changed}, "160", usgaap_summary_requested=requested
+            )
+            is None
+        )
