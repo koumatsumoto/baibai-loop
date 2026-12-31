@@ -31,7 +31,8 @@ def read_reviewed_collection(content: bytes, market: Market) -> tuple[ReviewedOp
         obj = json.loads(content, object_pairs_hook=unique_json_object)
         if (
             not isinstance(obj, dict)
-            or obj.get("schema_version") != 1
+            or type(obj.get("schema_version")) is not int
+            or obj["schema_version"] != 1
             or obj.get("market") != market
             or not isinstance(rows := obj.get("records"), list)
             or not rows

@@ -608,7 +608,18 @@ def test_normal_publication_bytes_keep_fixed_previous_generation_and_signatures(
     assert serving.put_keys == [JP_KEY]
 
 
-@pytest.mark.parametrize("kind", ["market", "records", "quote_price"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "market",
+        "records",
+        "quote_price",
+        "version_bool_stage",
+        "version_float_stage",
+        "version_bool_publish",
+        "version_float_publish",
+    ],
+)
 def test_private_ambiguous_json_never_stages_or_publishes(tmp_path, kind):
     db = tmp_path / "original.sqlite"
     revision = tmp_path / "revision.sqlite"
@@ -621,6 +632,11 @@ def test_private_ambiguous_json_never_stages_or_publishes(tmp_path, kind):
         bad = b'{"market":"US",' + original[1:]
     elif kind == "records":
         bad = b'{"records":[],' + original[1:]
+    elif kind.startswith("version_"):
+        bad = original.replace(
+            b'"schema_version":1',
+            b'"schema_version":true' if "bool" in kind else b'"schema_version":1.0',
+        )
     else:
         bad = original.replace(b'"quote_price":"100"', b'"quote_price":"999","quote_price":"100"')
     assert bad != original
@@ -630,10 +646,18 @@ def test_private_ambiguous_json_never_stages_or_publishes(tmp_path, kind):
     later = NOW + timedelta(days=1)
     _save_finding(revision, ticker="1000", when=later, reason="New evidence.")
     output = tmp_path / "staged-source.json"
-    with pytest.raises(LakePublishError, match="invalid reviewed opportunity source"):
+
+    def stage():
         stage_reviewed(revision, "JP", private=private, now=later, staged_source_out=output)
-    with pytest.raises(LakePublishError, match="invalid reviewed opportunity source"):
+
+    def publish():
         publish_staged("JP", sha256(bad).hexdigest(), private=private, serving=serving, now=later)
+
+    # Each invalid version exercises both actual entry points independently on the old reader.
+    actions = (publish, stage) if kind.endswith("_publish") else (stage, publish)
+    for action in actions:
+        with pytest.raises(LakePublishError, match="invalid reviewed opportunity source"):
+            action()
     assert private.values[key].body == bad
     assert not private.put_keys
     assert not serving.values
