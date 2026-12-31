@@ -819,16 +819,137 @@ def test_recovery_only_accepts_lower_cash_in_the_existing_basis_and_full_years(f
         _calculate(inputs)
 
 
-def test_recovery_rejects_negative_mature_growth_and_omitting_it_preserves_wire():
-    inputs = _recovery_inputs()
-    inputs["terms"]["perpetual_growth_fraction"] = "-.01"
-    with pytest.raises(ValidationError, match="requires nonnegative mature growth"):
+def test_recovery_rejects_recovered_value_below_permanent_and_omitting_it_preserves_wire():
+    # Annual recovery raises C from 9 to 10, but the declining perpetuity would be worth less.
+    inputs = _recovery_inputs(depressed_cash="9")
+    inputs["terms"]["perpetual_growth_fraction"] = "-.2"
+    with pytest.raises(ValidationError, match="recovered cash value must not be below"):
         _calculate(inputs)
     del inputs["cash_recovery"]
     assert "cash_recovery" not in OwnerCashSensitivityInput.model_validate(inputs).model_dump(
         mode="json"
     )
     assert "cash_recovery" not in _calculate(inputs)
+
+
+@pytest.mark.parametrize(
+    ("price", "capital", "expected_value", "state"),
+    [
+        ("8", "0", 8, "permanent_cash_meets_hurdle"),
+        ("8.001", "0", 8, "even_immediate_recovery_misses_hurdle"),
+        ("4", "-8", 0, "even_immediate_recovery_misses_hurdle"),
+    ],
+)
+def test_recovery_equal_endpoint_values_have_no_finite_duration_limit(
+    price, capital, expected_value, state
+):
+    inputs = _recovery_inputs(price, capital=capital, depressed_cash="8")
+    inputs["terms"]["perpetual_growth_fraction"] = "-.25"
+    # With r=1, C/(r-g)=10/1.25=Cw/r=8. K can make both endpoints zero.
+    recovery = _calculate(inputs)["cash_recovery"]
+    cases = [
+        recovery["immediate_recovery"],
+        *recovery["finite_depressed_cash_cases"],
+        recovery["permanent_depressed_cash"],
+    ]
+    assert {_d(case, "terminal_value_per_original_share") for case in cases} == {expected_value}
+    limit = recovery["target_d0_return_duration_limit"]
+    assert limit["state"] == state
+    assert limit["maximum_complete_depressed_years"] is None
+    assert limit["algebraic_depressed_years_limit"] is None
+
+
+def test_negative_mature_growth_retains_zero_depressed_cash_case():
+    inputs = _recovery_inputs("4", depressed_cash="0")
+    inputs["terms"]["perpetual_growth_fraction"] = "-.25"
+    recovery = _calculate(inputs)["cash_recovery"]
+    assert _d(recovery["immediate_recovery"], "terminal_value_per_original_share") == 8
+    assert _d(recovery["permanent_depressed_cash"], "terminal_value_per_original_share") == 0
+    assert _d(recovery["finite_depressed_cash_cases"][0], "terminal_value_per_original_share") == 4
+    limit = recovery["target_d0_return_duration_limit"]
+    assert limit["state"] == "finite_cash_duration_limit"
+    assert limit["maximum_complete_depressed_years"] == 1
+
+
+def test_bbwi_declining_maturity_has_monotonic_recovery_duration(tmp_path, capsys):
+    # Existing 12/25 public report: C425m, K-444m, r11.5%, g-0.5%, shares 197,824,759.
+    # Isolate its recession C350m at fixed center terms, not a new valuation or forecast.
+    inputs = _recovery_inputs(
+        price="13.55",
+        capital="-444000000",
+        depressed_cash="350000000",
+        trial_years=(1, 2, 3, 5, 12, 13),
+    )
+    inputs.update(
+        market="US",
+        ticker="BBWI",
+        currency="USD",
+        quote_date="2026-12-24",
+        as_of="2026-12-25",
+        terminal_original_share_equivalent_count="197824759",
+        buy_fee_bps="59.5",
+        sell_fee_bps="59.5",
+        target_period_d0_return_fraction=".006",
+        equity_discount={"annual_fraction": ".115", "basis": "same report current discount"},
+    )
+    inputs["terms"].update(
+        next_annual_owner_cash="425000000",
+        terminal_required_return_fraction=".115",
+        perpetual_growth_fraction="-.005",
+        growth_basis="reviewed mature decline assumption",
+    )
+    path = tmp_path / "bbwi.json"
+    original = json.dumps(inputs)
+    path.write_text(original, encoding="utf-8")
+    assert investment_judgment.main(["calculate", "--owner-cash-sensitivity", str(path)]) == 0
+    assert path.read_text(encoding="utf-8") == original
+    result = json.loads(capsys.readouterr().out)
+    recovery = result["cash_recovery"]
+    assert _d(result["base"], "terminal_value_per_original_share").quantize(
+        Decimal(".0001")
+    ) == Decimal("15.6586")
+    assert _d(result["base"], "current_d0_value_per_original_share").quantize(
+        Decimal(".0001")
+    ) == Decimal("14.0185")
+    with localcontext() as ctx:
+        ctx.prec = 50
+        r, g, c, low, k, shares = map(
+            Decimal, (".115", "-.005", "425000000", "350000000", "-444000000", "197824759")
+        )
+        terminal_values = []
+        for years, case in zip(
+            inputs["cash_recovery"]["depressed_years"],
+            recovery["finite_depressed_cash_cases"],
+            strict=True,
+        ):
+            # Direct discounted explicit cash sequence with mature decline after recovery.
+            expected = (
+                k
+                + sum(low / (1 + r) ** year for year in range(1, years + 1))
+                + c / (r - g) / (1 + r) ** years
+            ) / shares
+            terminal = _d(case, "terminal_value_per_original_share")
+            assert terminal.quantize(Decimal(".0000001")) == expected.quantize(Decimal(".0000001"))
+            terminal_values.append(terminal)
+        assert terminal_values == sorted(terminal_values, reverse=True)
+    assert recovery["target_d0_return_duration_limit"]["maximum_complete_depressed_years"] == 12
+    assert (
+        recovery["current_price_parity_d0_duration_limit"]["maximum_complete_depressed_years"] == 2
+    )
+    cases = {
+        case["depressed_years_after_horizon"]: case
+        for case in recovery["finite_depressed_cash_cases"]
+    }
+    assert (
+        _d(cases[12], "d0_return_fraction_after_fees")
+        >= Decimal(".006")
+        > _d(cases[13], "d0_return_fraction_after_fees")
+    )
+    assert (
+        _d(cases[2], "current_d0_value_per_original_share")
+        >= Decimal("13.55")
+        > _d(cases[3], "current_d0_value_per_original_share")
+    )
 
 
 def test_same_local_currency_arithmetic_for_us_and_no_private_report_mutation(tmp_path, capsys):
