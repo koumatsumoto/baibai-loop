@@ -22,7 +22,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v26"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v27"
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +117,7 @@ def project_us_listing_financials(
     listing: ListingKey,
     *,
     price_session: date,
+    price_ready: bool,
     cutoff: datetime,
     sec: USSecInputs,
     operands_by_instrument: Mapping[str, USFinancialOperands],
@@ -166,6 +167,7 @@ def project_us_listing_financials(
         equity=operands.equity if operands else None,
         annual=operands.annual if operands else None,
         capitalization=operands.capitalization if operands else None,
+        price_ready=price_ready,
         price_close_at=sec.price_close_at,
     )
     # Save the observed inputs as a financial model; candidate policy is saved separately.

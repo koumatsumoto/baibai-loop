@@ -157,6 +157,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
                     subject,
                     row.target.listing_key,
                     price_session=technical.price_session,
+                    price_ready=row.technical.price_ready,
                     cutoff=finance.sec.cutoff,
                     sec=finance.sec,
                     operands_by_instrument=operands,
@@ -172,9 +173,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
                 growth=result.discovery.growth,
                 operating_recovery=result.discovery.operating_recovery,
                 common_stock=result.common_stock,
-                recovery_input_gap=result.discovery.recovery_input_gap
-                if row.technical.price_ready
-                else None,
+                recovery_input_gap=result.discovery.recovery_input_gap,
             )
     rows = tuple(
         USSelectionRow.model_validate(

@@ -789,6 +789,7 @@ def test_operating_interest_proof_restores_profit_growth_not_recovery(payx_reven
             equity=equity,
             annual=annual,
             capitalization=None,
+            price_ready=False,
             price_close_at=close,
         )
 
@@ -939,6 +940,7 @@ def _sunb_discovery(packet, cutoff):
         equity=USQuarterEndEquity(eq.issuer_cik, eq.accession, eq.period_end, eq.amount_usd),
         annual=annual,
         capitalization=None,
+        price_ready=False,
         price_close_at=datetime.fromisoformat("2026-12-24T18:00:00Z"),
     )
     return rows, margin, result

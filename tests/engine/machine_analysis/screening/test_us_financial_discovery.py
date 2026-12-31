@@ -102,6 +102,7 @@ def _inputs(issuer):
             Decimal(90),
         ),
         "capitalization": USIssuerCapitalization(issuer.issuer_cik, _SESSION, Decimal(1000)),
+        "price_ready": True,
         "price_close_at": _CLOSE,
     }
 
@@ -121,7 +122,11 @@ def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
     sales, income, annual, paths
 ):
     values = _inputs(_issuer(sales=sales, income=income))
-    values.update(annual=replace(values["annual"], amount_usd=Decimal(annual)), capitalization=None)
+    values.update(
+        annual=replace(values["annual"], amount_usd=Decimal(annual)),
+        capitalization=None,
+        price_ready=False,
+    )
     result = evaluate_us_financial_discovery("GOOGL", **values)
 
     data = jp.payloads()
@@ -182,14 +187,15 @@ def test_missing_operating_profit_is_not_break_even_in_either_market():
     assert not result.admits_research
 
 
-def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_issuer_cap():
+def test_operating_recovery_uses_observed_improvement_without_claiming_a_price_ratio():
     values = _inputs(_issuer())
     values["annual"] = replace(values["annual"], amount_usd=Decimal(-1))
     values["equity"] = replace(values["equity"], amount_usd=Decimal(-1))
     original = values["capitalization"]
     result = evaluate_us_financial_discovery("GOOG", **values)
     assert result.growth.state == "not_selected"
-    assert result.operating_recovery == USOperatingRecovery(Decimal("0.02"), Decimal("0.15"))
+    expected = USOperatingRecovery(Decimal("20"), Decimal("0.15"))
+    assert result.operating_recovery == expected
     assert result.admits_research
     assert result.recovery_input_gap is None
     for wrong in (
@@ -200,9 +206,18 @@ def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_
         replace(original, amount_usd=Decimal("NaN")),
     ):
         result = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": wrong})
-        assert result.operating_recovery is None
+        assert result.operating_recovery == expected
         assert result.recovery_input_gap == "issuer_capitalization_unverified"
-        assert not result.admits_research
+        assert result.admits_research
+    # Both same-session closes are required for the independent research route;
+    # a cap operand alone cannot supply price readiness.
+    for cap in (original, None):
+        unpriced = evaluate_us_financial_discovery(
+            "GOOG", **{**values, "capitalization": cap, "price_ready": False}
+        )
+        assert unpriced.operating_recovery is None
+        assert unpriced.recovery_input_gap is None
+        assert not unpriced.admits_research
 
 
 def test_older_price_does_not_gain_a_quarter_published_after_that_session():
@@ -222,7 +237,7 @@ def test_older_price_does_not_gain_a_quarter_published_after_that_session():
 
 @pytest.mark.parametrize("minutes", [-1, 0, 1], ids=["before-close", "at-close", "after-close"])
 @pytest.mark.parametrize("witness", ["release", "public-index"])
-def test_price_relative_recovery_needs_public_witness_by_exact_ny_close(minutes, witness):
+def test_independent_recovery_needs_public_witness_by_exact_ny_close(minutes, witness):
     available = _CLOSE.astimezone(UTC) + timedelta(minutes=minutes)
     issuer = _issuer(sales=(100, 100))
 
@@ -265,6 +280,8 @@ def test_price_relative_recovery_needs_public_witness_by_exact_ny_close(minutes,
     assert (result.operating_recovery is not None) is (minutes <= 0)
     assert result.admits_research is (minutes <= 0)
     missing = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": None})
+    assert missing.operating_recovery == result.operating_recovery
+    assert missing.admits_research is (minutes <= 0)
     assert missing.recovery_input_gap == (
         "issuer_capitalization_unverified" if minutes <= 0 else None
     )
@@ -274,7 +291,7 @@ def test_price_relative_recovery_needs_public_witness_by_exact_ny_close(minutes,
 def test_unverified_balance_is_missing_not_zero(bad_equity):
     values = _inputs(_issuer())
     values["equity"] = None if bad_equity is None else replace(values["equity"], **bad_equity)
-    values["capitalization"] = None
+    values.update(capitalization=None, price_ready=False)
     result = evaluate_us_financial_discovery("GOOGL", **values)
     assert result.growth.state == "input_unresolved"
     assert "positive_net_assets" in result.growth.missing
