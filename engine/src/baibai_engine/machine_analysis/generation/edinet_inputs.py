@@ -159,6 +159,8 @@ def bind_completed_edinet_pairs(
     if cutoff.utcoffset() is None or fixed.selected_at > cutoff or history.through != as_of:
         raise ValueError("EDINET paid-pair input clocks differ")
     selected = set(tickers)
+    if not selected:
+        return {}
     corrected = {
         row.get("parentDocID") for row in history.filings if row.get("docTypeCode") == "190"
     } | {event.target_doc_id for event in history.quarantined}
