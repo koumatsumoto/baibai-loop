@@ -19,7 +19,7 @@ FINANCIAL_SECTOR_INAPPLICABLE = "not_applicable_to_financial_sector"
 COHORT_COMPARISON_REVISION = "company_growth_retrospective_v26"
 COHORT_PDF_COMPARISON_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-interim"
 COHORT_PDF_PRESENTATION_REVISION = f"{COHORT_COMPARISON_REVISION}-pdf-jp-presentation"
-CASH_CURRENCY_SUFFIX = "-cash-currency-v1"
+CASH_CURRENCY_SUFFIX = "-cash-currency-v2"
 
 
 def is_current_calculation_method(calculation_method: object) -> bool:
