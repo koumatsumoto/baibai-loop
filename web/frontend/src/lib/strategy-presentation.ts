@@ -18,10 +18,20 @@ export const STRATEGY_GROUPS = [
   { id: 'neither', label: '両方で非適合', swatch: 'bg-muted-foreground border-muted-foreground' },
 ] as const satisfies ReadonlyArray<{ id: StrategyRow['cohort']; label: string; swatch: string }>
 
+export function strategyReportHref(item: StrategyRow, market: StrategyExperiment['source']['market']) {
+  return `/opportunities/${market.toLowerCase()}?${new URLSearchParams({ ticker: item.ticker, assessment: item.assessment_id })}`
+}
+
 // Shared geometry data for the display; condition classification stays in the engine.
 export function strategyScatterData(experiment: StrategyExperiment) {
-  const points = experiment.rows.flatMap(row => row.usual_return === null || row.recession_return === null
-    ? [] : [{ row, usual: Number(row.usual_return), recession: Number(row.recession_return) }])
+  const missingRows: StrategyRow[] = []
+  const points = experiment.rows.flatMap(row => {
+    if (row.usual_return === null || row.recession_return === null) {
+      missingRows.push(row)
+      return []
+    }
+    return [{ row, usual: Number(row.usual_return), recession: Number(row.recession_return) }]
+  })
   const usualMinimum = Number(experiment.proposal.usual_minimum_return)
   const recessionMinimum = experiment.proposal.recession_minimum_return === null ? null : Number(experiment.proposal.recession_minimum_return)
   const magnitude = Math.max(0.1, Math.abs(usualMinimum), Math.abs(recessionMinimum ?? 0),
@@ -29,5 +39,5 @@ export function strategyScatterData(experiment: StrategyExperiment) {
   const power = 10 ** Math.floor(Math.log10(magnitude / 4))
   const step = ([1, 2, 5, 10].find(factor => factor * power >= magnitude / 4) ?? 10) * power
   const limit = Math.ceil(magnitude / step) * step
-  return { points, usualMinimum, recessionMinimum, limit, missing: experiment.rows.length - points.length }
+  return { points, usualMinimum, recessionMinimum, limit, missingRows }
 }
