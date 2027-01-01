@@ -59,6 +59,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
     EdinetMetricRecord,
+    EdinetPaidPairCorrectionBarrier,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
@@ -141,6 +142,88 @@ def bind_completed_edinet_capital_action(
     )
 
 
+def _selected_paid_pair_list(
+    day: date, receipts: Sequence[NativeListReceipt], connection: sqlite3.Connection
+) -> tuple[NativeListReceipt, list[dict[str, Any]]] | None:
+    projection = project_document_list([r.decoded() for r in receipts])
+    source = projection.selected_receipt
+    if projection.error is not None or source is None or projection.native_payload is None:
+        return None
+    projected = connection.execute(
+        "SELECT selected_receipt_id,selected_received_at_utc "
+        "FROM edinet_document_lists WHERE doc_date=?",
+        (day.isoformat(),),
+    ).fetchone()
+    if (
+        projected is None
+        or projected[0] != source.receipt_id
+        or projected[1] is None
+        or datetime.fromisoformat(projected[1]) != source.received_at
+    ):
+        return None
+    return (
+        next(r for r in receipts if r.receipt_id == source.receipt_id),
+        projection.native_payload["results"],
+    )
+
+
+def _paid_pair_original_row(rows: Sequence[dict[str, Any]], doc_id: str) -> bool:
+    raw = [r for r in rows if r.get("docID") == doc_id]
+    return (
+        len(raw) == 1
+        and raw[0].get("currentReportReason") == "第19条第2項第4号"
+        and raw[0].get("formCode") == "053000"
+        and raw[0].get("ordinanceCode") == "010"
+    )
+
+
+def _usable_paid_pair_correction(row: dict[str, Any]) -> bool:
+    return (
+        row.get("docTypeCode") == "190"
+        and isinstance(row.get("docID"), str)
+        and isinstance(row.get("parentDocID"), str)
+        and row.get("docInfoEditStatus") == "0"
+        and is_usable_filing_status(
+            row.get("legalStatus"), row.get("disclosureStatus"), row.get("withdrawalStatus")
+        )
+    )
+
+
+def _paid_pair_correction(
+    row: dict[str, Any],
+    selected: tuple[NativeListReceipt, list[dict[str, Any]]],
+    doc_id: str,
+    ticker: str,
+    edinet_code: str,
+) -> tuple[datetime, NativeListReceipt, str] | None:
+    receipt, rows = selected
+    raw = [r for r in rows if r.get("docID") == row.get("docID")]
+    if len(raw) != 1:
+        return None
+    candidate = raw[0]
+    if (
+        not _usable_paid_pair_correction(candidate)
+        or candidate.get("parentDocID") != doc_id
+        or candidate.get("edinetCode") != edinet_code
+        or row.get("edinetCode") != edinet_code
+        or not isinstance(candidate.get("submitDateTime"), str)
+        or candidate.get("submitDateTime") != row.get("submitDateTime")
+    ):
+        return None
+    try:
+        submitted = filing_submitted_at(candidate["submitDateTime"])
+        if (
+            parse_sec_code(candidate.get("secCode")) != ticker
+            or parse_sec_code(row.get("secCode")) != ticker
+            or submitted.date() != receipt.doc_date
+            or submitted > receipt.received_at
+        ):
+            return None
+    except (ValueError, EDINETProviderError):
+        return None
+    return submitted, receipt, candidate["docID"]
+
+
 def bind_completed_edinet_pairs(
     fixed: EdinetModelInput,
     history: ObservedFilingHistory,
@@ -149,30 +232,32 @@ def bind_completed_edinet_pairs(
     tickers: Sequence[str],
     as_of: date,
     cutoff: datetime,
-) -> dict[str, tuple[EdinetCompletedOrdinaryPairReport, ...]]:
-    """Read only already retained Type 1 candidates in the folded filing history.
-
-    The historical pair invalidates an older denominator; it does not establish
-    current shares. An unrelated/unsupported major-shareholder report is not an
-    action. A known correction or withdrawal must not be treated as its original.
-    """
+) -> dict[str, tuple[EdinetCompletedOrdinaryPairReport | EdinetPaidPairCorrectionBarrier, ...]]:
+    """Read retained Type 1 candidates; a proved linked correction is uncertainty only."""
     if cutoff.utcoffset() is None or fixed.selected_at > cutoff or history.through != as_of:
         raise ValueError("EDINET paid-pair input clocks differ")
     selected = set(tickers)
     if not selected:
         return {}
+    quarantined = {event.target_doc_id for event in history.quarantined}
     corrected = {
         row.get("parentDocID") for row in history.filings if row.get("docTypeCode") == "190"
-    } | {event.target_doc_id for event in history.quarantined}
-    candidates: dict[date, list[tuple[str, str]]] = {}
+    }
+    corrections: dict[str, list[dict[str, Any]]] = {}
+    for row in history.filings:
+        if _usable_paid_pair_correction(row):
+            corrections.setdefault(row["parentDocID"], []).append(row)
+    candidates: dict[date, list[tuple[str, str, str, list[dict[str, Any]]]]] = {}
     archive_keys = fixed.archives.archive_keys
+    correction_days: set[date] = set()
     for row in history.filings:
         doc_id = row.get("docID")
         if (
             not isinstance(doc_id, str)
             or row.get("docTypeCode") != "180"
             or (doc_id, 1) not in archive_keys
-            or doc_id in corrected
+            or doc_id in quarantined
+            or (doc_id in corrected and doc_id not in corrections)
             or row.get("parentDocID") is not None
             or row.get("docInfoEditStatus") != "0"
             or not is_usable_filing_status(
@@ -184,7 +269,8 @@ def bind_completed_edinet_pairs(
             ticker = parse_sec_code(row.get("secCode"))
         except EDINETProviderError:
             continue
-        if ticker not in selected:
+        edinet_code = row.get("edinetCode")
+        if ticker not in selected or not isinstance(edinet_code, str):
             continue
         metadata = fixed.archives.metadata(doc_id, 1)
         assert metadata is not None
@@ -194,58 +280,140 @@ def bind_completed_edinet_pairs(
             or metadata.received_at_utc.astimezone(JST).date() > as_of
         ):
             continue
-        candidates.setdefault(date.fromisoformat(str(row["doc_date"])), []).append((doc_id, ticker))
+        linked = corrections.get(doc_id, [])
+        candidates.setdefault(date.fromisoformat(str(row["doc_date"])), []).append(
+            (doc_id, ticker, edinet_code, linked)
+        )
+        correction_days.update(date.fromisoformat(str(item["doc_date"])) for item in linked)
     if not candidates:
         return {}
     by_day: dict[date, list[NativeListReceipt]] = {}
-    for receipt in fixed.lists.iter_receipts(candidates):
+    for receipt in fixed.lists.iter_receipts(set(candidates) | correction_days):
         if receipt.received_at <= cutoff and receipt.received_at.astimezone(JST).date() <= as_of:
             by_day.setdefault(receipt.doc_date, []).append(receipt)
-    result: dict[str, list[EdinetCompletedOrdinaryPairReport]] = {}
+    chosen_lists = {
+        day: selected_list
+        for day, receipts in by_day.items()
+        if (selected_list := _selected_paid_pair_list(day, receipts, connection)) is not None
+    }
+    result: dict[
+        str, list[EdinetCompletedOrdinaryPairReport | EdinetPaidPairCorrectionBarrier]
+    ] = {}
     for day, rows in sorted(candidates.items()):
-        receipts = by_day.get(day, [])
-        if not receipts:
+        current = chosen_lists.get(day)
+        if current is None:
             continue
-        projection = project_document_list([r.decoded() for r in receipts])
-        source = projection.selected_receipt
-        if projection.error is not None or source is None or projection.native_payload is None:
-            continue
-        projected = connection.execute(
-            "SELECT selected_receipt_id,selected_received_at_utc "
-            "FROM edinet_document_lists WHERE doc_date=?",
-            (day.isoformat(),),
-        ).fetchone()
-        if (
-            projected is None
-            or projected[0] != source.receipt_id
-            or projected[1] is None
-            or datetime.fromisoformat(projected[1]) != source.received_at
-        ):
-            continue
-        chosen = next(r for r in receipts if r.receipt_id == source.receipt_id)
-        for doc_id, ticker in rows:
-            raw = [r for r in projection.native_payload["results"] if r.get("docID") == doc_id]
-            if (
-                len(raw) != 1
-                or raw[0].get("currentReportReason") != "第19条第2項第4号"
-                or raw[0].get("formCode") != "053000"
-                or raw[0].get("ordinanceCode") != "010"
-            ):
-                continue
+        chosen, raw = current
+        for doc_id, ticker, edinet_code, linked in rows:
             metadata = fixed.archives.metadata(doc_id, 1)
             assert metadata is not None
-            archive = NativeArchive(metadata, fixed.archives.read_xbrl_zip(doc_id))
-            try:
-                report = read_completed_ordinary_pair_report(
-                    chosen, archive, as_of=as_of, known_at=cutoff
+            correction: tuple[datetime, NativeListReceipt, str] | None = None
+            if not linked:
+                if not _paid_pair_original_row(raw, doc_id):
+                    continue
+                origins = [chosen]
+            else:
+                witnesses = []
+                for row in linked:
+                    correction_list = chosen_lists.get(date.fromisoformat(str(row["doc_date"])))
+                    if correction_list is None:
+                        continue
+                    proof = _paid_pair_correction(row, correction_list, doc_id, ticker, edinet_code)
+                    if proof is None:
+                        continue
+                    # The chosen list may be a refresh of a correction already
+                    # observed earlier. Use its first exact retained witness.
+                    for earlier in sorted(
+                        by_day[proof[1].doc_date],
+                        key=lambda receipt: (receipt.received_at, receipt.receipt_id),
+                    ):
+                        if earlier.received_at >= proof[1].received_at:
+                            break
+                        projection = project_document_list([earlier.decoded()])
+                        if projection.error is not None or projection.native_payload is None:
+                            continue
+                        first = _paid_pair_correction(
+                            row,
+                            (earlier, projection.native_payload["results"]),
+                            doc_id,
+                            ticker,
+                            edinet_code,
+                        )
+                        if first is not None:
+                            proof = first
+                            break
+                    witnesses.append(proof)
+                # A historical original is uncertainty, not an accepted corrected count.
+                # Only an original retained before the first linked correction observation
+                # can prevent an already observed barrier from disappearing.
+                if not witnesses:
+                    continue
+                correction = max(
+                    witnesses, key=lambda item: (item[0], item[1].received_at, item[2])
                 )
-            except SourceFormatError:
-                continue
-            if report.ticker != ticker or report.after_as_of(as_of):
-                continue
-            result.setdefault(ticker, []).append(report)
+                first_observation = min(item[1].received_at for item in witnesses)
+                if (
+                    metadata.received_at_utc is None
+                    or metadata.received_at_utc >= first_observation
+                ):
+                    continue
+                origins = []
+                for receipt in sorted(
+                    by_day[day], key=lambda r: (r.received_at, r.receipt_id), reverse=True
+                ):
+                    if receipt.received_at >= first_observation:
+                        continue
+                    projected = project_document_list([receipt.decoded()])
+                    if (
+                        projected.error is None
+                        and projected.native_payload is not None
+                        and _paid_pair_original_row(projected.native_payload["results"], doc_id)
+                    ):
+                        origins.append(receipt)
+                if not origins:
+                    continue
+            archive = NativeArchive(metadata, fixed.archives.read_xbrl_zip(doc_id))
+            for origin in origins:
+                try:
+                    report = read_completed_ordinary_pair_report(
+                        origin, archive, as_of=as_of, known_at=cutoff
+                    )
+                except SourceFormatError:
+                    continue
+                if (
+                    report.ticker != ticker
+                    or report.edinet_code != edinet_code
+                    or report.after_as_of(as_of)
+                ):
+                    continue
+                if correction is None:
+                    result.setdefault(ticker, []).append(report)
+                else:
+                    submitted, receipt, correction_doc_id = correction
+                    if submitted < report.submitted_at:
+                        continue
+                    result.setdefault(ticker, []).append(
+                        EdinetPaidPairCorrectionBarrier(
+                            ticker=report.ticker,
+                            edinet_code=report.edinet_code,
+                            doc_id=report.doc_id,
+                            original_submitted_at=report.submitted_at,
+                            original_completed_on=report.completed_on,
+                            original_list_receipt_id=report.list_receipt_id,
+                            original_list_received_at=report.list_received_at,
+                            original_list_sha256=report.list_sha256,
+                            original_archive_sha256=report.archive_sha256,
+                            original_archive_received_at=report.archive_received_at,
+                            correction_doc_id=correction_doc_id,
+                            correction_submitted_at=submitted,
+                            correction_list_receipt_id=receipt.receipt_id,
+                            correction_list_received_at=receipt.received_at,
+                            correction_list_sha256=hashlib.sha256(receipt.body_gzip).hexdigest(),
+                        )
+                    )
+                break
     return {
-        ticker: tuple(sorted(rows, key=lambda row: (row.completed_on, row.doc_id)))
+        ticker: tuple(sorted(rows, key=lambda row: (row.effective_date, row.doc_id)))
         for ticker, rows in result.items()
     }
 

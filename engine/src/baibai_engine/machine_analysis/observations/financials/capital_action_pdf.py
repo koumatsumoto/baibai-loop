@@ -26,6 +26,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
     EdinetCompletedOrdinaryPairReport,
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
+    EdinetPaidPairCorrectionBarrier,
 )
 from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.jpx_disclosure import disclosure_identity
@@ -219,7 +220,10 @@ type EdinetCompletedCapitalAction = (
     EdinetCompletedOrdinaryIssueAction | EdinetCompletedTreasuryDisposalAction
 )
 type CompletedCapitalAction = (
-    JpxCompletedCapitalAction | EdinetCompletedCapitalAction | EdinetCompletedOrdinaryPairReport
+    JpxCompletedCapitalAction
+    | EdinetCompletedCapitalAction
+    | EdinetCompletedOrdinaryPairReport
+    | EdinetPaidPairCorrectionBarrier
 )
 
 

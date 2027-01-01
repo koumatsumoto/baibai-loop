@@ -405,3 +405,43 @@ class EdinetCompletedOrdinaryPairReport(BaseModel):
             or self.archive_received_at.astimezone(JST).date() > as_of
             or self.list_received_at.astimezone(JST).date() > as_of
         )
+
+
+class EdinetPaidPairCorrectionBarrier(BaseModel):
+    """A superseded original is uncertainty, not a completed numeric witness."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticker: str
+    edinet_code: str
+    doc_id: str
+    original_submitted_at: AwareDatetime
+    original_completed_on: date
+    original_list_receipt_id: str
+    original_list_received_at: AwareDatetime
+    original_list_sha256: str
+    original_archive_sha256: str
+    original_archive_received_at: AwareDatetime
+    correction_doc_id: str
+    correction_submitted_at: AwareDatetime
+    correction_list_receipt_id: str
+    correction_list_received_at: AwareDatetime
+    correction_list_sha256: str
+    read_semantics: Literal["superseded_original_uncertainty_only"] = (
+        "superseded_original_uncertainty_only"
+    )
+
+    @property
+    def effective_date(self) -> date:
+        # The correction's filing day bounds uncertainty; it is not an event date.
+        return self.correction_submitted_at.astimezone(JST).date()
+
+    def after_as_of(self, as_of: date) -> bool:
+        return (
+            self.effective_date > as_of
+            or self.original_completed_on > as_of
+            or self.original_submitted_at.astimezone(JST).date() > as_of
+            or self.original_list_received_at.astimezone(JST).date() > as_of
+            or self.original_archive_received_at.astimezone(JST).date() > as_of
+            or self.correction_list_received_at.astimezone(JST).date() > as_of
+        )

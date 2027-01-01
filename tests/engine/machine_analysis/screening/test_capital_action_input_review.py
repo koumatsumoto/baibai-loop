@@ -35,6 +35,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedPostPeriodTreasuryDisposal,
+    EdinetPaidPairCorrectionBarrier,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
@@ -378,8 +379,8 @@ def test_verified_post_scope_annual_cash_does_not_require_current_growth_or_prof
     assert project(data)["coordinates"] == []
 
 
-@pytest.mark.parametrize("disposal", [False, True], ids=["purchase", "disposal"])
-def test_completed_treasury_event_keeps_independent_growth_and_price_in_normal_generation(disposal):
+@pytest.mark.parametrize("kind", ["purchase", "disposal", "corrected_paid_pair"])
+def test_completed_treasury_event_keeps_independent_growth_and_price_in_normal_generation(kind):
     rows = positive_growth_documents()
     purchase = CompletedOrdinaryTreasuryPurchase(
         ticker="1001",
@@ -416,9 +417,27 @@ def test_completed_treasury_event_keeps_independent_growth_and_price_in_normal_g
                 archive_received_at_utc=datetime(2025, 7, 11, tzinfo=UTC),
             ),
         )
-        if disposal
+        if kind == "disposal"
         else purchase
     )
+    if kind == "corrected_paid_pair":
+        event = EdinetPaidPairCorrectionBarrier(
+            ticker="1001",
+            edinet_code="E12345",
+            doc_id="STEST180",
+            original_submitted_at=datetime(2025, 7, 1, 7, tzinfo=UTC),
+            original_completed_on=date(2025, 7, 1),
+            original_list_receipt_id="synthetic-original",
+            original_list_received_at=datetime(2025, 7, 1, 8, tzinfo=UTC),
+            original_list_sha256="a" * 64,
+            original_archive_sha256="b" * 64,
+            original_archive_received_at=datetime(2025, 7, 1, 9, tzinfo=UTC),
+            correction_doc_id="STEST190",
+            correction_submitted_at=datetime(2025, 7, 2, 7, tzinfo=UTC),
+            correction_list_receipt_id="synthetic-correction",
+            correction_list_received_at=datetime(2025, 7, 2, 8, tzinfo=UTC),
+            correction_list_sha256="c" * 64,
+        )
     control = native_generation(completed_action=False, company_documents=rows)
     fixed = native_generation(completed_action=True, treasury_event=event, company_documents=rows)
     before = project_discovery_row("1001", models=control.models, metadata=control)
@@ -435,19 +454,22 @@ def test_completed_treasury_event_keeps_independent_growth_and_price_in_normal_g
     )
     model = fixed.result("company_financials", "1001")
     baseline = control.result("company_financials", "1001")
-    revision = (
-        "edinet-completed-post-period-treasury-disposal-v1"
-        if disposal
-        else "completed-ordinary-treasury-purchase-v1"
-    )
+    revision = {
+        "disposal": "edinet-completed-post-period-treasury-disposal-v1",
+        "purchase": "completed-ordinary-treasury-purchase-v1",
+        "corrected_paid_pair": "edinet-paid-pair-correction-barrier-v1",
+    }[kind]
     assert revision in model.calculation_revision
     assert revision not in baseline.calculation_revision
     source = model.payload["capital_action_evidence"][0]
-    if disposal:
+    if kind == "disposal":
         assert source["disposal"]["ordinary_shares_delivered"] == 5
         assert source["description"] == "completed_post_period_treasury_disposal"
-    else:
+    elif kind == "purchase":
         assert source["ordinary_shares_purchased"] == 5
+    else:
+        assert source["description"] == "edinet_paid_pair_correction_unresolved"
+        assert "after_reported_allocation" not in source
     assert model.payload["financial"]["book_equity"] == baseline.payload["financial"]["book_equity"]
     assert model.payload["earnings_price"]["unavailable_reason"] == REASON
     assert "financial:" + REASON not in before["missing"]

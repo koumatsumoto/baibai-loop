@@ -140,6 +140,7 @@ def project_discovery_row(
                 "completed_ordinary_treasury_purchase",
                 "completed_post_period_treasury_disposal",
                 "completed_edinet_ordinary_paid_pair",
+                "edinet_paid_pair_correction_unresolved",
             }
             for action in actions
         )
