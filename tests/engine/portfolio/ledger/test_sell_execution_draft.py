@@ -407,6 +407,13 @@ def test_new_id_cannot_double_book_a_saved_idless_sale_and_its_charges(
         assert not (tmp_path / "mixed.yaml").exists()
         assert service.load_with_head() == (saved, head)
         assert db.read_bytes() == before
+    for changed_reference in ([], ["--decision-reference", "updated-ref"]):
+        retry = [*args, *retry_at, *changed_reference, "--price-yen", "1100", "--out", "retry.yaml"]
+        assert main(retry, now=OCCURRED_AT) == 2
+        assert "matching unreserved sale" in capsys.readouterr().err
+        assert not (tmp_path / "retry.yaml").exists()
+        assert service.load_with_head() == (saved, head)
+        assert db.read_bytes() == before
     arbitrary_id = [*args, *retry_at, "--price-yen", "1100", "--execution-id", "new-id"]
     # A changed fee, tax or decision reference does not identify a separate sale.
     for report in (
@@ -452,6 +459,8 @@ def test_two_confirmed_sale_ids_can_have_equal_trade_terms(tmp_path, date_only):
         apply_draft(service, draft, human_confirmed=True)
         before = db.read_bytes()
         assert build_sell_execution_draft(service, **report, execution_id=broker_id) is None
+        with pytest.raises(ValueError, match="matching unreserved sale"):
+            build_sell_execution_draft(service, **report, decision_reference="another-note")
         assert db.read_bytes() == before
 
     closing = portfolio_snapshot(service.load())
