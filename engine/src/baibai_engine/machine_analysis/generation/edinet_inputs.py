@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+import sqlite3
 import tempfile
 import unicodedata
 from collections.abc import Sequence
@@ -15,11 +16,25 @@ from typing import Any, Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator
 
-from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
-from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
-from baibai_engine.data_collection.providers.edinet.list_native import FixedEdinetLists
+from baibai_engine.data_collection.providers.edinet.archive_native import (
+    FixedEdinetArchives,
+    NativeArchive,
+)
+from baibai_engine.data_collection.providers.edinet.fields import (
+    filing_submitted_at,
+    is_usable_filing_status,
+    parse_sec_code,
+)
+from baibai_engine.data_collection.providers.edinet.list_native import (
+    FixedEdinetLists,
+    NativeListReceipt,
+)
+from baibai_engine.data_collection.providers.edinet.list_projection import project_document_list
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.machine_analysis.generation.contracts import Digest, InputSnapshot
+from baibai_engine.machine_analysis.observations.disclosures.edinet_document_store import (
+    ObservedFilingHistory,
+)
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     CompletedCapitalAction,
     CompletedStockExchange,
@@ -28,12 +43,19 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     EdinetCompletedTreasuryDisposalAction,
     ExistingConsolidationEvidence,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_capital_action_report import (
+    read_completed_ordinary_pair_report,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     Filing,
     SelectedEdinetResearchReader,
     read_selected_edinet_fields,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl import (
+    SourceFormatError,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryPairReport,
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
     EdinetMetricRecord,
@@ -117,6 +139,115 @@ def bind_completed_edinet_capital_action(
         source_submit_datetime=record.source_submit_datetime,
         issue=issue,
     )
+
+
+def bind_completed_edinet_pairs(
+    fixed: EdinetModelInput,
+    history: ObservedFilingHistory,
+    connection: sqlite3.Connection,
+    *,
+    tickers: Sequence[str],
+    as_of: date,
+    cutoff: datetime,
+) -> dict[str, tuple[EdinetCompletedOrdinaryPairReport, ...]]:
+    """Read only already retained Type 1 candidates in the folded filing history.
+
+    The historical pair invalidates an older denominator; it does not establish
+    current shares. An unrelated/unsupported major-shareholder report is not an
+    action. A known correction or withdrawal must not be treated as its original.
+    """
+    if cutoff.utcoffset() is None or fixed.selected_at > cutoff or history.through != as_of:
+        raise ValueError("EDINET paid-pair input clocks differ")
+    selected = set(tickers)
+    if not selected:
+        return {}
+    corrected = {
+        row.get("parentDocID") for row in history.filings if row.get("docTypeCode") == "190"
+    } | {event.target_doc_id for event in history.quarantined}
+    candidates: dict[date, list[tuple[str, str]]] = {}
+    archive_keys = fixed.archives.archive_keys
+    for row in history.filings:
+        doc_id = row.get("docID")
+        if (
+            not isinstance(doc_id, str)
+            or row.get("docTypeCode") != "180"
+            or (doc_id, 1) not in archive_keys
+            or doc_id in corrected
+            or row.get("parentDocID") is not None
+            or row.get("docInfoEditStatus") != "0"
+            or not is_usable_filing_status(
+                row.get("legalStatus"), row.get("disclosureStatus"), row.get("withdrawalStatus")
+            )
+        ):
+            continue
+        try:
+            ticker = parse_sec_code(row.get("secCode"))
+        except EDINETProviderError:
+            continue
+        if ticker not in selected:
+            continue
+        metadata = fixed.archives.metadata(doc_id, 1)
+        assert metadata is not None
+        if (
+            metadata.received_at_utc is None
+            or metadata.received_at_utc > cutoff
+            or metadata.received_at_utc.astimezone(JST).date() > as_of
+        ):
+            continue
+        candidates.setdefault(date.fromisoformat(str(row["doc_date"])), []).append((doc_id, ticker))
+    if not candidates:
+        return {}
+    by_day: dict[date, list[NativeListReceipt]] = {}
+    for receipt in fixed.lists.iter_receipts(candidates):
+        if receipt.received_at <= cutoff and receipt.received_at.astimezone(JST).date() <= as_of:
+            by_day.setdefault(receipt.doc_date, []).append(receipt)
+    result: dict[str, list[EdinetCompletedOrdinaryPairReport]] = {}
+    for day, rows in sorted(candidates.items()):
+        receipts = by_day.get(day, [])
+        if not receipts:
+            continue
+        projection = project_document_list([r.decoded() for r in receipts])
+        source = projection.selected_receipt
+        if projection.error is not None or source is None or projection.native_payload is None:
+            continue
+        projected = connection.execute(
+            "SELECT selected_receipt_id,selected_received_at_utc "
+            "FROM edinet_document_lists WHERE doc_date=?",
+            (day.isoformat(),),
+        ).fetchone()
+        if (
+            projected is None
+            or projected[0] != source.receipt_id
+            or projected[1] is None
+            or datetime.fromisoformat(projected[1]) != source.received_at
+        ):
+            continue
+        chosen = next(r for r in receipts if r.receipt_id == source.receipt_id)
+        for doc_id, ticker in rows:
+            raw = [r for r in projection.native_payload["results"] if r.get("docID") == doc_id]
+            if (
+                len(raw) != 1
+                or raw[0].get("currentReportReason") != "第19条第2項第4号"
+                or raw[0].get("formCode") != "053000"
+                or raw[0].get("ordinanceCode") != "010"
+            ):
+                continue
+            metadata = fixed.archives.metadata(doc_id, 1)
+            assert metadata is not None
+            archive = NativeArchive(metadata, fixed.archives.read_xbrl_zip(doc_id))
+            try:
+                report = read_completed_ordinary_pair_report(
+                    chosen, archive, as_of=as_of, known_at=cutoff
+                )
+            except SourceFormatError:
+                continue
+            if report.ticker != ticker or report.after_as_of(as_of):
+                continue
+            result.setdefault(ticker, []).append(report)
+    return {
+        ticker: tuple(sorted(rows, key=lambda row: (row.completed_on, row.doc_id)))
+        for ticker, rows in result.items()
+    }
 
 
 _EXCHANGE_NOTE = (

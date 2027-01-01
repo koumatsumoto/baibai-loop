@@ -136,7 +136,11 @@ def project_discovery_row(
         and isinstance(actions, list)
         and any(
             _object(action).get("description")
-            in {"completed_ordinary_treasury_purchase", "completed_post_period_treasury_disposal"}
+            in {
+                "completed_ordinary_treasury_purchase",
+                "completed_post_period_treasury_disposal",
+                "completed_edinet_ordinary_paid_pair",
+            }
             for action in actions
         )
     ):

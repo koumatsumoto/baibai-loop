@@ -9,15 +9,17 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
-
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from typing import TYPE_CHECKING
 
 from baibai_engine.data_collection.providers.edinet.archive_native import NativeArchive
 from baibai_engine.data_collection.providers.edinet.list_native import NativeListReceipt
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl import (
     Instance,
     SourceFormatError,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryPairReport,
+    ReportedOrdinaryShareCounts,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_report_sources import (
     ExplicitReportForm,
@@ -72,47 +74,6 @@ _AFTER = (
     + _AMOUNT
     + r"個を加えたものであります。"
 )
-
-
-class ReportedOrdinaryShareCounts(BaseModel):
-    """A dated report observation, not an independently updated current balance."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    measured_on: date
-    issued_shares: int
-    treasury_shares: int
-    ordinary_shares_ex_treasury: int
-    odd_lot_shares_excluded_from_voting: int
-    voting_shares: int
-    voting_units: int
-
-
-class EdinetCompletedOrdinaryPairReport(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticker: str
-    edinet_code: str
-    doc_id: str
-    doc_type: Literal["180"] = "180"
-    submitted_at: AwareDatetime
-    list_receipt_id: str
-    list_day: date
-    list_received_at: AwareDatetime
-    list_sha256: str
-    archive_sha256: str
-    archive_received_at: AwareDatetime
-    as_of: date
-    known_at: AwareDatetime
-    completed_on: date
-    before_share_register: ReportedOrdinaryShareCounts
-    after_reported_allocation: ReportedOrdinaryShareCounts
-    issued_share_increase: int
-    disposed_treasury_shares: int
-    voting_unit_size: int
-    read_semantics: Literal["explicit_original_dated_share_pair_not_latest"] = (
-        "explicit_original_dated_share_pair_not_latest"
-    )
 
 
 def _date(parts: tuple[str, ...]) -> date:

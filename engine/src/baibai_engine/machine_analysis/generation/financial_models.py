@@ -45,7 +45,10 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge i
 from baibai_engine.machine_analysis.observations.financials.edinet_comparison_models import (
     FilingComparisons,
 )
-from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryPairReport,
+    EdinetMetricRecord,
+)
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
 )
@@ -164,7 +167,11 @@ def generate_financial_and_price_models(
     )
     capital_action_payloads = []
     for action in capital_actions:
-        payload = asdict(action)
+        payload = (
+            {**action.model_dump(mode="json"), "description": "completed_edinet_ordinary_paid_pair"}
+            if isinstance(action, EdinetCompletedOrdinaryPairReport)
+            else asdict(action)
+        )
         if (
             isinstance(action, CompletedStockExchange)
             and action.existing_consolidation_evidence is None
@@ -238,6 +245,14 @@ def generate_financial_and_price_models(
                 "-edinet-completed-post-period-treasury-disposal-v1"
                 if any(
                     isinstance(action, EdinetCompletedTreasuryDisposalAction)
+                    for action in capital_actions
+                )
+                else ""
+            )
+            + (
+                "-edinet-completed-ordinary-paid-pair-v1"
+                if any(
+                    isinstance(action, EdinetCompletedOrdinaryPairReport)
                     for action in capital_actions
                 )
                 else ""

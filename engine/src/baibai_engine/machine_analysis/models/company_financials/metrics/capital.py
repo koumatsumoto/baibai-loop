@@ -27,6 +27,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EdinetCompletedOrdinaryPairReport,
     EdinetMetricRecord,
     EdinetOrdinaryShareBasis,
 )
@@ -531,6 +532,8 @@ class _CapitalActionUnits:
 
     def supersedes(self, period_end: date | None, issued_on_model_basis: float | None) -> bool:
         effective = self.source.effective_date
+        if isinstance(self.source, EdinetCompletedOrdinaryPairReport):
+            return period_end is None or effective >= period_end
         if not isinstance(self.source, CapitalAction) or period_end != effective:
             return period_end is None or effective > period_end
         if issued_on_model_basis is None or self.factor_to_effective_units is None:
@@ -649,7 +652,17 @@ def _resolve_capital_basis(
     # a delta is not a new gross total and neither establishes treasury on that date.
     basis_end = issued_row.period_end if issued_row is not None else None
     later_actions = [
-        action.source for action in capital_actions if action.supersedes(basis_end, issued)
+        action.source
+        for action in capital_actions
+        if action.supersedes(basis_end, issued)
+        or (
+            isinstance(action.source, EdinetCompletedOrdinaryPairReport)
+            and (
+                treasury_row is None
+                or treasury_row.period_end is None
+                or action.source.effective_date >= treasury_row.period_end
+            )
+        )
     ]
     if later_actions:
         latest_day = max(action.effective_date for action in later_actions)
@@ -726,7 +739,22 @@ def _resolve_capital_basis(
                 source["shares_ex_treasury_estimate_if_unchanged"] = (
                     issue.filing_date_ordinary_shares - issue.period_end_treasury_shares
                 )
-        if len(totals) > 1:
+        paid_pairs = [
+            a
+            for a in later_actions
+            if isinstance(a, EdinetCompletedOrdinaryPairReport) and a.effective_date == latest_day
+        ]
+        if paid_pairs:
+            totals.update(a.after_reported_allocation.issued_shares for a in paid_pairs)
+            if len(paid_pairs) == 1:
+                source = {
+                    "method": "edinet_completed_ordinary_paid_pair_dated_not_current",
+                    **paid_pairs[0].model_dump(mode="json"),
+                }
+        if (
+            len(totals) > 1
+            or len({a.after_reported_allocation.treasury_shares for a in paid_pairs}) > 1
+        ):
             return _CapitalBasisResolution(
                 None, treasury, None, "conflicting_capital_actions", source
             )
