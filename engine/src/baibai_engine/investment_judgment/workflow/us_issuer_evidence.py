@@ -33,6 +33,16 @@ CASH_PAYMENT_ROLES = (
         ),
     ),
     (
+        "productive_assets",
+        "us-gaap:PaymentsToAcquireProductiveAssets",
+        (
+            "発行体全体の営業CFから、生産関連資産の取得として報告された一科目を控除。"
+            "有形固定資産・その他の生産関連資産・ソフトウエア開発の支出と重複し得るため、"
+            "原表で内訳を確認し、合算しない。"
+            "総設備投資・FCF・分配余力や年率換算を表さない。"
+        ),
+    ),
+    (
         "other_productive_assets",
         "us-gaap:PaymentsToAcquireOtherProductiveAssets",
         (

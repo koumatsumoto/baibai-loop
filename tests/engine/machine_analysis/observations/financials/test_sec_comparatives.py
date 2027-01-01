@@ -47,6 +47,7 @@ _INCOME = "OperatingIncomeLoss"
 _CFO = "NetCashProvidedByUsedInOperatingActivities"
 _CONTINUING_CFO = "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
 _PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
+_PRODUCTIVE_ASSETS = "PaymentsToAcquireProductiveAssets"
 _OTHER_ASSETS = "PaymentsToAcquireOtherProductiveAssets"
 _SOFTWARE = "PaymentsToDevelopSoftware"
 _SBC = "ShareBasedCompensation"
@@ -164,6 +165,7 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
     ("metric", "tag"),
     [
         ("operating_cash_flow_continuing_operations", _CONTINUING_CFO),
+        ("productive_assets_cash_paid", _PRODUCTIVE_ASSETS),
         ("other_productive_assets_cash_paid", _OTHER_ASSETS),
         ("software_development_cash_paid", _SOFTWARE),
         ("share_based_compensation_non_cash", _SBC),
@@ -261,6 +263,38 @@ def test_reported_supplemental_reversals_keep_the_original_sign(metric, tag):
     for metric in ("operating_cash_flow", "ppe_cash_paid"):
         assert rows[metric].current.amount == baseline[metric].current.amount
         assert rows[metric].prior.amount == baseline[metric].prior.amount
+
+
+@pytest.mark.parametrize("components", [False, True])
+def test_productive_assets_are_not_ppe_or_sum_of_payment_components(components):
+    raw = _sample()
+    raw[_PRODUCTIVE_ASSETS] = [_fact(_YTD, 20), _fact(_PRIOR_YTD, 10)]
+    if components:
+        raw[_OTHER_ASSETS] = [_fact(_YTD, 3), _fact(_PRIOR_YTD, 4)]
+        raw[_SOFTWARE] = [_fact(_YTD, 2), _fact(_PRIOR_YTD, 2)]
+    else:
+        del raw[_PPE]
+    comparisons = _observe(_capture(raw))
+    rows = _by_metric(comparisons)
+    assert rows["productive_assets_cash_paid"].current.amount == 20
+    assert rows["productive_assets_cash_paid"].prior.amount == 10
+    if components:
+        assert rows["ppe_cash_paid"].current.amount == 15
+        assert rows["other_productive_assets_cash_paid"].current.amount == 3
+        assert rows["software_development_cash_paid"].current.amount == 2
+    else:
+        assert rows["ppe_cash_paid"].current == "unmapped_concept_or_unit"
+        assert "other_productive_assets_cash_paid" not in rows
+        assert "software_development_cash_paid" not in rows
+    assert (
+        rows["operating_cash_flow"].current.amount,
+        rows["operating_cash_flow"].prior.amount,
+    ) == (-2, 14)
+
+    del raw[_CFO]
+    without_cash = _by_metric(_observe(_capture(raw)))
+    assert without_cash["productive_assets_cash_paid"].current.amount == 20
+    assert without_cash["operating_cash_flow"].current == "unmapped_concept_or_unit"
 
 
 def test_common_repurchase_cash_is_literal_not_other_equity_or_tax_withholding():
