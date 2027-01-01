@@ -129,6 +129,7 @@ describe('strategy publication display', () => {
       const hints = info.mock.calls.filter(([props]) => props.label === '銘柄別の比較（配当抜き・費用後）')
         .map(([props]) => renderToStaticMarkup(createElement('div', null, props.children))).join('')
       expect(hints).toContain('条件名に配当があっても比較収益率には含めません。売買費用控除後・税引前です。')
+      expect(hints).toContain('期末試算・収益率は表示用に丸め、条件適否は丸め前の値で判定します。')
       expect(hints).toContain('同じ銘柄コードの公開レポートだけを一覧に示します。')
     } finally { info.mockRestore() }
   })
@@ -165,6 +166,7 @@ describe('strategy publication display', () => {
       expect(html).toContain('下振れ確認の例（試案）')
       expect(html).toContain('利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。')
       expect(hints).toContain(synthetic.experiment.change_reason)
+      expect(hints).toContain('期末試算・収益率は表示用に丸め、条件適否は丸め前の値で判定します。')
       expect(html).toMatch(/今回の判断<\/p>[\s\S]*検証用の条件はまだ採用しない。[\s\S]*単一条件では比較の幅が狭くなる例。[\s\S]*試案で外れる1件のうち、元の評価で「割安の根拠あり」だったのは1件です。[\s\S]*条件適合数（両案の適否判定/)
       expect(html).toMatch(/次に確かめること<\/h3>[\s\S]*異なる想定の根拠を次の資料で確かめる。[\s\S]*条件適合数（両案の適否判定/)
       expect(html.split(policyReview.next_action)).toHaveLength(2)
