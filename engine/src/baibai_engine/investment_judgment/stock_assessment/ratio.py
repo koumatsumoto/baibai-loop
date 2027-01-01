@@ -1,4 +1,4 @@
-"""計算用の入力と記録する指標で、比率の単位・根拠・算式を共有する。"""
+"""比率入力と、指定された事実の単位・時点を用いる算式。"""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from baibai_engine.investment_judgment.company_research.contracts import Observe
 from baibai_engine.investment_judgment.contracts import _CONFIG, NonEmptyStr, _date, _tuple
 
 
-class RatioDefinition(BaseModel):
+class RatioInput(BaseModel):
     model_config = _CONFIG
 
     metric_id: NonEmptyStr
     unit: NonEmptyStr
     as_of: date
-    formula: Literal["ratio"]
-    formula_version: Literal["ratio-v1"]
+    formula: Literal["ratio"] = "ratio"
+    formula_version: Literal["ratio-v1"] = "ratio-v1"
     input_fact_ids: tuple[NonEmptyStr, NonEmptyStr]
     assumption: NonEmptyStr
     source_ids: tuple[NonEmptyStr, ...]
@@ -36,53 +36,43 @@ class RatioDefinition(BaseModel):
         return _tuple(value)
 
 
-def ratio_value_from_facts(
-    *,
-    metric_id: str,
-    input_fact_ids: tuple[str, str],
-    unit: str,
-    facts: Mapping[str, ObservedFact],
-    as_of: date,
-) -> tuple[Decimal | None, list[str]]:
+def ratio_value_from_facts(metric: RatioInput, facts: Mapping[str, ObservedFact]) -> Decimal:
+    metric_id = metric.metric_id
     errors: list[str] = []
-    inputs = [facts.get(fact_id) for fact_id in input_fact_ids]
+    inputs = [facts.get(fact_id) for fact_id in metric.input_fact_ids]
     if any(item is None for item in inputs):
-        errors.append(f"metric {metric_id} references unknown input fact")
-        return None, errors
+        raise ValueError(f"metric {metric_id} references unknown input fact")
     values: list[Decimal] = []
     units: list[str] = []
     for item in inputs:
         assert item is not None
-        if item.as_of > as_of:
+        if item.as_of > metric.as_of:
             errors.append(f"metric {metric_id} predates input fact {item.fact_id}")
         if isinstance(item.value, bool | str):
             errors.append(f"metric {metric_id} input facts must be numeric")
-            break
+            raise ValueError("; ".join(errors))
         value = Decimal(str(item.value))
         if item.fact_kind == "shares_outstanding" and (item.unit != "shares" or value < 0):
             errors.append(
                 f"metric {metric_id} shares_outstanding input {item.fact_id} "
                 "must be non-negative and measured in shares"
             )
-        if abs(value) > Decimal("1e30"):
-            errors.append(f"metric {metric_id} input fact magnitude is too large")
-            break
         values.append(value)
         units.append(item.unit)
-    if len(values) != 2:
-        return None, errors
     if values[1] == 0:
         errors.append(f"metric {metric_id} ratio denominator cannot be zero")
-        return None, errors
+        raise ValueError("; ".join(errors))
     expected = values[0] / values[1]
     if abs(expected) > Decimal("1e300"):
         errors.append(f"metric {metric_id} ratio result magnitude is too large")
-        return None, errors
+        raise ValueError("; ".join(errors))
     expected_unit = {
         ("JPY", "shares"): "JPY_per_share",
         ("JPY", "JPY"): "ratio",
         ("shares", "shares"): "ratio",
     }.get((units[0], units[1]))
-    if expected_unit is None or unit != expected_unit:
+    if expected_unit is None or metric.unit != expected_unit:
         errors.append(f"metric {metric_id} unit mismatch for ratio inputs {tuple(units)}")
-    return expected, errors
+    if errors:
+        raise ValueError("; ".join(errors))
+    return expected
