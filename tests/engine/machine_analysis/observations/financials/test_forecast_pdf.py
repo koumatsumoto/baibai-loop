@@ -14,6 +14,9 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.financial_
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     DEFAULT_TTM_RULES,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetPaidPairCorrectionBarrier,
+)
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
     latest_forecast_source,
@@ -271,6 +274,48 @@ def test_range_earns_no_ratio_if_current_share_units_are_not_established():
     )
     assert result.earnings_forecast_ranges["eps_yen_reported"] == [212.77, 227.56]
     assert result.earnings_forecast_ranges["per_forward"] is None
+
+
+def test_post_event_range_keeps_reported_eps_but_not_ratio_on_unresolved_paid_pair():
+    raw = rows(statement("latest", "2026-11-13"))
+    item = extract_forecast_pages(evidence(), [JP_HEADER + JP_TABLE])
+    baseline = snapshot(raw, [item])
+    assert baseline.earnings_forecast_ranges["per_forward"] is not None
+    # The correction predates the forecast period. The old in-period event check
+    # does not suppress the ratio; the unresolved current basis must do so.
+    barrier = EdinetPaidPairCorrectionBarrier(
+        ticker="9999",
+        edinet_code="E12345",
+        doc_id="STEST180",
+        original_submitted_at=datetime(2026, 6, 29, 7, tzinfo=UTC),
+        original_completed_on=date(2026, 6, 29),
+        original_list_receipt_id="synthetic-original",
+        original_list_received_at=datetime(2026, 6, 29, 8, tzinfo=UTC),
+        original_list_sha256="a" * 64,
+        original_archive_sha256="b" * 64,
+        original_archive_received_at=datetime(2026, 6, 29, 9, tzinfo=UTC),
+        correction_doc_id="STEST190",
+        correction_submitted_at=datetime(2026, 6, 30, 7, tzinfo=UTC),
+        correction_list_receipt_id="synthetic-correction",
+        correction_list_received_at=datetime(2026, 6, 30, 8, tzinfo=UTC),
+        correction_list_sha256="c" * 64,
+    )
+    result = build_financial_snapshot(
+        1275,
+        FinancialDocumentsAt(raw, ASOF, forecast_pdfs=[item]),
+        None,
+        DEFAULT_TTM_RULES,
+        adjustment_events=(),
+        asof_date=ASOF,
+        capital_actions=[barrier],
+    )
+    assert result.shares_ex_treasury is None
+    assert result.earnings_forecast_ranges == {
+        **baseline.earnings_forecast_ranges,
+        "per_forward": None,
+    }
+    assert result.earnings_forecast_source["status"] == "range"
+    assert result.earnings_forecast_source["pdf_source_sha256"] == item.source_sha256
 
 
 def test_reaffirmed_dividend_with_earnings_copy_does_not_override_current_range():

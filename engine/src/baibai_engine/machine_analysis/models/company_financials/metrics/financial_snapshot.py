@@ -54,6 +54,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedOrdinaryPairReport,
     EdinetMetricRecord,
+    EdinetPaidPairCorrectionBarrier,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
@@ -420,7 +421,7 @@ def build_financial_snapshot(
         for action in capital_actions
     )
     paid_pair_after_forecast = forecast is not None and any(
-        isinstance(action, EdinetCompletedOrdinaryPairReport)
+        isinstance(action, (EdinetCompletedOrdinaryPairReport, EdinetPaidPairCorrectionBarrier))
         and (
             action.effective_date >= forecast.disclosed_at
             or capital_basis.shares_ex_treasury is None
@@ -429,6 +430,8 @@ def build_financial_snapshot(
     )
     if paid_pair_after_forecast:
         forecast_eps = per_forward = None
+        if forecast_ranges is not None:
+            forecast_ranges["per_forward"] = None
     if (
         (
             exchange_on is not None

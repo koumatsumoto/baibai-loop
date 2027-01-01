@@ -16,7 +16,10 @@ from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing
 from tests.helpers.model_generation import materialize_generation
 from tests.helpers.r2_store import MemoryR2Store
 
-from baibai_engine.data_collection.providers.edinet.archive_native import EdinetArchiveL1
+from baibai_engine.data_collection.providers.edinet.archive_native import (
+    EdinetArchiveL1,
+    NativeArchive,
+)
 from baibai_engine.data_collection.providers.edinet.list_native import (
     EdinetListL1,
     NativeListReceipt,
@@ -60,6 +63,7 @@ def compare_paid_pair(
     period_kind="prior",
     price=10.0,
     post_forecast=False,
+    correction=None,
 ):
     report = read_completed_ordinary_pair_report(
         receipt, archive, as_of=as_of, known_at=evaluated_at
@@ -99,9 +103,9 @@ def compare_paid_pair(
         if period_kind == "prior"
         else report.completed_on
         if period_kind in {"same_day", "same_day_incomplete"}
-        else report.completed_on + timedelta(days=1)
+        else report.completed_on + timedelta(days=2 if period_kind == "after_correction" else 1)
     )
-    shares = post if period_kind == "newer" else pre
+    shares = post if period_kind in {"newer", "after_correction"} else pre
     disclosure = pre.measured_on + timedelta(days=1) if period_kind == "prior" else end
     start = end.replace(year=end.year - 1) + timedelta(days=1)
     row = {
@@ -152,28 +156,28 @@ def compare_paid_pair(
         store, tmp_path / "financial-native", by_day=by_day, received_at=evaluated_at
     )
     financial = model_input(store, f.fixed(), as_of=as_of, evaluated_at=evaluated_at)
-    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as snapshot:
 
-        def generated(fixed):
-            return materialize_generation(
-                read_and_generate_models(
-                    generation_id="paid-pair-fixture",
-                    current_master=pinned_jp_listing(
-                        as_of=as_of, tickers=(ticker, control), received_at=evaluated_at
-                    ),
-                    financial_input=financial,
-                    market_snapshot=snapshot,
-                    market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
-                    economic_input=None,
-                    edinet_input=fixed,
-                    as_of=as_of,
-                    evaluation_time=evaluated_at,
-                    ttm_rules=DEFAULT_TTM_RULES,
-                    tickers=(ticker, control),
-                )
+    def generated(fixed, snapshot):
+        return materialize_generation(
+            read_and_generate_models(
+                generation_id="paid-pair-fixture",
+                current_master=pinned_jp_listing(
+                    as_of=as_of, tickers=(ticker, control), received_at=evaluated_at
+                ),
+                financial_input=financial,
+                market_snapshot=snapshot,
+                market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
+                economic_input=None,
+                edinet_input=fixed,
+                as_of=as_of,
+                evaluation_time=evaluated_at,
+                ttm_rules=DEFAULT_TTM_RULES,
+                tickers=(ticker, control),
             )
+        )
 
-        old, new = generated(before), generated(after)
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as snapshot:
+        old, new = generated(before, snapshot), generated(after, snapshot)
     assert [m for m in old.models if (m.subject, m.model_id) != (ticker, "company_financials")] == [
         m for m in new.models if (m.subject, m.model_id) != (ticker, "company_financials")
     ]
@@ -195,7 +199,7 @@ def compare_paid_pair(
     assert new.result("company_financials", ticker).calculation_revision.endswith(
         "-edinet-completed-ordinary-paid-pair-v1"
     )
-    if period_kind == "newer":
+    if period_kind in {"newer", "after_correction"}:
         assert q["earnings_price"]["shares_ex_treasury"] == post.ordinary_shares_ex_treasury
         assert q["earnings_price"]["market_cap_yen"] == p["earnings_price"]["market_cap_yen"]
     else:
@@ -224,6 +228,95 @@ def compare_paid_pair(
         )
         assert row["coordinates"] == []
         assert "financial:indeterminate_treasury_after_capital_action" in row["missing"]
+    if correction is not None:
+        correction_day = (
+            report.completed_on
+            if correction == "same_day"
+            else report.completed_on + timedelta(days=1)
+        )
+        correction_row = {
+            "seqNumber": 2 if correction == "same_day" else 1,
+            "docID": "STEST190",
+            "docTypeCode": "190",
+            "parentDocID": report.doc_id,
+            "secCode": ticker + "0",
+            "edinetCode": report.edinet_code,
+            "legalStatus": "1",
+            "disclosureStatus": "0",
+            "withdrawalStatus": "0",
+            "docInfoEditStatus": "0",
+            "submitDateTime": correction_day.isoformat() + " 15:55",
+        }
+        payload = (
+            json.loads(receipt.decoded().body)
+            if correction == "same_day"
+            else {"metadata": {"resultset": {"count": 0}}, "results": []}
+        )
+        payload["results"].append(correction_row)
+        payload["metadata"]["resultset"]["count"] = len(payload["results"])
+        correction_receipt = NativeListReceipt.from_response(
+            correction_day,
+            EdinetResponse(evaluated_at - timedelta(minutes=3), json.dumps(payload).encode()),
+        )
+        refreshed = NativeListReceipt.from_response(
+            correction_day,
+            EdinetResponse(evaluated_at - timedelta(minutes=1), correction_receipt.decoded().body),
+        )
+        corrected_lists = lists.publish((correction_receipt, refreshed))
+        corrected_input = read_edinet_input(
+            store, retain_edinet_input(store, corrected_lists, admitted, selected_at=evaluated_at)
+        )
+        project_execution_lists(corrected_lists, market)
+        with sealed_sqlite_snapshot(
+            sqlite_path=market, mirror_root=tmp_path / "corrected-lake"
+        ) as snapshot:
+            corrected = generated(corrected_input, snapshot)
+        model = corrected.result("company_financials", ticker)
+        payload = model.payload
+        [barrier] = payload["capital_action_evidence"]
+        assert barrier["description"] == "edinet_paid_pair_correction_unresolved"
+        assert barrier["doc_id"] == report.doc_id
+        assert barrier["correction_doc_id"] == "STEST190"
+        assert barrier["correction_list_receipt_id"] == correction_receipt.receipt_id
+        assert barrier["original_archive_sha256"] == archive.metadata.sha256
+        assert "before_share_register" not in barrier
+        assert "after_reported_allocation" not in barrier
+        assert model.calculation_revision.endswith("-edinet-paid-pair-correction-barrier-v1")
+        assert payload["earnings_price"]["profit_ttm_yen"] == q["earnings_price"]["profit_ttm_yen"]
+        assert payload["earnings_price"]["price_yen"] == q["earnings_price"]["price_yen"]
+        if period_kind in {"newer", "after_correction"}:
+            assert (
+                payload["earnings_price"]["shares_ex_treasury"] == post.ordinary_shares_ex_treasury
+            )
+            assert (
+                payload["earnings_price"]["market_cap_yen"] == q["earnings_price"]["market_cap_yen"]
+            )
+        else:
+            assert payload["earnings_price"]["unavailable_reason"] == (
+                "indeterminate_treasury_after_capital_action"
+            )
+            for key in ("shares_ex_treasury", "market_cap_yen", "earnings_yield"):
+                assert payload["earnings_price"][key] is None
+            for key in ("market_cap", "per_trailing", "pbr", "forecast_eps_yen", "per_forward"):
+                assert payload["financial"][key] is None
+            assert payload["financial"]["earnings_forecast_source"]["reported_eps_yen"] == str(
+                13.4 if post_forecast else 12.0
+            )
+            row = project_discovery_row(
+                ticker,
+                models=tuple(m for m in corrected.models if m.subject == ticker),
+                metadata=corrected,
+            )
+            assert row["coordinates"] == []
+            assert "financial:indeterminate_treasury_after_capital_action" in row["missing"]
+        assert (
+            corrected.result("company_financials", control).payload["earnings_price"]
+            == (new.result("company_financials", control).payload["earnings_price"])
+        )
+        assert corrected.result("company_growth", ticker) == new.result("company_growth", ticker)
+        assert corrected.result("technical_analysis", ticker) == new.result(
+            "technical_analysis", ticker
+        )
     return old, new
 
 
@@ -254,11 +347,39 @@ def test_paid_pair_reaches_generation_without_inventing_current_capital(
 
 
 @pytest.mark.parametrize(
+    ("correction", "period_kind", "post_forecast"),
+    [
+        ("next_day", "prior", False),
+        ("next_day", "prior", True),
+        ("same_day", "prior", True),
+        ("next_day", "after_correction", False),
+    ],
+)
+def test_corrected_paid_pair_is_uncertainty_not_restored_old_capital(
+    tmp_path, correction, period_kind, post_forecast
+):
+    receipt, archive = _inputs()
+    as_of = date(2026, 12, 2) if period_kind == "after_correction" else date(2026, 12, 1)
+    compare_paid_pair(
+        tmp_path,
+        receipt,
+        archive,
+        as_of=as_of,
+        evaluated_at=datetime.combine(as_of, datetime.min.time(), tzinfo=UTC) + timedelta(hours=8),
+        price_day=as_of,
+        period_kind=period_kind,
+        post_forecast=post_forecast,
+        correction=correction,
+    )
+
+
+@pytest.mark.parametrize(
     "problem",
     [
         "historical_asof",
         "known_correction",
         "known_withdrawal",
+        "late_original_archive",
         "missing_archive",
         "different_selected_receipt",
         "non_target",
@@ -272,15 +393,21 @@ def test_paid_pair_binding_rejects_unproved_source_before_archive_read(tmp_path,
     lists = list_owner.publish((receipt,))
     owner = EdinetArchiveL1(store, tmp_path / "archives")
     archives = owner.initialize()
+    cutoff = datetime(2026, 12, 1, 8, tzinfo=UTC)
+    if problem == "late_original_archive":
+        archive = NativeArchive.from_response(
+            archive.metadata.doc_id,
+            1,
+            EdinetResponse(cutoff - timedelta(minutes=2), archive.content),
+        )
     if problem != "missing_archive":
         archives = owner.publish((archive,))
-    cutoff = datetime(2026, 12, 1, 8, tzinfo=UTC)
     as_of = date(2026, 11, 30) if problem == "historical_asof" else date(2026, 12, 1)
-    if problem in {"known_correction", "known_withdrawal"}:
+    if problem in {"known_correction", "known_withdrawal", "late_original_archive"}:
         correction = NativeListReceipt.from_response(
             as_of,
             EdinetResponse(
-                cutoff - timedelta(minutes=1),
+                cutoff - timedelta(minutes=3 if problem == "late_original_archive" else 1),
                 json.dumps(
                     {
                         "metadata": {"resultset": {"count": 1}},
@@ -291,6 +418,11 @@ def test_paid_pair_binding_rejects_unproved_source_before_archive_read(tmp_path,
                                 "docTypeCode": "190",
                                 "parentDocID": archive.metadata.doc_id,
                                 "secCode": "12340",
+                                **(
+                                    {"edinetCode": "E12345"}
+                                    if problem == "late_original_archive"
+                                    else {}
+                                ),
                                 "legalStatus": "1",
                                 "disclosureStatus": "0",
                                 "withdrawalStatus": "1" if problem == "known_withdrawal" else "0",
@@ -302,7 +434,16 @@ def test_paid_pair_binding_rejects_unproved_source_before_archive_read(tmp_path,
                 ).encode(),
             ),
         )
-        lists = list_owner.publish((correction,))
+        if problem == "late_original_archive":
+            # A later refresh is selected, but the archive is later than the
+            # first retained observation and was never eligible before it.
+            refreshed = NativeListReceipt.from_response(
+                as_of,
+                EdinetResponse(cutoff - timedelta(minutes=1), correction.decoded().body),
+            )
+            lists = list_owner.publish((correction, refreshed))
+        else:
+            lists = list_owner.publish((correction,))
     fixed = read_edinet_input(
         store, retain_edinet_input(store, lists, archives, selected_at=cutoff)
     )

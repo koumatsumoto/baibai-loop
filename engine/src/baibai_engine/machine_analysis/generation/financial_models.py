@@ -48,6 +48,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparison_mo
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetCompletedOrdinaryPairReport,
     EdinetMetricRecord,
+    EdinetPaidPairCorrectionBarrier,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     FinancialDocumentsAt,
@@ -170,6 +171,11 @@ def generate_financial_and_price_models(
         payload = (
             {**action.model_dump(mode="json"), "description": "completed_edinet_ordinary_paid_pair"}
             if isinstance(action, EdinetCompletedOrdinaryPairReport)
+            else {
+                **action.model_dump(mode="json"),
+                "description": "edinet_paid_pair_correction_unresolved",
+            }
+            if isinstance(action, EdinetPaidPairCorrectionBarrier)
             else asdict(action)
         )
         if (
@@ -253,6 +259,14 @@ def generate_financial_and_price_models(
                 "-edinet-completed-ordinary-paid-pair-v1"
                 if any(
                     isinstance(action, EdinetCompletedOrdinaryPairReport)
+                    for action in capital_actions
+                )
+                else ""
+            )
+            + (
+                "-edinet-paid-pair-correction-barrier-v1"
+                if any(
+                    isinstance(action, EdinetPaidPairCorrectionBarrier)
                     for action in capital_actions
                 )
                 else ""

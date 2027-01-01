@@ -30,6 +30,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_models import
     EdinetCompletedOrdinaryPairReport,
     EdinetMetricRecord,
     EdinetOrdinaryShareBasis,
+    EdinetPaidPairCorrectionBarrier,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     accounting_period_identity,
@@ -532,7 +533,9 @@ class _CapitalActionUnits:
 
     def supersedes(self, period_end: date | None, issued_on_model_basis: float | None) -> bool:
         effective = self.source.effective_date
-        if isinstance(self.source, EdinetCompletedOrdinaryPairReport):
+        if isinstance(
+            self.source, (EdinetCompletedOrdinaryPairReport, EdinetPaidPairCorrectionBarrier)
+        ):
             return period_end is None or effective >= period_end
         if not isinstance(self.source, CapitalAction) or period_end != effective:
             return period_end is None or effective > period_end
@@ -656,7 +659,9 @@ def _resolve_capital_basis(
         for action in capital_actions
         if action.supersedes(basis_end, issued)
         or (
-            isinstance(action.source, EdinetCompletedOrdinaryPairReport)
+            isinstance(
+                action.source, (EdinetCompletedOrdinaryPairReport, EdinetPaidPairCorrectionBarrier)
+            )
             and (
                 treasury_row is None
                 or treasury_row.period_end is None
@@ -751,6 +756,18 @@ def _resolve_capital_basis(
                     "method": "edinet_completed_ordinary_paid_pair_dated_not_current",
                     **paid_pairs[0].model_dump(mode="json"),
                 }
+        correction_barriers = [
+            a
+            for a in later_actions
+            if isinstance(a, EdinetPaidPairCorrectionBarrier) and a.effective_date == latest_day
+        ]
+        if correction_barriers:
+            source = {
+                "method": "edinet_paid_pair_correction_unresolved",
+                "correction_evidence": [
+                    barrier.model_dump(mode="json") for barrier in correction_barriers
+                ],
+            }
         if (
             len(totals) > 1
             or len({a.after_reported_allocation.treasury_shares for a in paid_pairs}) > 1
