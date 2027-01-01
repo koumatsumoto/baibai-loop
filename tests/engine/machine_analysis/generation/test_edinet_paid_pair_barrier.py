@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -189,7 +190,8 @@ def compare_paid_pair(
                     as_of=as_of, tickers=(ticker, control), received_at=evaluated_at
                 ),
                 financial_input=financial,
-                market_snapshot=snapshot,
+                # Test receipts have a fixed clock independent of the CI wall time.
+                market_snapshot=replace(snapshot, sealed_at=evaluated_at),
                 market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
                 economic_input=None,
                 edinet_input=fixed,
