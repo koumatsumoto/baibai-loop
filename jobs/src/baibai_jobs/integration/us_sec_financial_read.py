@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
@@ -94,10 +94,19 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v56"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v57"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
+
+
+@dataclass(frozen=True, slots=True)
+class _IdentityPeriodUpdates:
+    """Only negative current-period evidence from a different identity receipt."""
+
+    latest_ordinary_end: date | None
+    quarter_amendments: frozenset[tuple[datetime, date]]
+    amended_annual_ends: frozenset[date]
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:
@@ -284,6 +293,7 @@ def _read_native_periods(
     submissions: SecEdgarReceipt,
     *,
     cutoff: datetime,
+    identity_updates: _IdentityPeriodUpdates | None = None,
 ) -> (
     tuple[
         SecFiscalSelection,
@@ -297,6 +307,11 @@ def _read_native_periods(
     if refs.companyfacts is None:
         return None
     filings = read_sec_financial_filings(submissions, cutoff=cutoff)
+    quarter_amendments = filings.quarter_amendments
+    amended_annual_ends = filings.amended_annual_ends
+    if identity_updates is not None:
+        quarter_amendments |= identity_updates.quarter_amendments
+        amended_annual_ends |= identity_updates.amended_annual_ends
     # Submissions selects what to open. The public index still independently verifies
     # each selected end; a failed current filing or baseline must never fall back.
     native = {
@@ -317,13 +332,17 @@ def _read_native_periods(
         if any(
             row.form in {"10-Q", "10-K"} and row.report_end > current.report_end
             for row in filings.periodic.values()
+        ) or (
+            identity_updates is not None
+            and identity_updates.latest_ordinary_end is not None
+            and identity_updates.latest_ordinary_end > current.report_end
         ):
             return "periodic_source_missing"
         # Submissions can advance one capture before the new index/CompanyFacts.
         # An old accession cannot establish the current facts for the same quarter.
         if any(
             end == current.report_end and accepted > current.accepted_at
-            for accepted, end in filings.quarter_amendments
+            for accepted, end in quarter_amendments
         ):
             return "periodic_source_missing"
         if current.form == "10-Q/A":
@@ -357,7 +376,7 @@ def _read_native_periods(
         raise
     prior_source = native[selected[1]] if len(selected) == 2 else None
     return (
-        (result, current, prior_source, filings.amended_annual_ends)
+        (result, current, prior_source, amended_annual_ends)
         if result is not None
         else pending
     )
@@ -568,6 +587,7 @@ def _read_fixed(
             return cik, None  # A missing issuer identity does not invalidate the other originals.
 
     industries: dict[str, SecIssuerIndustry | None] = {}
+    identity_updates: dict[str, _IdentityPeriodUpdates] = {}
     reusable: dict[str, SecEdgarReceipt] = {}
     remaining = _MAX_REUSED_SUBMISSIONS_BYTES
     retained: list[tuple[int, int, str]] = []
@@ -578,11 +598,24 @@ def _read_fixed(
         ref = identity_receipts[cik]
         financial = by_cik[cik].submissions
         # Receipt IDs sign the clock's ISO representation; equal instants can sign differently.
-        if (
-            ref.size <= _MAX_REUSED_SUBMISSIONS_BYTES
-            and financial is not None
-            and ref.model_dump_json() == financial.model_dump_json()
-        ):
+        same_receipt = (
+            financial is not None and ref.model_dump_json() == financial.model_dump_json()
+        )
+        if not same_receipt:
+            filings = read_sec_financial_filings(receipt, cutoff=cutoff)
+            identity_updates[cik] = _IdentityPeriodUpdates(
+                max(
+                    (
+                        row.report_end
+                        for row in filings.periodic.values()
+                        if row.form in {"10-Q", "10-K"}
+                    ),
+                    default=None,
+                ),
+                filings.quarter_amendments,
+                filings.amended_annual_ends,
+            )
+        if ref.size <= _MAX_REUSED_SUBMISSIONS_BYTES and same_receipt:
             reusable[cik] = receipt
             remaining -= ref.size
             heappush_max(retained, (ref.size, position, cik))
@@ -636,7 +669,14 @@ def _read_fixed(
             except (OSError, ValueError, LakePublishError):
                 return None, {}, {}
         try:
-            native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
+            native = _read_native_periods(
+                read_json,
+                body,
+                refs,
+                recent,
+                cutoff=cutoff,
+                identity_updates=identity_updates.get(cik),
+            )
         except (OSError, ValueError, LakePublishError):
             return None, {}, {}
         if native is None:

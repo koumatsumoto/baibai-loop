@@ -610,7 +610,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v56"
+    assert result.reference == bundle + ":recipe:native-fiscal-v57"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -652,7 +652,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v56"
+    assert result.reference == bundle + ":recipe:native-fiscal-v57"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1585,7 +1585,9 @@ def test_sec_quarterly_recovery_does_not_require_cumulative_operating_income(
         assert projection.discovery.growth.matched_paths == ("operating_recovery",)
 
 
-def _observe_amendment(store, report_end, *, received_at, form="10-K/A", document="amendment.htm"):
+def _observe_amendment(
+    store, report_end, *, received_at, form="10-K/A", document="amendment.htm", identity_only=False
+):
     """Only the changed native Submissions receipt exists; neither new index nor cover was read."""
     saved = read_sec_intake_current(store)
     checkpoint = saved.checkpoint
@@ -1608,15 +1610,27 @@ def _observe_amendment(store, report_end, *, received_at, form="10-K/A", documen
         clock=lambda: received_at,
     )
     assert accession not in refs.filings
-    advanced = refs.model_copy(update={"submissions": _save_sec_original(store, captured)})
-    updated = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, sec._CIK: advanced}})
+    ref = _save_sec_original(store, captured)
+    if identity_only:
+        identity = checkpoint.identity
+        assert identity is not None
+        advanced_identity = identity.model_copy(
+            update={"submissions": {**identity.submissions, sec._CIK: ref}}
+        )
+        updated = checkpoint.model_copy(update={"identity": advanced_identity})
+    else:
+        advanced = refs.model_copy(update={"submissions": ref})
+        updated = checkpoint.model_copy(
+            update={"issuers": {**checkpoint.issuers, sec._CIK: advanced}}
+        )
     write_sec_intake_current(store, updated, previous=saved)
 
 
 @pytest.mark.parametrize("document", ["amendment.htm", ""], ids=["named", "unnamed"])
 @pytest.mark.parametrize("current", [True, False], ids=["current-quarter", "older-quarter"])
+@pytest.mark.parametrize("identity_only", [False, True], ids=["finance", "identity"])
 def test_unindexed_quarter_amendment_does_not_reissue_disputed_current_facts(
-    target, originals, current, document
+    target, originals, current, document, identity_only
 ):
     store, period, _, cutoff = originals
     before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
@@ -1624,7 +1638,19 @@ def test_unindexed_quarter_amendment_does_not_reissue_disputed_current_facts(
     assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
     observed_at = cutoff + timedelta(minutes=1)
     amended = period.report_end if current else date(2026, 6, 30)
-    _observe_amendment(store, amended, received_at=observed_at, form="10-Q/A", document=document)
+    _observe_amendment(
+        store,
+        amended,
+        received_at=observed_at,
+        form="10-Q/A",
+        document=document,
+        identity_only=identity_only,
+    )
+    if identity_only:
+        early = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+        assert early is not None
+        assert early.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
+        assert early.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
     after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None
     assert after.reference != before.reference
@@ -1713,8 +1739,9 @@ def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invali
     ("amended_end", "ttm_expected"),
     [(date(2025, 12, 31), None), (date(2024, 12, 31), 140)],
 )
+@pytest.mark.parametrize("identity_only", [False, True], ids=["finance", "identity"])
 def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
-    target, originals, amended_end, ttm_expected
+    target, originals, amended_end, ttm_expected, identity_only
 ):
     store, period, _, cutoff = originals
     before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
@@ -1723,7 +1750,17 @@ def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
     assert old.annual.amount_usd == 140
 
     observed_at = cutoff + timedelta(minutes=1)
-    _observe_amendment(store, amended_end, received_at=observed_at)
+    _observe_amendment(store, amended_end, received_at=observed_at, identity_only=identity_only)
+    if identity_only:
+        early = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+        assert early is not None
+        assert early.sec.by_issuer[sec._CIK].periodic == before.sec.by_issuer[sec._CIK].periodic
+        early_stock = early.operands_by_instrument["us:alpaca:class-c"]
+        assert (early_stock.equity, early_stock.annual, early_stock.available_at) == (
+            old.equity,
+            old.annual,
+            old.available_at,
+        )
     after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None
     issuer = after.sec.by_issuer[sec._CIK]
@@ -1742,7 +1779,8 @@ def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
     output = after.operands_by_instrument["us:alpaca:class-c"]
     assert output.common_stock is old.common_stock is True
     assert output.equity == old.equity
-    assert output.available_at == observed_at
+    # A different identity receipt cannot retime these unchanged positive observations.
+    assert output.available_at == (old.available_at if identity_only else observed_at)
     actual_ttm = None if output.annual is None else output.annual.amount_usd
     assert actual_ttm == ttm_expected
 
@@ -1899,7 +1937,10 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     assert (current.preceding_annual_cash is not None) is retained_after
 
 
-def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(target, originals):
+@pytest.mark.parametrize("identity_only", [False, True], ids=["finance", "identity"])
+def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(
+    target, originals, identity_only
+):
     store, quarter, _, cutoff = originals
     saved = read_sec_intake_current(store)
     refs = saved.checkpoint.issuers[sec._CIK]
@@ -1917,7 +1958,18 @@ def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(targ
     assert isinstance(before.sec.by_issuer[sec._CIK].periodic, tuple)
 
     observed_at = cutoff + timedelta(minutes=1)
-    _observe_amendment(store, date(2025, 12, 31), received_at=observed_at)
+    _observe_amendment(
+        store, date(2025, 12, 31), received_at=observed_at, identity_only=identity_only
+    )
+    if identity_only:
+        early = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+        assert early is not None
+        prior = before.sec.by_issuer[sec._CIK]
+        early_issuer = early.sec.by_issuer[sec._CIK]
+        assert early_issuer.periodic_accession == prior.periodic_accession
+        assert early_issuer.periodic_period_end == prior.periodic_period_end
+        assert early_issuer.periodic == prior.periodic
+        assert early.operands_by_instrument == before.operands_by_instrument
     after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None  # A deliberate unavailable year must replace the saved original.
     issuer = after.sec.by_issuer[sec._CIK]
@@ -2145,7 +2197,9 @@ def test_unused_historical_index_does_not_block_current_financials(
     assert not any(key.endswith(older.body_sha256) for key in opened)
 
 
-@pytest.mark.parametrize("arrival", ["missing", "late", "ambiguous_missing", "ready"])
+@pytest.mark.parametrize(
+    "arrival", ["missing", "late", "ambiguous_missing", "ready", "identity_missing"]
+)
 def test_newer_regular_quarter_without_public_index_does_not_reissue_older_growth(
     target, originals, arrival
 ):
@@ -2254,7 +2308,7 @@ def test_newer_regular_quarter_without_public_index_does_not_reissue_older_growt
     cover_body = reader._body(store, front_page)
     write_sec_original(store, old_cover, cover_body)
     new_filing = refs.filings[newer]
-    if arrival in {"missing", "ambiguous_missing"}:
+    if arrival in {"missing", "ambiguous_missing", "identity_missing"}:
         new_filing = new_filing.model_copy(update={"index": None})
     elif arrival == "late":
         new_index = new_index.model_copy(update={"received_at": cutoff + timedelta(seconds=1)})
@@ -2264,8 +2318,30 @@ def test_newer_regular_quarter_without_public_index_does_not_reissue_older_growt
         older: SecFilingReceipts(index=old_index, cover=old_cover),
         newer: new_filing,
     }
+    financial_submission = submission
+    if arrival == "identity_missing":
+        # Only the different identity receipt knows the newer quarter. Finance
+        # still carries the old quarter and annual comparison with usable indices.
+        fields = native["filings"]["recent"]
+        position = fields["accessionNumber"].index(newer)
+        old_financial = {
+            **native,
+            "filings": {
+                **native["filings"],
+                "recent": {
+                    key: [value for i, value in enumerate(column) if i != position]
+                    for key, column in fields.items()
+                },
+            },
+        }
+        financial_submission = _save_sec_original(
+            store,
+            replace(recent, body=json.dumps(old_financial).encode(), attempt_id=UUID(int=942)),
+        )
     amended = refs.model_copy(
-        update={"submissions": submission, "companyfacts": companyfacts, "filings": filings}
+        update={
+            "submissions": financial_submission, "companyfacts": companyfacts, "filings": filings
+        }
     )
     write_sec_intake_current(
         store,
@@ -2353,18 +2429,30 @@ def test_older_late_regular_submission_without_index_keeps_the_current_quarter(
     assert new == replace(old, reference=new.reference, available_at=observed_at)
 
 
-def test_newer_regular_annual_without_index_does_not_reissue_current_quarter(target, originals):
+@pytest.mark.parametrize("identity_only", [False, True], ids=["finance", "identity"])
+def test_newer_regular_annual_without_index_does_not_reissue_current_quarter(
+    target, originals, identity_only
+):
     store, period, _, cutoff = originals
     before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert before is not None
     assert before.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
     observed_at = datetime(2027, 2, 1, 21, tzinfo=UTC)
     _observe_amendment(
-        store, date(2026, 12, 31), received_at=observed_at, form="10-K", document="newer-10k.htm"
+        store,
+        date(2026, 12, 31),
+        received_at=observed_at,
+        form="10-K",
+        document="newer-10k.htm",
+        identity_only=identity_only,
     )
-    # The later Submissions wasn't available at the earlier fixed cutoff.
+    # The later Submissions was not available at the earlier fixed cutoff.
     early = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
-    assert early is None
+    if identity_only:
+        assert early is not None
+        assert early.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
+    else:
+        assert early is None
     after = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
     assert after is not None
     issuer = after.sec.by_issuer[sec._CIK]
@@ -2472,7 +2560,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v56"
+    assert after.reference == bundle + ":recipe:native-fiscal-v57"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2604,7 +2692,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v56")
+    assert result.reference.endswith(":recipe:native-fiscal-v57")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
