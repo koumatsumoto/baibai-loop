@@ -138,6 +138,8 @@ def _financial_input(
         for tag, values in (
             ("PaymentsToAcquireOtherProductiveAssets", (7, 5)),
             ("PaymentsToDevelopSoftware", (2, 1)),
+            ("PaymentsForSoftware", (171, 164)),
+            ("PaymentsToAcquireEquipmentOnLease", (4095, 5303)),
             ("ShareBasedCompensation", supplemental_sbc),
             ("FinanceLeasePrincipalPayments", (4, 3)),
             ("PaymentsOfDividendsMinorityInterest", (5, 6)),
@@ -229,6 +231,8 @@ def _financial_input(
             "other_productive_assets_cash_paid": (101, 201),
             "share_based_compensation_non_cash": (21, 23),
             "software_development_cash_paid": (2, 1),
+            "software_cash_paid": (367, 364),
+            "lease_equipment_acquisition_cash_paid": (7493, 5419),
             "finance_lease_principal_paid": (1, 2),
             "noncontrolling_dividends_cash_paid": (7, 8),
             "preferred_dividends_cash_paid": (9, 10),
@@ -689,6 +693,13 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     )
     for metric, tag, current, prior in (
         ("productive_assets_cash_paid", "PaymentsToAcquireProductiveAssets", "24", "9"),
+        ("software_cash_paid", "PaymentsForSoftware", "171", "164"),
+        (
+            "lease_equipment_acquisition_cash_paid",
+            "PaymentsToAcquireEquipmentOnLease",
+            "4095",
+            "5303",
+        ),
         ("finance_lease_principal_paid", "FinanceLeasePrincipalPayments", "4", "3"),
         ("noncontrolling_dividends_cash_paid", "PaymentsOfDividendsMinorityInterest", "5", "6"),
         (
@@ -1515,6 +1526,8 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
         assert {row["metric"] for row in supplemental["rows"]} == {
             "other_productive_assets_cash_paid",
             "software_development_cash_paid",
+            "software_cash_paid",
+            "lease_equipment_acquisition_cash_paid",
             "share_based_compensation_non_cash",
             "finance_lease_principal_paid",
             "noncontrolling_dividends_cash_paid",
@@ -1760,6 +1773,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     assert list(latest_rows) == [
         "other_productive_assets_cash_paid",
         "software_development_cash_paid",
+        "software_cash_paid",
+        "lease_equipment_acquisition_cash_paid",
         "share_based_compensation_non_cash",
         "finance_lease_principal_paid",
         "noncontrolling_dividends_cash_paid",
@@ -1776,6 +1791,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     for metric, pair in {
         "other_productive_assets_cash_paid": (7, 5),
         "software_development_cash_paid": (2, 1),
+        "software_cash_paid": (171, 164),
+        "lease_equipment_acquisition_cash_paid": (4095, 5303),
         "share_based_compensation_non_cash": latest_sbc,
         "finance_lease_principal_paid": (4, 3),
         "noncontrolling_dividends_cash_paid": (5, 6),
@@ -1823,6 +1840,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "productive_assets_cash_paid": "24",
         "other_productive_assets_cash_paid": "101",
         "software_development_cash_paid": "2",
+        "software_cash_paid": "367",
+        "lease_equipment_acquisition_cash_paid": "7493",
         "share_based_compensation_non_cash": "21",
         "finance_lease_principal_paid": "1",
         "noncontrolling_dividends_cash_paid": "7",

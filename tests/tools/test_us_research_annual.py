@@ -120,6 +120,13 @@ def test_annual_sec_cli_compares_same_filing_full_years_and_never_produces_q4(
             (),
         ),
         ("PaymentsToDevelopSoftware", "software_development_cash_paid", (77, 66), ()),
+        ("PaymentsForSoftware", "software_cash_paid", (367000000, 364000000), ()),
+        (
+            "PaymentsToAcquireEquipmentOnLease",
+            "lease_equipment_acquisition_cash_paid",
+            (749300000, 541900000),
+            (),
+        ),
         ("ShareBasedCompensation", "share_based_compensation_non_cash", (77, 66), ()),
         # NGVC and CBT exact reported FY2026/2025 USD amounts, reduced synthetic receipts.
         (
@@ -245,7 +252,11 @@ def test_supplemental_issuer_facts_are_original_amounts_without_growth_projectio
         f"USD {prior_amount:,}; `us-gaap:{tag}`; `{path}/1`" in report
     )
     assert f"{metric} (annual):" not in report
-    if tag == "PaymentsToDevelopSoftware":
+    if tag in (
+        "PaymentsToDevelopSoftware",
+        "PaymentsForSoftware",
+        "PaymentsToAcquireEquipmentOnLease",
+    ):
         assert "ppe_cash_paid (annual, current)" in report
         assert "ppe_cash_paid (annual):" not in report
     assert "FCF" not in report

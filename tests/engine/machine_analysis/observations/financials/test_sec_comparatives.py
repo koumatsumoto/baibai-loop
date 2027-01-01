@@ -50,6 +50,8 @@ _PPE = "PaymentsToAcquirePropertyPlantAndEquipment"
 _PRODUCTIVE_ASSETS = "PaymentsToAcquireProductiveAssets"
 _OTHER_ASSETS = "PaymentsToAcquireOtherProductiveAssets"
 _SOFTWARE = "PaymentsToDevelopSoftware"
+_SOFTWARE_CASH = "PaymentsForSoftware"
+_LEASE_EQUIPMENT = "PaymentsToAcquireEquipmentOnLease"
 _SBC = "ShareBasedCompensation"
 _FINANCE_LEASE_PRINCIPAL = "FinanceLeasePrincipalPayments"
 _NCI_DIVIDENDS = "PaymentsOfDividendsMinorityInterest"
@@ -168,6 +170,8 @@ def test_exact_scope_and_sign_ignore_filing_fy_label_and_row_order(reverse):
         ("productive_assets_cash_paid", _PRODUCTIVE_ASSETS),
         ("other_productive_assets_cash_paid", _OTHER_ASSETS),
         ("software_development_cash_paid", _SOFTWARE),
+        ("software_cash_paid", _SOFTWARE_CASH),
+        ("lease_equipment_acquisition_cash_paid", _LEASE_EQUIPMENT),
         ("share_based_compensation_non_cash", _SBC),
         ("finance_lease_principal_paid", _FINANCE_LEASE_PRINCIPAL),
         ("noncontrolling_dividends_cash_paid", _NCI_DIVIDENDS),
@@ -272,6 +276,8 @@ def test_productive_assets_are_not_ppe_or_sum_of_payment_components(components):
     if components:
         raw[_OTHER_ASSETS] = [_fact(_YTD, 3), _fact(_PRIOR_YTD, 4)]
         raw[_SOFTWARE] = [_fact(_YTD, 2), _fact(_PRIOR_YTD, 2)]
+        raw[_SOFTWARE_CASH] = [_fact(_YTD, 6), _fact(_PRIOR_YTD, 4)]
+        raw[_LEASE_EQUIPMENT] = [_fact(_YTD, 8), _fact(_PRIOR_YTD, 7)]
     else:
         del raw[_PPE]
     comparisons = _observe(_capture(raw))
@@ -282,10 +288,14 @@ def test_productive_assets_are_not_ppe_or_sum_of_payment_components(components):
         assert rows["ppe_cash_paid"].current.amount == 15
         assert rows["other_productive_assets_cash_paid"].current.amount == 3
         assert rows["software_development_cash_paid"].current.amount == 2
+        assert rows["software_cash_paid"].current.amount == 6
+        assert rows["lease_equipment_acquisition_cash_paid"].current.amount == 8
     else:
         assert rows["ppe_cash_paid"].current == "unmapped_concept_or_unit"
         assert "other_productive_assets_cash_paid" not in rows
         assert "software_development_cash_paid" not in rows
+        assert "software_cash_paid" not in rows
+        assert "lease_equipment_acquisition_cash_paid" not in rows
     assert (
         rows["operating_cash_flow"].current.amount,
         rows["operating_cash_flow"].prior.amount,
@@ -294,6 +304,9 @@ def test_productive_assets_are_not_ppe_or_sum_of_payment_components(components):
     del raw[_CFO]
     without_cash = _by_metric(_observe(_capture(raw)))
     assert without_cash["productive_assets_cash_paid"].current.amount == 20
+    if components:
+        assert without_cash["software_cash_paid"].current.amount == 6
+        assert without_cash["lease_equipment_acquisition_cash_paid"].current.amount == 8
     assert without_cash["operating_cash_flow"].current == "unmapped_concept_or_unit"
 
 
