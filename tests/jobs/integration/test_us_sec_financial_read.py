@@ -378,10 +378,24 @@ def test_native_filing_and_cover_are_replayed_only_at_their_actual_clocks(target
     assert stock.annual.amount_usd == 140
 
 
+@pytest.mark.parametrize("same_receipt", [False, True], ids=["distinct-source", "same-source"])
 def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_gets_operands(
-    target, originals, monkeypatch
+    target, originals, monkeypatch, same_receipt
 ):
     store, _, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    identity = saved.checkpoint.identity
+    finance = saved.checkpoint.issuers[sec._CIK].submissions
+    assert identity is not None and finance is not None
+    if same_receipt:
+        identity = identity.model_copy(
+            update={"submissions": {**identity.submissions, sec._CIK: finance}}
+        )
+        write_sec_intake_current(
+            store, saved.checkpoint.model_copy(update={"identity": identity}), previous=saved
+        )
+    expected_receipts = {identity.submissions[sec._CIK].receipt_id, finance.receipt_id}
+    assert len(expected_receipts) == (1 if same_receipt else 2)
     parsed = Mock(wraps=sec_edgar._admitted_recent_submissions)
     monkeypatch.setattr(sec_edgar, "_admitted_recent_submissions", parsed)
     parse = Mock(wraps=sec_filing_cover._parse_xhtml)
@@ -391,7 +405,10 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     assert set(result.sec.by_instrument) == {"us:alpaca:class-a", "us:alpaca:class-c"}
     assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
     assert result.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
-    assert parse.call_count == parsed.call_count == 1
+    assert parse.call_count == 1
+    # Each distinct admitted Submissions edition is parsed once per issuer, not per class.
+    assert parsed.call_count == len(expected_receipts)
+    assert {call.args[0].receipt_id for call in parsed.call_args_list} == expected_receipts
 
 
 @pytest.mark.parametrize("quarter_operating_subtotal", [True])
@@ -2340,7 +2357,9 @@ def test_newer_regular_quarter_without_public_index_does_not_reissue_older_growt
         )
     amended = refs.model_copy(
         update={
-            "submissions": financial_submission, "companyfacts": companyfacts, "filings": filings
+            "submissions": financial_submission,
+            "companyfacts": companyfacts,
+            "filings": filings,
         }
     )
     write_sec_intake_current(

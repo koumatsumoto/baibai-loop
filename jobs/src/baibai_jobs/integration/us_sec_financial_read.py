@@ -375,11 +375,7 @@ def _read_native_periods(
             return pending  # A failed original reopen keeps its existing incomplete-replay marker.
         raise
     prior_source = native[selected[1]] if len(selected) == 2 else None
-    return (
-        (result, current, prior_source, amended_annual_ends)
-        if result is not None
-        else pending
-    )
+    return (result, current, prior_source, amended_annual_ends) if result is not None else pending
 
 
 def _read_selected_periods(
