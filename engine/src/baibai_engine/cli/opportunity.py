@@ -399,7 +399,7 @@ def _retained_edinet_capital_action(args: argparse.Namespace) -> dict[str, objec
     sources = _read_edinet_report_sources(
         args.list_body, args.list_receipt, args.archive, args.archive_metadata
     )
-    return edinet_capital_action_report.read_completed_ordinary_pair_report(
+    return edinet_capital_action_report.read_completed_ordinary_capital_report(
         *sources, as_of=args.as_of, known_at=args.known_at
     ).model_dump(mode="json")
 

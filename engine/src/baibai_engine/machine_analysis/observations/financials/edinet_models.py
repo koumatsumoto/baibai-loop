@@ -368,7 +368,7 @@ class ReportedOrdinaryShareCounts(BaseModel):
     voting_units: int
 
 
-class EdinetCompletedOrdinaryPairReport(BaseModel):
+class EdinetCompletedOrdinaryCapitalReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ticker: str
@@ -385,14 +385,6 @@ class EdinetCompletedOrdinaryPairReport(BaseModel):
     as_of: date
     known_at: AwareDatetime
     completed_on: date
-    before_share_register: ReportedOrdinaryShareCounts
-    after_reported_allocation: ReportedOrdinaryShareCounts
-    issued_share_increase: int
-    disposed_treasury_shares: int
-    voting_unit_size: int
-    read_semantics: Literal["explicit_original_dated_share_pair_not_latest"] = (
-        "explicit_original_dated_share_pair_not_latest"
-    )
 
     @property
     def effective_date(self) -> date:
@@ -405,6 +397,31 @@ class EdinetCompletedOrdinaryPairReport(BaseModel):
             or self.archive_received_at.astimezone(JST).date() > as_of
             or self.list_received_at.astimezone(JST).date() > as_of
         )
+
+
+class EdinetCompletedOrdinaryPairReport(EdinetCompletedOrdinaryCapitalReport):
+    before_share_register: ReportedOrdinaryShareCounts
+    after_reported_allocation: ReportedOrdinaryShareCounts
+    issued_share_increase: int
+    disposed_treasury_shares: int
+    voting_unit_size: int
+    read_semantics: Literal["explicit_original_dated_share_pair_not_latest"] = (
+        "explicit_original_dated_share_pair_not_latest"
+    )
+
+
+class EdinetCompletedOrdinaryIssueTotalReport(EdinetCompletedOrdinaryCapitalReport):
+    """Reported filing-day gross ordinary shares, without treasury evidence."""
+
+    issued_shares: Annotated[int, Field(gt=0)]
+    read_semantics: Literal["explicit_original_dated_gross_not_current_net"] = (
+        "explicit_original_dated_gross_not_current_net"
+    )
+
+
+type EdinetCompletedOrdinaryReport = (
+    EdinetCompletedOrdinaryPairReport | EdinetCompletedOrdinaryIssueTotalReport
+)
 
 
 class EdinetPaidPairCorrectionBarrier(BaseModel):

@@ -27,6 +27,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EDINET_POST_PERIOD_ISSUE_ELEMENT,
+    EdinetCompletedOrdinaryIssueTotalReport,
     EdinetCompletedOrdinaryPairReport,
     EdinetMetricRecord,
     EdinetOrdinaryShareBasis,
@@ -537,7 +538,10 @@ class _CapitalActionUnits:
             self.source, (EdinetCompletedOrdinaryPairReport, EdinetPaidPairCorrectionBarrier)
         ):
             return period_end is None or effective >= period_end
-        if not isinstance(self.source, CapitalAction) or period_end != effective:
+        if (
+            not isinstance(self.source, (CapitalAction, EdinetCompletedOrdinaryIssueTotalReport))
+            or period_end != effective
+        ):
             return period_end is None or effective > period_end
         if issued_on_model_basis is None or self.factor_to_effective_units is None:
             return True
@@ -611,7 +615,7 @@ def _capital_action_units(
         _CapitalActionUnits(
             action,
             None
-            if not isinstance(action, CapitalAction)
+            if not isinstance(action, (CapitalAction, EdinetCompletedOrdinaryIssueTotalReport))
             else cumulative_share_unit_factor_after(
                 adjustment_events, action.effective_date, as_of
             ),
@@ -674,7 +678,8 @@ def _resolve_capital_basis(
         totals = {
             a.issued_shares
             for a in later_actions
-            if isinstance(a, CapitalAction) and a.effective_date == latest_day
+            if isinstance(a, (CapitalAction, EdinetCompletedOrdinaryIssueTotalReport))
+            and a.effective_date == latest_day
         }
         issues = [a for a in later_actions if isinstance(a, EdinetCompletedOrdinaryIssueAction)]
         source: dict[str, JsonValue] | None = None
@@ -744,6 +749,17 @@ def _resolve_capital_basis(
                 source["shares_ex_treasury_estimate_if_unchanged"] = (
                     issue.filing_date_ordinary_shares - issue.period_end_treasury_shares
                 )
+        gross_reports = [
+            a
+            for a in later_actions
+            if isinstance(a, EdinetCompletedOrdinaryIssueTotalReport)
+            and a.effective_date == latest_day
+        ]
+        if gross_reports:
+            source = {
+                "method": "edinet_completed_ordinary_issue_total_dated_not_current",
+                "gross_reports": [report.model_dump(mode="json") for report in gross_reports],
+            }
         paid_pairs = [
             a
             for a in later_actions

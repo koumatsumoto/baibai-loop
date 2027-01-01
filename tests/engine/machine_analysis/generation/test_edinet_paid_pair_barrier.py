@@ -4,10 +4,14 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from tests.engine.machine_analysis.generation.test_company_models import document
 from tests.engine.machine_analysis.observations.financials.test_edinet_capital_action_report import (
+    _GROSS_AS_OF,
+    _GROSS_KNOWN,
+    _gross_inputs,
     _inputs,
 )
 from tests.helpers.financial_native import seed_financial
@@ -26,7 +30,7 @@ from baibai_engine.data_collection.providers.edinet.list_native import (
 )
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
-    bind_completed_edinet_pairs,
+    bind_completed_edinet_capital_reports,
     read_edinet_input,
     retain_edinet_input,
 )
@@ -43,7 +47,10 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
 from baibai_engine.machine_analysis.observations.financials.edinet_capital_action_report import (
-    read_completed_ordinary_pair_report,
+    read_completed_ordinary_capital_report,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryIssueTotalReport,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
@@ -65,7 +72,7 @@ def compare_paid_pair(
     post_forecast=False,
     correction=None,
 ):
-    report = read_completed_ordinary_pair_report(
+    report = read_completed_ordinary_capital_report(
         receipt, archive, as_of=as_of, known_at=evaluated_at
     )
     ticker = report.ticker
@@ -96,16 +103,33 @@ def compare_paid_pair(
             )
             day += timedelta(days=1)
     project_execution_lists(raw_lists, market)
-    pre = report.before_share_register
-    post = report.after_reported_allocation
+    gross_only = isinstance(report, EdinetCompletedOrdinaryIssueTotalReport)
+    if gross_only:
+        # Independent synthetic financial records: the prior share pair matches
+        # the issuer H1 basis; a newer treasury observation need not be the same.
+        pre = SimpleNamespace(
+            measured_on=date(2026, 9, 30),
+            issued_shares=34_845_600,
+            treasury_shares=2_386_545,
+            ordinary_shares_ex_treasury=32_459_055,
+        )
+        post = SimpleNamespace(
+            measured_on=report.completed_on,
+            issued_shares=report.issued_shares,
+            treasury_shares=2_399_000,
+            ordinary_shares_ex_treasury=report.issued_shares - 2_399_000,
+        )
+    else:
+        pre = report.before_share_register
+        post = report.after_reported_allocation
     end = (
         pre.measured_on
         if period_kind == "prior"
         else report.completed_on
-        if period_kind in {"same_day", "same_day_incomplete"}
+        if period_kind in {"same_day", "same_day_incomplete", "same_day_current"}
         else report.completed_on + timedelta(days=2 if period_kind == "after_correction" else 1)
     )
-    shares = post if period_kind in {"newer", "after_correction"} else pre
+    shares = post if period_kind in {"newer", "after_correction", "same_day_current"} else pre
     disclosure = pre.measured_on + timedelta(days=1) if period_kind == "prior" else end
     start = end.replace(year=end.year - 1) + timedelta(days=1)
     row = {
@@ -191,15 +215,23 @@ def compare_paid_pair(
     assert p["capital_action_evidence"] == []
     [evidence] = q["capital_action_evidence"]
     assert evidence["archive_sha256"] == archive.metadata.sha256
-    assert evidence["before_share_register"]["measured_on"] == pre.measured_on.isoformat()
-    assert (
-        evidence["after_reported_allocation"]["ordinary_shares_ex_treasury"]
-        == post.ordinary_shares_ex_treasury
-    )
-    assert new.result("company_financials", ticker).calculation_revision.endswith(
-        "-edinet-completed-ordinary-paid-pair-v1"
-    )
-    if period_kind in {"newer", "after_correction"}:
+    if gross_only:
+        assert evidence["issued_shares"] == report.issued_shares
+        assert "before_share_register" not in evidence
+        assert "after_reported_allocation" not in evidence
+        assert new.result("company_financials", ticker).calculation_revision.endswith(
+            "-edinet-completed-ordinary-issue-total-v1"
+        )
+    else:
+        assert evidence["before_share_register"]["measured_on"] == pre.measured_on.isoformat()
+        assert (
+            evidence["after_reported_allocation"]["ordinary_shares_ex_treasury"]
+            == post.ordinary_shares_ex_treasury
+        )
+        assert new.result("company_financials", ticker).calculation_revision.endswith(
+            "-edinet-completed-ordinary-paid-pair-v1"
+        )
+    if period_kind in {"newer", "after_correction", "same_day_current"}:
         assert q["earnings_price"]["shares_ex_treasury"] == post.ordinary_shares_ex_treasury
         assert q["earnings_price"]["market_cap_yen"] == p["earnings_price"]["market_cap_yen"]
     else:
@@ -455,7 +487,7 @@ def test_paid_pair_binding_rejects_unproved_source_before_archive_read(tmp_path,
         history = ObservedFilingHistory.read(connection, through=as_of)
         read = mocker.spy(fixed.archives, "read_xbrl_zip")
         assert (
-            bind_completed_edinet_pairs(
+            bind_completed_edinet_capital_reports(
                 fixed,
                 history,
                 connection,
@@ -469,12 +501,17 @@ def test_paid_pair_binding_rejects_unproved_source_before_archive_read(tmp_path,
 
 
 @pytest.mark.parametrize("conflict", [False, True])
-def test_paid_pair_does_not_add_overlapping_same_day_gross_witness(conflict):
-    receipt, archive = _inputs()
-    as_of = date(2026, 12, 1)
-    cutoff = datetime(2026, 12, 1, 8, tzinfo=UTC)
-    pair = read_completed_ordinary_pair_report(receipt, archive, as_of=as_of, known_at=cutoff)
-    gross = pair.after_reported_allocation.issued_shares
+@pytest.mark.parametrize("gross_only", [False, True])
+def test_paid_report_does_not_add_overlapping_same_day_gross_witness(conflict, gross_only):
+    receipt, archive = _gross_inputs() if gross_only else _inputs()
+    as_of = _GROSS_AS_OF if gross_only else date(2026, 12, 1)
+    cutoff = _GROSS_KNOWN if gross_only else datetime(2026, 12, 1, 8, tzinfo=UTC)
+    pair = read_completed_ordinary_capital_report(receipt, archive, as_of=as_of, known_at=cutoff)
+    gross = (
+        pair.issued_shares
+        if isinstance(pair, EdinetCompletedOrdinaryIssueTotalReport)
+        else pair.after_reported_allocation.issued_shares
+    )
     witness = CapitalAction(
         ticker=pair.ticker,
         issued_shares=gross + int(conflict),
@@ -505,6 +542,46 @@ def test_paid_pair_does_not_add_overlapping_same_day_gross_witness(conflict):
     )
     assert payload["earnings_price"]["market_cap_yen"] is None
     assert len(payload["capital_action_evidence"]) == 2
+    evidence = payload["capital_action_evidence"][1]
     assert (
-        payload["capital_action_evidence"][1]["after_reported_allocation"]["issued_shares"] == gross
+        evidence["issued_shares"]
+        if gross_only
+        else evidence["after_reported_allocation"]["issued_shares"]
+    ) == gross
+
+
+@pytest.mark.parametrize(
+    ("period_kind", "post_forecast", "correction"),
+    [
+        ("prior", True, "next_day"),
+        ("same_day", False, None),
+        ("same_day_current", False, None),
+        ("newer", False, None),
+        ("after_correction", False, "next_day"),
+    ],
+)
+def test_gross_only_issue_uses_same_generation_and_correction_path(
+    tmp_path, period_kind, post_forecast, correction
+):
+    receipt, archive = _gross_inputs()
+    old, new = compare_paid_pair(
+        tmp_path,
+        receipt,
+        archive,
+        as_of=_GROSS_AS_OF,
+        evaluated_at=_GROSS_KNOWN,
+        price_day=_GROSS_AS_OF,
+        price=1686.0,
+        period_kind=period_kind,
+        post_forecast=post_forecast,
+        correction=correction,
     )
+    if period_kind == "prior":
+        before = old.result("company_financials", "9658").payload
+        after = new.result("company_financials", "9658").payload
+        assert before["earnings_price"]["market_cap_yen"] == 54_725_966_730
+        assert after["earnings_price"]["market_cap_yen"] is None
+        source = after["earnings_price"]["capital_basis_source"]
+        assert source["method"] == "edinet_completed_ordinary_issue_total_dated_not_current"
+        assert source["gross_reports"][0]["issued_shares"] == 38_715_600
+        assert "shares_ex_treasury_estimate_if_unchanged" not in source

@@ -25,7 +25,7 @@ from baibai_engine.machine_analysis.generation.economic_inputs import EconomicMo
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     EdinetModelInput,
     bind_completed_edinet_capital_action,
-    bind_completed_edinet_pairs,
+    bind_completed_edinet_capital_reports,
     bind_existing_consolidated_exchanges,
 )
 from baibai_engine.machine_analysis.generation.listing_events import (
@@ -589,7 +589,7 @@ def read_and_generate_models(
                 for ticker, actions in completed_actions.items()
             }
         if edinet_input is not None:
-            paid_pairs = bind_completed_edinet_pairs(
+            capital_reports = bind_completed_edinet_capital_reports(
                 edinet_input,
                 filing_history,
                 connection,
@@ -597,7 +597,7 @@ def read_and_generate_models(
                 as_of=as_of,
                 cutoff=cutoff,
             )
-            for ticker, reports in paid_pairs.items():
+            for ticker, reports in capital_reports.items():
                 completed_actions[ticker] = (*completed_actions.get(ticker, ()), *reports)
         # Keep the results, not the full filing graph, through model assembly.
         del filing_history

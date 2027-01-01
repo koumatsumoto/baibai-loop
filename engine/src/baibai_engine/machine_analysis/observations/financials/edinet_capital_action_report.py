@@ -1,7 +1,7 @@
-"""Read an explicitly retained completed ordinary issuance/treasury-disposal report.
+"""Read expressly completed ordinary capital events in retained major-shareholder reports.
 
-Only the observed original statutory form is supported, not arbitrary major
-shareholder changes, corrections, current balances or selection.
+A filing-day gross total is distinct from a dated allocation pair and neither
+is an independently updated current net balance.
 """
 
 from __future__ import annotations
@@ -18,7 +18,9 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
     SourceFormatError,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryIssueTotalReport,
     EdinetCompletedOrdinaryPairReport,
+    EdinetCompletedOrdinaryReport,
     ReportedOrdinaryShareCounts,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_report_sources import (
@@ -37,6 +39,14 @@ _AMOUNT = r"(0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)"
 _REASON = (
     _DAY + r"を払込期日とする第三者割当による新株式の発行及び自己株式の処分により、"
     r"当社の主要株主及び主要株主である筆頭株主に異動がありましたので、"
+    r"金融商品取引法第24条の5第4項及び企業内容等の開示に関する内閣府令"
+    r"第19条第2項第4号の規定に基づき、本臨時報告書を提出するものであります。"
+)
+_ISSUE_TOTAL_REASON = (
+    _DAY + r"開催の当社取締役会において決議しました、[^、。()]+を割当先とする第三者割当による"
+    r"新株式の発行\(以下「本第三者割当」といいます。\)に関し、"
+    + _DAY
+    + r"に払込手続が完了しました。これに伴い、当社の主要株主に異動がありましたので、"
     r"金融商品取引法第24条の5第4項及び企業内容等の開示に関する内閣府令"
     r"第19条第2項第4号の規定に基づき、本臨時報告書を提出するものであります。"
 )
@@ -224,36 +234,106 @@ def _read_pair(
     return completed, before, after, unit
 
 
-def read_completed_ordinary_pair_report(
+def _read_issue_total(
+    reason: Element, instance: Instance, esr: str, filed_on: date
+) -> tuple[date, int]:
+    children = [node for node in reason if element_text(node)]
+    if (
+        len(children) != 2
+        or children[0].tag != "h3"
+        or element_text(children[0]) != "1【提出理由】"
+        or children[1].tag != "p"
+        or element_text(reason) != element_text(children[0]) + element_text(children[1])
+    ):
+        raise SourceFormatError("capital_issue_completion_reason_unproved")
+    completed_reason = re.fullmatch(_ISSUE_TOTAL_REASON, element_text(children[1]))
+    if completed_reason is None:
+        raise SourceFormatError("capital_issue_completion_reason_unproved")
+    decided = _date(completed_reason.groups()[:3])
+    completed = _date(completed_reason.groups()[3:])
+    changes = list(
+        text_block_fragment(_FORM.fact(instance, esr, "ChangesInMajorShareholderTextBlock"))
+    )
+    section3 = _section(changes, "(3)当該異動の年月日")
+    section4 = _section(changes, "(4)本報告書提出日現在の資本金の額及び発行済株式総数")
+    event_rows = [node for node in changes[section3 + 1 : section4] if element_text(node)]
+    event_day = (
+        re.fullmatch(_DAY, element_text(event_rows[0]))
+        if len(event_rows) == 1 and event_rows[0].tag == "p"
+        else None
+    )
+    if (
+        not section3 < section4
+        or event_day is None
+        or _date(event_day.groups()) != completed
+        or not decided <= completed == filed_on
+    ):
+        raise SourceFormatError("capital_issue_event_date_unproved")
+    # This form reports the total as text, not an allocation/register table.
+    # Section (2) computes voting rights from an older register; never convert
+    # its voting units into issued, treasury, or ordinary net shares.
+    rows = [node for node in changes[section4 + 1 :] if element_text(node)]
+    if (
+        len(rows) != 3
+        or any(node.tag != "p" for node in rows)
+        or re.fullmatch(r"資本金の額" + _AMOUNT + r"円", element_text(rows[0])) is None
+        or element_text(rows[2]) != "以上"
+    ):
+        raise SourceFormatError("capital_issue_filing_ordinary_total_unproved")
+    total = re.fullmatch(r"発行済株式総数普通株式" + _AMOUNT + r"株", element_text(rows[1]))
+    if total is None or not 0 < (issued := int(total[1].replace(",", ""))) <= 2**53:
+        raise SourceFormatError("capital_issue_filing_ordinary_total_unproved")
+    return completed, issued
+
+
+def read_completed_ordinary_capital_report(
     list_receipt: NativeListReceipt,
     archive: NativeArchive,
     *,
     as_of: date,
     known_at: datetime,
-) -> EdinetCompletedOrdinaryPairReport:
-    """Read one explicit supported original; no later corrections/ownership inference."""
+) -> EdinetCompletedOrdinaryReport:
+    """Read the supported original without manufacturing missing share counts."""
     ticker, edinet, submitted = _FORM.source(list_receipt, archive, as_of, known_at)
     received = archive.metadata.received_at_utc
     assert received is not None
     instance, esr = _report_instance(archive, ticker, edinet, submitted)
-    completed, before, after, unit = _read_pair(instance, esr, submitted.date())
-    return EdinetCompletedOrdinaryPairReport(
-        ticker=ticker,
-        edinet_code=edinet,
-        doc_id=archive.metadata.doc_id,
-        submitted_at=submitted,
-        list_receipt_id=list_receipt.receipt_id,
-        list_day=list_receipt.doc_date,
-        list_received_at=list_receipt.received_at,
-        list_sha256=sha256(list_receipt.body_gzip).hexdigest(),
-        archive_sha256=archive.metadata.sha256,
-        archive_received_at=received,
-        as_of=as_of,
-        known_at=known_at,
-        completed_on=completed,
-        before_share_register=before,
-        after_reported_allocation=after,
-        issued_share_increase=after.issued_shares - before.issued_shares,
-        disposed_treasury_shares=before.treasury_shares - after.treasury_shares,
-        voting_unit_size=unit,
-    )
+    reason = text_block_fragment(_FORM.fact(instance, esr, "ReasonForFilingTextBlock"))
+    # A gross-only form has its reason heading in the escaped text block.
+    # Do not fall back to it after a malformed or unproved allocation pair.
+    common = {
+        "ticker": ticker,
+        "edinet_code": edinet,
+        "doc_id": archive.metadata.doc_id,
+        "submitted_at": submitted,
+        "list_receipt_id": list_receipt.receipt_id,
+        "list_day": list_receipt.doc_date,
+        "list_received_at": list_receipt.received_at,
+        "list_sha256": sha256(list_receipt.body_gzip).hexdigest(),
+        "archive_sha256": archive.metadata.sha256,
+        "archive_received_at": received,
+        "as_of": as_of,
+        "known_at": known_at,
+    }
+    report: EdinetCompletedOrdinaryReport
+    if len(reason) and reason[0].tag == "h3":
+        completed, issued = _read_issue_total(reason, instance, esr, submitted.date())
+        report = EdinetCompletedOrdinaryIssueTotalReport.model_validate(
+            {**common, "completed_on": completed, "issued_shares": issued}
+        )
+    else:
+        completed, before, after, unit = _read_pair(instance, esr, submitted.date())
+        report = EdinetCompletedOrdinaryPairReport.model_validate(
+            {
+                **common,
+                "completed_on": completed,
+                "before_share_register": before,
+                "after_reported_allocation": after,
+                "issued_share_increase": after.issued_shares - before.issued_shares,
+                "disposed_treasury_shares": before.treasury_shares - after.treasury_shares,
+                "voting_unit_size": unit,
+            }
+        )
+    if report.after_as_of(as_of):
+        raise SourceFormatError("capital_report_receipt_after_as_of")
+    return report

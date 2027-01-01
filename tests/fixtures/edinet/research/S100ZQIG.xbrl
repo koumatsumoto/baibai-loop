@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xbrli:xbrl xmlns:jpcrp-esr_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jpcrp-esr/2024-11-01/jpcrp-esr_cor" xmlns:jpdei_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jpdei/2013-08-31/jpdei_cor" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <xbrli:context id="FilingDateInstant">
+<xbrli:entity>
+<xbrli:identifier scheme="http://disclosure.edinet-fsa.go.jp">E04869-000</xbrli:identifier>
+</xbrli:entity>
+<xbrli:period>
+<xbrli:instant>2026-12-24</xbrli:instant>
+</xbrli:period>
+</xbrli:context>
+  <xbrli:unit id="pure">
+<xbrli:measure>xbrli:pure</xbrli:measure>
+</xbrli:unit>
+  <jpdei_cor:NumberOfSubmissionDEI contextRef="FilingDateInstant" decimals="0" unitRef="pure">1</jpdei_cor:NumberOfSubmissionDEI>
+  <jpcrp-esr_cor:FilingDateCoverPage contextRef="FilingDateInstant">2026-12-24</jpcrp-esr_cor:FilingDateCoverPage>
+  <jpdei_cor:EDINETCodeDEI contextRef="FilingDateInstant">E04869</jpdei_cor:EDINETCodeDEI>
+  <jpdei_cor:SecurityCodeDEI contextRef="FilingDateInstant">96580</jpdei_cor:SecurityCodeDEI>
+  <jpdei_cor:DocumentTypeDEI contextRef="FilingDateInstant">第五号の三様式</jpdei_cor:DocumentTypeDEI>
+  <jpdei_cor:AmendmentFlagDEI contextRef="FilingDateInstant">false</jpdei_cor:AmendmentFlagDEI>
+  <jpdei_cor:ReportAmendmentFlagDEI contextRef="FilingDateInstant">false</jpdei_cor:ReportAmendmentFlagDEI>
+  <jpdei_cor:XBRLAmendmentFlagDEI contextRef="FilingDateInstant">false</jpdei_cor:XBRLAmendmentFlagDEI>
+  <jpcrp-esr_cor:ReasonForFilingTextBlock contextRef="FilingDateInstant">
+&lt;h3&gt;１【提出理由】&lt;/h3&gt;
+&lt;p style="margin-left: 12px; text-align: left"&gt;　2026年12月８日開催の当社取締役会において決議しました、株式会社NICパートナーズを割当先とする第三者割当による新株式の発行（以下「本第三者割当」といいます。）に関し、2026年12月24日に払込手続が完了しました。これに伴い、当社の主要株主に異動がありましたので、金融商品取引法第24条の５第４項及び企業内容等の開示に関する内閣府令第19条第２項第４号の規定に基づき、本臨時報告書を提出するものであります。&lt;/p&gt;
+</jpcrp-esr_cor:ReasonForFilingTextBlock>
+  <jpcrp-esr_cor:ChangesInMajorShareholderTextBlock contextRef="FilingDateInstant">
+&lt;h3&gt;２【報告内容】&lt;/h3&gt;
+&lt;p style="margin-left: 12px; text-align: left"&gt;(1）当該異動に係る主要株主の氏名又は名称&lt;/p&gt;
+&lt;p style="margin-left: 36px; text-align: left"&gt;主要株主となるもの　　　　株式会社NICパートナーズ&lt;/p&gt;
+&lt;p style="margin-left: 36px; text-align: left"&gt; &lt;/p&gt;
+&lt;p style="margin-left: 12px; text-align: left"&gt;(2）当該異動の前後における当該主要株主の所有議決権の数及びその総株主等の議決権に対する割合&lt;/p&gt;
+&lt;p style="margin-left: 48px; text-align: left"&gt; &lt;/p&gt;
+&lt;div&gt;
+&lt;table cellpadding="0" cellspacing="0" style="table-layout: fixed; width: 648px"&gt;
+&lt;colgroup&gt;
+&lt;col style="width: 192px"/&gt;
+&lt;col style="width: 228px"/&gt;
+&lt;col style="width: 228px"/&gt;
+&lt;/colgroup&gt;
+&lt;thead&gt;
+&lt;tr style="height: 26.67px"&gt;
+&lt;td style="vertical-align: middle; width: 192px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="line-height: 13.333333333333333333333333333px; text-align: center"&gt;
+&lt;span style="font-size: 12px"&gt; &lt;/span&gt;
+&lt;/p&gt;
+&lt;/td&gt;
+&lt;td style="vertical-align: middle; width: 228px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="line-height: 13.333333333333333333333333333px; text-align: center"&gt;所有議決権の数&lt;/p&gt;
+&lt;/td&gt;
+&lt;td style="vertical-align: middle; width: 228px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="line-height: 13.333333333333333333333333333px; text-align: center"&gt;総株主等の議決権に対する割合&lt;/p&gt;
+&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr style="height: 26.67px"&gt;
+&lt;td style="vertical-align: middle; width: 192px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="text-align: center"&gt;異動前&lt;/p&gt;
+&lt;/td&gt;
+&lt;td style="vertical-align: middle; width: 228px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="margin-right: 60px; text-align: right"&gt;－&lt;/p&gt;
+&lt;/td&gt;
+&lt;td style="vertical-align: middle; width: 228px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="margin-right: 60px; text-align: right"&gt;－&lt;/p&gt;
+&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr style="height: 26.67px"&gt;
+&lt;td style="vertical-align: middle; width: 192px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="text-align: center"&gt;異動後&lt;/p&gt;
+&lt;/td&gt;
+&lt;td style="vertical-align: middle; width: 228px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="margin-right: 60px; text-align: right"&gt;38,700個&lt;/p&gt;
+&lt;/td&gt;
+&lt;td style="vertical-align: middle; width: 228px; padding-top: 0px; padding-bottom: 0px; padding-left: 0px; padding-right: 0px; border-left: 1px solid #000000; border-top: 1px solid #000000; border-right: 1px solid #000000; border-bottom: 1px solid #000000"&gt;
+&lt;p style="margin-right: 60px; text-align: right"&gt;10.01％&lt;/p&gt;
+&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;/div&gt;
+&lt;p style="margin-left: 54px; text-align: left; text-indent: -54px"&gt;(注) １　異動後の「総株主等の議決権に対する割合」は、割当後の所有株式に係る議決権の数を、当社の2026年９月30日現在における総議決権数（347,777個）に本第三者割当により増加する議決権数（38,700個）を加算した総議決権数（386,477個）で除した値です。&lt;/p&gt;
+&lt;p style="text-align: left"&gt;　　 ２　「総株主等の議決権に対する割合」は、小数点以下第三位を四捨五入して表示しております。&lt;/p&gt;
+&lt;p style="text-align: left"&gt; &lt;/p&gt;
+&lt;p style="margin-left: 12px; text-align: left"&gt;(3）当該異動の年月日&lt;/p&gt;
+&lt;p style="margin-left: 36px; text-align: left"&gt;2026年12月24日&lt;/p&gt;
+&lt;p style="text-align: left"&gt; &lt;/p&gt;
+&lt;p style="margin-left: 12px; text-align: left"&gt;(4）本報告書提出日現在の資本金の額及び発行済株式総数&lt;/p&gt;
+&lt;p style="margin-left: 36px; text-align: left"&gt;資本金の額　　　　　　5,308,205,000円&lt;/p&gt;
+&lt;p style="margin-left: 36px; text-align: left"&gt;発行済株式総数　　　　普通株式　38,715,600株&lt;/p&gt;
+&lt;p style="text-align: left"&gt; &lt;/p&gt;
+&lt;p style="text-align: right"&gt;以　上&lt;/p&gt;
+&lt;p style="text-align: left"&gt; &lt;/p&gt;
+</jpcrp-esr_cor:ChangesInMajorShareholderTextBlock>
+</xbrli:xbrl>
