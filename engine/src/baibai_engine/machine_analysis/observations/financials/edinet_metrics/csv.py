@@ -140,9 +140,9 @@ def parse_csv_zip_metric_record(
     )
     failures.extend(debt_failures)
     depreciation = _depreciation_metric(rows)
-    capex_paid = _capex_metric(rows)
     annual = doc_type_code in {"120", "130"}
     interim = doc_type_code in {"160", "170"}
+    capex_paid, details = _capex_observations(rows, include_components=annual or interim)
     if (
         annual
         and accounting_standard == "IFRS"
@@ -161,7 +161,6 @@ def parse_csv_zip_metric_record(
         ).get(concept)
         if discontinued is not None and isfinite(discontinued) and discontinued != 0:
             failures.append(CASH_MARGIN_SCOPE_UNCONFIRMED)
-    details = _capex_details(rows) if annual or interim else {}
     context = "CurrentYearDuration" if annual else "InterimDuration"
     if basis == "non_consolidated":
         context += "_NonConsolidatedMember"
@@ -1187,18 +1186,28 @@ def equipment_cash_paid[Amount: (int, float)](amount: Amount | None) -> Amount |
     return abs(amount)
 
 
-def _capex_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
+def _capex_observations(
+    rows: Sequence[Mapping[str, str]], *, include_components: bool
+) -> tuple[float | None, dict[str, float | None]]:
     totals = _metric_values(rows, _TAGS["capex_total"])
+    tangible = intangible = None
+    if include_components or not totals:
+        tangible = equipment_cash_paid(_single_metric(rows, _TAGS["capex_tangible"]))
+        intangible = equipment_cash_paid(_single_metric(rows, _TAGS["capex_intangible"]))
+    # A reported component remains useful when another component is unknown.
+    details = (
+        {"capex_ppe_reported": tangible, "capex_intangible_reported": intangible}
+        if include_components
+        else {}
+    )
     if totals:
         # A reported but unresolved total is not an absent total. Do not hide
         # conflicting, missing or non-JPY source values behind component sums.
-        return equipment_cash_paid(next(iter(totals.values())))
-    tangible = equipment_cash_paid(_single_metric(rows, _TAGS["capex_tangible"]))
-    intangible = equipment_cash_paid(_single_metric(rows, _TAGS["capex_intangible"]))
+        return equipment_cash_paid(next(iter(totals.values()))), details
     if tangible is None or intangible is None:
-        return None
+        return None, details
     combined = tangible + intangible
-    return combined if isfinite(combined) else None
+    return (combined if isfinite(combined) else None), details
 
 
 def _operating_cash_details(
@@ -1222,17 +1231,6 @@ def _operating_cash_details(
             if value is not None and isfinite(value):
                 details[field] = value
     return details
-
-
-def _capex_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]:
-    # A reported component remains useful when another component is unknown.
-    # It neither completes total CapEx nor changes the statement's period quality.
-    ppe = _single_metric(rows, _TAGS["capex_tangible"])
-    intangible = _single_metric(rows, _TAGS["capex_intangible"])
-    return {
-        "capex_ppe_reported": equipment_cash_paid(ppe),
-        "capex_intangible_reported": equipment_cash_paid(intangible),
-    }
 
 
 def _row_element(row: Mapping[str, str]) -> str:
