@@ -20,6 +20,7 @@ from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     LakeCASConflict,
     LakePublishError,
+    R2Error,
     R2PinnedObjectMismatch,
     RemoteObject,
 )
@@ -159,7 +160,9 @@ def retain_current_us_split_prices(
                 publish_current_us_split_prices(
                     store, database, expected=present, may_start=may_start
                 )
-    except (LakePublishError, OSError, ValueError, zstd.ZstdError, sqlite3.Error):
+    except (LakePublishError, OSError, ValueError, zstd.ZstdError, sqlite3.Error) as error:
+        if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
+            raise
         _LOG.warning(
             "could not extend the split-price archive; the current SIP input remains valid"
         )

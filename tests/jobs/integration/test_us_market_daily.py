@@ -32,7 +32,7 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     encode_current_listing_master,
 )
-from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_jobs.integration import listing_master_current, us_market_daily
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
@@ -1306,6 +1306,99 @@ def test_global_r2_stop_during_today_refresh_also_stops_optional_split(run, monk
     assert report["sec_identity"] == "unavailable:R2OperationStopped"
     assert not log
     assert SPLIT_CURRENT_KEY not in store.put_keys
+
+
+@pytest.mark.parametrize(
+    ("stage", "status"),
+    [
+        ("preflight", None),
+        ("put", None),
+        ("history", None),
+        ("preflight", 401),
+        ("put", 403),
+        ("history", 429),
+        ("preflight", 500),
+        ("put", 500),
+        ("history", 500),
+    ],
+)
+def test_split_storage_failure_respects_stop_without_erasing_raw(run, monkeypatch, stage, status):
+    from baibai_jobs.integration import us_history_current
+    from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY
+
+    method, target_key = {
+        "preflight": ("get_checked_object", SPLIT_CURRENT_KEY),
+        "put": ("put_file", SPLIT_CURRENT_KEY),
+        "history": ("head", us_history_current.CURRENT_US_SPLIT_HISTORY),
+    }[stage]
+    original = getattr(_NativeStore, method)
+    attempts = []
+    sec_calls = []
+
+    def fail_at_key(store, key, *args, **kwargs):
+        if key == target_key:
+            attempts.append(key)
+            if status is None:
+                raise R2OperationStopped("fixture split stop")
+            raise R2Error("fixture split failure", http_status=status)
+        return original(store, key, *args, **kwargs)
+
+    def capture(*args, **kwargs):
+        sec_calls.append(True)
+        return "updated"
+
+    log = []
+    with monkeypatch.context() as patch:
+        patch.setattr(_NativeStore, method, fail_at_key)
+        patch.setattr(us_history_current, "Boto3R2Store", _NativeStore)
+        code, report, _, store = run(
+            identity_seen=_FRI_ORIGIN - timedelta(days=60),
+            split_reply=_native_split_fixture(log, expect_master=_MON),
+            capture_sec_identity=capture,
+        )
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"]["status"] == "updated"
+    assert attempts == [target_key]
+    assert log.count("/v2/stocks/bars") == int(stage != "preflight")
+    assert (SPLIT_CURRENT_KEY in store.values) == (stage == "history")
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert saved.day.bars
+    rejected = status in {401, 403, 429}
+    if status is None:
+        assert report["split_technical"] == "unavailable:R2OperationStopped"
+        assert report["sec_identity"] == "unavailable:R2OperationStopped"
+    elif rejected:
+        assert report["split_technical"] == "unavailable:r2_rejected"
+        assert report["sec_identity"] == "not_attempted:r2_rejected"
+    else:
+        assert (
+            report["split_technical"]
+            == {
+                "preflight": "unavailable",
+                "put": "unavailable:R2Error",
+                "history": "updated",
+            }[stage]
+        )
+        assert report["sec_identity"] == "updated"
+    assert sec_calls == ([True] if status == 500 else [])
+    assert code == int(status is None)
+
+    # A later independent run after the fixture's rejection is lifted reuses the saved raw.
+    if (status is None or rejected) and stage != "history":
+        before = store.put_keys.copy()
+        resumed_log = []
+        code, report, calls, _ = run(
+            received_at=None,
+            split_reply=_native_split_fixture(resumed_log, expect_master=_MON),
+        )
+        assert code == 0
+        assert calls == ["/v2/calendar"]
+        assert report["sip_prices"]["status"] == "already_saved"
+        assert report["split_technical"] == "updated"
+        assert resumed_log.count("/v2/stocks/bars") == 1
+        assert read_alpaca_sip_day(store, session=_FRI) == saved
+        assert f"{PREFIX}{_FRI}.json" not in store.put_keys[len(before) :]
 
 
 def test_optional_expired_budget_does_not_change_raw_or_master_success(run):

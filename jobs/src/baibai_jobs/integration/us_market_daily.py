@@ -364,6 +364,8 @@ def _refresh_split_starter(
     disposition = split_acquisition_status(
         store, session=day.session, raw_sha256=raw.sha256, listing_bytes=listing_bytes
     )
+    if disposition.r2_http_status in {401, 403, 429}:
+        return "unavailable:r2_rejected"
     if disposition.status != "acquire":
         return disposition.status
     if sip_stopped:
@@ -880,8 +882,15 @@ def run_us_market_daily(
         )
     except AcquisitionDeadlineExceeded:
         split = "budget_exhausted"
-    except (Exception, R2OperationStopped) as error:
-        split = "unavailable:" + type(error).__name__
+    except R2OperationStopped:
+        split = "unavailable:R2OperationStopped"
+        complete = False
+    except Exception as error:
+        split = (
+            "unavailable:r2_rejected"
+            if _sec_skip_after_rejection(error) is not None
+            else "unavailable:" + type(error).__name__
+        )
     report: dict[str, object] = {
         "sip_prices": prices,
         "listing_master": master,
@@ -896,6 +905,8 @@ def run_us_market_daily(
             or split == "unavailable:R2OperationStopped"
         )
         stop_status = "unavailable:R2OperationStopped" if already_stopped else None
+        if split == "unavailable:r2_rejected":
+            stop_status = "not_attempted:r2_rejected"
         # Finish D/P's work before storing today's identity, which rotates the checkpoint.
         # Reserve a share of the remaining budget for that independent capture.
         started = clock()
