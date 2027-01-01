@@ -962,6 +962,7 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
         ("XNAS", "ready", None),
         ("XNYS", "listing_unavailable", None),
         ("XNAS", "already_saved", "already"),
+        ("XNAS", "amendment_originals", "amendment"),
         ("XNAS", "listing_unavailable", "identity"),
         ("XNAS", "companyfacts_unavailable", "facts_row"),
         ("XNAS", "preceding_10k_unavailable", "prior_index"),
@@ -1000,7 +1001,7 @@ def test_manual_private_latest_request_is_only_a_named_sec_source(
                 wire.facts_override = {"cik": int(_CIK), "facts": {}}
             elif missing == "prior_index":
                 wire.bad_end = _FY
-            elif missing == "already":
+            elif missing in {"already", "amendment"}:
                 listing = read_current_listing_master(store)["US"]
                 result = wire.source.advance_periodic_filings(
                     USSecIdentityTarget(listing),
@@ -1009,6 +1010,14 @@ def test_manual_private_latest_request_is_only_a_named_sec_source(
                     research_listing=("XNAS", "GOOG"),
                 )
                 assert result.research_latest == "ready"
+                if missing == "amendment":
+                    amendment = f"{_CIK}-26-000099"
+                    wire.rows[amendment] = (
+                        "10-K/A",
+                        "2026-03-03T20:00:00Z",
+                        "2025-12-31",
+                        "amend.htm",
+                    )
             archive.append(wire)
         store.store_object(request_key(digest), body)
         if missing == "already":
@@ -1042,7 +1051,7 @@ def test_manual_private_latest_request_is_only_a_named_sec_source(
         seed_sec=seed,
         sec_reply=lambda req, _: archive[0].request(req),
     )
-    assert code == int(expected not in {"ready", "already_saved"})
+    assert code == int(expected not in {"ready", "already_saved", "amendment_originals"})
     assert calls == []
     assert set(report) == {"sec_filings"}
     assert not any(

@@ -457,10 +457,21 @@ def _periodic_submission(
 
 
 @dataclass(frozen=True, slots=True)
+class SecAnnualAmendment:
+    accession: str
+    report_end: date
+    accepted_at: datetime
+    metadata: SecPeriodicSubmissionMetadata | None
+
+
+@dataclass(frozen=True, slots=True)
 class SecFinancialFilings:
     periodic: dict[str, SecPeriodicSubmissionMetadata]
     amended_annual_ends: frozenset[date]
     quarter_amendments: frozenset[tuple[datetime, date]]
+    annual_amendments: frozenset[SecAnnualAmendment]
+    filing_dates: dict[str, date]
+    accession_metadata: dict[str, SecPeriodicSubmissionMetadata | None]
 
 
 def read_sec_financial_filings(
@@ -472,18 +483,39 @@ def read_sec_financial_filings(
     Only the separately selectable rows can supply financial statements.
     """
     recent, counts = _indexed_submissions(receipt, cutoff=cutoff)
-    filings = {
-        accession: row
-        for accession, row in _periodic_rows(receipt, recent, counts).items()
-        if row.form != "10-K/A"
-    }
-    annual_ends, quarters = _amendments(receipt, recent, counts)
-    return SecFinancialFilings(filings, annual_ends, quarters)
+    rows = _periodic_rows(receipt, recent, counts)
+    filings = {accession: row for accession, row in rows.items() if row.form != "10-K/A"}
+    annual, quarters = _amendments(receipt, recent, counts, rows)
+    filing_dates = {}
+    dates = recent.get("filingDate", [])
+    accessions = recent.get("accessionNumber", [])
+    if len(dates) != len(accessions):
+        dates = []
+        accessions = []
+    for accession, raw in zip(accessions, dates, strict=True):
+        if isinstance(accession, str) and accession in rows and isinstance(raw, str):
+            try:
+                filed = date.fromisoformat(raw)
+            except ValueError:
+                continue
+            if filed.isoformat() == raw:
+                filing_dates[accession] = filed
+    return SecFinancialFilings(
+        filings,
+        frozenset(row.report_end for row in annual),
+        quarters,
+        annual,
+        filing_dates,
+        {accession: rows.get(accession) for accession in counts},
+    )
 
 
 def _amendments(
-    receipt: SecEdgarReceipt, recent: dict[str, list[object]], counts: Counter[str]
-) -> tuple[frozenset[date], frozenset[tuple[datetime, date]]]:
+    receipt: SecEdgarReceipt,
+    recent: dict[str, list[object]],
+    counts: Counter[str],
+    rows: dict[str, SecPeriodicSubmissionMetadata],
+) -> tuple[frozenset[SecAnnualAmendment], frozenset[tuple[datetime, date]]]:
     if not recent:
         return frozenset(), frozenset()
     columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
@@ -498,7 +530,7 @@ def _amendments(
             is not None
         ):
             if form == "10-K/A":
-                ends.add(period[1])
+                ends.add(SecAnnualAmendment(accession, period[1], period[0], rows.get(accession)))
             elif counts[accession] == 1:
                 quarters.add(period)
     return frozenset(ends), frozenset(quarters)

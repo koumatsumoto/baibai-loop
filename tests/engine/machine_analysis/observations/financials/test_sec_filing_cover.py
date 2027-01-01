@@ -1245,3 +1245,132 @@ def test_large_complete_primary_preserves_visible_cover_identity():
     observed = _observe(replace(original, body=body, body_sha256=sha256(body).hexdigest()))
     assert isinstance(observed, SecCoverSecurity)
     assert (observed.symbol, observed.common_stock) == ("ABC.A", True)
+
+
+_CERT_SCOPE = (
+    'This Amendment No. 1 (the "Amendment") to the Annual Report on Form 10-K of '
+    'Example Inc. (the "Company") for the fiscal year ended December 31, 2025, '
+    'originally filed with the Securities and Exchange Commission (the "SEC") on '
+    'February 1, 2026 (the "Original Filing"), is being filed solely for the '
+    "purpose of filing revised versions of Exhibits 31.1 and 31.2 (the "
+    '"Exhibits") filed with the Original Filing. The Company is filing revised '
+    "Exhibits solely in order to include in the certifications set forth in the "
+    "Exhibits the language of revised paragraph 4(b), which was inadvertently "
+    "omitted from the certifications when originally filed. The Amendment does "
+    "not reflect events occurring after the date of the filing of the Original "
+    "Filing or modify or update any of the other disclosures contained therein in "
+    "any way. Accordingly, the Amendment should be read in conjunction with the "
+    "Original Filing. This Amendment consists solely of the preceding cover page, "
+    "this explanatory note, the signature page and the revised certifications. "
+    "Because no financial statements have been included in this Amendment, "
+    "paragraph 3 of each of the certifications set forth in the Exhibits has been "
+    "omitted."
+)
+_PROXY_SCOPE = (
+    'Example Inc. (the "Company") is filing this Amendment No. 1 (this '
+    '"Amendment") to its Annual Report on Form 10-K for the fiscal year ended '
+    "December 31, 2025, as filed with the Securities and Exchange Commission (the "
+    '"SEC") on February 1, 2026 (the "Fiscal 2025 Form 10-K"), solely to provide '
+    "the remaining information required by Items 10-14 of Part III of Form 10-K. "
+    "Except as it relates to the provision of such information, this Amendment "
+    "does not reflect subsequent events occurring after the filing date of the "
+    "Fiscal 2025 Form 10-K or modify or update in any way disclosures made in the "
+    "Fiscal 2025 Form 10-K. Pursuant to Rule 12b-15 under the Securities Exchange "
+    'Act of 1934, as amended (the "Exchange Act"), this Amendment also contains '
+    "new certifications of the Company's principal executive officer and "
+    "principal financial officer pursuant to Section 302 of the Sarbanes-Oxley "
+    "Act of 2002. Because no financial statements are included in this Amendment "
+    "and this Amendment does not contain or amend any disclosure with respect to "
+    "Items 307 or 308 of Regulation S-K promulgated by the SEC under the Exchange "
+    "Act, paragraphs 3, 4 and 5 of the Section 302 certifications have been "
+    "omitted. In addition, because no financial statements are included in this "
+    "Amendment, new certifications of the Company's principal executive officer "
+    "and principal financial officer pursuant to Section 906 of the "
+    "Sarbanes-Oxley Act of 2002 are not required to be included with this "
+    "Amendment."
+)
+
+
+@pytest.mark.parametrize(
+    ("scope", "fault"),
+    [
+        ("proxy", None),
+        ("cert", None),
+        ("proxy", "flag"),
+        ("cert", "correction"),
+        ("proxy", "flag_transform_conflict"),
+        ("cert", "correction_transform_conflict"),
+        ("cert", "continuation"),
+        ("proxy", "wrong_context"),
+        ("proxy", "extra_item"),
+    ],
+)
+def test_explicit_nonfinancial_annual_amendment_scope(scope, fault):
+    original = sec_filing_cover.SecPeriodicSubmissionMetadata(
+        _CIK,
+        "0000123456-26-000001",
+        "10-K",
+        datetime(2026, 2, 1, tzinfo=UTC),
+        date(2025, 12, 31),
+        "old.htm",
+        _RECEIVED,
+        "old",
+    )
+    amendment = sec_filing_cover.SecPeriodicSubmissionMetadata(
+        _CIK,
+        _ACCESSION,
+        "10-K/A",
+        _ACCEPTED,
+        original.report_end,
+        _PRIMARY,
+        _RECEIVED,
+        "new",
+    )
+    text = _PROXY_SCOPE if scope == "proxy" else _CERT_SCOPE
+    cik = "0000999999" if fault == "wrong_context" else _CIK
+    context = (
+        f'<xbrli:context id="a"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">'
+        f"{cik}</xbrli:identifier></xbrli:entity><xbrli:period>"
+        "<xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate>"
+        "</xbrli:period></xbrli:context>"
+    )
+    flag_transform = "fixed-false" if fault == "flag_transform_conflict" else "fixed-true"
+    hidden = _fact(
+        "AmendmentFlag",
+        "false" if fault == "flag" else "true",
+        attrs=f' format="ixt:{flag_transform}"',
+    )
+    correction_transform = fault == "correction_transform_conflict"
+    hidden += _fact(
+        "DocumentFinStmtErrorCorrectionFlag",
+        "false" if correction_transform else "☒" if fault == "correction" else "☐",
+        attrs=' format="ixt:fixed-true"'
+        if correction_transform
+        else ' format="ixt-sec:boolballotbox"',
+    )
+    if scope == "proxy":
+        hidden += _fact("AmendmentDescription", text)
+        note = f"<p>EXPLANATORY NOTE</p><p>{escape(text)}</p><p>PART III</p>"
+    else:
+        continuation = "missing" if fault == "continuation" else "continued"
+        heading = _fact(
+            "AmendmentDescription", "EXPLANATORY NOTE", attrs=f' continuedAt="{continuation}"'
+        )
+        note = f'<p>{heading}</p><ix:continuation id="continued"><p>{escape(text)}</p></ix:continuation><p>PART IV</p>'
+    if fault == "extra_item":
+        note += "<p>Item 7. Restated Results</p>"
+    capture = _capture("", contexts=context, hidden=hidden)
+    body = capture.body.replace(
+        b"<html ",
+        b'<html xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2022-02-16" '
+        b'xmlns:ixt-sec="http://www.sec.gov/inlineXBRL/transformation/2015-08-31" ',
+        1,
+    ).replace(b"</body>", (f"<p>{_fact('DocumentType', '10-K/A')}</p>{note}</body>").encode())
+    capture = replace(capture, body=body, body_sha256=sha256(body).hexdigest())
+    assert sec_filing_cover.proves_nonfinancial_annual_amendment(
+        capture,
+        amendment=amendment,
+        original=original,
+        original_filing_date=date(2026, 2, 1),
+        cutoff=_CUTOFF,
+    ) is (fault is None)

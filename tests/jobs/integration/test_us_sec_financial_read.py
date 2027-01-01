@@ -109,6 +109,11 @@ def quarter_equity_scope():
 
 
 @pytest.fixture
+def with_filing_date():
+    return False
+
+
+@pytest.fixture
 def originals(
     target,
     annual_columns,
@@ -118,6 +123,7 @@ def originals(
     quarter_operating_subtotal,
     prior_cover_scope,
     quarter_equity_scope,
+    with_filing_date,
 ):
     annual_prior_start, parent_equity = annual_columns
     store = _Store()
@@ -161,6 +167,11 @@ def originals(
                     ],
                     "reportDate": [periodic.report_end.isoformat(), annual_end.isoformat()],
                     "primaryDocument": [document, "example-10k.htm"],
+                    **(
+                        {"filingDate": [filing.accepted_at.date().isoformat(), "2026-02-01"]}
+                        if with_filing_date
+                        else {}
+                    ),
                 },
             },
         },
@@ -633,7 +644,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v58"
+    assert result.reference == bundle + ":recipe:native-fiscal-v59"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -675,7 +686,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v58"
+    assert result.reference == bundle + ":recipe:native-fiscal-v59"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1609,7 +1620,14 @@ def test_sec_quarterly_recovery_does_not_require_cumulative_operating_income(
 
 
 def _observe_amendment(
-    store, report_end, *, received_at, form="10-K/A", document="amendment.htm", identity_only=False
+    store,
+    report_end,
+    *,
+    received_at,
+    form="10-K/A",
+    document="amendment.htm",
+    identity_only=False,
+    suffix="009999",
 ):
     """Only the changed native Submissions receipt exists; neither new index nor cover was read."""
     saved = read_sec_intake_current(store)
@@ -1618,13 +1636,15 @@ def _observe_amendment(
     query = SecEdgarQuery("submissions", sec._CIK)
     recent = read_saved_sec_json(store, refs.submissions, query)
     payload = json.loads(recent.body)
-    accession = f"{sec._CIK}-26-009999"
+    accession = f"{sec._CIK}-26-{suffix}"
     fields = payload["filings"]["recent"]
     fields["accessionNumber"].append(accession)
     fields["form"].append(form)
     fields["reportDate"].append(report_end.isoformat())
     fields["acceptanceDateTime"].append((received_at - timedelta(seconds=30)).isoformat())
     fields["primaryDocument"].append(document)
+    if "filingDate" in fields:
+        fields["filingDate"].append(received_at.date().isoformat())
     captured = capture_sec_edgar(
         query,
         transport=sec._transport(payload),
@@ -1647,6 +1667,166 @@ def _observe_amendment(
             update={"issuers": {**checkpoint.issuers, sec._CIK: advanced}}
         )
     write_sec_intake_current(store, updated, previous=saved)
+    return accession
+
+
+def _retain_amendment_scope(
+    store, accession, note, stamp, *, extra_document=None, include_cover=True
+):
+    saved = read_sec_intake_current(store)
+    refs = saved.checkpoint.issuers[sec._CIK]
+    index_url = sec_filing_index_url(sec._CIK, accession)
+
+    def html_ref(url, raw):
+        ref = SecRawReceipt(
+            url=url,
+            received_at=stamp,
+            status_code=200,
+            size=len(raw),
+            body_sha256=sha256(raw).hexdigest(),
+            headers=(("Content-Type", "text/html"),),
+        )
+        write_sec_original(store, ref, raw)
+        return ref
+
+    def row(seq, doc, kind):
+        return (
+            f'<tr><td>{seq}</td><td>{kind}</td><td><a href="{doc}">{doc}</a></td>'
+            f"<td>{kind}</td><td>100</td></tr>"
+        )
+
+    index_body = (
+        f"<html><head><title>EDGAR Filing Documents for {accession}</title></head>"
+        '<body><div class="formGrouping"><div class="infoHead">Period of Report</div>'
+        '<div class="info">2025-12-31</div></div><div id="contentDiv">'
+        '<!-- START DOCUMENT DIV --><table summary="Document Format Files">'
+        + row(1, "amendment.htm", "10-K/A")
+        + row(2, "ex31-1.htm", "EX-31.1")
+        + row(3, "ex31-2.htm", "EX-31.2")
+        + (row(4, "other.htm", extra_document) if extra_document else "")
+        + f'<tr><td></td><td>Complete submission text file</td><td><a href="{accession}.txt">'
+        "Complete submission text file</a></td><td></td><td>100</td></tr></table>"
+        '<!-- END DOCUMENT DIV --><!-- START FILER DIV --><div class="filerDiv">Issuer</div>'
+        "<!-- END FILER DIV --></div></body></html>"
+    ).encode()
+    context = (
+        '<xbrli:context id="a"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">'
+        f"{sec._CIK}</xbrli:identifier></xbrli:entity><xbrli:period>"
+        "<xbrli:startDate>2025-01-01</xbrli:startDate>"
+        "<xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>"
+    )
+    capture = cover._capture(
+        "",
+        contexts=context,
+        hidden=cover._fact("AmendmentDescription", note) + cover._fact("AmendmentFlag", "true"),
+    )
+    body = capture.body.replace(
+        b"</body>",
+        (
+            f"<div>{cover._fact('DocumentType', '10-K/A')}</div>"
+            f"<p>Explanatory Note</p><p>{note}</p><p>Part IV</p></body>"
+        ).encode(),
+    )
+    index = html_ref(index_url, index_body)
+    primary = (
+        html_ref(index_url.rsplit("/", 1)[0] + "/amendment.htm", body) if include_cover else None
+    )
+    updated = refs.model_copy(
+        update={
+            "filings": {**refs.filings, accession: SecFilingReceipts(index=index, cover=primary)}
+        }
+    )
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(
+            update={"issuers": {**saved.checkpoint.issuers, sec._CIK: updated}}
+        ),
+        previous=saved,
+    )
+
+
+@pytest.mark.parametrize("with_filing_date", [True])
+@pytest.mark.parametrize(
+    ("identity_only", "fault"),
+    [
+        (False, None),
+        (True, None),
+        (False, "mixed"),
+        (False, "unexpected_exhibit"),
+        (True, "no_cover"),
+        (False, "second_unsafe"),
+    ],
+)
+def test_proved_annual_amendment_does_not_replace_original_annual_cash(
+    target, originals, with_filing_date, identity_only, fault
+):
+    store, period, _, cutoff = originals
+    _prior_primary_cash_fixture(store, period, cutoff, recovery=False)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
+    assert before is not None
+    cik = period.filing.issuer_cik
+    original = before.sec.by_issuer[cik]
+    assert original.preceding_annual_cash is not None
+    observed_at = cutoff + timedelta(minutes=1)
+    accession = _observe_amendment(
+        store, date(2025, 12, 31), received_at=observed_at, identity_only=identity_only
+    )
+    blocked = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
+    assert blocked is not None
+    assert blocked.sec.by_issuer[cik].preceding_annual_cash is None
+    proof_at = observed_at + timedelta(seconds=1)
+    note = cover._CERT_SCOPE if fault != "mixed" else cover._CERT_SCOPE + " Item 8 is also amended."
+    _retain_amendment_scope(
+        store,
+        accession,
+        note,
+        proof_at,
+        extra_document="EX-99.1" if fault == "unexpected_exhibit" else None,
+        include_cover=fault != "no_cover",
+    )
+    # Newly retained proof must not be applied to the earlier cutoff.
+    early = read_fixed_us_sec_financial(store, target, cutoff=observed_at)
+    assert early is not None
+    assert early.sec.by_issuer[cik].preceding_annual_cash is None
+    if fault == "second_unsafe":
+        proof_at += timedelta(seconds=1)
+        _observe_amendment(
+            store,
+            date(2025, 12, 31),
+            received_at=proof_at,
+            identity_only=not identity_only,
+            suffix="009998",
+        )
+    after = read_fixed_us_sec_financial(store, target, cutoff=proof_at)
+    assert after is not None
+    result = after.sec.by_issuer[cik]
+    assert result.periodic_accession == original.periodic_accession
+    stock = after.operands_by_instrument["us:alpaca:class-c"]
+    old = before.operands_by_instrument["us:alpaca:class-c"]
+    assert stock.equity == old.equity
+    if fault is not None:
+        assert result.preceding_annual_cash is None
+        assert stock.annual is None
+        return
+    assert result.preceding_annual_cash is not None
+    assert stock.annual == old.annual
+    assert stock.available_at == proof_at
+    projected = project_us_listing_financials(
+        "us:alpaca:class-c",
+        ("XNAS", "GOOG"),
+        price_session=target.price_session,
+        price_ready=True,
+        cutoff=proof_at,
+        sec=after.sec,
+        operands_by_instrument=after.operands_by_instrument,
+    )
+    notes = reported_issuer_cash_notes(projected.model.payload)
+    assert (
+        notes["reported_preceding_annual_cash"]["reported_cash_after_ppe"][
+            "operating_cash_flow_after_ppe"
+        ]
+        == 140
+    )
 
 
 @pytest.mark.parametrize("document", ["amendment.htm", ""], ids=["named", "unnamed"])
@@ -2613,7 +2793,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v58"
+    assert after.reference == bundle + ":recipe:native-fiscal-v59"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2745,7 +2925,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v58")
+    assert result.reference.endswith(":recipe:native-fiscal-v59")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":

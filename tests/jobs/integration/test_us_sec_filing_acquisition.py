@@ -1293,7 +1293,7 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
     assert result.outcomes == {(_CIK, _ACC_A): "ready"}
     assert store.get_keys.count(original_key) - read_count == 1
     state = result.checkpoint.checkpoint
-    assert state.pending == ()
+    assert state.pending == (((_CIK, _ACC_B),) if amended else ())
     originals = state.issuers[_CIK].filings
     assert set(originals) == {_ACC_A, _FY}
     assert originals[_ACC_A].acquisition == "ready"
@@ -1334,6 +1334,85 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
         )
         is None
     )
+
+
+@pytest.mark.parametrize("already_ready", [False, True])
+def test_preceding_amendment_uses_normal_queue_without_refetching_quarter(target, already_ready):
+    store = _Store()
+    amendment = ("10-K/A", "2026-03-03T20:00:00Z", "2025-12-31", "amend.htm")
+    old_amendment = f"{_CIK}-25-000099"
+    rows = {
+        _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+        _FY: _PRIOR_YEAR,
+        _OLDER_FY: _OLDER_YEAR,
+        old_amendment: ("10-K/A", "2025-03-03T20:00:00Z", "2024-12-31", "old_amend.htm"),
+    }
+    if not already_ready:
+        rows[_ACC_B] = amendment
+    wire = _native(store, target, rows=rows, indexed=(_ACC_A,), preclose_recent=True)
+    first = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    before = first.checkpoint.checkpoint.issuers[_CIK]
+    assert before.filings[_ACC_A].acquisition == "ready"
+    assert first.checkpoint.checkpoint.pending == (() if already_ready else ((_CIK, _ACC_B),))
+    unrelated = ((sec._OTHER, _FY),) if already_ready else ()
+    if already_ready:
+        wire.rows[_ACC_B] = amendment
+        named = USSecIdentityTarget(target.listing)
+        write_sec_intake_current(
+            store,
+            first.checkpoint.checkpoint.model_copy(update={"pending": unrelated}),
+            previous=first.checkpoint,
+        )
+    start = len(wire.starts)
+    wire.fail_cover = _ACC_B
+    partial = wire.source.advance_periodic_filings(
+        USSecIdentityTarget(target.listing) if already_ready else target,
+        deadline=target.price_close_at,
+        max_filings=1,
+        research_listing=("XNAS", "GOOG") if already_ready else None,
+    )
+    assert partial.outcomes == {(_CIK, _ACC_B): "cover_unavailable"}
+    assert partial.checkpoint.checkpoint.pending == (*unrelated, (_CIK, _ACC_B))
+    assert partial.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A] == before.filings[_ACC_A]
+    amendment_index = SecFilingDocumentQuery(_CIK, _ACC_B).url
+    amendment_cover = SecFilingDocumentQuery(_CIK, _ACC_B, amendment[3]).url
+    assert [url for url in wire.starts[start:] if "/Archives/edgar/data/" in url] == [
+        amendment_index,
+        amendment_cover,
+    ]
+    assert wire.starts[start:].count(_SUBMISSIONS) == int(already_ready)
+    assert _FACTS not in wire.starts[start:]
+    wire.fail_cover = None
+    start = len(wire.starts)
+    complete = wire.source.advance_periodic_filings(
+        USSecIdentityTarget(target.listing) if already_ready else target,
+        deadline=target.price_close_at,
+        max_filings=1,
+        research_listing=("XNAS", "GOOG") if already_ready else None,
+    )
+    assert complete.research_latest == ("amendment_originals" if already_ready else None)
+    assert complete.outcomes == {(_CIK, _ACC_B): "amendment_originals"}
+    assert complete.checkpoint.checkpoint.pending == unrelated
+    issuer = complete.checkpoint.checkpoint.issuers[_CIK]
+    assert issuer.filings[_ACC_A] == before.filings[_ACC_A]
+    assert issuer.companyfacts == before.companyfacts
+    assert issuer.filings[_ACC_B].acquisition == "amendment_originals"
+    assert old_amendment not in issuer.filings
+    assert [url for url in wire.starts[start:] if "/Archives/edgar/data/" in url] == [
+        amendment_cover
+    ]
+    assert wire.starts[start:].count(_SUBMISSIONS) == int(already_ready)
+    assert _FACTS not in wire.starts[start:]
+    if already_ready:
+        start = len(wire.starts)
+        repeated = wire.source.advance_periodic_filings(
+            named, deadline=target.price_close_at, max_filings=1, research_listing=("XNAS", "GOOG")
+        )
+        assert repeated.research_latest == "already_saved"
+        assert repeated.checkpoint == complete.checkpoint
+        assert wire.starts[start:] == [_SUBMISSIONS]
 
 
 def test_retry_keeps_the_trigger_pending_without_refetching_proved_originals(target):

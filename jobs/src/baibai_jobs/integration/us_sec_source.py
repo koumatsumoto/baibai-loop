@@ -649,6 +649,23 @@ def _annual_bridge(
     return quarter.accession, annual
 
 
+def _missing_annual_amendments(
+    annual: SecPeriodicSubmissionMetadata,
+    native: Mapping[str, SecPeriodicSubmissionMetadata],
+    origins: Mapping[str, SecFilingReceipts],
+) -> tuple[SecPeriodicAccession, ...]:
+    return tuple(
+        (annual.issuer_cik, row.accession)
+        for row in sorted(native.values(), key=lambda row: row.accession)
+        if row.form == "10-K/A"
+        and row.report_end == annual.report_end
+        and (
+            (saved := origins.get(row.accession)) is None
+            or saved.acquisition != "amendment_originals"
+        )
+    )
+
+
 type _InspectedFilings = dict[str, SecPeriodicSubmissionMetadata]
 
 
@@ -947,6 +964,7 @@ class USSecDailySource:
         inspected: _InspectedFilings | None,
         observed_submissions: SecEdgarReceipt | None = None,
         companyfacts_no_matching_row: set[SecPeriodicAccession],
+        dependency_pending: list[SecPeriodicAccession],
         transport: _WindowTransport,
         deadline: datetime,
     ) -> tuple[
@@ -1048,6 +1066,7 @@ class USSecDailySource:
         fact_targets = dict(need_facts)
         if bridge is not None and bridge[0] in need_facts:
             _, annual = bridge
+            dependency_pending.extend(_missing_annual_amendments(annual, native, origins))
             if annual.accession not in need_facts:
                 staged = origins.get(annual.accession, SecFilingReceipts())
                 annual_status = outcomes.get((cik, annual.accession))
@@ -1424,6 +1443,7 @@ class USSecDailySource:
         research_key = None
         observed = None
         named_rows = None
+        research_amendments: tuple[SecPeriodicAccession, ...] = ()
         if research_listing is not None:
             selection = self._named_latest_filing(
                 research_listing,
@@ -1443,21 +1463,36 @@ class USSecDailySource:
             if research_key in completed:
                 # Completed originals come only from a saved checkpoint.
                 assert previous is not None
-                supplemented = self._supplement_named_annual(
-                    store,
-                    previous,
-                    named_rows[research_key[1]],
-                    observed,
-                    transport=transport,
-                    deadline=deadline,
-                    started=started,
+                issuer = checkpoint.issuers[research_key[0]]
+                bridge = _annual_bridge((named_rows[research_key[1]],), named_rows)
+                missing = (
+                    _missing_annual_amendments(bridge[1], named_rows, issuer.filings)
+                    if bridge is not None
+                    else ()
                 )
-                return USSecFilingsAdvance(
-                    supplemented,
-                    USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending),
-                    {},
-                    research_latest="already_saved" if supplemented == previous else "ready",
-                )
+                if missing:
+                    # Settle one missing prerequisite of this exact latest
+                    # quarter, using the same fresh Submissions and named slot.
+                    research_key = next(
+                        (key for key in missing if key in checkpoint.pending), missing[0]
+                    )
+                    research_amendments = missing
+                else:
+                    supplemented = self._supplement_named_annual(
+                        store,
+                        previous,
+                        named_rows[research_key[1]],
+                        observed,
+                        transport=transport,
+                        deadline=deadline,
+                        started=started,
+                    )
+                    return USSecFilingsAdvance(
+                        supplemented,
+                        USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending),
+                        {},
+                        research_latest="already_saved" if supplemented == previous else "ready",
+                    )
             # Named intake changes the one request, not the checkpoint, writer or normal replay.
             max_filings = 1
         elif scope is not None:
@@ -1515,6 +1550,7 @@ class USSecDailySource:
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
         companyfacts_no_matching_row: set[SecPeriodicAccession] = set()
         additional: list[SecPeriodicAccession] = []
+        dependency_pending = list(research_amendments)
         if scope is not None and proof is not None:
             # Both kinds of work use the same existing limit. An empty first
             # inspection applies only to the old original; a changed, newer
@@ -1565,6 +1601,7 @@ class USSecDailySource:
                         inspected=named_rows if observed is not None else inspected,
                         observed_submissions=observed,
                         companyfacts_no_matching_row=companyfacts_no_matching_row,
+                        dependency_pending=dependency_pending,
                         transport=transport,
                         deadline=deadline,
                     )
@@ -1618,7 +1655,21 @@ class USSecDailySource:
                     }
                     if settled:
                         partial = checkpoint.model_copy(
-                            update={"issuers": checkpoint.issuers | settled}
+                            update={
+                                "issuers": checkpoint.issuers | settled,
+                                "pending": tuple(
+                                    dict.fromkeys(
+                                        (
+                                            *checkpoint.pending,
+                                            *(
+                                                key
+                                                for key in dependency_pending
+                                                if key[0] in settled
+                                            ),
+                                        )
+                                    )
+                                ),
+                            }
                         )
                         try:
                             write_sec_intake_current(store, partial, previous=previous)
@@ -1631,8 +1682,15 @@ class USSecDailySource:
         done = frozenset(
             key for key, outcome in outcomes.items() if outcome in {"ready", "amendment_originals"}
         )
-        pending = plan.pending_after(
-            attempted=outcomes.keys(), completed=done, additional=additional
+        pending = tuple(
+            dict.fromkeys(
+                (
+                    *plan.pending_after(
+                        attempted=outcomes.keys(), completed=done, additional=additional
+                    ),
+                    *(key for key in dependency_pending if key not in done),
+                )
+            )
         )
         plan = USSecIntakePlan(plan.scanned_through, (*plan.requested, *additional), plan.deferred)
         advanced = checkpoint.model_copy(
@@ -1650,11 +1708,20 @@ class USSecDailySource:
             if advanced == checkpoint
             else write_sec_intake_current(store, advanced, previous=previous)
         )
+        research_latest: str | None = (
+            outcomes.get(research_key, "pending") if research_key is not None else None
+        )
+        if research_amendments and research_latest == "amendment_originals":
+            research_latest = (
+                "amendment_pending"
+                if any(key in pending for key in research_amendments)
+                else "amendment_originals"
+            )
         return USSecFilingsAdvance(
             saved,
             plan,
             outcomes,
             frozenset(companyfacts_no_matching_row),
             discovery_status,
-            outcomes.get(research_key, "pending") if research_key is not None else None,
+            research_latest,
         )

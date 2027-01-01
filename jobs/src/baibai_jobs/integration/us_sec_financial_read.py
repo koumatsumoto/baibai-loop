@@ -16,8 +16,10 @@ from typing import Literal
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.data_collection.providers.sec_edgar import (
+    SecAnnualAmendment,
     SecEdgarQuery,
     SecEdgarReceipt,
+    SecFinancialFilings,
     SecPeriodicSubmissionMetadata,
     read_sec_financial_filings,
 )
@@ -41,6 +43,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_filing_cover imp
     SecCoverSecurity,
     SecFilingCoverCapture,
     SecFilingCoverReader,
+    proves_nonfinancial_annual_amendment,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecFiscalQuarterInput,
@@ -94,7 +97,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v58"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v59"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -107,6 +110,8 @@ class _IdentityPeriodUpdates:
     latest_ordinary_end: date | None
     quarter_amendments: frozenset[tuple[datetime, date]]
     amended_annual_ends: frozenset[date]
+    annual_amendments: frozenset[SecAnnualAmendment]
+    receipt: SecRawReceipt
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:
@@ -264,9 +269,10 @@ def _issuer_refs(
 def _read_public_index(
     body: Callable[[SecRawReceipt], bytes],
     index: SecRawReceipt,
-    filing: SecFilingWitness,
+    filing: SecFilingWitness | SecPeriodicSubmissionMetadata,
     *,
     cutoff: datetime,
+    certification_only_primary: str | None = None,
 ) -> SecPublicFilingObservation | None:
     # Submissions proves acceptance, not when an original was publicly readable.
     return read_sec_public_filing_index(
@@ -283,7 +289,109 @@ def _read_public_index(
         ),
         filing=filing,
         cutoff=cutoff,
+        certification_only_primary=certification_only_primary,
     )
+
+
+def _annual_original_keys(
+    filings: Iterable[SecPeriodicSubmissionMetadata],
+) -> frozenset[tuple[str, date, datetime, str]]:
+    return frozenset(
+        (row.accession, row.report_end, row.accepted_at, row.primary_document)
+        for row in filings
+        if row.form == "10-K"
+    )
+
+
+def _annual_amendment_proof(
+    body: Callable[[SecRawReceipt], bytes],
+    refs: SecIssuerReceipts,
+    original: SecPeriodicSubmissionMetadata,
+    financial: SecFinancialFilings,
+    identity: SecFinancialFilings | None,
+    identity_received_at: datetime | None,
+    cutoff: datetime,
+) -> datetime | None:
+    editions = (financial,) if identity is None else (financial, identity)
+    amendments = frozenset(row for edition in editions for row in edition.annual_amendments)
+    relevant = {row for row in amendments if row.report_end == original.report_end}
+    filed_on = financial.filing_dates.get(original.accession)
+    originals = _annual_original_keys(
+        row for edition in editions for row in edition.periodic.values()
+    )
+    if (
+        not relevant
+        or filed_on is None
+        or {row for row in originals if row[1] == original.report_end}
+        != _annual_original_keys((original,))
+    ):
+        return None
+
+    def agrees(row: SecPeriodicSubmissionMetadata) -> bool:
+        key = (row.issuer_cik, row.form, row.report_end, row.accepted_at, row.primary_document)
+        for edition in editions:
+            if row.accession not in edition.accession_metadata:
+                continue
+            other = edition.accession_metadata[row.accession]
+            if (
+                other is None
+                or (
+                    other.issuer_cik,
+                    other.form,
+                    other.report_end,
+                    other.accepted_at,
+                    other.primary_document,
+                )
+                != key
+            ):
+                return False
+        return True
+
+    if not agrees(original) or any(
+        original.accession in edition.accession_metadata
+        and edition.filing_dates.get(original.accession) != filed_on
+        for edition in editions
+    ):
+        return None
+    by_accession: dict[str, list[SecPeriodicSubmissionMetadata]] = defaultdict(list)
+    for row in relevant:
+        if row.metadata is None or not agrees(row.metadata):
+            return None
+        by_accession[row.accession].append(row.metadata)
+    clocks = [] if identity_received_at is None else [identity_received_at]
+    for accession, observations in by_accession.items():
+        amendment = observations[0]
+        saved = refs.filings.get(accession)
+        if saved is None or saved.index is None or saved.cover is None:
+            return None
+        try:
+            index = _read_public_index(
+                body,
+                saved.index,
+                amendment,
+                cutoff=cutoff,
+                certification_only_primary=amendment.primary_document,
+            )
+            cover = _read_primary_cover(body, saved.cover)
+            if (
+                index is None
+                or index.report_end != original.report_end
+                or cover is None
+                or not proves_nonfinancial_annual_amendment(
+                    cover,
+                    amendment=amendment,
+                    original=original,
+                    original_filing_date=filed_on,
+                    cutoff=cutoff,
+                )
+            ):
+                return None
+        except (OSError, ValueError, LakePublishError):
+            return None
+        clocks.extend(
+            (index.observed_at, cover.received_at, *(row.received_at for row in observations))
+        )
+    return max(clocks)
 
 
 def _read_native_periods(
@@ -300,6 +408,7 @@ def _read_native_periods(
         SecPeriodicSubmissionMetadata,
         SecPeriodicSubmissionMetadata | None,
         frozenset[date],
+        datetime | None,
     ]
     | Literal["periodic_source_missing", "invalid_periodic_evidence"]
     | None
@@ -374,8 +483,47 @@ def _read_native_periods(
         if pending:
             return pending  # A failed original reopen keeps its existing incomplete-replay marker.
         raise
+
     prior_source = native[selected[1]] if len(selected) == 2 else None
-    return (result, current, prior_source, amended_annual_ends) if result is not None else pending
+    if result is None:
+        return pending
+    annual = current if current.form == "10-K" else prior_source
+    proof = None
+    if annual is not None and annual.report_end in amended_annual_ends:
+        amendments = filings.annual_amendments
+        if identity_updates is not None:
+            amendments |= identity_updates.annual_amendments
+        if all(
+            row.metadata is not None
+            and (saved := refs.filings.get(row.accession)) is not None
+            and saved.index is not None
+            and saved.cover is not None
+            for row in amendments
+            if row.report_end == annual.report_end
+        ):
+            identity = None
+            identity_received_at = None
+            if identity_updates is not None:
+                # Only an otherwise provable amendment requires a second read of
+                # the retained identity edition to check accession conflicts.
+                try:
+                    retained = read_json(
+                        identity_updates.receipt, SecEdgarQuery("submissions", annual.issuer_cik)
+                    )
+                except (OSError, ValueError, LakePublishError):
+                    return result, current, prior_source, amended_annual_ends, None
+                identity = read_sec_financial_filings(retained, cutoff=cutoff)
+                identity_received_at = retained.received_at
+            proof = _annual_amendment_proof(
+                body,
+                refs,
+                annual,
+                filings,
+                identity,
+                identity_received_at,
+                cutoff,
+            )
+    return result, current, prior_source, amended_annual_ends, proof
 
 
 def _read_selected_periods(
@@ -610,6 +758,8 @@ def _read_fixed(
                 ),
                 filings.quarter_amendments,
                 filings.amended_annual_ends,
+                filings.annual_amendments,
+                ref,
             )
         if ref.size <= _MAX_REUSED_SUBMISSIONS_BYTES and same_receipt:
             reusable[cik] = receipt
@@ -679,10 +829,14 @@ def _read_fixed(
             return None, {}, {}
         if isinstance(native, str):
             return (replace(initial, periodic=native) if initial is not None else None), {}, {}
-        selected, filing_metadata, prior_metadata, amended_years = native
+        selected, filing_metadata, prior_metadata, amended_years, annual_amendment_proof = native
         primary = filing_metadata.primary_document
         period, year = selected.periodic, selected.preceding_year
-        if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
+        if (
+            isinstance(period, SecFiscalYearInput)
+            and period.report_end in amended_years
+            and annual_amendment_proof is None
+        ):
             # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
             return (
                 (
@@ -693,7 +847,7 @@ def _read_fixed(
                 {},
                 {},
             )
-        if year is not None and year.report_end in amended_years:
+        if year is not None and year.report_end in amended_years and annual_amendment_proof is None:
             year = None  # Quarterly statements and quarter-end equity remain independently valid.
         original_cover = _read_primary_cover(body, refs.filings[period.filing.accession].cover)
         cover_observations: dict[str, SecCoverSecurity] = {}
@@ -850,6 +1004,8 @@ def _read_fixed(
             actual_clocks.append(industry.received_at)
         if prior_scope_received_at is not None:
             actual_clocks.append(prior_scope_received_at)
+        if annual_amendment_proof is not None:
+            actual_clocks.append(annual_amendment_proof)
         if observed_issuer.year_end_release is not None:
             actual_clocks.append(observed_issuer.year_end_release.received_at)
         for witness in (period, year):
