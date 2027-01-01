@@ -744,6 +744,7 @@ def run_us_named_sec_research(
     complete = filings["status"] == "checked" and filings.get("research_latest") in {
         "ready",
         "already_saved",
+        "amendment_originals",
     }
     return int(not complete), {"sec_filings": filings}
 

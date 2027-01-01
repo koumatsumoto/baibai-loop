@@ -269,6 +269,240 @@ def _entity_context_periods(
     return periods
 
 
+def _scope_text(value: str) -> str:
+    return " ".join(value.translate(str.maketrans("“”‘’–—", "\"\"''--")).casefold().split())
+
+
+def _note_blocks(node: ET.Element) -> list[str]:
+    pieces: list[str] = []
+    blocks: list[str] = []
+
+    def flush() -> None:
+        if text := _scope_text("".join(pieces)):
+            blocks.append(text)
+        pieces.clear()
+
+    def walk(element: ET.Element) -> None:
+        if _hidden(element):
+            return
+        block = element.tag.removeprefix(_XHTML) in {
+            "div",
+            "p",
+            "br",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "tr",
+            "td",
+        }
+        if block:
+            flush()
+        pieces.append(element.text or "")
+        for child in element:
+            walk(child)
+            pieces.append(child.tail or "")
+        if block:
+            flush()
+
+    walk(node)
+    flush()
+    return blocks
+
+
+def _explanatory_note(root: ET.Element) -> str | None:
+    bodies = [node for node in root if node.tag in ("body", f"{_XHTML}body")]
+    if root.tag not in ("html", f"{_XHTML}html") or len(bodies) != 1:
+        return None
+    blocks = _note_blocks(bodies[0])
+    starts = [i for i, text in enumerate(blocks) if text == "explanatory note"]
+    if len(starts) != 1 or any(
+        re.match(r"part\s+(?:i|ii)(?:[.:\s-]|$)", text)
+        or re.match(r"item\s+(?:[1-8]|9[a-c]?)(?:[.:\s-]|$)", text)
+        or re.match(r"(?:consolidated\s+)?financial statements(?:[.:\s-]|$)", text)
+        for text in blocks
+    ):
+        return None
+    paragraphs = []
+    for text in blocks[starts[0] + 1 :]:
+        if text in {"table of contents", "part iii", "part iv", "signatures"}:
+            return " ".join(paragraphs) if paragraphs else None
+        if text.replace(" ", "") and set(text.replace(" ", "")) == {"*"}:
+            continue
+        paragraphs.append(text)
+        if sum(map(len, paragraphs)) > 4000:
+            return None
+    return None
+
+
+def _description_text(root: ET.Element, fact: ET.Element) -> str | None:
+    # Inline descriptions may continue in a visible paragraph. Only an unambiguous
+    # chain of continuation elements is evidence, not a search for an arbitrary ID.
+    values = []
+    seen: set[str] = set()
+    while True:
+        if any(
+            child.tag == f"{_IX}exclude" or child.get(_NIL) in {"true", "1"}
+            for child in fact.iter()
+        ):
+            return None
+        # Preserve boundaries between paragraphs and between continued sections.
+        values.append(" ".join(_note_blocks(fact)))
+        continuation = fact.get("continuedAt")
+        if continuation is None:
+            return _scope_text(" ".join(values)).removeprefix("explanatory note ").strip()
+        if continuation in seen or len(seen) >= 8:
+            return None
+        seen.add(continuation)
+        matches = [node for node in root.iter() if node.get("id") == continuation]
+        if len(matches) != 1 or matches[0].tag != f"{_IX}continuation":
+            return None
+        fact = matches[0]
+
+
+def _annual_amendment_note(
+    note: str, original: SecPeriodicSubmissionMetadata, filed_on: date
+) -> bool:
+    """Two explicitly bounded scopes; an unmatched or additional clause is unresolved."""
+
+    def long_date(value: date) -> str:
+        return f"{value:%B} {value.day}, {value.year}".casefold()
+
+    year = original.report_end.year
+    period = re.escape(long_date(original.report_end))
+    filed = re.escape(long_date(filed_on))
+    company = r"[\w.,&'() -]{1,120}"
+    proxy = (
+        rf'{company} \(the "company"\) is filing this amendment no\. 1 '
+        rf'\(this "amendment"\) to its annual report on form 10-k for the fiscal year '
+        rf"ended {period}, "
+        rf'as filed with the securities and exchange commission \(the "sec"\) on {filed} '
+        rf'\(the "fiscal {year} form 10-k"\), solely to provide the remaining information required '
+        r"by items 10-14 of part iii of form 10-k\. "
+        r"except as it relates to the provision of such information, "
+        r"this amendment does not reflect "
+        rf"subsequent events occurring after the filing date of the fiscal {year} form 10-k or "
+        rf"modify or update in any way disclosures made in the fiscal {year} form 10-k\. "
+        r"pursuant to rule 12b-15 under the securities exchange act of 1934, as amended "
+        r'\(the "exchange act"\), this amendment also contains new certifications of the company.s '
+        r"principal executive officer and principal financial officer pursuant to section 302 "
+        r"of the sarbanes-oxley act of 2002\. "
+        r"because no financial statements are included in this amendment "
+        r"and this amendment does not "
+        r"contain or amend any disclosure with respect to items 307 or 308 of regulation s-k "
+        r"promulgated by the sec under the exchange act, paragraphs 3, 4 and 5 of the section 302 "
+        r"certifications have been omitted\. "
+        r"in addition, because no financial statements are included in this amendment, new "
+        r"certifications of the company.s principal executive officer and principal financial "
+        r"officer pursuant to section 906 of the sarbanes-oxley act of 2002 are not required "
+        r"to be included with this amendment\."
+    )
+    certs = (
+        r'this amendment no\. 1 \(the "amendment"\) to the annual report on form 10-k of '
+        rf'{company} \(the "company"\) for the fiscal year ended {period}, originally filed with '
+        rf'the securities and exchange commission \(the "sec"\) on {filed} '
+        r'\(the "original filing"\), '
+        r"is being filed solely for the purpose of filing revised versions of exhibits 31\.1 and "
+        r'31\.2 \(the "exhibits"\) filed with the original filing\. '
+        r"the company is filing revised exhibits solely in order to include in the certifications "
+        r"set forth in the exhibits the language of revised paragraph 4\(b\), "
+        r"which was inadvertently "
+        r"omitted from the certifications when originally filed\. the amendment does not reflect "
+        r"events occurring after the date of the filing of the original filing or modify or update "
+        r"any of the other disclosures contained therein in any way\. accordingly, the amendment "
+        r"should be read in conjunction with the original filing\. "
+        r"this amendment consists solely of the preceding cover page, this explanatory note, "
+        r"the signature page and the revised certifications\. because no financial statements "
+        r"have been included in this amendment, paragraph 3 of each of the certifications set "
+        r"forth in the exhibits has been omitted\."
+    )
+    return re.fullmatch(proxy, note) is not None or re.fullmatch(certs, note) is not None
+
+
+def proves_nonfinancial_annual_amendment(
+    capture: SecFilingCoverCapture,
+    *,
+    amendment: SecPeriodicSubmissionMetadata,
+    original: SecPeriodicSubmissionMetadata,
+    original_filing_date: date,
+    cutoff: datetime,
+) -> bool:
+    if (
+        amendment.form != "10-K/A"
+        or original.form != "10-K"
+        or amendment.issuer_cik != original.issuer_cik
+        or amendment.report_end != original.report_end
+        or amendment.accepted_at <= original.accepted_at
+        or max(amendment.received_at, original.received_at) > cutoff
+    ):
+        return False
+    parsed = _read_filing_cover(
+        capture, filing=amendment, primary_document=amendment.primary_document, cutoff=cutoff
+    )
+    if isinstance(parsed, str):
+        return False
+    root, namespaces = parsed
+    issuer = amendment.issuer_cik
+    contexts = _entity_context_periods(root, _contexts(root), issuer)
+    note = _explanatory_note(root)
+    if note is None or not _annual_amendment_note(note, original, original_filing_date):
+        return False
+    descriptions = []
+    types = []
+    flags = []
+    for node in root.iter():
+        if node.tag not in {f"{_IX}nonNumeric", f"{_IX}nonFraction"}:
+            continue
+        prefix, _, field = node.get("name", "").partition(":")
+        # An explicit statement of no changed financials must not coexist with
+        # financial XBRL facts. DEI cover fields (shares/float) are not FY figures.
+        if not _DEI.fullmatch(namespaces.get(prefix, "")):
+            return False
+        if field not in {
+            "DocumentType",
+            "AmendmentDescription",
+            "AmendmentFlag",
+            "DocumentFinStmtErrorCorrectionFlag",
+        }:
+            continue
+        context = contexts.get(node.get("contextRef", ""))
+        if not isinstance(context, SecReportedDuration) or context.end != amendment.report_end:
+            return False
+        value = _description_text(root, node)
+        if value is None:
+            return False
+        if field == "DocumentType":
+            types.append(value)
+        elif field == "AmendmentDescription":
+            descriptions.append(value)
+        else:
+            transform = node.get("format")
+            transform_prefix, _, transform_name = (transform or "").partition(":")
+            transform_namespace = namespaces.get(transform_prefix)
+            fixed = transform_namespace in {
+                "http://www.xbrl.org/inlineXBRL/transformation/2020-02-12",
+                "http://www.xbrl.org/inlineXBRL/transformation/2022-02-16",
+            }
+            if field == "AmendmentFlag":
+                if not (
+                    (transform is None and value in {"true", "1"})
+                    or (fixed and transform_name == "fixed-true" and value in {"", "true"})
+                ):
+                    return False
+                flags.append(True)
+            elif not (
+                (transform is None and value in {"false", "0"})
+                or (fixed and transform_name == "fixed-false" and value in {"", "false"})
+                or (
+                    transform_namespace == "http://www.sec.gov/inlineXBRL/transformation/2015-08-31"
+                    and transform_name == "boolballotbox"
+                    and value == "☐"
+                )
+            ):
+                return False
+    return types in (["10-k/a"], ["10-k"]) and descriptions == [note] and flags == [True]
+
+
 def _usd_units(root: ET.Element, namespaces: dict[str, str]) -> dict[str, bool]:
     units: dict[str, bool] = {}
     for resource in root.iter(f"{_IX}resources"):

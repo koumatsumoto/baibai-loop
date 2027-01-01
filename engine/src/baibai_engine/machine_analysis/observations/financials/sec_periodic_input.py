@@ -42,6 +42,7 @@ def read_sec_public_filing_index(
     *,
     filing: SecFilingWitness | SecPeriodicSubmissionMetadata,
     cutoff: datetime,
+    certification_only_primary: str | None = None,
 ) -> SecPublicFilingObservation | None:
     """Confirm the accession and its report end, not the initial dissemination time."""
     if any(stamp.utcoffset() is None for stamp in (capture.received_at, cutoff)):
@@ -82,7 +83,9 @@ def read_sec_public_filing_index(
     if media not in {"text/html", "application/xhtml+xml"}:
         raise ValueError("unsupported SEC filing index content type")
     text = capture.body.decode("utf-8", errors="replace")
-    parser = SecIndexDocument(url)
+    parser = SecIndexDocument(
+        url, collect_certification_documents=certification_only_primary is not None
+    )
     parser.feed(text)
     parser.close()
     complete = parser.complete
@@ -96,6 +99,10 @@ def read_sec_public_filing_index(
         and parser.titles == [f"EDGAR Filing Documents for {filing.accession}"]
     ):
         raise ValueError("SEC filing index body is incomplete or identifies another accession")
+    if certification_only_primary is not None and not parser.certification_only_documents(
+        certification_only_primary
+    ):
+        return None
     identity = json.dumps([url, observed_at.isoformat(), capture.body_sha256]).encode()
     return SecPublicFilingObservation(
         issuer_cik=filing.issuer_cik,

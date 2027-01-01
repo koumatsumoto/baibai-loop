@@ -14,7 +14,7 @@ _SEC_INDEX_END = re.compile(r"</div>\s*(?:</body>\s*)?(?:</html>)?", re.IGNORECA
 class SecIndexDocument(HTMLParser):
     """Recognize the SEC index title and the complete submission link in its body."""
 
-    def __init__(self, index_url: str) -> None:
+    def __init__(self, index_url: str, *, collect_certification_documents: bool = False) -> None:
         super().__init__()
         self._index_url = index_url
         self._submission_url = index_url.removesuffix("-index.htm") + ".txt"
@@ -39,6 +39,48 @@ class SecIndexDocument(HTMLParser):
         self._form_field: tuple[Literal["heading", "value"], list[str]] | None = None
         self._expect_report_end = False
         self._report_ends: list[str | None] = []
+        self._collect_certification_documents = collect_certification_documents
+        self._document_tables = 0
+        self._in_document_table = False
+        self._document_invalid = False
+        self._document_rows: list[tuple[list[str], list[str]]] = []
+        self._document_row: tuple[list[str], list[str]] | None = None
+        self._document_cell: list[str] | None = None
+
+    def certification_only_documents(self, primary_document: str) -> bool:
+        if self._document_tables != 1 or self._document_invalid:
+            return False
+        primary = []
+        certifications = []
+        for cells, links in self._document_rows:
+            if len(cells) != 5 or len(links) != 1:
+                return False
+            seq, label, _, kind, _ = cells
+            link = links[0].removeprefix("/ix?doc=")
+            url = urljoin(self._index_url, link)
+            name = url.rsplit("/", 1)[-1]
+            if url != self._index_url.rsplit("/", 1)[0] + "/" + name:
+                return False
+            if kind == "10-K/A" and seq == "1":
+                primary.append(name)
+            elif kind in {"EX-31.1", "EX-31.2", "EX-31.A", "EX-31.B"}:
+                certifications.append(kind)
+            elif (
+                kind == "GRAPHIC" and name.lower().endswith((".jpg", ".jpeg", ".png", ".gif"))
+            ) or (
+                not seq
+                and not kind
+                and label in {"Complete submission text file", "Complete submission files archive"}
+                and url
+                in {self._submission_url, self._submission_url.removesuffix(".txt") + ".zip"}
+            ):
+                continue
+            else:
+                return False
+        return primary == [primary_document] and sorted(certifications) in (
+            ["EX-31.1", "EX-31.2"],
+            ["EX-31.A", "EX-31.B"],
+        )
 
     def report_end(self) -> date:
         if len(self._report_ends) != 1 or (value := self._report_ends[0]) is None:
@@ -112,6 +154,26 @@ class SecIndexDocument(HTMLParser):
                 self._in_filer = ("class", "filerDiv") in attrs
             self._containers.append(tag)
         self._open_form_field(tag, attrs)
+        if (
+            self._collect_certification_documents
+            and tag == "table"
+            and ("summary", "Document Format Files") in attrs
+        ):
+            self._document_tables += 1
+            self._in_document_table = len(self._sections) == 1
+        elif self._in_document_table:
+            if tag == "table":
+                self._document_invalid = True
+            elif tag == "tr":
+                self._document_invalid |= self._document_row is not None
+                self._document_row = ([], [])
+            elif tag == "td" and self._document_row is not None:
+                self._document_invalid |= self._document_cell is not None
+                self._document_cell = []
+            elif tag == "a" and self._document_row is not None:
+                self._document_row[1].extend(
+                    value for key, value in attrs if key == "href" and value is not None
+                )
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag not in _SEC_INDEX_CONTAINERS:
@@ -125,6 +187,18 @@ class SecIndexDocument(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         self._close_form_field(tag)
+        if self._in_document_table:
+            if tag == "td" and self._document_cell is not None and self._document_row is not None:
+                self._document_row[0].append(" ".join("".join(self._document_cell).split()))
+                self._document_cell = None
+            elif tag == "tr" and self._document_row is not None:
+                if self._document_row[0] or self._document_row[1]:
+                    self._document_rows.append(self._document_row)
+                self._document_invalid |= self._document_cell is not None
+                self._document_row = None
+            elif tag == "table":
+                self._document_invalid |= self._document_row is not None
+                self._in_document_table = False
         if tag == "head":
             self._in_head = False
             self._text = None
@@ -164,6 +238,8 @@ class SecIndexDocument(HTMLParser):
         self._sections.append((name, self.getpos()))
 
     def handle_data(self, data: str) -> None:
+        if self._document_cell is not None:
+            self._document_cell.append(data)
         if self._form_field is not None:
             self._form_field[1].append(data)
         if data.strip():
