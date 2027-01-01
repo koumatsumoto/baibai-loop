@@ -273,7 +273,7 @@ def _sec(
                         f"- {row.metric} ({row.basis}, {column}) "
                         f"{period.start}〜{period.end}: {value}"
                     )
-            evidence.extend(("", "### 前年同期差（同一提出・報告ベース）", ""))
+            evidence.extend(("", "### 前年同期差（同一提出のタグ報告値・原表未照合）", ""))
             for row in comparison:
                 if row.metric in SEC_RAW_ONLY_CASH_METRICS:
                     continue  # 設備等の取得・財務支払・非現金報酬は原値のみ。成長やFCFではない。

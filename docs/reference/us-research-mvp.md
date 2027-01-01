@@ -63,7 +63,7 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 原値の科目・対象期間・符号を維持し、明示0と欠測を区別する。日本株の設備・無形の研究補足と同じく、原表で範囲と重複を確かめ、資産計上額・非現金取得・発生額を現金支出と混同しない。下記の設備控除の補足を除き、原値の自動控除・相殺・合成をしない。研究補足は選抜・評価倍率を変更せず、総FCF・持続的な普通株主の分配余力を自動計算しない。
 
 - `reported_cash_after_ppe`、`reported_cash_after_productive_assets`、`reported_cash_after_other_productive_assets` は発行体全体の営業CFから対応する報告一科目だけを控除した10-Q期首累計または10-K通期の補足。相互に代用・合算せず、単独四半期・TTM・年率換算ではない。
-- `operating_cash_flow_continuing_operations` は継続事業の原値。総営業CFとの不一致は個社・年次の研究補足で当期・比較期を示すが、総営業CFの欠測、継続事業の設備取得・売上の範囲は補わず、報告設備後CF・売上を変更しない。
+- `operating_cash_flow_continuing_operations` は継続事業を示す発行体タグの報告値であり、科目の範囲は原表で総額・廃止事業と照合する（[EHCの2026年3Q](https://www.sec.gov/Archives/edgar/data/785161/000078516126000239/ehc-20260930.htm)では同タグの期首累計957.7百万USDは廃止事業の19.2百万USDを含む連結総額）。総営業CFとの不一致は個社・年次の研究補足で当期・比較期を示すが、総営業CFの欠測、継続事業の設備取得・売上の範囲は補わず、報告設備後CF・売上を変更しない。
 - `reported_software_development_cash_facts` は同一提出書・CompanyFactsの当期/比較期に明示されたソフト開発の非負のUSD支出（0を含む）・科目・期間・原本参照。PPE・営業CFが欠けても支出は保持する。
 
 同じ提出書・期間の独立した比較科目は、必要に応じて `reported_supplemental_cash_facts` として研究に使う。

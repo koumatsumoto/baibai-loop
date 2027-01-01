@@ -308,6 +308,7 @@ def test_continuing_operating_cash_is_separate_reported_annual_comparison():
     _replace_body(record, files, facts)
     report = _compare_sec_report(bundle, files.__getitem__, args)
     metric = "operating_cash_flow_continuing_operations"
+    assert "### 前年同期差（同一提出のタグ報告値・原表未照合）" in report
     assert f"{metric} (annual, current)" in report
     assert f"us-gaap:{tag}" in report
     assert f"{metric} (annual): 差額 USD +100; 前年比 +100.00%" in report
