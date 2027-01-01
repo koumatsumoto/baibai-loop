@@ -78,6 +78,7 @@ def _financial_input(
     published_at=None,
     previous=None,
     supplemental=False,
+    productive_assets=False,
     supplemental_sbc=(21, 23),
     reported_shares=False,
     reported_balance=False,
@@ -159,6 +160,12 @@ def _financial_input(
                     ]
                 }
             }
+    if productive_assets:
+        concepts["PaymentsToAcquireProductiveAssets"] = {
+            "units": {
+                "USD": [{**point, "val": val} for point, val in zip(ytd, (24, 9), strict=True)]
+            }
+        }
     if continuing_cash:
         concepts["NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"] = {
             "units": {
@@ -656,7 +663,9 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     baseline_path = tmp_path / "baseline.sqlite"
     source = tmp_path / "runs.sqlite"
     assert _publish(baseline_path, _financial_input()) == "published"
-    assert _publish(source, _financial_input(supplemental=True)) == "published"
+    assert (
+        _publish(source, _financial_input(supplemental=True, productive_assets=True)) == "published"
+    )
     case = _read(source)
     (candidate,) = case["candidates"]
     (baseline,) = _read(baseline_path)["candidates"]
@@ -674,6 +683,7 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
         == rows["operating_cash_flow"]["current"]["companyfacts_receipt_id"]
     )
     for metric, tag, current, prior in (
+        ("productive_assets_cash_paid", "PaymentsToAcquireProductiveAssets", "24", "9"),
         ("finance_lease_principal_paid", "FinanceLeasePrincipalPayments", "4", "3"),
         ("noncontrolling_dividends_cash_paid", "PaymentsOfDividendsMinorityInterest", "5", "6"),
         (
@@ -706,7 +716,9 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
         )
     notes = reported_issuer_cash_notes(payload)
     software_key = "reported_software_development_cash_facts"
+    aggregate_key = "reported_cash_after_productive_assets"
     assert set(notes) == {
+        aggregate_key,
         "reported_cash_after_ppe",
         "reported_cash_after_other_productive_assets",
         software_key,
@@ -717,6 +729,20 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
             "reported_cash_after_ppe"
         ]
     )
+    aggregate = notes[aggregate_key]
+    assert (aggregate["operating_cash_flow"], aggregate["capex_productive_assets_reported"]) == (
+        -2,
+        24,
+    )
+    assert aggregate["operating_cash_flow_after_productive_assets"] == -26
+    assert aggregate["prior"]["operating_cash_flow_after_productive_assets"] == 5
+    assert (
+        aggregate["source_doc_id"]
+        == rows["productive_assets_cash_paid"]["current"]["filing"]["accession"]
+    )
+    assert aggregate["period_kind"] == "year_to_date"
+    assert (aggregate["scope"], aggregate["amount_unit"]) == ("filing_entity", "USD")
+    assert aggregate_key not in reported_issuer_cash_notes(baseline["financial_model"]["payload"])
     cash = notes["reported_cash_after_other_productive_assets"]
     assert (cash["operating_cash_flow"], cash["capex_other_productive_assets_reported"]) == (-2, 7)
     assert cash["operating_cash_flow_after_other_productive_assets"] == -9
@@ -759,6 +785,7 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
             == 0
         )
         packet = loads(capsys.readouterr().out)
+        assert packet[aggregate_key] == aggregate
         assert packet["reported_cash_after_other_productive_assets"] == cash
         assert packet["reported_cash_after_ppe"] == notes["reported_cash_after_ppe"]
         assert packet[software_key] == software
@@ -779,15 +806,22 @@ def test_supplemental_us_spending_reaches_research_without_ppe_sum_or_selection_
     ):
         other["current"] = invalid
         assert reported_issuer_cash_notes(payload) == {
+            aggregate_key: aggregate,
             "reported_cash_after_ppe": notes["reported_cash_after_ppe"],
             software_key: software,
         }
     rows["ppe_cash_paid"]["current"] = "unmapped_concept_or_unit"
     other["current"] = current
     assert reported_issuer_cash_notes(payload) == {
+        aggregate_key: aggregate,
         "reported_cash_after_other_productive_assets": cash,
         software_key: software,
     }
+    aggregate_row = rows["productive_assets_cash_paid"]
+    aggregate_row["prior"] = {**aggregate_row["prior"], "companyfacts_receipt_id": "unrelated"}
+    assert "prior" not in reported_issuer_cash_notes(payload)[aggregate_key]
+    aggregate_row["current"] = rows["other_productive_assets_cash_paid"]["current"]
+    assert aggregate_key not in reported_issuer_cash_notes(payload)
 
 
 def test_reported_software_development_cash_is_independent_and_keeps_unknowns(tmp_path):

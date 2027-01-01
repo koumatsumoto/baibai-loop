@@ -33,6 +33,9 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     write_sec_original,
 )
 from baibai_engine.data_collection.providers.sec_year_end_release import SecYearEndRelease
+from baibai_engine.investment_judgment.workflow.us_issuer_evidence import (
+    reported_issuer_cash_notes,
+)
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
@@ -580,6 +583,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v45", "Common Stock", True),
         (":recipe:native-fiscal-v46", "Common Stock", True),
         (":recipe:native-fiscal-v48", "Common Stock", True),
+        (":recipe:native-fiscal-v57", "Common Stock", True),
     ],
     ids=[
         "legacy",
@@ -599,6 +603,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         "v45-finance-principal-nci-short-debt",
         "v46-registrant-prefixed-cover",
         "v48-before-reported-common-repurchases",
+        "v57-before-reported-productive-assets",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
@@ -628,7 +633,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v57"
+    assert result.reference == bundle + ":recipe:native-fiscal-v58"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -670,7 +675,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v57"
+    assert result.reference == bundle + ":recipe:native-fiscal-v58"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -1827,6 +1832,7 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     for tag, amounts in (
         ("NetCashProvidedByUsedInOperatingActivities", (100, 90)),
         ("PaymentsToAcquirePropertyPlantAndEquipment", (25, 20)),
+        ("PaymentsToAcquireProductiveAssets", (40, 35)),
         ("ShareBasedCompensation", (70, 60)),
         ("FinanceLeasePrincipalPayments", (8, 9)),
         ("PaymentsOfDividendsMinorityInterest", (3, 4)),
@@ -1916,6 +1922,7 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     assert cash.current.filing.accession == years[0]["accn"] != issuer.periodic_accession
     supplemental = {row.metric: row for row in issuer.preceding_annual_cash}
     for metric, values in (
+        ("productive_assets_cash_paid", (40, 35)),
         ("finance_lease_principal_paid", (8, 9)),
         ("noncontrolling_dividends_cash_paid", (3, 4)),
         ("preferred_dividends_cash_paid", (6, 7)),
@@ -1937,6 +1944,32 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     assert bool(before.operands_by_instrument) is has_cover
     if has_cover:
         assert before.operands_by_instrument["us:alpaca:class-c"].annual.amount_usd == 140
+        projected = project_us_listing_financials(
+            "us:alpaca:class-c",
+            ("XNAS", "GOOG"),
+            price_session=target.price_session,
+            price_ready=True,
+            cutoff=cutoff,
+            sec=before.sec,
+            operands_by_instrument=before.operands_by_instrument,
+        )
+        assert projected.model is not None
+        notes = reported_issuer_cash_notes(projected.model.payload)
+        annual = notes["reported_preceding_annual_cash"]
+        assert (
+            annual["reported_cash_after_productive_assets"][
+                "operating_cash_flow_after_productive_assets"
+            ]
+            == 60
+        )
+        assert (
+            annual["reported_cash_after_productive_assets"]["prior"][
+                "operating_cash_flow_after_productive_assets"
+            ]
+            == 55
+        )
+        assert annual["reported_cash_after_ppe"]["operating_cash_flow_after_ppe"] == 75
+        assert "reported_cash_after_productive_assets" not in notes
 
     changed_at = cutoff + timedelta(minutes=1)
     _observe_amendment(store, amended_end, received_at=changed_at)
@@ -2580,7 +2613,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v57"
+    assert after.reference == bundle + ":recipe:native-fiscal-v58"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2712,7 +2745,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v57")
+    assert result.reference.endswith(":recipe:native-fiscal-v58")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":
