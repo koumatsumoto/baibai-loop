@@ -19,7 +19,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecStatementComparison,
 )
 
-_SEC_CHANGE_CONTEXT = Context(prec=34)
+_REPORTED_CHANGE_CONTEXT = Context(prec=34)
 
 
 class _ReportedFilingChange(BaseModel):
@@ -71,18 +71,24 @@ def sec_reported_change(
         return None, None, reasons
     if current.concept != prior.concept:
         return None, None, ("incomparable_concepts",)
+    return _reported_decimal_change(prior.amount, current.amount)
+
+
+def _reported_decimal_change(
+    prior: Decimal, current: Decimal
+) -> tuple[Decimal | None, Decimal | None, tuple[str, ...]]:
     # Do not report an ambient-context or rounded subtraction as a native amount.
-    with localcontext(_SEC_CHANGE_CONTEXT) as context:
+    with localcontext(_REPORTED_CHANGE_CONTEXT) as context:
         context.traps[Inexact] = True
         try:
-            difference = current.amount - prior.amount
+            difference = current - prior
         except Inexact:
             return None, None, ("inexact_difference",)
         except ArithmeticError:
             return None, None, ("arithmetic_unavailable",)
         context.traps[Inexact] = False  # A displayed rate, unlike the difference, may round.
         try:
-            rate = _reported_rate(difference, prior.amount)
+            rate = _reported_rate(difference, prior)
         except ArithmeticError:
             return difference, None, ("arithmetic_unavailable",)
     return difference, rate, () if rate is not None else ("nonpositive_base",)
@@ -96,8 +102,12 @@ def _reported_comparison(observation: FilingComparisons) -> ReportedFilingCompar
             continue  # The observation retains the missing/conflict reason.
         prior = Decimal(before.amount) if before.amount is not None else None
         current = Decimal(after.amount) if after.amount is not None else None
-        difference = current - prior if prior is not None and current is not None else None
-        rate = _reported_rate(difference, prior)
+        if prior is not None and current is not None:
+            difference, rate, reasons = _reported_decimal_change(prior, current)
+            reason = reasons[0] if reasons else None
+        else:
+            difference = rate = None
+            reason = "nonpositive_base" if prior is not None and prior <= 0 else None
         changes.append(
             _ReportedFilingChange(
                 metric=pair.metric,
@@ -109,8 +119,7 @@ def _reported_comparison(observation: FilingComparisons) -> ReportedFilingCompar
                 to_value=float(current) if current is not None else None,
                 difference=float(difference) if difference is not None else None,
                 rate=float(rate) if rate is not None else None,
-                reason=pair.reason
-                or ("nonpositive_base" if prior is not None and prior <= 0 else None),
+                reason=pair.reason or reason,
             )
         )
     return ReportedFilingComparison(observation=observation, changes=tuple(changes))
