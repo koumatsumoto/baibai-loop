@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from decimal import Context, localcontext
 
 import pytest
 from tests.helpers.edinet_comparisons import (
@@ -219,6 +220,10 @@ def test_equivalent_decimal_spellings_keep_source_amount_and_all_locations(first
     assert reusable_comparison_seed(result.model_dump(mode="json")) == result
     if first == "0":
         (report,) = reported_filing_comparisons((result,), ticker=result.ticker, as_of=ASOF)
+        with localcontext(Context(prec=6)):
+            assert reported_filing_comparisons((result,), ticker=result.ticker, as_of=ASOF) == (
+                report,
+            )
         change = next(change for change in report.changes if change.metric == "operating_profit")
         assert change.from_value == 0
         assert change.difference == 1500178000
