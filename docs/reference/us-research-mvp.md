@@ -49,21 +49,49 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 
 これはUS選抜ではなく調査の別根拠。返された `as_of` がマクロの調査対象日以前、`evaluation_time`・JP選抜の `published_at`・Machineの公開結果が研究の `known_at` 以前であることを照合し、`input_identities.economic` と `reading.series` の観測日・vintage・欠測・履歴範囲を確認する。Readingの `known_at_applied=false` / `point_in_time_guaranteed=false` に従い、過去US選抜への遡及や当時の公表値の再現には使わない。
 
-個社財務は選抜に対応するUS世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を確認する。営業利益の直近連続期間（`operands.annual`）では、暦日年度でも第2・第3四半期の報告日付が両年とも91日間で同じ期首の暦日からつながり、実際の364日または371日の期間が厳密に確認できるときは、報告された前年度と両年の累計営業利益からその期間を算出する。年率換算や前年同期の比較期間の調整はしない。前年度の同一前年累計の営業利益が確認できない場合、同じ前年単独四半期の直接売上原科目が旧10-Kと最新10-Qで異なり、継続事業と非継続事業の同範囲税引後利益が両書類で合計不変のまま付け替えられたことまで原値で確認できれば、年度基準の不一致としてTTMを確定しない。売上差や非継続事業の存在だけでは除外せず、当期・前年の報告四半期や元の年次原値も書き換えない。`reported_cash_after_ppe` は10-Qの期首累計または10-Kの報告通期で、単独四半期・直近12か月ではない。財務モデルがなければ、固定選抜の対象行にある `financial.growth.missing` などの不足理由を読む。対象行が見つからないだけでは、不足がないとは言えない。金額や期間が確認できないときはゼロで補わず、該当する提出書類の原表を確かめる。設備後の現金を評価するときは同じ期間のCF原表を照合する。継続事業の営業CFが別に報告される場合の `operating_cash_flow_continuing_operations` はその範囲の原値であり、総営業CFの欠測を埋めたり、設備控除後の自動計算に使ったりしない。 同じ提出書・原本の当期または比較期で総営業CFと継続事業営業CFの報告額が異なる場合は、個社・年次の研究補足に該当期間を示す。設備取得・売上の継続事業範囲をこの差から推定せず、報告設備後CFや売上原値は変更しない。PPEとは別に `productive_assets_cash_paid`（`us-gaap:PaymentsToAcquireProductiveAssets`）、`other_productive_assets_cash_paid`、`software_development_cash_paid` が報告される場合がある。ソフトウエアへの現金支出（`software_cash_paid`、`us-gaap:PaymentsForSoftware`）と賃貸用設備の取得現金支出（`lease_equipment_acquisition_cash_paid`、`us-gaap:PaymentsToAcquireEquipmentOnLease`）も別々の報告原値として保持する。前者はソフト開発支出と、後者はファイナンス・リース元本返済と同義ではない。PPE・生産関連資産などとの重複は原表で確認し、維持投資・売却収入との純額・FCFを自動計算しない。`reported_cash_after_productive_assets` は同じ提出書・期間の営業CFから生産関連資産取得の報告一科目を控除した補足であり、PPEの欠測を埋めない。PPE・その他の生産関連資産・ソフト開発の支出を含む可能性があるため、原表で重複しない内訳を確認するまでは合算せず、総設備投資・FCF・分配余力ともみなさない。`reported_cash_after_other_productive_assets` もその一科目だけを営業CFから控除した金額で、総設備投資・FCF・分配余力ではない。`reported_software_development_cash_facts` は同一提出書・受領済みのCompanyFactsに明示されたソフトウエア開発の現金支出を当期/比較期それぞれUSDの非負の支出額（明示0を含む）・原科目・期間・原本参照とともに示す。PPEや営業CFの欠測を埋めず、両者がなくても確認した支出だけを残す。日本株の設備・無形の研究補足と同じく資産計上額・非現金取得・株式報酬を支出と同一視せず、合算や新たなFCFは算出しない。それぞれの内訳を原表で確認し、重複しない支出だけを一度控除する。たとえば別掲の周波数利用権取得・ソフト開発・借入元本返済などを見落とさず、非現金取得額は現金支出と混同しない。同じ年度・累計期間の所得税純支払（`us-gaap:IncomeTaxesPaidNet`、`income_taxes_paid_net`）と資本化利息を除く営業活動の利息支払（`us-gaap:InterestPaidNet`、`interest_paid_excluding_capitalized`）を原値の符号で保持する。所得税純支払の負値は還付超過を含む原値、明示0とは別であり、純額の欠測を総額・発生額・0で補わない。既に営業CFに含まれる支払いを再控除せず、税率や恒常利益・支払利率を推定しない。投資の取得支出（`PaymentsToAcquireInvestments`）と売却・償還・回収の収入（`ProceedsFromSaleMaturityAndCollectionsOfInvestments`）も同一報告書・期間の別々のUSD原値として補足する。別掲の短期投資、貸付、事業取得、設備支出等を代用せず、金融資産の資金拘束・解放を維持投資や反復収益と同一視しない。支出と収入の純額・分配余力は自動計算しない。これらの補足は選抜や評価倍率を変更しない。
+### 財務の期間と出典
 
-`reported_balance_facts` も選択された同じ提出書の報告対象期末時点の現金及び現金同等物、長期債務、ファイナンス・オペレーティングリース負債の流動・非流動、流動区分の債務（`us-gaap:DebtCurrent`）、CP（`us-gaap:CommercialPaper`）、償還可能非支配持分の帳簿額（`us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount`）、通常の非支配持分の帳簿額（`us-gaap:MinorityInterest`）、流動・非流動の個別科目とは別の長期債務（`us-gaap:LongTermDebt`）、長期債務と資本（ファイナンス）リース債務を含む非流動・流動・流動満期を含む科目（`us-gaap:LongTermDebtAndCapitalLeaseObligations`、`us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent`、`us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities`）、拘束現金等を含む合計（`us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents`）、拘束現金等（`us-gaap:RestrictedCashAndCashEquivalents`、`us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue`）、流動・非流動の拘束現金（`us-gaap:RestrictedCashCurrent`、`us-gaap:RestrictedCashNoncurrent`）の標準20科目をUSD原値と原本参照付きで示す。通常の非支配持分は負の帳簿額も報告符号どおりに保持し、その他の上記科目は非負の額のみ。拘束現金等を含む合計はCFの期末合計の場合もあり、現金及び現金同等物の欠測に代入しない。拘束資金の各科目の重複、利用制約、主体を同じ原表で調べる。別々の報告科目から差額や合計を自動算出せず、明示0と欠測を区別しても利用可能額を確定しない。通常の非支配持分以外の負値や各科目の欠測は未確認とし、別科目や0で補わず、流動区分の債務とCP、長期債務の流動部、リースの包含関係やその他の短期借入、拘束・資金使途・満期を原表で確かめる。長期債務の区分なしの報告科目は流動・非流動のいずれか、又は合計と同額の場合もあるため、両者を合算したり区分を推定したりしない。長期債務と資本リース債務の報告原値3科目は相互または既存の借入・リース科目と重複し得る。原表にある発行費用等の控除前後・満期区分を確かめ、欠測を代用せず合計・差額を自動算出しない。償還可能な非支配持分は恒久的な非支配持分と分け、契約上の償還・支払条件や負債への振替を原表で確認する。帳簿額を債務や確定支払額とみなさない。通常の非支配持分が明示された非ゼロの額なら、子会社の株主帰属と資金移動の制約を原表で確かめるまでは、連結CFと現預金を普通株主に全額帰属させない。非支配株主への配当実支払は帰属割合ではない。帳簿額の比率でキャッシュを按分せず、候補の選抜条件も変えない。総債務・純現金・分配余力を自動算出しない。最新10-Qとは別に採用済み10-Kの `preceding_annual_cash` があれば、同じ保持原本の通期の比較値・受領時刻を独立の期間として読む。四半期累計や期末貸借対照表と合算せず、TTMを作らない。
+個社財務は固定US世代の `opportunity evidence --market US --model company_financials` で `issuer_observations.periodic` を読む。モデルがなければ選抜行の `financial.growth.missing` 等を確認する。行が見つからないことは不足解消を意味しない。
 
-`share_based_compensation_non_cash` は同じ提出書・期間の `us-gaap:ShareBasedCompensation` 原値であり、非現金でも株主の負担になり得る。会社のCF原表で営業CFの加算額との一致を確かめ、資産計上分・実際の自社株買戻し・現金決済・希薄化や一時的なIPO時の認識等と区別する。自動控除・恒常費用の推定・選抜変更を行わない。
+- 原値は同一発行体・提出書・保持原本のUSD観測。10-Qの単独四半期・期首累計、10-Kの通期、貸借の期末残高を区別する。
+- `preceding_annual_cash` は最新10-Qとは別に採用済みの10-Kの通期比較・受領時刻。四半期累計や期末貸借と合算してTTMを作らない。
+- 営業利益の直近連続期間（`operands.annual`）は確認された前年度と両年の累計営業利益から求める。暦日年度でも第2・第3四半期の報告日付が両年とも91日間で同じ期首の暦日からつながり、実際の364日または371日を厳密に確認できる場合は採用する。年率換算・比較期間の調整はしない。
+- 前年度の同一前年累計営業利益が未確認のとき、同じ前年単独四半期の直接売上原科目が旧10-Kと最新10-Qで異なり、継続・非継続事業の同範囲税引後利益が両書類で合計不変のまま付け替えられた証拠まであれば、年度基準不一致としてTTMを保留する。売上差・非継続事業の存在だけでは除外せず、報告四半期・年次原値を変更しない。
 
-`common_stock_repurchases_cash_paid`（`us-gaap:PaymentsForRepurchaseOfCommonStock`）は普通株の自己株取得に報告された現金支出。同じ提出書・期間で設備投資後の現金や非現金株式報酬と別に確認し、株式報酬の源泉税、他の株式取得、実際の株数減少、将来の買戻し枠と混同しない。既報の買戻しは資本配分の証拠であり、継続現金からの自動控除や期中現金留保との二重加算はしない。
+### CF：報告原値と設備控除の補足
 
-`common_stock_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsCommonStock`）は同じ提出書・期間に報告された普通株配当の実支払であり、全株種の配当合計、配当決議や一株当たり配当で代用せず、未確認を0とみなさない。将来配当・配当利回り・評価額の推算や継続現金からの自動控除には使わない。
+原値の科目・対象期間・符号を維持し、明示0と欠測を区別する。日本株の設備・無形の研究補足と同じく、原表で範囲と重複を確かめ、資産計上額・非現金取得・発生額を現金支出と混同しない。下記の設備控除の補足を除き、原値の自動控除・相殺・合成をしない。研究補足は選抜・評価倍率を変更せず、総FCF・持続的な普通株主の分配余力を自動計算しない。
 
-`finance_lease_principal_paid`（`us-gaap:FinanceLeasePrincipalPayments`）、`noncontrolling_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsMinorityInterest`）と `preferred_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsPreferredStockAndPreferenceStock`）は同じ提出書・期間の報告原値。ファイナンスリースの元本支払と利息・営業リースの支払、売却後リースバック等の他の金融債務を区別し、営業CFに既に含まれる支払を重ねて引かない。非支配株主への通常配当の実支払は利益帰属・配当決議額・出資受入・持分取得/償還・借入返済とは区別する。優先株への配当実支払も配当決議、利益配分上の控除、買戻しや償還とは区別する。未確認を0とせず、原表と契約で確認し、自動控除や総FCF・分配余力の推定を行わない。
+- `reported_cash_after_ppe`、`reported_cash_after_productive_assets`、`reported_cash_after_other_productive_assets` は発行体全体の営業CFから対応する報告一科目だけを控除した10-Q期首累計または10-K通期の補足。相互に代用・合算せず、単独四半期・TTM・年率換算ではない。
+- `operating_cash_flow_continuing_operations` は継続事業の原値。総営業CFとの不一致は個社・年次の研究補足で当期・比較期を示すが、総営業CFの欠測、継続事業の設備取得・売上の範囲は補わず、報告設備後CF・売上を変更しない。
+- `reported_software_development_cash_facts` は同一提出書・CompanyFactsの当期/比較期に明示されたソフト開発の非負のUSD支出（0を含む）・科目・期間・原本参照。PPE・営業CFが欠けても支出は保持する。
 
-`long_term_debt_repayments_cash_paid`（`us-gaap:RepaymentsOfLongTermDebt`）と `long_term_debt_issuance_cash_received`（`us-gaap:ProceedsFromIssuanceOfLongTermDebt`）は、同じ提出書・期間の長期債務返済・発行による現金の報告原値。借換による返済・調達も含み得るため、返済全額を反復的な元本負担とせず、調達額との差も維持投資や分配可能額とみなさない。短期債務、他の借入科目、リース元本、非現金の借換、手数料等は別に原表・契約で確認する。明示0と未確認を区別し、訂正等の符号も原値のまま保持する。総借入返済、純借入、FCF・評価額や選抜を自動算出・変更しない。
+同じ提出書・期間の独立した比較科目は、必要に応じて `reported_supplemental_cash_facts` として研究に使う。
 
-`common_stock_issuance_cash_received`（`us-gaap:ProceedsFromIssuanceOfCommonStock`）と `equity_issuance_or_sale_cash_received`（`us-gaap:ProceedsFromIssuanceOrSaleOfEquity`）も同じ提出書・期間の別々の現金調達原値。後者を普通株に限定せず、原表で対象株種・資本取引・株数を確認する。交付された株式や株式報酬、別掲の株式プラン・オプション・優先株などの収入は代用しない。重複することがあるため合算せず、現金調達を反復的営業CF・配当原資とみなさない。明示0と未確認を区別し、純還元・希薄化・評価倍率・選抜を自動計算しない。
+| 原値 | 解釈時に区別するもの |
+| --- | --- |
+| `productive_assets_cash_paid`（`us-gaap:PaymentsToAcquireProductiveAssets`）、`other_productive_assets_cash_paid`、`software_development_cash_paid` | PPE・生産関連資産・その他の生産関連資産・ソフト開発には包含関係があり得る。別掲の周波数利用権等も原表で確認し、重複しない支出だけを一度控除する。 |
+| `software_cash_paid`（`us-gaap:PaymentsForSoftware`）、`lease_equipment_acquisition_cash_paid`（`us-gaap:PaymentsToAcquireEquipmentOnLease`） | 分けて保持し、ソフト開発・ファイナンスリース元本返済と同義にしない。維持投資や売却収入との純額は推定しない。 |
+| `income_taxes_paid_net`（`us-gaap:IncomeTaxesPaidNet`）、`interest_paid_excluding_capitalized`（`us-gaap:InterestPaidNet`） | 所得税純支払の負値は還付超過を含み得る。総額・発生額では補わず、資本化利息を除く営業活動の利息支払や税の営業CF計上分を再控除しない。税率・恒常利益・支払利率は推定しない。 |
+| `investment_purchase_cash_paid`（`PaymentsToAcquireInvestments`）、`investment_sale_maturity_collection_cash_received`（`ProceedsFromSaleMaturityAndCollectionsOfInvestments`） | 投資取得支出と売却・償還・回収収入を別に保持。短期投資、貸付、事業取得・設備支出で代用せず、資金の拘束・解放を維持投資・反復収益とせず、純額も求めない。 |
+| `share_based_compensation_non_cash`（`us-gaap:ShareBasedCompensation`） | 非現金でも株主負担になり得る。営業CFへの加算額、資産計上分、現金決済、実際の買戻し、希薄化、IPO等の一時認識と区別し、恒常費用を推定しない。 |
+| `common_stock_repurchases_cash_paid`（`us-gaap:PaymentsForRepurchaseOfCommonStock`）、`common_stock_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsCommonStock`） | 実支払は資本配分の証拠。買戻しは株式報酬の源泉税・他の取得・株数減少・承認枠、配当は全株種合計・決議・一株配当と別。継続現金から自動控除せず、期中資金留保を二重加算せず、将来配当・利回り・評価額を推算しない。 |
+| `finance_lease_principal_paid`（`us-gaap:FinanceLeasePrincipalPayments`） | 元本と利息・営業リース・売却後リースバック等の他の金融債務を区別。既に営業CFに含む支払は再控除しない。 |
+| `noncontrolling_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsMinorityInterest`）、`preferred_dividends_cash_paid`（`us-gaap:PaymentsOfDividendsPreferredStockAndPreferenceStock`） | 実支払と、利益帰属・利益配分上の控除・決議・出資受入・取得/償還・買戻し・借入返済を区別。原表・契約で確認し、自動控除しない。 |
+| `long_term_debt_repayments_cash_paid`（`us-gaap:RepaymentsOfLongTermDebt`）、`long_term_debt_issuance_cash_received`（`us-gaap:ProceedsFromIssuanceOfLongTermDebt`） | 借換を含み得る。短期債務・別借入・リース元本・非現金借換・手数料は別に確認。返済全額を反復負担、調達との差を維持投資・分配可能額とせず、総返済・純借入を合成しない。 |
+| `common_stock_issuance_cash_received`（`us-gaap:ProceedsFromIssuanceOfCommonStock`）、`equity_issuance_or_sale_cash_received`（`us-gaap:ProceedsFromIssuanceOrSaleOfEquity`） | 後者は普通株限定ではない。株種・資本取引・株数を確かめ、交付株式・報酬・別掲の株式プラン/オプション/優先株等で代用しない。重複し得るため合算せず、反復的営業CF・配当原資とみなさず、純還元・希薄化を推定しない。 |
+
+### 貸借：同じ期末の残高と帰属
+
+`reported_balance_facts` は選択された同じ提出書の報告期末における標準20科目のUSD原値と原本参照。通常の非支配持分は負の帳簿額も保持し、他は非負のみ。欠測・無効値を別科目や0で補わず、差額・合計・総債務・純現金・利用可能額・分配余力は自動算出しない。
+
+| 範囲 | 保持する原値と確認点 |
+| --- | --- |
+| 現金・拘束資金 | 現金及び現金同等物、拘束現金等を含む合計（`us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents`）、拘束現金等（`us-gaap:RestrictedCashAndCashEquivalents`、`us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue`）、流動・非流動（`us-gaap:RestrictedCashCurrent`、`us-gaap:RestrictedCashNoncurrent`）。合計はCFの期末合計の場合もあり現金単独を補わない。重複・利用制約・資金の主体を確かめる。 |
+| 債務・リース | 長期債務とファイナンス／オペレーティングリース負債の流動・非流動、流動区分の債務（`us-gaap:DebtCurrent`）、CP（`us-gaap:CommercialPaper`）、区分なし長期債務（`us-gaap:LongTermDebt`）、長期債務＋資本リース債務の非流動・流動・流動満期を含む科目（`us-gaap:LongTermDebtAndCapitalLeaseObligations`、`us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent`、`us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities`）。区分なしは流動・非流動・合計と同額の場合もあり、合算・区分推定はしない。各科目の包含関係、発行費用等の控除前後、他の短期借入、拘束・担保・資金使途・満期を原表で確認する。 |
+| 非支配持分 | 償還可能（`us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount`）と通常（`us-gaap:MinorityInterest`）を分ける。償還・支払条件・負債振替を確認し帳簿額を債務や確定支払額としない。通常持分が非ゼロなら帰属先・資金移動制約を確かめるまで連結CF・現預金を普通株主に全額帰属させず、配当実支払や帳簿額比率で按分しない。 |
+
+### 売上・親会社持分・株数
 
 給与代行などの営業上の受取利息が売上に含まれる場合は、サービス収益と売上合計を区別する。当期・前年同期の同一提出書類・期間・USDの両列で「サービス収益＋明示された営業受取利息＝報告済み売上合計」かつ「その売上合計－報告済み費用合計＝営業利益」が厳密に一致し、粗利益の別掲がなく、収益税区分にも矛盾がない場合だけ、直接報告された売上合計の原値を比較に使う。合算値は代用せず、営業利益率の適用可否や割安判定は別に判断する。
 
@@ -74,6 +102,8 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 非支配持分込みの標準タグでも、同じ固定primaryの貸借対照表が親会社の持分（優先株・普通株・その他の包括損益累計・留保利益）の全行を明示し、その同じ期末のUSD原値で優先株が明示0、各構成の合計が報告総額に完全一致する場合（POR 2026 Q3など）は、親会社持分であることが確認できる。その場合のみ元の報告総額を使う。非支配持分の欠測を0として足りない式を成立させることや、資産と負債の差だけで親会社持分を推定することはしない。
 
 発行体が提出書類の表紙に報告した株数は `reported_common_shares` で測定日と同じ提出書類の原典を読む。期末日と株数の測定日が異なる場合も報告どおりに保持する。同じ提出番号・書式と締切までの原典から株数と測定日を一意に確認できない場合は、この観測を持たない。欠測は株数ゼロを意味しない。株式クラス別の権利、期末後の分割や自己株取得、現在の株数を示すものではなく、価格に掛けて時価総額を計算したり、選抜を変更したりしない。
+
+### 保持原本の確認方法
 
 指定した提出番号・期末に対応するSubmissions・提出索引・本文を現在の保存情報で照合でき、いずれも締切までに受領していれば、CompanyFactsの反映を待たず、10-Q・10-Kまたはその訂正の本文を1件だけ新しい私有ファイルに取り出せる。
 

@@ -468,6 +468,14 @@ def _selected_edinet_source(
     start, end = period.get("start"), period.get("end")
     if not isinstance(start, str) or not isinstance(end, str):
         return None
+    if any(
+        financial.get(key) not in (None, value)
+        for key, value in (
+            ("edinet_source_period_start", start),
+            ("edinet_source_period_end", end),
+        )
+    ):
+        return None
     if basis not in ("consolidated", "non_consolidated"):
         # A named raw request may read only the verified US GAAP summary of a
         # selected unsupported archive. Unknown model scope is not defaulted.
@@ -564,18 +572,6 @@ def _edinet_research_evidence(
     saved = scope.inputs.get("edinet")
     annual = _selected_annual_cash_source(financial) if include_cash and pair is None else None
     interim = _selected_edinet_source(financial, "160") if include_cash else None
-    if (
-        interim is not None
-        and isinstance(financial, dict)
-        and any(
-            financial.get(key) not in (None, value)
-            for key, value in (
-                ("edinet_source_period_start", interim[3]),
-                ("edinet_source_period_end", interim[4]),
-            )
-        )
-    ):
-        interim = None
     document_type = financial.get("edinet_document_type") if isinstance(financial, dict) else None
     selected = (
         _selected_edinet_source(
@@ -623,17 +619,7 @@ def _edinet_research_evidence(
                                 if pair is not None
                                 else None
                             )
-                            if (
-                                isinstance(financial, dict)
-                                and all(
-                                    financial.get(key) in (None, value)
-                                    for key, value in (
-                                        ("edinet_source_period_start", start),
-                                        ("edinet_source_period_end", end),
-                                    )
-                                )
-                                and (pinned is None or document_type == "160")
-                            ):
+                            if pinned is None or document_type == "160":
                                 source_fields = read_selected_edinet_fields(
                                     model.subject,
                                     reader,

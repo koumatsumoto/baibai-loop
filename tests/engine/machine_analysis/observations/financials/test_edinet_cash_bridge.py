@@ -3413,6 +3413,17 @@ def test_annual_research_correction_does_not_become_original_annual():
         },
     }
     assert _selected_annual_cash_source(financial) is not None
+    assert _selected_annual_cash_source(
+        {
+            **financial,
+            "edinet_source_period_start": "2025-05-01",
+            "edinet_source_period_end": "2026-04-30",
+        }
+    ) == _selected_annual_cash_source(financial)
+    assert (
+        _selected_annual_cash_source({**financial, "edinet_source_period_end": "2026-03-31"})
+        is None
+    )
     assert _selected_annual_cash_source({**financial, "edinet_document_type": "130"}) is None
     assert _selected_annual_cash_source({**financial, "edinet_source_doc_id": H}) is None
 
