@@ -111,6 +111,7 @@ type SecBalanceConcept = Literal[
     "us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue",
     "us-gaap:RestrictedCashCurrent",
     "us-gaap:RestrictedCashNoncurrent",
+    "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
 ]
 _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:CashAndCashEquivalentsAtCarryingValue",
@@ -133,6 +134,7 @@ _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue",
     "us-gaap:RestrictedCashCurrent",
     "us-gaap:RestrictedCashNoncurrent",
+    "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
 )
 
 
@@ -146,8 +148,8 @@ class SecReportedBalanceAmount:
 
     @property
     def amount_is_valid(self) -> bool:
-        # Ordinary noncontrolling equity can have a deficit; cash and liability
-        # carrying amounts retain their nonnegative reporting constraint.
+        # Ordinary noncontrolling equity can have a deficit; other carrying
+        # amounts retain their nonnegative reporting constraint.
         return self.amount.is_finite() and (
             self.concept == "us-gaap:MinorityInterest" or self.amount >= 0
         )
