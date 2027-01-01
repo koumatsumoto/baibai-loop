@@ -167,7 +167,6 @@ def build_broker_fact_draft(
                     )
                 if (
                     execution_id is not None
-                    and order_id is None
                     and not requested_ids
                     and (occurred_at is None) != (occurred_on is None)
                 ):

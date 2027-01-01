@@ -516,6 +516,8 @@ def test_unregistered_direct_order_id_cannot_mint_another_reference_for_a_fill(t
 
     with pytest.raises(ValueError, match="saved manual-fact reference"):
         build_broker_fact_draft(service, lambda _: "1234", **report)
+    with pytest.raises(ValueError, match="cannot distinguish new execution_id"):
+        build_broker_fact_draft(service, lambda _: "1234", **report, execution_id="later-fill-id")
     assert service.load_with_head() == before
     assert build_broker_fact_draft(
         service, lambda _: "1234", **(report | {"decision_reference": reference})
