@@ -32,6 +32,7 @@ RESTRICTED = "RestrictedCashAndCashEquivalents"
 RESTRICTED_AT_CARRY = "RestrictedCashAndCashEquivalentsAtCarryingValue"
 RESTRICTED_CURRENT = "RestrictedCashCurrent"
 RESTRICTED_NONCURRENT = "RestrictedCashNoncurrent"
+AFS_DEBT_CURRENT = "AvailableForSaleSecuritiesDebtSecuritiesCurrent"
 RESTRICTED_TAGS = (
     CASH_WITH_RESTRICTED,
     RESTRICTED,
@@ -274,7 +275,16 @@ def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
 
 @pytest.mark.parametrize(
     "tag",
-    [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, LONG_TERM_DEBT, *DEBT_LEASE_TAGS, *RESTRICTED_TAGS],
+    [
+        CURRENT_DEBT,
+        CP,
+        REDEEMABLE_NCI,
+        NCI,
+        LONG_TERM_DEBT,
+        *DEBT_LEASE_TAGS,
+        *RESTRICTED_TAGS,
+        AFS_DEBT_CURRENT,
+    ],
 )
 def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
     source = _annual(date(2026, 10, 31))
@@ -342,6 +352,86 @@ def test_redeemable_nci_carrying_amount_is_the_selected_instant_only(
     permanent_only = _observe(prior_only)
     assert permanent_only is not None
     assert permanent_only.facts == result.facts[1:]
+
+
+def test_veev_current_available_for_sale_debt_is_not_cash():
+    # Reduced SEC CompanyFacts 2026-10-31 VEEV balance and synthetic receipt binding.
+    cik = "0001393052"
+    quarter = _quarter(cik)
+    end = date(2026, 10, 31)
+    accepted = datetime.fromisoformat("2026-12-04T21:06:36Z")
+    received = datetime.fromisoformat("2026-12-10T04:38:09Z")
+    filing = replace(
+        quarter.filing,
+        accession="0001393052-26-000050",
+        accepted_at=accepted,
+        published_at=None,
+        publication_ref=None,
+        received_at=received,
+    )
+    source = replace(
+        quarter,
+        filing=filing,
+        capture=replace(quarter.capture, received_at=received),
+        reporting_quarter="Q3",
+        current_quarter=SecReportedDuration(date(2026, 8, 1), end),
+        prior_quarter=SecReportedDuration(date(2025, 8, 1), date(2025, 10, 31)),
+        current_fiscal_start=date(2026, 2, 1),
+        prior_fiscal_start=date(2025, 2, 1),
+        publicly_observed_by=SecPublicFilingObservation(
+            cik,
+            filing.accession,
+            received,
+            "public:index",
+            sec_filing_index_url(cik, filing.accession),
+            end,
+        ),
+    )
+    source = _with_facts(
+        source,
+        {
+            CASH: {"USD": [_row(source, 1869028000)]},
+            CASH_WITH_RESTRICTED: {"USD": [_row(source, 1871337000)]},
+            RESTRICTED: {"USD": [_row(source, 2309000)]},
+            AFS_DEBT_CURRENT: {
+                "USD": [
+                    _row(source, 5139581000, end="2026-01-31"),
+                    _row(
+                        source, 5858175000, fy=2027, fp="Q3", filed="2026-12-04", frame="CY2026Q3I"
+                    ),
+                    _row(source, 2, accn=f"{cik}-26-000088"),
+                ],
+            },
+            # Synthetic competitors do not supply or override the named concept.
+            "ShortTermInvestments": {"USD": [_row(source, 5858175000)]},
+            "AvailableForSaleDebtSecuritiesAmortizedCostBasis": {
+                "USD": [_row(source, 5928529000)],
+            },
+        },
+    )
+    result = _observe(source, expected_cik=cik, cutoff=received)
+    assert result is not None
+    assert result.measurement_date == end
+    assert result.filing == filing
+    assert result.companyfacts_received_at == received
+    assert result.companyfacts_body_sha256 == source.capture.body_sha256
+    assert result.publicly_observed_by == source.publicly_observed_by
+    assert [(row.concept, row.amount, row.fact_paths) for row in result.facts] == [
+        (f"us-gaap:{tag}", Decimal(amount), (f"/facts/us-gaap/{tag}/units/USD/{index}",))
+        for tag, amount, index in (
+            (CASH, 1869028000, 0),
+            (CASH_WITH_RESTRICTED, 1871337000, 0),
+            (RESTRICTED, 2309000, 0),
+            (AFS_DEBT_CURRENT, 5858175000, 1),
+        )
+    ]
+    prior_only = _with_facts(
+        source, {AFS_DEBT_CURRENT: {"USD": [_row(source, 5139581000, end="2026-01-31")]}}
+    )
+    older = _observe(prior_only, expected_cik=cik, cutoff=received)
+    assert older is not None
+    assert older.facts == result.facts[:-1]
+    assert _observe(source, expected_cik=cik, cutoff=received - timedelta(microseconds=1)) is None
 
 
 def test_permanent_nci_is_pinned_to_the_report_end_not_a_cash_distribution():
@@ -437,7 +527,17 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
     ],
 )
 @pytest.mark.parametrize(
-    "tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, CASH_WITH_RESTRICTED, *DEBT_LEASE_TAGS]
+    "tag",
+    [
+        CASH,
+        CURRENT_DEBT,
+        CP,
+        REDEEMABLE_NCI,
+        NCI,
+        CASH_WITH_RESTRICTED,
+        *DEBT_LEASE_TAGS,
+        AFS_DEBT_CURRENT,
+    ],
 )
 def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
     source = _with_index(_quarter(_ALPHABET))
@@ -501,6 +601,7 @@ def test_restricted_cash_reported_concepts_are_separate_not_inferred_availabilit
         *DEBT_LEASE_TAGS,
         OPERATING_NC,
         CASH_WITH_RESTRICTED,
+        AFS_DEBT_CURRENT,
     ],
 )
 def test_only_ordinary_noncontrolling_equity_accepts_a_negative_instant_amount(tag):
@@ -516,10 +617,11 @@ def test_only_ordinary_noncontrolling_equity_accepts_a_negative_instant_amount(t
         ]
 
 
-def test_wrong_binding_or_clock_cannot_impute_report_end_balances():
+@pytest.mark.parametrize("tag", [CASH, AFS_DEBT_CURRENT])
+def test_wrong_binding_or_clock_cannot_impute_report_end_balances(tag):
     source = _with_index(_quarter(_ALPHABET))
     assert _observe(source) is None
-    source = _with_facts(source, {CASH: {"USD": [_row(source, 42)]}})
+    source = _with_facts(source, {tag: {"USD": [_row(source, 42)]}})
     assert _observe(source) is not None
     assert _observe(source, expected_cik="0001045810") is None
     assert _observe(source, cutoff=_CUTOFF - timedelta(microseconds=1)) is None

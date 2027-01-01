@@ -83,11 +83,12 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 
 ### 貸借：同じ期末の残高と帰属
 
-`reported_balance_facts` は選択された同じ提出書の報告期末における標準20科目のUSD原値と原本参照。通常の非支配持分は負の帳簿額も保持し、他は非負のみ。欠測・無効値を別科目や0で補わず、差額・合計・総債務・純現金・利用可能額・分配余力は自動算出しない。
+`reported_balance_facts` は選択された同じ提出書の報告期末における標準21科目のUSD原値と原本参照。通常の非支配持分は負の帳簿額も保持し、他は非負のみ。欠測・無効値を別科目や0で補わず、差額・合計・総債務・純現金・利用可能額・分配余力は自動算出しない。
 
 | 範囲 | 保持する原値と確認点 |
 | --- | --- |
 | 現金・拘束資金 | 現金及び現金同等物、拘束現金等を含む合計（`us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents`）、拘束現金等（`us-gaap:RestrictedCashAndCashEquivalents`、`us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue`）、流動・非流動（`us-gaap:RestrictedCashCurrent`、`us-gaap:RestrictedCashNoncurrent`）。合計はCFの期末合計の場合もあり現金単独を補わない。重複・利用制約・資金の主体を確かめる。 |
+| 流動区分の売却可能債券 | `us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent` の報告値を現金・拘束現金と別に保持。流動区分でも満期が1年超の場合があり、償却原価・拘束・満期・資金使途を原表で確認する。現金・利用可能余剰金の代用や合算はしない。 |
 | 債務・リース | 長期債務とファイナンス／オペレーティングリース負債の流動・非流動、流動区分の債務（`us-gaap:DebtCurrent`）、CP（`us-gaap:CommercialPaper`）、区分なし長期債務（`us-gaap:LongTermDebt`）、長期債務＋資本リース債務の非流動・流動・流動満期を含む科目（`us-gaap:LongTermDebtAndCapitalLeaseObligations`、`us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent`、`us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities`）。区分なしは流動・非流動・合計と同額の場合もあり、合算・区分推定はしない。各科目の包含関係、発行費用等の控除前後、他の短期借入、拘束・担保・資金使途・満期を原表で確認する。 |
 | 非支配持分 | 償還可能（`us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount`）と通常（`us-gaap:MinorityInterest`）を分ける。償還・支払条件・負債振替を確認し帳簿額を債務や確定支払額としない。通常持分が非ゼロなら帰属先・資金移動制約を確かめるまで連結CF・現預金を普通株主に全額帰属させず、配当実支払や帳簿額比率で按分しない。 |
 
