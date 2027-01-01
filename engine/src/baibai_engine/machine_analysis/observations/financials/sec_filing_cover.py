@@ -323,7 +323,7 @@ def _explanatory_note(root: ET.Element) -> str | None:
         for text in blocks
     ):
         return None
-    paragraphs = []
+    paragraphs: list[str] = []
     for text in blocks[starts[0] + 1 :]:
         if text in {"table of contents", "part iii", "part iv", "signatures"}:
             return " ".join(paragraphs) if paragraphs else None
@@ -397,7 +397,7 @@ def _annual_amendment_note(
         r"officer pursuant to section 906 of the sarbanes-oxley act of 2002 are not required "
         r"to be included with this amendment\."
     )
-    certs = (
+    certification_scope = (
         r'this amendment no\. 1 \(the "amendment"\) to the annual report on form 10-k of '
         rf'{company} \(the "company"\) for the fiscal year ended {period}, originally filed with '
         rf'the securities and exchange commission \(the "sec"\) on {filed} '
@@ -407,15 +407,21 @@ def _annual_amendment_note(
         r"the company is filing revised exhibits solely in order to include in the certifications "
         r"set forth in the exhibits the language of revised paragraph 4\(b\), "
         r"which was inadvertently "
-        r"omitted from the certifications when originally filed\. the amendment does not reflect "
+        r"omitted from the certifications when originally filed\. "
+    )
+    unchanged_disclosures = (
+        r"the amendment does not reflect "
         r"events occurring after the date of the filing of the original filing or modify or update "
         r"any of the other disclosures contained therein in any way\. accordingly, the amendment "
         r"should be read in conjunction with the original filing\. "
+    )
+    certification_contents = (
         r"this amendment consists solely of the preceding cover page, this explanatory note, "
         r"the signature page and the revised certifications\. because no financial statements "
         r"have been included in this amendment, paragraph 3 of each of the certifications set "
         r"forth in the exhibits has been omitted\."
     )
+    certs = "".join((certification_scope, unchanged_disclosures, certification_contents))
     return re.fullmatch(proxy, note) is not None or re.fullmatch(certs, note) is not None
 
 
