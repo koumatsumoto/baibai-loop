@@ -202,6 +202,16 @@ def build_broker_fact_draft(
         occurred_at = date_only_replay_key(
             source, occurred_on, requested_ids[0] if requested_ids and status != "open" else None
         )
+        if status == "expired":
+            # A known deadline bounds the replay key, not the reported precision.
+            for event in source.events:
+                if (
+                    isinstance(event, ReservationEvent)
+                    and event.reservation_id in requested_ids
+                    and event.expires_at is not None
+                    and event.expires_at.astimezone(JST).date() == occurred_on
+                ):
+                    occurred_at = max(occurred_at, event.expires_at)
     assert occurred_at is not None
 
     def record_single_fact() -> BrokerFactRecordingResult:
