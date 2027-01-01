@@ -1362,7 +1362,8 @@ def test_split_storage_failure_respects_stop_without_erasing_raw(run, monkeypatc
     assert log.count("/v2/stocks/bars") == int(stage != "preflight")
     assert (SPLIT_CURRENT_KEY in store.values) == (stage == "history")
     saved = read_alpaca_sip_day(store, session=_FRI)
-    assert saved is not None and saved.day.bars
+    assert saved is not None
+    assert saved.day.bars
     rejected = status in {401, 403, 429}
     if status is None:
         assert report["split_technical"] == "unavailable:R2OperationStopped"
@@ -1371,11 +1372,14 @@ def test_split_storage_failure_respects_stop_without_erasing_raw(run, monkeypatc
         assert report["split_technical"] == "unavailable:r2_rejected"
         assert report["sec_identity"] == "not_attempted:r2_rejected"
     else:
-        assert report["split_technical"] == {
-            "preflight": "unavailable",
-            "put": "unavailable:R2Error",
-            "history": "updated",
-        }[stage]
+        assert (
+            report["split_technical"]
+            == {
+                "preflight": "unavailable",
+                "put": "unavailable:R2Error",
+                "history": "updated",
+            }[stage]
+        )
         assert report["sec_identity"] == "updated"
     assert sec_calls == ([True] if status == 500 else [])
     assert code == int(status is None)
