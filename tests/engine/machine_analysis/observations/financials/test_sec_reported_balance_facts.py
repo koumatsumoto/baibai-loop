@@ -42,6 +42,10 @@ RESTRICTED_TAGS = (
 DEBT_C = "LongTermDebtCurrent"
 DEBT_NC = "LongTermDebtNoncurrent"
 LONG_TERM_DEBT = "LongTermDebt"
+DEBT_LEASE_NC = "LongTermDebtAndCapitalLeaseObligations"
+DEBT_LEASE_C = "LongTermDebtAndCapitalLeaseObligationsCurrent"
+DEBT_LEASE_TOTAL = "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"
+DEBT_LEASE_TAGS = (DEBT_LEASE_NC, DEBT_LEASE_C, DEBT_LEASE_TOTAL)
 CURRENT_DEBT = "DebtCurrent"
 CP = "CommercialPaper"
 REDEEMABLE_NCI = "RedeemableNoncontrollingInterestEquityCarryingAmount"
@@ -217,6 +221,17 @@ def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end,
             date(2026, 10, 31),
             ((DEBT_NC, 5668986000, 5668986000), (LONG_TERM_DEBT, 5668986000, 5668986000)),
         ),
+        # FSS Q3 amounts in a reduced annual fixture: disclosed total differs
+        # from the carrying amounts, and current finance leases already overlap.
+        (
+            date(2026, 10, 31),
+            (
+                (FINANCE_C, 400000, 400000),
+                (DEBT_LEASE_NC, 419900000, 419900000),
+                (DEBT_LEASE_C, 400000, 400000),
+                (DEBT_LEASE_TOTAL, 421500000, 421500000),
+            ),
+        ),
     ],
     ids=[
         "de-current-aggregate-overlap",
@@ -224,6 +239,7 @@ def test_current_annual_reports_preserve_only_their_exact_observed_concepts(end,
         "adbe-generic-long-term-debt",
         "csl-debt-aggregate-overlap",
         "mgm-debt-noncurrent-overlap",
+        "fss-combined-debt-lease-overlap",
     ],
 )
 def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
@@ -257,7 +273,8 @@ def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
 
 
 @pytest.mark.parametrize(
-    "tag", [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, LONG_TERM_DEBT, *RESTRICTED_TAGS]
+    "tag",
+    [CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, LONG_TERM_DEBT, *DEBT_LEASE_TAGS, *RESTRICTED_TAGS],
 )
 def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
     source = _annual(date(2026, 10, 31))
@@ -366,8 +383,12 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
             FINANCE_C: {"USD": [_row(source, 40, end="2026-01-25")]},
             OPERATING_C: {"EUR": [_row(source, 20)]},
             OPERATING_NC: {"USD": [_row(source, -1)]},
-            # A near alias or a combined debt/lease concept does not fill the missing lane.
+            # The exact combined concepts are independent of the near alias and
+            # unavailable debt-only or separate finance-lease components.
             "LongTermDebtAndFinanceLeaseObligationsCurrent": {"USD": [_row(source, 90)]},
+            DEBT_LEASE_NC: {"USD": [_row(source, 419900000)]},
+            DEBT_LEASE_C: {"USD": [_row(source, 400000)]},
+            DEBT_LEASE_TOTAL: {"USD": [_row(source, 421500000)]},
             CASH_WITH_RESTRICTED: {"USD": [_row(source, 100)]},
         },
     )
@@ -380,6 +401,10 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
             tuple(f"/facts/us-gaap/{CASH}/units/USD/{i}" for i in (0, 1)),
         ),
         ("us-gaap:" + FINANCE_NC, Decimal("12.25"), (f"/facts/us-gaap/{FINANCE_NC}/units/USD/0",)),
+        *(
+            (f"us-gaap:{tag}", Decimal(value), (f"/facts/us-gaap/{tag}/units/USD/0",))
+            for tag, value in zip(DEBT_LEASE_TAGS, (419900000, 400000, 421500000), strict=True)
+        ),
         (
             f"us-gaap:{CASH_WITH_RESTRICTED}",
             Decimal(100),
@@ -411,7 +436,9 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         {"val": "42"},
     ],
 )
-@pytest.mark.parametrize("tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, CASH_WITH_RESTRICTED])
+@pytest.mark.parametrize(
+    "tag", [CASH, CURRENT_DEBT, CP, REDEEMABLE_NCI, NCI, CASH_WITH_RESTRICTED, *DEBT_LEASE_TAGS]
+)
 def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
     source = _with_index(_quarter(_ALPHABET))
     source = _with_facts(source, {tag: {"USD": [_row(source, 42, **updates)]}})
@@ -471,6 +498,7 @@ def test_restricted_cash_reported_concepts_are_separate_not_inferred_availabilit
         REDEEMABLE_NCI,
         NCI,
         LONG_TERM_DEBT,
+        *DEBT_LEASE_TAGS,
         OPERATING_NC,
         CASH_WITH_RESTRICTED,
     ],

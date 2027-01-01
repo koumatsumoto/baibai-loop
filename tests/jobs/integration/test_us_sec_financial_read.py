@@ -595,6 +595,8 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         (":recipe:native-fiscal-v46", "Common Stock", True),
         (":recipe:native-fiscal-v48", "Common Stock", True),
         (":recipe:native-fiscal-v57", "Common Stock", True),
+        (":recipe:native-fiscal-v59", "Common Stock", True),
+        (":recipe:native-fiscal-v60", "Common Stock", True),
     ],
     ids=[
         "legacy",
@@ -615,6 +617,8 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
         "v46-registrant-prefixed-cover",
         "v48-before-reported-common-repurchases",
         "v57-before-reported-productive-assets",
+        "v59-before-reported-software-and-lease-equipment",
+        "v60-before-reported-combined-debt-and-capital-leases",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
@@ -644,7 +648,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v59"
+    assert result.reference == bundle + ":recipe:native-fiscal-v61"
     later = read_fixed_us_sec_financial(store, target, cutoff=cutoff + timedelta(seconds=1))
     assert later is not None
     assert later.reference == result.reference
@@ -686,7 +690,7 @@ def test_native_replay_reclassifies_exact_registrant_prefixed_cover(target, orig
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
-    assert result.reference == bundle + ":recipe:native-fiscal-v59"
+    assert result.reference == bundle + ":recipe:native-fiscal-v61"
     after = result.operands_by_instrument[instrument]
     assert after.common_stock is True
     assert after.available_at == before.available_at == cover_receipt.received_at
@@ -2013,6 +2017,8 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
         ("NetCashProvidedByUsedInOperatingActivities", (100, 90)),
         ("PaymentsToAcquirePropertyPlantAndEquipment", (25, 20)),
         ("PaymentsToAcquireProductiveAssets", (40, 35)),
+        ("PaymentsForSoftware", (367, 364)),
+        ("PaymentsToAcquireEquipmentOnLease", (7493, 5419)),
         ("ShareBasedCompensation", (70, 60)),
         ("FinanceLeasePrincipalPayments", (8, 9)),
         ("PaymentsOfDividendsMinorityInterest", (3, 4)),
@@ -2037,6 +2043,19 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
         }
     }
     # Separate current instant; the older annual aggregate must not replace it.
+    gaap["LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"] = {
+        "units": {
+            "USD": [
+                {
+                    "accn": period.filing.accession,
+                    "form": "10-Q",
+                    "end": str(period.report_end),
+                    "val": 421500000,
+                },
+                {"accn": years[0]["accn"], "form": "10-K", "end": years[0]["end"], "val": 90},
+            ]
+        }
+    }
     gaap["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"] = {
         "units": {
             "USD": [
@@ -2103,6 +2122,8 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     supplemental = {row.metric: row for row in issuer.preceding_annual_cash}
     for metric, values in (
         ("productive_assets_cash_paid", (40, 35)),
+        ("software_cash_paid", (367, 364)),
+        ("lease_equipment_acquisition_cash_paid", (7493, 5419)),
         ("finance_lease_principal_paid", (8, 9)),
         ("noncontrolling_dividends_cash_paid", (3, 4)),
         ("preferred_dividends_cash_paid", (6, 7)),
@@ -2114,6 +2135,7 @@ def test_native_replay_preceding_cash_and_current_balance_are_separate(
     assert issuer.reported_balance_facts.facts[0].amount == 8
     assert issuer.reported_balance_facts.facts[1].amount == 187080000
     assert {fact.concept: fact.amount for fact in issuer.reported_balance_facts.facts[2:]} == {
+        "us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities": 421500000,
         "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": 10,
         "us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue": 0,
     }
@@ -2793,7 +2815,7 @@ def test_native_replay_classifies_compact_nyse_ordinary_titles_from_the_fixed_ro
     after = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert after is not None
     bundle = before.reference.partition(":recipe:")[0]
-    assert after.reference == bundle + ":recipe:native-fiscal-v59"
+    assert after.reference == bundle + ":recipe:native-fiscal-v61"
     assert after.sec == before.sec
     expected = {"us:alpaca:class-c", "us:alpaca:bf-b"}
     if not bare_collision:
@@ -2925,7 +2947,7 @@ def test_family_hint_only_attaches_after_same_filing_visible_common_cover(
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert exact is not None
     assert result is not None
-    assert result.reference.endswith(":recipe:native-fiscal-v59")
+    assert result.reference.endswith(":recipe:native-fiscal-v61")
     # The existing direct exact associations survive even if their cover is not usable.
     assert set(exact.sec.by_instrument) <= set(result.sec.by_instrument)
     if case == "valid":

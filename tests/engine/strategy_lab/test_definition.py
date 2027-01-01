@@ -6,7 +6,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map, initial_
 def test_map_describes_current_six_stages_without_claiming_automated_orders():
     current = current_strategy_map()
     assert current == current_strategy_map()
-    assert current.revision == "baibai-strategy-map-v15"
+    assert current.revision == "baibai-strategy-map-v16"
     assert tuple(item.id for item in current.stages) == (
         "market",
         "discovery",
@@ -124,8 +124,9 @@ def test_map_covers_decision_evidence_not_an_experiment_rule():
             "運転資金",
             "一時要因",
             "必要投資",
-            "借換・返済",
-            "自由に使える余剰資金",
+            "連結現金の普通株主への帰属・移転制約",
+            "借換・返済後の持続現金",
+            "事業に必要な資金を除いた余剰資金",
             "一年に限られる場合と、その後も続く場合",
             "決算後",
             "余剰資金",
