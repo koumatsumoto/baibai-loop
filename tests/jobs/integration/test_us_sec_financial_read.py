@@ -386,7 +386,8 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     saved = read_sec_intake_current(store)
     identity = saved.checkpoint.identity
     finance = saved.checkpoint.issuers[sec._CIK].submissions
-    assert identity is not None and finance is not None
+    assert identity is not None
+    assert finance is not None
     if same_receipt:
         identity = identity.model_copy(
             update={"submissions": {**identity.submissions, sec._CIK: finance}}
