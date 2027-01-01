@@ -308,17 +308,22 @@ def test_corrupt_incumbent_is_reported_without_blind_overwrite(capture, damage):
     assert dead.get_keys == [SPLIT_CURRENT_KEY]
 
 
-@pytest.mark.parametrize("status", [403, 429, None])
+@pytest.mark.parametrize("status", [401, 403, 429, 500, None])
 def test_optional_unavailable_distinct_from_corruption_and_global_stop(capture, status):
     from baibai_engine.storage.objects.r2 import R2Error
 
-    _, raw, src, _, _ = capture
+    pin, raw, src, _, _ = capture
 
     class Failing(_Store):
         def get_checked_object(self, key, *, max_bytes):
             raise R2Error("service unavailable", http_status=status)
 
     store = Failing()
+    check = split_acquisition_status(
+        store, session=src.session, raw_sha256=raw.sha256, listing_bytes=pin
+    )
+    assert check.status == "unavailable"
+    assert check.r2_http_status == status
     assert read_current_us_technical(store, cutoff=src.cutoff_at) is None
     assert save_current_us_split(store, src, raw_day=raw) == "unavailable"
     assert not store.put_keys

@@ -114,6 +114,7 @@ class SplitAcquisitionCheck:
     prior_etag: str | None = None
     prior_sha256: str | None = None
     prior_order: tuple[date, datetime] | None = None
+    r2_http_status: int | None = None
 
 
 def _covers_split_window(wire: SplitWire) -> bool:
@@ -171,7 +172,9 @@ def split_acquisition_status(
             return SplitAcquisitionCheck("acquire", target)
         data, metadata = current
         wire = decode_wire(data)
-    except (OSError, R2Error):
+    except R2Error as error:
+        return SplitAcquisitionCheck("unavailable", target, r2_http_status=error.http_status)
+    except OSError:
         return SplitAcquisitionCheck("unavailable", target)
     except (ValueError, LakePublishError, zstd.ZstdError):
         return SplitAcquisitionCheck("corrupt_current", target)
