@@ -224,6 +224,9 @@ def _financial_input(
             SecReportedDuration(date(2024, 1, 1), date(2024, 12, 31)),
         )
         pair_values = {
+            "operating_cash_flow_continuing_operations": (100, 200),
+            "productive_assets_cash_paid": (24, 9),
+            "other_productive_assets_cash_paid": (101, 201),
             "share_based_compensation_non_cash": (21, 23),
             "software_development_cash_paid": (2, 1),
             "finance_lease_principal_paid": (1, 2),
@@ -237,14 +240,16 @@ def _financial_input(
             "interest_paid_excluding_capitalized": (29, 30),
             "investment_purchase_cash_paid": (31, 32),
             "investment_sale_maturity_collection_cash_received": (33, 34),
+            "common_stock_issuance_cash_received": (115, 215),
+            "equity_issuance_or_sale_cash_received": (116, 216),
         }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
             ("NetCashProvidedByUsedInOperatingActivities", (25, 14)),
             ("PaymentsToAcquirePropertyPlantAndEquipment", (15, 3)),
             *(
-                (concept.removeprefix("us-gaap:"), pair_values.get(metric, (100 + i, 200 + i)))
-                for i, (metric, concept) in enumerate(SEC_SUPPLEMENTAL_CASH_CONCEPTS)
+                (concept.removeprefix("us-gaap:"), pair_values[metric])
+                for metric, concept in SEC_SUPPLEMENTAL_CASH_CONCEPTS
             ),
         ):
             concepts.setdefault(tag, {"units": {"USD": []}})["units"]["USD"].extend(
@@ -1815,6 +1820,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
     amounts = {row["metric"]: row["current"]["amount"] for row in supplemental["rows"]}
     for metric, amount in {
         "operating_cash_flow_continuing_operations": "100",
+        "productive_assets_cash_paid": "24",
         "other_productive_assets_cash_paid": "101",
         "software_development_cash_paid": "2",
         "share_based_compensation_non_cash": "21",
@@ -1829,6 +1835,8 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "interest_paid_excluding_capitalized": "29",
         "investment_purchase_cash_paid": "31",
         "investment_sale_maturity_collection_cash_received": "33",
+        "common_stock_issuance_cash_received": "115",
+        "equity_issuance_or_sale_cash_received": "116",
     }.items():
         assert amounts[metric] == amount
     for row in supplemental["rows"]:
@@ -1853,6 +1861,16 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         notes["reported_preceding_annual_cash"]["reported_cash_after_ppe"]["source_doc_id"]
         == detail["source_doc_id"]
     )
+    aggregate = next(
+        row for row in supplemental["rows"] if row["metric"] == "productive_assets_cash_paid"
+    )
+    assert aggregate["prior"]["amount"] == "9"
+    assert aggregate["current"]["concept"] == "us-gaap:PaymentsToAcquireProductiveAssets"
+    annual_aggregate = notes["reported_preceding_annual_cash"][
+        "reported_cash_after_productive_assets"
+    ]
+    assert annual_aggregate["operating_cash_flow_after_productive_assets"] == 1
+    assert annual_aggregate["prior"]["operating_cash_flow_after_productive_assets"] == 5
     assert notes["reported_balance_facts"] == balance
     assert sha256(path.read_bytes()).digest() == before
     changed = loads(dumps(payload))
