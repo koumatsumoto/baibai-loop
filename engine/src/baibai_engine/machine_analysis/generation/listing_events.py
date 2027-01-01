@@ -11,6 +11,7 @@ from baibai_engine.data_collection.providers.jpx.discovery import (
     FILING_DEADLINES_COLLECTION,
     FILING_DEADLINES_RESOURCE,
     FILING_DEADLINES_URL,
+    REGULATION_URLS,
 )
 from baibai_engine.data_collection.providers.jpx.receipts import (
     JPXBundleError,
@@ -26,10 +27,15 @@ from baibai_engine.machine_analysis.models.market_context.nonpublic_event import
     NonpublicEvent,
     parse_nonpublic_event,
 )
+from baibai_engine.machine_analysis.observations.disclosures.delistings import (
+    DelistingSourceError,
+    parse_delisting_page,
+)
 from baibai_engine.machine_analysis.observations.disclosures.jpx_decode import (
     parse_filing_deadline_extensions,
 )
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import JPXProviderError
+from baibai_engine.machine_analysis.observations.stocks.universe import ELIGIBLE_MARKETS
 
 
 def _known(raw: object, cutoff: datetime) -> datetime | None:
@@ -80,6 +86,43 @@ def _plain_current_designations(
                     "observed_at": observed.isoformat(),
                 },
             )
+
+
+def read_effective_delistings(
+    connection: Connection, *, as_of: date, cutoff: datetime
+) -> dict[str, date]:
+    """Read dated TSE ordinary-market delistings from the retained regulation index."""
+    expected = {name: url.removesuffix("index.html") for name, url in REGULATION_URLS.items()}
+    for bundle_id, completed in connection.execute(
+        "SELECT bundle_id,completed_at_utc FROM jpx_source_bundles "
+        "WHERE collection_name='regulations' AND asof_date<=? AND completed_at_utc IS NOT NULL "
+        "ORDER BY asof_date DESC,completed_at_utc DESC,bundle_id DESC",
+        (as_of.isoformat(),),
+    ):
+        if _known(completed, cutoff) is None:
+            continue
+        try:
+            bundle = read_complete_bundle(connection, bundle_id)
+            manifest = {
+                name: url.removesuffix("index.html")
+                for name, url in bundle.expected_resources or ()
+            }
+            if manifest != expected:
+                continue
+            response = next(
+                item.response for item in bundle.responses if item.resource_name == "上場廃止警告"
+            )
+            rows = parse_delisting_page(response.body, response.requested_url)
+        except (JPXBundleError, DelistingSourceError):
+            continue
+        return {
+            row.ticker: row.delisted_on
+            for row in sorted(rows, key=lambda row: row.delisted_on)
+            if row.delisted_on <= as_of
+            and row.market is not None
+            and row.market.upper() in ELIGIBLE_MARKETS
+        }
+    return {}
 
 
 def read_listing_exit_designations(

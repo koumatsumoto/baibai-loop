@@ -15,6 +15,7 @@ from tests.helpers.financial_native import (
     seed_empty_financial,
     seed_financial,
 )
+from tests.helpers.jpx_earnings import FIXTURES, SOURCE_FILES
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.model_generation import materialize_generation
@@ -22,6 +23,13 @@ from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_engine.machine_analysis.generation.inputs as generation
 import baibai_jobs.integration.models as job
+from baibai_engine.data_collection.providers.jpx.discovery import REGULATION_URLS
+from baibai_engine.data_collection.providers.jpx.models import JPXResponse
+from baibai_engine.data_collection.providers.jpx.receipts import (
+    complete_bundle,
+    create_bundle,
+    retain_bundle_response,
+)
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation.contracts import ModelGeneration
 from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
@@ -283,6 +291,110 @@ def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
     assert price["resolved_date"] == _DAY.isoformat()
     if case != "missing_ticker":
         assert saved.result("market_context", "market").payload["market"]["sectors"] == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "stale_master",
+        "missing_master",
+        "future_event",
+        "late_receipt",
+        "new_master",
+        "new_price",
+        "old_document",
+        "other_market",
+        "explicit_ticker",
+    ],
+)
+def test_dated_jpx_delisting_ends_stale_research_admission(tmp_path, run_inputs, case):
+    # The last price can still be the market's common close during a holiday
+    # after the effective delisting date. Do not revive it via issuer fallback.
+    market = tmp_path / "market.sqlite"
+    delisted_on = (
+        _DAY - timedelta(days=1)
+        if case in {"new_price", "old_document"}
+        else _DAY + timedelta(days=1)
+    )
+    received = _RECEIVED + timedelta(days=3) if case == "late_receipt" else _RECEIVED
+    with closing(open_connection(market)) as connection:
+        bundle = create_bundle(
+            connection, "regulations", _DAY, received, tuple(REGULATION_URLS.items())
+        )
+        for name, url in REGULATION_URLS.items():
+            body = (FIXTURES / SOURCE_FILES[name]).read_bytes()
+            if name == "上場廃止警告":
+                body = body.replace(b"2026/10/01", delisted_on.strftime("%Y/%m/%d").encode())
+                body = body.replace(b"7709", b"1001")
+                body = body.replace("クボテック（株）".encode(), "合成機械A（株）".encode())
+                market_label = "ETF・ETN" if case == "other_market" else "プライム"
+                body = body.replace("スタンダード".encode(), market_label.encode(), 1)
+            retain_bundle_response(
+                connection, bundle, name, JPXResponse(url, received, "text/html", body)
+            )
+        complete_bundle(connection, bundle)
+
+    store = CheckedMemoryR2Store()
+    by_day = {}
+    for index, ticker in enumerate(("1001", "1002"), 1):
+        disclosed = (
+            _DAY - timedelta(days=2) if case == "old_document" and ticker == "1001" else _DAY
+        )
+        by_day.setdefault(disclosed, []).append(
+            {
+                "Code": ticker + "0",
+                "DiscDate": disclosed.isoformat(),
+                "DiscNo": str(index),
+                "DocType": "FYFinancialStatements_Consolidated_JP",
+                "Sales": 100,
+            }
+        )
+    documents = seed_financial(
+        store,
+        tmp_path / "delisting-financial",
+        by_day=by_day,
+        received_at=_RECEIVED,
+    )
+    as_of = (
+        _DAY if case in {"future_event", "new_price", "old_document"} else _DAY + timedelta(days=2)
+    )
+    known = _RECEIVED + (as_of - _DAY) + timedelta(hours=1)
+    run_inputs["financial_input"] = model_input(
+        store, documents.fixed(), as_of=_DAY, evaluated_at=known
+    )
+    pinned = None
+    if case != "missing_master":
+        listing = tmp_path / "current.json"
+        _populate_listing(
+            listing,
+            day=as_of if case == "new_master" else _PRIOR,
+            received_at=known,
+            rename="新しい企業名" if case == "new_master" else None,
+        )
+        pinned = job.pin_current_jp_generation_master(listing)
+    tickers = ("1001",) if case == "explicit_ticker" else None
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "event-mirror") as seal:
+        stream = generation.read_and_generate_models(
+            **{
+                **run_inputs,
+                "market_snapshot": seal,
+                "as_of": as_of,
+                "evaluation_time": known,
+            },
+            current_master=pinned,
+            tickers=tickers,
+        )
+        expected = (
+            ("1002",)
+            if case in {"stale_master", "missing_master", "old_document"}
+            else ("1001",)
+            if case == "explicit_ticker"
+            else ("1001", "1002")
+        )
+        assert stream.subjects == expected
+        saved = materialize_generation(stream)
+        if "1001" in expected:
+            assert saved.result("market_context", "1001").payload["price"]["close"] == 118.0
 
 
 def test_classified_issuers_do_not_need_independent_price_discovery(
