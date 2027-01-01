@@ -29,17 +29,11 @@ class FactsScope:
         )
 
 
-def read_scope(connection: sqlite3.Connection, *, schema: str = "main") -> FactsScope:
-    if schema not in {"main", "source"}:
-        raise ValueError("unsupported scope schema")
-    query = (
+def read_scope(connection: sqlite3.Connection) -> FactsScope:
+    row = connection.execute(
         "SELECT enabled_since, doc_ids_json, legacy_origins_json "
         "FROM main.edinet_facts_scope WHERE singleton=1"
-        if schema == "main"
-        else "SELECT enabled_since, doc_ids_json, legacy_origins_json "
-        "FROM source.edinet_facts_scope WHERE singleton=1"
-    )
-    row = connection.execute(query).fetchone()
+    ).fetchone()
     if row is None:
         return FactsScope()
     since = date.fromisoformat(row[0]) if row[0] is not None else None
