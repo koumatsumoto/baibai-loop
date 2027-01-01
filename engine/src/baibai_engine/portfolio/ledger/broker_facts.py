@@ -71,7 +71,9 @@ def record_broker_fact(
         if status != "filled":
             raise BrokerFactRecordingError("execution_id is only valid for a fill")
         _validate_execution_id(execution_id)
-    reported_at = _validate_report_time(occurred_at, now=now)
+    reported_at = _validate_report_time(
+        (occurred_on or occurred_at) if status == "expired" else occurred_at, now=now
+    )
     if status == "expired" and reservation_id is None:
         raise BrokerFactRecordingError("expired requires reservation_id")
 
@@ -329,7 +331,9 @@ def record_terminal_broker_facts(
     """Append simultaneous terminal broker facts as one reconciled ledger change."""
 
     _validate_decision_reference(decision_reference)
-    reported_at = _validate_report_time(occurred_at, now=now)
+    reported_at = _validate_report_time(
+        (occurred_on or occurred_at) if status == "expired" else occurred_at, now=now
+    )
     if len(reservation_ids) < 2:
         raise BrokerFactRecordingError(
             "batch terminal broker fact requires multiple reservation_ids"

@@ -396,10 +396,12 @@ def test_date_only_expiry_checks_report_clock_not_replay_key(tmp_path):
     )
     release = expired.replacement.events[-1]
     assert release.occurred_on == NOW.date()
-    assert release.occurred_at == order.occurred_at < expiry
+    assert release.occurred_at == expiry
     apply_draft(service, expired, human_confirmed=True)
     stored = service.load()
     assert not replay_events_through(stored.events, stored.as_of).active_reservations
+    before_expiry = replay_events_through(stored.events, NOW + timedelta(hours=3))
+    assert (before_expiry.available_cash_yen, before_expiry.reserved_cash_yen) == (100_000, 200_000)
     saved = path.read_bytes()
     assert build_broker_fact_draft(service, unavailable, **report, now=just_before) == (None, ())
     assert path.read_bytes() == saved
@@ -413,6 +415,47 @@ def test_date_only_expiry_checks_report_clock_not_replay_key(tmp_path):
     draft = build_event_draft(service, contribution, now=just_before)
     apply_draft(service, draft, human_confirmed=True, now=just_before)
     assert tuple(e for e in service.load().events if e.event_id != "late-cash") == stored.events
+
+
+def test_late_exact_partial_fill_can_precede_same_day_date_only_expiry(tmp_path):
+    service, _ = _service(tmp_path)
+    expiry = NOW + timedelta(hours=5)
+    reported_at = expiry + timedelta(hours=1)
+    opened, _ = open_direct(service, expires_at=expiry)
+    assert opened is not None
+    apply_draft(service, opened, human_confirmed=True, now=NOW)
+    order = service.load().events[-1]
+    report = dict(
+        decision_reference=order.decision_reference,
+        status="expired",
+        occurred_on=NOW.date(),
+        reservation_id=order.reservation_id,
+        now=reported_at,
+    )
+    expired, _ = build_broker_fact_draft(service, unavailable, **report)
+    assert expired is not None
+    apply_draft(service, expired, human_confirmed=True, now=reported_at)
+    before = service.load()
+
+    fill, _ = fill_direct(
+        service,
+        occurred_at=NOW + timedelta(hours=1),
+        price_yen=Decimal("900"),
+        now=reported_at,
+    )
+    assert fill is not None
+    apply_draft(service, fill, human_confirmed=True, now=reported_at)
+    saved = service.load()
+    retained = tuple(event for event in saved.events if not isinstance(event, ExecutionEvent))
+    assert retained == before.events
+    interim = replay_events_through(saved.events, NOW + timedelta(hours=3))
+    assert interim.active_reservations[order.reservation_id].remaining_quantity == 100
+    assert (interim.available_cash_yen, interim.reserved_cash_yen) == (110_000, 100_000)
+    final = replay_events_through(saved.events, expiry)
+    assert not final.active_reservations
+    assert (final.available_cash_yen, final.reserved_cash_yen) == (210_000, 0)
+    assert sum(lot.quantity for lot in final.lots["1234"]) == 100
+    assert build_broker_fact_draft(service, unavailable, **report) == (None, ())
 
 
 @pytest.mark.parametrize("date_only", [False, True])
@@ -517,6 +560,7 @@ def test_date_only_terminal_report_does_not_infer_an_expiry(tmp_path, status, ex
     assert released is not None
     release = released.replacement.events[-1]
     assert (release.reason, release.occurred_on) == (status, NOW.date())
+    assert release.occurred_at == order.occurred_at
     apply_draft(service, released, human_confirmed=True, now=NOW)
     assert not replay_events_through(service.load().events, NOW).active_reservations
 
@@ -553,6 +597,7 @@ def test_batch_date_only_expiry_waits_for_each_recorded_deadline(tmp_path):
     )
     assert released is not None
     assert len(ids) == 2
+    assert all(event.occurred_at == boundary for event in released.replacement.events[-2:])
     with pytest.raises(BrokerFactRecordingError, match="date-only expired report"):
         apply_draft(
             service, released, human_confirmed=True, now=boundary - timedelta(microseconds=1)
