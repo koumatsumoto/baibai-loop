@@ -128,7 +128,7 @@ def record_broker_fact(
                 reservation_id=reservation_id,
             )
         else:
-            _require_distinct_idless_mixed_precision_fill(
+            _require_distinct_idless_fill(
                 document,
                 decision_reference=decision_reference,
                 side=side,
@@ -675,7 +675,7 @@ def _require_distinct_idless_mixed_precision_order(
             )
 
 
-def _require_distinct_idless_mixed_precision_fill(
+def _require_distinct_idless_fill(
     document: PortfolioLedgerDocument,
     *,
     decision_reference: str | None,
@@ -688,17 +688,15 @@ def _require_distinct_idless_mixed_precision_fill(
     occurred_on: date | None,
     reported_at: datetime,
 ) -> None:
-    """Different clock precision is not proof of a separate matching fill."""
+    """A changed clock precision or unbound sell reference is not evidence of a separate fill."""
     for event in document.events:
         if (
             isinstance(event, ExecutionEvent)
             and event.side == side
             and event.ticker == ticker
-            and event.decision_reference == decision_reference
             and event.reservation_id == reservation_id
             and event.quantity == quantity
             and event.price_yen == price_yen
-            and (event.occurred_on is None) != (occurred_on is None)
             and event.overlaps_reported_occurrence(occurred_on or occurred_at)
             # A date-only report made before a known later fill cannot be
             # that later fill. Its replay key may still follow that record.
@@ -707,10 +705,18 @@ def _require_distinct_idless_mixed_precision_fill(
                 or event.occurred_at.astimezone(UTC) <= reported_at.astimezone(UTC)
             )
         ):
-            raise BrokerFactRecordingError(
-                "ambiguous date-only and timed fill without execution_id; "
-                "retry with the original reported occurrence or verify a separate broker fill"
-            )
+            if event.decision_reference != decision_reference:
+                if side == "sell" and reservation_id is None:
+                    raise BrokerFactRecordingError(
+                        "matching unreserved sale with a different decision reference; "
+                        "use the original report or verify a separate broker fill"
+                    )
+                continue
+            if (event.occurred_on is None) != (occurred_on is None):
+                raise BrokerFactRecordingError(
+                    "ambiguous date-only and timed fill without execution_id; "
+                    "retry with the original reported occurrence or verify a separate broker fill"
+                )
 
 
 def _validate_execution_id(value: str) -> None:
