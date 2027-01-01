@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from decimal import Decimal, localcontext
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -16,7 +16,7 @@ from baibai_engine.investment_judgment.contracts import (
     _tuple,
 )
 from baibai_engine.investment_judgment.stock_assessment.ratio import (
-    RatioDefinition,
+    RatioInput,
     ratio_value_from_facts,
 )
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
@@ -32,11 +32,6 @@ from baibai_engine.investment_judgment.stock_assessment.wait_comparison import (
 )
 from baibai_engine.primitives.numbers import decimal_to_number, finite_decimal
 from baibai_engine.primitives.time import JST
-
-
-class RatioInput(RatioDefinition):
-    formula: Literal["ratio"] = "ratio"
-    formula_version: Literal["ratio-v1"] = "ratio-v1"
 
 
 class RatioInputs(BaseModel):
@@ -129,16 +124,7 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
     for metric in metrics:
         if metric.as_of > snapshot.as_of:
             raise ValueError(f"metric {metric.metric_id} follows the assessment date")
-        value, errors = ratio_value_from_facts(
-            metric_id=metric.metric_id,
-            input_fact_ids=metric.input_fact_ids,
-            unit=metric.unit,
-            facts=facts,
-            as_of=metric.as_of,
-        )
-        if errors:
-            raise ValueError("; ".join(errors))
-        assert value is not None
+        value = ratio_value_from_facts(metric, facts)
         results.append({**metric.model_dump(mode="json"), "value": float(value)})
     valuation = inputs.valuation
     if inputs.price_comparison is not None and (
