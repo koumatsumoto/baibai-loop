@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.disclosures.listed_successor im
     extract_listed_successor_plan,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryIssueTotalReport,
     EdinetCompletedOrdinaryPairReport,
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
@@ -223,6 +224,7 @@ type CompletedCapitalAction = (
     JpxCompletedCapitalAction
     | EdinetCompletedCapitalAction
     | EdinetCompletedOrdinaryPairReport
+    | EdinetCompletedOrdinaryIssueTotalReport
     | EdinetPaidPairCorrectionBarrier
 )
 

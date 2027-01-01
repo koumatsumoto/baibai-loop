@@ -52,6 +52,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     EdinetCompletedTreasuryDisposalAction,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetCompletedOrdinaryIssueTotalReport,
     EdinetCompletedOrdinaryPairReport,
     EdinetMetricRecord,
     EdinetPaidPairCorrectionBarrier,
@@ -420,15 +421,24 @@ def build_financial_snapshot(
         and action.effective_date > forecast.disclosed_at
         for action in capital_actions
     )
-    paid_pair_after_forecast = forecast is not None and any(
-        isinstance(action, (EdinetCompletedOrdinaryPairReport, EdinetPaidPairCorrectionBarrier))
+    paid_reports_after_forecast = tuple(
+        action
+        for action in capital_actions
+        if forecast is not None
+        and isinstance(
+            action,
+            (
+                EdinetCompletedOrdinaryPairReport,
+                EdinetCompletedOrdinaryIssueTotalReport,
+                EdinetPaidPairCorrectionBarrier,
+            ),
+        )
         and (
             action.effective_date >= forecast.disclosed_at
             or capital_basis.shares_ex_treasury is None
         )
-        for action in capital_actions
     )
-    if paid_pair_after_forecast:
+    if paid_reports_after_forecast:
         forecast_eps = per_forward = None
         if forecast_ranges is not None:
             forecast_ranges["per_forward"] = None
@@ -437,7 +447,7 @@ def build_financial_snapshot(
             exchange_on is not None
             or purchase_after_forecast
             or disposal_after_forecast
-            or paid_pair_after_forecast
+            or paid_reports_after_forecast
         )
         and forecast is not None
         and forecast.forecast_eps is not None
@@ -450,8 +460,13 @@ def build_financial_snapshot(
         earnings_source["eps_price_basis"] = (
             "post_exchange_basis_unconfirmed"
             if exchange_on is not None
+            else "post_ordinary_issue_total_basis_unconfirmed"
+            if any(
+                isinstance(action, EdinetCompletedOrdinaryIssueTotalReport)
+                for action in paid_reports_after_forecast
+            )
             else "post_paid_pair_basis_unconfirmed"
-            if paid_pair_after_forecast
+            if paid_reports_after_forecast
             else "post_treasury_disposal_basis_unconfirmed"
             if disposal_after_forecast
             else "post_treasury_purchase_basis_unconfirmed"

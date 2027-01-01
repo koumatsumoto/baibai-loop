@@ -44,7 +44,7 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     ExistingConsolidationEvidence,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_capital_action_report import (
-    read_completed_ordinary_pair_report,
+    read_completed_ordinary_capital_report,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
     Filing,
@@ -55,7 +55,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
     SourceFormatError,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
-    EdinetCompletedOrdinaryPairReport,
+    EdinetCompletedOrdinaryReport,
     EdinetCompletedPostPeriodIssue,
     EdinetCompletedPostPeriodTreasuryDisposal,
     EdinetMetricRecord,
@@ -224,7 +224,7 @@ def _paid_pair_correction(
     return submitted, receipt, candidate["docID"]
 
 
-def bind_completed_edinet_pairs(
+def bind_completed_edinet_capital_reports(
     fixed: EdinetModelInput,
     history: ObservedFilingHistory,
     connection: sqlite3.Connection,
@@ -232,7 +232,7 @@ def bind_completed_edinet_pairs(
     tickers: Sequence[str],
     as_of: date,
     cutoff: datetime,
-) -> dict[str, tuple[EdinetCompletedOrdinaryPairReport | EdinetPaidPairCorrectionBarrier, ...]]:
+) -> dict[str, tuple[EdinetCompletedOrdinaryReport | EdinetPaidPairCorrectionBarrier, ...]]:
     """Read retained Type 1 candidates; a proved linked correction is uncertainty only."""
     if cutoff.utcoffset() is None or fixed.selected_at > cutoff or history.through != as_of:
         raise ValueError("EDINET paid-pair input clocks differ")
@@ -296,9 +296,7 @@ def bind_completed_edinet_pairs(
         for day, receipts in by_day.items()
         if (selected_list := _selected_paid_pair_list(day, receipts, connection)) is not None
     }
-    result: dict[
-        str, list[EdinetCompletedOrdinaryPairReport | EdinetPaidPairCorrectionBarrier]
-    ] = {}
+    result: dict[str, list[EdinetCompletedOrdinaryReport | EdinetPaidPairCorrectionBarrier]] = {}
     for day, rows in sorted(candidates.items()):
         current = chosen_lists.get(day)
         if current is None:
@@ -375,7 +373,7 @@ def bind_completed_edinet_pairs(
             archive = NativeArchive(metadata, fixed.archives.read_xbrl_zip(doc_id))
             for origin in origins:
                 try:
-                    report = read_completed_ordinary_pair_report(
+                    report = read_completed_ordinary_capital_report(
                         origin, archive, as_of=as_of, known_at=cutoff
                     )
                 except SourceFormatError:

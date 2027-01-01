@@ -25,10 +25,11 @@ from baibai_engine.machine_analysis.generation.economic_inputs import EconomicMo
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     EdinetModelInput,
     bind_completed_edinet_capital_action,
-    bind_completed_edinet_pairs,
+    bind_completed_edinet_capital_reports,
     bind_existing_consolidated_exchanges,
 )
 from baibai_engine.machine_analysis.generation.listing_events import (
+    read_effective_delistings,
     read_filing_deadline_extensions,
     read_listing_exit_designations,
     read_nonpublic_events,
@@ -365,6 +366,7 @@ def _priced_unlisted_issuers(
     price_through: date,
     documents: Mapping[str, Sequence[JQuantsFinancialSummary]],
     classified: Collection[str],
+    effective_delistings: Mapping[str, date],
 ) -> set[str]:
     """Use independent company reports and current prices only for unclassified issuers."""
     issuers = sorted(
@@ -372,7 +374,7 @@ def _priced_unlisted_issuers(
         for ticker, rows in documents.items()
         if ticker not in classified
         and any(
-            doc.disclosed_at <= as_of
+            effective_delistings.get(ticker, date.min) <= doc.disclosed_at <= as_of
             and accounting_standard(doc) is not None
             and statement_basis(doc) in {"consolidated", "nonconsolidated"}
             for doc in rows
@@ -394,7 +396,8 @@ def _priced_unlisted_issuers(
                 "AND ticker IN (SELECT value FROM json_each(?))",
                 (day.isoformat(), canonical_json(issuers)),
             )
-            if isinstance(close, int | float)
+            if day >= effective_delistings.get(ticker, date.min)
+            and isinstance(close, int | float)
             and isfinite(close)
             and not close_conflicts_with_jquants_row(
                 close, high=high, low=low, volume=volume, turnover_value=turnover
@@ -478,14 +481,28 @@ def read_and_generate_models(
         eligible = {
             ticker for ticker, security in classifications.items() if is_tse_target(security)
         }
+        with closing(connect_read_only(path)) as connection:
+            connection.execute("BEGIN")
+            effective_delistings = read_effective_delistings(connection, as_of=as_of, cutoff=cutoff)
+        # A dated exchange event can supersede an older roster or holiday close.
+        # Reused codes need independent listing or both price and company filing
+        # observations on/after the event, not the previous issuer's old report.
+        stale_listings = {
+            ticker
+            for ticker in eligible
+            if master is not None
+            and ticker in effective_delistings
+            and master.as_of < effective_delistings[ticker]
+        }
         observed = _priced_unlisted_issuers(
             path,
             as_of=as_of,
             price_through=price_through,
             documents=documents,
-            classified=classifications.keys(),
+            classified=classifications.keys() - stale_listings,
+            effective_delistings=effective_delistings,
         )
-        subjects = tuple(sorted(eligible | observed))
+        subjects = tuple(sorted((eligible - stale_listings) | observed))
     read_prices = partial(
         _read_market_price_inputs, path, as_of=price_through, subjects=subjects, master=master
     )
@@ -572,7 +589,7 @@ def read_and_generate_models(
                 for ticker, actions in completed_actions.items()
             }
         if edinet_input is not None:
-            paid_pairs = bind_completed_edinet_pairs(
+            capital_reports = bind_completed_edinet_capital_reports(
                 edinet_input,
                 filing_history,
                 connection,
@@ -580,7 +597,7 @@ def read_and_generate_models(
                 as_of=as_of,
                 cutoff=cutoff,
             )
-            for ticker, reports in paid_pairs.items():
+            for ticker, reports in capital_reports.items():
                 completed_actions[ticker] = (*completed_actions.get(ticker, ()), *reports)
         # Keep the results, not the full filing graph, through model assembly.
         del filing_history
