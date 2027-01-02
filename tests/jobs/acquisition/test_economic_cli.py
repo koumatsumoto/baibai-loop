@@ -936,6 +936,6 @@ def test_read_hong_kong_fixed_private_consumption_does_not_replace_gdp(
     rounded = next(row for row in result["rows"] if row["measure"] == "G1")
     assert rounded["status"] == "r,[φ3]"
     assert "less than 0.05%" in rounded["definition"]
-    assert economic_main([*args, "--cutoff", "2026-10-15T00:00:00+00:00"]) == 2
+    assert economic_main([*args, "--cutoff", "2026-10-15T00:00:00+00:00"]) == 1
     assert "no retained" in capsys.readouterr().err
     assert sha256(path.read_bytes()).hexdigest() == before
