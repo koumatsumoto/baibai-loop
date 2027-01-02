@@ -192,7 +192,7 @@ describe('shared primary navigation', () => {
 
     const opportunityHref = activeHref === '/opportunities/us' ? activeHref : '/opportunities/jp'
     expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', '/world', '/strategy', opportunityHref])
-    expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産', '世界', '戦略', '分析'])
+    expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産', '世界', '戦略', '調査'])
     expect(nav).toContain('grid-cols-4')
     expect(html).toContain('aria-label="システム情報"')
     expect(html).toContain('lucide-activity')
@@ -252,7 +252,7 @@ describe('shared primary navigation', () => {
       expect(portfolio).toBe('/portfolio')
       const beforeFragment = remembered.length
       await router.navigate(marketRoute + '/?assessment=other#sources')
-      expect(await readNav(router, '分析')).toEqual([marketRoute, true])
+      expect(await readNav(router, '調査')).toEqual([marketRoute, true])
       expect(remembered).toHaveLength(beforeFragment)
       await router.navigate(-1)
       const topLevel = assetRoute === '/strategy' || assetRoute === '/world'
@@ -261,11 +261,11 @@ describe('shared primary navigation', () => {
         await readNav(router, '資産')
         await router.navigate(assetRoute)
       }
-      const [target, active] = await readNav(router, '分析')
+      const [target, active] = await readNav(router, '調査')
       expect(target).toBe(marketRoute)
       expect(active).toBe(false)
       await router.navigate(target!)
-      expect(await readNav(router, '分析')).toEqual([marketRoute, true])
+      expect(await readNav(router, '調査')).toEqual([marketRoute, true])
       expect(router.state.location).toMatchObject({ pathname: marketRoute, search: '', hash: '' })
 
       const hops = assetRoute === '/portfolio/executions' ? 3 : 2
@@ -277,14 +277,14 @@ describe('shared primary navigation', () => {
       const beforeInvalid = remembered.length
       // Preserve the old active-link semantics even though a capitalized market is not a report route.
       await router.navigate('/opportunities/JP')
-      expect(await readNav(router, '分析')).toEqual(['/opportunities/jp', true])
+      expect(await readNav(router, '調査')).toEqual(['/opportunities/jp', true])
       await router.navigate('/opportunities/invalid')
-      expect(await readNav(router, '分析')).toEqual(['/opportunities/jp', false])
+      expect(await readNav(router, '調査')).toEqual(['/opportunities/jp', false])
       expect(remembered).toHaveLength(beforeInvalid)
       await router.navigate(assetRoute)
-      expect(await readNav(router, '分析')).toEqual([marketRoute, false])
+      expect(await readNav(router, '調査')).toEqual([marketRoute, false])
       mountedMarket = undefined // Fresh shell, as at a reload or after the auth gate unmounts it.
-      expect(await readNav(router, '分析')).toEqual(['/opportunities/jp', false])
+      expect(await readNav(router, '調査')).toEqual(['/opportunities/jp', false])
     } finally {
       router.dispose()
       vi.doUnmock('react')
