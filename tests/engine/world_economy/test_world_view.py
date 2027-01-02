@@ -229,6 +229,38 @@ def test_missing_rate_and_signed_capital_have_distinct_semantics():
         _build([_growth("JP"), _growth("JP")])
 
 
+def test_latest_missing_policy_keeps_one_prior_actual_measurement_without_filling_gap():
+    receipt = _receipt(source_id="world_bis_policy_rate")
+
+    def policy(day, value, status="observed", *, source=receipt):
+        return WorldObservation(
+            area_id="PH",
+            metric="policy_rate",
+            period_start=day,
+            period_end=day,
+            frequency="daily",
+            unit="percent",
+            value=value,
+            status=status,
+            definition="test daily report",
+            receipt=source,
+        )
+
+    older = policy(date(2026, 11, 30), 5.5)
+    earlier = policy(date(2026, 12, 17), 5.5)
+    prior = policy(date(2026, 12, 18), 5.75)
+    latest = policy(date(2026, 12, 20), None, "missing")
+    assert _build([older, earlier, prior, latest]).macro == (older, prior, latest)
+    assert _build([older, latest]).macro == (older, latest)
+    assert _build([older, earlier, prior]).macro == (older, prior)
+    assert _build([earlier, latest.model_copy(update={"status": "withdrawn"})]).macro == (
+        latest.model_copy(update={"status": "withdrawn"}),
+    )
+    other = policy(date(2026, 12, 18), 5.75, source=_receipt(payload=b"other"))
+    assert _build([older, other, latest]).macro == (older, latest)
+    assert _build([latest]).macro == (latest,)
+
+
 def test_read_only_world_profile_respects_original_request_and_receipt_cutoff(tmp_path):
     path = tmp_path / "economic.sqlite"
     current = _document(time=KNOWN - timedelta(days=2))

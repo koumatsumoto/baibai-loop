@@ -29,7 +29,7 @@
 | BIS CPI / policy rates | BIS bulk原本（CPI全国headline同比、政策金利の日次原値）。各国の原定義・指標差と実報告日を残す | [BIS Data Portal legal terms](https://data.bis.org/help/legal)。BIS出典を明記し翻訳は非公式、BISの推奨を意味しない |
 | OECD BOP | BPM6 1.1、対世界Q・USDの直接/証券/その他投資(A/L/N)。Nは原表A−Lで保存し、純流入だけ反転 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、公表dataflowと定義。dataflow annotationのNonProductionDataflow=trueは意味未確定で、初回はJP MOF/ID BI原表とも照合、取引値の裏付けと版限界を区別 |
 
-初回の比較ではGDPの2026Q3とBOPの2026Q2は異なる。同一版のGDP加速度は隣接四半期のq/q差のみ、前年比は原表又は同じ実質季調水準のt/t−4で算出する。日次政策金利の差は前回実報告日を付記した変化で、発表日ではない。明示NaNを跨いだ変化や空日を生成しない。BOPは2026Q2に優先6圏が3取引区分で比較可能、2026Q3はJP/IDのみの観測であり同じ母集団と比較しない。
+初回の比較ではGDPの2026Q3とBOPの2026Q2は異なる。同一版のGDP加速度は隣接四半期のq/q差のみ、前年比は原表又は同じ実質季調水準のt/t−4で算出する。日次政策金利の差は前回実報告日を付記した変化で、発表日ではない。明示NaNを跨いだ変化や空日を生成しない。最新月の最終実報告が欠測なら最新の欠測をそのまま表示し、同じ原本の最後の実測があれば日付付きで別表示する。BOPは2026Q2に優先6圏が3取引区分で比較可能、2026Q3はJP/IDのみの観測であり同じ母集団と比較しない。
 
 ### 国策・産業（限定採録）
 

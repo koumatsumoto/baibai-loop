@@ -160,6 +160,23 @@ describe('world observation presentation', () => {
     expect(html).not.toContain('999,999')
     expect(html).not.toContain('銀行貸出の延滞')
   })
+  it('retains the latest missing policy and labels the earlier same-receipt actual separately', () => {
+    const ph = areas.find(item => item.area_id === 'PH')!
+    const prior = { ...observation('PH', 'policy_rate', 5.75, '2030-12-04', '2030-12-04'), frequency: 'daily' as const }
+    const missing = { ...observation('PH', 'policy_rate', null, '2030-12-06', '2030-12-06'), frequency: 'daily' as const, receipt }
+    const detail = (macro: Observation[]) => rendered(createElement(WorldCountryDetail, { view: { ...view, macro }, area: ph }))
+    const html = detail([prior, missing])
+    expect(html).toContain('未確認')
+    expect(html).toContain('2030-12-06')
+    expect(html).toContain('最後の実測')
+    expect(html).toContain('5.<span class="numeric-fraction">8</span>%')
+    expect(html).toContain('2030-12-04')
+    expect(html).toContain('政策金利 · 2030-12-04')
+    expect(detail([missing])).not.toContain('最後の実測 ')
+    expect(detail([prior])).not.toContain('最後の実測 ')
+    expect(detail([prior, { ...missing, status: 'withdrawn' }])).not.toContain('最後の実測 ')
+    expect(detail([{ ...prior, receipt: { ...receipt, body_sha256: 'c'.repeat(64) } }, missing])).not.toContain('最後の実測 ')
+  })
   it('plots same-receipt quarters without filling a gap or combining a different source vintage', () => {
     const earlier = observation('JP', 'real_gdp_qoq', 0, '2030-01-01', '2030-03-31')
     const same = rendered(createElement(WorldContent, { view: { ...view, macro: [...view.macro, earlier] }, area: 'JP', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))

@@ -77,8 +77,9 @@ def verify_world_receipt(
 
 
 def _recent_macro(rows: Sequence[WorldObservation]) -> tuple[WorldObservation, ...]:
-    # Keep eight actual quarters or twelve actual months per metric. For daily
-    # policy settings, carry only the latest actual day of each available month.
+    # Keep eight actual quarters or twelve actual months per metric. Daily
+    # policy settings preserve the latest actual day and, when it is missing,
+    # the last measured setting as a separate dated observation.
     grouped: dict[tuple[str, str], list[WorldObservation]] = defaultdict(list)
     for row in rows:
         grouped[row.area_id, row.metric].append(row)
@@ -92,9 +93,24 @@ def _recent_macro(rows: Sequence[WorldObservation]) -> tuple[WorldObservation, .
             raise ValueError("world metric frequencies differ in one geography")
         if group[0].frequency == "daily":
             months = {row.period_start.replace(day=1): row for row in group}
-            group = list(months.values())
-        limit = 8 if group[0].frequency == "quarterly" else 12
-        result.extend(group[-limit:])
+            selected = list(months.values())[-12:]
+            latest = group[-1]
+            if latest.metric == "policy_rate" and latest.status == "missing":
+                previous = next(
+                    (
+                        row
+                        for row in reversed(group)
+                        if row.status == "observed" and row.receipt == latest.receipt
+                    ),
+                    None,
+                )
+                if previous is not None and previous not in selected:
+                    selected.append(previous)
+                    selected.sort(key=lambda row: row.period_start)
+            result.extend(selected)
+        else:
+            limit = 8 if group[0].frequency == "quarterly" else 12
+            result.extend(group[-limit:])
     return tuple(result)
 
 
