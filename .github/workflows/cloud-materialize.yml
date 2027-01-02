@@ -2,6 +2,14 @@ name: cloud-materialize
 
 on:
   workflow_dispatch:
+    inputs:
+      view:
+        description: "Independently refresh portfolio or world from the current canonical source"
+        type: choice
+        options:
+          - portfolio
+          - world
+        default: portfolio
   workflow_call:
 
 permissions:
@@ -56,6 +64,7 @@ jobs:
 
       - name: Pull application store
         id: pull-app
+        if: ${{ inputs.view != 'world' }}
         env:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -100,6 +109,19 @@ jobs:
       - name: Report retained portfolio market read failure
         if: ${{ !cancelled() && steps.materialize.outputs.market_outcome == 'failure' }}
         run: exit 1
+
+      # World uses only the verified canonical economic store. Its failure does not
+      # substitute an empty view or require a portfolio/strategy refresh.
+      - name: Publish independent world view
+        if: ${{ !cancelled() && steps.lease-acquire.outputs.acquired == 'true' && inputs.view == 'world' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          umask 077
+          uv run baibai-jobs world-view publish --lease-handle "$RUNNER_TEMP/publication-lease-handle.json" --scratch "$RUNNER_TEMP" --receipt-dir "$RUNNER_TEMP/world-readback"
 
       - name: Release publication lease
         id: lease-release

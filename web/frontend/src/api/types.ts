@@ -639,6 +639,101 @@ export interface WarningView {
   overridden: boolean
 }
 
+export interface WorldArea {
+  area_id: string
+  name: string
+  kind: 'country' | 'aggregate'
+  member_area_ids?: string[]
+}
+
+/**
+ * Quarterly financial transactions in full currency units, never IIP stocks.
+ */
+export interface WorldCapitalFlow {
+  area_id: string
+  period_start: string
+  period_end: string
+  category: 'direct' | 'portfolio' | 'other'
+  currency: string
+  assets?: number | null
+  liabilities?: number | null
+  net_inflow: number | null
+  reported_net?: number | null
+  reported_net_basis?: 'liabilities_minus_assets' | 'assets_minus_liabilities' | null
+  definition: string
+  receipt: WorldReceipt
+}
+
+/**
+ * An actual measure on its own definition. No score or national ranking.
+ */
+export interface WorldObservation {
+  area_id: string
+  metric: 'real_gdp_qoq' | 'real_gdp_yoy' | 'real_gdp_acceleration_pp' | 'headline_cpi_yoy' | 'policy_rate' | 'policy_rate_change_bp' | 'industrial_production_yoy' | 'pmi_manufacturing' | 'pmi_services'
+  period_start: string
+  period_end: string
+  frequency: 'quarterly' | 'monthly' | 'daily'
+  unit: 'percent' | 'percentage_point' | 'basis_point' | 'index'
+  value: number | null
+  upper_value?: number | null
+  status: 'observed' | 'missing' | 'not_supported' | 'withdrawn'
+  definition: string
+  receipt?: WorldReceipt | null
+}
+
+/**
+ * One source's stated policy event, not an inferred implementation outcome.
+ */
+export interface WorldPolicyEvent {
+  event_id: string
+  area_id: string
+  title: string
+  status: 'announced' | 'effective' | 'expired' | 'implementation_reported'
+  published_on: string
+  effective_from?: string | null
+  effective_through?: string | null
+  sector: string
+  scope: string
+  facts?: WorldPolicyFact[]
+  receipt: WorldReceipt
+  next_research?: string | null
+}
+
+export interface WorldPolicyFact {
+  label: string
+  value: number
+  unit: string
+  meaning: 'upper_limit' | 'paid' | 'approved' | 'actual' | 'target' | 'statutory_rate'
+}
+
+/**
+ * The exact retained original, not a reconstructed vintage or a new receipt.
+ */
+export interface WorldReceipt {
+  source_id: string
+  request_key: string
+  source_url: string
+  body_sha256: string
+  received_at: string
+  released_at?: string | null
+  edition?: string | null
+}
+
+export interface WorldView {
+  schema_version: 1
+  common_quarter: string
+  capital_common_quarter: string | null
+  areas: WorldArea[]
+  macro: WorldObservation[]
+  capital: WorldCapitalFlow[]
+  policies: WorldPolicyEvent[]
+  market_observation: MarketObservation | null
+  generation: string
+  as_of: string
+  known_at: string
+  published_at: string
+}
+
 /**
  * Illustrative rates, not a forecast, observed execution or account return.
  */

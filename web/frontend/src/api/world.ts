@@ -1,0 +1,151 @@
+import type { WorldView } from './types'
+import { isCalendarDay, isZonedTimestamp } from '../lib/format'
+import { ApiError, UnpublishedViewError } from './client'
+import { marketObservation } from './marketObservation'
+import { digest, nullable, oneOf, record, text } from './valueChecks'
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function optional(value: unknown, predicate: (value: unknown) => boolean): boolean {
+  return value === undefined || nullable(value, predicate)
+}
+
+function safeSourceUrl(value: unknown): boolean {
+  if (!text(value) || /[\u0000-\u001f\u007f]/.test(value)) return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.hostname.length > 0 && !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+function quarter(value: unknown): value is string {
+  return isCalendarDay(value) && /-(01|04|07|10)-01$/.test(value)
+}
+
+function period(start: string, end: string, frequency: unknown): boolean {
+  if (frequency === 'daily') return start === end
+  if (!start.endsWith('-01') || (frequency === 'quarterly' && !quarter(start))) return false
+  if (frequency !== 'monthly' && frequency !== 'quarterly') return false
+  const boundary = new Date(start)
+  boundary.setUTCMonth(boundary.getUTCMonth() + (frequency === 'quarterly' ? 3 : 1))
+  boundary.setUTCDate(0)
+  return boundary.toISOString().slice(0, 10) === end
+}
+
+function receipt(value: unknown, knownAt: string): boolean {
+  if (!record(value) || !text(value.source_id) || !text(value.request_key)
+    || !safeSourceUrl(value.source_url) || !digest(value.body_sha256)
+    || !isZonedTimestamp(value.received_at)
+    || Date.parse(value.received_at) > Date.parse(knownAt)
+    || !optional(value.edition, edition => typeof edition === 'string')) return false
+  const receivedAt = value.received_at
+  return optional(value.released_at, time => isZonedTimestamp(time)
+    && Date.parse(time) <= Date.parse(receivedAt))
+}
+
+const METRICS = ['real_gdp_qoq', 'real_gdp_yoy', 'real_gdp_acceleration_pp',
+  'headline_cpi_yoy', 'policy_rate', 'policy_rate_change_bp', 'industrial_production_yoy',
+  'pmi_manufacturing', 'pmi_services'] as const
+
+function macro(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
+  if (!record(value) || typeof value.area_id !== 'string' || !areas.has(value.area_id)
+    || !oneOf(value.metric, METRICS) || !isCalendarDay(value.period_start)
+    || !isCalendarDay(value.period_end) || value.period_start > value.period_end || value.period_end > asOf
+    || !period(value.period_start, value.period_end, value.frequency)
+    || !text(value.definition) || !oneOf(value.status, ['observed', 'missing', 'not_supported', 'withdrawn'])) return false
+
+  const unit = value.metric === 'real_gdp_acceleration_pp' ? 'percentage_point'
+    : value.metric === 'policy_rate_change_bp' ? 'basis_point'
+    : String(value.metric).startsWith('pmi_') ? 'index' : 'percent'
+  if (value.unit !== unit
+    || (String(value.metric).startsWith('real_gdp_') && (value.frequency !== 'quarterly' || !quarter(value.period_start)))) return false
+
+  if (value.status === 'observed') {
+    if (!finite(value.value) || !receipt(value.receipt, knownAt)) return false
+  } else if (value.value !== null || !optional(value.receipt, item => receipt(item, knownAt))) {
+    return false
+  }
+  return optional(value.upper_value, upper =>
+    value.metric === 'policy_rate' && finite(upper) && finite(value.value) && upper >= value.value)
+}
+
+function capital(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
+  if (!record(value) || typeof value.area_id !== 'string' || !areas.has(value.area_id)
+    || !quarter(value.period_start) || !isCalendarDay(value.period_end)
+    || !period(value.period_start, value.period_end, 'quarterly') || value.period_end > asOf
+    || !oneOf(value.category, ['direct', 'portfolio', 'other'])
+    || typeof value.currency !== 'string' || !/^[A-Z]{3}$/.test(value.currency)
+    || !optional(value.assets, finite) || !optional(value.liabilities, finite)
+    || !nullable(value.net_inflow, finite) || !text(value.definition) || !receipt(value.receipt, knownAt)) return false
+  const reported = value.reported_net != null
+  if (reported !== (value.reported_net_basis != null)
+    || (reported && (!finite(value.reported_net)
+      || !oneOf(value.reported_net_basis, ['liabilities_minus_assets', 'assets_minus_liabilities'])))) return false
+  // The engine owns sign and scale conversion; the browser never derives new net figures.
+  return value.net_inflow !== null
+    ? (finite(value.assets) && finite(value.liabilities)) || reported
+    : !(finite(value.assets) && finite(value.liabilities)) && !reported
+}
+
+function policy(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
+  if (!record(value) || typeof value.area_id !== 'string' || !areas.has(value.area_id)
+    || !text(value.event_id) || !text(value.title) || !text(value.sector) || !text(value.scope)
+    || !oneOf(value.status, ['announced', 'effective', 'expired', 'implementation_reported'])
+    || !isCalendarDay(value.published_on) || value.published_on > asOf
+    || !optional(value.effective_from, isCalendarDay) || !optional(value.effective_through, isCalendarDay)
+    || !receipt(value.receipt, knownAt) || !optional(value.next_research, item => typeof item === 'string')) return false
+  if (isCalendarDay(value.effective_from) && isCalendarDay(value.effective_through)
+    && value.effective_from > value.effective_through) return false
+  return value.facts === undefined || (Array.isArray(value.facts) && value.facts.every(item => record(item)
+    && text(item.label) && finite(item.value) && text(item.unit)
+    && oneOf(item.meaning, ['upper_limit', 'paid', 'approved', 'actual', 'target', 'statutory_rate'])))
+}
+
+export function parseWorldView(value: unknown): WorldView {
+  if (!record(value) || value.schema_version !== 1 || !digest(value.generation)
+    || !isCalendarDay(value.as_of) || !isZonedTimestamp(value.known_at) || !isZonedTimestamp(value.published_at)
+    || Date.parse(value.known_at) > Date.parse(value.published_at)
+    || !quarter(value.common_quarter) || value.common_quarter > value.as_of
+    || !nullable(value.capital_common_quarter, quarter)
+    || !Array.isArray(value.areas) || value.areas.length === 0
+    || !Array.isArray(value.macro) || !Array.isArray(value.capital) || !Array.isArray(value.policies)
+    || !nullable(value.market_observation, marketObservation)) throw new TypeError('Invalid world view')
+  const areas = new Set<string>()
+  const { as_of: asOf, known_at: knownAt } = value
+  if (quarter(value.capital_common_quarter) && value.capital_common_quarter > asOf) {
+    throw new TypeError('Invalid world capital period')
+  }
+  for (const area of value.areas) {
+    if (!record(area) || typeof area.area_id !== 'string' || !/^[A-Z]{2}$/.test(area.area_id)
+      || areas.has(area.area_id) || !text(area.name) || !oneOf(area.kind, ['country', 'aggregate'])
+      || (area.member_area_ids !== undefined && (!Array.isArray(area.member_area_ids)
+        || !area.member_area_ids.every(id => typeof id === 'string' && /^[A-Z]{2}$/.test(id))))) {
+      throw new TypeError('Invalid world area')
+    }
+    areas.add(area.area_id)
+  }
+  if (!value.areas.every(area => record(area) && (area.member_area_ids === undefined
+    || (Array.isArray(area.member_area_ids) && area.member_area_ids.every(id => typeof id === 'string' && areas.has(id)))))
+    || !value.macro.every(item => macro(item, areas, asOf, knownAt))
+    || !value.capital.every(item => capital(item, areas, asOf, knownAt))
+    || !value.policies.every(item => policy(item, areas, asOf, knownAt))
+    || (record(value.market_observation) && value.market_observation.as_of !== asOf)) {
+    throw new TypeError('Invalid world observation')
+  }
+  const parsed = value as unknown as WorldView
+  const unique = (keys: string[]) => new Set(keys).size === keys.length
+  if (!unique(parsed.macro.map(row => [row.area_id, row.metric, row.period_start].join(':')))
+    || !unique(parsed.capital.map(row => [row.area_id, row.category, row.period_start].join(':')))
+    || !unique(parsed.policies.map(row => row.event_id))) throw new TypeError('Duplicate world observation')
+  // Scope, receipt identities and comparative values are the backend's fixed observation.
+  return parsed
+}
+
+export function worldReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {
+  if (reason instanceof UnpublishedViewError) return 'unpublished'
+  return reason instanceof ApiError && reason.status === 401 ? 'unauthorized' : 'error'
+}

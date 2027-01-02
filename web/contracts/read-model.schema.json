@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 35,
+  "schemaVersion": 36,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
     "views/portfolio-dashboard.json": "#/$defs/DashboardView",
-    "views/strategy.json": "#/$defs/StrategyView"
+    "views/strategy.json": "#/$defs/StrategyView",
+    "views/world.json": "#/$defs/WorldView"
   },
   "$defs": {
     "Cohort": {
@@ -3256,6 +3257,593 @@
         "overridden"
       ],
       "title": "WarningView",
+      "type": "object"
+    },
+    "WorldArea": {
+      "additionalProperties": false,
+      "properties": {
+        "area_id": {
+          "pattern": "^[A-Z]{2}$",
+          "title": "Area Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "country",
+            "aggregate"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "member_area_ids": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "title": "Member Area Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "area_id",
+        "name",
+        "kind"
+      ],
+      "title": "WorldArea",
+      "type": "object"
+    },
+    "WorldCapitalFlow": {
+      "additionalProperties": false,
+      "description": "Quarterly financial transactions in full currency units, never IIP stocks.",
+      "properties": {
+        "area_id": {
+          "pattern": "^[A-Z]{2}$",
+          "title": "Area Id",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "direct",
+            "portfolio",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "currency": {
+          "pattern": "^[A-Z]{3}$",
+          "title": "Currency",
+          "type": "string"
+        },
+        "assets": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assets"
+        },
+        "liabilities": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Liabilities"
+        },
+        "net_inflow": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Net Inflow"
+        },
+        "reported_net": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported Net"
+        },
+        "reported_net_basis": {
+          "anyOf": [
+            {
+              "enum": [
+                "liabilities_minus_assets",
+                "assets_minus_liabilities"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported Net Basis"
+        },
+        "definition": {
+          "minLength": 1,
+          "title": "Definition",
+          "type": "string"
+        },
+        "receipt": {
+          "$ref": "#/$defs/WorldReceipt"
+        }
+      },
+      "required": [
+        "area_id",
+        "period_start",
+        "period_end",
+        "category",
+        "currency",
+        "net_inflow",
+        "definition",
+        "receipt"
+      ],
+      "title": "WorldCapitalFlow",
+      "type": "object"
+    },
+    "WorldObservation": {
+      "additionalProperties": false,
+      "description": "An actual measure on its own definition. No score or national ranking.",
+      "properties": {
+        "area_id": {
+          "pattern": "^[A-Z]{2}$",
+          "title": "Area Id",
+          "type": "string"
+        },
+        "metric": {
+          "enum": [
+            "real_gdp_qoq",
+            "real_gdp_yoy",
+            "real_gdp_acceleration_pp",
+            "headline_cpi_yoy",
+            "policy_rate",
+            "policy_rate_change_bp",
+            "industrial_production_yoy",
+            "pmi_manufacturing",
+            "pmi_services"
+          ],
+          "title": "Metric",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "frequency": {
+          "enum": [
+            "quarterly",
+            "monthly",
+            "daily"
+          ],
+          "title": "Frequency",
+          "type": "string"
+        },
+        "unit": {
+          "enum": [
+            "percent",
+            "percentage_point",
+            "basis_point",
+            "index"
+          ],
+          "title": "Unit",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "upper_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upper Value"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "missing",
+            "not_supported",
+            "withdrawn"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "definition": {
+          "minLength": 1,
+          "title": "Definition",
+          "type": "string"
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorldReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "area_id",
+        "metric",
+        "period_start",
+        "period_end",
+        "frequency",
+        "unit",
+        "value",
+        "status",
+        "definition"
+      ],
+      "title": "WorldObservation",
+      "type": "object"
+    },
+    "WorldPolicyEvent": {
+      "additionalProperties": false,
+      "description": "One source's stated policy event, not an inferred implementation outcome.",
+      "properties": {
+        "event_id": {
+          "minLength": 1,
+          "title": "Event Id",
+          "type": "string"
+        },
+        "area_id": {
+          "pattern": "^[A-Z]{2}$",
+          "title": "Area Id",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "announced",
+            "effective",
+            "expired",
+            "implementation_reported"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "published_on": {
+          "format": "date",
+          "title": "Published On",
+          "type": "string"
+        },
+        "effective_from": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective From"
+        },
+        "effective_through": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Effective Through"
+        },
+        "sector": {
+          "minLength": 1,
+          "title": "Sector",
+          "type": "string"
+        },
+        "scope": {
+          "minLength": 1,
+          "title": "Scope",
+          "type": "string"
+        },
+        "facts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WorldPolicyFact"
+          },
+          "title": "Facts",
+          "type": "array"
+        },
+        "receipt": {
+          "$ref": "#/$defs/WorldReceipt"
+        },
+        "next_research": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Research"
+        }
+      },
+      "required": [
+        "event_id",
+        "area_id",
+        "title",
+        "status",
+        "published_on",
+        "sector",
+        "scope",
+        "receipt"
+      ],
+      "title": "WorldPolicyEvent",
+      "type": "object"
+    },
+    "WorldPolicyFact": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "unit": {
+          "minLength": 1,
+          "title": "Unit",
+          "type": "string"
+        },
+        "meaning": {
+          "enum": [
+            "upper_limit",
+            "paid",
+            "approved",
+            "actual",
+            "target",
+            "statutory_rate"
+          ],
+          "title": "Meaning",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "unit",
+        "meaning"
+      ],
+      "title": "WorldPolicyFact",
+      "type": "object"
+    },
+    "WorldReceipt": {
+      "additionalProperties": false,
+      "description": "The exact retained original, not a reconstructed vintage or a new receipt.",
+      "properties": {
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "request_key": {
+          "minLength": 1,
+          "title": "Request Key",
+          "type": "string"
+        },
+        "source_url": {
+          "minLength": 1,
+          "title": "Source Url",
+          "type": "string"
+        },
+        "body_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Body Sha256",
+          "type": "string"
+        },
+        "received_at": {
+          "format": "date-time",
+          "title": "Received At",
+          "type": "string"
+        },
+        "released_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Released At"
+        },
+        "edition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Edition"
+        }
+      },
+      "required": [
+        "source_id",
+        "request_key",
+        "source_url",
+        "body_sha256",
+        "received_at"
+      ],
+      "title": "WorldReceipt",
+      "type": "object"
+    },
+    "WorldView": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "common_quarter": {
+          "format": "date",
+          "title": "Common Quarter",
+          "type": "string"
+        },
+        "capital_common_quarter": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Capital Common Quarter"
+        },
+        "areas": {
+          "items": {
+            "$ref": "#/$defs/WorldArea"
+          },
+          "title": "Areas",
+          "type": "array"
+        },
+        "macro": {
+          "items": {
+            "$ref": "#/$defs/WorldObservation"
+          },
+          "title": "Macro",
+          "type": "array"
+        },
+        "capital": {
+          "items": {
+            "$ref": "#/$defs/WorldCapitalFlow"
+          },
+          "title": "Capital",
+          "type": "array"
+        },
+        "policies": {
+          "items": {
+            "$ref": "#/$defs/WorldPolicyEvent"
+          },
+          "title": "Policies",
+          "type": "array"
+        },
+        "market_observation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketObservation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Generation",
+          "type": "string"
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "known_at": {
+          "format": "date-time",
+          "title": "Known At",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "common_quarter",
+        "capital_common_quarter",
+        "areas",
+        "macro",
+        "capital",
+        "policies",
+        "market_observation",
+        "generation",
+        "as_of",
+        "known_at",
+        "published_at"
+      ],
+      "title": "WorldView",
       "type": "object"
     },
     "YenCashAssumptions": {

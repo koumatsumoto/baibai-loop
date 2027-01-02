@@ -99,7 +99,8 @@ def _validate_canonical_file(path: Path) -> None:
         validate_collection_confirmations(conn)
 
 
-def _read(store: PinnedDownloadStore, path: Path) -> RemoteObject:
+def read_canonical(store: PinnedDownloadStore, path: Path) -> RemoteObject:
+    """Read one fixed canonical economic store, checking its generation and schema."""
     before = store.head(KEY)
     if before is None:
         raise ValueError("economic canonical is missing; provision it explicitly")
@@ -131,7 +132,7 @@ def _publish_current(
             content_type="application/vnd.sqlite3",
             if_match=expected,
         )
-    remote = _read(store, readback)
+    remote = read_canonical(store, readback)
     if sha256_file(readback) != digest:
         raise LakePublishError(f"economic PUT is not confirmed: {KEY}; keep original handoffs")
     return remote
@@ -206,7 +207,7 @@ def integrate(
     entries = _selected_handoffs(store, fred_handoff)
     write_json_atomic(work / "plan.json", {"handoffs": entries})
     base = work / "base.sqlite"
-    original = _read(store, base)
+    original = read_canonical(store, base)
     canonical = base
     if entries:
         canonical = work / "canonical.sqlite"

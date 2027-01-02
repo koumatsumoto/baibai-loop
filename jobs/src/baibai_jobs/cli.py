@@ -15,6 +15,7 @@ Command = Callable[[list[str] | None], int]
 _COMMANDS = {
     "publish-opportunities": "baibai_jobs.publication.opportunities",
     "publish-strategy": "baibai_jobs.publication.strategy",
+    "world-view": "baibai_jobs.publication.world",
     "snapshots": "baibai_jobs.publication.snapshot_cli",
     "mirror-native-inputs": "baibai_jobs.maintenance.native_input_mirror",
     "model-integration": "baibai_jobs.integration.models",

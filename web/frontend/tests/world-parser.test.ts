@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+
+import { ApiError, UnpublishedViewError } from '../src/api/client'
+import type { WorldView } from '../src/api/types'
+import { parseWorldView, worldReadFailure } from '../src/api/world'
+
+const receipt = {
+  source_id: 'synthetic-source', request_key: 'current', source_url: 'https://example.org/test',
+  body_sha256: 'a'.repeat(64), received_at: '2030-12-31T01:00:00Z',
+}
+const world = {
+  schema_version: 1, generation: 'b'.repeat(64),
+  as_of: '2030-12-31', known_at: '2030-12-31T02:00:00Z',
+  published_at: '2030-12-31T03:00:00Z',
+  common_quarter: '2030-07-01', capital_common_quarter: '2030-04-01',
+  areas: [{ area_id: 'JP', name: '日本', kind: 'country' }, { area_id: 'US', name: '米国', kind: 'country' }],
+  macro: [{
+    area_id: 'JP', metric: 'real_gdp_qoq', period_start: '2030-07-01', period_end: '2030-09-30',
+    frequency: 'quarterly', unit: 'percent', value: 0, status: 'observed', definition: '実質・季調', receipt,
+  }, {
+    area_id: 'US', metric: 'real_gdp_qoq', period_start: '2030-07-01', period_end: '2030-09-30',
+    frequency: 'quarterly', unit: 'percent', value: null, status: 'missing', definition: '実質・季調',
+  }],
+  capital: [{
+    area_id: 'JP', period_start: '2030-04-01', period_end: '2030-06-30',
+    category: 'direct', currency: 'USD', assets: 10, liabilities: 15, net_inflow: 5,
+    definition: '四半期取引額', receipt,
+  }],
+  policies: [{
+    event_id: 'synthetic-policy', area_id: 'US', title: '制度例', status: 'announced',
+    published_on: '2030-12-30', effective_from: '2031-01-01', sector: '例', scope: '対象範囲',
+    facts: [{ label: '例', value: 12, unit: 'percent', meaning: 'statutory_rate' }], receipt,
+  }],
+  market_observation: null,
+} satisfies WorldView
+
+describe('world fixed read model', () => {
+  it('retains distinct actual zero, unknown, finance transaction quarter and announced policy', () => {
+    const model = parseWorldView(world)
+    expect(model).toBe(world)
+    expect(model.macro.map(row => row.value)).toEqual([0, null])
+    expect(model.capital_common_quarter).toBe('2030-04-01')
+    expect(model.policies[0]?.status).toBe('announced')
+  })
+
+  it('rejects invalid source links/clock, fake missing figures and mixed periods', () => {
+    const first = world.macro[0]!
+    const rest = world.macro.slice(1)
+    for (const source_url of ['http://example.org', 'https://user@example.org', 'javascript:alert(1)']) {
+      expect(() => parseWorldView({
+        ...world, macro: [{ ...first, receipt: { ...receipt, source_url } }, ...rest],
+      })).toThrow(TypeError)
+    }
+    expect(() => parseWorldView({
+      ...world, macro: [{ ...first, receipt: { ...receipt, received_at: '2031-01-01T00:00:00Z' } }, ...rest],
+    })).toThrow(TypeError)
+    expect(() => parseWorldView({
+      ...world, macro: [first, { ...rest[0], value: 0 }],
+    })).toThrow(TypeError)
+    expect(() => parseWorldView({
+      ...world, macro: [{ ...first, period_end: '2030-09-01' }, ...rest],
+    })).toThrow(TypeError)
+    expect(() => parseWorldView({ ...world, macro: [first, first] })).toThrow(TypeError)
+  })
+
+  it('distinguishes unpublished and authorization from invalid or failed data', () => {
+    expect(worldReadFailure(new UnpublishedViewError(404, 'Not found'))).toBe('unpublished')
+    expect(worldReadFailure(new ApiError(401, 'Unauthorized'))).toBe('unauthorized')
+    expect(worldReadFailure(new ApiError(404, 'not a world missing view'))).toBe('error')
+    expect(worldReadFailure(new TypeError())).toBe('error')
+  })
+})
