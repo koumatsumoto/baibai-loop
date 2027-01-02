@@ -5,7 +5,6 @@ import json
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import sha256
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -21,18 +20,15 @@ from tests.jobs.integration.test_us_daily_prices import (
     _current_alpaca_roster,
     _payload,
 )
-from tests.tools.test_us_research_report import _draft, _write
 from tools.experiments.us_research_report import _daily_close_proof
 from tools.experiments.us_research_report import main as research_cli
 
-from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.data_collection.receipts.fixed_us import (
     adjacent_body_loader,
     read_calendar_proof_file,
     read_fixed_alpaca_capture,
 )
 from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
-from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
@@ -142,7 +138,7 @@ def _calendar_only(request):
 
 @pytest.mark.parametrize(("venue", "ticker"), [("XNYS", "BRK.B"), ("XNAS", "GOOG")])
 def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_packet(
-    invoke, tmp_path, capsys, monkeypatch, venue, ticker
+    invoke, capsys, monkeypatch, venue, ticker
 ):
     from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
         AlpacaSIPDailyCoverage,
@@ -230,7 +226,7 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
         assert len(normalize_alpaca_daily_bars(fixed)) == batch["expected"]
         if ticker in spec["symbols"]:
             _research_roundtrip(
-                tmp_path, capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker
+                capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker
             )
 
 
@@ -244,7 +240,7 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
     ids=("fully-aged-date", "short-session-same-day"),
 )
 def test_additional_primary_venue_requires_its_generated_daily_handoff(
-    invoke, tmp_path, capsys, monkeypatch, venue, acquired_at, wire_end
+    invoke, capsys, monkeypatch, venue, acquired_at, wire_end
 ):
     ticker = "SYNTH"
     assets = (((venue, ticker), 1),)
@@ -285,17 +281,14 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
     wire_end_at = datetime.fromisoformat(wire_end) if "T" in wire_end else None
     assert spec.get("end_at") == (wire_end_at.isoformat() if wire_end_at is not None else None)
     fixed, committed = _daily_close_proof(
-        SimpleNamespace(
-            expected_session_et=_FRI,
-            session_close_at=calendar.session(_FRI).close_at,
-            cutoff_at=acquired_at,
-        ),
         manifest,
+        session_et=_FRI,
+        session_close_at=calendar.session(_FRI).close_at,
+        cutoff_at=acquired_at,
     )
     assert fixed.query.end_at == wire_end_at
     assert committed
     _research_roundtrip(
-        tmp_path,
         capsys,
         pinned,
         manifest,
@@ -393,117 +386,71 @@ def test_direct_handoff_freezes_end_after_receiving_the_calendar_and_across_page
 
 
 def _research_roundtrip(
-    tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue, ticker, acquired_at=_CUTOFF
+    capsys, pinned, manifest, calendar, fixed, *, venue, ticker, acquired_at=_CUTOFF
 ):
-    # Use the native files at the same real CLI stages as an operator.
-    def when(minutes):
-        return (acquired_at + timedelta(minutes=minutes)).isoformat()
-
-    raw = _draft(ticker=ticker)
-    raw.pop("iex_band")
-    direct_close = raw.pop("official_close")
-    raw.update(
-        venue=venue,
-        cutoff_at=when(0),
-        prepared_at=when(1),
-        calendar_source_url=CALENDAR_URL,
-        daily_close=sip_daily_close_fields(
-            fixed,
-            ticker=ticker,
-            session_et=_FRI,
-            session_close_at=calendar.session(_FRI).close_at,
-            cutoff_at=acquired_at,
-        ),
-    )
-    daily_only = venue not in {"XNAS", "XNYS"}
     # The request list selected what to fetch; the received bar stands on its own.
+    expected = sip_daily_close_fields(
+        fixed,
+        ticker=ticker,
+        session_et=_FRI,
+        session_close_at=calendar.session(_FRI).close_at,
+        cutoff_at=acquired_at,
+    )
     pinned.unlink()
-    context = [
+    args = [
+        "captured-close",
+        "--capture",
+        str(manifest),
         "--calendar-proof",
         str(manifest.parent.parent / "calendar.json"),
-        "--daily-close-proof",
-        str(manifest),
+        "--session",
+        str(_FRI),
+        "--venue",
+        venue,
+        "--ticker",
+        ticker,
+        "--cutoff",
+        acquired_at.isoformat(),
     ]
-    draft = _write(tmp_path / "research-draft.json", raw)
-    initial = ["draft-digest", draft, *context]
     at = acquired_at + timedelta(minutes=1)
     report = manifest.parent.parent / "result.json"
     original_result = report.read_bytes()
-    if daily_only:
-        assert research_cli(initial[:-2], now=at) == 2
-        assert capsys.readouterr().err == "FAIL draft\n"
-        old_close = {
-            **raw,
-            "daily_close": None,
-            "official_close": {
-                **direct_close,
-                "source_url": "https://www.nyse.com/synthetic-close",
-            },
-        }
-        unsupported = _write(tmp_path / "unsupported.json", old_close)
-        assert research_cli(["draft-digest", unsupported, *context], now=at) == 2
-        assert capsys.readouterr().err == "FAIL draft\n"
-        wrong_calendar = _write(
-            tmp_path / "unsupported.json",
-            {**raw, "calendar_source_url": "https://www.nyse.com/synthetic-calendar"},
-        )
-        assert research_cli(["draft-digest", wrong_calendar, *context], now=at) == 2
-        assert capsys.readouterr().err == "FAIL draft\n"
     report.unlink()
-    assert research_cli(initial, now=at) == 2
-    assert capsys.readouterr().err == "FAIL draft\n"
+    assert research_cli(args, now=at) == 2
+    assert capsys.readouterr() == ("", "FAIL US captured daily close\n")
     report.write_bytes(original_result)
     original_proof = manifest.read_bytes()
     manifest.write_bytes(original_proof + b"\n")
-    assert research_cli(initial, now=at) == 2
-    assert capsys.readouterr().err == "FAIL draft\n"
+    assert research_cli(args, now=at) == 2
+    assert capsys.readouterr() == ("", "FAIL US captured daily close\n")
     manifest.write_bytes(original_proof)
-    assert research_cli(initial, now=at) == 0
-    binding = json.loads(capsys.readouterr().out)
-    analysis_review = _write(
-        tmp_path / "analysis-review.json",
-        {
-            **binding,
-            "reviewer_identity": "synthetic analyst peer",
-            "reviewed_at": when(2),
-            "conclusion": "pass",
-            "notes": "合成の出典・値を確認。",
-        },
-    )
-    analysis_path = tmp_path / "analysis.json"
-    analysis = str(analysis_path)
-    assert (
-        research_cli(
-            ["save", draft, analysis_review, "--output", analysis, *context],
-            now=acquired_at + timedelta(minutes=3),
-        )
-        == 0
-    )
-    # New batch commit markers need not record the old request-list digest.
+    assert research_cli(args, now=at) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert json.loads(output.out) == expected
+    assert "next_page_token" not in output.out
+    assert all(token not in output.out for token in (*_ENV.values(), _PRIVATE_HEADER))
+    assert manifest.read_bytes() == original_proof
+    assert report.read_bytes() == original_result
+
+    # The batch commit need not record the old request-list digest.
     result = json.loads(original_result)
     result.pop("listing_master_sha256")
     report.write_text(json.dumps(result))
-    assert research_cli(["draft-digest", draft, *context], now=at) == 0
-    assert json.loads(capsys.readouterr().out) == binding
+    assert research_cli(args, now=at) == 0
+    assert json.loads(capsys.readouterr().out) == expected
     report.write_bytes(original_result)
-    if daily_only:
-        spec = json.loads(original_proof)
-        spec.pop("source_handoff")
+    spec = json.loads(original_proof)
+    spec.pop("source_handoff")
+    manifest.write_text(json.dumps(spec))
+    assert research_cli(args, now=at) == 2  # A reserved ID cannot lose its commit marker.
+    assert capsys.readouterr() == ("", "FAIL US captured daily close\n")
+    if venue not in {"XNAS", "XNYS"}:
         spec["request_id"] = "synthetic-standalone"
         manifest.write_text(json.dumps(spec))
-        assert research_cli(initial, now=at) == 2
-        assert capsys.readouterr().err == "FAIL draft\n"
-        manifest.write_bytes(original_proof)
-    saved = json.loads(analysis_path.read_bytes())
-    assert saved["review"]["draft_sha256"] == binding["draft_sha256"]
-    assert saved["draft"]["daily_close"] == raw["daily_close"]
-    assert saved["draft"]["calendar_source_url"] == CALENDAR_URL
-    manifest.unlink()
-    assert research_cli(["render", analysis]) == 0
-    output = capsys.readouterr()
-    assert output.err == ""
-    assert "next_page_token" not in output.out
-    assert all(token not in output.out for token in (*_ENV.values(), _PRIVATE_HEADER))
+        assert research_cli(args, now=at) == 2
+        assert capsys.readouterr() == ("", "FAIL US captured daily close\n")
+    manifest.write_bytes(original_proof)
 
 
 @pytest.mark.parametrize(
@@ -553,7 +500,7 @@ def test_raw_daily_uses_the_closed_calendar_session_independent_of_the_roster_da
 
 @pytest.mark.parametrize("age", [0, 2, 3], ids=["D", "P-before-holiday", "older-than-P"])
 def test_research_accepts_the_retained_close_independently_of_acquisition_list_date(
-    invoke, caplog, age
+    invoke, caplog, capsys, age
 ):
     # Open Monday before its close; Friday closed early and Thursday was a holiday.
     key = ("ARCX", "SYNTH")
@@ -576,19 +523,28 @@ def test_research_accepts_the_retained_close_independently_of_acquisition_list_d
     assert (result["asof"], result["listing_session"]) == (str(_FRI), str(observed.date()))
     assert str(observed.date()) in caplog.text
     assert str(_FRI) in caplog.text
-    calendar = read_calendar_proof_file(directory / "calendar.json")
-    close = calendar.session(_FRI).close_at
-    fixed, committed = _daily_close_proof(
-        SimpleNamespace(expected_session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF),
-        directory / result["batches"][0]["proof"],
+    assert (
+        research_cli(
+            [
+                "captured-close",
+                "--capture",
+                str(directory / result["batches"][0]["proof"]),
+                "--calendar-proof",
+                str(directory / "calendar.json"),
+                "--session",
+                str(_FRI),
+                "--venue",
+                key[0],
+                "--ticker",
+                key[1],
+                "--cutoff",
+                _CUTOFF.isoformat(),
+            ],
+            now=_CUTOFF,
+        )
+        == 0
     )
-    assert committed
-    assert sip_daily_close_fields(
-        fixed, ticker=key[1], session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF
-    )["session_et"] == str(_FRI)
-    require_us_price_session(
-        calendar, cutoff=_CUTOFF, checked_at=_CUTOFF, price_session=_FRI, session_close_at=close
-    )
+    assert json.loads(capsys.readouterr().out)["session_et"] == str(_FRI)
 
 
 @pytest.mark.parametrize(

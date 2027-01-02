@@ -4,7 +4,7 @@
 
 [日次の取得・再開とRunsへの採用](../../jobs/OPERATIONS.md#米国株の日次入力)は運用手順、[価格・履歴の採用基準](model-observations.md#us-current-price-policy)はモデル仕様を参照する。価格が未確定でも、発行体・対象期・公表時点を確かめたSEC原本から調査を始められる。
 
-個別の調査メモは価格と原典を比較する私有資料で、レポート作成の前提でも配信の対象でもない。
+個別の調査メモは私有資料として扱う。正式な割安評価の原稿・査読・保存は日米共通の入口を使い、調査メモや選抜への採用はその前提としない。
 
 まず保存済みの原本を読み、不足する資料だけを[手動で取得する](#手動で原本を用意するとき)。`retained-close`（保存済み手元原本の指定なし）と `sec-filing` は提供元に再照会せず、[認可済みの設定](../../jobs/OPERATIONS.md#actions-write-boundary)で非公開のR2（`baibai-stores`）に接続する。`uv --offline` が止めるのは依存の取得だけ。R2に接続できなければ、原本の有無は分からない。
 
@@ -170,7 +170,15 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 この処理が取得する暦から直近完了立会を選ぶため、暦を別に先取りしない。価格のNY立会日を照合する場合は `--asof "$NY_PRICE_SESSION"` を加える（銘柄一覧の版の日付ではなく、直近完了立会と違えば日足を取得しない）。対象日は `result.json` の `asof` で確認し、同じ取得の `calendar.json` を使う。これらと元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
 
-この全件取得を使う場合、私有レポートの `draft-digest` と `save` には、対象銘柄を含む `batch-*/capture.json` を `--daily-close-proof`、同じ取得の `calendar.json` を `--calendar-proof` に渡す。`result.json` は元の位置に残す。コマンドが自動で読み、指定されたバッチのハッシュを照合する。L1保存済みの日足を根拠とする原稿では、`--daily-close-proof` の代わりに `--native-daily-close` を使う。銘柄一覧やIEXをSIP終値の代用にしない。
+この全件取得を使う場合、または個別の `sip-close-proof` で原本を得た場合は、同じ暦・対象銘柄のraw SIP受領から無調整終値を読む。
+
+```bash
+uv run --offline --no-sync python -m tools.experiments.us_research_report captured-close \
+  --capture "$CAPTURE_JSON" --calendar-proof "$CALENDAR_PROOF" \
+  --session "$NY_PRICE_SESSION" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"
+```
+
+全件取得の場合は `batch-*/capture.json` を指定し、同じ取得の `result.json` と元の応答を元の位置に残す。対象バッチのハッシュと固定受領を照合する。個別受領はXNAS・XNYSに限り、それ以外はコミット済み日次取得が必要。同じ銘柄・市場の指定は調査対象であり、この読取のみで株式クラスや銘柄一覧への採用を証明しない。評価締切と実確認時点の直近完了立会が一致することを確認し、元の暦が確認時点をカバーしない場合は別途取得した `--checked-calendar-proof` を指定する（評価締切の暦は置き換えない）。出力の価格・受領時刻・原応答SHA-256・該当箇所を評価の出典とする。全て手元の原本で照合し、取得元やR2に接続せず原本を書き換えない。L1保存済みなら `retained-close` を使う。銘柄一覧やIEXをSIP終値の代用にしない。
 
 ### 暦だけが足りない場合
 

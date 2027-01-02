@@ -1,11 +1,10 @@
-"""Read US primary evidence and prepare reviewed USD research."""
+"""Read US primary evidence without creating or publishing valuations."""
 
 from __future__ import annotations
 
 import argparse
 import os
 import re
-import sqlite3
 import sys
 from collections.abc import Callable
 from contextlib import closing
@@ -14,7 +13,6 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Never
-from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 from httpx2 import HTTPTransport
@@ -22,13 +20,6 @@ from tools.experiments.sec_filing_fact_fragments import read_fact_fragments
 
 from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
-from baibai_engine.data_collection.providers.alpaca_auctions import (
-    NasdaqOfficialCloseQuery,
-    SipAuctionReceipt,
-)
-from baibai_engine.data_collection.providers.alpaca_calendar import (
-    AlpacaCalendarReading,
-)
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
     SavedAlpacaSIPDay,
@@ -45,22 +36,13 @@ from baibai_engine.data_collection.receipts.fixed_us import (
     read_fixed_alpaca_capture,
     read_transfer_time,
 )
-from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research import (
-    CloseProof,
-    ReportDraft,
-    ReportReview,
-    ReviewedReport,
-    SipCloseProof,
     SIPRetainedCloseUnavailable,
-    admit_new_us_report,
-    draft_digest,
-    render_reviewed_report,
-    require_close_receipt,
     retained_sip_daily_close,
     retained_sip_daily_observation,
-    reviewed_report,
+    sip_daily_close_fields,
 )
+from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     valid_alpaca_daily_range,
 )
@@ -147,53 +129,6 @@ def _local_filing_facts(
     }
 
 
-def _sip_proof(draft: ReportDraft, paths: list[Path] | None) -> SipCloseProof | None:
-    if paths is None:
-        return None
-    metadata, original = paths
-    receipt = _read(metadata)
-    if not isinstance(receipt, dict):
-        raise ValueError("invalid SIP receipt metadata")
-    url, response = receipt.get("request_url"), receipt.get("response_url")
-    received_at, digest = receipt.get("received_at"), receipt.get("sha256")
-    status, complete, redirected = (
-        receipt.get("status"),
-        receipt.get("complete"),
-        receipt.get("redirected"),
-    )
-    if (
-        not isinstance(url, str)
-        or not isinstance(response, str)
-        or not isinstance(digest, str)
-        or type(status) is not int
-        or type(complete) is not bool
-        or type(redirected) is not bool
-    ):
-        raise ValueError("SIP receipt requires exact transfer metadata")
-    # Decode only the bounds. The provider owner still requires both full captured
-    # URLs to equal its reconstruction for this report's literal ticker and SIP scope.
-    bounds = dict(parse_qsl(urlsplit(url).query, strict_parsing=True, max_num_fields=6))
-    if not {"start", "end"} <= bounds.keys():
-        raise ValueError("SIP receipt has no fixed query bounds")
-    return SipCloseProof(
-        query=NasdaqOfficialCloseQuery(
-            draft.ticker,
-            datetime.fromisoformat(bounds["start"]),
-            datetime.fromisoformat(bounds["end"]),
-        ),
-        receipt=SipAuctionReceipt(
-            request_url=url,
-            response_url=response,
-            status_code=status,
-            received_at=read_transfer_time(received_at),
-            body_sha256=digest,
-            complete=complete,
-            redirected=redirected,
-            body=original.read_bytes(),
-        ),
-    )
-
-
 _HANDOFF_SOURCE = "alpaca-us-daily"
 _HANDOFF_REQUEST = re.compile(
     r"us-daily-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-[1-9][0-9]*"
@@ -233,20 +168,22 @@ def _is_committed_daily_handoff(
     return True
 
 
-def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture, bool]:
+def _daily_close_proof(
+    manifest: Path, *, session_et: date, session_close_at: datetime, cutoff_at: datetime
+) -> tuple[BarsCapture, bool]:
     body = manifest.read_bytes()
     spec = decode_fixed_json(body)
     if not isinstance(spec, dict) or not isinstance(symbols := spec.get("symbols"), list):
         raise ValueError("daily close manifest requires the fixed request symbols")
     committed = _is_committed_daily_handoff(
-        manifest, spec=spec, body=body, price_session=draft.expected_session_et
+        manifest, spec=spec, body=body, price_session=session_et
     )
     end_at = read_transfer_time(spec["end_at"]) if "end_at" in spec else None
     capture = read_fixed_alpaca_capture(
         spec,
         tuple(symbols),
         adjacent_body_loader(manifest),
-        draft.cutoff_at,
+        cutoff_at,
         feed="sip",
         adjustment="raw",
         end_at=end_at,
@@ -254,20 +191,12 @@ def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture,
     if isinstance(capture, str):
         raise ValueError("daily close manifest is not a complete raw SIP capture")
     if end_at is not None and (
-        capture.query.start != draft.expected_session_et
-        or capture.query.end != draft.expected_session_et
-        or not draft.session_close_at
-        <= end_at
-        <= capture.pages[0].response.received_at - SIP_DAILY_DELAY
+        capture.query.start != session_et
+        or capture.query.end != session_et
+        or not session_close_at <= end_at <= capture.pages[0].response.received_at - SIP_DAILY_DELAY
     ):
         raise ValueError("timed SIP close does not match the fixed session and receipt window")
     return capture, committed
-
-
-def _current_calendar(args: argparse.Namespace) -> AlpacaCalendarReading:
-    if args.calendar_proof is None:
-        raise ValueError("US research requires the US trading calendar")
-    return read_calendar_proof_file(args.calendar_proof)
 
 
 def _read_native_day(session: date) -> SavedAlpacaSIPDay:
@@ -276,37 +205,6 @@ def _read_native_day(session: date) -> SavedAlpacaSIPDay:
     if day is None:
         raise SIPRetainedCloseUnavailable("not_saved")
     return day
-
-
-def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
-    if args.native_daily_close:
-        if (
-            draft.daily_close is None
-            or draft.daily_close.basis != "retained_l1_daily_aggregate_unadjusted"
-        ):
-            raise ValueError("native daily close requires an L1 citation")
-        return _read_native_day(draft.expected_session_et)
-    if args.daily_close_proof is not None:
-        capture, committed = _daily_close_proof(draft, args.daily_close_proof)
-        if draft.requires_daily_handoff and not committed:
-            raise ValueError("this US listing venue requires a committed daily handoff")
-        return capture
-    return _sip_proof(draft, args.sip_proof)
-
-
-def _save(
-    path: Path,
-    draft: ReportDraft,
-    review: ReportReview,
-    *,
-    sip_proof: CloseProof | None,
-    checked_at: datetime,
-) -> None:
-    if not review_is_in_order(draft.prepared_at, review.reviewed_at, by=checked_at):
-        raise ValueError("US Research review is after the admission instant")
-    saved = reviewed_report(draft, review, sip_proof=sip_proof)
-    content = canonical_json(saved.model_dump(mode="json")).encode() + b"\n"
-    write_private_bytes_new(path, content)
 
 
 def _capture_calendar(output: Path, clock: Callable[[], datetime]) -> None:
@@ -390,53 +288,16 @@ def build_parser() -> _Parser:
     fragments.add_argument("--period-end", required=True, type=date.fromisoformat)
     fragments.add_argument("--period-start", type=date.fromisoformat)
     fragments.add_argument("--output", required=True, type=Path)
-    peer_guidance = "同業比較の手順: docs/reference/stock-assessment.md#peer-valuation"
-    draft_digest_command = commands.add_parser("draft-digest", epilog=peer_guidance)
-    draft_digest_command.add_argument("draft", type=Path)
-    save = commands.add_parser("save", epilog=peer_guidance)
-    save.add_argument("draft", type=Path)
-    save.add_argument("review", type=Path)
-    save.add_argument("--output", type=Path, required=True)
-    for command in (draft_digest_command, save):
-        command.add_argument(
-            "--checked-calendar-proof",
-            type=Path,
-            metavar="RECEIPT",
-            help="optional: later calendar for this check, not the draft cutoff",
-        )
-    commands.add_parser("render").add_argument("saved", type=Path)
-    check = commands.add_parser("check-render")
-    check.add_argument("saved", type=Path)
-    check.add_argument("rendered", type=Path)
-    for authoring in (draft_digest_command, save):
-        authoring.add_argument(
-            "--runs-path", type=Path, help="pinned local Runs for a screening-based report"
-        )
-        authoring.add_argument(
-            "--calendar-proof",
-            type=Path,
-            metavar="RECEIPT",
-            help="required: retained US calendar receipt (daily handoff: calendar.json)",
-        )
-        sources = authoring.add_mutually_exclusive_group()
-        sources.add_argument(
-            "--sip-proof",
-            nargs=2,
-            type=Path,
-            metavar=("RECEIPT", "ORIGINAL"),
-            help="private authorized SIP auction receipt for a relayed official close",
-        )
-        sources.add_argument(
-            "--daily-close-proof",
-            type=Path,
-            metavar="CAPTURE_JSON",
-            help="fixed raw SIP capture JSON (handoff: batch-*/capture.json; checks result.json)",
-        )
-        sources.add_argument(
-            "--native-daily-close",
-            action="store_true",
-            help="use the saved current L1 SIP day",
-        )
+    captured = commands.add_parser(
+        "captured-close", help="verify one current raw SIP close from a fixed local capture"
+    )
+    captured.add_argument("--capture", type=Path, required=True)
+    captured.add_argument("--calendar-proof", type=Path, required=True)
+    captured.add_argument("--checked-calendar-proof", type=Path)
+    captured.add_argument("--session", type=date.fromisoformat, required=True)
+    captured.add_argument("--ticker", required=True)
+    captured.add_argument("--venue", choices=sorted(US_PRIMARY_VENUES), required=True)
+    captured.add_argument("--cutoff", required=True)
     return parser
 
 
@@ -454,7 +315,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 parser.error("choose unique exact listing triples or one instrument/venue/ticker")
         elif not all(item is not None for item in single):
             parser.error("one instrument/venue/ticker or listing triples required")
-    stage = "draft"
+    stage = "US evidence"
 
     def checked_time() -> datetime:
         return now if now is not None else datetime.now(UTC)
@@ -579,61 +440,53 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 checked_at=checked_time(),
             )
             write_private_bytes_new(args.output, (canonical_json(found) + "\n").encode())
-        elif args.command in {"draft-digest", "save"}:
-            draft = ReportDraft.model_validate(_read(args.draft))
-            # 暦の入力不備を、保存した日足の読取障害と取り違えないようにする。
-            current = _current_calendar(args)
+        elif args.command == "captured-close":
+            stage = "US captured daily close"
+            cutoff = read_transfer_time(args.cutoff)
+            calendar = read_calendar_proof_file(args.calendar_proof)
+            session = calendar.session(args.session)
+            if session is None:
+                raise ValueError("US captured close requires the verified regular session")
             checked_calendar = (
                 read_calendar_proof_file(args.checked_calendar_proof)
                 if args.checked_calendar_proof is not None
                 else None
             )
-            proof = _proof(draft, args)
-            checked_at = checked_time()
-            draft = admit_new_us_report(
-                draft,
-                current,
-                checked_at=checked_at,
-                runs_path=args.runs_path,
+            require_us_price_session(
+                calendar,
+                cutoff=cutoff,
+                checked_at=checked_time(),
+                price_session=args.session,
+                session_close_at=session.close_at,
                 checked_calendar=checked_calendar,
             )
-            if args.command == "save":
-                stage = "review/save"
-                _save(
-                    args.output,
-                    draft,
-                    ReportReview.model_validate(_read(args.review)),
-                    sip_proof=proof,
-                    checked_at=checked_at,
-                )
-            else:
-                require_close_receipt(draft, proof)
-                print(
-                    canonical_json(
-                        {"report_id": draft.report_id, "draft_sha256": draft_digest(draft)}
+            capture, committed = _daily_close_proof(
+                args.capture,
+                session_et=args.session,
+                session_close_at=session.close_at,
+                cutoff_at=cutoff,
+            )
+            if args.venue not in {"XNAS", "XNYS"} and not committed:
+                raise ValueError("this US listing venue requires a committed daily handoff")
+            print(
+                canonical_json(
+                    sip_daily_close_fields(
+                        capture,
+                        ticker=args.ticker,
+                        session_et=args.session,
+                        session_close_at=session.close_at,
+                        cutoff_at=cutoff,
                     )
                 )
-        elif args.command in {"render", "check-render"}:
-            stage = "saved report"
-            saved = ReviewedReport.model_validate(_read(args.saved))
-            content = render_reviewed_report(saved)
-            if args.command == "render":
-                sys.stdout.buffer.write(content)
-            else:
-                stage = "rendered file"
-                if args.rendered.read_bytes() != content:
-                    raise ValueError("rendered content differs")
-                print("PASS exact private analytical report render")
+            )
     except R2OperationStopped:
         print("FAIL R2 reads stopped", file=sys.stderr)
         return 2
     except SIPRetainedCloseUnavailable as error:
         print(f"FAIL US native daily close: {error.reason}", file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error) as error:
-        if isinstance(error, LakePublishError) and (
-            args.command == "retained-close" or getattr(args, "native_daily_close", False)
-        ):
+    except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError) as error:
+        if isinstance(error, LakePublishError) and args.command == "retained-close":
             stage = "US native daily close storage"
         print(f"FAIL {stage}", file=sys.stderr)
         return 2

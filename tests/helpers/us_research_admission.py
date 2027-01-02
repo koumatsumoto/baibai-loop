@@ -1,31 +1,16 @@
-"""Synthetic provider fixtures and verified calendar receipts for the real US Research CLI."""
+"""Synthetic US listing and verified calendar receipts."""
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from tools.experiments.us_research_report import main as run_cli
-
-from baibai_engine.data_collection.providers.alpaca import (
-    BarsCapture,
-    BarsResponse,
-    DailyBarsQuery,
-    capture_daily_bars,
-)
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
-from baibai_engine.data_collection.providers.alpaca_calendar import (
-    AlpacaCalendarReading,
-    USRegularSession,
-)
-from baibai_engine.investment_judgment.us_research import (
-    ReportDraft,
-)
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
@@ -53,53 +38,6 @@ _EXCHANGE = {
     "BATS": "BATS",
     "TXSE": "TXSE",
 }
-
-
-def write_sip_daily_price(
-    path: Path,
-    *,
-    ticker: str,
-    session_et: date,
-    received_at: datetime,
-    price: str,
-) -> BarsCapture:
-    """Put a synthetic single-page raw SIP receipt through the real transport codec."""
-    query = DailyBarsQuery((ticker,), session_et, session_et, "-", "raw", feed="sip")
-    timestamp = datetime.combine(session_et, time.min, tzinfo=_NY).astimezone(UTC).isoformat()
-    body = (
-        f'{{"bars":{{"{ticker}":[{{"t":"{timestamp}",'
-        f'"o":{price},"h":{price},"l":{price},"c":{price},"v":2}}]}},'
-        '"next_page_token":null}'
-    ).encode()
-    payload = path.with_suffix(".bars.json")
-    payload.write_bytes(body)
-    path.write_text(
-        json.dumps(
-            {
-                "request_id": "synthetic-opinion-sip",
-                "start": session_et.isoformat(),
-                "end": session_et.isoformat(),
-                "symbols": [ticker],
-                "pages": [
-                    {
-                        "file": payload.name,
-                        "sha256": sha256(body).hexdigest(),
-                        "status": 200,
-                        "received_at": received_at.isoformat(),
-                        "request_url": query.url(),
-                        "response_url": query.url(),
-                        "complete": True,
-                        "redirected": False,
-                    }
-                ],
-            }
-        )
-    )
-    return capture_daily_bars(
-        query,
-        request_id="synthetic-opinion-sip",
-        transport=lambda _: BarsResponse(200, received_at, body),
-    )
 
 
 def write_calendar_capture(
@@ -200,43 +138,3 @@ def observe_alpaca_us(
     return prepare_alpaca_research_inventory(
         AlpacaAssetsReceipt(at, body), previous=previous
     ).current
-
-
-def calendar_flags(calendar: Path) -> list[str]:
-    return ["--calendar-proof", str(calendar)]
-
-
-def _synthetic_calendar(draft: ReportDraft, checked_at: datetime) -> AlpacaCalendarReading:
-    day = draft.expected_session_et
-    opened = datetime.combine(day, time(9, 30), tzinfo=_NY)
-    return AlpacaCalendarReading(
-        day,
-        checked_at.astimezone(_NY).date(),
-        (USRegularSession(day, opened, draft.session_close_at),),
-        draft.cutoff_at,
-    )
-
-
-def run_with_synthetic_current(args: list[str]) -> int:
-    """Exercise the real authoring CLI with the fixture calendar and clock."""
-    if args[0] not in {"draft-digest", "save"}:
-        return run_cli(args)
-    path = Path(args[1])
-    try:
-        draft = ReportDraft.model_validate_json(path.read_bytes())
-        # Save fixtures run after review, independently of the review file's clock.
-        now = draft.prepared_at + timedelta(hours=2) if args[0] == "save" else draft.prepared_at
-    except (ValueError, OSError):
-        return run_cli(args)
-    reading = _synthetic_calendar(draft, now)
-    calendar = write_calendar_capture(
-        path.with_suffix(".calendar-fixture.json"),
-        start=reading.start,
-        end=reading.end,
-        sessions={
-            row.trading_date: row.close_at.astimezone(_NY).strftime("%H:%M")
-            for row in reading.sessions
-        },
-        received_at=draft.cutoff_at,
-    )
-    return run_cli([*args, *calendar_flags(calendar)], now=now)
