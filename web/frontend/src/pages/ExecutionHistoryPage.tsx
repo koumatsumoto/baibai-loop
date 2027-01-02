@@ -10,6 +10,7 @@ import { PageShell } from '../components/PageShell'
 import { Alert } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { NAV_TABS } from '../lib/nav'
+import { REALIZED_PNL_BASIS } from '../lib/portfolio'
 
 export function ExecutionHistoryPage() {
   const { data, executions, error } = useDashboard()
@@ -20,7 +21,7 @@ export function ExecutionHistoryPage() {
   return (
     <PageShell title="約定履歴" width="reading" action={<div className="flex items-center gap-1">
       <DashboardRefreshButton />
-      {showSaleBasis && <InfoHint label="売却損益">売却損益は税・手数料前。税務上の損益とは別</InfoHint>}
+      {showSaleBasis && <InfoHint label="売却損益">{REALIZED_PNL_BASIS}</InfoHint>}
     </div>}>
       <Button asChild className="h-11 w-fit" variant="ghost">
         <Link to={NAV_TABS.portfolio.to}><ArrowLeft aria-hidden="true" />資産状況に戻る</Link>
