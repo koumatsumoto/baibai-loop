@@ -37,7 +37,7 @@
 
 | source ID / 一次原本 | 公示と観測対象 | 利用条件 |
 | --- | --- | --- |
-| `world-us-ustr-2026-15181` [91 FR 47318](https://www.govinfo.gov/content/pkg/FR-2026-07-28/html/2026-15181.htm) | 7/28公示、7/24施行。インド・インドネシア追加率10%、日本MFN＋301条合算閾値12.5%。附属書例外・経過措置は制度失効でない。制度率は徴収済み率と別 | 米国政府法令公示 |
+| `world-us-ustr-2026-15181` [91 FR 47318](https://www.govinfo.gov/content/pkg/FR-2026-07-28/html/2026-15181.htm) | 7/28公示、7/24施行。インド・インドネシア・カンボジア追加率10%、ベトナム・中国追加率12.5%、日本MFN＋301条合算閾値12.5%。附属書I・IIの例外（IN/JP/VN/CNはII A、IDはII A・L、KHはII A・F）。経過措置期限は制度失効でない。制度率は徴収済み率と別 | 米国政府法令公示 |
 | `world-in-pli-auto-20261125` [PIB](https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=2341207&lang=2&reg=48) | 11/25 15:56 IST。認可予算25,938、年度支払4,385.28、累積6,771.64、報告投資52,806、目標42,500、追加売上82,993（INR crore）。年度と累積を加算しない | [PIB規約](https://www.pib.gov.in/ContentPage.aspx?lang=2&menuid=19&reg=48) 出典表示/正確に利用、第三者資料除外 |
 | `world-us-nist-chips-gf-20261209` [NIST](https://www.nist.gov/news-events/news/2026/12/department-commerce-announces-finalization-chips-rd-award-globalfoundries) | 12/9交付契約締結公表。R&D上限300 USD million、実支払・設備建設・量産ではない | [NIST規約](https://www.nist.gov/copyrights-disclaimers) 政府公表資料、第三者資料除外 |
 
