@@ -552,10 +552,6 @@ def test_selected_legacy_full_reader_then_planning_reuse_keeps_original_bytes(tm
     )
     assert receipt_state(old_db) == receipt_state(canonical)
     assert old_db.read_bytes() == (legacy / "receipts.sqlite").read_bytes()
-    staging.load_handoff(
-        remote, old_stage, tmp_path / "old-fixed", namespace="source-inputs", input_group=GROUP
-    )
-    assert (tmp_path / "old-fixed/receipts.sqlite").read_bytes() == old_db.read_bytes()
 
     first, second = (tmp_path / label for label in ("one", "two"))
     first.mkdir()
@@ -574,6 +570,10 @@ def test_selected_legacy_full_reader_then_planning_reuse_keeps_original_bytes(tm
     assert remote.values[manifest_key].body == manifest
     assert remote.put_keys == puts
     assert again.read_bytes() == database.read_bytes()
+    staging.load_handoff(
+        remote, old_stage, tmp_path / "old-fixed", namespace="source-inputs", input_group=GROUP
+    )
+    assert (tmp_path / "old-fixed/receipts.sqlite").read_bytes() == old_db.read_bytes()
     assert canonical.read_bytes() == before
     assert all(key.startswith("coordination/source-inputs/") for key in remote.put_keys)
 
