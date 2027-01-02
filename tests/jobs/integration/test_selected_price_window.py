@@ -47,6 +47,7 @@ from baibai_engine.machine_analysis.generation.price_inputs import (
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_jobs import cli as jobs_cli
 from baibai_jobs.integration import price_native
 from baibai_jobs.integration.calendar_native import fixed_input
 from baibai_jobs.integration.price_native import model_input, selected_price_window
@@ -275,6 +276,91 @@ def _args(runs, metadata):
         "--known-at",
         AT.isoformat(),
     ]
+
+
+def _mirror_selected(store, mirror):
+    # Preserve exactly what the fixed remote window read, including metadata.
+    assert PRICE_HEAD not in store.get_keys
+    assert CALENDAR_HEAD not in store.get_keys
+    for key in set(store.get_keys):
+        path = mirror / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(store.values[key].body)
+
+
+def _forbid_r2(monkeypatch):
+    def no_r2(**_):
+        pytest.fail("local price window constructed R2")
+
+    monkeypatch.setattr(price_native, "Boto3R2Store", no_r2)
+
+
+def test_local_selected_cli_matches_fixed_remote_receipts_and_literal_prices(
+    fixed_window, monkeypatch, tmp_path, capsys
+):
+    store, metadata, runs, *_ = fixed_window
+    monkeypatch.setattr(price_native, "Boto3R2Store", lambda **_: store)
+    before = hashlib.sha256(runs.read_bytes()).hexdigest()
+    args = [
+        "rebuild-price-native",
+        *_args(runs, metadata),
+        "--buy-limit",
+        "9414=950",
+        "--buy-limit",
+        "7792=950",
+    ]
+    assert jobs_cli.main(args) == 0
+    remote = capsys.readouterr().out
+    mirror = tmp_path / "mirror"
+    _mirror_selected(store, mirror)
+    _forbid_r2(monkeypatch)
+    operations = (store.get_keys[:], store.head_keys[:])
+    assert jobs_cli.main([*args, "--native-mirror", str(mirror)]) == 0
+    assert tuple(capsys.readouterr()) == (remote, "")
+    assert operations == (store.get_keys, store.head_keys)
+    assert not store.put_keys
+    assert not store.delete_keys
+    assert hashlib.sha256(runs.read_bytes()).hexdigest() == before
+
+
+@pytest.mark.parametrize(
+    ("family", "kind", "damage"),
+    [
+        ("price", "selections", "missing"),
+        ("calendar", "months", "corrupt"),
+        ("price", "packs", "corrupt"),
+        ("calendar", "packs", "missing"),
+        ("price", "packs", "outside"),
+    ],
+)
+def test_local_selected_cli_does_not_replace_missing_or_corrupt_fixed_evidence(
+    fixed_window, family, kind, damage, monkeypatch, tmp_path, capsys
+):
+    store, metadata, runs, *_ = fixed_window
+    _read(fixed_window)
+    mirror = tmp_path / "mirror"
+    _mirror_selected(store, mirror)
+    _forbid_r2(monkeypatch)
+    if kind == "packs":
+        prefix = (PRICE_PREFIX if family == "price" else CALENDAR_PREFIX) + "packs/"
+    else:
+        source = "price" if family == "price" else "market-calendar"
+        prefix = f"fixed-inputs/jquants-{source}/v1/{kind}/"
+    key = next(key for key in store.get_keys if key.startswith(prefix))
+    path = mirror / key
+    if damage == "missing":
+        path.unlink()
+    elif damage == "corrupt":
+        body = path.read_bytes()
+        path.write_bytes(body[:-1] + bytes([body[-1] ^ 1]))
+    else:
+        outside = tmp_path / "outside"
+        path.rename(outside)
+        path.symlink_to(outside)
+    assert price_native.main([*_args(runs, metadata), "--native-mirror", str(mirror)]) == 1
+    assert tuple(capsys.readouterr()) == ("", "price native rebuild failed: LakePublishError\n")
+    assert not store.put_keys
+    assert not store.delete_keys
 
 
 def test_selected_cli_reads_exact_requested_packs_once_and_no_writes(
@@ -699,7 +785,7 @@ def test_later_saved_calendar_clock_stops_before_original_reads(fixed_window):
     assert store.get_keys == store.put_keys == []
 
 
-def test_late_actual_price_receipt_cannot_hide_behind_earlier_scope_clocks(fixed_window):
+def test_late_actual_price_receipt_cannot_hide_behind_earlier_scope_clocks(fixed_window, tmp_path):
     store, metadata, *_ = fixed_window
     day = _day(7)
     price = metadata.inputs["price"]
@@ -736,6 +822,10 @@ def test_late_actual_price_receipt_cannot_hide_behind_earlier_scope_clocks(fixed
     store.put_keys.clear()
     with pytest.raises(ValueError, match="price receipt is later"):
         selected_price_window(store, bad, tickers=TICKERS, start=day, end=day, known_at=AT)
+    mirror = tmp_path / "mirror"
+    _mirror_selected(store, mirror)
+    with pytest.raises(ValueError, match="price receipt is later"):
+        selected_price_window(mirror, bad, tickers=TICKERS, start=day, end=day, known_at=AT)
     assert not store.put_keys
 
 
@@ -748,4 +838,9 @@ def test_selected_cli_rejects_mixed_modes_before_opening_source(fixed_window, mo
     monkeypatch.setattr(price_native, "Boto3R2Store", reject)
     with pytest.raises(SystemExit) as error:
         price_native.main([*_args(runs, metadata), "--output", "unexpected"])
+    assert error.value.code == 2
+    with pytest.raises(SystemExit) as error:
+        price_native.main(
+            ["--start", FIRST.isoformat(), "--end", END.isoformat(), "--native-mirror", "mirror"]
+        )
     assert error.value.code == 2

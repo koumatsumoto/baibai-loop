@@ -26,6 +26,23 @@ def _digest(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def read_local_fixed_bytes(
+    root: Path, key: str, digest: str, *, max_bytes: int = 64 * 1024**2
+) -> bytes:
+    """Read the exact content-addressed J-Quants object without transport metadata."""
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise ValueError("invalid fixed native object digest")
+    root = root.resolve()
+    path = (root / key).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise LakePublishError("local fixed native object is unavailable")
+    with path.open("rb") as stream:
+        payload = stream.read(max_bytes + 1)
+    if not 0 < len(payload) <= max_bytes or _digest(payload) != digest:
+        raise LakePublishError("local fixed native object failed integrity")
+    return payload
+
+
 def _read(store: ObjectStore, key: str) -> tuple[bytes, str] | None:
     before = store.head(key)
     if before is None:

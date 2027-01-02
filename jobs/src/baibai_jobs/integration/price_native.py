@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import batched, groupby
@@ -658,7 +658,7 @@ def _selected_buy_limit_summaries(
 
 
 def selected_price_window(
-    store: ObjectStore,
+    store: ObjectStore | Path,
     metadata: GenerationMetadata,
     *,
     tickers: Sequence[str],
@@ -859,6 +859,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--runs-path", type=Path, help="Fixed local Runs for the selected read.")
     parser.add_argument(
+        "--native-mirror",
+        type=Path,
+        help="read only the fixed price/calendar originals in this local mirror (selected mode)",
+    )
+    parser.add_argument(
         "--ticker", action="append", default=[], help="Selected primary issue code; repeat."
     )
     parser.add_argument(
@@ -878,7 +883,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     selected = bool(
-        args.generation_id or args.runs_path or args.ticker or args.known_at or args.buy_limit
+        args.generation_id
+        or args.runs_path
+        or args.ticker
+        or args.known_at
+        or args.buy_limit
+        or args.native_mirror
     )
     if selected:
         if not (args.generation_id and args.runs_path and args.ticker and args.known_at) or (
@@ -901,8 +911,10 @@ def main(argv: list[str] | None = None) -> int:
                 if saved is None:
                     raise ValueError("selected JP generation is unavailable")
                 metadata = saved[0]
-        with closing(
-            Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
+        with (
+            nullcontext(args.native_mirror)
+            if args.native_mirror is not None
+            else closing(Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores"))
         ) as store:
             if metadata is not None:
                 result = selected_price_window(
@@ -915,6 +927,7 @@ def main(argv: list[str] | None = None) -> int:
                     buy_limits=args.buy_limit,
                 )
             else:
+                assert not isinstance(store, Path)
                 assert args.work_directory is not None
                 assert args.output is not None
                 if args.saved_input is not None:

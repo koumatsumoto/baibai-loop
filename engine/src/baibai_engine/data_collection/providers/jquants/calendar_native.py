@@ -22,7 +22,10 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsPage,
     complete_request_with_content,
 )
-from baibai_engine.data_collection.providers.jquants.full_day_native import FullDayObjectStore
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    MAX_COMPRESSED_PACK_BYTES,
+    FullDayObjectStore,
+)
 from baibai_engine.data_collection.providers.jquants.native_index import (
     IncompleteReceipt,
     NativeMarketIndex,
@@ -35,6 +38,7 @@ from baibai_engine.data_collection.providers.jquants.native_objects import (
     _put,
     _read,
     _read_fixed_pack,
+    read_local_fixed_bytes,
 )
 from baibai_engine.primitives.jquants_calendar import cash_equity_open
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
@@ -240,15 +244,22 @@ def calendar_index(scopes: Mapping[str, Mapping[str, Any]]) -> NativeMarketIndex
 
 
 def read_calendar_attempts(
-    store: ObjectStore, *, receipts: dict[str, Any], identities: set[str]
+    store: ObjectStore | Path, *, receipts: dict[str, Any], identities: set[str]
 ) -> Iterator[CalendarAttempt]:
     packs: dict[str, set[str]] = {}
     for identity in identities:
         packs.setdefault(receipts[identity]["pack"], set()).add(identity)
     for digest, wanted in packs.items():
-        payload = _read_fixed_pack(store, PREFIX + "packs/" + digest + ".json.gz")
-        if payload is None or _digest(payload) != digest:
-            raise LakePublishError("fixed calendar pack is unavailable")
+        key = PREFIX + "packs/" + digest + ".json.gz"
+        payload: bytes | None
+        if isinstance(store, Path):
+            payload = read_local_fixed_bytes(
+                store, key, digest, max_bytes=MAX_COMPRESSED_PACK_BYTES
+            )
+        else:
+            payload = _read_fixed_pack(store, key)
+            if payload is None or _digest(payload) != digest:
+                raise LakePublishError("fixed calendar pack is unavailable")
         found = set()
         for raw in json.loads(gzip.decompress(payload)):
             identity = raw["request_id"]
@@ -292,7 +303,7 @@ def validate_calendar_scope_clock(scopes: Mapping[str, Any], evaluated_at: datet
 
 
 def verify_calendar_selection(
-    store: ObjectStore,
+    store: ObjectStore | Path,
     *,
     scopes: dict[str, Any],
     receipts: dict[str, Any],

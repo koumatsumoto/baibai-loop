@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager
 from datetime import date, datetime
 from itertools import groupby
+from pathlib import Path
 from typing import Any
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
@@ -69,7 +70,7 @@ def _retained_session_side(item: FullDayAttempt) -> bool:
 
 
 def read_price_requests(
-    store: ObjectStore,
+    store: ObjectStore | Path,
     *,
     scopes: dict[str, Any],
     receipts: dict[str, Any],

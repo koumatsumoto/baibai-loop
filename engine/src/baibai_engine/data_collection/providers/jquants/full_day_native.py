@@ -36,6 +36,7 @@ from baibai_engine.data_collection.providers.jquants.native_objects import (
     _put,
     _read,
     _read_fixed_pack,
+    read_local_fixed_bytes,
 )
 from baibai_engine.storage.objects.r2 import (
     LakePublishError,
@@ -279,9 +280,17 @@ type ReadFixedPack = Callable[[str], bytes]
 
 
 def _verified_pack(
-    store: ObjectStore, contract: FullDayContract, digest: str, *, max_bytes: int | None = None
+    store: ObjectStore | Path,
+    contract: FullDayContract,
+    digest: str,
+    *,
+    max_bytes: int | None = None,
 ) -> bytes:
     key = contract.prefix + "packs/" + digest + ".json.gz"
+    if isinstance(store, Path):
+        return read_local_fixed_bytes(
+            store, key, digest, max_bytes=max_bytes or MAX_COMPRESSED_PACK_BYTES
+        )
     if max_bytes is not None and isinstance(store, VerifiedObjectReader):
         payload = store.get_verified_bytes(key, sha256=digest, max_bytes=max_bytes)
     else:
@@ -348,7 +357,7 @@ type VerifiedDayRows = Callable[[str, JQuantsRequest, list[dict[str, Any]]], Non
 
 
 def read_full_day_requests(
-    store: ObjectStore,
+    store: ObjectStore | Path,
     *,
     scopes: dict[str, Any],
     receipts: dict[str, Any],
