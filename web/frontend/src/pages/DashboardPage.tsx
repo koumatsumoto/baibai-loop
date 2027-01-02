@@ -26,7 +26,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatHoldingPnlPct, formatPct, formatUnitPriceYen } from '../lib/format'
 import { EXECUTION_HISTORY_PATH } from '../lib/nav'
-import { ALLOCATION_LABELS, TRADE_SIDE_LABELS } from '../lib/portfolio'
+import { ALLOCATION_LABELS, REALIZED_PNL_BASIS, TRADE_SIDE_LABELS } from '../lib/portfolio'
 import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
@@ -35,7 +35,7 @@ function holdingQuantityNotice(unresolved: boolean): string | null {
 }
 
 const HINT = {
-  allocation: '総資産は台帳上の保有株式の時価・現金・買付予約額の合計です。現金は買付予約分を除き、売却代金は約定時に加算します。受渡後の残高や証券会社の買付余力とは異なる場合があります。累積確定損益は記録済みの売却損益の合計で、税・手数料控除前です。税務上の損益とは異なります。',
+  allocation: `総資産は台帳上の保有株式の時価・現金・買付予約額の合計です。現金は買付予約分を除き、売却代金は約定時に加算します。受渡後の残高や証券会社の買付余力とは異なる場合があります。累積確定損益は記録済みの売却損益の合計です。${REALIZED_PNL_BASIS}`,
   holdings: '評価額と損益は銘柄別・合計別に円単位で丸めます。損益率は丸め前の評価額で計算します。集中度警告は記録済みの銘柄・業種・共通要因に基づき、警告がなくても分散を保証しません。',
   reservations: '買付分だけ現金を予約します。売却代金は約定前の現金に含めません。約定・取消・失効は報告後に反映します。',
 } as const

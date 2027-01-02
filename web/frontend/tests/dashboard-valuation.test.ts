@@ -247,11 +247,11 @@ describe('Dashboard valuation display', () => {
     expect(breakdown).toMatch(/>累積確定損益<\/p>[\s\S]*?>\+￥136,100</)
     expect(html).toContain('税・手数料控除前')
     expect(html).not.toContain('台帳開始以来')
-    expect(html).not.toContain('記録済みの売却損益の合計')
+    expect(html).not.toMatch(/記録済みの売却損益の合計|古い買付から順に売却/)
     const scope = captureHint.mock.calls.findLast(([props]) => props['aria-label'] === '資産と損益の説明')?.[0]
     expect(html).not.toContain('総資産は台帳上の保有株式の時価・現金・買付予約額の合計です。')
     expect(renderToStaticMarkup(scope.children)).toContain('総資産は台帳上の保有株式の時価・現金・買付予約額の合計です。')
-    expect(renderToStaticMarkup(scope.children)).toContain('累積確定損益は記録済みの売却損益の合計で、税・手数料控除前です。税務上の損益とは異なります。')
+    expect(renderToStaticMarkup(scope.children)).toContain('累積確定損益は記録済みの売却損益の合計です。古い買付から順に売却したものとして計算しています。税・手数料控除前で、証券口座の損益や税務上の損益とは異なる場合があります。')
     expect(html).not.toContain('配分データなし')
     expect(html).not.toContain('未評価')
   })

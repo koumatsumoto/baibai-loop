@@ -875,7 +875,7 @@ describe('dashboard wire and execution history', () => {
     expect(list).not.toMatch(/<button\b/)
     expect(list.match(/<a\b/g)).toHaveLength(3)
     expect(html.match(/data-slot="card"/g)).toHaveLength(1)
-    expect(html).not.toContain('売却損益は税・手数料前。税務上の損益とは別')
+    expect(html).not.toContain('古い買付から順に売却したものとして計算しています。')
     expect(html.match(/aria-label="売却損益の説明"/g)).toHaveLength(1)
     const rows = executionRows(list)
     expect(rows).toHaveLength(3)
@@ -1003,9 +1003,9 @@ describe('dashboard wire and execution history', () => {
       const header = html.match(/<header[^>]*class="[^"]*min-h-11[^"]*"[^>]*>[\s\S]*?約定履歴<\/h1>[\s\S]*?<\/header>/)?.[0] ?? ''
       expect(header).toContain('aria-label="売却損益の説明"')
       expect(header).toContain('size-11')
-      expect(html).not.toContain('売却損益は税・手数料前。税務上の損益とは別')
+      expect(html).not.toContain('古い買付から順に売却したものとして計算しています。')
       expect(info.mock.calls.some(([props]) => props.label === '売却損益'
-        && props.children === '売却損益は税・手数料前。税務上の損益とは別')).toBe(true)
+        && props.children === '古い買付から順に売却したものとして計算しています。税・手数料控除前で、証券口座の損益や税務上の損益とは異なる場合があります。')).toBe(true)
     } finally { info.mockRestore() }
   })
 
@@ -1027,7 +1027,7 @@ describe('dashboard wire and execution history', () => {
     const html = await loadWire({ ...validDashboard, valuation_error: 'synthetic market failure', executions: [buy] }, ExecutionHistoryPage)
     expect(renderedText(executionRows(html)[0][1][1])).toBe('1,150.12円')
     expect(html).not.toContain('<details')
-    expect(html).not.toMatch(/売却損益は税・手数料前|税務上の損益|売却損益の説明/)
+    expect(html).not.toMatch(/古い買付から順に売却|税務上の損益|売却損益の説明/)
     expect(html).not.toMatch(/synthetic market failure|約定履歴を読み込めません/)
   })
 
