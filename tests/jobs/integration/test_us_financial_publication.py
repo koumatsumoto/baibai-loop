@@ -87,6 +87,7 @@ def _financial_input(
     ppe_cash=(15, 3),
     annual_cash=False,
     preceding_cash=False,
+    latest_acquisition=(0, 34_931_000),
     short_annual_comparison=False,
 ):
     if previous is None:
@@ -230,6 +231,7 @@ def _financial_input(
             ("IncreaseDecreaseInInventories", (0, 9)),
             ("IncreaseDecreaseInAccountsPayableTrade", (None, 11)),
             ("IncreaseDecreaseInAccruedLiabilities", (4, -6)),
+            ("PaymentsToAcquireBusinessesNetOfCashAcquired", latest_acquisition),
         ):
             concepts[tag] = {
                 "units": {
@@ -269,6 +271,7 @@ def _financial_input(
             "inventories_increase_decrease": (11, 8),
             "trade_accounts_payable_increase_decrease": (12, -9),
             "accrued_liabilities_increase_decrease": (13, -4),
+            "business_acquisition_cash_paid_net_of_cash_acquired": (38_930_000, 6_187_000),
         }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
@@ -1693,22 +1696,23 @@ def test_annual_cash_inspection_keeps_cash_when_fixed_adjusted_close_is_unavaila
 
 
 @pytest.mark.parametrize(
-    ("latest_cfo", "latest_ppe", "latest_after", "latest_sbc"),
+    ("latest_cfo", "latest_ppe", "latest_after", "latest_sbc", "latest_acquisition"),
     [
-        ((-5, 14), (None, 3), (None, 11), (21, 23)),
-        ((None, 14), (12, 3), (None, 11), (0, -3)),
-        ((None, 14), (None, 3), (None, 11), (None, 23)),
-        ((-5, 14), (3, 3), (-8, 11), (21, None)),
+        ((-5, 14), (None, 3), (None, 11), (21, 23), (0, 34_931_000)),
+        ((None, 14), (12, 3), (None, 11), (0, -3), (None, 34_931_000)),
+        ((None, 14), (None, 3), (None, 11), (None, 23), (0, None)),
+        ((-5, 14), (3, 3), (-8, 11), (21, None), (642_900_000, 12_100_000)),
         (
             (7_170_000, 38_340_000),
             (4_364_000, 10_943_000),
             (2_806_000, 27_397_000),
             (2_464_000, 4_376_000),
+            (642_900_000, None),
         ),
     ],
 )
 def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separate(
-    tmp_path, latest_cfo, latest_ppe, latest_after, latest_sbc
+    tmp_path, latest_cfo, latest_ppe, latest_after, latest_sbc, latest_acquisition
 ):
     ready = _financial_input(
         preceding_cash=True,
@@ -1717,6 +1721,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         income=(None, 10),
         supplemental=True,
         supplemental_sbc=latest_sbc,
+        latest_acquisition=latest_acquisition,
         reported_balance=True,
         reported_shares=True,
     )
@@ -1743,6 +1748,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
                             row
                             for row in issuer.periodic
                             if not row.metric.endswith("_increase_decrease")
+                            and row.metric != "business_acquisition_cash_paid_net_of_cash_acquired"
                         ),
                     )
                 },
@@ -1808,6 +1814,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "inventories_increase_decrease",
         "trade_accounts_payable_increase_decrease",
         "accrued_liabilities_increase_decrease",
+        "business_acquisition_cash_paid_net_of_cash_acquired",
     ]
     for metric, pair in {
         "other_productive_assets_cash_paid": (7, 5),
@@ -1830,6 +1837,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "inventories_increase_decrease": (0, 9),
         "trade_accounts_payable_increase_decrease": (None, 11),
         "accrued_liabilities_increase_decrease": (4, -6),
+        "business_acquisition_cash_paid_net_of_cash_acquired": latest_acquisition,
     }.items():
         row = latest_rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1886,10 +1894,22 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "inventories_increase_decrease": "11",
         "trade_accounts_payable_increase_decrease": "12",
         "accrued_liabilities_increase_decrease": "13",
+        "business_acquisition_cash_paid_net_of_cash_acquired": "38930000",
     }.items():
         assert amounts[metric] == amount
     for row in supplemental["rows"]:
         assert row["current"]["filing"]["accession"] == detail["source_doc_id"]
+    acquisition = next(
+        row
+        for row in supplemental["rows"]
+        if row["metric"] == "business_acquisition_cash_paid_net_of_cash_acquired"
+    )
+    assert acquisition["basis"] == "annual"
+    assert acquisition["prior"]["amount"] == "6187000"
+    assert acquisition["prior"]["filing"]["accession"] == detail["source_doc_id"]
+    assert acquisition["prior"]["period_start"] == "2024-01-01"
+    assert acquisition["prior"]["period_end"] == "2024-12-31"
+    assert acquisition["prior"]["companyfacts_body_sha256"] == detail["companyfacts_body_sha256"]
     current_facts = {row.metric: row for row in issuer.periodic}
     assert current_facts["finance_lease_principal_paid"].current.amount == 4
     assert current_facts["noncontrolling_dividends_cash_paid"].current.amount == 5

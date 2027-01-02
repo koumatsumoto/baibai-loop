@@ -252,6 +252,7 @@ type SecReportedConcept = (
         "us-gaap:IncreaseDecreaseInInventories",
         "us-gaap:IncreaseDecreaseInAccountsPayableTrade",
         "us-gaap:IncreaseDecreaseInAccruedLiabilities",
+        "us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired",
     ]
 )
 
@@ -309,6 +310,7 @@ type _Metric = Literal[
     "inventories_increase_decrease",
     "trade_accounts_payable_increase_decrease",
     "accrued_liabilities_increase_decrease",
+    "business_acquisition_cash_paid_net_of_cash_acquired",
 ]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
@@ -351,6 +353,10 @@ SEC_CASH_COMPARISON_CONCEPTS: tuple[tuple[_Metric, SecReportedConcept], ...] = (
     ("inventories_increase_decrease", "us-gaap:IncreaseDecreaseInInventories"),
     ("trade_accounts_payable_increase_decrease", "us-gaap:IncreaseDecreaseInAccountsPayableTrade"),
     ("accrued_liabilities_increase_decrease", "us-gaap:IncreaseDecreaseInAccruedLiabilities"),
+    (
+        "business_acquisition_cash_paid_net_of_cash_acquired",
+        "us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired",
+    ),
 )
 SEC_SUPPLEMENTAL_CASH_CONCEPTS = tuple(
     (metric, concept)
