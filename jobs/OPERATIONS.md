@@ -232,7 +232,7 @@ uv run baibai-jobs snapshots mirror \
 
 同じmirrorでは既存objectをサイズとSHA-256で照合し、正常な本文は再取得しない。bucketを省略するとlocalの完全性だけを照合する。成功は指定した固定公開グラフの全object保持を意味する（`dataset_coverage` のpartialは提供元の取得範囲であり、完全な取得へ変更しない）。別世代・未参照objectの削除、Lake外の独立native原本・App・経済DBの取得、R2への書込みは行わない。通常のオンラインhydrateは大きなobjectを退避せず削除する作業cacheを使うため、永続mirrorでは次のbucketなしの展開を使う。
 
-Lake外の独立native原本は、確認済みの固定入力・原本受領から必要なkey、SHA-256、byte数を列挙した私有plan（`{"format":"native-mirror-plan-v1","entries":[{"key":"…","sha256":"…","bytes":123}]}`）だけを `uv run baibai-jobs mirror-native-inputs --plan "$PLAN" --plan-sha256 "$PLAN_SHA256" --mirror "$NATIVE_MIRROR" --bucket baibai-stores` で取得する。元のbyte数が不明な場合だけ `bytes:null` と提供元契約で確認した `max_bytes` を指定する。正常な既存本文は照合して再利用し、異なる本文を上書きしない。更新された同名のhead/checkpointは旧本文と非一致なら拒否し、停止済みの別作業領域で明示した固定版として扱う。取得済みの同一公開版・固定入力を再調査するときは全mirror・hydrate・pullを繰り返さず、変更版のimmutable差分だけを追加する。独立した経済DBは受領ETag・SHA-256・byte数と手元を別途照合し、未反映のApp作業DBは上書きしない。古いコピーの整理は閉じた作業領域で同一SHA-256・byte数を確認した重複だけを対象とし、この取得操作では削除しない。
+Lake外の独立native原本は、確認済みの固定入力・原本受領から必要なkey、SHA-256、byte数を列挙した私有plan（`{"format":"native-mirror-plan-v1","entries":[{"key":"…","sha256":"…","bytes":123}]}`）だけを `uv run baibai-jobs mirror-native-inputs --plan "$PLAN" --plan-sha256 "$PLAN_SHA256" --mirror "$NATIVE_MIRROR" --bucket baibai-stores` で取得する。元のbyte数が不明な場合だけ `bytes:null` と提供元契約で確認した `max_bytes` を指定する。正常な既存本文は照合して再利用し、異なる本文を上書きしない。更新された同名のhead/checkpointは旧本文と非一致なら拒否する。全mirrorを複製せず、変更された同名ファイルだけを別の一時作業先で同じplan・SHA-256・byte数の条件で取得し、旧版を必要とする固定調査や読取・生成を閉じてから明示的に切り替える。immutable原本は同じ永続mirrorで共有する。取得済みの同一公開版・固定入力を再調査するときは全mirror・hydrate・pullを繰り返さない。Machineは現行pointerの組・memberのkey/ETag/byte数と受入時の手元SHAを照合し、Lake releaseだけの一致で同じRunsとみなさない。独立した経済DBは現行ETag・byte数・本文SHAと受入済みの手元を別途照合し、multipart ETagをMD5とみなさない。未反映のApp作業DBは上書きしない。閉じた不要な派生DBは、現行の確認済み正本・必要な固定原本・受領証跡を残し、作業中・未反映のデータがないことを確認してから明示整理する。同一本文だけでなく再生成可能で不要になった旧作業版も対象にできる。この取得操作での削除やR2の任意原本削除は行わない。
 
 固定したreleaseの値を調べるには、[`snapshots hydrate`](src/baibai_jobs/publication/snapshot_write_cli.py)へそのIDと同じmanifestのSHA-256を**両方**渡す。
 現在の正本の取得はportfolio用も含め、収録された全データセットを同じ現行契約で受け入れる。固定releaseを直接指定して展開する場合も、展開対象の契約に旧wireを補完しない。旧原本と公開済みobjectの識別子・内容は保持し、版の切替が必要なときだけ個別の明示移行を行う。
@@ -504,6 +504,8 @@ JPXのsealはapplyで固定したbundle原本と、決算予定の全体/規制�
 「発行未確認」「切替を保留」は受領確定後の通知で、今回のL2は確認済みの正本で進められる。[次回の取得入力](src/baibai_jobs/acquisition/source_inputs.py)は内容・形式が同じなら再利用する。記録されたETag・日付は発行時のもので、次の取得日は取得ジョブが決める。 `inputs_updated` / `inputs_reused` は次回の取得入力を新たに発行／再利用したグループを示し、今回の観測値の更新や採用を示さない。取得結果はグループごとの受領と失敗で、モデルが使った値は[同じ世代の共有観測](#shared-observations)で確認する。
 
 [旧入力の整理](src/baibai_jobs/acquisition/economic_input_retirement.py)は日次に任せる。切替前に旧版の実行・待機・手動処理を終え、実行主体のR2 DeleteObject権限を確認する。同じleaseを使える旧版から再実行しない。固定した受領を別の版で補わず、共有中の原本や未公開のstageを手動で消さない。403・429、整合性やleaseの異常を一時的な保留とみなさない。
+
+この統合の正本読戻し・受領確定・全入力確認が済み、取得失敗・回復要求・未確認・整理保留が残らない場合だけ、今回生成した `base.sqlite`・`candidate.sqlite`・`readback.sqlite` の不要な派生コピーを整理する。L2出力と正本読戻しがbyte一致しなければ、現行の正確な読戻しを残す。出力DB・受領原本・計画と結果は削除しない。失敗・未確定のときは作業資料を保ち、整理できない場合も確定済みの公開を失敗に変更せず、再送しない。
 
 同値確認の後に値が変わり、一括公開が中断した場合は、本文を省いた中間の受領が `needs_explicit_recovery` になり得る。元のstage・ハッシュと中断時の読み戻し結果を現行正本・次の入力に照らし、元の時刻や確定記録は変更しない。新規取得の成功は旧受領の採用を証明しない。FREDの確認記録自体が欠けた場合は[再確認の手順](#経済原本)へ。
 
