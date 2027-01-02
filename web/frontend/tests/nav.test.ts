@@ -7,8 +7,51 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OpportunityItem, OpportunityView } from '../src/api/types'
 
 import { AppShell } from '../src/components/AppShell'
-import { ACTIONS_URL, reportFocusTarget, shouldStartAtTop } from '../src/lib/nav'
+import { ACTIONS_URL, readWorldReturn, reportFocusTarget, shouldStartAtTop, strategyAreaHref, strategyNavigationState, worldReturnHref } from '../src/lib/nav'
+import { WORLD_AREA_IDS } from '../src/lib/world-area-ids'
+import { WORLD_COUNTRY_PATHS, WORLD_SMALL_AREAS } from '../src/lib/world-geography'
 import { applicationRoutes } from '../src/routes'
+
+describe('world return navigation context', () => {
+  it('derives the lightweight allowable areas from the existing geometry plus the euro area', () => {
+    expect([...WORLD_AREA_IDS].sort()).toEqual([...Object.keys(WORLD_COUNTRY_PATHS), ...Object.keys(WORLD_SMALL_AREAS), 'EA'].sort())
+    for (const area of WORLD_AREA_IDS) expect(readWorldReturn(strategyNavigationState({ area, metric: 'real_gdp_yoy' }))).toEqual({ area, metric: 'real_gdp_yoy' })
+  })
+
+  it('retains country and comparison metric through map/lab navigation and restored history state', async () => {
+    const routes = [{ path: '/world' }, { path: '/strategy' }]
+    const router = createMemoryRouter(routes, { initialEntries: ['/world?area=US&metric=yoy'] })
+    const initial = { area: 'US', metric: 'real_gdp_yoy' } as const
+    try {
+      await router.navigate(strategyAreaHref(initial.area), { state: strategyNavigationState(initial) })
+      expect(createPath(router.state.location)).toBe('/strategy')
+      expect(readWorldReturn(router.state.location.state)).toEqual(initial)
+      await router.navigate('/strategy?view=lab', { state: strategyNavigationState(readWorldReturn(router.state.location.state)) })
+      expect(readWorldReturn(router.state.location.state)).toEqual(initial)
+      await router.navigate('/strategy', { state: strategyNavigationState(readWorldReturn(router.state.location.state)) })
+      const restored = JSON.parse(JSON.stringify(router.state.location.state))
+      expect(worldReturnHref(readWorldReturn(restored))).toBe('/world?area=US&metric=yoy')
+      await router.navigate(worldReturnHref(readWorldReturn(restored)))
+      expect(createPath(router.state.location)).toBe('/world?area=US&metric=yoy')
+      await router.navigate(-1)
+      expect(readWorldReturn(router.state.location.state)).toEqual(initial)
+    } finally { router.dispose() }
+  })
+
+  it('rejects malformed or unsupported return state and preserves direct ETF defaults', () => {
+    for (const invalid of [undefined, null, '/world?area=US', {}, { worldReturn: '/world' },
+      { worldReturn: { area: 'ZZ', metric: 'real_gdp_yoy' } }, { worldReturn: { area: 'US&metric=yoy', metric: 'real_gdp_qoq' } },
+      { worldReturn: { area: 'DE', metric: 'policy_rate' } }, { worldReturn: { area: 'ID' } }]) {
+      expect(readWorldReturn(invalid)).toBeUndefined()
+      expect(worldReturnHref(readWorldReturn(invalid))).toBe('/world')
+    }
+    expect(worldReturnHref(undefined, 'IN')).toBe('/world?area=IN')
+    expect(worldReturnHref(undefined, 'ID')).toBe('/world?area=ID')
+    expect(strategyNavigationState()).toEqual({ pageTop: true })
+    expect(worldReturnHref(readWorldReturn(strategyNavigationState({ area: 'JP', metric: 'real_gdp_qoq' })))).toBe('/world')
+    expect(worldReturnHref(readWorldReturn(strategyNavigationState({ area: 'JP', metric: 'real_gdp_yoy' })))).toBe('/world?metric=yoy')
+  })
+})
 
 describe('shared primary navigation', () => {
   it('pins only the four main links on mobile and reserves their space below the content', () => {
