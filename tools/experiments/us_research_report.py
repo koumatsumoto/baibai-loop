@@ -36,15 +36,17 @@ from baibai_engine.data_collection.receipts.fixed_us import (
     read_fixed_alpaca_capture,
     read_transfer_time,
 )
-from baibai_engine.investment_judgment.us_research import (
+from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
+    valid_alpaca_daily_range,
+)
+from baibai_engine.machine_analysis.observations.prices.us_price_session import (
+    require_us_price_session,
+)
+from baibai_engine.machine_analysis.observations.prices.us_sip_close import (
     SIPRetainedCloseUnavailable,
     retained_sip_daily_close,
     retained_sip_daily_observation,
     sip_daily_close_fields,
-)
-from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
-from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
-    valid_alpaca_daily_range,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.filesystem import write_private_bytes_new
